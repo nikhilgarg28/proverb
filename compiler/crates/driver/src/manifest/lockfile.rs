@@ -52,6 +52,15 @@ impl Git {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub(super) struct PatchPin {
+    pub label: String,
+    pub definition: String,
+    pub repository: String,
+    pub subdirectory: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub(super) struct Edge {
     pub table: String,
     pub key: String,
@@ -65,6 +74,8 @@ pub(super) struct Edge {
     pub public: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<Git>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<PatchPin>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,11 +170,26 @@ fn valid_checksum(value: &str) -> bool {
 pub(super) struct Lock {
     pub path: PathBuf,
     packages: BTreeMap<String, Package>,
-    bytes: Option<String>,
+    exists: bool,
+    _guard: fs::File,
 }
 
 impl Lock {
-    pub fn read(root: &Path, locked: bool) -> Result<Self> {
+    pub fn read(root: &Path, cache: &Path, locked: bool) -> Result<Self> {
+        // The guard stays open until after publication. A second resolver
+        // must see the prior selection before deciding what to acquire.
+        fs::create_dir_all(cache).map_err(|error| Failure::io(cache, error))?;
+        let guard_path = cache.join("resolution.guard");
+        let guard = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&guard_path)
+            .map_err(|error| Failure::io(&guard_path, error))?;
+        guard
+            .lock()
+            .map_err(|error| Failure::io(&guard_path, error))?;
         let path = root.join("Proverb.lock");
         let bytes = match fs::read_to_string(&path) {
             Ok(text) => Some(text),
@@ -184,7 +210,9 @@ impl Lock {
                     format!("unsupported Proverb.lock version, expected {VERSION}"),
                 ));
             }
-            let lock: File = toml::from_str(text).map_err(|error| bad(&path, error.to_string()))?;
+            let lock: File = table
+                .try_into()
+                .map_err(|error| bad(&path, error.to_string()))?;
             for package in lock.packages {
                 if !package.valid() || packages.insert(package.id(), package).is_some() {
                     return Err(bad(
@@ -208,7 +236,8 @@ impl Lock {
         Ok(Self {
             path,
             packages,
-            bytes,
+            exists: bytes.is_some(),
+            _guard: guard,
         })
     }
 
@@ -245,6 +274,9 @@ impl Lock {
             }
             return Ok(());
         }
+        if self.exists && packages == self.packages {
+            return Ok(());
+        }
         let mut text = String::from(PREAMBLE);
         text.push_str(
             &toml::to_string_pretty(&File {
@@ -253,9 +285,6 @@ impl Lock {
             })
             .map_err(|error| bad(&self.path, error.to_string()))?,
         );
-        if self.bytes.as_deref() == Some(&text) {
-            return Ok(());
-        }
         write_atomic(&self.path, text.as_bytes()).map_err(|error| Failure::io(&self.path, error))
     }
 

@@ -192,4 +192,9 @@ def replaySource (expected : String) (cached fetched : Option String) (offline :
   | some digest => digest == expected
   | none => !offline && fetched == some expected
 
+def patchEligible (releaseRange : Bool) (required offered : String) (versionMatches : Bool) : Bool :=
+  releaseRange && required == offered && versionMatches
+
+def preferEqualVersionPatch (original replacement : String) : Bool := original == replacement
+
 end Reference.Organization

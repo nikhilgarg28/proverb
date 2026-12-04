@@ -18,6 +18,20 @@ tree. `--locked` checks an existing lock, `--offline` reads cached sources,
 and `--frozen` combines both. `proverb update` refreshes source selections
 without compiling. See the [format decision](../../../issues/git-source-wire-formats.md).
 
+```sh
+proverb check            # resolve and write or reuse Proverb.lock
+proverb build --locked   # keep the recorded graph, acquiring a missing commit if needed
+proverb build --frozen   # require the same graph and use only the local cache
+proverb update           # refresh Git branch, tag, and release selections
+```
+
+The owning workspace writes the lock and keeps Git objects and verified snapshots
+under `target/proverb-cache/git`. A package with an independent domain identity
+uses `curl` for HTTPS discovery. Git acquisition uses the `git` executable.
+Tracked package checksums cover relative paths, file contents and executable bits.
+Source locks identify these inputs. Toolchains and native libraries have separate
+reproducibility requirements.
+
 Run `cargo test -p proverb-package` in `compiler/`. The transfer tests use a
 local Git repository and exercise annotated release tags, moved refs and
 cached reads while offline.

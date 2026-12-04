@@ -3,6 +3,7 @@
 mod features;
 mod git_resolution;
 mod lockfile;
+mod patches;
 mod resolution;
 mod sources;
 mod workspace;
@@ -413,7 +414,10 @@ fn package_fields(
         match key.as_str() {
             "manifest-version" | "package" | "lib" | "bin" | "test" | "cfg" | "dependencies"
             | "target" | "dev-dependencies" | "workspace" | "features" => {}
-            "patch" | "build" | "overrides" => {
+            "patch" => {
+                table(manifest, "patch", path)?;
+            }
+            "build" | "overrides" => {
                 if !manifest[key].as_table().is_some_and(toml::Table::is_empty) {
                     return Err(bad(
                         path,

@@ -6,8 +6,9 @@ use super::{
     string, table, targets, unsupported_target_fields,
 };
 use super::{
-    git_resolution::{self, Request},
+    git_resolution::{self, ChoiceError, Exclusions, Request, SelectedGit},
     lockfile::{self, Lock},
+    patches::Patches,
     sources::Sources,
 };
 use crate::build_options::Options;
@@ -119,11 +120,14 @@ impl Metadata {
         let lock_record = if let Some(record) = sources.record(&path) {
             record.clone()
         } else {
-            let mut input = manifest.to_string();
+            let mut normalized = manifest.clone();
+            normalized.remove("patch");
+            let mut input = normalized.to_string();
             if let Some(workspace) = &workspace
                 && workspace.manifest != path
             {
-                let (_, root_manifest) = read(&workspace.manifest)?;
+                let (_, mut root_manifest) = read(&workspace.manifest)?;
+                root_manifest.remove("patch");
                 input.push('\0');
                 input.push_str(&root_manifest.to_string());
             }
@@ -196,8 +200,16 @@ impl Resolution {
         let lock_root = root_manifest
             .parent()
             .expect("root manifest has a directory");
-        let lock = Lock::read(lock_root, options.locked)?;
         let cache_root = lock_root.join("target").join("proverb-cache");
+        let lock = Lock::read(lock_root, &cache_root, options.locked)?;
+        let workspace_data;
+        let root_data = if root_manifest == entry {
+            &manifest
+        } else {
+            workspace_data = read(root_manifest)?.1;
+            &workspace_data
+        };
+        let patches = Patches::read(root_manifest, root_data)?;
         let mut sources = Sources::new(cache_root.join("git"), options.offline);
         let mut options = options.clone();
         options.cfg.clear();
@@ -229,23 +241,9 @@ impl Resolution {
             ));
         }
         let mut graph = Closure::new(&roots, root_packages, &options, workspace_path, lock_root);
-        let mut chosen = BTreeMap::new();
-        let mut seen = BTreeSet::new();
-        loop {
-            graph.collect(&chosen, &lock, &mut sources)?;
-            let next = git_resolution::choose(&graph.requests, &lock, &mut sources, &options)?;
-            if next == chosen {
-                break;
-            }
-            if !seen.insert(next.clone()) {
-                return Err(bad(
-                    &entry,
-                    "Git dependencies do not admit a stable resolution",
-                ));
-            }
-            chosen = next;
-        }
-        graph.publish(&lock, options.locked)?;
+        let chosen = graph.solve(&entry, &lock, &mut sources, &patches)?;
+        graph.publish(&lock, options.locked, &chosen)?;
+        patches.report_unused(chosen.values().filter_map(|source| source.patch.as_ref()));
         let mut inputs = BTreeSet::from([lock.path.clone()]);
         inputs.extend(workspace_path.map(Path::to_path_buf));
         let mut members = BTreeMap::new();
@@ -421,8 +419,13 @@ impl Resolution {
 }
 
 impl Metadata {
-    pub fn candidate(path: &Path, options: &Options, sources: &Sources) -> Result<Self> {
-        Self::load(path, options, false, Path::new(""), sources)
+    pub fn candidate(
+        path: &Path,
+        options: &Options,
+        sources: &Sources,
+        lock_root: &Path,
+    ) -> Result<Self> {
+        Self::load(path, options, false, lock_root, sources)
     }
 
     pub fn accepts(&self, features: &[String]) -> bool {
@@ -460,6 +463,7 @@ impl Dependency {
             default_features: self.default_features,
             optional: self.optional,
             public: self.public,
+            patch: None,
             request: match &self.source {
                 DependencySource::Local(_) => None,
                 DependencySource::Git(spec) => Some(spec.clone()),
@@ -497,9 +501,64 @@ impl<'a> Closure<'a> {
         }
     }
 
+    fn solve(
+        &mut self,
+        entry: &Path,
+        lock: &Lock,
+        sources: &mut Sources,
+        patches: &Patches<'_>,
+    ) -> Result<BTreeMap<EdgeKey, SelectedGit>> {
+        let mut pending = vec![Exclusions::new()];
+        let mut tried = BTreeSet::new();
+        let mut first_failure = None;
+        while let Some(excludes) = pending.pop() {
+            if !tried.insert(excludes.clone()) {
+                continue;
+            }
+            let mut chosen = BTreeMap::new();
+            let mut seen = BTreeSet::new();
+            let failure = loop {
+                self.collect(&chosen, lock, sources)?;
+                match git_resolution::choose(
+                    &self.requests,
+                    lock,
+                    sources,
+                    self.options,
+                    patches,
+                    &excludes,
+                ) {
+                    Ok(next) if next == chosen => return Ok(chosen),
+                    Ok(next) if seen.insert(next.clone()) => chosen = next,
+                    Ok(_) => break bad(entry, "Git dependencies do not admit a stable resolution"),
+                    Err(ChoiceError::Fatal(failure)) => return Err(failure),
+                    Err(ChoiceError::Conflict(failure)) => break failure,
+                }
+            };
+            if self.options.locked {
+                return Err(failure);
+            }
+            first_failure.get_or_insert(failure);
+            for (key, candidate) in &chosen {
+                let is_range = self.requests.get(key).is_some_and(|request| {
+                    matches!(
+                        request.spec.selection(),
+                        Ok(proverb_package::GitRequirement::ReleaseRange(_))
+                    )
+                });
+                if is_range {
+                    let mut retry = excludes.clone();
+                    if retry.insert((key.clone(), candidate.path.clone())) {
+                        pending.push(retry);
+                    }
+                }
+            }
+        }
+        Err(first_failure.expect("at least one resolution attempt"))
+    }
+
     fn collect(
         &mut self,
-        chosen: &BTreeMap<EdgeKey, PathBuf>,
+        chosen: &BTreeMap<EdgeKey, SelectedGit>,
         lock: &Lock,
         sources: &mut Sources,
     ) -> Result<()> {
@@ -584,7 +643,7 @@ impl<'a> Closure<'a> {
                         let Some(candidate) = chosen.get(&key) else {
                             continue;
                         };
-                        candidate
+                        &candidate.path
                     }
                 };
                 if candidate == &path {
@@ -645,15 +704,21 @@ impl<'a> Closure<'a> {
         Ok(())
     }
 
-    fn publish(&self, lock: &Lock, locked: bool) -> Result<()> {
+    fn publish(
+        &self,
+        lock: &Lock,
+        locked: bool,
+        chosen: &BTreeMap<EdgeKey, SelectedGit>,
+    ) -> Result<()> {
         let mut packages = BTreeMap::new();
         for (path, metadata) in &self.packages {
             let mut package = metadata.lock_record.clone();
             for edge in &metadata.requirements {
-                if let Some(candidate) = self.selected.get(&edge.key(path)) {
-                    package
-                        .dependencies
-                        .push(edge.lock_edge(self.packages[candidate].lock_record.id()));
+                let key = edge.key(path);
+                if let Some(candidate) = self.selected.get(&key) {
+                    let mut record = edge.lock_edge(self.packages[candidate].lock_record.id());
+                    record.patch = chosen.get(&key).and_then(|source| source.patch.clone());
+                    package.dependencies.push(record);
                 }
             }
             package.dependencies.sort();

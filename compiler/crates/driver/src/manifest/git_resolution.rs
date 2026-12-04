@@ -1,17 +1,21 @@
 //! Map retained Git requirements to exact package instances.
 use super::{
     bad,
-    lockfile::{Edge, Git, Lock, Package},
+    lockfile::{Edge, Git, Lock, Package, PatchPin},
+    patches::{Patch, PatchSource, Patches},
     resolution::{EdgeKey, Metadata},
     sources::{Location, Sources},
 };
-use crate::{build_options::Options, pipeline::Result};
+use crate::{
+    build_options::Options,
+    pipeline::{Failure, Result},
+};
 use proverb_package::{
     Candidate, Commit, Demand, GitRequirement, ReleaseCandidate, SelectionError, Snapshot,
-    solve_releases,
+    solve_releases_excluding,
 };
 use semver::{Version, VersionReq};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub(super) struct Request {
@@ -26,13 +30,22 @@ impl Request {
         lock.selected(&self.owner, &self.edge.table, &self.edge.key)
     }
 
-    fn prior_location<'a>(&self, lock: &'a Lock) -> Option<&'a Package> {
+    fn prior_location(&self, lock: &Lock) -> Option<Location> {
         let (edge, record) = self.prior(lock)?;
         let spec = edge.request.as_ref()?;
-        (spec.package == self.spec.package
-            && spec.git == self.spec.git
-            && spec.subdirectory == self.spec.subdirectory)
-            .then_some(record)
+        if spec.package != self.spec.package
+            || spec.git != self.spec.git
+            || spec.subdirectory != self.spec.subdirectory
+        {
+            return None;
+        }
+        if let Some(patch) = &edge.patch {
+            return Some(Location {
+                git: patch.repository.clone(),
+                subdirectory: patch.subdirectory.clone(),
+            });
+        }
+        Location::recorded(record)
     }
 
     fn verify_locked_edge(&self, lock: &Lock) -> Result<()> {
@@ -41,11 +54,18 @@ impl Request {
         };
         let mut edge = self.edge.clone();
         edge.package.clone_from(&prior.package);
+        edge.patch.clone_from(&prior.patch);
         if &edge != prior {
             return Err(lock.stale(&self.owner));
         }
         Ok(())
     }
+}
+
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) struct SelectedGit {
+    pub path: PathBuf,
+    pub patch: Option<PatchPin>,
 }
 
 struct Range<'a> {
@@ -54,12 +74,34 @@ struct Range<'a> {
     requirement: VersionReq,
 }
 
+pub(super) type Exclusions = BTreeSet<(EdgeKey, PathBuf)>;
+
+pub(super) enum ChoiceError {
+    Conflict(Failure),
+    Fatal(Failure),
+}
+
+impl From<Failure> for ChoiceError {
+    fn from(error: Failure) -> Self {
+        Self::Fatal(error)
+    }
+}
+
+struct ReleasePlan<'a> {
+    lock: &'a Lock,
+    options: &'a Options,
+    patches: &'a Patches<'a>,
+    excludes: &'a Exclusions,
+}
+
 pub(super) fn choose(
     requests: &BTreeMap<EdgeKey, Request>,
     lock: &Lock,
     sources: &mut Sources,
     options: &Options,
-) -> Result<BTreeMap<EdgeKey, PathBuf>> {
+    patches: &Patches<'_>,
+    excludes: &Exclusions,
+) -> std::result::Result<BTreeMap<EdgeKey, SelectedGit>, ChoiceError> {
     let mut selected = BTreeMap::new();
     let mut ranges: BTreeMap<(&str, Location), Vec<Range<'_>>> = BTreeMap::new();
     for (key, request) in requests {
@@ -95,13 +137,19 @@ pub(super) fn choose(
                     sources,
                     options,
                 )?;
-                selected.insert(key.clone(), path);
+                selected.insert(key.clone(), SelectedGit { path, patch: None });
             }
         }
     }
+    let plan = ReleasePlan {
+        lock,
+        options,
+        patches,
+        excludes,
+    };
     for ((identity, location), demands) in ranges {
         selected.extend(select_releases(
-            identity, &location, &demands, lock, sources, options,
+            identity, &location, &demands, sources, &plan,
         )?);
     }
     Ok(selected)
@@ -119,6 +167,7 @@ fn select_snapshot(
     let (selector, version) = selection;
     if !options.refresh_sources
         && let Some((edge, record)) = request.prior(lock)
+        && edge.patch.is_none()
         && edge.request.as_ref() == Some(&request.spec)
         && let Some(commit) = recorded_commit(location, record)
     {
@@ -177,10 +226,15 @@ fn select_releases(
     identity: &str,
     location: &Location,
     ranges: &[Range<'_>],
-    lock: &Lock,
     sources: &mut Sources,
-    options: &Options,
-) -> Result<Vec<(EdgeKey, PathBuf)>> {
+    plan: &ReleasePlan<'_>,
+) -> std::result::Result<Vec<(EdgeKey, SelectedGit)>, ChoiceError> {
+    let ReleasePlan {
+        lock,
+        options,
+        patches,
+        excludes,
+    } = *plan;
     let origin = &ranges[0].key.0;
     let mut catalogue = ReleaseCatalogue {
         location,
@@ -189,43 +243,54 @@ fn select_releases(
         options,
         sources,
         candidates: Vec::new(),
-        paths: Vec::new(),
+        selected: Vec::new(),
+        patch_root: patches.root(),
         indexes: BTreeMap::new(),
     };
     let mut demands = Vec::new();
     for range in ranges {
         let mut locked = None;
         if !options.refresh_sources
-            && let Some((_, prior)) = range.request.prior(lock)
-            && let Some(commit) = recorded_commit(location, prior)
-            && prior.identity.as_deref() == Some(identity)
+            && let Some((edge, prior)) = range.request.prior(lock)
         {
-            let version = Version::parse(
-                prior
-                    .version
-                    .as_deref()
-                    .expect("validated Git lock version"),
-            )
-            .expect("validated SemVer");
-            if range.requirement.matches(&version) {
-                let tag = if location.subdirectory.is_empty() {
-                    format!("v{version}")
+            let version = prior
+                .version
+                .as_deref()
+                .and_then(|version| Version::parse(version).ok());
+            if let Some(version) = version
+                && range.requirement.matches(&version)
+                && prior.identity.as_deref() == Some(identity)
+            {
+                let candidate = if let Some(pin) = &edge.patch {
+                    patches
+                        .matching(location, identity)
+                        .find(|entry| &entry.pin(location) == pin)
+                        .map(|patch| catalogue.add_patch(patch, Some((prior, &lock.path))))
+                        .transpose()?
+                } else if let Some(commit) = recorded_commit(location, prior) {
+                    let tag = if location.subdirectory.is_empty() {
+                        format!("v{version}")
+                    } else {
+                        format!("{}/v{version}", location.subdirectory)
+                    };
+                    Some(catalogue.add(
+                        ReleaseCandidate {
+                            version,
+                            tag,
+                            commit,
+                        },
+                        Some((prior, &lock.path)),
+                    )?)
                 } else {
-                    format!("{}/v{version}", location.subdirectory)
+                    None
                 };
-                let id = catalogue.add(
-                    ReleaseCandidate {
-                        version,
-                        tag,
-                        commit,
-                    },
-                    Some((prior, &lock.path)),
-                )?;
-                if range
-                    .request
-                    .features
-                    .iter()
-                    .all(|name| catalogue.candidates[id].features.contains(name))
+                if let Some(id) = candidate
+                    && catalogue.candidates[id].source == prior.id()
+                    && range
+                        .request
+                        .features
+                        .iter()
+                        .all(|name| catalogue.candidates[id].features.contains(name))
                 {
                     locked = Some(id);
                 }
@@ -237,7 +302,15 @@ fn select_releases(
             locked,
         });
     }
-    let mut solution = solve_releases(&demands, &catalogue.candidates);
+    let solve = |catalogue: &ReleaseCatalogue<'_>| {
+        solve_releases_excluding(&demands, &catalogue.candidates, |edge, candidate| {
+            excludes.contains(&(
+                ranges[edge].key.clone(),
+                catalogue.selected[candidate].path.clone(),
+            ))
+        })
+    };
+    let mut solution = solve(&catalogue);
     let keeps_locks = solution.as_ref().is_ok_and(|ids| {
         ids.iter()
             .zip(&demands)
@@ -245,43 +318,64 @@ fn select_releases(
     });
     if !keeps_locks {
         if options.locked {
-            return Err(lock.stale(&ranges[0].request.owner));
+            return Err(lock.stale(&ranges[0].request.owner).into());
         }
-        let refs = catalogue.sources.references(&location.git, origin)?;
+        for patch in patches.matching(location, identity) {
+            catalogue.add_patch(patch, None)?;
+        }
         let mut releases = BTreeMap::new();
-        for range in ranges {
-            for release in refs.releases(&location.subdirectory, &range.requirement) {
-                releases.entry(release.tag.clone()).or_insert(release);
+        let mut first_error = match catalogue.sources.references(&location.git, origin) {
+            Ok(refs) => {
+                for range in ranges {
+                    for release in refs.releases(&location.subdirectory, &range.requirement) {
+                        releases.entry(release.tag.clone()).or_insert(release);
+                    }
+                }
+                None
             }
-        }
-        let mut first_error = None;
+            Err(error) => Some(error),
+        };
         for release in releases.into_values() {
             if let Err(error) = catalogue.add(release, None) {
                 first_error.get_or_insert(error);
             }
         }
-        solution = solve_releases(&demands, &catalogue.candidates);
+        solution = solve(&catalogue);
         if solution.is_err()
             && let Some(error) = first_error
         {
-            return Err(error);
+            return Err(ChoiceError::Conflict(error));
         }
     }
-    let chosen = solution.map_err(|error| match error {
-        SelectionError::UnsatisfiedDemand(index) => {
-            let request = &ranges[index];
-            bad(&request.key.0, format!("no verified release of {identity} satisfies {} and the requested features", request.requirement))
-        }
-        SelectionError::IncompatibleDemands => bad(origin, format!("incompatible version requirements for Git package {identity}")),
-        SelectionError::AmbiguousRelease(a, b) => bad(origin, format!(
-            "ambiguous Git releases for {identity}: `{}` and `{}` have equal precedence and different source",
-            catalogue.candidates[a].release.tag, catalogue.candidates[b].release.tag,
-        )),
+    let chosen = solution.map_err(|error| {
+        let error = match error {
+            SelectionError::UnsatisfiedDemand(index) => {
+                let request = &ranges[index];
+                bad(&request.key.0, format!("no verified release of {identity} satisfies {} and the requested features", request.requirement))
+            }
+            SelectionError::IncompatibleDemands => {
+                let mut error = bad(origin, format!("incompatible version requirements in the same compatibility line for Git package {identity}"));
+                for range in ranges {
+                    error.help.push_str(&format!(
+                        "\n  {} from {} [{}] `{}`",
+                        range.requirement, range.key.0.display(), range.key.1, range.key.2,
+                    ));
+                }
+                error
+            }
+            SelectionError::AmbiguousRelease(a, b) => {
+                return ChoiceError::Fatal(bad(origin, format!(
+                    "ambiguous Git releases for {identity}: `{}` and `{}` have equal precedence and different source",
+                    catalogue.candidates[a].description, catalogue.candidates[b].description,
+                )));
+            }
+        };
+        ChoiceError::Conflict(error)
     })?;
     Ok(ranges
         .iter()
         .zip(chosen)
-        .map(|(range, index)| (range.key.clone(), catalogue.paths[index].clone()))
+        .map(|(range, index)| (range.key.clone(), catalogue.selected[index].clone()))
         .collect())
 }
 
@@ -292,7 +386,8 @@ struct ReleaseCatalogue<'a> {
     options: &'a Options,
     sources: &'a mut Sources,
     candidates: Vec<Candidate>,
-    paths: Vec<PathBuf>,
+    selected: Vec<SelectedGit>,
+    patch_root: &'a Path,
     indexes: BTreeMap<(Version, Commit), usize>,
 }
 
@@ -305,7 +400,7 @@ impl ReleaseCatalogue<'_> {
         let key = (release.version.clone(), release.commit.clone());
         if let Some(&index) = self.indexes.get(&key) {
             if let Some((record, lock)) = expected {
-                check_checksum(self.sources, &self.paths[index], record, lock)?;
+                check_checksum(self.sources, &self.selected[index].path, record, lock)?;
             }
             return Ok(index);
         }
@@ -323,7 +418,9 @@ impl ReleaseCatalogue<'_> {
         }
         let index = self.candidates.len();
         self.candidates.push(Candidate {
-            release,
+            version: release.version,
+            source: metadata.lock_record.id(),
+            description: release.tag,
             features: metadata.feature_names(),
             content: self
                 .sources
@@ -331,8 +428,85 @@ impl ReleaseCatalogue<'_> {
                 .and_then(|record| record.checksum.clone()),
             patched: false,
         });
-        self.paths.push(path);
+        self.selected.push(SelectedGit { path, patch: None });
         self.indexes.insert(key, index);
+        Ok(index)
+    }
+    fn add_patch(&mut self, patch: &Patch, expected: Option<(&Package, &Path)>) -> Result<usize> {
+        let pin = patch.pin(self.location);
+        if let Some((index, _)) = self
+            .selected
+            .iter()
+            .enumerate()
+            .find(|(_, selected)| selected.patch.as_ref() == Some(&pin))
+        {
+            return Ok(index);
+        }
+        let path = patch.replace(
+            self.origin,
+            self.sources,
+            expected.map(|(record, _)| record),
+        )?;
+        let metadata = Metadata::candidate(&path, self.options, self.sources, self.patch_root)?;
+        let record = &metadata.lock_record;
+        if record.identity.as_deref() != Some(self.identity) {
+            return Err(bad(
+                &path,
+                format!("patch must declare identity `{}`", self.identity),
+            ));
+        }
+        let version = record
+            .version
+            .as_deref()
+            .and_then(|version| Version::parse(version).ok())
+            .ok_or_else(|| bad(&path, "patch candidate needs a full package version"))?;
+        if let PatchSource::Git(spec, _) = &patch.source
+            && let Some(assertion) = &spec.version
+            && !VersionReq::parse(assertion)
+                .expect("validated patch version assertion")
+                .matches(&version)
+        {
+            return Err(bad(
+                &path,
+                format!("Git patch version must match `{assertion}`"),
+            ));
+        }
+        if !metadata.accepts(&[]) {
+            return Err(bad(&path, "patch candidate has no library target"));
+        }
+        if let Some((prior, lock)) = expected
+            && prior.source.is_some()
+            && prior.id() == record.id()
+        {
+            check_checksum(self.sources, &path, prior, lock)?;
+        }
+        let source = record.id();
+        if self
+            .candidates
+            .iter()
+            .any(|other| other.patched && other.version == version && other.source != source)
+        {
+            return Err(bad(
+                &path,
+                format!(
+                    "multiple patches for {} at version {version}",
+                    self.identity
+                ),
+            ));
+        }
+        let index = self.candidates.len();
+        self.candidates.push(Candidate {
+            version,
+            source,
+            description: format!("patch {}", pin.label),
+            features: metadata.feature_names(),
+            content: record.checksum.clone(),
+            patched: true,
+        });
+        self.selected.push(SelectedGit {
+            path,
+            patch: Some(pin),
+        });
         Ok(index)
     }
 }
@@ -386,7 +560,7 @@ fn inspect(
             format!("Git package version must match `{expected}`"),
         ));
     }
-    let metadata = Metadata::candidate(&path, options, sources)?;
+    let metadata = Metadata::candidate(&path, options, sources, Path::new(""))?;
     if !metadata.accepts(&[]) {
         return Err(bad(&path, "Git dependency has no library target"));
     }
