@@ -20,13 +20,36 @@ impl TaskPart {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Target {
+pub(crate) enum Target {
     Function(usize),
     Generic(usize),
     Trait(usize, usize),
     Implementation(usize, usize),
 }
 impl Target {
+    pub(crate) fn source_declaration(self) -> proverb_core::source_fact_scope::Declaration {
+        use proverb_core::source_fact_scope::Declaration as D;
+        match self {
+            Self::Function(i) => D::Ordinary(i),
+            Self::Generic(i) => D::Function(i),
+            Self::Trait(declaration, member) => D::TraitMember {
+                declaration,
+                member,
+            },
+            Self::Implementation(declaration, member) => D::ImplMember {
+                declaration,
+                member,
+            },
+        }
+    }
+    pub(crate) fn definition_mut(self, p: &mut proverb_core::Program) -> &mut proverb_core::FnDecl {
+        match self {
+            Self::Function(i) => &mut p.fns[i],
+            Self::Generic(i) => &mut p.generics.functions[i].definition,
+            Self::Trait(t, m) => &mut p.generics.traits[t].members[m].definition,
+            Self::Implementation(d, m) => &mut p.generics.impls[d].members[m].definition,
+        }
+    }
     fn definition(self, program: &proverb_core::Program) -> &proverb_core::FnDecl {
         match self {
             Self::Function(i) => &program.fns[i],

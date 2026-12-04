@@ -56,7 +56,9 @@ impl Plan {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Trace {
+    pub(super) control: Option<control::Trace>,
     requested: BTreeSet<usize>,
     visited: BTreeSet<usize>,
     next: usize,
@@ -70,6 +72,7 @@ pub(super) struct Trace {
 impl Trace {
     fn new(function: &FnDecl, points: &[usize]) -> Self {
         Self {
+            control: None,
             requested: points.iter().copied().collect(),
             visited: BTreeSet::new(),
             next: 0,
@@ -80,6 +83,62 @@ impl Trace {
             input_names: function.params.iter().map(|p| p.name.clone()).collect(),
         }
     }
+    pub(super) fn for_control(function: &FnDecl, points: &[control::Boundary]) -> Result<Self> {
+        let mut trace = Self::new(function, &[]);
+        trace.control = Some(control::Trace::new(
+            function
+                .body
+                .as_ref()
+                .ok_or("a control plan needs a body")?,
+            points,
+            function.params.iter().map(|p| p.name.clone()).collect(),
+        ));
+        Ok(trace)
+    }
+    pub(super) fn start(&mut self, domains: Vec<Term>) {
+        if let Some(control) = &mut self.control {
+            control.start(&domains);
+        }
+        self.entry_domains = domains;
+    }
+    pub(super) fn block(&mut self, count: usize) -> Result<()> {
+        self.control
+            .as_mut()
+            .ok_or("typed proof plan: nested blocks require a source scope map")?
+            .block(count);
+        Ok(())
+    }
+    pub(super) fn fork(&self, arm: usize) -> Result<Self> {
+        Ok(Self {
+            control: Some(
+                self.control
+                    .as_ref()
+                    .ok_or("typed proof plan: branches require a source join context")?
+                    .fork(arm),
+            ),
+            requested: self.requested.clone(),
+            visited: BTreeSet::new(),
+            next: self.next,
+            readable: self.readable.clone(),
+            unavailable: self.unavailable.clone(),
+            input_names: self.input_names.clone(),
+            entry_domains: self.entry_domains.clone(),
+            steps: vec![],
+        })
+    }
+    pub(super) fn split(&mut self, mut yes: Self, mut no: Self) {
+        self.control
+            .as_mut()
+            .expect("control trace")
+            .split(yes.control.take().unwrap(), no.control.take().unwrap());
+    }
+    pub(super) fn goal(&mut self, goal: Term) {
+        if let Some(control) = &mut self.control {
+            control.goal(goal);
+        } else {
+            self.steps.push(Step::Goal(goal));
+        }
+    }
     pub(super) fn point(
         &mut self,
         locals: &Locals,
@@ -88,6 +147,17 @@ impl Trace {
         evidence: &Evidence,
         inputs: &[Term],
     ) -> Result<()> {
+        if let Some(control) = &mut self.control {
+            control.point(control::View {
+                locals,
+                models,
+                evidence,
+                inputs,
+                names: &self.input_names,
+                readable: &self.readable,
+                unavailable: &self.unavailable,
+            })?;
+        }
         let boundary = self.next;
         if self.requested.contains(&boundary) {
             self.visited.insert(boundary);
@@ -172,13 +242,17 @@ impl Trace {
                 self.readable.insert(name.clone());
                 self.unavailable.remove(name);
             }
-            Stmt::Ret(o, _) => self.operand(o)?,
+            Stmt::Ret(o, _) | Stmt::Ite(o, ..) | Stmt::CaseE(o, _) => self.operand(o)?,
             _ => {}
         }
         Ok(())
     }
-    pub(super) fn intro(&mut self, domain: Term) {
-        self.steps.push(Step::Intro(domain));
+    pub(super) fn intro(&mut self, domain: Term, origin: control::Origin) {
+        if let Some(control) = &mut self.control {
+            control.intro(domain, origin);
+        } else {
+            self.steps.push(Step::Intro(domain));
+        }
     }
 }
 

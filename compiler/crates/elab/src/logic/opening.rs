@@ -3,14 +3,14 @@
 use super::*;
 use traits::shifted;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Rewrite {
-    left: Term,
-    right: Term,
-    ty: Term,
-    equation: Term,
-    level: u32,
-    parameters: usize,
+    pub(super) left: Term,
+    pub(super) right: Term,
+    pub(super) ty: Term,
+    pub(super) equation: Term,
+    pub(super) level: u32,
+    pub(super) parameters: usize,
 }
 
 fn spine(term: &Term) -> (&Term, Vec<Term>) {

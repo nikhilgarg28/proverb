@@ -596,6 +596,31 @@ fn model_dependent_trait_evidence_erases_in_both_profiles_and_backends() {
 }
 
 #[test]
+fn scoped_generic_proofs_execute_with_dictionary_and_specialized_calls() {
+    let source = include_str!("../../elab/tests/generic-proof-control.prvb");
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+    for release in [false, true] {
+        assert_eq!(
+            run_program(&elaborated.program, release, true).unwrap(),
+            "returns 42"
+        );
+        assert_eq!(
+            run_native(&elaborated.program, release).unwrap(),
+            "returns 42"
+        );
+    }
+}
+
+#[test]
 fn runtime_certificates_use_trait_laws_in_both_profiles_and_backends() {
     let mut count = 0;
     for (_, fixture) in fixtures() {

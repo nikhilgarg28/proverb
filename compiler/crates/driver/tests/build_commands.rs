@@ -652,3 +652,39 @@ fn missing_llvm_is_diagnosed_without_replacing_the_previous_artifact() {
             .unwrap(),
     );
 }
+
+#[test]
+fn source_fact_scopes_are_checked_before_every_build_profile() {
+    let w = Workspace::new();
+    w.write("main.prvb","fn keep(n:u32)->(r:u32) gives(@(r === n)) { n } fn main() { let mut x=7; { x=keep(7); }; prove(x === 7); }");
+    for profile in ["dev", "release"] {
+        let output = w.run(&["check", "main.prvb", "--profile", profile]);
+        assert!(!output.status.success());
+        assert!(
+            text(&output).contains("error[P0312]: cannot prove `(x === 7)`"),
+            "{}",
+            text(&output)
+        );
+        for backend in backends() {
+            let output = w.run(&[
+                "build",
+                "main.prvb",
+                "--profile",
+                profile,
+                "--backend",
+                backend,
+                "-o",
+                "app",
+            ]);
+            assert!(!output.status.success());
+            assert!(
+                text(&output).contains("error[P0312]: cannot prove `(x === 7)`"),
+                "{}",
+                text(&output)
+            );
+            assert!(!w.0.join("app").exists());
+        }
+    }
+    w.write("main.prvb","fn keep(n:u32)->(r:u32) gives(@(r === n)) { n } fn main() { let x=keep(7); { prove(x === 7); }; prove(x === 7); }");
+    success(w.run(&["check", "main.prvb"]));
+}

@@ -137,12 +137,30 @@ private def rval (j : Json) : Except String RVal := do
 private partial def statement (j : Json) : Except String Stmt := do
   match ← tag j with
   | ("Skip",_) => return .skip
+  | ("Abort",_) => return .abort
+  | ("Let",v) => let a ← args v 2; return .let_ (← a[0]!.getStr?) (← legacy a[1]!)
+  | ("Prove",v) => return .let_ "$source proof" (← legacy v)
+  | ("Assert",v) => return .caseE (← operand v) (.cons "true" [] .skip (.cons "false" [] .abort .nil))
   | ("Block",v) => return blk (← list statement v)
   | ("Var",v) => let a ← args v 2; return .var (← a[0]!.getStr?) (← ty a[1]!)
   | ("Assign",v) => let a ← args v 2; return .assign (← place a[0]!) (← rval a[1]!)
   | ("Drop",v) => return .drop (← place v)
   | ("End",v) => return .end_ (← v.getStr?)
   | ("Ret",v) => let a ← args v 2; return .ret (← operand a[0]!) (← list Json.getStr? a[1]!)
+  | ("Ite",v) =>
+    let a ← args v 3
+    return .caseE (← operand a[0]!) (.cons "true" [] (← statement a[1]!)
+      (.cons "false" [] (← statement a[2]!) .nil))
+  | ("CaseE",v) =>
+    let a ← args v 2
+    let arms ← (← a[1]!.getArr?).toList.mapM fun arm => do
+      fields arm ["variant","binds","body"]
+      return (← (← arm.getObjVal? "variant").getStr?,← items Json.getStr? arm "binds",
+        ← statement (← arm.getObjVal? "body"))
+    return .caseE (← operand a[0]!) (arms.foldr (fun (name,binds,body) rest => .cons name binds body rest) .nil)
+  | ("Loop",v) => let a ← args v 2; return .loop (← a[0]!.getStr?) (← statement a[1]!)
+  | ("Brk",v) => return .brk (← v.getStr?)
+  | ("Cont",v) => return .cont (← v.getStr?)
   | (name,_) => throw s!"unsupported: statement constructor {name}"
 
 private def proofArguments (j : Json) : Except String ProofArguments := do
@@ -275,6 +293,19 @@ private def writePoint (index : Nat) (s : PointState) : Json := Json.mkObj [
   ("models",toJson (s.models.map fun (n,t) => toJson [Json.str n,toJson t])),
   ("evidence",toJson (s.evidence.map fun (a,t) => toJson [writeApplication a,toJson t])),
   ("entry_inputs",toJson (s.entryInputs.map fun (n,t) => toJson [Json.str n,toJson t]))]
+
+/- Shared serialization only. The P2 reference derives its own source control
+view from the model; these wrappers do not share Rust checking algorithms. -/
+def decodeFunction := function
+def decodeProgram := program
+def decodeStatement := statement
+def decodeOperand := operand
+def decodeLegacy := legacy
+def decodeParameters (request : Json) := items typeParameter request "parameters"
+def decodeBounds (request : Json) := items application request "bounds"
+def encodeState (s : PointState) : Json :=
+  let j := writePoint 0 s
+  Json.mkObj (((j.getObj?).toOption.map (·.toList)).getD [] |>.filter (·.1 != "boundary"))
 
 def compare (request : Json) : Except String Json := do
   fields request ["program","function","parameters","bounds","boundaries"]

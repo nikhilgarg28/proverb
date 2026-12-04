@@ -34,6 +34,7 @@ pub struct Elaborated {
     /// the constructs not elaborated yet, with their files
     pub diags: Vec<(FileId, Diagnostic)>,
     sources: Vec<(String, FileId, u32)>,
+    fact_scopes: Vec<proverb_core::source_fact_scope::ScopedFunction>,
 }
 
 impl Elaborated {
@@ -43,6 +44,9 @@ impl Elaborated {
             .map(|(name, file, node)| (name.as_str(), *file, *node))
     }
 
+    pub fn has_source_fact_scopes(&self) -> bool {
+        !self.fact_scopes.is_empty()
+    }
     pub fn render(&self, resolved: &Resolved) -> String {
         let mut out = String::new();
         for (file, d) in &self.diags {
@@ -497,6 +501,10 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         ));
     }
     // each function on its own, on whichever thread takes it
+    let typed_contracts = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
+        (!in_std(sigs.fns[i].file))
+            .then(|| logic::typed_postcondition(resolved, checked, FnId(i as u32)))
+    });
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
         if in_std(f.file) || f.logic {
@@ -522,18 +530,23 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             FnId(i as u32),
             f,
             body,
+            typed_contracts[i].unwrap_or(false),
         ))
     });
     let mut trait_members: HashMap<ItemId, Vec<proverb_core::GenericFnDecl>> = HashMap::default();
     let mut impl_members: HashMap<proverb_types::ImplId, Vec<proverb_core::GenericFnDecl>> =
         HashMap::default();
     let mut proof_sites = HashMap::default();
+    let mut source_scopes = Vec::new();
     for (i, (f, r)) in sigs.fns.iter().zip(lowered).enumerate() {
         match r {
             Some(Ok(lowered)) => {
                 let decl = lowered.definition;
                 program.statics.extend(lowered.literals);
-                if !lowered.proofs.statements.is_empty() {
+                if let Some(markers) = lowered.source_scopes {
+                    source_scopes.push((FnId(i as u32), markers));
+                }
+                if !lowered.proofs.events.is_empty() {
                     proof_sites.insert(FnId(i as u32), lowered.proofs);
                 }
                 let lw = lower::Types {
@@ -865,6 +878,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         checked,
         &names,
         &proof_sites,
+        &typed_contracts,
         &mut program,
         &mut diags,
     );
@@ -923,6 +937,78 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             m.definition = b;
         }
     }
+    // Ordinary source declarations use an index once, rather than scanning
+    // every function for each scope overlay in a large package.
+    let ordinary_targets = program
+        .fns
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.name.clone(), logic::runtime::Target::Function(i)))
+        .chain(program.generics.functions.iter().enumerate().map(|(i, f)| {
+            (
+                f.definition.name.clone(),
+                logic::runtime::Target::Generic(i),
+            )
+        }))
+        .collect::<HashMap<_, _>>();
+    let mut fact_scopes = vec![];
+    let mut scoped_sources = vec![];
+    for (id, markers) in source_scopes {
+        let f = &checked.sigs.fns[id.0 as usize];
+        let target = if f.trait_owner.is_none()
+            && !f
+                .owner
+                .is_some_and(|o| sigs.impls[o.0 as usize].interface.is_some())
+        {
+            names
+                .fns
+                .get(&id)
+                .and_then(|name| ordinary_targets.get(name))
+                .copied()
+        } else {
+            logic::runtime::Target::find(checked, &names, &program, id)
+        };
+        let Some(target) = target else {
+            if diags.is_empty() {
+                diags.push((
+                    f.file,
+                    codes::core_rejected(
+                        f.name_span,
+                        "source fact scope lost its function declaration",
+                    ),
+                ));
+            }
+            continue;
+        };
+        let definition = target.definition_mut(&mut program);
+        let Some(body) = definition.body.take() else {
+            if diags.is_empty() {
+                diags.push((
+                    f.file,
+                    codes::core_rejected(f.name_span, "source fact scope lost its function body"),
+                ));
+            }
+            continue;
+        };
+        match markers.strip_scoped(body) {
+            Ok(code) => {
+                definition.body = Some(code.erase());
+                if code.has_scopes() && !code.root_scope_is_redundant() {
+                    let key = format!("$source declaration {}", id.0);
+                    scoped_sources.push((key.clone(), f.file, f.node));
+                    fact_scopes.push(proverb_core::source_fact_scope::ScopedFunction {
+                        declaration: target.source_declaration(),
+                        diagnostic_name: key,
+                        code,
+                    });
+                }
+            }
+            Err(message) => {
+                let f = &checked.sigs.fns[id.0 as usize];
+                diags.push((f.file, codes::core_rejected(f.name_span, &message)));
+            }
+        }
+    }
     diags.sort_by_key(|(f, d)| (f.0, d.primary.span.start));
     let sources = names
         .fns
@@ -931,11 +1017,13 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             let f = &checked.sigs.fns[id.0 as usize];
             (name, f.file, f.node)
         })
+        .chain(scoped_sources)
         .collect();
     Elaborated {
         program,
         diags,
         sources,
+        fact_scopes,
     }
 }
 
@@ -1042,7 +1130,12 @@ pub fn character_proof_diagnostic(
 /// where in the source it is cannot be said yet, so it is reported at the
 /// function the checker names, or at the start of the first file.
 pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileId, Diagnostic)> {
-    let err = proverb_core::check_program(&elaborated.program).err()?;
+    let err = if elaborated.fact_scopes.is_empty() {
+        proverb_core::check_program(&elaborated.program)
+    } else {
+        proverb_core::source_fact_scope::check_program(&elaborated.program, &elaborated.fact_scopes)
+    }
+    .err()?;
     if let Some(name) = index_obligation_function(&err)
         && let Some((_, file, node)) = elaborated.sources.iter().find(|(n, _, _)| n == name)
     {
@@ -1057,6 +1150,39 @@ pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileI
         let f = resolved.world.file(*file);
         if let Some(d) = character_proof_diagnostic(f.parsed.tree.node(*node), &f.text) {
             return Some((*file, d));
+        }
+    }
+    for (name, file, _) in &elaborated.sources {
+        if let Some(rest) = err.strip_prefix(&format!("{name}: source site "))
+            && let Some((site, why)) = rest.split_once(": ")
+            && why.starts_with("cannot prove ")
+            && let Ok(site) = site.parse::<u32>()
+        {
+            let source = resolved.world.file(*file);
+            let node = source.parsed.tree.node(site);
+            if let Some(goal) = node.child(proverb_syntax::Kind::ParenExpr) {
+                return Some((
+                    *file,
+                    codes::runtime_proof(goal.span(), goal.text(&source.text)),
+                ));
+            }
+        }
+    }
+    if let Some((_, file, node)) = elaborated
+        .sources
+        .iter()
+        .find(|(name, _, _)| err.starts_with(&format!("{name}: at return, cannot prove ")))
+    {
+        let source = resolved.world.file(*file);
+        let decl = source.parsed.tree.node(*node);
+        if let (Some(gives), Some(body)) = (
+            decl.child(proverb_syntax::Kind::Gives),
+            decl.child(proverb_syntax::Kind::Block),
+        ) {
+            return Some((
+                *file,
+                codes::postcondition_proof(gives.span(), gives.text(&source.text), body.span()),
+            ));
         }
     }
     let signed_remainder =
@@ -1187,6 +1313,20 @@ pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileI
             return Some((
                 *file,
                 codes::runtime_proof(goal.span(), goal.text(&source.text)),
+            ));
+        }
+    }
+    // Scope overlays use a private declaration key to distinguish identically
+    // spelled methods, including implementations of two traits for one type.
+    // Never show that key in a user diagnostic.
+    for (key, file, node) in &elaborated.sources {
+        if let Some(why) = err.strip_prefix(&format!("{key}: ")) {
+            let source = resolved.world.file(*file);
+            let decl = source.parsed.tree.node(*node);
+            let name = decl.child(proverb_syntax::Kind::Ident).unwrap_or(decl);
+            return Some((
+                *file,
+                codes::core_rejected(name.span(), &format!("{}: {why}", name.text(&source.text))),
             ));
         }
     }

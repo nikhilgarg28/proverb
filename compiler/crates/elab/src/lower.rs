@@ -28,12 +28,26 @@ fn operand_effects(n: Node<'_>) -> bool {
 }
 
 type R<T> = Result<T, Box<Diagnostic>>;
+mod proof_sites;
+pub(crate) use proof_sites::Markers as SourceMarkers;
 
 /// Erased source statements are checked at the boundary where runtime lowering
 /// encountered them. This map is private compiler data, not core evidence.
+#[derive(Clone, Debug)]
+pub(crate) enum ProofEvent {
+    Statement(u32),
+    Enter { parent: u32, scope: u32 },
+    Leave(u32),
+    Return,
+    Locate(u32),
+    EndLocation(u32),
+}
 #[derive(Default)]
 pub(crate) struct ProofSites {
-    pub statements: Vec<(usize, u32)>,
+    pub events: Vec<(
+        proverb_core::typed_postcondition::control::Boundary,
+        ProofEvent,
+    )>,
     pub locals: HashMap<u32, String>,
     pub origins: Vec<(std::ops::Range<usize>, Span)>,
 }
@@ -42,6 +56,7 @@ pub(crate) struct LoweredFunction {
     pub definition: FnDecl,
     pub literals: Vec<proverb_core::StaticDecl>,
     pub proofs: ProofSites,
+    pub source_scopes: Option<SourceMarkers>,
 }
 
 /// A construct not elaborated yet, as an error of this module.
@@ -293,7 +308,10 @@ struct Lw<'a> {
     shown: HashMap<String, String>,
     /// Root-block proof statements selected for checked certificate generation.
     logical_rewrites: FastSet<u32>,
-    proof_sites: Vec<(usize, u32)>,
+    proof_markers: proof_sites::Markers,
+    proof_scopes: Vec<u32>,
+    proof_root: Option<u32>,
+    typed_proofs: bool,
     proof_origins: Vec<(std::ops::Range<usize>, Span)>,
     discard_evidence: HashMap<Ty, bool>,
 }
@@ -479,6 +497,7 @@ pub(crate) fn function(
     id: FnId,
     f: &FnSig,
     body: &Body,
+    typed_contract: bool,
 ) -> R<LoweredFunction> {
     let world = &resolved.world;
     let file = world.file(f.file);
@@ -541,20 +560,38 @@ pub(crate) fn function(
         aliases: Vec::new(),
         flows: Vec::new(),
         shown: HashMap::default(),
-        logical_rewrites: if crate::logic::typed_postcondition(resolved, checked, id) {
-            decl.child(K::Block)
-                .into_iter()
-                .flat_map(|b| b.children())
-                .filter(|n| !n.is_token())
-                .filter(|n| {
-                    crate::logic::runtime_proof_statement(resolved, checked, Some(body), f.file, *n)
-                })
-                .map(|n| n.index())
-                .collect()
+        logical_rewrites: if typed_contract {
+            fn collect(
+                resolved: &Resolved,
+                checked: &Checked,
+                body: &Body,
+                file: FileId,
+                n: Node<'_>,
+                selected: &mut FastSet<u32>,
+            ) {
+                if n.kind() == K::FnItem {
+                    return;
+                }
+                if crate::logic::runtime_proof_statement(resolved, checked, Some(body), file, n) {
+                    selected.insert(n.index());
+                } else {
+                    for child in n.children().filter(|c| !c.is_token()) {
+                        collect(resolved, checked, body, file, child, selected);
+                    }
+                }
+            }
+            let mut selected = FastSet::default();
+            if let Some(block) = decl.child(K::Block) {
+                collect(resolved, checked, body, f.file, block, &mut selected);
+            }
+            selected
         } else {
             FastSet::default()
         },
-        proof_sites: Vec::new(),
+        proof_scopes: vec![0],
+        proof_root: decl.child(K::Block).map(|n| n.index()),
+        typed_proofs: typed_contract,
+        proof_markers: proof_sites::Markers::default(),
         proof_origins: Vec::new(),
         discard_evidence: HashMap::default(),
     };
@@ -621,7 +658,7 @@ pub(crate) fn function(
         lw.contract(n, &mut needs_p)?;
     }
     if let Some(g) = decl.child(K::Gives)
-        && !crate::logic::typed_postcondition(resolved, checked, id)
+        && !typed_contract
     {
         lw.contract(g, &mut gives_p)?;
     }
@@ -631,7 +668,12 @@ pub(crate) fn function(
     }
     if let Some(block) = block {
         let unit = matches!(ret, CTy::Unit);
-        let value = lw.block_value(block)?;
+        let value = if lw.proof_root.is_some() {
+            lw.block_return(block)?;
+            None
+        } else {
+            lw.block_value(block)?
+        };
         if let Some(v) = value {
             let v = if unit { Operand::Unit } else { v };
             lw.returning(block_end(block))?;
@@ -642,7 +684,7 @@ pub(crate) fn function(
     if let Some(node) = lw
         .logical_rewrites
         .iter()
-        .find(|node| !lw.proof_sites.iter().any(|(_, visited)| visited == *node))
+        .find(|node| !lw.proof_markers.has_source(**node))
     {
         return Err(ny(
             tree.node(*node).span(),
@@ -650,6 +692,28 @@ pub(crate) fn function(
             "a proof statement in unreachable source",
         ));
     }
+    let (stripped_body, events, source_scopes) = if typed_contract {
+        let stripped = lw
+            .proof_markers
+            .strip(stmts)
+            .map_err(|message| Box::new(crate::codes::core_rejected(decl.span(), &message)))?;
+        let mut events = Vec::new();
+        let stripped_body = Stmt::Block(stripped.code);
+        for site in stripped.sites {
+            let boundary = proof_sites::boundary(&stripped_body, site.path)
+                .map_err(|message| Box::new(crate::codes::core_rejected(decl.span(), &message)))?;
+            events.push((boundary, site.event));
+        }
+        for (range, _) in &mut lw.proof_origins {
+            *range = stripped.root_offsets[range.start]..stripped.root_offsets[range.end];
+        }
+        (stripped_body, events, None)
+    } else {
+        // Runtime cleanup preserves these private lexical markers. Remove them
+        // only afterward so source scope cannot be lost by block flattening or
+        // tail-return placement. No marker reaches core admission or erasure.
+        (Stmt::Block(stmts), vec![], block.map(|_| lw.proof_markers))
+    };
     let _ = id;
     let definition = FnDecl {
         lresults: Vec::new(),
@@ -664,20 +728,25 @@ pub(crate) fn function(
         ret,
         gives: Vec::new(),
         gives_p,
-        body: block.map(|_| Stmt::Block(stmts)),
+        body: block.map(|_| stripped_body),
     };
-    let proofs = if lw.proof_sites.is_empty() {
+    let proofs = if events.is_empty() {
         ProofSites::default()
     } else {
         ProofSites {
-            statements: lw.proof_sites,
+            events,
             locals: lw.names,
             origins: lw.proof_origins,
         }
     };
     let mut literals = lw.text_literals.into_iter().collect::<Vec<_>>();
     literals.sort_unstable_by_key(|(node, _)| *node);
-    Ok(LoweredFunction { definition, proofs, literals: literals.into_iter().map(|(_, literal)| literal).collect() })
+    Ok(LoweredFunction {
+        definition,
+        proofs,
+        literals: literals.into_iter().map(|(_, literal)| literal).collect(),
+        source_scopes,
+    })
 }
 
 impl<'a> Lw<'a> {
@@ -1112,6 +1181,9 @@ impl<'a> Lw<'a> {
             v
         };
         self.returning(at)?;
+        if self.proof_root.is_some() {
+            self.proof_event(ProofEvent::Return, at)?;
+        }
         self.emit(Stmt::Ret(v, Vec::new()));
         Ok(())
     }
@@ -2286,10 +2358,148 @@ impl<'a> Lw<'a> {
 
     // ---- statements --------------------------------------------------------
 
+    fn proof_event(&mut self, event: ProofEvent, at: Span) -> R<()> {
+        let marker = self
+            .proof_markers
+            .insert(event, &mut self.taken)
+            .map_err(|message| Box::new(crate::codes::core_rejected(at, &message)))?;
+        self.emit(marker);
+        Ok(())
+    }
+    fn proof_enter(&mut self, block: Node<'a>) -> R<bool> {
+        if self.proof_root.is_none() || self.proof_root == Some(block.index()) {
+            return Ok(false);
+        }
+        let scope = block.index() + 1;
+        self.proof_event(
+            ProofEvent::Enter {
+                parent: *self.proof_scopes.last().unwrap(),
+                scope,
+            },
+            block.span(),
+        )?;
+        self.proof_scopes.push(scope);
+        Ok(true)
+    }
+    fn proof_leave(&mut self, block: Node<'a>, entered: bool, ended: bool) -> R<()> {
+        if entered {
+            let scope = self.proof_scopes.pop().unwrap();
+            if !ended || !self.typed_proofs {
+                self.proof_event(ProofEvent::Leave(scope), block.span())?;
+            }
+        }
+        Ok(())
+    }
+    /// Return inside each source tail branch, before its lexical proof scope
+    /// ends. Later cleanup may rearrange runtime statements, never proof sites.
+    fn block_return(&mut self, block: Node<'a>) -> R<()> {
+        let entered = self.proof_enter(block)?;
+        let statements: Vec<_> = block.children().filter(|n| !n.is_token()).collect();
+        let tail = statements
+            .last()
+            .copied()
+            .filter(|n| n.kind() == K::ExprStmt && n.child(K::Semi).is_none());
+        let mut ended = false;
+        for (index, statement) in statements.iter().enumerate() {
+            if tail.is_some_and(|t| t.index() == statement.index()) {
+                break;
+            }
+            let start = (self.blocks.len() == 1).then(|| self.blocks[0].len());
+            let continuing = self.statement(*statement)?;
+            if let Some(start) = start {
+                self.proof_origins
+                    .push((start..self.blocks[0].len(), statement.span()));
+            }
+            if !continuing {
+                reject_unvisited_proofs(
+                    self.resolved,
+                    self.checked,
+                    self.body,
+                    self.file,
+                    &statements[index + 1..],
+                )?;
+                ended = true;
+                break;
+            }
+        }
+        if !ended {
+            if let Some(value) = tail.and_then(first_expr) {
+                self.return_expr(value)?;
+            } else {
+                self.release(0, block_end(block), true)?;
+                self.returning(block_end(block))?;
+                self.proof_event(ProofEvent::Return, block_end(block))?;
+                self.emit(Stmt::Ret(Operand::Unit, vec![]));
+            }
+        }
+        self.proof_leave(block, entered, true)
+    }
+    fn return_expr(&mut self, value: Node<'a>) -> R<()> {
+        match value.kind() {
+            K::ParenExpr => self.return_expr(
+                first_expr(value)
+                    .ok_or_else(|| ny(value.span(), "here", "this return expression"))?,
+            ),
+            K::Block => self.block_return(value),
+            K::MatchExpr => self.match_body(value, None, true),
+            K::IfExpr => {
+                let condition = exprs(value)
+                    .into_iter()
+                    .find(|n| n.kind() != K::Block)
+                    .ok_or_else(|| ny(value.span(), "here", "this condition"))?;
+                let test = self.operand(condition)?;
+                let yes = value
+                    .child(K::Block)
+                    .ok_or_else(|| ny(value.span(), "here", "this branch"))?;
+                let no = value
+                    .children()
+                    .skip_while(|n| n.kind() != K::Else)
+                    .find(|n| matches!(n.kind(), K::Block | K::IfExpr));
+                let deferred = self.deferred.clone();
+                self.settle();
+                let opened = self.opened.clone();
+                self.open();
+                self.block_return(yes)?;
+                let yes = self.end_branch(true);
+                self.deferred = deferred.clone();
+                self.opened = opened.clone();
+                self.open();
+                if let Some(no) = no {
+                    self.return_expr(no)?;
+                } else {
+                    self.release(0, value.span(), false)?;
+                    self.returning(value.span())?;
+                    self.proof_event(ProofEvent::Return, value.span())?;
+                    self.emit(Stmt::Ret(Operand::Unit, vec![]));
+                }
+                let no = self.end_branch(true);
+                self.deferred = deferred;
+                self.opened = opened;
+                self.emit(Stmt::Ite(test, Box::new(yes), Box::new(no)));
+                Ok(())
+            }
+            _ => {
+                let ty = self.ty_of(value)?;
+                if matches!(self.tys.kind(ty), Kind::Never) {
+                    self.effect(value)
+                } else {
+                    let operand = self.operand(value)?;
+                    self.ret(operand, ty, value.span())
+                }
+            }
+        }
+    }
+
     /// A value block computes its tail directly into the destination. This
     /// retains terminal control flow instead of inserting an extra result
     /// transfer after a join. Alias cleanup still follows value extraction.
     fn block_into(&mut self, block: Node<'a>, dst: Place) -> R<bool> {
+        let entered = self.proof_enter(block)?;
+        let result = self.block_into_inner(block, dst)?;
+        self.proof_leave(block, entered, result)?;
+        Ok(result)
+    }
+    fn block_into_inner(&mut self, block: Node<'a>, dst: Place) -> R<bool> {
         let stmts: Vec<_> = block.children().filter(|c| !c.is_token()).collect();
         let tail = stmts
             .last()
@@ -2341,6 +2551,12 @@ impl<'a> Lw<'a> {
     /// The statements of a block, and its value: `None` when every path
     /// leaves it by `return`, `break` or `continue`.
     fn block_value(&mut self, block: Node<'a>) -> R<Option<Operand>> {
+        let entered = self.proof_enter(block)?;
+        let result = self.block_value_inner(block)?;
+        self.proof_leave(block, entered, result.is_none())?;
+        Ok(result)
+    }
+    fn block_value_inner(&mut self, block: Node<'a>) -> R<Option<Operand>> {
         let stmts: Vec<Node<'a>> = block.children().filter(|c| !c.is_token()).collect();
         let tail = stmts
             .last()
@@ -2397,10 +2613,11 @@ impl<'a> Lw<'a> {
     fn statement(&mut self, s: Node<'a>) -> R<bool> {
         match s.kind() {
             _ if self.logical_rewrites.contains(&s.index()) => {
-                // Only direct children of the function's root block were
-                // selected above. Nested scopes get their own map separately.
-                debug_assert_eq!(self.blocks.len(), 1);
-                self.proof_sites.push((self.blocks[0].len(), s.index()));
+                let marker = self
+                    .proof_markers
+                    .insert(ProofEvent::Statement(s.index()), &mut self.taken)
+                    .map_err(|message| Box::new(crate::codes::core_rejected(s.span(), &message)))?;
+                self.emit(marker);
                 Ok(true)
             }
             K::FnItem => Ok(true),
@@ -2519,6 +2736,14 @@ impl<'a> Lw<'a> {
                     Stmt::Cont(label)
                 });
                 Ok(())
+            }
+            K::ReturnExpr
+                if self.proof_root.is_some()
+                    && first_expr(e).is_some_and(|n| {
+                        matches!(n.kind(), K::Block | K::IfExpr | K::ParenExpr)
+                    }) =>
+            {
+                self.return_expr(first_expr(e).unwrap())
             }
             K::ReturnExpr => {
                 let (v, ty) = match first_expr(e) {
@@ -2641,9 +2866,11 @@ impl<'a> Lw<'a> {
             .ok_or_else(|| ny(e.span(), "here", "this `prove`"))?;
         let mut terms = Vec::new();
         self.conjuncts(prop, &mut terms)?;
+        self.proof_event(ProofEvent::Locate(e.index()), e.span())?;
         for t in terms {
             self.emit(Stmt::Prove(t));
         }
+        self.proof_event(ProofEvent::EndLocation(e.index()), e.span())?;
         Ok(())
     }
 
@@ -3255,6 +3482,9 @@ impl<'a> Lw<'a> {
 
     /// `match` on an enum, by value.
     fn match_expr(&mut self, e: Node<'a>, dst: Option<Place>) -> R<()> {
+        self.match_body(e, dst, false)
+    }
+    fn match_body(&mut self, e: Node<'a>, dst: Option<Place>, returning: bool) -> R<()> {
         let scrut = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this `match`"))?;
         if scrut.kind() == K::RefExpr {
             return Err(ny(scrut.span(), "here", "a `match` on a borrow"));
@@ -3338,7 +3568,12 @@ impl<'a> Lw<'a> {
                     _ => return Err(ny(sub.span(), "here", "a nested pattern")),
                 }
             }
-            let ended = self.arm_body(body, dst.clone())?;
+            let ended = if returning {
+                self.return_expr(body)?;
+                true
+            } else {
+                self.arm_body(body, dst.clone())?
+            };
             let stmt = self.end_branch(ended);
             let state = std::mem::replace(&mut self.deferred, before.clone());
             let open = std::mem::replace(&mut self.opened, opened.clone());
@@ -3365,7 +3600,12 @@ impl<'a> Lw<'a> {
                     self.scopes.last_mut().expect("open").push(x.clone());
                     binds.push(x);
                 }
-                let ended = self.arm_body(body, dst.clone())?;
+                let ended = if returning {
+                    self.return_expr(body)?;
+                    true
+                } else {
+                    self.arm_body(body, dst.clone())?
+                };
                 let stmt = self.end_branch(ended);
                 let state = std::mem::replace(&mut self.deferred, before.clone());
                 let open = std::mem::replace(&mut self.opened, opened.clone());

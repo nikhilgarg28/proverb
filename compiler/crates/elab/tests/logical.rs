@@ -2,6 +2,227 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn arithmetic_facts_respect_source_blocks_and_return_boundaries() {
+    let prelude = "fn keep(n:u32)->(r:u32) gives(@(r === n)) { n } ";
+    for (body, accepted) in [
+        ("let mut x = n; { x = keep(n); }; prove(x === n);", false),
+        (
+            "let x = keep(n); { prove(x === n); }; prove(x === n);",
+            true,
+        ),
+        (
+            "let mut x = n; { x = keep(n); prove(x === n); }; prove(x === n);",
+            false,
+        ),
+        ("{ if c { return; } else {} }; prove(!c);", true),
+        ("{ assert(c); }; prove(c);", false),
+        ("assert(c); { prove(c); }; prove(c);", true),
+        ("loop { assert(c); break; } prove(c);", false),
+        (
+            "assert(c); loop { if c { break; } else { continue; } } prove(c);",
+            true,
+        ),
+    ] {
+        let text = format!("{prelude} fn f(n:u32,c:bool) {{ {body} }}");
+        let resolved = resolve(PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let core = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(core.diags.is_empty(), "{body}\n{}", core.render(&resolved));
+        let error = proverb_elab::check_core(&resolved, &core);
+        assert_eq!(error.is_none(), accepted, "{body}\n{error:?}");
+        if let Some((_, diagnostic)) = error {
+            assert_eq!(
+                diagnostic.code,
+                proverb_elab::codes::PROOF_NOT_FOUND,
+                "{body}\n{diagnostic:?}"
+            );
+        }
+    }
+    for (body, accepted) in [
+        ("{ keep(n) }", true),
+        ("if c { keep(n) } else { keep(n) }", true),
+        (
+            "let answer=if c { keep(n) } else { keep(n) }; answer",
+            false,
+        ),
+    ] {
+        let text = format!("{prelude} fn f(n:u32,c:bool)->(r:u32) gives(@(r === n)) {{ {body} }}");
+        let resolved = resolve(PackageSource::from_example(&text));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let core = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(core.diags.is_empty(), "{body}\n{}", core.render(&resolved));
+        let error = proverb_elab::check_core(&resolved, &core);
+        assert_eq!(error.is_none(), accepted, "{body}\n{error:?}");
+        if let Some((_, diagnostic)) = error {
+            assert_eq!(
+                diagnostic.code,
+                proverb_elab::codes::PROOF_NOT_FOUND,
+                "{diagnostic:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn arithmetic_scope_diagnostics_keep_trait_and_impl_member_identity() {
+    for text in [
+        "trait Good { fn f(c: bool) { assert(c); prove(c); } } trait Bad { fn f(c: bool) { { assert(c); }; prove(c); } }",
+        "trait T { fn f(c: bool); } struct S {} impl T for S { fn f(c: bool) { { assert(c); }; prove(c); } }",
+        "trait A { fn f(c: bool); } trait B { fn f(c: bool); } struct S {} impl A for S { fn f(c: bool) { assert(c); prove(c); } } impl B for S { fn f(c: bool) { { assert(c); }; prove(c); } }",
+    ] {
+        let resolved = resolve(PackageSource::from_example(text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let core = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(core.diags.is_empty(), "{}", core.render(&resolved));
+        let (file, diagnostic) = proverb_elab::check_core(&resolved, &core).unwrap();
+        assert_eq!(
+            diagnostic.code,
+            proverb_elab::codes::PROOF_NOT_FOUND,
+            "{diagnostic:?}"
+        );
+        let source = resolved.world.file(file);
+        assert_eq!(
+            diagnostic.primary.span.start as usize,
+            source.text.rfind("(c)").unwrap()
+        );
+    }
+}
+
+const SCOPE_PRELUDE: &str = r#"
+logic fn known(n: Nat) -> Prop { n === n }
+fn learn(n: u32) -> () gives(@(known(n))) {
+    rewrite known(n) => (n === n) using unfold!(known(n));
+}
+"#;
+
+#[test]
+fn generic_nested_scopes_and_terminal_proof_paths_check_end_to_end() {
+    let (core, diagnostics) = elaborate(include_str!("generic-proof-control.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn nested_runtime_proofs_see_current_calls_and_explicitly_exported_values() {
+    for body in [
+        "learn(n); { prove(known(n)); }; prove(known(n));",
+        "{ learn(n); prove(known(n)); };",
+        "let h = { rewrite known(n) => (n === n) using unfold!(known(n)); prove(known(n)) }; prove(known(n)) by h;",
+        "let h: @(known(n)) = { rewrite known(n) => (n === n) using unfold!(known(n)); prove(known(n)) }; prove(known(n)) by h;",
+        "let h: @(known(n)) = { rewrite known(n) => (n === n) using unfold!(known(n)); prove(known(n)) }; { prove(known(n)) by h; }; prove(known(n)) by h;",
+    ] {
+        let (core, diagnostics) = elaborate(&format!("{SCOPE_PRELUDE} fn f(n: u32) {{ {body} }}"));
+        assert!(diagnostics.is_empty(), "{body}\n{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
+fn anonymous_call_and_prove_facts_end_at_the_source_block() {
+    for body in [
+        "{ learn(n); }; prove(known(n));",
+        "{ rewrite known(n) => (n === n) using unfold!(known(n)); prove(known(n)); }; prove(known(n));",
+        "{ let hidden: @(known(n)) = { rewrite known(n) => (n === n) using unfold!(known(n)); _ }; }; prove(known(n));",
+        "{ rewrite known(n) => (n === n) using unfold!(known(n)); }; prove(known(n));",
+    ] {
+        let (core, diagnostics) = elaborate(&format!("{SCOPE_PRELUDE} fn f(n: u32) {{ {body} }}"));
+        assert_eq!(core.diags.len(), 1, "{body}\n{diagnostics}");
+        assert_eq!(
+            core.diags[0].1.code,
+            proverb_elab::codes::PROOF_NOT_FOUND,
+            "{body}\n{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn return_guarantees_do_not_use_facts_from_completed_inner_blocks() {
+    let (core, diagnostics) = elaborate(&format!(
+        "{SCOPE_PRELUDE} fn f(n: u32) -> () gives(@(known(n))) {{ {{ learn(n); }}; }}"
+    ));
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(
+        core.diags[0].1.code,
+        proverb_elab::codes::PROOF_NOT_FOUND,
+        "{diagnostics}"
+    );
+    let (core, diagnostics) = elaborate(&format!(
+        "{SCOPE_PRELUDE} fn f(n: u32) -> () gives(@(known(n))) {{ let h: @(known(n)) = {{ rewrite known(n) => (n === n) using unfold!(known(n)); _ }}; }}"
+    ));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn terminal_branch_proofs_use_only_their_own_facts_and_scope() {
+    let source = format!(
+        "{SCOPE_PRELUDE} fn f(n: u32, choose: bool) -> () gives(@(known(n))) {{ if choose {{ learn(n); prove(known(n)); return; }} else {{ learn(n); prove(known(n)); return; }} }}"
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (core, diagnostics) = elaborate(&source.replace("else { learn(n);", "else {"));
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(
+        core.diags[0].1.code,
+        proverb_elab::codes::PROOF_NOT_FOUND,
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn a_surviving_control_guard_keeps_its_original_capture() {
+    let source =
+        "fn f(choose: bool) { if choose { return; } else {} let h: @(choose === false) = _; }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let source = "fn f(input: bool) { let mut choose = input; if choose { return; } else {} choose = true; let h: @(choose === false) = _; }";
+    let (core, diagnostics) = elaborate(source);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(
+        core.diags[0].1.code,
+        proverb_elab::codes::PROOF_NOT_FOUND,
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn nested_control_guards_preserve_only_their_primitive_dependencies() {
+    for source in [
+        "fn f(c: bool) { { if c { return; } else {} }; let h: @(c === false) = _; }",
+        "fn f(n: u32,m: u32) { { if n < m { return; } else {} }; let h: @(m <= n) = _; }",
+        "fn f(c: bool) { let old = c; let mut c = c; { if c { return; } else {} }; c = true; let h: @(old === false) = _; }",
+    ] {
+        let (core, diagnostics) = elaborate(source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+    let source = "fn f(c: bool) { let mut c = c; { if c { return; } else {} }; c = true; let h: @(c === false) = _; }";
+    let (core, diagnostics) = elaborate(source);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(
+        core.diags[0].1.code,
+        proverb_elab::codes::PROOF_NOT_FOUND,
+        "{diagnostics}"
+    );
+    let (core, diagnostics) = elaborate(&format!(
+        "{SCOPE_PRELUDE} fn f(n:u32,c:bool) {{ {{ learn(n); if c {{ return; }} else {{}} }}; prove(known(n)); }}"
+    ));
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(
+        core.diags[0].1.code,
+        proverb_elab::codes::PROOF_NOT_FOUND,
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn runtime_proof_statements_follow_their_actual_local_and_call_contexts() {
     let (core, diagnostics) = elaborate(include_str!("generic-proof-sequence.prvb"));
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -819,13 +1040,21 @@ fn consecutive_typed_calls_preserve_each_results_distinct_capture() {
 }
 
 #[test]
-fn typed_calls_inside_branches_preserve_argument_and_continuation_captures() {
+fn typed_calls_inside_branches_keep_guarantees_until_the_branch_ends() {
     let source = format!(
-        "{RUNTIME_POST}\nfn choose(n: u32, b: bool) -> (r: u32) gives(@(r === model(n))) {{ let answer = if b {{ keep(n) }} else {{ keep(n) }}; answer }}"
+        "{RUNTIME_POST}\nfn choose(n: u32, b: bool) -> (r: u32) gives(@(r === model(n))) {{ if b {{ keep(n) }} else {{ keep(n) }} }}"
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
+    // Anonymous guarantees do not leave the source blocks that learned them.
+    let after_blocks = source.replace(
+        "{ if b { keep(n) } else { keep(n) } }",
+        "{ let answer = if b { keep(n) } else { keep(n) }; answer }",
+    );
+    let (bad, diagnostics) = elaborate(&after_blocks);
+    assert_eq!(bad.diags.len(), 1, "{diagnostics}");
+    assert_eq!(bad.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
     let (bad, diagnostics) = elaborate(&source.replace("else { keep(n) }", "else { keep(7) }"));
     assert_eq!(bad.diags.len(), 1, "{diagnostics}");
     assert_eq!(bad.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);

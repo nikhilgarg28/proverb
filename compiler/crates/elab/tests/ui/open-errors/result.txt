@@ -22,13 +22,12 @@ error[P0305]: `w.t` is moved out on one path and not on another
 help: move `w.t` on every path, or give it a value again before the paths meet
 
 error[P0306]: `w` is held by `&mut`, and `w.t` is moved out when the function returns
-  --> app/main.prvb:34:1
+  --> app/main.prvb:33:5
    |
 32 |     let old = w.t;
    |               --- `w.t` is moved out here
-...
-34 | }
-   | ^ the function returns here
+33 |     old
+   |     ^^^ the function returns here
    |
    = a place held by `&mut` belongs to the caller, who gets it back whole
 help: give `w.t` a value before returning

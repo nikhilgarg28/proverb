@@ -1,0 +1,38 @@
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
+fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
+    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));
+    x
+}
+fn early<T: ?Discard>(x: T,choose: bool) -> (r: T)
+    gives(@(same<ModelOf<T>>(x,r))) {
+    if choose {
+        let result = identity<T>(x);
+        let equation = unfold!(same<ModelOf<T>>(result,result));
+        rewrite same<ModelOf<T>>(result,result) => (result === result) using equation;
+        prove(same<ModelOf<T>>(result,result));
+        return result;
+    } else {
+        let result = identity<T>(x);
+        prove(same<ModelOf<T>>(result,result)) by {
+            rewrite same<ModelOf<T>>(result,result) => (result === result) using unfold!(same<ModelOf<T>>(result,result));
+            _
+        };
+        result
+    }
+}
+fn scoped<T: Copy>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
+    let result = identity<T>(x);
+    {
+        let inner = identity<T>(result);
+        rewrite same<ModelOf<T>>(inner,inner) => (inner === inner) using unfold!(same<ModelOf<T>>(inner,inner));
+        prove(same<ModelOf<T>>(inner,inner));
+    };
+    let exported: @(same<ModelOf<T>>(result,result)) = {
+        rewrite same<ModelOf<T>>(result,result) => (result === result) using unfold!(same<ModelOf<T>>(result,result));
+        _
+    };
+    prove(same<ModelOf<T>>(result,result)) by exported;
+    result
+}
+fn main() -> u32 { scoped<u32>(early<u32>(early<u32>(42,true),false)) }

@@ -128,6 +128,8 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "logical-unfolding.prvb",
         "unfold-equations.prvb",
         "generic-unfold-equations.prvb",
+        "generic-proof-sequence.prvb",
+        "generic-proof-control.prvb",
     ] {
         let text =
             fs::read_to_string(root.join("compiler/crates/elab/tests").join(fixture)).ok()?;

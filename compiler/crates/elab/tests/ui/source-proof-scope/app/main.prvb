@@ -1,0 +1,12 @@
+trait A { fn check(c: bool); }
+trait B { fn check(c: bool); }
+struct S {}
+impl A for S {
+    fn check(c: bool) { assert(c); prove(c); }
+}
+impl B for S {
+    fn check(c: bool) {
+        { assert(c); }
+        prove(c);
+    }
+}

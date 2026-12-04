@@ -16,6 +16,7 @@ pub mod linear;
 pub mod logical_witness;
 pub mod proof_kernel;
 pub mod search;
+pub mod source_fact_scope;
 pub mod store;
 pub mod syntax;
 pub mod typed_postcondition;

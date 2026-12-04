@@ -267,6 +267,14 @@ pub fn load(
     if !elaborated.diags.is_empty() {
         return Err(Failure::reported());
     }
+    if elaborated.has_source_fact_scopes()
+        && let Some((file, diagnostic)) = timings.measure("source-proof-scopes", || {
+            proverb_elab::check_core(&resolved, &elaborated)
+        })
+    {
+        report_source(&resolved, file.0 as usize, &diagnostic, options.json);
+        return Err(Failure::reported());
+    }
     let locations = elaborated
         .source_declarations()
         .filter_map(|(name, file, node)| {

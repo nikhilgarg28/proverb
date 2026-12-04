@@ -511,59 +511,63 @@
           {
             "Block": [
               {
-                "Unpack": "p"
-              },
-              {
-                "Hold": [
-                  "a",
-                  "Mut",
+                "Block": [
                   {
-                    "Field": [
-                      "p",
-                      "x"
-                    ]
-                  }
-                ]
-              },
-              {
-                "Var": [
-                  "_t0",
-                  {
-                    "Int": 32
-                  }
-                ]
-              },
-              {
-                "Assign": [
-                  {
-                    "Loc": "_t0"
+                    "Unpack": "p"
                   },
                   {
-                    "Use": {
-                      "Move": {
-                        "Loc": "a"
+                    "Hold": [
+                      "a",
+                      "Mut",
+                      {
+                        "Field": [
+                          "p",
+                          "x"
+                        ]
                       }
-                    }
-                  }
-                ]
-              },
-              {
-                "Assign": [
-                  {
-                    "Loc": "a"
+                    ]
                   },
                   {
-                    "Use": {
-                      "Nat": 3
-                    }
+                    "Var": [
+                      "_t0",
+                      {
+                        "Int": 32
+                      }
+                    ]
+                  },
+                  {
+                    "Assign": [
+                      {
+                        "Loc": "_t0"
+                      },
+                      {
+                        "Use": {
+                          "Move": {
+                            "Loc": "a"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "Assign": [
+                      {
+                        "Loc": "a"
+                      },
+                      {
+                        "Use": {
+                          "Nat": 3
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "Release": "a"
+                  },
+                  {
+                    "Pack": "p"
                   }
                 ]
-              },
-              {
-                "Release": "a"
-              },
-              {
-                "Pack": "p"
               },
               {
                 "End": "_t0"
@@ -783,73 +787,77 @@
           {
             "Block": [
               {
-                "Unpack": "h"
-              },
-              {
-                "Hold": [
-                  "r",
-                  "Mut",
+                "Block": [
                   {
-                    "Field": [
-                      "h",
-                      "t"
+                    "Unpack": "h"
+                  },
+                  {
+                    "Hold": [
+                      "r",
+                      "Mut",
+                      {
+                        "Field": [
+                          "h",
+                          "t"
+                        ]
+                      }
                     ]
-                  }
-                ]
-              },
-              {
-                "Var": [
-                  "taken",
-                  {
-                    "Named": "Ticket"
-                  }
-                ]
-              },
-              {
-                "Assign": [
-                  {
-                    "Loc": "taken"
                   },
                   {
-                    "Use": {
-                      "Move": {
-                        "Loc": "r"
+                    "Var": [
+                      "taken",
+                      {
+                        "Named": "Ticket"
                       }
-                    }
-                  }
-                ]
-              },
-              {
-                "Assign": [
-                  {
-                    "Loc": "r"
+                    ]
                   },
                   {
-                    "Use": {
-                      "Move": {
-                        "Loc": "t"
-                      }
-                    }
-                  }
-                ]
-              },
-              {
-                "Release": "r"
-              },
-              {
-                "Pack": "h"
-              },
-              {
-                "Assign": [
-                  {
-                    "Loc": "old"
-                  },
-                  {
-                    "Use": {
-                      "Move": {
+                    "Assign": [
+                      {
                         "Loc": "taken"
+                      },
+                      {
+                        "Use": {
+                          "Move": {
+                            "Loc": "r"
+                          }
+                        }
                       }
-                    }
+                    ]
+                  },
+                  {
+                    "Assign": [
+                      {
+                        "Loc": "r"
+                      },
+                      {
+                        "Use": {
+                          "Move": {
+                            "Loc": "t"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "Release": "r"
+                  },
+                  {
+                    "Pack": "h"
+                  },
+                  {
+                    "Assign": [
+                      {
+                        "Loc": "old"
+                      },
+                      {
+                        "Use": {
+                          "Move": {
+                            "Loc": "taken"
+                          }
+                        }
+                      }
+                    ]
                   }
                 ]
               },
@@ -1210,153 +1218,157 @@
                   {
                     "Block": [
                       {
-                        "Unpack": "p"
-                      },
-                      {
-                        "Hold": [
-                          "a",
-                          "Mut",
+                        "Block": [
                           {
-                            "Field": [
-                              "p",
-                              "x"
-                            ]
-                          }
-                        ]
-                      },
-                      {
-                        "Var": [
-                          "_t1",
-                          {
-                            "Int": 32
-                          }
-                        ]
-                      },
-                      {
-                        "Assign": [
-                          {
-                            "Loc": "_t1"
+                            "Unpack": "p"
                           },
                           {
-                            "Prim": [
-                              "add",
+                            "Hold": [
+                              "a",
+                              "Mut",
                               {
-                                "Copy": {
-                                  "Loc": "a"
-                                }
-                              },
-                              {
-                                "Nat": 1
+                                "Field": [
+                                  "p",
+                                  "x"
+                                ]
                               }
                             ]
-                          }
-                        ]
-                      },
-                      {
-                        "Var": [
-                          "_t2",
-                          {
-                            "Int": 32
-                          }
-                        ]
-                      },
-                      {
-                        "Assign": [
-                          {
-                            "Loc": "_t2"
                           },
                           {
-                            "Use": {
-                              "Move": {
-                                "Loc": "a"
+                            "Var": [
+                              "_t1",
+                              {
+                                "Int": 32
                               }
-                            }
-                          }
-                        ]
-                      },
-                      {
-                        "Assign": [
-                          {
-                            "Loc": "a"
+                            ]
                           },
                           {
-                            "Use": {
-                              "Move": {
+                            "Assign": [
+                              {
                                 "Loc": "_t1"
-                              }
-                            }
-                          }
-                        ]
-                      },
-                      {
-                        "Var": [
-                          "_t3",
-                          {
-                            "Int": 32
-                          }
-                        ]
-                      },
-                      {
-                        "Assign": [
-                          {
-                            "Loc": "_t3"
-                          },
-                          {
-                            "Prim": [
-                              "add",
-                              {
-                                "Copy": {
-                                  "Loc": "i"
-                                }
                               },
                               {
-                                "Nat": 1
+                                "Prim": [
+                                  "add",
+                                  {
+                                    "Copy": {
+                                      "Loc": "a"
+                                    }
+                                  },
+                                  {
+                                    "Nat": 1
+                                  }
+                                ]
                               }
                             ]
-                          }
-                        ]
-                      },
-                      {
-                        "Var": [
-                          "_t4",
-                          {
-                            "Int": 32
-                          }
-                        ]
-                      },
-                      {
-                        "Assign": [
-                          {
-                            "Loc": "_t4"
                           },
                           {
-                            "Use": {
-                              "Move": {
-                                "Loc": "i"
+                            "Var": [
+                              "_t2",
+                              {
+                                "Int": 32
                               }
-                            }
-                          }
-                        ]
-                      },
-                      {
-                        "Assign": [
-                          {
-                            "Loc": "i"
+                            ]
                           },
                           {
-                            "Use": {
-                              "Move": {
+                            "Assign": [
+                              {
+                                "Loc": "_t2"
+                              },
+                              {
+                                "Use": {
+                                  "Move": {
+                                    "Loc": "a"
+                                  }
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "Assign": [
+                              {
+                                "Loc": "a"
+                              },
+                              {
+                                "Use": {
+                                  "Move": {
+                                    "Loc": "_t1"
+                                  }
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "Var": [
+                              "_t3",
+                              {
+                                "Int": 32
+                              }
+                            ]
+                          },
+                          {
+                            "Assign": [
+                              {
                                 "Loc": "_t3"
+                              },
+                              {
+                                "Prim": [
+                                  "add",
+                                  {
+                                    "Copy": {
+                                      "Loc": "i"
+                                    }
+                                  },
+                                  {
+                                    "Nat": 1
+                                  }
+                                ]
                               }
-                            }
+                            ]
+                          },
+                          {
+                            "Var": [
+                              "_t4",
+                              {
+                                "Int": 32
+                              }
+                            ]
+                          },
+                          {
+                            "Assign": [
+                              {
+                                "Loc": "_t4"
+                              },
+                              {
+                                "Use": {
+                                  "Move": {
+                                    "Loc": "i"
+                                  }
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "Assign": [
+                              {
+                                "Loc": "i"
+                              },
+                              {
+                                "Use": {
+                                  "Move": {
+                                    "Loc": "_t3"
+                                  }
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "Release": "a"
+                          },
+                          {
+                            "Pack": "p"
                           }
                         ]
-                      },
-                      {
-                        "Release": "a"
-                      },
-                      {
-                        "Pack": "p"
                       },
                       {
                         "End": "_t4"

@@ -26,3 +26,11 @@ root = "ProofKernelMain"
 [[lean_exe]]
 name = "proof-plan"
 root = "ProofPlanMain"
+
+[[lean_exe]]
+name = "proof-control"
+root = "ProofControlMain"
+
+[[lean_exe]]
+name = "source-fact-scope"
+root = "SourceFactScopeMain"
