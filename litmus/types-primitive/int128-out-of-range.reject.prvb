@@ -1,0 +1,4 @@
+//~ question: Is one past the maximum of `u128` rejected?
+//~ spec: types.primitive, types.literal.range
+//~ rfc: 0009
+fn too_large() -> u128 { 340282366920938463463374607431768211456 } //~ error[P0207]: is not a value of `u128`
