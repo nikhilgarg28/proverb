@@ -2,6 +2,70 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn enum_matches_carry_payload_evidence_through_loops() {
+    let (core, diagnostics) = elaborate(include_str!("generic-enum-loops.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn enum_loop_guards_reject_changed_values_and_lexical_fact_escape() {
+    let source = r#"
+        #[derive(Copy)] enum Choice { One(u32), Other(u32) }
+        fn bad(x:Choice)->u32 {
+            let mut current=x;
+            loop {
+                match current {
+                    Choice::One(n) => {
+                        let expected=Choice::One(n);
+                        current=Choice::Other(n);
+                        let h=prove(current === expected);
+                        return 0;
+                    },
+                    Choice::Other(n) => return 0,
+                };
+            }
+        }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(
+        !diagnostics.is_empty() || proverb_core::check_program(&core.program).is_err(),
+        "a loop arm guard was retargeted to the overwritten enum"
+    );
+    let (core, diagnostics) =
+        elaborate(&source.replace("current=Choice::Other(n);", "current=Choice::One(n);"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let source = r#"
+        #[derive(Copy)] enum Choice { One(u32), Other(u32) }
+        logic fn P()->Prop { 0 === 0 }
+        fn learn()->u32 gives(@(P())) {
+            rewrite P() => 0 === 0 using unfold!(P());
+            0
+        }
+        fn bad(x:Choice)->u32 {
+            loop {
+                match x {
+                    Choice::One(n) => { learn(); break; },
+                    Choice::Other(n) => { learn(); break; },
+                };
+            }
+            prove(P());
+            0
+        }
+    "#;
+    let (_, diagnostics) = elaborate(source);
+    assert!(
+        !diagnostics.is_empty(),
+        "anonymous facts escaped both enum arms and the loop"
+    );
+    let (core, diagnostics) = elaborate(&source.replace("prove(P());", ""));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
 fn enum_pattern_payloads_and_constructor_equations_support_generic_proofs() {
     let (core, diagnostics) = elaborate(include_str!("generic-enum-matches.prvb"));
     assert!(diagnostics.is_empty(), "{diagnostics}");

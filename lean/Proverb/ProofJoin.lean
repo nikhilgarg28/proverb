@@ -647,8 +647,8 @@ Old model binders and explicit proof captures never disappear or retarget.
 New runtime binders are reconstructed from matching actual model origins and
 checked on every edge; private branch facts are not promoted to source facts.
 Lexical event replay remains explicit via applyEvent. -/
-def FlowState.advanceStraight (flow : FlowState) (env : Lean.Environment)
-    (definitions : List ProofKernel.Definition) (next : List ProofControl.SourcePoint) : Except String FlowState := do
+private def FlowState.advanceRuntime (flow : FlowState) (env : Lean.Environment)
+    (definitions : List ProofKernel.Definition) (next : List ProofControl.SourcePoint) (enumArm : Bool) : Except String FlowState := do
   unless !next.isEmpty && next.length == flow.predecessors.length && next.length == flow.joined.edges.length do
     throw "proof join: persistent continuation changes predecessor count"
   let first := next.head!
@@ -678,13 +678,16 @@ def FlowState.advanceStraight (flow : FlowState) (env : Lean.Environment)
     id := first.id,boundary := first.boundary,source := {oldView with facts := retained}}}
   for (origin,index) in shape.zipIdx do
     match origin with
-    | .callResult .. | .callGuarantee .. | .comparisonResult .. | .comparisonFacts .. => pure ()
+    | .callResult .. | .callGuarantee .. | .comparisonResult .. | .comparisonFacts .. =>
+      if enumArm then throw "proof join: match entry includes an unrelated runtime binder"
+    | .enumPayload .. | .enumGuard .. =>
+      unless enumArm do throw "proof join: match entry requires explicit arm transport"
     | _ => throw "proof join: continuing source branches are not represented by straight-line advance"
     let domains := suffixes.map fun suffix => shift (suffix.length - index) suffix[index]!.domain
     let domain ← abstractImages joined.edges domains
     let arguments := suffixes.map fun suffix => (ProofKernel.Term.bound (suffix.length - 1 - index))
     joined ← joined.extend env definitions {origin,domain} arguments
-    let isFact := match origin with | .callGuarantee .. | .comparisonFacts .. => true | _ => false
+    let isFact := match origin with | .callGuarantee .. | .comparisonFacts .. | .enumGuard .. => true | _ => false
     if isFact && next.all (fun p => p.source.facts.any (·.origin == .runtime origin)) then
       let view := joined.point.source
       joined := {joined with point := {joined.point with source := {view with
@@ -711,6 +714,30 @@ def FlowState.advanceStraight (flow : FlowState) (env : Lean.Environment)
     readable := readable ++ [binding.name]
   joined := {joined with point := {joined.point with kernel := {joined.point.kernel with locals,readable}}}
   return {joined,predecessors := next}
+
+/-- Ordinary advancement cannot cross a match boundary implicitly. -/
+def FlowState.advanceStraight (flow : FlowState) (env : Lean.Environment)
+    (definitions : List ProofKernel.Definition) (next : List ProofControl.SourcePoint) : Except String FlowState :=
+  flow.advanceRuntime env definitions next false
+
+/-- Enter the actual payload telescope followed by the selected-constructor
+premise. Every binder and image is checked; no arbitrary body fact is promoted. -/
+def FlowState.enterEnumBranch (flow : FlowState) (env : Lean.Environment)
+    (definitions : List ProofKernel.Definition) (next : List ProofControl.SourcePoint) : Except String FlowState := do
+  for (previous,following) in flow.predecessors.zip next do
+    let suffix := following.kernel.telescope.drop previous.kernel.telescope.length
+    let some guard := suffix.getLast? | throw "proof join: match entry has no constructor premise"
+    let .enumGuard path tag := guard.origin | throw "proof join: match entry ends with a different premise"
+    unless following.boundary.phase == .before &&
+        (path ++ [TypedPostcondition.PathStep.arm tag]).isPrefixOf following.boundary.path do
+      throw "proof join: match entry is outside its actual arm"
+    let mut names := []
+    for binder in suffix.dropLast do
+      let .enumPayload actual variant name _ := binder.origin | throw "proof join: match entry contains a non-payload binder"
+      unless actual == path && variant == tag && !names.contains name do
+        throw "proof join: match payload origins differ or repeat"
+      names := name :: names
+  flow.advanceRuntime env definitions next true
 
 /-- Proof/binding/rewrite events are checked once in the shared source context;
 the edge substitution remains available for ordinary final certificate checking. -/

@@ -168,9 +168,14 @@ arms, exact payload binding, changed tags/values, incomplete coverage and forged
 selected-variant premises. The control adapter compares terminal enum-arm
 contexts from source; the ordinary certificate/kernel and source-scope corpora
 include the complete source fixture. Continuing source enum matches have focused
-integration coverage rather than exact control-adapter comparison. Enum matches
-in loop-bearing typed functions remain unsupported by the loop adapter. Logical
-match expressions and bare aggregate-contract routing are separate gaps.
+integration coverage rather than exact control-adapter comparison. The loop adapter now compares enum matching and actual payload/constructor
+telescopes, including source-produced terminal matches, backedges, breaks and
+matches after loops. Its new `enum-loop` generator plants independent false
+certificates under a loop cutpoint; every generated arm returns, so generated
+cases alone do not cover backedges. The source fixture supplies that integration
+coverage. Fixed native/Rust enum-arm transport tests reject wrong models and
+arm scopes. Continuing shared-value enum matches in loop-bearing source, logical
+match expressions and bare aggregate-contract routing remain separate gaps.
 `RuntimeModelTests.lean` and `RuntimeModelCoreTests.lean` cover nested/phantom
 arguments, physical renaming, unused malformed metadata and checked source-point
 type inference. Export/decode round-trip tests retain origin metadata.

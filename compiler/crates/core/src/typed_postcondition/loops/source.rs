@@ -193,7 +193,7 @@ fn active_arms(point: &Point) -> Vec<Vec<usize>> {
         .binders
         .iter()
         .filter_map(|b| {
-            if matches!(b.origin, Origin::BranchGuard(_))
+            if matches!(b.origin, Origin::BranchGuard(_) | Origin::EnumGuard(_))
                 && point.boundary.path.starts_with(&b.path)
                 && point.boundary.path.len() > b.path.len()
             {
@@ -308,7 +308,7 @@ impl Context {
             ) {
                 return Err("loop source: loop head needs explicit kept specialization".into());
             }
-            if matches!(binder.origin, Origin::BranchGuard(_))
+            if matches!(binder.origin, Origin::BranchGuard(_) | Origin::EnumGuard(_))
                 && !(next.boundary.path.starts_with(&binder.path)
                     && next.boundary.path.len() > binder.path.len())
             {
