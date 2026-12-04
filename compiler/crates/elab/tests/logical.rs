@@ -2,6 +2,88 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn enum_pattern_payloads_and_constructor_equations_support_generic_proofs() {
+    let (core, diagnostics) = elaborate(include_str!("generic-enum-matches.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn enum_pattern_equations_reject_changed_tags_and_payloads() {
+    let source = include_str!("generic-enum-matches.prvb");
+    for changed in [
+        source.replace("let y=Choice::One(n);", "let y=Choice::Other(n);"),
+        source.replace("let y=Choice::One(n);", "let y=Choice::One(7);"),
+        source.replace(
+            "Choice::One(n) => Choice::One(n),",
+            "Choice::One(n) => Choice::Other(n),",
+        ),
+        source.replace(
+            "Split::Left(n) => Split::Left(n),",
+            "Split::Left(n) => Split::Right(n),",
+        ),
+    ] {
+        assert_ne!(changed, source);
+        let (core, diagnostics) = elaborate(&changed);
+        assert!(
+            !diagnostics.is_empty() || proverb_core::check_program(&core.program).is_err(),
+            "a changed enum tag or payload retained its certificate"
+        );
+    }
+}
+
+#[test]
+fn enum_selected_constructor_cannot_be_replaced_by_a_different_tag() {
+    let source = r#"
+        #[derive(Copy)] enum Choice { Empty, One(u32), Other(u32) }
+        fn bad(x:Choice)->(r:Choice) gives(@(x === r)) {
+            let captured=prove(x === x);
+            match x {
+                Choice::Empty => Choice::Empty,
+                Choice::One(n) => Choice::Other(n),
+                Choice::Other(n) => Choice::Other(n),
+            }
+        }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(
+        !diagnostics.is_empty() || proverb_core::check_program(&core.program).is_err(),
+        "a wrong selected-variant equation accepted a changed runtime tag"
+    );
+    let (core, diagnostics) = elaborate(&source.replace(
+        "Choice::One(n) => Choice::Other(n)",
+        "Choice::One(n) => Choice::One(n)",
+    ));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn enum_arms_cannot_export_unnamed_call_facts() {
+    let source = r#"
+        #[derive(Copy)] enum Choice { Left(u32), Right(u32) }
+        logic fn P()->Prop { 0 === 0 }
+        fn learn()->u32 gives(@(P())) {
+            rewrite P() => 0 === 0 using unfold!(P());
+            0
+        }
+        fn bad(x:Choice)->u32 {
+            match x {
+                Choice::Left(n) => { learn(); },
+                Choice::Right(n) => { learn(); },
+            };
+            prove(P());
+            0
+        }
+    "#;
+    let (_, diagnostics) = elaborate(source);
+    assert!(!diagnostics.is_empty(), "anonymous facts escaped enum arms");
+    let (core, diagnostics) = elaborate(&source.replace("prove(P());", ""));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
 fn enum_models_support_generic_contracts_construction_and_carried_proofs() {
     let (core, diagnostics) = elaborate(include_str!("generic-enum-models.prvb"));
     assert!(diagnostics.is_empty(), "{diagnostics}");

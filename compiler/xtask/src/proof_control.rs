@@ -460,7 +460,7 @@ fn rust(request: &Value) -> Result<Value, String> {
         let locals=s.locals.iter().map(|(n,c)|json!({"name":n,"type":c.ty,"value":c.value,"readable":c.readable})).collect::<Vec<_>>();
         let models=s.models.iter().map(|(n,t)|json!([n,t])).collect::<Vec<_>>();
         let facts=p.source.facts.iter().map(|f|{
-            let origin=match &f.origin{FactOrigin::Runtime{origin,..}=>json!({"kind":"runtime","category":match origin {control::Origin::CallGuarantee=>"call",control::Origin::ComparisonFacts=>"comparison",control::Origin::BranchGuard(_)=>"guard",_=>"invalid"}}),FactOrigin::JoinValue(site,name)=>json!({"kind":"joinValue","site":site,"name":name}),FactOrigin::Named(id)=>json!({"kind":"named","id":id}),FactOrigin::Anonymous(id)=>json!({"kind":"anonymous","id":id})};
+            let origin=match &f.origin{FactOrigin::Runtime{origin,..}=>json!({"kind":"runtime","category":match origin {control::Origin::CallGuarantee=>"call",control::Origin::ComparisonFacts=>"comparison",control::Origin::BranchGuard(_)=>"guard",control::Origin::EnumGuard(_)=>"enumGuard",_=>"invalid"}}),FactOrigin::JoinValue(site,name)=>json!({"kind":"joinValue","site":site,"name":name}),FactOrigin::Named(id)=>json!({"kind":"named","id":id}),FactOrigin::Anonymous(id)=>json!({"kind":"anonymous","id":id})};
             json!({"origin":origin,"owner":f.owner,"type":f.ty,"proof":f.proof})
         }).collect::<Vec<_>>();
         let rewrites=p.source.rewrites.iter().map(|r|json!({"id":r.id,"owner":r.owner,"model":r.model,"left":r.left,"right":r.right,"proof":r.proof})).collect::<Vec<_>>();
@@ -556,6 +556,69 @@ pub fn compare(root: &Path, count: usize) -> bool {
         let mut input = child.0.stdin.take().unwrap();
         let mut output = BufReader::new(child.0.stdout.take().unwrap());
         let mut requests = (0..count).map(generated).collect::<Vec<_>>();
+        // Compare actual enum payload/guard contexts on terminal source arms.
+        // Shared continuations have their separate source join/certificate tests.
+        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(
+            include_str!("../../crates/elab/tests/generic-enum-matches.prvb"),
+        ));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+        if resolved.errors() != 0 || checked.errors() != 0 || !elaborated.diags.is_empty() {
+            return Err("enum match comparison source did not elaborate".into());
+        }
+        fn returns(code: &Stmt, path: &mut Vec<usize>, out: &mut Vec<Value>) {
+            match code {
+                Stmt::Ret(..) => out.push(site(path, "before", out.len() as u32)),
+                Stmt::Block(statements) => {
+                    for (index, code) in statements.iter().enumerate() {
+                        path.push(index);
+                        returns(code, path, out);
+                        path.pop();
+                    }
+                }
+                Stmt::CaseE(_, arms) => {
+                    for (index, arm) in arms.iter().enumerate() {
+                        path.push(index);
+                        returns(&arm.body, path, out);
+                        path.pop();
+                    }
+                }
+                Stmt::Ite(_, yes, no) => {
+                    for (index, code) in [yes, no].into_iter().enumerate() {
+                        path.push(index);
+                        returns(code, path, out);
+                        path.pop();
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (function, parameters, bounds) in elaborated
+            .program
+            .fns
+            .iter()
+            .map(|f| (f, &[][..], &[][..]))
+            .chain(
+                elaborated
+                    .program
+                    .generics
+                    .functions
+                    .iter()
+                    .map(|g| (&g.definition, g.parameters.as_slice(), g.bounds.as_slice())),
+            )
+        {
+            if function.typed_postcondition.is_none() {
+                continue;
+            }
+            let Some(body) = &function.body else {
+                continue;
+            };
+            let mut events = vec![];
+            returns(body, &mut vec![], &mut events);
+            if events.len() > 1 {
+                requests.push((json!({"program":elaborated.program,"function":function,"parameters":parameters,"bounds":bounds,"events":events}),true));
+            }
+        }
         requests.extend((0..3).map(generic));
         requests.extend((0..count / 2).map(common));
         requests.extend((0..count / 2).map(persistent));
@@ -638,7 +701,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
     match result {
         Ok((total, accepted)) => {
             println!(
-                "proof control: {total} requests, {accepted} exact contexts compared, 0 disagreements; lexical scopes, terminal branches, binary conditional joins and persistent straight continuations; later forks and loops explicitly unsupported"
+                "proof control: {total} requests, {accepted} exact contexts compared, 0 disagreements; lexical scopes, terminal Boolean/enum branches, binary conditional joins and persistent straight continuations; later forks and loops explicitly unsupported"
             );
             true
         }

@@ -1270,3 +1270,59 @@ wall medians are 185.6/127.5 ms, with no speedup claim from noisy timings. The n
 enum fixture costs 150,486,525 instructions and 23.1 ms median. Its baseline
 rejects, so that cheaper failure does not check equivalent work. Long-loop
 stress was not repeated. These are compiler costs, not runtime measurements.
+
+
+### 2026-12-04, P3 proof-bearing enum matches
+
+Typed certificates now cover exhaustive enum matches in non-loop functions.
+Each actual arm binds its declaration's payload models and the equation that
+the scrutinee selected that constructor. Declaration order determines the
+obligation; original arm order still determines source paths. Terminal arms,
+continuing matches, generic payloads and lawful non-Copy transfers are covered.
+Explicit core end statements remove payload locals. Selected-variant control
+facts survive nested blocks, while anonymous facts learned inside an arm do not
+escape its lexical scope.
+
+The source fixture reconstructs concrete Choice, generic Maybe<T> and linear
+Split<T> values, continues after a match and returns the observed payload. It
+executes through sanitized C, Cranelift and both LLVM optimization levels in
+development and release. Six positive core cases execute through the same
+matrix; forty-eight negative cases reject. The independent family also checks
+1,000 generated cases. Rejection tests cover changed tags/payloads, incomplete
+coverage, invalid arity, duplicate arms and forged certificates. Deliberately
+changing the selected-variant premise to the wrong constructor makes both Rust
+and native Lean tests falsely accept and fail; original checks are restored.
+
+Full workspace tests including docs, formatting and clippy pass, with 174
+logical tests, 34 generic execution tests and 36 core unit tests. The Lean suite
+and core comparison cover 834 fixed programs, 20,000 random programs, ten
+1,000-case certificate families and 20,000 search questions. Actual-kernel
+comparison checks 6,650 terms/2,297 accepted plus 267 direct contexts. Plan
+comparison checks 2,010 requests/1,822 exact contexts; loop comparison checks
+1,211/955 exact obligations/traces; control comparison checks 5,012/2,962;
+source-scope comparison checks 4,032 requests/2,018 accepted. All report zero
+disagreements. Native telescope, exact optional-plan erasure,
+payload cleanup and forged-guard tests pass. Repository checks retain 547 rules,
+362 examples, 108 issues, zero errors and two existing warnings.
+
+P2/P3 remain open for enum matches in loop-bearing typed functions and logical
+match expressions. The loop adapter retains that rejection. The control
+comparison includes terminal source enum arms; continuing matches instead have
+focused integration and actual-certificate coverage. Bare aggregate equality
+contracts can still enter the legacy proof path unless explicit proof syntax
+selects the typed path; the linear fixture explicitly captures x === x before
+moving x. Automatic routing remains P4 implementation work, not a new owner
+question. Associated/indexed/recursive/custom models, remaining generic
+interfaces, ownership and totality retain their tasks. The completion and parent
+reconciliation tasks remain open. Differential agreement and certificate
+rechecking are not a source-to-core preservation theorem.
+
+
+`perf/generic-proof-enum-matches.json` retains frozen e1ae73b/head hashes,
+exact sources, whole-source verdicts and raw same-machine samples. Ten existing
+accepted workloads change -0.262% to +0.999% elaboration instructions. Small-core
+checking changes 13,911,859 to 13,909,981 (-0.0135%). The paired 20-copy package
+changes 428,145,187 to 427,928,385 (-0.0506%), with the same 7,481 expected errors.
+The new match fixture costs 1,776,828,641 instructions and 195.6 ms median;
+the baseline rejects it, so its cheaper failure is not equivalent checking work.
+Long-loop stress was not repeated. These are compiler costs, not runtime speed.

@@ -93,6 +93,8 @@ impl Paths {
                 Origin::ComparisonResult(name)=>json!({"kind":"comparisonResult","path":path()?,"name":name}),
                 Origin::ComparisonFacts=>json!({"kind":"comparisonFacts","path":path()?}),
                 Origin::BranchGuard(value)=>json!({"kind":"guard","path":path()?,"value":value}),
+                Origin::EnumPayload {variant,name,ty}=>json!({"kind":"enumPayload","path":path()?,"variant":variant,"name":name,"type":ty}),
+                Origin::EnumGuard(variant)=>json!({"kind":"enumGuard","path":path()?,"variant":variant}),
                 Origin::LoopInvariant(label)=>json!({"kind":"invariant","path":path()?,"label":label}),
                 Origin::LoopValue(name)=>json!({"kind":"headValue","path":path()?,"name":name,"type":self.types.get(name).ok_or("trace comparison: missing head value type")?}),
                 Origin::LoopPremise(label)=>json!({"kind":"headPremise","path":path()?,"label":label}),

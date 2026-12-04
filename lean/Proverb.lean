@@ -23,3 +23,4 @@ import Proverb.MemberCertificateLitmus
 import Proverb.SignedModelLitmus
 import Proverb.AggregateModelLitmus
 import Proverb.EnumModelLitmus
+import Proverb.EnumMatchLitmus

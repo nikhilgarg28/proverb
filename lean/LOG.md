@@ -854,3 +854,31 @@ certificate families without disagreement; actual-kernel comparison checks
 6,636 terms, 2,288 accepted, and 259 direct contexts. Typed enum matches and
 logical match expressions remain unsupported. Ordinary runtime match execution
 in the source fixture does not close that gap or prove source preservation.
+
+
+### Proof-bearing non-loop enum matches
+
+EnumBranch independently derives an arm's payload telescope and selected
+constructor equation from the actual declaration. Typed postconditions and
+optional control traces quantify all arms in declaration order, while retaining
+the original core paths. Coverage, payload arity and binding uniqueness are
+checked. Payload cleanup follows explicit end statements; no implicit cleanup
+changes core continuation behavior. The source visibility layer recognizes the
+selected-variant equation as a control fact, without exporting anonymous facts
+learned inside an arm's lexical block.
+
+The family contributes 54 fixed and 1,000 generated cases. Terminal and
+continuing arms, out-of-order variants, exact tags/values, malformed coverage and
+forged witnesses are covered. A forged proof and body that both pretend a One
+arm selected Other are rejected using the actual pattern premise. Mutating that
+premise in Rust or native Lean makes the rejection regression fail; originals
+are restored. Native telescope, optional-plan erasure and payload cleanup tests
+pass. Source fixtures execute checked concrete/generic reconstruction and lawful
+non-Copy payload transfer through all three backends and both profiles.
+
+The control comparison includes terminal enum-arm contexts; continuing source
+matches have separate integration and kernel-certificate coverage. The loop
+adapter still rejects enum matching in loop-bearing typed functions. Logical
+match expressions and automatic typed routing for bare aggregate-equality
+contracts remain open. This is neither a source-parser comparison nor a
+source-to-core preservation theorem.

@@ -1,0 +1,94 @@
+//! Payload binders and selected-constructor equations from the real declaration.
+//! Neither source metadata nor a candidate certificate chooses the arm facts.
+use super::*;
+use crate::{Arm, Program};
+
+pub(super) struct Branch<'a> {
+    pub index: usize,
+    pub arm: &'a Arm,
+    pub types: Vec<Ty>,
+    pub domains: Vec<Term>,
+    pub equation: Term,
+}
+
+pub(super) fn derive<'a>(
+    program: &Program,
+    models: &Models,
+    ty: &Ty,
+    value: &Term,
+    arms: &'a [Arm],
+) -> Result<Vec<Branch<'a>>> {
+    let (shape, variants) = crate::runtime_model::enum_model(program, models, ty)?;
+    let tags = arms
+        .iter()
+        .map(|arm| &arm.variant)
+        .collect::<std::collections::BTreeSet<_>>();
+    if arms.len() != shape.variants.len() || tags.len() != arms.len() {
+        return Err("typed enum match: every declared variant must occur exactly once".into());
+    }
+    shape
+        .variants
+        .into_iter()
+        .zip(variants)
+        .map(|((tag, types), fields)| {
+            let (index, arm) = arms
+                .iter()
+                .enumerate()
+                .find(|(_, arm)| arm.variant == tag)
+                .ok_or("typed enum match: missing declared variant")?;
+            if arm.binds.len() != fields.len()
+                || arm
+                    .binds
+                    .iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    != arm.binds.len()
+            {
+                return Err(
+                    "typed enum match: payload bindings do not match the declared fields".into(),
+                );
+            }
+            let count = u32::try_from(fields.len())
+                .map_err(|_| "typed enum match: too many payload fields")?;
+            let domains = fields
+                .iter()
+                .enumerate()
+                .map(|(index, field)| crate::runtime_model::shift(field, index as u32, 0))
+                .collect::<Result<Vec<_>>>()?;
+            let models = models
+                .iter()
+                .map(|(name, model)| {
+                    Ok((name.clone(), crate::runtime_model::shift(model, count, 0)?))
+                })
+                .collect::<Result<Models>>()?;
+            let values = (0..count)
+                .map(|index| Term::Bound {
+                    index: count - 1 - index,
+                })
+                .collect::<Vec<_>>();
+            let constructed =
+                crate::runtime_model::variant_value(program, &models, ty, &tag, &values)?;
+            let model = crate::runtime_model::model_type(Some(program), &models, ty)?;
+            let equation = [
+                model,
+                crate::runtime_model::shift(value, count, 0)?,
+                constructed,
+            ]
+            .into_iter()
+            .fold(
+                Term::Constant {
+                    name: "Eq".into(),
+                    levels: vec![1],
+                },
+                app,
+            );
+            Ok(Branch {
+                index,
+                arm,
+                types,
+                domains,
+                equation,
+            })
+        })
+        .collect()
+}
