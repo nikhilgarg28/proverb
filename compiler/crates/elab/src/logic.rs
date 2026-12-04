@@ -11,6 +11,7 @@ mod control_sequence;
 mod equality;
 mod kept;
 mod opening;
+mod proof_exports;
 pub(crate) mod runtime;
 mod search;
 mod sequence;
@@ -170,6 +171,19 @@ pub(super) fn runtime_proof_statement(
     entry_proof_statement(n)
         || logical_call_statement(resolved, checked, body, file, n)
         || kept::assignment(resolved, file, n).is_some()
+}
+
+pub(super) fn proof_assignment_value<'a>(
+    resolved: &Resolved,
+    file: FileId,
+    statement: Node<'a>,
+) -> Option<Node<'a>> {
+    kept::assignment(resolved, file, statement)?;
+    let mut expression = children(statement).into_iter().next()?;
+    while expression.kind() == K::ParenExpr {
+        expression = children(expression).into_iter().next()?;
+    }
+    children(expression).into_iter().nth(1)
 }
 
 struct Context<'a> {

@@ -69,7 +69,10 @@ impl Markers {
         event: ProofEvent,
         taken: &mut FastSet<String>,
     ) -> Result<Stmt, String> {
-        if let ProofEvent::Statement(source) = event
+        if let ProofEvent::Statement(source)
+        | ProofEvent::Export {
+            statement: source, ..
+        } = event
             && !self.sources.insert(source)
         {
             return Err("a source proof was mapped more than once".into());
@@ -182,6 +185,7 @@ impl Markers {
                                     }
                                     ProofEvent::Return => {}
                                     ProofEvent::Statement(_)
+                                    | ProofEvent::Export { .. }
                                     | ProofEvent::Fork(_)
                                     | ProofEvent::Arm(..)
                                     | ProofEvent::Join(_)
@@ -383,6 +387,40 @@ mod tests {
         assert_eq!(result.sites.len(), 1);
         assert_eq!(result.sites[0].path, vec![0]);
         assert!(matches!(result.code.as_slice(), [Stmt::Ret(..)]));
+    }
+
+    #[test]
+    fn proof_export_and_statement_share_one_source_identity() {
+        let mut markers = Markers::default();
+        let mut taken = FastSet::default();
+        markers
+            .insert(
+                ProofEvent::Export {
+                    statement: 17,
+                    value: 23,
+                    target: 0,
+                },
+                &mut taken,
+            )
+            .unwrap();
+        assert!(markers.has_source(17));
+        assert!(
+            markers
+                .insert(ProofEvent::Statement(17), &mut taken)
+                .is_err()
+        );
+        assert!(
+            markers
+                .insert(
+                    ProofEvent::Export {
+                        statement: 17,
+                        value: 24,
+                        target: 0
+                    },
+                    &mut taken
+                )
+                .is_err()
+        );
     }
 
     #[test]

@@ -848,3 +848,62 @@ falls from 45,705,291,526 to 20,245,613,778 instructions (-55.7%); its three-sam
 median falls from 7,452 to 3,051 ms. Small-core checking changes from 13,898,205
 to 13,908,424 instructions (+0.074%). These measure compiler work, not generated
 runtime speed. P2 and P3–P9 remain open; mixed runtime/proof exports are next.
+
+
+### 2026-12-04, P2 mixed runtime/proof block values
+
+Proof-valued block initializers now execute represented runtime prefixes and
+check their final proof at its actual source boundary. Nested block values and
+explicit kept-proof assignment blocks use the same path. The returned named
+proof is retained in its declaration's enclosing scope; anonymous facts and
+rewrites remain inside the initializer. Discarded proof blocks export nothing.
+Historical witnesses can refer to runtime locals that have left scope or to
+values overwritten later. No runtime proof storage or new core trust is added.
+Pure logical blocks retain their existing evaluator and logical local bindings;
+the new runtime route is selected for calls, mutation, borrowing or control flow.
+
+The existing independent Lean export model was executed before the frontend
+change. Its new historical test checks that an exported call guarantee remains
+valid after overwriting the place, but cannot be retargeted to the new value.
+Source tests cover nested blocks, branch joins, early returns, represented loops,
+explicit named updates and retained private captures. Missing/false proofs,
+anonymous fact leakage, stale captures and hidden invalid prefix proofs reject.
+Source markers distinguish an export from a statement but enforce one mapping
+for its declaration. Mutations that assign the exported binding to the wrong
+lexical owner or omit Lean exported-witness admission fail their regressions;
+the original checks are restored.
+
+The generic execution fixture composes nested exports and a kept-proof block
+assignment through a real loop backedge, as well as a direct exit. A separate
+runtime prefix changes the program's returned value. It executes with dictionaries
+and specialization through sanitized C, Cranelift and LLVM. Full workspace tests
+pass at the initial implementation checkpoint. After retaining pure logical
+blocks, all 158 logical tests and 22 generic execution tests pass, as does
+workspace clippy. The independent Lean export/historical tests pass. Actual-kernel
+comparison checks 6,492 terms/2,198 Rust-accepted terms rechecked by Lean, plus
+197 direct-context/closed-judgement pairs, with zero disagreements. Source-scope
+comparison checks 4,016 requests/2,010 accepted with zero disagreements.
+
+P2 remains open for compound historical captures and conditional proof values
+whose branches themselves contain runtime code. Proof-valued alias tails without
+a proof annotation or a recognized proof expression still need the P5 frontend
+metadata work. Generic assignment to an already initialized Copy parameter type
+currently rejects as non-plain; that remains P6 work rather than being hidden by
+this fixture. Effectful condition expressions, broader models and ownership
+representations retain their recorded gaps. P3–P9 and the parent task remain open.
+The scope adapter rechecks source-produced programs, not preservation of source
+export markers; no source-to-core preservation theorem is claimed.
+
+
+`perf/generic-proof-exports.json` retains the final frozen binaries and twelve
+inputs. Eleven previously accepted workloads change -0.215% to +0.099% in
+elaboration instructions; the seven-loop stress case changes +0.001%.
+Small-core checking changes from 13,908,424 to 13,895,229 instructions (-0.095%).
+The new mixed-export fixture needs 226,072,320 elaboration instructions and has
+a three-sample median of 41.9 ms. Baseline source checking rejects it (two
+elaboration errors); it is not equivalent work. The benchmark's `accepted` flag
+alone describes its remaining core, so the artifact also retains whole-source
+exit codes and diagnostics. The initial checkpoint and its pure-block overhead
+remain in `generic-proof-exports-initial.json`; the final route removes that
+regression. No generated runtime speed claim is made. Repository checks retain
+547 rules, 362 examples, 108 issues, zero errors and two existing warnings.

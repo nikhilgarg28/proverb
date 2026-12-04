@@ -778,3 +778,12 @@ The Rust performance helper validates every context domain directly; the kernel
 adapter additionally compares direct and closed checking for matching prefixes
 of existing generated/source requests. It adds no assumption or certificate
 form, and final source certificates retain their closed checks.
+
+
+The source bridge now uses the existing explicit export rule for mixed
+runtime/proof block values. `ProofControlTests.lean` additionally exports a
+runtime call's guarantee and overwrites its place: the historical witness stays
+valid, while retargeting it to the current value rejects. Removing exported
+witness admission makes the independent rejection test fail. Frontend lexical
+binding-stack bookkeeping is checked by source tests and final certificates,
+not assumed to be a preservation theorem.
