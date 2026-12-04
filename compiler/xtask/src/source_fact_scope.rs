@@ -336,7 +336,11 @@ fn source_core_cases(root: &Path) -> Result<Vec<ComparisonCase>, String> {
         }
     }
     let mut cases = vec![];
-    for fixture in ["generic-proof-join.prvb", "generic-proof-forks.prvb"] {
+    for fixture in [
+        "generic-proof-join.prvb",
+        "generic-proof-forks.prvb",
+        "generic-kept-proofs.prvb",
+    ] {
         let source = std::fs::read_to_string(root.join("compiler/crates/elab/tests").join(fixture))
             .map_err(|e| e.to_string())?;
         let resolved =

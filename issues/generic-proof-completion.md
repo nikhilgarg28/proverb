@@ -398,3 +398,41 @@ linear logical loop values. The broader ownership work must address those
 representation gaps; no accepted source outcome is weakened. Handwritten core
 acceptance and differential agreement do not establish source-loop support or
 source-to-core preservation. P3–P9 and the parent task remain open.
+
+
+### 2026-12-03, P2 explicit kept-proof source assignments
+
+An initialized mutable proof binding with an explicit template now checks each
+assignment against that template at the current runtime place versions. An
+update replaces the existing binding, so an assignment in a nested block is
+available afterward. Previously copied proofs retain their old captures;
+shadowing either a proof name or a runtime place does not retarget the original
+declaration. Even an unused invalid assignment rejects. This implements the
+already modeled kept-assignment rule for straight-line source, including a
+shared straight-line segment after a continuing branch.
+
+The new generic kept-proof fixture passes checked core and executes through
+sanitized C, Cranelift and LLVM in both profiles. It also enters the actual
+Lean kernel and whole-program source-scope comparisons. Focused source tests
+cover nested updates, shadowing, stale copies and invalid templates. Mutations
+that reuse the old proof type or append a temporary inner binding instead of
+replacing the outer binding fail their targeted tests; the originals are
+restored. Full Rust workspace (145 logical tests and 17 generic execution tests),
+formatting and workspace clippy pass. The actual-kernel run checks 9,425 terms,
+rechecks 3,110 Rust-accepted terms in Lean and reports no disagreements. The
+source-scope run checks 4,006 requests with 2,005 accepted and no disagreements.
+Repository checks retain 547 rules, 362 examples, 104 issues, zero errors and
+two existing warnings.
+
+Paired frozen-binary measurements against 6160188 are retained in
+perf/generic-kept-proofs.json. All six existing elaboration inputs remain within
+0.1% in instruction count. The new generic kept case rejects at baseline, so
+its shorter rejection time is not equivalent checking work. Small-core checking
+changes from 13,725,875 to 13,725,515 instructions (-0.0026%); both standard
+records are in perf/log.jsonl. These measure compiler work, not runtime speed.
+
+P2 remains open: assignments across a later branch join, source-loop traversal,
+kept loop heads/backedges, complete shared exits and mixed runtime/proof exports
+still need integration. This increment does not claim those cases, projected
+or resource templates, or general erased-value assignments. The full task and
+parent reconciliation remain open.
