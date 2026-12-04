@@ -41,3 +41,8 @@ generated check is placed where the use is.
 Raised while building `macro.require`. `requirement-message` reads `a.ty` of
 an `Expr` argument. The owner prefers a `typeof`-like construct for
 expressions. Questions 1–5 are written for the owner.
+
+### 2026-12-04, PR #69
+The owner decided question 1: `typeof` is only for macros for now, written
+by placing `$(a.ty)` in generated code and not as surface syntax. Other
+places may come later. Questions 2–5 are open.
