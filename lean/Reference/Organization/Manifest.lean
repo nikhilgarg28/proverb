@@ -1,0 +1,121 @@
+import Reference.Organization.Packages
+
+/-! Target discovery, workspace metadata closure and reproducible source
+selection over typed manifest records. File probing and transport are inputs. -/
+namespace Reference.Organization
+
+inductive TargetKind where
+  | library | binary | integration
+  deriving BEq, Repr
+
+structure TargetDecl where
+  kind : TargetKind
+  name : String
+  path : List String
+  deriving BEq, Repr
+
+structure Discovery where
+  autolib : Bool := true
+  autobins : Bool := true
+  autotests : Bool := true
+  deriving BEq, Repr
+
+inductive ManifestError where
+  | duplicateTarget
+  | invalidTargetRoot
+  | nonmember
+  | unknownMember
+  | releaseConflict
+  deriving BEq, Repr
+
+def inferTarget (package : String) (enabled : Discovery) :
+    List String → Option TargetDecl
+  | ["src", "lib.prvb"] =>
+    if enabled.autolib then some ⟨.library, String.intercalate "_" (package.splitOn "-"), ["src", "lib.prvb"]⟩
+    else none
+  | ["src", "main.prvb"] =>
+    if enabled.autobins then some ⟨.binary, package, ["src", "main.prvb"]⟩ else none
+  | ["src", "bin", name, "main.prvb"] =>
+    if enabled.autobins then some ⟨.binary, name, ["src", "bin", name, "main.prvb"]⟩ else none
+  | ["src", "bin", file] =>
+    if enabled.autobins && file.endsWith ".prvb" then
+      some ⟨.binary, (file.dropEnd 5).toString, ["src", "bin", file]⟩ else none
+  | ["tests", name, "main.prvb"] =>
+    if enabled.autotests then some ⟨.integration, name, ["tests", name, "main.prvb"]⟩ else none
+  | ["tests", file] =>
+    if enabled.autotests && file.endsWith ".prvb" then
+      some ⟨.integration, (file.dropEnd 5).toString, ["tests", file]⟩ else none
+  | _ => none
+
+def sameTarget (a b : TargetDecl) : Bool :=
+  a.kind == b.kind && (a.kind == .library || a.name == b.name)
+
+def selectTargets (package : String) (enabled : Discovery) (files : List (List String))
+    (explicit : List TargetDecl) : Except ManifestError (List TargetDecl) := do
+  let inferred := (files.filterMap (inferTarget package enabled)).filter fun target =>
+    !explicit.any (fun other =>
+      sameTarget target other || target.kind == other.kind && target.path == other.path)
+  let targets := explicit ++ inferred
+  if targets.any (fun t => !files.contains t.path) then throw .invalidTargetRoot
+  if targets.any (fun t => (targets.filter (sameTarget t)).length > 1) then throw .duplicateTarget
+  return targets
+
+structure MemberArc where
+  owner : String
+  candidate : String
+  inWorkspace : Bool
+  excluded : Bool
+  deriving BEq, Repr
+
+def workspaceMembers (explicit : List String) (pathDependencies : List MemberArc) : List String :=
+  (List.range pathDependencies.length).foldl (fun collected _ =>
+    (collected ++ pathDependencies.filterMap (fun arc =>
+      if arc.inWorkspace && !arc.excluded && collected.contains arc.owner then some arc.candidate
+      else none)).eraseDups) explicit.eraseDups
+
+def defaultMembers (members : List String) (root : Option String)
+    (requested : Option (List String)) : Except ManifestError (List String) :=
+  let selected := requested.getD ((root.map (fun id => [id])).getD members)
+  if selected.all (members.contains ·) then .ok selected.eraseDups else .error .unknownMember
+
+structure MetadataEdge where
+  fromInstance : String
+  toInstance : String
+  libraryOnly : Bool
+  normal : Bool
+  -- Platform, feature, and target selection affect the build projection.
+  deriving BEq, Repr
+
+def metadataClosure (roots : List String) (edges : List MetadataEdge) : List String :=
+  (List.range edges.length).foldl (fun collected _ =>
+    (collected ++ edges.filterMap (fun arc =>
+      if collected.contains arc.fromInstance &&
+         (roots.contains arc.fromInstance || arc.libraryOnly && arc.normal)
+      then some arc.toInstance else none)).eraseDups) roots.eraseDups
+
+structure Release where
+  major : Nat
+  minor : Nat
+  patch : Nat
+  deriving BEq, Repr
+
+def line (r : Release) : List Nat :=
+  if r.major > 0 then [r.major]
+  else if r.minor > 0 then [0, r.minor]
+  else [0, 0, r.patch]
+
+structure ResolvedRelease where
+  identity : String
+  version : Release
+  snapshot : String
+  releaseRange : Bool
+  deriving BEq, Repr
+
+def checkUnifiedReleases (selections : List ResolvedRelease) : Except ManifestError Unit :=
+  if selections.any (fun a => selections.any (fun b =>
+    a.releaseRange && b.releaseRange && a.identity == b.identity &&
+      line a.version == line b.version && (a.version != b.version || a.snapshot != b.snapshot))) then
+    .error .releaseConflict
+  else .ok ()
+
+end Reference.Organization
