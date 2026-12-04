@@ -2345,6 +2345,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.mk(Kind::Adt(id, l))
             }
             Some(Def::Member) => {
+                if let [.., qualifier, _] = names.as_slice()
+                    && let Some(Def::Item(interface)) =
+                        self.cx.reader.def(self.file, qualifier.index())
+                    && self.cx.sigs.traits.contains_key(&interface)
+                    && let Some(segment) = callee
+                        .children()
+                        .filter(|n| n.kind() == K::PathSeg)
+                        .nth(names.len() - 2)
+                {
+                    return self.short_trait_call(n, segment, last, interface, &args);
+                }
+
                 // `Type::f(..)`: an associated function of a type of the program
                 let base = names
                     .iter()
@@ -2525,6 +2537,62 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    fn short_trait_call(
+        &mut self,
+        n: Node<'r>,
+        qualifier: Node<'r>,
+        name: Node<'r>,
+        interface: ItemId,
+        args: &[Node<'r>],
+    ) -> Ty {
+        let tr = &self.cx.sigs.traits[&interface];
+        let Some(fid) = tr
+            .methods
+            .iter()
+            .copied()
+            .find(|f| self.cx.sigs.fns[f.0 as usize].name == name.text(self.text))
+        else {
+            self.report(Diagnostic::new(
+                codes::NO_MEMBER,
+                format!("the trait has no member `{}`", name.text(self.text)),
+                name.span(),
+                "not declared by this trait",
+            ));
+            self.unchecked_args(args);
+            return self.error_ty();
+        };
+        if self.cx.sigs.fns[fid.0 as usize].receiver.is_none() {
+            self.report(
+                Diagnostic::new(
+                    codes::NO_MEMBER,
+                    format!(
+                        "this trait member `{}` has no receiver argument",
+                        name.text(self.text)
+                    ),
+                    name.span(),
+                    "the implementing type must be named",
+                )
+                .help("Write `<Type as Trait>::member(...)` to select the implementing type."),
+            );
+            self.unchecked_args(args);
+            return self.error_ty();
+        }
+        let Some(arguments) = self.trait_arguments(
+            qualifier,
+            qualifier.child(K::GenericArgs),
+            tr.generics.len(),
+        ) else {
+            self.unchecked_args(args);
+            return self.error_ty();
+        };
+        // The explicit first argument supplies Self through the ordinary
+        // argument checker. The member's bound checks the inferred application.
+        let actual: Vec<_> = std::iter::once(self.fresh(VarKind::Any))
+            .chain(arguments)
+            .collect();
+        self.call_trait_member(n, name, fid, args, &actual)
+    }
+
     fn qualified_call(&mut self, n: Node<'r>, callee: Node<'r>, args: &[Node<'r>]) -> Ty {
         let types = callee
             .children()
@@ -2559,38 +2627,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.error_ty();
         };
         let receiver = self.lower(*receiver);
-        let arguments = last_args(*trait_path)
-            .into_iter()
-            .flat_map(|a| a.children())
-            .filter(|a| !a.is_token())
-            .map(|a| {
-                if is_type_node(a.kind()) {
-                    self.lower(a)
-                } else {
-                    self.report(Diagnostic::new(
-                        codes::NOT_A_VALUE,
-                        "a trait type argument must be a type",
-                        a.span(),
-                        "a value in a type position",
-                    ));
-                    self.error_ty()
-                }
-            })
-            .collect::<Vec<_>>();
-        if arguments.len() != tr.generics.len() {
-            self.report(Diagnostic::new(
-                codes::WRONG_COUNT,
-                format!(
-                    "this trait takes {} type arguments, and {} are given",
-                    tr.generics.len(),
-                    arguments.len()
-                ),
-                trait_path.span(),
-                "wrong number of trait arguments",
-            ));
+        let Some(arguments) =
+            self.trait_arguments(*trait_path, last_args(*trait_path), tr.generics.len())
+        else {
             self.unchecked_args(args);
             return self.error_ty();
-        }
+        };
         let explicit = self.f.bounds.iter().any(|b| {
             b.interface == interface && b.receiver == receiver && b.arguments == arguments
         });
@@ -2600,10 +2642,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let list = self.tys.mk_list(&actual);
         let actual_tuple = self.mk(Kind::Tuple(list));
         let mut candidates = 0;
-        for imp in &self.cx.sigs.impls {
-            if !matches!(&imp.interface,Some((Def::Item(id),_)) if *id==interface) {
-                continue;
-            }
+        for id in self
+            .cx
+            .sigs
+            .impls_of_trait
+            .get(&interface)
+            .into_iter()
+            .flatten()
+        {
+            let imp = &self.cx.sigs.impls[id.0 as usize];
             let Some(arguments) = &imp.interface_args else {
                 continue;
             };
@@ -2641,7 +2688,56 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.unchecked_args(args);
             return self.error_ty();
         }
-        let fid = member.unwrap();
+        self.call_trait_member(n, name, member.unwrap(), args, &actual)
+    }
+
+    fn trait_arguments(
+        &mut self,
+        qualifier: Node<'r>,
+        written: Option<Node<'r>>,
+        expected: usize,
+    ) -> Option<Vec<Ty>> {
+        let arguments = written
+            .into_iter()
+            .flat_map(|a| a.children())
+            .filter(|a| !a.is_token())
+            .map(|a| {
+                if is_type_node(a.kind()) {
+                    self.lower(a)
+                } else {
+                    self.report(Diagnostic::new(
+                        codes::NOT_A_VALUE,
+                        "a trait type argument must be a type",
+                        a.span(),
+                        "a value in a type position",
+                    ));
+                    self.error_ty()
+                }
+            })
+            .collect::<Vec<_>>();
+        if arguments.len() == expected {
+            return Some(arguments);
+        }
+        self.report(Diagnostic::new(
+            codes::WRONG_COUNT,
+            format!(
+                "this trait takes {expected} type arguments, and {} are given",
+                arguments.len()
+            ),
+            qualifier.span(),
+            "wrong number of trait arguments",
+        ));
+        None
+    }
+
+    fn call_trait_member(
+        &mut self,
+        n: Node<'r>,
+        name: Node<'r>,
+        fid: FnId,
+        args: &[Node<'r>],
+        actual: &[Ty],
+    ) -> Ty {
         let f = &self.cx.sigs.fns[fid.0 as usize];
         if !self.visible(f.vis, f.visibility_file) {
             self.report(Diagnostic::new(
@@ -2651,7 +2747,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "used outside its visibility",
             ));
         }
-        self.call_signature(n, fid, name, args, None, Some(&actual))
+        self.call_signature(n, fid, name, args, None, Some(actual))
     }
 
     fn call_value(&mut self, callee: Node<'r>, at: Node<'r>, args: &[Node<'r>]) -> Ty {

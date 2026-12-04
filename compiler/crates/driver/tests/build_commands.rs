@@ -1563,3 +1563,68 @@ fn public_signatures_expose_the_public_fields_and_methods_of_inferred_types() {
         text(&trait_impl)
     );
 }
+
+#[test]
+fn trait_qualified_calls_check_explicit_receiver_modes() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"qualified\"\n");
+    let source = "
+        mod values {
+            pub struct S { pub value: u32 }
+            pub trait A { fn n(&self) -> u32; }
+            pub trait B { fn n(&self) -> u32; }
+            pub trait Edit { fn set(&mut self, value: u32); }
+            pub trait Family<T> { fn keep(&self, value: T) -> T { value } }
+            impl A for S { fn n(&self) -> u32 { self.value } }
+            impl B for S { fn n(&self) -> u32 { 2u32 } }
+            impl Edit for S { fn set(&mut self, value: u32) { self.value = value; } }
+            impl Family<u32> for S {}
+        }
+        use crate::values::A as Choose;
+        use crate::values::S;
+        fn forward<T: Choose>(s: &T) -> u32 { Choose::n(&s) }
+        fn main() -> u32 {
+            let mut s = S { value: 1u32 };
+            values::Edit::set(&mut s, 3u32);
+            Choose::n(&s) + <S as values::B>::n(&s) +
+                values::Family<u32>::keep(&s, 4u32) + forward(&s)
+        }
+    ";
+    w.write("src/main.prvb", source);
+    let result = w.run(&["run"]);
+    assert_eq!(result.status.code(), Some(12), "{}", text(&result));
+
+    w.write(
+        "src/main.prvb",
+        source.replace("Choose::n(&s) +", "Choose::n(s) +"),
+    );
+    let implicit = w.run(&["check"]);
+    assert!(
+        !implicit.status.success() && text(&implicit).contains("passed by value"),
+        "{}",
+        text(&implicit)
+    );
+
+    w.write(
+        "src/main.prvb",
+        source.replace("Edit::set(&mut s,", "Edit::set(&s,"),
+    );
+    let shared = w.run(&["check"]);
+    assert!(
+        !shared.status.success() && text(&shared).contains("P0202"),
+        "{}",
+        text(&shared)
+    );
+
+    w.write(
+        "src/main.prvb",
+        format!("{source}\nstruct Other {{}}\nfn bad(s: &Other) -> u32 {{ Choose::n(&s) }}"),
+    );
+    let missing = w.run(&["check"]);
+    assert!(
+        !missing.status.success() && text(&missing).contains("does not satisfy `A`"),
+        "{}",
+        text(&missing)
+    );
+}
