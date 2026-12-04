@@ -1091,3 +1091,15 @@ that conjunction for the source-style handler. A direct recursive field is
 admitted and moving the occurrence into an implication hypothesis is rejected.
 The polarity control fails when supplied a positive field in place of the
 negative one. None of this makes the Rust compiler accept user propositions yet.
+
+### 2026-12-04 — bounded integer snapshots in the independent reference
+
+`Proverb.IntegerSnapshot` distinguishes a bounded unsigned or signed snapshot
+from its unbounded mathematical model. It uses the existing `IntegerModel.pow2`
+and proves that a signed snapshot agrees with `IntegerModel.fits`. Construction
+requires the selected range proof. Projection returns the mathematical value
+and exposes its range separately. The tests check both target widths, unsigned
+128-bit construction, signed minimum and maximum boundaries, and proof
+irrelevance. Widening the signed bound makes the lower-edge rejection test
+fail. No compiler snapshot capture or range-certificate elaboration is added
+by these definitions.

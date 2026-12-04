@@ -2215,3 +2215,22 @@ hypothesis rejects. Substituting the positive premise in the negative control
 makes the test fail. General positivity checking and source/core encoding of
 recursive propositions remain open. Rust still emits P0300 for user proposition
 declarations, proof constructors and proof matches. The P4 checkbox remains open.
+
+### 2026-12-04, P3 bounded integer snapshot reference
+
+The independent Lean reference now describes the integer subset of `Snap<T>`
+using the selected width. It checks construction with matching evidence and
+exposes the mathematical value and its range separately. The signed reference
+proves agreement with the existing integer representability model. The tests
+admit the maximum unsigned 32- and 128-bit values, admit a value in the 64-bit
+range that misses the 32-bit range, check the signed minima and reject the
+first excluded upper or lower values. Widening the signed bound makes a
+negative control fail. The restored model, all native controls and repository
+checks pass.
+
+Rust still has no `snap!` source form or bounded snapshot capture. Core plans
+currently bind unbounded mathematical models, so snapshot elaboration must
+supply independently checked range evidence at the actual read. Arrays,
+aggregates with proof fields, permissions, named bounded operations and custom
+models remain outside this scalar reference increment. The P3 checkbox remains
+open.
