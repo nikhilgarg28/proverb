@@ -1,0 +1,23 @@
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
+fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
+    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));
+    x
+}
+fn choose<T: Copy>(x: T, y: T, branch: bool) -> T {
+    let result = if branch { x } else { y };
+    let old = result;
+    let h: @(same<ModelOf<T>>(old,old)) = {
+        rewrite same<ModelOf<T>>(old,old) => (old === old) using unfold!(same<ModelOf<T>>(old,old));
+        _
+    };
+    let result = identity<T>(result);
+    prove(same<ModelOf<T>>(old,result));
+    { prove(same<ModelOf<T>>(old,old)) by h; };
+    prove(same<ModelOf<T>>(old,old)) by h;
+    result
+}
+fn main() -> u32 {
+    let flag = choose<bool>(false,true,true);
+    if flag { 0 } else { choose<u32>(7,42,false) }
+}

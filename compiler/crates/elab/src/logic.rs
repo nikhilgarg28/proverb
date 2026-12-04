@@ -191,6 +191,9 @@ struct Context<'a> {
     local_values: Vec<(u32, Term, usize)>,
     runtime_values: BTreeMap<u32, sequence::RuntimeValue>,
     visible_facts: Option<(usize, Vec<Term>)>,
+    join_conditions: Option<(usize, Vec<Term>)>,
+    /// Checked compiler equations, separate from ordered source rewrites.
+    join_rewrites: Vec<opening::Rewrite>,
 }
 impl<'a> Context<'a> {
     fn new(
@@ -221,6 +224,8 @@ impl<'a> Context<'a> {
             local_values: vec![],
             runtime_values: BTreeMap::new(),
             visible_facts: None,
+            join_conditions: None,
+            join_rewrites: vec![],
         }
     }
     fn bind_model(&mut self, receiver: Receiver) {
@@ -659,7 +664,17 @@ impl<'a> Context<'a> {
         if let Some(proof) = self.proof_base(original_goal) {
             return Some(proof);
         }
-        self.proof_rewritten(original_goal)
+        if let Some(proof) = self.proof_rewritten(original_goal) {
+            return Some(proof);
+        }
+        let (depth, conditions) = self.join_conditions.take()?;
+        let current = conditions
+            .iter()
+            .map(|c| traits::shifted(c, (self.parameters.len() - depth) as u32, 0))
+            .collect::<Vec<_>>();
+        let proof = control_sequence::proof_by_join_cases(self, original_goal, &current);
+        self.join_conditions = Some((depth, conditions));
+        proof
     }
     fn logical_value(&mut self, body: Node<'_>, ty: &Term, result: Node<'_>) -> Result<Term> {
         if body.kind() == K::Block {
