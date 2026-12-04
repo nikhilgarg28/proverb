@@ -4,6 +4,44 @@ import Reference.Organization.Packages
 selection over typed manifest records. File probing and transport are inputs. -/
 namespace Reference.Organization
 
+inductive MetadataValue where
+  | text (value : String)
+  | texts (values : List String)
+  | boolean (value : Bool)
+  deriving BEq, Repr
+
+inductive MetadataError where
+  | notInheritable (field : String)
+  | undefined (field : String)
+  | invalidType (field : String)
+  deriving BEq, Repr
+
+def MetadataValue.valid (field : String) (v : MetadataValue) : Bool :=
+  match field, v with
+  | "version", .text _
+  | "description", .text _
+  | "documentation", .text _
+  | "homepage", .text _
+  | "license", .text _
+  | "license-file", .text _
+  | "repository", .text _
+  | "authors", .texts _
+  | "categories", .texts _
+  | "keywords", .texts _
+  | "publish", .boolean _
+  | "readme", .boolean _
+  | "readme", .text _ => true
+  | _, _ => false
+
+def inheritMetadata (workspace : List (String × MetadataValue)) (field : String) :
+    Except MetadataError MetadataValue := do
+  if ![.text "", .texts [], .boolean false].any (MetadataValue.valid field) then
+    throw (.notInheritable field)
+  let some (_, value) := workspace.find? (fun entry => entry.1 == field) |
+    throw (.undefined field)
+  if !value.valid field then throw (.invalidType field)
+  return value
+
 inductive TargetKind where
   | library | binary | integration
   deriving BEq, Repr
