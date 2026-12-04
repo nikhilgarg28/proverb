@@ -41,34 +41,175 @@ app/main.prvb:
 std/lifetime/lifetime.prvb:
   25:16 self: Ref<k, T>
 std/option/option.prvb:
-  33:12 self: Option<T>, held by `&`
-  33:18 other: Option<T>, held by `&`
-  38:18 a: T, held by `&`
-  38:59 b: T, held by `&`
-  47:21 self: Option<T>, held by `&`
-  47:27 other: Option<T>, held by `&`
-  51:18 a: T, held by `&`
-  51:77 b: T, held by `&`
-  57:13 self: Option<T>, held by `&`
-  57:19 other: Option<T>, held by `&`
-  61:18 a: T, held by `&`
-  61:71 b: T, held by `&`
+  34:21 self: Option<T>, held by `&`
+  40:21 self: Option<T>, held by `&`
+  46:25 self: Option<T>, held by `&`
+  46:31 f: _
+  49:28 x: T, held by `&`
+  52:24 self: Option<T>, held by `&`
+  52:30 f: _
+  55:28 x: T, held by `&`
+  60:19 self: Option<T>
+  64:27 x: T
+  79:27 self: Option<T>
+  79:33 f: _
+  82:27 x: T
+  87:29 self: Option<T>
+  87:35 f: _
+  91:27 x: T
+  94:37 self: Option<T>
+  94:43 default: _
+  94:61 f: _
+  95:27 x: T
+  98:20 self: Option<T>
+  98:26 f: _
+  101:28 x: T, held by `&`
+  105:34 self: Option<T>
+  105:40 f: _
+  108:27 x: T
+  111:36 self: Option<T>
+  111:42 err: _
+  114:27 x: T
+  117:20 self: Option<T>
+  117:26 f: _
+  120:27 x: T
+  155:22 self: Option<T>
+  155:28 default: T
+  158:27 x: T
+  161:22 self: Option<T>
+  161:28 default: U
+  161:40 f: _
+  162:27 x: T
+  165:21 self: Option<T>
+  165:27 err: E
+  168:27 x: T
+  171:19 self: Option<T>
+  171:25 other: Option<U>
+  177:15 self: Option<T>
+  177:21 other: Option<T>
+  180:27 x: T
+  183:16 self: Option<T>
+  183:22 other: Option<T>
+  190:18 a: T
+  195:19 self: Option<T>
+  195:25 predicate: _
+  200:18 x: T
+  217:20 self: Option<Option<T>>
+  220:27 inner: Option<T>
+  225:22 self: Option<Result<T, E>>
+  233:18 inner: Result<T, E>
+  233:45 x: T
+  233:68 e: E
+  256:15 self: Option<T>
+  258:18 x: T
+  263:20 x: T
+  265:22 r: NoneResidual
+  281:15 self: Option<T>, held by `&`
+  284:28 x: T, held by `&`
+  289:12 self: Option<T>, held by `&`
+  289:18 other: Option<T>, held by `&`
+  294:18 a: T, held by `&`
+  294:59 b: T, held by `&`
+  303:21 self: Option<T>, held by `&`
+  303:27 other: Option<T>, held by `&`
+  307:18 a: T, held by `&`
+  307:77 b: T, held by `&`
+  313:13 self: Option<T>, held by `&`
+  313:19 other: Option<T>, held by `&`
+  317:18 a: T, held by `&`
+  317:71 b: T, held by `&`
 std/result/result.prvb:
-  33:12 self: Result<T, E>, held by `&`
-  33:18 other: Result<T, E>, held by `&`
-  37:16 a: T, held by `&`
-  37:40 b: T, held by `&`
-  38:17 a: E, held by `&`
-  38:58 b: E, held by `&`
-  47:21 self: Result<T, E>, held by `&`
-  47:27 other: Result<T, E>, held by `&`
-  50:16 a: T, held by `&`
-  50:40 b: T, held by `&`
-  51:17 a: E, held by `&`
-  51:76 b: E, held by `&`
-  57:13 self: Result<T, E>, held by `&`
-  57:19 other: Result<T, E>, held by `&`
-  60:16 a: T, held by `&`
-  60:40 b: T, held by `&`
-  61:17 a: E, held by `&`
-  61:70 b: E, held by `&`
+  22:19 self: Result<T, E>, held by `&`
+  28:20 self: Result<T, E>, held by `&`
+  34:23 self: Result<T, E>, held by `&`
+  34:29 f: _
+  37:26 x: T, held by `&`
+  40:24 self: Result<T, E>, held by `&`
+  40:30 f: _
+  43:43 e: E, held by `&`
+  48:19 self: Result<T, E>
+  52:25 x: T
+  55:23 self: Result<T, E>
+  59:51 e: E
+  74:27 self: Result<T, E>
+  74:33 f: _
+  77:25 x: T
+  77:38 e: E
+  88:29 self: Result<T, E>
+  88:35 f: _
+  91:25 x: T
+  91:45 e: E
+  94:33 self: Result<T, E>
+  94:39 f: _
+  97:25 x: T
+  97:42 e: E
+  100:37 self: Result<T, E>
+  100:43 default: _
+  100:62 f: _
+  101:25 x: T
+  101:41 e: E
+  104:20 self: Result<T, E>
+  104:26 f: _
+  107:26 x: T, held by `&`
+  111:24 self: Result<T, E>
+  111:30 f: _
+  114:40 e: E, held by `&`
+  118:34 self: Result<T, E>
+  118:40 f: _
+  121:25 x: T
+  121:41 e: E
+  124:33 self: Result<T, E>
+  124:39 f: _
+  127:25 x: T
+  127:42 e: E
+  133:15 self: Result<T, E>
+  136:25 x: T
+  139:16 self: Result<T, E>
+  142:41 e: E
+  145:22 self: Result<T, E>
+  145:28 default: T
+  148:25 x: T
+  151:22 self: Result<T, E>
+  151:28 default: U
+  151:40 f: _
+  152:25 x: T
+  155:19 self: Result<T, E>
+  155:25 other: Result<U, E>
+  158:42 e: E
+  161:18 self: Result<T, E>
+  161:24 other: Result<T, F>
+  164:25 x: T
+  169:20 self: Result<Result<T, E>, E>
+  172:25 inner: Result<T, E>
+  172:46 e: E
+  177:22 self: Result<Option<T>, E>
+  185:16 inner: Option<T>
+  185:45 x: T
+  186:17 e: E
+  210:15 self: Result<T, E>
+  212:16 x: T
+  213:17 e: E
+  217:20 x: T
+  219:22 r: ResultResidual<E>
+  220:30 error: E
+  235:15 self: Result<T, E>, held by `&`
+  238:26 x: T, held by `&`
+  238:51 e: E, held by `&`
+  243:12 self: Result<T, E>, held by `&`
+  243:18 other: Result<T, E>, held by `&`
+  247:16 a: T, held by `&`
+  247:40 b: T, held by `&`
+  248:17 a: E, held by `&`
+  248:58 b: E, held by `&`
+  257:21 self: Result<T, E>, held by `&`
+  257:27 other: Result<T, E>, held by `&`
+  260:16 a: T, held by `&`
+  260:40 b: T, held by `&`
+  261:17 a: E, held by `&`
+  261:76 b: E, held by `&`
+  267:13 self: Result<T, E>, held by `&`
+  267:19 other: Result<T, E>, held by `&`
+  270:16 a: T, held by `&`
+  270:40 b: T, held by `&`
+  271:17 a: E, held by `&`
+  271:70 b: E, held by `&`
