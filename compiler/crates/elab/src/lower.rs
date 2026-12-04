@@ -2492,8 +2492,7 @@ impl<'a> Lw<'a> {
             f,
             body,
             Some(args),
-        )
-        .map_err(|d| d)?;
+        )?;
         if !uses.is_empty() {
             return Err(ny(
                 e.span(),
