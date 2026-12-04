@@ -3158,11 +3158,12 @@ pub fn check_program_on(prog: &Program, threads: usize) -> Chk<()> {
     }
 
     if prog.generics.is_empty() {
-        check_prepared(prog, threads, &[], &[])
+        check_prepared(prog, prog, threads, &[], &[])
     } else {
         for prepared in crate::generics::prepare::prepare(prog)? {
             check_prepared(
                 &prepared.program,
+                prog,
                 threads,
                 &prepared.abstract_types,
                 &prepared.discard_types,
@@ -3174,12 +3175,15 @@ pub fn check_program_on(prog: &Program, threads: usize) -> Chk<()> {
 
 fn check_prepared(
     prog: &Program,
+    // the program as given, whose generic declarations give the classes
+    // of the generic types `prog` mentions
+    generic: &Program,
     threads: usize,
     abstract_types: &[crate::syntax::TypeParameter],
     discard_types: &[(String, bool)],
 ) -> Chk<()> {
     crate::generics::declarations::target_widths(prog)?;
-    let d = Decls::with_generic_evidence(prog, abstract_types, discard_types);
+    let d = Decls::with_generic_evidence(prog, generic, abstract_types, discard_types);
     // static.class: a static holds no permission and no linear value
     for (s, sd) in d.statics.iter().zip(&prog.statics) {
         if sd.ty == crate::Ty::Str {
