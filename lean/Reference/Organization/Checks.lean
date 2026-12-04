@@ -1,4 +1,5 @@
 import Reference.Organization.Manifest
+import Reference.Organization.Builtins
 
 namespace Reference.Organization.Checks
 open Reference.Organization
@@ -41,6 +42,19 @@ def testing : Configuration := { normal with enabled := .flag "test" :: normal.e
 #guard childOutcome .signaled (.report .passed) == .failed "abnormal child exit"
 #guard childOutcome .timedOut (.report .passed) == .failed "timeout"
 #guard childOutcome .spawnFailed .absent == .infrastructureFailure
+
+#guard resolveBuiltin ["assert_eq"] == some .assertEq
+#guard resolveBuiltin ["example", "assert"] == none
+#guard resolveBuiltin ["println"] == none
+#guard assertionEvents true false true ==
+  [.evaluateOperand 0, .evaluateOperand 1, .compare, .evaluateMessage, .formatFailure, .abort]
+#guard assertionEvents false true true == [.evaluateOperand 0]
+#guard validAssertionMessage ⟨.formatLiteral, [.insideMessage], true⟩
+#guard !(validAssertionMessage ⟨.staticString, [.outsideMessage], true⟩)
+#guard !(validAssertionMessage ⟨.other, [], true⟩)
+#guard selectDebug false ⟨true, true, true⟩ == some false
+#guard selectDebug false ⟨true, true, false⟩ == none
+#guard selectDebug false ⟨true, false, true⟩ == none
 
 def app : ModuleId := ⟨"app", []⟩
 def a : ModuleId := ⟨"app", ["a"]⟩
