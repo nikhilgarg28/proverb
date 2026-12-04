@@ -1221,3 +1221,52 @@ does not check equivalent work. Core and long-loop context code are unchanged;
 their benchmarks were not repeated. These measure compiler costs, not runtime
 speed. The first attempt to prepare the package with hard links crossed a
 filesystem boundary; ordinary file copies produced the complete paired corpus.
+
+### 2026-12-04, P3 nonrecursive enum models and constructors
+
+Enum models now retain tags, payload models, source declaration identity and
+phantom model arguments through generic calls, logical trait defaults, retained
+loop proofs, dictionary compilation and release specialization. The model uses
+existing Boolean-dependent products, including an empty alternative in Type;
+there is no new kernel primitive, assumption or runtime proof storage. Equal
+payloads in differently named variants do not become equal enum values. Nested
+struct/enum payloads and finite nested generic instantiations are represented.
+
+The source fixture forwards, constructs and retains enum values through checked
+generic contracts, then matches ordinary runtime values. It executes through
+sanitized C, Cranelift and LLVM in both profiles. Four positive core fixtures
+execute through the same matrix and twenty-eight negative fixtures reject.
+Proof-bearing enum matches and logical match expressions remain separate work;
+these execution tests do not claim their support.
+
+Adversarial validation caught a missing whole-program admission trigger: unused
+enum model metadata was skipped without a proof-bearing function. Both checkers
+now validate it, including absent kernel environments and forbidden generic
+template overrides. The independent JSON comparison also caught an omitted
+generic-enum linearity field. Decoding and round-trip coverage preserve it.
+Mutating distinct tags to coincide, or skipping enum model argument Sort checks,
+makes Rust and native Lean rejection tests fail; all mutations are restored.
+
+Full Rust workspace tests including docs, formatting and workspace clippy pass:
+170 logical tests, 32 generic execution tests and 36 core unit tests. Full Lean
+and core comparison pass with 780 fixtures, 20,000 random programs, nine
+1,000-case certificate families and 20,000 search questions. Actual-kernel
+comparison checks 6,636 terms/2,288 accepted plus 259 direct contexts. Plan
+comparison checks 2,010 requests/1,822 exact contexts; loop comparison checks
+1,211/955 exact obligations/traces; control comparison remains 5,009/2,959;
+source-scope comparison checks 4,030/2,017 accepted. All report zero
+disagreements. Focused native payload, phantom, declaration, core and adapter
+tests pass. Repository checks retain 547 rules, 362 examples, 108 issues,
+zero errors and two existing warnings. The adapters retain their documented
+unsupported constructs; source-certificate rechecking is not a preservation
+theorem. P2/P3 and P4–P9, and both completion tasks, remain open.
+
+`perf/generic-proof-enum-models.json` records frozen 122f8f3/head binaries,
+exact sources, whole-source verdicts and raw same-machine samples. Nine existing
+accepted workloads change -0.035% to +0.145% elaboration instructions. Small-core
+checking changes 13,909,624 to 13,911,859 (+0.016%). The paired 20-copy package
+changes 428,096,507 to 428,149,862 (+0.012%), with the same 7,481 expected errors;
+wall medians are 185.6/127.5 ms, with no speedup claim from noisy timings. The new
+enum fixture costs 150,486,525 instructions and 23.1 ms median. Its baseline
+rejects, so that cheaper failure does not check equivalent work. Long-loop
+stress was not repeated. These are compiler costs, not runtime measurements.

@@ -143,7 +143,8 @@ Generic runtime certificates quantify one abstract Sort 1 model for every ordina
 type parameter. Explicit `models` arguments apply the closed predicate and
 certificate; type substitution retains them through specialization. Abstract
 models are not assigned Nat, Bool or a shared layout identity. The current
-concrete model bridge covers unsigned integers, signed integers, Bool, Unit and nonrecursive structs. Every typed generic
+concrete model bridge covers unsigned integers, signed integers, Bool, Unit and
+nonrecursive structs/enums. Every typed generic
 body is checked before dictionary compilation, and specialized certificates are
 checked again. Generic calls instantiate checked declarations, with fresh result
 and guarantee binders; call and branch binders shift model terms as well as value
@@ -152,8 +153,19 @@ entry captures; the ownership checker still requires Discard evidence.
 
 The generated certificate corpus varies model telescopes, model positions and
 which input is promised/returned. These are additional planted checks, not a
-source-to-core theorem. Enum, recursive, indexed and associated models, mutable/resource
+source-to-core theorem. Recursive, indexed and associated models, mutable/resource
 contracts, generic runtime implementation proof adaptation and totality remain separate work.
+
+Enum models encode a finite tagged payload sum with the existing Boolean and
+dependent-product primitives. Tags remain distinct even when their payload types
+and values agree. Construction reads the actual declaration's payload models;
+specialization retains nominal origin and phantom model arguments. Every retained
+argument is checked as a closed Sort 1 type, even in unused declarations with no
+proof-bearing function. Generic templates cannot override the origin. These
+checks add no axiom or runtime storage. The enum source fixture forwards values
+through generic contracts, logical trait defaults and retained loop proofs, then
+uses ordinary runtime matches in both profiles and all backends. Typed
+proof-bearing matches and logical match expressions remain separate work.
 
 Runtime certificates may request logical witnesses by full trait application.
 The generic scope quantifies witnesses only from its declared bounds, then
@@ -189,7 +201,7 @@ selected in the implementation/member scope, then kernel-checked against the
 obligation of the unchanged public predicate and actual body. They do not become
 caller assumptions. Release discharges these arguments before removing generic
 declarations. Source static generic implementations and member-owned parameters
-use this path; enum/recursive models and indexed evidence remain gaps.
+use this path; recursive models and indexed evidence remain gaps.
 
 Unused model parameters may be removed from a source predicate only when its
 complete remaining term and binder domains do not mention them. A certificate

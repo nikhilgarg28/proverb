@@ -60,8 +60,24 @@ def run : IO Unit := do
   let some origin := decoded.modelOrigin | throw (IO.userError "model origin was omitted")
   require "aggregate export and independent decoding retain source model identity"
     (origin.name == retained.name && origin.arguments == retained.arguments && decoded.fields == [("n",.sint 128)])
+  let enumProgram : Program := {enums := [{name := "$enumLayout",modelOrigin := some retained,variants := [("Some",[.sint 128])]}]}
+  let enumJson ← checked (Json.parse (Export.program enumProgram))
+  let decoded ← checked (Reference.ProofPlan.decodeProgram enumJson)
+  let [decoded] := decoded.enums | throw (IO.userError "enum declaration was omitted")
+  let some origin := decoded.modelOrigin | throw (IO.userError "enum origin was omitted")
+  require "enum export and independent decoding retain source model identity"
+    (origin.name == retained.name && origin.arguments == retained.arguments && decoded.variants == [("Some",[.sint 128])])
+  let genericEnums : Program := {genericEnums := [{
+    parameters := [{name := "T"}],linear := true
+    definition := {name := "Maybe",variants := [("None",[]),("Some",[.param "T"])]}}]}
+  let genericEnumJson ← checked (Json.parse (Export.program genericEnums))
+  let decoded ← checked (Reference.ProofPlan.decodeProgram genericEnumJson)
+  let [decoded] := decoded.genericEnums | throw (IO.userError "generic enum declaration was omitted")
+  require "generic enum linearity and fields survive the independent decoder"
+    (decoded.linear && decoded.parameters.map (·.name) == ["T"] &&
+      decoded.definition.variants == [("None",[]),("Some",[.param "T"])])
   let aggregate := Reference.ProofPlan.response (request.setObjVal! "program"
-    (pJson.setObjVal! "enums" (toJson [Json.mkObj [("name",Json.str "NotYetRepresented")]])))
+    (pJson.setObjVal! "type_exports" (toJson [Json.mkObj [("name",Json.str "NotYetRepresented")]])))
   require "unrepresented declaration collections are never silently omitted"
     ((aggregate.getObjValAs? String "kind").toOption == some "unsupported")
   let badTarget := Reference.ProofPlan.response (request.setObjVal! "program"

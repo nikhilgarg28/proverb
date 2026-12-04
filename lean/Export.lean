@@ -227,10 +227,10 @@ def structDecl (d : StructDecl) : String := jobj ([
   ("invariants",jarr (d.invariants.map term))] ++
   modelOriginFields d.modelOrigin)
 
-def enumDecl (d : EnumDecl) : String := jobj [
+def enumDecl (d : EnumDecl) : String := jobj ([
   ("name",jstr d.name),("linkage",linkage d.linkage),
   ("variants",jarr (d.variants.map fun (n,ts) => jarr [jstr n,jarr (ts.map ty)])),
-  ("copy",jbool d.copy),("plain",jbool d.plain)]
+  ("copy",jbool d.copy),("plain",jbool d.plain)] ++ modelOriginFields d.modelOrigin)
 
 def genericStruct (d : GenericStructDecl) : String := jobj [
   ("parameters",jarr (d.parameters.map typeParameter)),("indices",strs d.indices),
@@ -276,6 +276,7 @@ def program (p : Program) : String := jobj ([
     ("name", jstr d.name),
     ("variants", jarr (d.variants.map fun (v, ts) => jarr [jstr v, jarr (ts.map ty)])),
     ("copy", jbool d.copy), ("plain", jbool d.plain)] ++
+    modelOriginFields d.modelOrigin ++
     (if d.linkage == .internal then [] else [("linkage", linkage d.linkage)])))),
   ("perms", jarr (p.perms.map fun (k, l) => jarr [jstr k, jbool l])),
   ("fns", jarr (p.fns.map fnDecl))] ++
@@ -404,7 +405,7 @@ def main (args : List String) : IO UInt32 := do
       Lean.initSearchPath (← Lean.findSysroot)
       let env ← Lean.importModules #[{module := `Init}] {}
       IO.FS.createDirAll dir
-      let tests := Litmus.tests ++ GenericLitmus.tests ++ SignedModelLitmus.tests ++ AggregateModelLitmus.tests ++ TypedPostconditionLitmus.tests ++ LogicalWitnessLitmus.tests ++ LogicalEvidenceLitmus.tests ++ MemberCertificateLitmus.tests
+      let tests := Litmus.tests ++ GenericLitmus.tests ++ SignedModelLitmus.tests ++ AggregateModelLitmus.tests ++ EnumModelLitmus.tests ++ TypedPostconditionLitmus.tests ++ LogicalWitnessLitmus.tests ++ LogicalEvidenceLitmus.tests ++ MemberCertificateLitmus.tests
       for t in tests do
         let kind := if t.accept then "accept" else "reject"
         IO.FS.writeFile s!"{dir}/{Export.slug t.name}.{kind}.json" (Export.fixture t (some env) ++ "\n")
@@ -506,6 +507,21 @@ def main (args : List String) : IO UInt32 := do
         h.putStrLn (Export.jobj [("seed",toString seed),("verdict",Export.jstr v),
           ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
       IO.println s!"wrote {count} generated aggregate model certificates to {file}"
+      pure 0
+  | ["enum-model", n, file] =>
+      let some count := n.toNat? | do IO.eprintln "enum-model: the count is not a number"; pure 1
+      Lean.initSearchPath (← Lean.findSysroot)
+      let env ← Lean.importModules #[{module := `Init}] {}
+      let h ← IO.FS.Handle.mk file .write
+      for seed in [0:count] do
+        let (p,expected) := EnumModelLitmus.generated seed
+        let (v,e) := Export.verdict (checkProgram p (some env))
+        if (v == "accept") != expected then
+          IO.eprintln s!"enum-model seed {seed} disagrees with its planted expectation"
+          return 1
+        h.putStrLn (Export.jobj [("seed",toString seed),("verdict",Export.jstr v),
+          ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
+      IO.println s!"wrote {count} generated enum model certificates to {file}"
       pure 0
   | ["evidence", n, file] =>
       let some count := n.toNat? | do IO.eprintln "evidence: the count is not a number"; pure 1

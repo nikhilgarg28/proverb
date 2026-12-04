@@ -182,6 +182,7 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "generic-compound-conditions.prvb",
         "generic-signed-models.prvb",
         "generic-struct-models.prvb",
+        "generic-enum-models.prvb",
         "logical-struct-models.prvb",
     ] {
         let text =

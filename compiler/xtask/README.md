@@ -159,8 +159,12 @@ The `aggregate-model` core generator plants changed field values, changed
 nominal identity, malformed origin arguments, wrong model types and forged
 certificates. Nonrecursive struct construction, generic model arguments and
 field projection are decoded by the independent plan/control/loop adapter.
-The struct source fixture contributes exact plan/loop comparisons and actual
-kernel/source-scope requests; enum declarations remain an explicit adapter gap.
+The struct and enum source fixtures contribute exact plan/loop comparisons and
+actual kernel/source-scope requests. Nonrecursive enum models and constructors
+preserve tags, payloads, nominal origins and generic model arguments. The
+`enum-model` generator includes changed tags/payloads and malformed unused
+metadata. Proof-bearing enum matches remain unsupported by these adapters;
+ordinary runtime matches in the source execution fixture are separate coverage.
 `RuntimeModelTests.lean` and `RuntimeModelCoreTests.lean` cover nested/phantom
 arguments, physical renaming, unused malformed metadata and checked source-point
 type inference. Export/decode round-trip tests retain origin metadata.

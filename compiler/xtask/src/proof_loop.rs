@@ -220,22 +220,26 @@ pub fn compare(root: &Path, count: usize) -> bool {
         let mut input = child.0.stdin.take().unwrap();
         let mut output = BufReader::new(child.0.stdout.take().unwrap());
         let mut requests = (0..count).map(generated).collect::<Vec<_>>();
-        let source = include_str!("../../crates/elab/tests/generic-struct-models.prvb");
-        let resolved =
-            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-        let checked = proverb_types::check_with_locals(&resolved, 1);
-        let elab = proverb_elab::elaborate(&resolved, &checked, 1);
-        if resolved.errors() != 0 || checked.errors() != 0 || !elab.diags.is_empty() {
-            return Err("aggregate source loop fixture did not elaborate".into());
-        }
-        for f in &elab.program.fns {
-            if f.body.is_some() && f.typed_postcondition.is_some() {
-                requests.push((json!({"program":elab.program,"function":f,"parameters":[],"bounds":[],"include_trace":true}), true));
+        for source in [
+            include_str!("../../crates/elab/tests/generic-struct-models.prvb"),
+            include_str!("../../crates/elab/tests/generic-enum-models.prvb"),
+        ] {
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let elab = proverb_elab::elaborate(&resolved, &checked, 1);
+            if resolved.errors() != 0 || checked.errors() != 0 || !elab.diags.is_empty() {
+                return Err("aggregate source loop fixture did not elaborate".into());
             }
-        }
-        for g in &elab.program.generics.functions {
-            if g.definition.body.is_some() && g.definition.typed_postcondition.is_some() {
-                requests.push((json!({"program":elab.program,"function":g.definition,"parameters":g.parameters,"bounds":g.bounds,"include_trace":true}), true));
+            for f in &elab.program.fns {
+                if f.body.is_some() && f.typed_postcondition.is_some() {
+                    requests.push((json!({"program":elab.program,"function":f,"parameters":[],"bounds":[],"include_trace":true}), true));
+                }
+            }
+            for g in &elab.program.generics.functions {
+                if g.definition.body.is_some() && g.definition.typed_postcondition.is_some() {
+                    requests.push((json!({"program":elab.program,"function":g.definition,"parameters":g.parameters,"bounds":g.bounds,"include_trace":true}), true));
+                }
             }
         }
         let mut accepted = 0;

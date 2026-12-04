@@ -86,6 +86,13 @@ def State.construct (state : State) (program : Program) (name : String) (ty : Ty
   let next ← fields.foldlM (fun state (_,operand) => state.consume operand program) state
   pure (next.assign name (some value))
 
+def State.variant (state : State) (program : Program) (name : String) (ty : Ty)
+    (tag : String) (arguments : List Operand) : Except String State := do
+  unless state.types.lookup name == some ty do throw "proof loop: enum destination type mismatch"
+  let value ← TypedPostcondition.runtimeVariant program state.models state.types state.locals ty tag arguments
+  let next ← arguments.foldlM (fun state operand => state.consume operand program) state
+  pure (next.assign name (some value))
+
 structure Frame where
   label : String
   types : List (String × Ty)
@@ -119,6 +126,7 @@ private def argumentEffects : Arg → Except String (List String)
 private def valueEffects : RVal → Except String (List String)
   | .use operand => consumed operand
   | .struct _ fields | .construct _ fields => return (← fields.mapM (fun (_,o) => consumed o)).flatten
+  | .enum _ _ arguments | .variant _ _ arguments => return (← arguments.mapM consumed).flatten
   | .prim _ a b => return (← consumed a) ++ (← consumed b)
   | .call _ args _ _ | .instance _ args _ _ => return (← args.mapM argumentEffects).flatten
   | _ => throw "proof loop: runtime value effects are not represented"
@@ -381,6 +389,12 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
     body program context next inputs post frames rest
   | .assign (.loc name) (.construct ty fields) :: rest => do
     let next ← state.construct program name ty fields
+    body program context next inputs post frames rest
+  | .assign (.loc name) (.enum ty tag arguments) :: rest => do
+    let next ← state.variant program name (.named ty) tag arguments
+    body program context next inputs post frames rest
+  | .assign (.loc name) (.variant ty tag arguments) :: rest => do
+    let next ← state.variant program name ty tag arguments
     body program context next inputs post frames rest
   | .assign (.loc name) (.prim op a b) :: rest => do
     unless state.types.lookup name == some .bool do throw "proof loop: comparison destination is not Bool"

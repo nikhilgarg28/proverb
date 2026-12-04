@@ -790,6 +790,7 @@ structure StructDecl where
 
 structure EnumDecl where
   name : String
+  modelOrigin : Option ModelOrigin := none
   linkage : Linkage := .internal
   variants : List (String × List Ty)
   copy : Bool := false

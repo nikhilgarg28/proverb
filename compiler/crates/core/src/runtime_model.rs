@@ -166,6 +166,134 @@ pub struct StructShape {
     pub origin: ModelOrigin,
     pub fields: Vec<(String, Ty)>,
 }
+pub struct EnumShape {
+    pub origin: ModelOrigin,
+    pub variants: Vec<(String, Vec<Ty>)>,
+}
+fn enum_shape(program: &Program, ty: &Ty) -> Result<(EnumShape, Vec<Ty>)> {
+    match ty {
+        Ty::Named(name) => {
+            let declaration = program
+                .enums
+                .iter()
+                .find(|d| &d.name == name)
+                .ok_or("runtime model: unknown enum")?;
+            Ok((
+                EnumShape {
+                    origin: declaration
+                        .model_origin
+                        .clone()
+                        .unwrap_or_else(|| ModelOrigin {
+                            name: name.clone(),
+                            arguments: vec![],
+                        }),
+                    variants: declaration.variants.clone(),
+                },
+                vec![],
+            ))
+        }
+        Ty::Apply(name, arguments, indices) if indices.is_empty() => {
+            let declaration = program
+                .generics
+                .enums
+                .iter()
+                .find(|d| &d.definition.name == name)
+                .ok_or("runtime model: this enum is not represented")?;
+            if !declaration.indices.is_empty()
+                || declaration.parameters.len() != arguments.len()
+                || declaration.definition.model_origin.is_some()
+            {
+                return Err("runtime model: indexed or malformed enum application".into());
+            }
+            let substitution = Substitution {
+                types: declaration
+                    .parameters
+                    .iter()
+                    .map(|p| p.name.clone())
+                    .zip(arguments.iter().cloned())
+                    .collect(),
+                ..Default::default()
+            };
+            Ok((
+                EnumShape {
+                    origin: ModelOrigin {
+                        name: name.clone(),
+                        arguments: vec![],
+                    },
+                    variants: declaration
+                        .definition
+                        .variants
+                        .iter()
+                        .map(|(name, fields)| {
+                            (
+                                name.clone(),
+                                fields.iter().map(|t| substitution.ty(t)).collect(),
+                            )
+                        })
+                        .collect(),
+                },
+                arguments.clone(),
+            ))
+        }
+        _ => Err("runtime model: this enum type is not represented".into()),
+    }
+}
+fn enum_family(first: &Term, rest: &Term) -> Result<Term> {
+    Ok(lam(
+        c("Bool", &[]),
+        apps(
+            c("Bool.rec", &[2]),
+            [
+                lam(c("Bool", &[]), Term::Sort { level: 1 }),
+                shift(first, 1, 0)?,
+                shift(rest, 1, 0)?,
+                Term::Bound { index: 0 },
+            ],
+        ),
+    ))
+}
+pub fn enum_payload_type(variants: &[Vec<Term>]) -> Result<Term> {
+    let mut rest = apps(
+        c("PSigma", &[0, 1]),
+        [c("False", &[]), lam(c("False", &[]), c("PUnit", &[1]))],
+    );
+    for fields in variants.iter().rev() {
+        let first = product_type(fields, c("PUnit", &[1]))?;
+        rest = apps(
+            c("PSigma", &[1, 1]),
+            [c("Bool", &[]), enum_family(&first, &rest)?],
+        );
+    }
+    Ok(rest)
+}
+fn enum_payload_value(variants: &[Vec<Term>], index: usize, values: &[Term]) -> Result<Term> {
+    let (fields, rest) = variants
+        .split_first()
+        .ok_or("enum model: unknown variant")?;
+    let first = product_type(fields, c("PUnit", &[1]))?;
+    let family = enum_family(&first, &enum_payload_type(rest)?)?;
+    let value = if index == 0 {
+        product_value(fields, c("PUnit", &[1]), values, c("PUnit.unit", &[1]))?
+    } else {
+        enum_payload_value(rest, index - 1, values)?
+    };
+    Ok(apps(
+        c("PSigma.mk", &[1, 1]),
+        [
+            c("Bool", &[]),
+            family,
+            c(
+                if index == 0 {
+                    "Bool.false"
+                } else {
+                    "Bool.true"
+                },
+                &[],
+            ),
+            value,
+        ],
+    ))
+}
 fn shape(program: &Program, ty: &Ty) -> Result<(StructShape, Vec<Ty>)> {
     match ty {
         Ty::Named(name) => {
@@ -256,6 +384,37 @@ fn derive(
                 return Err("runtime model: recursive aggregate models are not represented".into());
             }
             let p = program.ok_or("runtime model: missing declarations")?;
+            let is_enum = match ty {
+                Ty::Named(_) => p.enums.iter().any(|d| &d.name == name),
+                _ => p.generics.enums.iter().any(|d| &d.definition.name == name),
+            };
+            if is_enum {
+                let (mut shape, arguments) = enum_shape(p, ty)?;
+                let args = arguments
+                    .iter()
+                    .map(|arg| derive(program, models, arg, active, known))
+                    .collect::<Result<Vec<_>>>()?;
+                let known = arguments
+                    .into_iter()
+                    .zip(args.iter().cloned())
+                    .chain(known.iter().cloned())
+                    .collect::<Vec<_>>();
+                shape.origin.arguments.extend(args);
+                let active = std::iter::once(name.clone())
+                    .chain(active.iter().cloned())
+                    .collect::<Vec<_>>();
+                let variants = shape
+                    .variants
+                    .iter()
+                    .map(|(_, fields)| {
+                        fields
+                            .iter()
+                            .map(|ty| derive(program, models, ty, &active, &known))
+                            .collect::<Result<Vec<_>>>()
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                return product_type(&[enum_payload_type(&variants)?], marker(&shape.origin)?.0);
+            }
             let (mut shape, arguments) = shape(p, ty)?;
             let args = arguments
                 .iter()
@@ -299,6 +458,47 @@ pub fn struct_model(
         .collect::<Result<_>>()?;
     Ok((shape, fields))
 }
+pub fn enum_model(
+    program: &Program,
+    models: &Models,
+    ty: &Ty,
+) -> Result<(EnumShape, Vec<Vec<Term>>)> {
+    let (mut shape, arguments) = enum_shape(program, ty)?;
+    for argument in &arguments {
+        shape
+            .origin
+            .arguments
+            .push(model_type(Some(program), models, argument)?);
+    }
+    let variants = shape
+        .variants
+        .iter()
+        .map(|(_, fields)| {
+            fields
+                .iter()
+                .map(|ty| model_type(Some(program), models, ty))
+                .collect::<Result<Vec<_>>>()
+        })
+        .collect::<Result<_>>()?;
+    Ok((shape, variants))
+}
+pub fn variant_value(
+    program: &Program,
+    models: &Models,
+    ty: &Ty,
+    name: &str,
+    values: &[Term],
+) -> Result<Term> {
+    let (shape, variants) = enum_model(program, models, ty)?;
+    let index = shape
+        .variants
+        .iter()
+        .position(|(tag, _)| tag == name)
+        .ok_or("runtime model: unknown enum variant")?;
+    let value = enum_payload_value(&variants, index, values)?;
+    let (tail, marker) = marker(&shape.origin)?;
+    product_value(&[enum_payload_type(&variants)?], tail, &[value], marker)
+}
 pub fn validate(env: &mut CheckedLogicEnv, program: &Program) -> Result<()> {
     for declaration in &program.generics.structs {
         if declaration.definition.model_origin.is_some() {
@@ -308,6 +508,20 @@ pub fn validate(env: &mut CheckedLogicEnv, program: &Program) -> Result<()> {
         }
     }
     for declaration in &program.structs {
+        if let Some(origin) = &declaration.model_origin {
+            for argument in &origin.arguments {
+                env.check(argument.clone(), Term::Sort { level: 1 })?;
+            }
+        }
+    }
+    for declaration in &program.generics.enums {
+        if declaration.definition.model_origin.is_some() {
+            return Err(
+                "runtime model: generic templates cannot rename their model identity".into(),
+            );
+        }
+    }
+    for declaration in &program.enums {
         if let Some(origin) = &declaration.model_origin {
             for argument in &origin.arguments {
                 env.check(argument.clone(), Term::Sort { level: 1 })?;
@@ -365,6 +579,70 @@ pub fn captured(
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn enum_models_distinguish_tags_with_identical_payloads() {
+        let p: Program = serde_json::from_value(json!({
+            "structs":[],"enums":[{"name":"Choice","variants":[["One",[{"Int":32}]],["Other",[{"Int":32}]]],
+            "copy":true,"plain":true}],"perms":[],"fns":[]
+        })).unwrap();
+        let ty = Ty::Named("Choice".into());
+        let models = Models::new();
+        let model = model_type(Some(&p), &models, &ty).unwrap();
+        let one =
+            variant_value(&p, &models, &ty, "One", &[Term::Nat { value: "7".into() }]).unwrap();
+        let other = variant_value(
+            &p,
+            &models,
+            &ty,
+            "Other",
+            &[Term::Nat { value: "7".into() }],
+        )
+        .unwrap();
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        env.check(one.clone(), model.clone()).unwrap();
+        env.check(other.clone(), model.clone()).unwrap();
+        let proof = apps(c("Eq.refl", &[1]), [model.clone(), one.clone()]);
+        env.check(
+            proof.clone(),
+            apps(c("Eq", &[1]), [model.clone(), one.clone(), one.clone()]),
+        )
+        .unwrap();
+        assert!(
+            env.check(proof, apps(c("Eq", &[1]), [model, one, other]))
+                .is_err()
+        );
+    }
+    #[test]
+    fn unused_enum_model_metadata_still_requires_closed_types() {
+        for (argument, accepted) in [
+            (c("Nat", &[]), true),
+            (c("False", &[]), false),
+            (Term::Bound { index: 0 }, false),
+            (Term::Nat { value: "7".into() }, false),
+        ] {
+            let p: Program = serde_json::from_value(json!({
+                "structs":[],"enums":[{"name":"Empty","variants":[["Only",[]]],"copy":false,"plain":false,
+                "model_origin":{"name":"Origin","arguments":[argument]}}],"perms":[],"fns":[]
+            })).unwrap();
+            assert_eq!(
+                crate::check_program(&p).is_ok(),
+                accepted,
+                "unused enum metadata {argument:?}"
+            );
+            let mut template = p.clone();
+            template.generics.enums.push(crate::GenericEnumDecl {
+                parameters: vec![],
+                indices: vec![],
+                bounds: vec![],
+                linear: false,
+                definition: template.enums.remove(0),
+            });
+            assert!(
+                crate::check_program(&template).is_err(),
+                "generic enum template may not override model origin"
+            );
+        }
+    }
     #[test]
     fn unused_model_metadata_is_checked_without_a_body_certificate() {
         for argument in [
