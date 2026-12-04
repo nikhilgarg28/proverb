@@ -315,22 +315,183 @@ pub fn expand_package_with(
             derives.insert(tr_name, (m_name, item.span()));
         }
     }
-    // macros with ordinary code: the code package, checked once
+    // macros with ordinary code: the code package, checked once the
+    // macros whose code needs names other macros generate have waited for
+    // them (`macro.ready`)
     let mut package_code: Option<code::CodePackage> = None;
     let mut ready = false;
     let mut blocked: Option<String> = None;
+    // the declarations macros generated, as files beside the package's
+    let mut extra: Vec<(String, String, Parsed)> = Vec::new();
     if macros.values().any(|(d, _, _)| matches!(d, Def::Code(_))) {
         if runner.runs() {
-            let pkg = code::package(package, files, &macros);
-            for (fi, d) in &pkg.diags {
-                diags[*fi].push(d.clone());
+            // each macro that waits, and the names it needs
+            let mut waiting: HashMap<String, Vec<String>> = HashMap::new();
+            // the other items whose code names what is not declared, which
+            // wait with the macros that call them, and the names they need
+            let mut helpers: HashMap<String, Vec<String>> = HashMap::new();
+            let mut tried_extra: Option<Vec<String>> = None;
+            let mut tries = 0;
+            let (pkg, found) = loop {
+                tries += 1;
+                let mut trial = macros.clone();
+                for n in waiting.keys() {
+                    if let Some((d, _, _)) = trial.get_mut(n) {
+                        *d = Def::Reported;
+                    }
+                }
+                // a file with what the macros of its uses generated after
+                // it, in its scope as expansion will put them
+                let all: Vec<FileIn> = files
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| match extra.iter().find(|(p, _, _)| *p == f.path) {
+                        Some((_, text, parsed)) if i < files.len() => FileIn {
+                            path: f.path,
+                            text,
+                            parsed,
+                        },
+                        _ => FileIn {
+                            path: f.path,
+                            text: f.text,
+                            parsed: f.parsed,
+                        },
+                    })
+                    .collect();
+                let held: std::collections::HashSet<String> = helpers.keys().cloned().collect();
+                let pkg = code::package(package, &all, &trial, &held);
+                let found = runner.prepare(package, &pkg);
+                // a macro whose code names what is not declared waits, and
+                // so does an item that does, with the macros that call it
+                let mut more = false;
+                for (fi, d) in &found {
+                    let Some(name) = missing_name(d) else {
+                        continue;
+                    };
+                    // what a waiting item needs, a macro calling it needs
+                    let needed = helpers
+                        .get(&name)
+                        .cloned()
+                        .unwrap_or_else(|| vec![name.clone()]);
+                    let Some(span) = pkg.written(*fi, d.primary.span) else {
+                        continue;
+                    };
+                    let mut in_macro = false;
+                    for (n, (def, file, _)) in &trial {
+                        if let Def::Code(m) = def
+                            && *file == *fi
+                            && m.span.start <= span.start
+                            && span.end <= m.span.end
+                        {
+                            let needs = waiting.entry(n.clone()).or_default();
+                            for x in &needed {
+                                if !needs.contains(x) {
+                                    needs.push(x.clone());
+                                }
+                            }
+                            in_macro = true;
+                            more = true;
+                        }
+                    }
+                    if !in_macro && *fi < files.len() {
+                        let f = &files[*fi];
+                        for item in f.parsed.tree.root().children() {
+                            let s = item.span();
+                            if s.start <= span.start
+                                && span.end <= s.end
+                                && let Some(owner) = names::item_name(item, f.text)
+                            {
+                                let needs = helpers.entry(owner.to_string()).or_default();
+                                if !needs.contains(&name) {
+                                    needs.push(name.clone());
+                                    more = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if more {
+                    continue;
+                }
+                if waiting.is_empty() || tries > ROUNDS {
+                    break (pkg, found);
+                }
+                // the others run, and what they generate is declared for
+                // the next try of those that wait
+                let mut generated = Vec::new();
+                for (i, f) in files.iter().enumerate() {
+                    if !touched[i] {
+                        continue;
+                    }
+                    let defs: Vec<&Macro> = Vec::new();
+                    let ctx = CodeCtx {
+                        package: &pkg,
+                        runner: &mut *runner,
+                        ready: found.is_empty(),
+                        blocked: None,
+                    };
+                    let out = expand_file(
+                        f,
+                        &trial,
+                        &defs,
+                        Vec::new(),
+                        Some(ctx),
+                        (&derives, &traits),
+                        written.get(&names::module_path(package, f.path)),
+                    );
+                    let made = code::generated_items(f.text, &out.text);
+                    if !made.is_empty() {
+                        generated.push((f.path.to_string(), format!("{}\n{made}", f.text)));
+                    }
+                }
+                let texts: Vec<String> = generated.iter().map(|(_, t)| t.clone()).collect();
+                if tried_extra.as_ref() == Some(&texts) {
+                    // nothing new: those that wait cannot run
+                    break (pkg, found);
+                }
+                tried_extra = Some(texts);
+                helpers.clear();
+                extra = generated
+                    .into_iter()
+                    .map(|(p, t)| {
+                        let parsed = proverb_syntax::parse(&t);
+                        (p, t, parsed)
+                    })
+                    .collect();
+                waiting.clear();
+            };
+            for (n, needs) in &waiting {
+                if let Some((def, file, _)) = macros.get_mut(n) {
+                    if let Def::Code(m) = def {
+                        diags[*file].push(
+                            Diagnostic::new(
+                                codes::NOT_READY,
+                                format!("`{n}` cannot run: it needs {}", needs.join(", ")),
+                                m.name_span,
+                                "its code names what no macro that can run generates",
+                            )
+                            .note("a macro's code may use a name another macro generates, once a macro that can run generates it"),
+                        );
+                    }
+                    *def = Def::Reported;
+                }
             }
-            let found = runner.prepare(package, &pkg);
+            for (fi, d) in &pkg.diags {
+                if *fi < diags.len() {
+                    diags[*fi].push(d.clone());
+                }
+            }
             ready = found.is_empty();
             // what stops macro code that is not in a macro: reported as
             // written by the stages after expansion, and named at uses
             blocked = found.iter().find_map(|(fi, d)| {
+                if *fi >= files.len() {
+                    return Some(format!("{} (in what a macro generated)", d.message));
+                }
                 let span = pkg.written(*fi, d.primary.span)?;
+                if span.start as usize > files[*fi].text.len() {
+                    return Some(format!("{} (in what a macro generated)", d.message));
+                }
                 let inside = macros.values().any(|(def, file, _)| {
                     matches!(def, Def::Code(m) if *file == *fi
                         && m.span.start <= span.start && span.end <= m.span.end)
@@ -346,6 +507,9 @@ pub fn expand_package_with(
             for (fi, mut d) in found {
                 // only what is said inside a macro: the rest of the
                 // package is checked, and reported, as written
+                if fi >= files.len() {
+                    continue;
+                }
                 let Some(span) = pkg.written(fi, d.primary.span) else {
                     continue;
                 };
@@ -598,7 +762,12 @@ fn expand_file<'a>(
         };
         // macros used as attributes, one attribute of an item a round, once
         // the uses inside the item are expanded
-        let is_attribute_macro = |n: &str| matches!(state.macros.get(n), Some((Def::Code(m), _, _)) if m.subject.is_some());
+        // a macro reported where it is declared is not run, and its use
+        // goes with no more said
+        let is_attribute_macro = |n: &str| {
+            matches!(state.macros.get(n), Some((Def::Code(m), _, _)) if m.subject.is_some())
+                || matches!(state.macros.get(n), Some((Def::Reported, _, _)))
+        };
         for item in parsed.tree.root().children() {
             if item.kind() == Kind::MacroFnItem {
                 continue;
@@ -2125,6 +2294,15 @@ fn not_built(span: Span, name: &str, what: &str) -> Diagnostic {
         span,
         "not yet built",
     )
+}
+
+/// The name a diagnostic says is not declared, if it says so.
+fn missing_name(d: &Diagnostic) -> Option<String> {
+    if d.code.0 != 100 {
+        return None;
+    }
+    let rest = d.message.strip_prefix("nothing named `")?;
+    Some(rest.split('`').next()?.to_string())
 }
 
 /// `text` with each whole word `word` replaced by `by`.

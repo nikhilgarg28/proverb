@@ -174,6 +174,7 @@ pub struct CodeMacro {
 /// A macro this compiler can run, or the reason it cannot. A macro it
 /// cannot run has been reported where it is declared; its uses are not
 /// reported again.
+#[derive(Clone)]
 pub enum Def {
     Runs(Macro),
     Code(Box<CodeMacro>),

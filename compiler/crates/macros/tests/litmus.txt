@@ -1,4 +1,4 @@
-# 45 fails, 44 not yet, 32 passes, 7 unparsed
+# 44 fails, 42 not yet, 35 passes, 7 unparsed
 passes    argument-names-template-local.reject
 not yet   argument-returns.accept
 passes    argument-type.reject
@@ -53,7 +53,7 @@ fails     helper-call.accept
 not yet   helper-error-handled.accept
 passes    hidden-var.reject
 fails     impl-for-other-type.reject
-fails     later-macro-collides.reject
+passes    later-macro-collides.reject
 not yet   literal-placed.accept
 not yet   literal-struct.accept
 fails     literal-with-float.reject
@@ -68,10 +68,10 @@ not yet   mixed-element-types.reject
 fails     name-not-identifier.reject
 fails     names-from-attributes.accept
 fails     names-from-body.reject
-fails     needs-each-other.reject
+passes    needs-each-other.reject
 fails     needs-generated-name.accept
 unparsed  needs-missing.reject
-fails     needs-own-output.reject
+passes    needs-own-output.reject
 not yet   new-body-type.reject
 not yet   no-variadic-arguments.accept
 passes    no-way-to-derive.reject
@@ -85,9 +85,9 @@ not yet   pattern-argument.accept
 fails     placed-twice.reject
 not yet   plain-fn-in-template.accept
 not yet   positional-options.reject
-not yet   prop-argument.accept
+fails     prop-argument.accept
 not yet   prop-postcondition-unproved.reject
-not yet   prop-precondition-unmet.reject
+fails     prop-precondition-unmet.reject
 not yet   read-declaration.accept
 not yet   requirement-as-test.reject
 not yet   requirement-message.reject

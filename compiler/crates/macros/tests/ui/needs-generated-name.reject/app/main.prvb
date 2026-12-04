@@ -1,0 +1,29 @@
+// A macro whose code uses a name another macro generates runs once that
+// macro has (`macro.ready`); one that needs what no macro generates cannot.
+use macros::{Struct, Impl};
+
+macro fn view<S>(s: Struct<S>) -> Struct { `struct $(s.name + "View") { n: u32 }` }
+
+fn fresh() -> AView { AView { n: 7u32 } }
+
+// its code needs `AView`, which `view` generates
+macro fn tagged<S>(s: Struct<S>) -> Impl<S> {
+    let o = fresh();
+    `impl S { fn tag() -> u32 { $(o.n) } }`
+}
+
+macro fn selfish<S>(s: Struct<S>) -> Struct {
+    let probe: PExtra = PExtra {};
+    `struct $(s.name + "Extra") {}`
+}
+
+#[view]
+struct A {}
+
+#[tagged]
+struct P { x: u32 }
+
+#[selfish]
+struct Q {}
+
+fn f() -> u32 { P::tag() }

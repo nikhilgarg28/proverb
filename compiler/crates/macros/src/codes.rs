@@ -25,6 +25,8 @@ pub const INELIGIBLE: Code = Code(413);
 pub const DERIVE: Code = Code(414);
 /// A name a macro generates that is already declared or generated.
 pub const COLLISION: Code = Code(415);
+/// A macro whose code needs a name no macro that can run generates.
+pub const NOT_READY: Code = Code(416);
 
 /// Every code of this crate's range that it reports.
 pub const ALL: &[Code] = &[
@@ -43,6 +45,7 @@ pub const ALL: &[Code] = &[
     EVALUATION,
     DERIVE,
     COLLISION,
+    NOT_READY,
     // INELIGIBLE needs a static or a `trusted` function in the macro's
     // code, which elaboration does not translate yet: no case reaches it
 ];

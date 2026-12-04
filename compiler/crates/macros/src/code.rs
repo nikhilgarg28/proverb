@@ -174,6 +174,7 @@ pub fn package(
     package: &str,
     files: &[FileIn],
     macros: &HashMap<String, (Def, usize, Span)>,
+    waiting: &std::collections::HashSet<String>,
 ) -> CodePackage {
     let mut out = CodePackage {
         files: Vec::new(),
@@ -239,6 +240,7 @@ pub fn package(
                 && (item.kind() == Kind::MacroFnItem
                     || is_macros_import(item, f.text)
                     || item.has_error()
+                    || crate::names::item_name(item, f.text).is_some_and(|n| waiting.contains(n))
                     || {
                         let k = uses.partition_point(|&u| u < span.start);
                         uses.get(k).is_some_and(|&u| u < span.end)
@@ -954,4 +956,39 @@ fn write(
         }
     }
     Ok(())
+}
+
+/// The declarations expansion added to a file: the items of `expanded`
+/// that are not written in `written`, as text.
+pub fn generated_items(written: &str, expanded: &str) -> String {
+    let before = proverb_syntax::parse(written);
+    let mut seen: std::collections::HashSet<&str> = before
+        .tree
+        .root()
+        .children()
+        .map(|i| i.text(written).trim())
+        .collect();
+    let after = proverb_syntax::parse(expanded);
+    let mut out = String::new();
+    for item in after.tree.root().children() {
+        let t = item.text(expanded).trim();
+        if t.is_empty() || item.has_error() || seen.contains(t) {
+            continue;
+        }
+        // an item a use rewrote, such as one whose attribute it took, is
+        // still the written one
+        if crate::names::item_name(item, expanded).is_some_and(|n| {
+            before
+                .tree
+                .root()
+                .children()
+                .any(|w| crate::names::item_name(w, written) == Some(n))
+        }) {
+            continue;
+        }
+        seen.insert(t);
+        out.push_str(t);
+        out.push('\n');
+    }
+    out
 }
