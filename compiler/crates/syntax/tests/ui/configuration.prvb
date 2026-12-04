@@ -1,0 +1,1 @@
+fn value() -> bool { cfg!(not(true, false)) }

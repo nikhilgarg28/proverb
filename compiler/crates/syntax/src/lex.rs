@@ -230,7 +230,8 @@ impl Lexer<'_> {
                         .push(Span::new(start as u32, self.pos as u32));
                 }
                 b'"' => self.string(start, 1, true),
-                b'r' | b'f' if self.peek(1) == b'"' => self.string(start, 2, b == b'f'),
+                b'r' if self.raw_hashes().is_some() => self.raw_string(start),
+                b'f' if self.peek(1) == b'"' => self.string(start, 2, true),
                 b'b' if self.peek(1) == b'"' => self.string(start, 2, true),
                 b'b' if self.peek(1) == b'\'' => {
                     self.pos += 1;
@@ -247,6 +248,34 @@ impl Lexer<'_> {
         let end = self.bytes.len();
         self.pos = end;
         self.push(Kind::Eof, end);
+    }
+
+    fn raw_hashes(&self) -> Option<usize> {
+        let mut hashes = 0;
+        while self.peek(hashes + 1) == b'#' {
+            hashes += 1;
+        }
+        (self.peek(hashes + 1) == b'"').then_some(hashes)
+    }
+
+    fn raw_string(&mut self, start: usize) {
+        let hashes = self.raw_hashes().expect("raw string prefix");
+        self.pos += hashes + 2;
+        while self.pos < self.bytes.len() {
+            if self.peek(0) == b'"' && (1..=hashes).all(|n| self.peek(n) == b'#') {
+                self.pos += hashes + 1;
+                self.push(Kind::Str, start);
+                return;
+            }
+            self.pos += 1;
+        }
+        self.error(Diagnostic::new(
+            codes::UNCLOSED_LITERAL,
+            "unclosed raw string",
+            Span::new(start as u32, self.pos as u32),
+            "expected matching quotes and hashes",
+        ));
+        self.push(Kind::Str, start);
     }
 
     fn word(&mut self, start: usize) {

@@ -1,0 +1,438 @@
+//! Explicit configuration inputs and selection over parsed source.
+
+use crate::codes::BAD_CONFIGURATION;
+use crate::lex::{Tok, lex};
+use crate::tree::Elem;
+use crate::{Diagnostic, Kind, Node, Parsed, Span, Tree};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Atom {
+    Flag(String),
+    Value(String, String),
+}
+
+#[derive(Clone, Debug)]
+pub enum Predicate {
+    Literal(bool),
+    Atom(Atom),
+    All(Vec<Predicate>),
+    Any(Vec<Predicate>),
+    Not(Box<Predicate>),
+}
+
+#[derive(Clone, Default)]
+pub struct Configuration {
+    pub declared: BTreeSet<Atom>,
+    pub enabled: BTreeSet<Atom>,
+}
+
+impl Configuration {
+    pub fn evaluate<'a>(&self, predicate: &'a Predicate) -> Result<bool, &'a Atom> {
+        fn eval<'a>(c: &Configuration, p: &'a Predicate) -> Result<bool, &'a Atom> {
+            match p {
+                Predicate::Literal(b) => Ok(*b),
+                Predicate::Atom(atom) if c.declared.contains(atom) => Ok(c.enabled.contains(atom)),
+                Predicate::Atom(atom) => Err(atom),
+                Predicate::Not(child) => Ok(!eval(c, child)?),
+                Predicate::All(children) => {
+                    let mut selected = true;
+                    for child in children {
+                        selected &= eval(c, child)?;
+                    }
+                    Ok(selected)
+                }
+                Predicate::Any(children) => {
+                    let mut selected = false;
+                    for child in children {
+                        selected |= eval(c, child)?;
+                    }
+                    Ok(selected)
+                }
+            }
+        }
+        eval(self, predicate)
+    }
+}
+
+struct Tokens<'a> {
+    text: &'a str,
+    tokens: &'a [Tok],
+    at: usize,
+}
+
+impl<'a> Tokens<'a> {
+    fn kind(&self) -> Kind {
+        self.tokens.get(self.at).map_or(Kind::Eof, |t| t.kind)
+    }
+
+    fn take(&mut self, kind: Kind) -> Option<&'a str> {
+        if self.kind() != kind || kind == Kind::Eof {
+            return None;
+        }
+        let token = self.tokens[self.at];
+        self.at += 1;
+        Some(&self.text[token.start as usize..token.end as usize])
+    }
+
+    fn require(&mut self, kind: Kind) -> Result<(), String> {
+        self.take(kind)
+            .map(|_| ())
+            .ok_or_else(|| format!("expected {}", kind.describe()))
+    }
+
+    fn predicate(&mut self, depth: usize) -> Result<Predicate, String> {
+        if depth >= 128 {
+            return Err("configuration predicate is nested too deeply".into());
+        }
+        if self.take(Kind::True).is_some() {
+            return Ok(Predicate::Literal(true));
+        }
+        if self.take(Kind::False).is_some() {
+            return Ok(Predicate::Literal(false));
+        }
+        let name = self
+            .take(Kind::Ident)
+            .ok_or("expected a configuration predicate")?;
+        if self.take(Kind::Eq).is_some() {
+            let value = self
+                .take(Kind::Str)
+                .ok_or("expected a string configuration value")?;
+            return Ok(Predicate::Atom(Atom::Value(
+                name.into(),
+                decode_string(value)?,
+            )));
+        }
+        if self.take(Kind::LParen).is_none() {
+            return Ok(Predicate::Atom(Atom::Flag(name.into())));
+        }
+        let mut children = Vec::new();
+        while self.kind() != Kind::RParen {
+            children.push(self.predicate(depth + 1)?);
+            if self.take(Kind::Comma).is_none() {
+                break;
+            }
+        }
+        self.require(Kind::RParen)?;
+        match name {
+            "all" => Ok(Predicate::All(children)),
+            "any" => Ok(Predicate::Any(children)),
+            "not" if children.len() == 1 => Ok(Predicate::Not(Box::new(children.remove(0)))),
+            "not" => Err("not takes exactly one configuration predicate".into()),
+            _ => Err(format!("unknown configuration operator {name:?}")),
+        }
+    }
+}
+
+pub fn decode_string(text: &str) -> Result<String, String> {
+    if let Some(prefix) = text.strip_prefix('r')
+        && let Some((hashes, rest)) = prefix.split_once('"')
+        && hashes.bytes().all(|b| b == b'#')
+        && let Some(rest) = rest.strip_suffix(hashes).and_then(|s| s.strip_suffix('"'))
+    {
+        return Ok(rest.into());
+    }
+    let contents = text
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .ok_or("expected an ordinary or raw string")?;
+    let mut chars = contents.chars();
+    let mut out = String::new();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        out.push(match chars.next().ok_or("incomplete escape")? {
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            '0' => '\0',
+            '\\' => '\\',
+            '"' => '"',
+            '\'' => '\'',
+            'x' => {
+                let high = chars
+                    .next()
+                    .and_then(|c| c.to_digit(16))
+                    .ok_or("invalid hex escape")?;
+                let low = chars
+                    .next()
+                    .and_then(|c| c.to_digit(16))
+                    .ok_or("invalid hex escape")?;
+                char::from_u32(high * 16 + low).ok_or("invalid hex escape")?
+            }
+            'u' => {
+                if chars.next() != Some('{') {
+                    return Err("invalid Unicode escape".into());
+                }
+                let digits: String = chars.by_ref().take_while(|&c| c != '}').collect();
+                u32::from_str_radix(&digits, 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .ok_or("invalid Unicode escape")?
+            }
+            _ => return Err("invalid string escape".into()),
+        });
+    }
+    Ok(out)
+}
+
+pub fn parse_predicate(text: &str) -> Result<Predicate, String> {
+    let lexed = lex(text);
+    if let Some(d) = lexed.diags.first() {
+        return Err(d.message.clone());
+    }
+    let mut cursor = Tokens {
+        text,
+        tokens: &lexed.toks,
+        at: 0,
+    };
+    let p = cursor.predicate(0)?;
+    if cursor.kind() != Kind::Eof {
+        return Err("unexpected token after configuration predicate".into());
+    }
+    Ok(p)
+}
+
+pub(crate) fn parse_cfg_arguments(text: &str) -> Result<Predicate, String> {
+    let lexed = lex(text);
+    let mut tokens = Tokens {
+        text,
+        tokens: &lexed.toks,
+        at: 0,
+    };
+    let p = tokens.predicate(0)?;
+    tokens.take(Kind::Comma);
+    if tokens.kind() != Kind::Eof {
+        return Err("expected one configuration predicate".into());
+    }
+    Ok(p)
+}
+
+struct Selector<'a> {
+    text: &'a str,
+    configuration: &'a Configuration,
+    elems: Vec<Elem>,
+    diags: Vec<Diagnostic>,
+}
+
+impl Selector<'_> {
+    fn error(&mut self, span: Span, message: String) {
+        self.diags.push(
+            Diagnostic::new(BAD_CONFIGURATION, message, span, "invalid configuration").help(
+                "Use declared flags and values and check the predicate's spelling and arguments.",
+            ),
+        );
+    }
+
+    fn evaluate(&mut self, p: &Predicate, span: Span) -> bool {
+        self.configuration.evaluate(p).unwrap_or_else(|atom| {
+            let option = match atom {
+                Atom::Flag(name) => name.clone(),
+                Atom::Value(key, value) => format!("{key} = {value:?}"),
+            };
+            self.error(span, format!("unknown configuration option `{option}`"));
+            false
+        })
+    }
+
+    fn attribute(
+        &mut self,
+        tokens: &mut Tokens<'_>,
+        span: Span,
+        active: bool,
+        depth: usize,
+    ) -> Result<bool, String> {
+        if depth >= 128 {
+            return Err("conditional attribute is nested too deeply".into());
+        }
+        let begin = tokens.at;
+        let name = tokens
+            .take(Kind::Ident)
+            .ok_or("expected an attribute name")?;
+        match name {
+            "cfg" | "cfg_attr" => {
+                tokens.require(Kind::LParen)?;
+                let p = tokens.predicate(0)?;
+                let selected = self.evaluate(&p, span);
+                if name == "cfg" {
+                    tokens.take(Kind::Comma);
+                    tokens.require(Kind::RParen)?;
+                    Ok(!active || selected)
+                } else {
+                    tokens.require(Kind::Comma)?;
+                    let mut keep = true;
+                    while tokens.kind() != Kind::RParen {
+                        // Nested attributes must still be syntactically and semantically valid.
+                        keep &= self.attribute(tokens, span, active && selected, depth + 1)?;
+                        if tokens.take(Kind::Comma).is_none() {
+                            break;
+                        }
+                    }
+                    tokens.require(Kind::RParen)?;
+                    Ok(keep)
+                }
+            }
+            _ => {
+                // Consume the payload of an ordinary attribute. Preserve its token
+                // spans when cfg_attr copies it into the selected tree.
+                let mut delimiters = Vec::new();
+                loop {
+                    let kind = tokens.kind();
+                    match kind {
+                        Kind::Comma | Kind::RParen | Kind::RBracket if delimiters.is_empty() => {
+                            break;
+                        }
+                        Kind::LParen => delimiters.push(Kind::RParen),
+                        Kind::LBracket => delimiters.push(Kind::RBracket),
+                        Kind::LBrace => delimiters.push(Kind::RBrace),
+                        Kind::RParen | Kind::RBracket | Kind::RBrace => {
+                            if delimiters.pop() != Some(kind) {
+                                return Err("unbalanced attribute payload".into());
+                            }
+                        }
+                        Kind::Eof => return Err("unclosed configuration attribute".into()),
+                        _ => {}
+                    }
+                    tokens.at += 1;
+                }
+                if active {
+                    if depth > 0 && name == "derive" {
+                        return Err(
+                            "conditional derive is not supported by this compiler yet".into()
+                        );
+                    }
+                    self.emit_attribute(&tokens.tokens[begin..tokens.at], span.start);
+                }
+                if name == "test" && active {
+                    Ok(self.evaluate(&Predicate::Atom(Atom::Flag("test".into())), span))
+                } else {
+                    Ok(true)
+                }
+            }
+        }
+    }
+
+    fn emit_attribute(&mut self, tokens: &[Tok], offset: u32) {
+        let i = self.elems.len();
+        for token in tokens {
+            let next = self.elems.len() as u32 + 2;
+            self.elems.push(Elem {
+                kind: token.kind,
+                start: offset + token.start,
+                end: offset + token.end,
+                next,
+            });
+        }
+        if let (Some(first), Some(last)) = (tokens.first(), tokens.last()) {
+            let next = self.elems.len() as u32 + 1;
+            self.elems.insert(
+                i,
+                Elem {
+                    kind: Kind::Attr,
+                    start: offset + first.start,
+                    end: offset + last.end,
+                    next,
+                },
+            );
+        }
+    }
+
+    fn node(&mut self, node: Node<'_>, parent_selected: bool) -> bool {
+        let i = self.elems.len();
+        let span = node.span();
+        self.elems.push(Elem {
+            kind: node.kind(),
+            start: span.start,
+            end: span.end,
+            next: 0,
+        });
+        let mut selected = parent_selected;
+        if node.kind() == Kind::CfgExpr {
+            let text = node.text(self.text);
+            let result = text
+                .split_once('(')
+                .and_then(|(_, t)| t.strip_suffix(')'))
+                .ok_or_else(|| "expected cfg!(predicate)".into())
+                .and_then(parse_cfg_arguments);
+            match result {
+                Ok(p) => {
+                    let value = self.evaluate(&p, span);
+                    self.elems[i].kind = Kind::Lit;
+                    self.elems.push(Elem {
+                        kind: if value { Kind::True } else { Kind::False },
+                        start: span.start,
+                        end: span.end,
+                        next: i as u32 + 2,
+                    });
+                }
+                Err(error) => {
+                    if !self.diags.iter().any(|d| {
+                        d.code == BAD_CONFIGURATION
+                            && d.primary.span.start >= span.start
+                            && d.primary.span.end <= span.end
+                    }) {
+                        self.error(span, error);
+                    }
+                }
+            }
+        } else {
+            let mut removed_child = false;
+            for child in node.children() {
+                if child.kind() == Kind::Attr {
+                    let attr_span = child.span();
+                    let text = child.text(self.text);
+                    let lexed = lex(text);
+                    let mut tokens = Tokens {
+                        text,
+                        tokens: &lexed.toks,
+                        at: 0,
+                    };
+                    let result = (|| {
+                        tokens.require(Kind::Hash)?;
+                        tokens.require(Kind::LBracket)?;
+                        // Always inspect predicates even when a prior cfg is false.
+                        let include = self.attribute(&mut tokens, attr_span, true, 0)?;
+                        tokens.require(Kind::RBracket)?;
+                        Ok::<_, String>(include)
+                    })();
+                    match result {
+                        Ok(include) => selected &= include,
+                        Err(error) => self.error(attr_span, error),
+                    }
+                } else if child.kind() == Kind::Comma && removed_child {
+                    removed_child = false;
+                } else {
+                    removed_child = !self.node(child, selected);
+                }
+            }
+        }
+        if !selected {
+            self.elems.truncate(i);
+        } else {
+            self.elems[i].next = self.elems.len() as u32;
+        }
+        selected
+    }
+}
+
+/// Produce a selected CST with source spans referring to the original text.
+/// Parser diagnostics remain visible even for forms that selection removes.
+pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Parsed {
+    let mut selector = Selector {
+        text,
+        configuration,
+        elems: Vec::with_capacity(parsed.tree.len()),
+        diags: parsed.diags,
+    };
+    selector.node(parsed.tree.root(), true);
+    selector.diags.sort_by_key(|d| d.primary.span.start);
+    Parsed {
+        tree: Tree {
+            elems: selector.elems,
+        },
+        diags: selector.diags,
+        comments: parsed.comments,
+    }
+}

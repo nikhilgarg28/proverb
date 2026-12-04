@@ -162,6 +162,7 @@ kinds! {
 
         // items
         Attr,
+        CfgExpr,
         Vis,
         UseItem,
         ImportList,
