@@ -200,7 +200,12 @@ impl Workspace {
         Ok(defaults)
     }
 
-    pub(super) fn load(path: &Path, manifest: &Table, package: &Table) -> Result<Option<Self>> {
+    pub(super) fn load(
+        path: &Path,
+        manifest: &Table,
+        package: &Table,
+        snapshot: Option<&Path>,
+    ) -> Result<Option<Self>> {
         let own = table(manifest, "workspace", path)?;
         let explicit = string(package, "workspace", path)?;
         if own.is_some() && explicit.is_some() {
@@ -219,6 +224,16 @@ impl Workspace {
                 return Err(bad(path, "package.workspace needs a relative directory"));
             }
             let location = directory.join(relative).join("Proverb.toml");
+            if let Some(root) = snapshot
+                && !location
+                    .canonicalize()
+                    .is_ok_and(|path| path.starts_with(root))
+            {
+                return Err(bad(
+                    path,
+                    "package.workspace must stay in the fetched Git snapshot",
+                ));
+            }
             let (manifest, parsed) = read(&location)?;
             let data = table(&parsed, "workspace", &manifest)?
                 .ok_or_else(|| bad(&manifest, "package.workspace must point to a workspace"))?;
@@ -238,7 +253,11 @@ impl Workspace {
             owner = Some(workspace);
         }
 
-        for ancestor in directory.ancestors().skip(1) {
+        for ancestor in directory
+            .ancestors()
+            .skip(1)
+            .take_while(|ancestor| snapshot.is_none_or(|root| ancestor.starts_with(root)))
+        {
             let file = ancestor.join("Proverb.toml");
             if !file.try_exists().map_err(|e| Failure::io(&file, e))? {
                 continue;

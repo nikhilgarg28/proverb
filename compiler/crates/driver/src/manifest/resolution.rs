@@ -1,9 +1,14 @@
-//! Local metadata closure. Build selection independently projects active edges.
+//! Workspace-wide metadata closure. Build selection independently projects active edges.
 
 use super::{
-    FeatureDemand, Features, LocalDependency, RequirementScope, Workspace, bad, boolean, build_cfg,
-    dependencies, discover, feature_dependency_keys, package_fields, read, string, table, targets,
-    unsupported_target_fields,
+    Dependency, DependencySource, FeatureDemand, Features, RequirementScope, Workspace, bad,
+    boolean, build_cfg, dependencies, discover, feature_dependency_keys, package_fields, read,
+    string, table, targets, unsupported_target_fields,
+};
+use super::{
+    git_resolution::{self, Request},
+    lockfile::{self, Lock},
+    sources::Sources,
 };
 use crate::build_options::Options;
 use crate::pipeline::{Failure, Result};
@@ -17,6 +22,8 @@ pub struct Resolution {
     members: BTreeMap<PathBuf, Member>,
     defaults: BTreeSet<PathBuf>,
     workspace_root: bool,
+    selected_edges: BTreeMap<EdgeKey, PathBuf>,
+    snapshots: BTreeMap<PathBuf, PathBuf>,
 }
 
 struct Member {
@@ -41,16 +48,25 @@ impl Member {
     }
 }
 
-struct Metadata {
+pub(super) type EdgeKey = (PathBuf, String, String);
+
+pub(super) struct Metadata {
     member: Member,
     workspace: Option<PathBuf>,
-    requirements: Vec<LocalDependency>,
+    requirements: Vec<Dependency>,
+    pub lock_record: lockfile::Package,
 }
 
 impl Metadata {
-    fn load(path: &Path, options: &Options, root: bool) -> Result<Self> {
+    fn load(
+        path: &Path,
+        options: &Options,
+        root: bool,
+        lock_root: &Path,
+        sources: &Sources,
+    ) -> Result<Self> {
         let (path, manifest) = read(path)?;
-        let (workspace, package) = package_fields(&manifest, &path)?;
+        let (workspace, package) = package_fields(&manifest, &path, sources.snapshot(&path))?;
         let name = string(&package, "name", &path)?.expect("validated package name");
         let lib = table(&manifest, "lib", &path)?;
         if let Some(lib) = lib {
@@ -61,10 +77,14 @@ impl Metadata {
                 && path.with_file_name("src").join("lib.prvb").is_file();
         let (bin_paths, binaries) = targets(&manifest, &package, name, &path, false)?;
         let (test_paths, tests) = targets(&manifest, &package, name, &path, true)?;
-        let crate_tables = binaries.values().copied().chain(tests.values().copied());
+        let crate_tables = binaries
+            .iter()
+            .map(|(name, table)| (*table, "bin", *name))
+            .chain(tests.iter().map(|(name, table)| (*table, "test", *name)));
         let keys = feature_dependency_keys(
             &manifest,
-            lib.into_iter().chain(crate_tables.clone()),
+            lib.into_iter()
+                .chain(crate_tables.clone().map(|(table, _, _)| table)),
             &path,
         )?;
         let features = Features::read(&manifest, &keys, &path)?;
@@ -76,7 +96,7 @@ impl Metadata {
         let (configuration, _) = build_cfg(&manifest, options, &path)?;
         let mut requirements = dependencies(
             &manifest,
-            lib,
+            lib.map(|t| (t, "lib", "")),
             &configuration,
             &path,
             scope,
@@ -96,7 +116,33 @@ impl Metadata {
             requirements.sort();
             requirements.dedup();
         }
+        let lock_record = if let Some(record) = sources.record(&path) {
+            record.clone()
+        } else {
+            let mut input = manifest.to_string();
+            if let Some(workspace) = &workspace
+                && workspace.manifest != path
+            {
+                let (_, root_manifest) = read(&workspace.manifest)?;
+                input.push('\0');
+                input.push_str(&root_manifest.to_string());
+            }
+            let relative =
+                lockfile::relative(&path, lock_root).map_err(|error| Failure::io(&path, error))?;
+            lockfile::Package {
+                name: name.into(),
+                version: string(&package, "version", &path)?.map(str::to_owned),
+                identity: string(&package, "identity", &path)?.map(str::to_owned),
+                source: None,
+                path: Some(relative),
+                subdirectory: String::new(),
+                checksum: None,
+                metadata_checksum: Some(proverb_package::sha256(input.as_bytes())),
+                dependencies: Vec::new(),
+            }
+        };
         Ok(Self {
+            lock_record,
             member: Member {
                 name: name.into(),
                 features,
@@ -124,6 +170,8 @@ impl Resolution {
                 || !options.cfg.is_empty()
                 || !options.features.is_empty()
                 || !options.default_features
+                || options.locked
+                || options.offline
             {
                 return Err(bad(
                     Path::new("Proverb.toml"),
@@ -134,7 +182,7 @@ impl Resolution {
         };
         let (entry, manifest) = read(&path)?;
         let workspace_path = match table(&manifest, "package", &entry)? {
-            Some(package) => Workspace::load(&entry, &manifest, package)?.map(|w| w.manifest),
+            Some(package) => Workspace::load(&entry, &manifest, package, None)?.map(|w| w.manifest),
             None if table(&manifest, "workspace", &entry)?.is_some() => Some(entry.clone()),
             None => {
                 return Err(bad(
@@ -144,16 +192,24 @@ impl Resolution {
             }
         };
         let workspace_path = workspace_path.as_deref();
+        let root_manifest = workspace_path.unwrap_or(&entry);
+        let lock_root = root_manifest
+            .parent()
+            .expect("root manifest has a directory");
+        let lock = Lock::read(lock_root, options.locked)?;
+        let cache_root = lock_root.join("target").join("proverb-cache");
+        let mut sources = Sources::new(cache_root.join("git"), options.offline);
         let mut options = options.clone();
         options.cfg.clear();
-        let (roots, mut packages, defaults) = if let Some(path) = workspace_path {
+        let (roots, root_packages, defaults) = if let Some(path) = workspace_path {
             let (workspace, root_package) = Workspace::read_workspace(path)?;
             let listed = workspace.listed_members(root_package)?;
-            let (roots, packages) = Self::members(&workspace, listed, &options)?;
+            let (roots, packages) =
+                Self::members(&workspace, listed, &options, lock_root, &sources)?;
             let defaults = workspace.default_members(&roots, root_package)?;
             (roots, packages, defaults)
         } else {
-            let metadata = Metadata::load(&entry, &options, true)?;
+            let metadata = Metadata::load(&entry, &options, true, lock_root, &sources)?;
             let roots = BTreeSet::from([entry.clone()]);
             (
                 roots.clone(),
@@ -172,130 +228,68 @@ impl Resolution {
                 ),
             ));
         }
-        let mut inputs = BTreeSet::new();
-        inputs.extend(workspace_path.map(Path::to_path_buf));
-        let mut demands = BTreeMap::new();
-        let mut pending = roots.clone();
-        let mut parents: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
-        while let Some(path) = pending.pop_first() {
-            let root = roots.contains(&path);
-            let metadata = &packages[&path];
-            let eligible_optional = metadata
-                .requirements
-                .iter()
-                .filter(|edge| edge.optional)
-                .map(|edge| edge.key.as_str())
-                .collect();
-            let demand = demands
-                .entry(path.clone())
-                .or_insert_with(FeatureDemand::default);
-            let projection =
-                metadata
-                    .member
-                    .features
-                    .project(demand, &eligible_optional, root, &path)?;
-            let retained: Vec<_> = metadata
-                .requirements
-                .iter()
-                .filter(|edge| {
-                    root || !edge.optional || projection.activated.contains(edge.key.as_str())
-                })
-                .map(|edge| {
-                    let forwarded = projection
-                        .forwarded
-                        .get(edge.key.as_str())
-                        .into_iter()
-                        .flatten();
-                    let features = edge
-                        .features
-                        .iter()
-                        .map(String::as_str)
-                        .chain(forwarded.copied())
-                        .map(str::to_owned)
-                        .collect::<Vec<_>>();
-                    (
-                        edge.path.clone(),
-                        edge.key.clone(),
-                        features,
-                        edge.default_features,
-                    )
-                })
-                .collect();
-            for (candidate, key, names, defaults) in retained {
-                let origin = |mut error: Failure| {
-                    error.help.push_str(&format!(
-                        "\nRequirement `{key}` is declared in {}.",
-                        path.display()
-                    ));
-                    let mut parent = parents.get(&path);
-                    while let Some(ancestor) = parent {
-                        error
-                            .help
-                            .push_str(&format!("\n  required from {}", ancestor.display()));
-                        parent = parents.get(ancestor);
-                    }
-                    error
-                };
-                let new = !packages.contains_key(&candidate);
-                if new {
-                    let external = Metadata::load(&candidate, &options, false).map_err(&origin)?;
-                    if external
-                        .workspace
-                        .as_deref()
-                        .is_some_and(|owner| Some(owner) == workspace_path)
-                    {
-                        return Err(origin(bad(
-                            &candidate,
-                            "dependency is not a member of this workspace",
-                        )));
-                    }
-                    packages.insert(candidate.clone(), external);
-                    pending.insert(candidate.clone());
-                }
-                let target = &packages[&candidate];
-                if !target.member.has_library {
-                    return Err(origin(bad(&candidate, "dependency has no library target")));
-                }
-                for name in &names {
-                    if !target.member.features.declares(name) {
-                        return Err(origin(bad(
-                            &candidate,
-                            format!("requested feature `{name}` is not declared"),
-                        )));
-                    }
-                }
-                if new {
-                    parents.insert(candidate.clone(), path.clone());
-                }
-                if demands
-                    .entry(candidate.clone())
-                    .or_default()
-                    .include(names.iter().map(String::as_str), defaults)
-                {
-                    pending.insert(candidate);
-                }
+        let mut graph = Closure::new(&roots, root_packages, &options, workspace_path, lock_root);
+        let mut chosen = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        loop {
+            graph.collect(&chosen, &lock, &mut sources)?;
+            let next = git_resolution::choose(&graph.requests, &lock, &mut sources, &options)?;
+            if next == chosen {
+                break;
             }
+            if !seen.insert(next.clone()) {
+                return Err(bad(
+                    &entry,
+                    "Git dependencies do not admit a stable resolution",
+                ));
+            }
+            chosen = next;
         }
+        graph.publish(&lock, options.locked)?;
+        let mut inputs = BTreeSet::from([lock.path.clone()]);
+        inputs.extend(workspace_path.map(Path::to_path_buf));
         let mut members = BTreeMap::new();
-        for (path, metadata) in packages {
+        let mut snapshots = BTreeMap::new();
+        for (path, metadata) in graph.packages {
             inputs.insert(path.clone());
             inputs.extend(metadata.workspace);
             if roots.contains(&path) {
                 members.insert(path, metadata.member);
+            } else if let Some(root) = sources.snapshot(&path) {
+                snapshots.insert(path, root.to_path_buf());
             }
         }
         let workspace_root = workspace_path == Some(entry.as_path());
+        let selected_edges = graph.selected;
         Ok(Some(Self {
             inputs,
-            cache_root: workspace_path
-                .unwrap_or(&entry)
-                .with_file_name("target")
-                .join("proverb-cache"),
+            cache_root,
             entry,
             members,
             defaults,
             workspace_root,
+            selected_edges,
+            snapshots,
         }))
+    }
+
+    pub fn dependency_path(&self, owner: &Path, entry: &Dependency) -> Result<&Path> {
+        self.selected_edges
+            .get(&(owner.to_path_buf(), entry.table.clone(), entry.key.clone()))
+            .map(PathBuf::as_path)
+            .ok_or_else(|| {
+                bad(
+                    owner,
+                    format!(
+                        "dependency `{}` was not retained during resolution",
+                        entry.key
+                    ),
+                )
+            })
+    }
+
+    pub fn snapshot(&self, path: &Path) -> Option<&Path> {
+        self.snapshots.get(path).map(PathBuf::as_path)
     }
 
     pub fn select_packages(&self, options: &Options) -> Result<Vec<Options>> {
@@ -395,11 +389,13 @@ impl Resolution {
         workspace: &Workspace,
         mut members: BTreeSet<PathBuf>,
         options: &Options,
+        lock_root: &Path,
+        sources: &Sources,
     ) -> Result<(BTreeSet<PathBuf>, BTreeMap<PathBuf, Metadata>)> {
         let mut packages = BTreeMap::new();
         let mut pending = members.clone();
         while let Some(path) = pending.pop_first() {
-            let metadata = Metadata::load(&path, options, true)?;
+            let metadata = Metadata::load(&path, options, true, lock_root, sources)?;
             if metadata.workspace.as_ref() != Some(&workspace.manifest) {
                 return Err(bad(
                     &path,
@@ -410,15 +406,261 @@ impl Resolution {
                 ));
             }
             for edge in &metadata.requirements {
-                if edge.path.starts_with(workspace.root())
-                    && !workspace.excludes(&edge.path)?
-                    && members.insert(edge.path.clone())
+                if let DependencySource::Local(candidate) = &edge.source
+                    && candidate.starts_with(workspace.root())
+                    && !workspace.excludes(candidate)?
+                    && members.insert(candidate.clone())
                 {
-                    pending.insert(edge.path.clone());
+                    pending.insert(candidate.clone());
                 }
             }
             packages.insert(path, metadata);
         }
         Ok((members, packages))
+    }
+}
+
+impl Metadata {
+    pub fn candidate(path: &Path, options: &Options, sources: &Sources) -> Result<Self> {
+        Self::load(path, options, false, Path::new(""), sources)
+    }
+
+    pub fn accepts(&self, features: &[String]) -> bool {
+        self.member.has_library
+            && features
+                .iter()
+                .all(|feature| self.member.features.declares(feature))
+    }
+
+    pub fn feature_names(&self) -> BTreeSet<String> {
+        self.member.features.names().map(str::to_owned).collect()
+    }
+}
+
+impl Dependency {
+    fn key(&self, owner: &Path) -> EdgeKey {
+        (owner.to_path_buf(), self.table.clone(), self.key.clone())
+    }
+
+    fn lock_edge(&self, package: String) -> lockfile::Edge {
+        let normalize = |values: &[String]| {
+            values
+                .iter()
+                .cloned()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        };
+        lockfile::Edge {
+            table: self.table.clone(),
+            key: self.key.clone(),
+            package,
+            cfg: normalize(&self.cfg),
+            features: normalize(&self.features),
+            default_features: self.default_features,
+            optional: self.optional,
+            public: self.public,
+            request: match &self.source {
+                DependencySource::Local(_) => None,
+                DependencySource::Git(spec) => Some(spec.clone()),
+            },
+        }
+    }
+}
+
+struct Closure<'a> {
+    roots: &'a BTreeSet<PathBuf>,
+    packages: BTreeMap<PathBuf, Metadata>,
+    options: &'a Options,
+    workspace_path: Option<&'a Path>,
+    lock_root: &'a Path,
+    requests: BTreeMap<EdgeKey, Request>,
+    selected: BTreeMap<EdgeKey, PathBuf>,
+}
+
+impl<'a> Closure<'a> {
+    fn new(
+        roots: &'a BTreeSet<PathBuf>,
+        packages: BTreeMap<PathBuf, Metadata>,
+        options: &'a Options,
+        workspace_path: Option<&'a Path>,
+        lock_root: &'a Path,
+    ) -> Self {
+        Self {
+            roots,
+            packages,
+            options,
+            workspace_path,
+            lock_root,
+            requests: BTreeMap::new(),
+            selected: BTreeMap::new(),
+        }
+    }
+
+    fn collect(
+        &mut self,
+        chosen: &BTreeMap<EdgeKey, PathBuf>,
+        lock: &Lock,
+        sources: &mut Sources,
+    ) -> Result<()> {
+        self.packages.retain(|path, _| self.roots.contains(path));
+        self.requests.clear();
+        self.selected.clear();
+        let mut pending = self.roots.clone();
+        let mut demands = BTreeMap::<PathBuf, FeatureDemand>::new();
+        let mut parents = BTreeMap::<PathBuf, PathBuf>::new();
+        while let Some(path) = pending.pop_first() {
+            let root = self.roots.contains(&path);
+            let metadata = &self.packages[&path];
+            let owner = metadata.lock_record.id();
+            let eligible_optional = metadata
+                .requirements
+                .iter()
+                .filter(|edge| edge.optional)
+                .map(|edge| edge.key.as_str())
+                .collect();
+            let projection = metadata.member.features.project(
+                demands.entry(path.clone()).or_default(),
+                &eligible_optional,
+                root,
+                &path,
+            )?;
+            let retained: Vec<_> = metadata
+                .requirements
+                .iter()
+                .filter(|edge| {
+                    root || !edge.optional || projection.activated.contains(edge.key.as_str())
+                })
+                .map(|edge| {
+                    let names: BTreeSet<_> = edge
+                        .features
+                        .iter()
+                        .map(String::as_str)
+                        .chain(
+                            projection
+                                .forwarded
+                                .get(edge.key.as_str())
+                                .into_iter()
+                                .flatten()
+                                .copied(),
+                        )
+                        .map(str::to_owned)
+                        .collect();
+                    (edge.clone(), names.into_iter().collect::<Vec<_>>())
+                })
+                .collect();
+            for (edge, names) in retained {
+                let key = edge.key(&path);
+                let origin = |mut error: Failure| {
+                    error.help.push_str(&format!(
+                        "\nRequirement `{}` is declared in {}.",
+                        edge.key,
+                        path.display()
+                    ));
+                    let mut parent = parents.get(&path);
+                    while let Some(ancestor) = parent {
+                        error
+                            .help
+                            .push_str(&format!("\n  required from {}", ancestor.display()));
+                        parent = parents.get(ancestor);
+                    }
+                    error
+                };
+                let candidate = match &edge.source {
+                    DependencySource::Local(candidate) => {
+                        sources.sibling(&path, candidate, lock).map_err(&origin)?;
+                        candidate
+                    }
+                    DependencySource::Git(spec) => {
+                        self.requests.insert(
+                            key.clone(),
+                            Request {
+                                owner: owner.clone(),
+                                edge: edge.lock_edge(String::new()),
+                                features: names.clone(),
+                                spec: spec.clone(),
+                            },
+                        );
+                        let Some(candidate) = chosen.get(&key) else {
+                            continue;
+                        };
+                        candidate
+                    }
+                };
+                if candidate == &path {
+                    return Err(origin(bad(
+                        &path,
+                        format!("dependency `{}` names its own package", edge.key),
+                    )));
+                }
+                let new = !self.packages.contains_key(candidate);
+                if new {
+                    let external =
+                        Metadata::load(candidate, self.options, false, self.lock_root, sources)
+                            .map_err(&origin)?;
+                    if external
+                        .workspace
+                        .as_deref()
+                        .is_some_and(|owner| Some(owner) == self.workspace_path)
+                    {
+                        return Err(origin(bad(
+                            candidate,
+                            "dependency is not a member of this workspace",
+                        )));
+                    }
+                    self.packages.insert(candidate.clone(), external);
+                }
+                let target = &self.packages[candidate];
+                if !target.member.has_library {
+                    return Err(origin(bad(candidate, "dependency has no library target")));
+                }
+                if let Some(name) = names
+                    .iter()
+                    .find(|name| !target.member.features.declares(name))
+                {
+                    if matches!(edge.source, DependencySource::Git(_)) {
+                        // This assignment was made before all incoming feature
+                        // requests were known. Solve again before following it.
+                        continue;
+                    }
+                    return Err(origin(bad(
+                        candidate,
+                        format!("requested feature `{name}` is not declared"),
+                    )));
+                }
+                self.selected.insert(key, candidate.clone());
+                if new {
+                    parents.insert(candidate.clone(), path.clone());
+                }
+                if new
+                    | demands
+                        .entry(candidate.clone())
+                        .or_default()
+                        .include(names.iter().map(String::as_str), edge.default_features)
+                {
+                    pending.insert(candidate.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn publish(&self, lock: &Lock, locked: bool) -> Result<()> {
+        let mut packages = BTreeMap::new();
+        for (path, metadata) in &self.packages {
+            let mut package = metadata.lock_record.clone();
+            for edge in &metadata.requirements {
+                if let Some(candidate) = self.selected.get(&edge.key(path)) {
+                    package
+                        .dependencies
+                        .push(edge.lock_edge(self.packages[candidate].lock_record.id()));
+                }
+            }
+            package.dependencies.sort();
+            if packages.insert(package.id(), package).is_some() {
+                return Err(bad(path, "duplicate canonical package instance"));
+            }
+        }
+        lock.finish(packages, locked)
     }
 }

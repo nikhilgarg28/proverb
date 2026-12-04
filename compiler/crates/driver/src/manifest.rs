@@ -1,7 +1,10 @@
 //! Manifest command roots, source targets and declared cfg inputs.
 
 mod features;
+mod git_resolution;
+mod lockfile;
 mod resolution;
+mod sources;
 mod workspace;
 
 pub use features::{FeatureDemand, Features, Member};
@@ -27,21 +30,36 @@ pub struct Selected {
     pub library: bool,
     pub test_build: bool,
     pub own_library: bool,
-    pub dependencies: Vec<LocalDependency>,
+    pub dependencies: Vec<Dependency>,
     pub features: Features,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct LocalDependency {
+pub struct Dependency {
     pub table: String,
     pub key: String,
     pub alias: String,
-    pub path: PathBuf,
+    source: DependencySource,
     pub cfg: Vec<String>,
     pub public: bool,
     pub features: Vec<String>,
     pub default_features: bool,
     pub optional: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum DependencySource {
+    Local(PathBuf),
+    Git(lockfile::Git),
+}
+
+impl DependencySource {
+    fn family(&self) -> (&str, &Path) {
+        match self {
+            Self::Local(path) => ("", path),
+            Self::Git(spec) => (&spec.package, Path::new("")),
+        }
+    }
 }
 
 fn bad(path: &Path, message: impl Into<String>) -> Failure {
@@ -372,10 +390,14 @@ fn validate_metadata(package: &Table, path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn package_fields(manifest: &Table, path: &Path) -> Result<(Option<Workspace>, Table)> {
+fn package_fields(
+    manifest: &Table,
+    path: &Path,
+    snapshot: Option<&Path>,
+) -> Result<(Option<Workspace>, Table)> {
     let package = table(manifest, "package", path)?
         .ok_or_else(|| bad(path, "select a package manifest containing [package]"))?;
-    let workspace = Workspace::load(path, manifest, package)?;
+    let workspace = Workspace::load(path, manifest, package, snapshot)?;
     let package = Workspace::package_fields(workspace.as_ref(), package, path)?;
     validate_metadata(&package, path)?;
     string(&package, "name", path)?.ok_or_else(|| bad(path, "package.name is required"))?;
@@ -406,14 +428,18 @@ fn package_fields(manifest: &Table, path: &Path) -> Result<(Option<Workspace>, T
 }
 
 pub fn select(options: &Options) -> Result<Option<Selected>> {
-    select_inner(options, false)
+    select_inner(options, false, None)
 }
 
-pub fn select_library(options: &Options) -> Result<Option<Selected>> {
-    select_inner(options, true)
+pub fn select_library(options: &Options, snapshot: Option<&Path>) -> Result<Option<Selected>> {
+    select_inner(options, true, snapshot)
 }
 
-fn select_inner(options: &Options, dependency: bool) -> Result<Option<Selected>> {
+fn select_inner(
+    options: &Options,
+    dependency: bool,
+    snapshot: Option<&Path>,
+) -> Result<Option<Selected>> {
     let Some(path) = discover(options)? else {
         if options.lib
             || options.bin.is_some()
@@ -429,7 +455,7 @@ fn select_inner(options: &Options, dependency: bool) -> Result<Option<Selected>>
         return Ok(None);
     };
     let (path, manifest) = read(&path)?;
-    let (workspace, package) = package_fields(&manifest, &path)?;
+    let (workspace, package) = package_fields(&manifest, &path, snapshot)?;
     let package = &package;
     let name = string(package, "name", &path)?.expect("validated package name");
     let dir = path.parent().expect("absolute manifest has a parent");
@@ -488,11 +514,11 @@ fn select_inner(options: &Options, dependency: bool) -> Result<Option<Selected>>
     let library = chosen_bin.is_none() && chosen_test.is_none();
     let own_library = lib_exists && !library;
     let target = if let Some(test) = chosen_test {
-        explicit_tests.get(test).copied()
+        explicit_tests.get(test).map(|t| (*t, "test", test))
     } else if let Some(bin) = chosen_bin {
-        explicit.get(bin).copied()
+        explicit.get(bin).map(|t| (*t, "bin", bin))
     } else {
-        lib
+        lib.map(|t| (t, "lib", ""))
     };
     let dependencies = dependencies(
         &manifest,
@@ -740,17 +766,17 @@ impl RequirementScope {
 
 fn dependencies(
     manifest: &Table,
-    target: Option<&Table>,
+    target: Option<(&Table, &str, &str)>,
     cfg: &Configuration,
     path: &Path,
     scope: RequirementScope,
     workspace: Option<&Workspace>,
-) -> Result<Vec<LocalDependency>> {
+) -> Result<Vec<Dependency>> {
     let mut entries = Vec::new();
     let empty = Table::new();
     let shared = table(manifest, "dependencies", path)?.unwrap_or(&empty);
     let local = target
-        .and_then(|t| t.get("dependencies"))
+        .and_then(|(t, _, _)| t.get("dependencies"))
         .map(|v| {
             v.as_table()
                 .ok_or_else(|| bad(path, "`dependencies` must be a table"))
@@ -778,8 +804,16 @@ fn dependencies(
             Atom::Value(key, _) => key.starts_with("target_"),
         });
     }
-    for (owner, shared) in std::iter::once((manifest, true)).chain(target.map(|t| (t, false))) {
-        let prefix = if shared { "" } else { "crate." };
+    for (owner, crate_target) in std::iter::once((manifest, None))
+        .chain(target.map(|(t, kind, name)| (t, Some((kind, name)))))
+    {
+        let prefix = crate_target.map_or_else(String::new, |(kind, name)| {
+            if kind == "lib" {
+                "lib.".into()
+            } else {
+                format!("{kind}.{name:?}.")
+            }
+        });
         if let Some(deps) = table(owner, "dependencies", path)? {
             entries.extend(
                 deps.iter()
@@ -814,7 +848,7 @@ fn dependencies(
                 for key in data.keys() {
                     let development = match key.as_str() {
                         "dependencies" => false,
-                        "dev-dependencies" if shared => true,
+                        "dev-dependencies" if crate_target.is_none() => true,
                         _ => return Err(bad(path, format!("unsupported platform table `{key}`"))),
                     };
                     if let Some(deps) = table(data, key, path)? {
@@ -916,7 +950,7 @@ fn dependencies(
             .map(|value| append_words(value, "features", path))
             .transpose()?
             .unwrap_or_default();
-        if [
+        let source = if [
             "package",
             "git",
             "subdirectory",
@@ -928,33 +962,30 @@ fn dependencies(
         .into_iter()
         .any(|field| entry.contains_key(field))
         {
-            validate_git_requirement(entry, path)?;
-            return Err(bad(
-                path,
-                "Git dependency fetching and locking are not available in this build",
-            ));
-        }
-        let source = string(entry, "path", path)?
-            .ok_or_else(|| bad(path, "this build supports local path dependencies"))?;
-        if Path::new(source).is_absolute() {
-            return Err(bad(
-                path,
-                "dependency paths must be relative to their manifest",
-            ));
-        }
-        let source = directory.join(source).join("Proverb.toml");
-        // Metadata outside the retained graph may describe a missing local source.
-        // Keep its location for comparison and consult it only when retained.
-        let source = source.canonicalize().unwrap_or(source);
-        if source == path {
-            return Err(bad(
-                path,
-                format!("dependency `{key}` names its own package"),
-            ));
-        }
+            DependencySource::Git(git_requirement(entry, path)?)
+        } else {
+            let source = string(entry, "path", path)?
+                .ok_or_else(|| bad(path, "a dependency needs a path or a Git package"))?;
+            if Path::new(source).is_absolute() {
+                return Err(bad(
+                    path,
+                    "dependency paths must be relative to their manifest",
+                ));
+            }
+            let source = directory.join(source).join("Proverb.toml");
+            // Outside the retained graph the manifest need not exist.
+            let source = source.canonicalize().unwrap_or(source);
+            if source == path {
+                return Err(bad(
+                    path,
+                    format!("dependency `{key}` names its own package"),
+                ));
+            }
+            DependencySource::Local(source)
+        };
         if families
             .insert(key, source.clone())
-            .is_some_and(|prior| prior != source)
+            .is_some_and(|prior: DependencySource| prior.family() != source.family())
         {
             return Err(bad(
                 path,
@@ -967,11 +998,11 @@ fn dependencies(
             .transpose()?
             .unwrap_or_default();
         if active {
-            output.push(LocalDependency {
+            output.push(Dependency {
                 table,
                 key: key.clone(),
                 alias,
-                path: source,
+                source,
                 cfg: exact,
                 public,
                 features,
@@ -983,31 +1014,34 @@ fn dependencies(
     Ok(output)
 }
 
-fn validate_git_requirement(entry: &Table, path: &Path) -> Result<()> {
+fn git_requirement(entry: &Table, path: &Path) -> Result<lockfile::Git> {
     let identity = string(entry, "package", path)?
-        .filter(|name| {
-            name.split_once('/')
-                .is_some_and(|(domain, package)| !domain.is_empty() && !package.is_empty())
-        })
         .ok_or_else(|| bad(path, "a Git dependency needs a canonical package identity"))?;
+    sources::validate_identity(identity).map_err(|error| bad(path, error))?;
     if entry.contains_key("path") {
         return Err(bad(
             path,
             "a dependency selects either a path or a Git package",
         ));
     }
-    let repository = string(entry, "git", path)?;
-    let subdirectory = string(entry, "subdirectory", path)?;
-    proverb_package::GitHubLocation::from_identity(identity, repository, subdirectory)
-        .map_err(|error| bad(path, error))?;
-    proverb_package::GitRequirement::parse(
-        string(entry, "version", path)?,
-        string(entry, "branch", path)?,
-        string(entry, "tag", path)?,
-        string(entry, "rev", path)?,
+    let get = |field| string(entry, field, path).map(|part| part.map(str::to_owned));
+    let requirement = lockfile::Git {
+        package: identity.to_owned(),
+        git: get("git")?,
+        subdirectory: get("subdirectory")?,
+        version: get("version")?,
+        branch: get("branch")?,
+        tag: get("tag")?,
+        rev: get("rev")?,
+    };
+    proverb_package::GitHubLocation::from_identity(
+        identity,
+        requirement.git.as_deref(),
+        requirement.subdirectory.as_deref(),
     )
     .map_err(|error| bad(path, error))?;
-    Ok(())
+    requirement.selection().map_err(|error| bad(path, error))?;
+    Ok(requirement)
 }
 
 fn unsupported_target_fields(entry: &Table, path: &Path) -> Result<()> {

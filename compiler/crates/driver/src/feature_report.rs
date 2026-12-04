@@ -14,7 +14,7 @@ use std::process::ExitCode;
 
 const HELP: &str = "usage: proverb features [<directory>] [--manifest-path PATH]
        [--workspace | --package NAME] [--lib | --bin NAME]
-       [--features NAMES] [--no-default-features] [--test] [--json]
+       [--features NAMES] [--no-default-features] [--locked|--offline|--frozen] [--test] [--json]
 
 Explain which root requests, manifest edges and feature groups enable features.
 --test shows the distinct production and test graphs.
@@ -67,8 +67,8 @@ impl Package {
     }
 }
 
-fn collect(roots: &[Options]) -> Result<BTreeMap<String, Package>> {
-    let graph = PackageGraph::load(roots)?;
+fn collect(roots: &[Options], resolution: &Resolution) -> Result<BTreeMap<String, Package>> {
+    let graph = PackageGraph::load(roots, resolution)?;
     let mut by_manifest = BTreeMap::<&Path, Vec<usize>>::new();
     for (index, unit) in graph.units.iter().enumerate() {
         by_manifest.entry(&unit.manifest).or_default().push(index);
@@ -215,13 +215,17 @@ fn inspect(options: &Options, tests: bool) -> Result<Report> {
             ));
         }
         if !production.is_empty() {
-            report.contexts.insert("production", collect(&production)?);
+            report
+                .contexts
+                .insert("production", collect(&production, &resolution)?);
         }
         if !test.is_empty() {
-            report.contexts.insert("test", collect(&test)?);
+            report.contexts.insert("test", collect(&test, &resolution)?);
         }
     } else {
-        report.contexts.insert("production", collect(&roots)?);
+        report
+            .contexts
+            .insert("production", collect(&roots, &resolution)?);
     }
     Ok(report)
 }

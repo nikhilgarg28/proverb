@@ -628,6 +628,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "semver",
+ "sha2",
 ]
 
 [[package]]

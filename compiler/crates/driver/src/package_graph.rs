@@ -2,7 +2,7 @@
 
 use crate::{
     build_options::{Mode, Options},
-    manifest::{self, FeatureDemand, Selected},
+    manifest::{self, FeatureDemand, Resolution, Selected},
     pipeline::{Failure, Result},
 };
 use proverb_resolve::{CrateEdges, PackageId};
@@ -23,6 +23,7 @@ struct Package {
 }
 
 struct Selection<'a> {
+    resolution: &'a Resolution,
     options: &'a Options,
     graph: PackageGraph,
     packages: BTreeMap<PathBuf, Package>,
@@ -30,8 +31,9 @@ struct Selection<'a> {
 }
 
 impl PackageGraph {
-    pub fn load(roots: &[Options]) -> Result<Self> {
+    pub fn load(roots: &[Options], resolution: &Resolution) -> Result<Self> {
         let mut selection = Selection {
+            resolution,
             options: roots.first().expect("the build context has a root crate"),
             graph: Self {
                 units: vec![],
@@ -211,7 +213,7 @@ impl Selection<'_> {
         options.bin = None;
         options.integration = None;
         options.cfg = cfg.into();
-        let unit = manifest::select_library(&options)?
+        let unit = manifest::select_library(&options, self.resolution.snapshot(path))?
             .ok_or_else(|| Failure::io(path, "dependency did not select a library"))?;
         Ok(self.add_unit(unit))
     }
@@ -252,15 +254,16 @@ impl Selection<'_> {
             .map(|name| (*name).to_owned())
             .collect();
         for (source, entry, forwarded) in active {
-            let child = self.library(&entry.path, &entry.cfg)?;
+            let dependency = self.resolution.dependency_path(path, &entry)?.to_path_buf();
+            let child = self.library(&dependency, &entry.cfg)?;
             let target = PackageId(child as u32);
             let requests = entry.features.iter().chain(&forwarded).map(String::as_str);
             let package = self
                 .packages
-                .get_mut(&entry.path)
+                .get_mut(&dependency)
                 .expect("dependency library was registered");
             if package.demand.include(requests, entry.default_features) {
-                self.pending.insert(entry.path);
+                self.pending.insert(dependency);
             }
 
             match self.graph.edges[source].aliases.entry(entry.alias) {

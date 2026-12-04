@@ -1,8 +1,8 @@
 # Portable Git source and lock formats
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** wiring verified Git candidates into manifest resolution and enabling locked, offline, and frozen builds
+- **Status:** closed
+- **Closed by:** the owner's Cargo-compatible versioned lockfile decision for PR #72
 
 ## Question
 
@@ -45,3 +45,15 @@ artifacts also depends on those build and toolchain inputs.
 Prepared exact proposals for the open source-acquisition and lock formats.
 The build PR implements Git ref selection and object reading, release
 matching and manifest validation independently of a portable lock format.
+
+### 2026-12-04, owner decision for PR #72
+
+The owner chose to use as much of Cargo.lock as fits and delegated the remaining
+format choices. The implementation uses `version = 1`, `[[package]]`, `name`,
+`version`, `source` and `checksum` as in Cargo's layout, with Proverb's own
+semantics. Git `source` values use `git+HTTPS-URL#full-commit`. Proverb adds
+`identity` and `subdirectory` for distributed packages, workspace-relative
+`path` and `metadata-checksum` for local packages, and `[[package.dependency]]`
+records naming the declaration table, alias, request and exact selected package.
+The other portable formats follow the proposal above. Toolchain and host-input
+protocols remain part of the separate package-formats decision.

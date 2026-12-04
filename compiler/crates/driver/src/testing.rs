@@ -296,9 +296,13 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             "--test" => {
                 integration = Some(args.next().ok_or("--test needs a target name")?.clone())
             }
-            "--lib" | "--no-default-features" | "--workspace" | "--timings" => {
-                build.push(arg.clone())
-            }
+            "--lib"
+            | "--no-default-features"
+            | "--workspace"
+            | "--timings"
+            | "--locked"
+            | "--offline"
+            | "--frozen" => build.push(arg.clone()),
             "-j" | "--jobs" => {
                 build.push("--threads".into());
                 build.push(args.next().ok_or("--jobs needs a count")?.clone());
@@ -420,7 +424,7 @@ fn run(options: &Options, flags: HarnessOptions, timings: &mut Timings) -> Resul
     // Production and test targets have separate feature unions. Validate both
     // before filtering or launching any target.
     if !production.is_empty() {
-        let graph = PackageGraph::load(&production)?;
+        let graph = PackageGraph::load(&production, &resolution)?;
         for (root, config) in production.iter().enumerate() {
             let package = PackageInput {
                 resolution: &resolution,
@@ -433,7 +437,7 @@ fn run(options: &Options, flags: HarnessOptions, timings: &mut Timings) -> Resul
     }
     let mut plans = Vec::new();
     if !targets.is_empty() {
-        let graph = PackageGraph::load(&targets)?;
+        let graph = PackageGraph::load(&targets, &resolution)?;
         for (root, (config, directory)) in targets.into_iter().zip(directories).enumerate() {
             let package = PackageInput {
                 resolution: &resolution,

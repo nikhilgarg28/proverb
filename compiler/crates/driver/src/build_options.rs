@@ -16,6 +16,9 @@ Aliases: b = build, c = check, r = run.
   --core                      read core JSON instead of source (explicit file required)
   --loose                     read explicitly selected legacy source directories
   --manifest-path <path>      select an exact Proverb.toml
+  --locked                    require an existing, sufficient Proverb.lock
+  --offline                   resolve and build from available local sources
+  --frozen                    combine --locked and --offline
   -p, --package <name>         select a workspace package (repeatable)
   --workspace                 select every workspace package
   --lib / --bin <name>         select a manifest crate target
@@ -101,6 +104,9 @@ pub struct Options {
     pub default_source_path: bool,
     pub loose: bool,
     pub manifest: Option<PathBuf>,
+    pub locked: bool,
+    pub offline: bool,
+    pub refresh_sources: bool,
     pub packages: Vec<String>,
     pub workspace: bool,
     pub lib: bool,
@@ -145,6 +151,9 @@ impl Options {
             default_source_path: false,
             loose: false,
             manifest: None,
+            locked: false,
+            offline: false,
+            refresh_sources: false,
             packages: vec![],
             workspace: false,
             lib: false,
@@ -180,6 +189,13 @@ impl Options {
                     .ok_or_else(|| format!("{a} needs a value"))
             };
             match a.as_str() {
+                "--locked" => result.locked = true,
+                "--offline" => result.offline = true,
+                "--frozen" => {
+                    result.locked = true;
+                    result.offline = true;
+                }
+
                 "--pointer-width" => {
                     result.target_given = true;
                     result.target.pointer_width = value()?
@@ -283,6 +299,8 @@ impl Options {
         if result.core
             && (result.loose
                 || result.manifest.is_some()
+                || result.locked
+                || result.offline
                 || result.workspace
                 || !result.packages.is_empty()
                 || result.lib

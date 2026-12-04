@@ -170,4 +170,26 @@ def resolveTag (name : String) (tags peeled : List (String × String)) : Option 
   ((peeled.find? (fun entry => entry.1 == name)).orElse fun _ =>
     tags.find? (fun entry => entry.1 == name)).map (·.2)
 
+structure LockedEdge where
+  owner : String
+  tableName : String
+  alias : String
+  request : String
+  selected : String
+  deriving BEq, Repr
+
+/-- Check the whole retained closure. A retained edge has one exact match;
+    extra records in the root lock do not participate in a build. -/
+def lockCovers (locked required : List LockedEdge) : Bool :=
+  required.all fun edge =>
+    (locked.filter fun record => record.owner == edge.owner &&
+      record.tableName == edge.tableName && record.alias == edge.alias) == [edge]
+
+/-- A locked object can be acquired online, but any available bytes must
+    match the selected source digest. Offline acquisition never consults Git. -/
+def replaySource (expected : String) (cached fetched : Option String) (offline : Bool) : Bool :=
+  match cached with
+  | some digest => digest == expected
+  | none => !offline && fetched == some expected
+
 end Reference.Organization

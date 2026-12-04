@@ -476,7 +476,7 @@ pub fn command(mode: Mode, args: &[String]) -> ExitCode {
             "Use --package NAME for run, --output, --timings-json, or --trust-report.",
         ));
     }
-    let graph = match timings.measure("package-graph", || PackageGraph::load(&roots)) {
+    let graph = match timings.measure("package-graph", || PackageGraph::load(&roots, &resolution)) {
         Ok(graph) => graph,
         Err(error) => return fail(error),
     };
