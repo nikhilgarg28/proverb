@@ -261,7 +261,7 @@ correctness at returns, not termination. Failed elaboration restores prior
 annotations rather than exposing temporary declarations or unfinished proofs.
 
 Runtime proof bindings, explicit `prove`, equation values and rewrites can follow
-locals, assignments and calls in the represented straight-line root block.
+locals, assignments and calls in represented lexical blocks and Boolean branches.
 Private lowering metadata maps each proof to its actual runtime boundary. An
 optional core plan supplies the current model values and declared call evidence;
 its erased goal must equal the ordinary core obligation. Immutable equations keep
@@ -271,10 +271,16 @@ admission. Functions without a guarantee use a constant-True internal predicate;
 this does not supply a caller with a new fact. Unit uses genuine `PUnit.{1}`,
 and an uncontracted call introduces only an unknown result of its model type.
 
-The existing entry-only path also supports branching certificates. Later proof
-sites inside or after runtime branches/nested scopes and loops remain unsupported
-pending source join/scope reconstruction; unreachable proof-bearing subtrees
-are explicitly rejected rather than silently omitted. Closed static member
+Anonymous facts and rewrites expire at their lexical block boundary. Explicit
+proof exports retain their captured values. Shared source statements after
+continuing, nested and repeated Boolean branches check once under a joined
+context, then transport to every actual predecessor. Branch-private guarantees
+are not exposed as shared facts. Mutable proof bindings recheck their explicit
+templates at current captures on assignment; named proofs cross joins when
+their propositions have a common image in the joined runtime context.
+Different historical captures without that image and mixed runtime/proof
+exports remain unsupported. Unreachable proof-bearing subtrees are explicitly
+rejected rather than silently omitted. Closed static member
 predicates and their supplied/default certificates are supported. Generic runtime
 implementations retain the public trait condition while separately applying the
 implementation's private certificate models and bounds. Value and shared receivers bind their
@@ -361,8 +367,10 @@ another logical declaration or another parameter still fails conformance.
 Unused model binders are removed only after checking their complete remaining
 predicate, or both certificate and derived obligation. Aggregate model values,
 mutable/resource receivers and indexed evidence still require further work.
-Straight-line later-call equality transport uses the proof-site bridge described
-above. Control-flow joins and richer runtime models remain separate work.
+Later-call equality transport uses the proof-site bridge described above.
+Typed source loops and richer runtime models remain separate work. The core's
+loop trace, checked kept-proof specialization and shared-exit transport helpers
+are implemented, but source traversal does not yet invoke them.
 
 ### Basic integer operations
 

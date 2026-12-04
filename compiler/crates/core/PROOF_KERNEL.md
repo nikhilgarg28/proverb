@@ -249,10 +249,16 @@ No arbitrary inhabitant, assumed invariant or runtime proof state is added.
 Ordinary ownership/type checks and all callee certificates remain mandatory.
 
 Kept proof families form a checked conjunction of templates. Entry/backedge
-values must inhabit those templates at current captures. Independent Lean
-source/trace helpers enforce lexical scope, explicit kept reassignment and
-checked shared-exit transport. Their automatic source traversal and Rust trace
-integration remain unfinished: accepting a handwritten core loop certificate is
-not end-to-end source loop support. Projected/mutable/resource effects, linear
+values must inhabit those templates at current captures. Rust and independent
+Lean source/trace helpers enforce lexical scope, explicit kept reassignment and
+checked shared-exit transport. Invariant specialization substitutes every
+dependent domain, current value and frozen capture together. Backedges pass the
+stored named proofs, without searching for an omitted source update. A shared
+exit checks its source continuation once under fresh values and explicit kept
+evidence, then transports it to actual breaks; iteration-private facts remain
+hidden. Rust/Lean generic helper tests reconstruct certificates admitted by the
+ordinary whole-program checker. Automatic source traversal remains unfinished:
+these helper certificates are not end-to-end source loop support.
+Projected/mutable/resource effects, linear
 logical loop values and changing availability of carried places at a jump remain
 explicit representation gaps.

@@ -296,3 +296,9 @@ frozen fc24d9c and its rebase f5e99d0 onto c20969b. It includes upstream integer
 changes: elaboration instructions decrease 0.63%–4.45% across eight inputs;
 small-core counts increase 0.93%. This is integration regression evidence,
 not a new proof feature's cost or a generated-runtime benchmark.
+
+`generic-proof-loop-source.json` compares frozen 4ffc085 with the Rust loop
+source/exit helper increment. Eight existing source workloads range from -0.15%
+to +0.002% elaboration instructions; small-core counts increase 0.078%. The
+helpers are not yet invoked by source traversal, so these measure existing-path
+regressions, not source-loop compilation or helper throughput.

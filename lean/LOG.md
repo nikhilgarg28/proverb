@@ -719,3 +719,11 @@ comparison checks exact contexts rather than only verdicts. Branch joins,
 nested source scopes, aggregate/resource models and loops remain outside this
 plan. Seven additional litmus cases and plan/kernel/adapter rejection tests
 cover these boundaries; this is not a source-to-core preservation theorem.
+
+## Generic kept-loop helper admission
+
+The source helper tests use an explicit temporary for a generic identity call,
+then restore the moved-out parameter before a break or backedge. In addition to
+checking the reconstructed proof obligation, both cases now pass ordinary
+whole-program admission, including ownership and the callee's certificate.
+This strengthens helper coverage without claiming automatic source traversal.

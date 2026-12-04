@@ -467,3 +467,529 @@ fn loop_trace_retains_actual_heads_jumps_and_frozen_inputs() {
     };
     assert!(trace::derive(&p, &f, post, &parameters, &[], Some(&[missing])).is_err());
 }
+
+fn refl(model: Term, value: Term) -> Term {
+    apps(
+        Term::Constant {
+            name: "Eq.refl".into(),
+            levels: vec![1],
+        },
+        [model, value],
+    )
+}
+fn loop_point(
+    report: &trace::Report,
+    path: &[usize],
+    phase: super::control::Phase,
+) -> trace::Point {
+    report
+        .points
+        .iter()
+        .find(|p| p.boundary.path == path && p.boundary.phase == phase)
+        .unwrap()
+        .clone()
+}
+fn source_kept(context: &source::Context, id: u32) -> &super::control::Fact {
+    context
+        .source
+        .facts
+        .iter()
+        .find(|f| f.origin == super::control::FactOrigin::Named(id))
+        .unwrap()
+}
+fn generic_loop_source_fixture(recurring: bool) -> (crate::Program, FnDecl, Vec<TypeParameter>) {
+    let (mut program, mut identity, parameters) = fixture(true);
+    identity.name = "identity".into();
+    identity.params.pop();
+    identity.typed_postcondition.as_mut().unwrap().condition = lam(
+        Term::Sort { level: 1 },
+        lam(b(0), lam(b(1), equality(b(2), b(0), b(1)))),
+    );
+    identity.typed_postcondition.as_mut().unwrap().proof =
+        lam(Term::Sort { level: 1 }, lam(b(0), refl(b(1), b(0))));
+    identity.body = Some(Stmt::Ret(Operand::Move(Place::Loc("x".into())), vec![]));
+    program.generics.functions.push(crate::GenericFnDecl {
+        definition: identity.clone(),
+        parameters: parameters.clone(),
+        equalities: vec![],
+        bounds: vec![],
+        logical: false,
+    });
+    crate::check_program(&program).unwrap();
+    let f = FnDecl {
+        name: "through_loop".into(),
+        body: Some(Stmt::Block(vec![
+            Stmt::Loop(
+                "L".into(),
+                Box::new(Stmt::Block(vec![
+                    Stmt::Var("result".into(), Ty::Param("T".into())),
+                    Stmt::Assign(
+                        Place::Loc("result".into()),
+                        crate::RVal::Instance(
+                            crate::CallTarget::Function(
+                                "identity".into(),
+                                vec![Ty::Param("T".into())],
+                                vec![],
+                            ),
+                            vec![crate::Arg::Val(Operand::Move(Place::Loc("x".into())))],
+                            vec![],
+                            vec![],
+                        ),
+                    ),
+                    Stmt::Assign(
+                        Place::Loc("x".into()),
+                        crate::RVal::Use(Operand::Move(Place::Loc("result".into()))),
+                    ),
+                    Stmt::End("result".into()),
+                    if recurring {
+                        Stmt::Cont("L".into())
+                    } else {
+                        Stmt::Brk("L".into())
+                    },
+                ])),
+            ),
+            Stmt::Ret(Operand::Move(Place::Loc("x".into())), vec![]),
+        ])),
+        ..identity
+    };
+    (program, f, parameters)
+}
+#[test]
+fn source_loop_specialization_checks_kept_updates_and_real_backedges() {
+    use super::control::{EventKind, Origin, Phase};
+    for recurring in [false, true] {
+        let (mut program, mut f, parameters) = generic_loop_source_fixture(recurring);
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let report = trace::derive(
+            &program,
+            &f,
+            f.typed_postcondition.as_ref().unwrap(),
+            &parameters,
+            &[],
+            None,
+        )
+        .unwrap()
+        .report;
+        let initial =
+            source::Context::initial(&mut env, loop_point(&report, &[], Phase::Before)).unwrap();
+        let family = lam(b(1), equality(b(2), b(0), b(1)));
+        let declared = initial
+            .declare_kept(
+                &mut env,
+                11,
+                &["x".into()],
+                family.clone(),
+                refl(b(1), b(0)),
+            )
+            .unwrap();
+        assert!(
+            initial
+                .declare_kept(
+                    &mut env,
+                    11,
+                    &["x".into()],
+                    lam(c("Nat"), c("True")),
+                    c("True.intro")
+                )
+                .is_err()
+        );
+        let entry = declared
+            .advance(&mut env, loop_point(&report, &[0], Phase::Before))
+            .unwrap();
+        let raw_head = loop_point(&report, &[0, 0], Phase::Before);
+        assert!(entry.advance(&mut env, raw_head.clone()).is_err());
+        let head =
+            source::enter_head(&mut env, &entry, &report.loops[0], &raw_head, &[11]).unwrap();
+        assert_eq!(head.context.point.state.domains.len(), 4);
+        assert_eq!(head.context.point.state.models["T"], b(3));
+        assert_eq!(head.context.point.state.entry_inputs[0].1, b(2));
+        assert_eq!(head.context.point.state.locals["x"].value, Some(b(1)));
+        assert_eq!(head.context.source.facts.len(), 1);
+        assert_eq!(source_kept(&head.context, 11).owner, 0);
+        assert!(source::enter_head(&mut env, &entry, &report.loops[0], &raw_head, &[12]).is_err());
+        assert!(
+            source::specialize(&mut env, &raw_head, &[0], "other", &head.kept.predicate).is_err()
+        );
+        assert!(source::specialize(&mut env, &raw_head, &[0], "L", &c("True.intro")).is_err());
+        let inner = head
+            .context
+            .event(
+                &mut env,
+                &EventKind::Enter {
+                    parent: 0,
+                    scope: 1,
+                },
+            )
+            .unwrap();
+        let next = source::specialize(
+            &mut env,
+            &loop_point(&report, &[0, 0, 4], Phase::Before),
+            &[0],
+            "L",
+            &head.kept.predicate,
+        )
+        .unwrap()
+        .point;
+        let called = inner.advance(&mut env, next).unwrap();
+        assert!(
+            called
+                .advance(&mut env, head.context.point.clone())
+                .is_err()
+        );
+        let old = source_kept(&called, 11).proof.clone();
+        assert!(called.assign_kept(&mut env, 11, old.clone()).is_err());
+        if recurring {
+            assert!(head.backedge(&mut env, &called, &report.jumps[0]).is_err());
+        } else {
+            let after = source::specialize(
+                &mut env,
+                &loop_point(&report, &[0], Phase::After),
+                &[0],
+                "L",
+                &head.kept.predicate,
+            )
+            .unwrap()
+            .point;
+            assert!(called.advance(&mut env, after).is_err());
+        }
+        let motive = lam(
+            b(5),
+            lam(equality(b(6), b(4), b(0)), equality(b(7), b(3), b(1))),
+        );
+        let restored = apps(
+            Term::Constant {
+                name: "Eq.rec".into(),
+                levels: vec![0, 1],
+            },
+            [b(5), b(3), motive, b(0), b(4), old],
+        );
+        let repaired = called.assign_kept(&mut env, 11, restored.clone()).unwrap();
+        let fact = source_kept(&repaired, 11).clone();
+        let private = repaired
+            .event(
+                &mut env,
+                &EventKind::Proved {
+                    id: 20,
+                    ty: fact.ty,
+                    proof: fact.proof,
+                },
+            )
+            .unwrap();
+        let rewritten = private
+            .event(
+                &mut env,
+                &EventKind::Rewrite {
+                    id: 21,
+                    model: b(5),
+                    left: b(1),
+                    right: b(4),
+                    proof: restored,
+                },
+            )
+            .unwrap();
+        let exited = rewritten.event(&mut env, &EventKind::Leave(1)).unwrap();
+        assert_eq!(exited.source.facts.len(), 1);
+        assert!(exited.source.rewrites.is_empty());
+        let proof = if recurring {
+            let proof = head.backedge(&mut env, &exited, &report.jumps[0]).unwrap();
+            let mut wrong = report.jumps[0].clone();
+            wrong.kind = trace::JumpKind::Break;
+            assert!(head.backedge(&mut env, &exited, &wrong).is_err());
+            proof
+        } else {
+            source_kept(&exited, 11).proof.clone()
+        };
+        let body = close(
+            &exited.point.state.domains[entry.point.state.domains.len()..],
+            proof,
+            true,
+        );
+        let certificate = discharge(
+            &mut env,
+            &entry.point.state.domains,
+            &entry.point.goal,
+            &head.kept.predicate,
+            head.entry_proof.clone(),
+            body,
+        )
+        .unwrap();
+        f.typed_postcondition.as_mut().unwrap().proof =
+            close(&entry.point.state.domains, certificate, true);
+        program.generics.functions.push(crate::GenericFnDecl {
+            definition: f,
+            parameters,
+            equalities: vec![],
+            bounds: vec![],
+            logical: false,
+        });
+        crate::check_program(&program).unwrap();
+        let nested = declared
+            .event(
+                &mut env,
+                &EventKind::Enter {
+                    parent: 0,
+                    scope: 9,
+                },
+            )
+            .unwrap();
+        let nested = nested
+            .declare_kept(&mut env, 90, &["x".into()], family, refl(b(1), b(0)))
+            .unwrap();
+        let gone = nested.event(&mut env, &EventKind::Leave(9)).unwrap();
+        assert!(!gone.kept.iter().any(|b| b.id == 90));
+        assert!(gone.assign_kept(&mut env, 90, refl(b(1), b(0))).is_err());
+        let mut changed = entry.clone();
+        changed.point.state.entry_inputs[0].1 = b(1);
+        assert!(
+            source::enter_head(&mut env, &changed, &report.loops[0], &raw_head, &[11]).is_err()
+        );
+        let mut wrong = raw_head.clone();
+        wrong.state.binders.last_mut().unwrap().origin = Origin::CallGuarantee;
+        assert!(source::enter_head(&mut env, &entry, &report.loops[0], &wrong, &[11]).is_err());
+    }
+}
+#[test]
+fn loop_source_advance_cannot_hide_completed_arms() {
+    use super::control::Phase;
+    let (p, mut f, _) = fixture(false);
+    f.typed_postcondition.as_mut().unwrap().condition = lam(c("Bool"), lam(c("Bool"), c("True")));
+    f.body = Some(Stmt::Block(vec![
+        Stmt::Ite(
+            Operand::Copy(Place::Loc("flag".into())),
+            Box::new(Stmt::Skip),
+            Box::new(Stmt::Skip),
+        ),
+        Stmt::Ret(Operand::Copy(Place::Loc("flag".into())), vec![]),
+    ]));
+    let report = trace::derive(
+        &p,
+        &f,
+        f.typed_postcondition.as_ref().unwrap(),
+        &[],
+        &[],
+        None,
+    )
+    .unwrap()
+    .report;
+    let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+    let start =
+        source::Context::initial(&mut env, loop_point(&report, &[], Phase::Before)).unwrap();
+    let arm = start
+        .advance(&mut env, loop_point(&report, &[0, 0], Phase::Before))
+        .unwrap();
+    let after = loop_point(&report, &[0], Phase::After);
+    assert!(arm.advance(&mut env, after.clone()).is_err());
+    assert!(start.advance(&mut env, after).is_err());
+    assert!(
+        arm.advance(&mut env, loop_point(&report, &[0, 1], Phase::Before))
+            .is_err()
+    );
+}
+#[test]
+fn source_loop_exit_checks_once_then_transports_actual_kept_evidence() {
+    let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+    let nat = |n: u32| Term::Nat {
+        value: n.to_string(),
+    };
+    let eq = |a: Term, b: Term| equality(c("Nat"), a, b);
+    let ty = pi(c("Nat"), Term::Sort { level: 0 });
+    let kept = KeptInvariant::new(
+        &mut env,
+        &[],
+        ty.clone(),
+        vec![KeptTemplate {
+            id: 10,
+            family: lam(c("Nat"), eq(b(0), nat(7))),
+        }],
+    )
+    .unwrap();
+    let exit = exit::context(&mut env, &[], kept).unwrap();
+    assert_eq!(exit.domains.len(), 2);
+    assert_eq!(exit.values, vec![b(1)]);
+    assert_eq!(exit.facts[0].0, 10);
+    let first = exit::Edge {
+        domains: vec![c("Nat"), eq(b(0), nat(7))],
+        outer_arguments: vec![],
+        values: vec![b(1)],
+        proofs: vec![b(0)],
+        goal: eq(b(1), nat(7)),
+    };
+    let second = exit::Edge {
+        domains: vec![c("Bool"), c("Nat"), eq(b(0), nat(7)), c("True")],
+        outer_arguments: vec![],
+        values: vec![b(2)],
+        proofs: vec![b(1)],
+        goal: eq(b(2), nat(7)),
+    };
+    let goal = eq(b(1), nat(7));
+    let proof = exit.facts[0].2.clone();
+    assert!(
+        exit::discharge(
+            &mut env,
+            &exit,
+            goal.clone(),
+            proof.clone(),
+            &[first.clone(), second.clone()]
+        )
+        .is_ok()
+    );
+    let mut stale = second.clone();
+    stale.values = vec![nat(8)];
+    stale.goal = eq(nat(8), nat(7));
+    assert!(
+        exit::discharge(
+            &mut env,
+            &exit,
+            goal.clone(),
+            proof.clone(),
+            &[first.clone(), stale]
+        )
+        .is_err()
+    );
+    let mut absent = second.clone();
+    absent.proofs.clear();
+    assert!(
+        exit::discharge(
+            &mut env,
+            &exit,
+            goal.clone(),
+            proof.clone(),
+            &[first.clone(), absent]
+        )
+        .is_err()
+    );
+    let empty = KeptInvariant::new(&mut env, &[], ty, vec![]).unwrap();
+    let no_facts = exit::context(&mut env, &[], empty).unwrap();
+    let mut first_empty = first;
+    first_empty.proofs.clear();
+    let mut second_empty = second;
+    second_empty.proofs.clear();
+    assert!(
+        exit::discharge(
+            &mut env,
+            &no_facts,
+            goal,
+            b(0),
+            &[first_empty.clone(), second_empty.clone()]
+        )
+        .is_err()
+    );
+    assert!(
+        exit::discharge(
+            &mut env,
+            &no_facts,
+            eq(b(1), nat(7)),
+            refl(c("Nat"), b(1)),
+            &[exit::Edge {
+                domains: vec![],
+                outer_arguments: vec![],
+                values: vec![nat(7)],
+                proofs: vec![],
+                goal: eq(nat(7), nat(7))
+            }]
+        )
+        .is_err()
+    );
+    assert!(
+        exit::discharge(
+            &mut env,
+            &no_facts,
+            eq(b(1), b(1)),
+            refl(c("Nat"), b(1)),
+            &[]
+        )
+        .is_err()
+    );
+    first_empty.goal = eq(b(1), b(1));
+    second_empty.goal = eq(b(2), b(2));
+    assert!(
+        exit::discharge(
+            &mut env,
+            &no_facts,
+            eq(b(1), b(1)),
+            refl(c("Nat"), b(1)),
+            &[first_empty, second_empty]
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn kept_family_shift_preserves_dependent_argument_binders() {
+    let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+    let family = lam(Term::Sort { level: 1 }, lam(b(0), c("True")));
+    let ty = pi(Term::Sort { level: 1 }, pi(b(0), Term::Sort { level: 0 }));
+    let kept = KeptInvariant::new(
+        &mut env,
+        &[c("Nat")],
+        ty,
+        vec![KeptTemplate { id: 1, family }],
+    )
+    .unwrap();
+    let shifted = kept.shifted(1).unwrap();
+    assert_eq!(shifted.domains[1], b(0));
+    let domains = [c("Nat"), c("Bool")];
+    let values = [c("Bool"), c("Bool.false")];
+    let proof = shifted
+        .establish(&mut env, &domains, &values, &[c("True.intro")])
+        .unwrap();
+    assert_eq!(
+        shifted
+            .project(&mut env, &domains, &values, proof)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn loop_source_kept_templates_mix_changed_and_read_only_captures() {
+    use super::control::Phase;
+    let (program, f, parameters) = fixture(true);
+    let report = trace::derive(
+        &program,
+        &f,
+        f.typed_postcondition.as_ref().unwrap(),
+        &parameters,
+        &[],
+        None,
+    )
+    .unwrap()
+    .report;
+    let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+    let initial =
+        source::Context::initial(&mut env, loop_point(&report, &[], Phase::Before)).unwrap();
+    let family = lam(b(2), lam(c("Bool"), equality(b(4), b(1), b(3))));
+    let initial = initial
+        .declare_kept(
+            &mut env,
+            41,
+            &["x".into(), "flag".into()],
+            family,
+            refl(b(2), b(1)),
+        )
+        .unwrap();
+    let entry = initial
+        .advance(&mut env, loop_point(&report, &[0], Phase::Before))
+        .unwrap();
+    let head = source::enter_head(
+        &mut env,
+        &entry,
+        &report.loops[0],
+        &loop_point(&report, &[0, 0], Phase::Before),
+        &[41],
+    )
+    .unwrap();
+    assert_eq!(head.places, vec![("flag".into(), Ty::Bool)]);
+    assert_eq!(head.context.point.state.locals["x"].value, Some(b(3)));
+    let fact = source_kept(&head.context, 41);
+    env.check(
+        close(&head.context.point.state.domains, fact.proof.clone(), true),
+        close(
+            &head.context.point.state.domains,
+            equality(b(4), b(3), b(3)),
+            false,
+        ),
+    )
+    .unwrap();
+}

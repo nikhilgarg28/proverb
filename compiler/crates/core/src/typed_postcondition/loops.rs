@@ -2,6 +2,8 @@
 //! quantified logical witnesses: every entry/backedge and exit is checked.
 //! This module grants no source visibility and assumes no callee body facts.
 use super::*;
+pub mod exit;
+pub mod source;
 pub mod trace;
 use std::collections::BTreeSet;
 
@@ -779,6 +781,36 @@ fn conjunctions(facts: &[Term]) -> Term {
         .fold(c("True"), |tail, fact| conjunction(fact.clone(), tail))
 }
 impl KeptInvariant {
+    /// Shift the complete family telescope, preserving dependencies on its
+    /// earlier arguments. Shifting each extracted domain at depth zero would
+    /// incorrectly retarget those argument binders.
+    pub fn shifted(&self, amount: usize) -> Result<Self> {
+        let ty = shifts(&self.r#type, amount)?;
+        let mut domains = vec![];
+        let mut end = &ty;
+        while let Term::Pi { domain, body } = end {
+            domains.push((**domain).clone());
+            end = body;
+        }
+        if domains.len() != self.domains.len() || *end != (Term::Sort { level: 0 }) {
+            return Err("typed loop: malformed kept family telescope".into());
+        }
+        Ok(Self {
+            r#type: ty,
+            predicate: shifts(&self.predicate, amount)?,
+            templates: self
+                .templates
+                .iter()
+                .map(|t| {
+                    Ok(KeptTemplate {
+                        id: t.id,
+                        family: shifts(&t.family, amount)?,
+                    })
+                })
+                .collect::<Result<_>>()?,
+            domains,
+        })
+    }
     pub fn new(
         env: &mut CheckedLogicEnv,
         ds: &[Term],
