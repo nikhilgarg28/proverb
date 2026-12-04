@@ -353,6 +353,7 @@ fn source_core_cases(root: &Path) -> Result<Vec<ComparisonCase>, String> {
         "generic-enum-models.prvb",
         "generic-enum-matches.prvb",
         "generic-enum-loops.prvb",
+        "generic-enum-joins.prvb",
         "logical-struct-models.prvb",
     ] {
         let source = std::fs::read_to_string(root.join("compiler/crates/elab/tests").join(fixture))

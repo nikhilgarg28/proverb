@@ -1379,3 +1379,57 @@ stress was not repeated. These measure compiler costs, not generated runtime.
 
 Source-scope comparison also passes with 4,034 requests/2,019 accepted and zero
 disagreements. It retains the documented frontend scope-map preservation gap.
+
+### 2026-12-04, P2/P3 shared current values after enum matches
+
+Continuing enum arms now supply checked current-value binders at their shared
+source site, including loop-bearing functions. Each edge supplies its actual
+value and model; no payload or inhabitant is invented for an unexecuted arm.
+Constructor reconstruction can retain equality to the original scrutinee, with
+a witness checked on every edge. Only actual constructor control evidence may
+produce this implicit equation. Named source proofs use the existing checked
+transport; callee facts and anonymous arm facts do not gain visibility.
+
+The independent Lean join implementation precedes the Rust helper. Native and
+Rust tests check reconstruction, changed tags and payloads, exact value images,
+missing payload locals, duplicate predecessors and differing lexical scopes.
+Permitting ordinary callee facts to supply implicit reconstruction evidence makes
+both rejection regressions fail; the constructor-only checks are restored.
+Explicit symmetry uses existing Eq elimination, with no new kernel constant or
+trust. Source regressions also confirm that an arm's rewrite directive ends at
+its block even when the enclosing expression is a return-match.
+
+Source integration covers three-way joins, generic enum models, real non-Copy
+payloads, arbitrary scalar results, return-match expressions and matches inside
+and after loops. Logical match expressions, bare aggregate-contract routing,
+associated/indexed/recursive/custom models and the other P4-P9 tasks remain
+open. This change retains one shared source context rather than offering every
+arm's private proof context to subsequent proof search. It adds no runtime proof
+storage, cloning or ownership counter.
+
+Validation for the enum-join increment: the full Rust workspace including docs,
+formatting and clippy passes, with 178 logical tests, 37 generic execution tests
+and 39 core unit tests. The source fixture executes through sanitized C,
+Cranelift and both LLVM optimization levels in both profiles. Full Lean/core
+comparison retains 888 fixtures, 20,000 generated programs, eleven 1,000-case
+certificate families and 20,000 search questions, with zero disagreements.
+Control comparison now checks 5,013 requests/2,963 exact contexts, including the
+continuing enum join. Loop comparison checks 1,228/972 exact obligations/traces;
+actual-kernel comparison checks 6,693 terms/2,325 accepted plus 296 direct
+contexts; source-scope comparison checks 4,036/2,020 accepted. All report zero
+disagreements. The shared-loop-exit native regression initially used stale
+compiled dependencies; rebuilding its target restores its passing result.
+Repository checks retain 547 rules, 362 examples and 108 issues, with zero
+errors and the same two warnings. This is not a source-to-core preservation
+proof; the source-parser/reference omissions remain documented.
+
+`perf/generic-proof-enum-joins.json` retains the frozen 546cd58/head binaries,
+exact sources, verdicts and raw same-machine measurements. Twelve existing
+accepted workloads change -0.061% to +0.143% elaboration instructions. Small-core
+checking changes 13,902,794 to 13,915,209 (+0.089%). The paired 20-copy package
+changes 428,824,206 to 428,824,353 (under +0.001%), with the same 7,481 expected
+errors. Package wall medians are 264.0/155.1 ms; no speedup is claimed from noisy
+timings. The new shared-join fixture costs 7,053,777,853 instructions and
+1,107.6 ms median. Its baseline rejects, so that cheaper failure is not
+comparable checking. Long-loop stress was not repeated. These are compiler
+costs, not runtime measurements.

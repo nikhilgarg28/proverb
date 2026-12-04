@@ -176,8 +176,12 @@ certificates. Loop derivation and its independent trace also support enum payloa
 Source loop replay explicitly enters actual arms and checks their payloads,
 constructor premise, backedges, returns and shared loop exits. Terminal matches
 and matches whose arms jump through break/continue are covered, including a
-match after a loop. A continuing enum match that creates a shared value in a
-loop-bearing function still needs general match joins; logical match expressions
+match after a loop. Continuing enum joins bind one checked current model value
+for every changed capture; each actual edge supplies its own value. Reconstructing
+the input constructor can retain equality to the common scrutinee, using only
+checked constructor premises. Other result values remain abstract. No unexecuted
+payload, default inhabitant or private callee fact is invented. Named proof
+transport uses the existing checked substitutions. Logical match expressions
 remain separate work. Bare aggregate-equality contracts still need
 explicit proof syntax to select the typed path; their automatic routing is open.
 
@@ -358,7 +362,7 @@ visibility applies at every projection, including through aliases and returned
 models. This metadata carries neither values nor proof facts; all generated
 projections still check against their actual model types. Unfolding an observer
 produces an ordinary equality usable by the existing rewrite helpers.
-Enums, indexed/associated/recursive models, custom `Model` implementations,
+Indexed/associated/recursive models, custom `Model` implementations,
 general logical carrier values and mutable/projected resource effects remain
 explicit integration work. Model-returning trait members and arbitrary
 higher-order calls still need source provenance beyond the represented named

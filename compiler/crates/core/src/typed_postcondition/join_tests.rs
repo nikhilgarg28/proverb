@@ -812,3 +812,139 @@ fn loop_enum_premise_cannot_select_another_variant() {
         "a forged loop variant premise accepted a changed tag"
     );
 }
+
+#[test]
+fn enum_continuation_values_keep_only_checked_constructor_equations() {
+    let b = |index| Term::Bound { index };
+    let cu = |name: &str, level| Term::Constant {
+        name: name.into(),
+        levels: vec![level],
+    };
+    let apply = |head, args: [Term; 3]| args.into_iter().fold(head, super::app);
+    use control::FactOrigin;
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../litmus-core/enum-match-0-certificate-fault-0.accept.json"
+    )))
+    .unwrap();
+    for fault in 0..3 {
+        let program: Program = serde_json::from_value(fixture["program"].clone()).unwrap();
+        let mut function = program.fns[0].clone();
+        let Stmt::CaseE(operand, mut arms) = function.body.take().unwrap() else {
+            panic!()
+        };
+        for arm in &mut arms {
+            let Stmt::Block(body) = &arm.body else {
+                panic!()
+            };
+            let mut assignment = body[1].clone();
+            if arm.variant == "One" {
+                let Stmt::Assign(_, RVal::Enum(_, tag, payloads)) = &mut assignment else {
+                    panic!()
+                };
+                if fault == 1 {
+                    *tag = "Other".into();
+                }
+                if fault == 2 {
+                    payloads[0] = Operand::Nat(7);
+                }
+            }
+            arm.body = Stmt::Block(
+                std::iter::once(assignment)
+                    .chain(arm.binds.iter().cloned().map(Stmt::End))
+                    .collect(),
+            );
+        }
+        function.body = Some(Stmt::Block(vec![
+            Stmt::Var("result".into(), function.ret.clone()),
+            Stmt::CaseE(operand, arms),
+            Stmt::Ret(Operand::Move(Place::Loc("result".into())), vec![]),
+        ]));
+        let events = vec![Event {
+            boundary: Boundary {
+                path: vec![2],
+                phase: Phase::Before,
+            },
+            kind: EventKind::Site(7),
+        }];
+        let plan = control::derive(
+            &program,
+            &function,
+            function.typed_postcondition.as_ref().unwrap(),
+            &[],
+            &[],
+            &[events[0].boundary.clone()],
+        )
+        .unwrap();
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let raw = control::with_events_mode(&mut env, plan, &events, true).unwrap();
+        assert_eq!(raw.points.len(), 3);
+        let joined = merge_conditional(&mut env, &raw.points).unwrap();
+        let value = joined.point.state.locals["result"].value.clone().unwrap();
+        let input = joined.point.state.entry_inputs[0].1.clone();
+        let model = crate::runtime_model::captured(
+            &mut env,
+            &joined.point.state.domains,
+            &joined.point.state.models.clone().into_iter().collect(),
+            &function.ret,
+            Some(&value),
+        )
+        .unwrap();
+        let expected = apply(cu("Eq", 1), [model, value.clone(), input]);
+        let facts = joined
+            .point
+            .source
+            .facts
+            .iter()
+            .filter(|f| f.ty == expected)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            !facts.is_empty(),
+            fault == 0,
+            "wrong reconstruction equality for fault {fault}"
+        );
+        for (edge, point) in joined.edges.iter().zip(&raw.points) {
+            assert_eq!(
+                substitute(&edge.arguments, &value).unwrap(),
+                point.state.locals["result"].value.clone().unwrap()
+            );
+            for fact in &facts {
+                env.check_in_context(
+                    &edge.domains,
+                    &substitute(&edge.arguments, &fact.proof).unwrap(),
+                    &substitute(&edge.arguments, &expected).unwrap(),
+                )
+                .unwrap();
+            }
+        }
+        assert!(!joined.point.state.locals.contains_key("n"));
+        let mut hidden = raw.points.clone();
+        for p in &mut hidden {
+            for f in &mut p.source.facts {
+                f.origin = FactOrigin::Runtime {
+                    path: vec![],
+                    origin: Origin::CallGuarantee,
+                };
+            }
+        }
+        let hidden = merge_conditional(&mut env, &hidden).unwrap();
+        assert!(
+            !hidden
+                .point
+                .source
+                .facts
+                .iter()
+                .any(|f| matches!(f.origin, FactOrigin::JoinValue(..))),
+            "private callee facts were promoted into match equations"
+        );
+        let mut duplicated = raw.points.clone();
+        duplicated.push(raw.points[0].clone());
+        assert!(merge_conditional(&mut env, &duplicated).is_err());
+        let mut bad = raw.points;
+        bad[0].source.scopes.push(99);
+        assert!(merge_conditional(&mut env, &bad).is_err());
+    }
+    let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+    assert!(merge_conditional(&mut env, &[]).is_err());
+    assert!(conditional_value_test(&b(0)).is_none());
+}
