@@ -1,7 +1,8 @@
 {
   "question": "Can distinct traits share a method name and be called explicitly?",
   "spec": [
-    "mod.method.clash"
+    "mod.method.clash",
+    "values.modes.call-site"
   ],
   "rfc": "0006",
   "entry": "app",
