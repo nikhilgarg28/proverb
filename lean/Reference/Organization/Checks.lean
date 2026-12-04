@@ -1,5 +1,6 @@
 import Reference.Organization.Manifest
 import Reference.Organization.Builtins
+import Reference.Organization.Reuse
 
 namespace Reference.Organization.Checks
 open Reference.Organization
@@ -60,6 +61,28 @@ def testing : Configuration := { normal with enabled := .flag "test" :: normal.e
 #guard inheritMetadata [("name", .text "app")] "name" matches .error (.notInheritable "name")
 #guard inheritMetadata [("authors", .text "A")] "authors" matches .error (.invalidType "authors")
 #guard inheritMetadata [] "version" matches .error (.undefined "version")
+
+def ordinaryCall : ItemReplay := ⟨"body-v1", "host", "compiler-v1",
+  [(.signature "helper", .revision "api-v1"), (.nameBucket "m" "fast" "value", .absent)]⟩
+def proofOpening : ItemReplay := { ordinaryCall with
+  queries := (.openedBody "helper", .revision "body-v1") :: ordinaryCall.queries }
+def afterBodyEdit : QueryKey → Option Observation
+  | .signature "helper" => some (.revision "api-v1")
+  | .openedBody "helper" => some (.revision "body-v2")
+  | .nameBucket "m" "fast" "value" => some .absent
+  | _ => none
+
+#guard reusableItem ordinaryCall "body-v1" "host" "compiler-v1" afterBodyEdit
+#guard !(reusableItem proofOpening "body-v1" "host" "compiler-v1" afterBodyEdit)
+#guard !(reusableItem ordinaryCall "body-v2" "host" "compiler-v1" afterBodyEdit)
+#guard !(reusableItem ordinaryCall "body-v1" "host" "compiler-v1" fun
+  | .nameBucket .. => some (.revision "now-visible")
+  | q => afterBodyEdit q)
+#guard !(reusableItem ordinaryCall "body-v1" "host" "compiler-v1" fun
+  | .nameBucket .. => none
+  | q => afterBodyEdit q)
+#guard !(sameArtifactContext ⟨"host", "compiler-v1", []⟩
+  ⟨"host", "compiler-v1", [.flag "test"]⟩)
 
 def app : ModuleId := ⟨"app", []⟩
 def a : ModuleId := ⟨"app", ["a"]⟩
