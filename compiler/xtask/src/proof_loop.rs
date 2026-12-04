@@ -9,6 +9,7 @@ use std::{
     path::Path,
     process::{Child, Command, Stdio},
 };
+mod trace;
 struct Adapter(Child);
 impl Drop for Adapter {
     fn drop(&mut self) {
@@ -42,7 +43,7 @@ fn generated(seed: usize) -> (Value, bool) {
             lam(bound(0), lam(bound(1), constant("True"))),
         );
     }
-    let k = (seed / 4) % 12;
+    let k = (seed / 4) % 14;
     let l = format!("L{}", seed % 9);
     let assign = || Stmt::Assign(Place::Loc("current".into()), RVal::Use(copy("input")));
     let exit = || Stmt::Brk(l.clone());
@@ -98,6 +99,63 @@ fn generated(seed: usize) -> (Value, bool) {
         ]),
         9 => Stmt::Block(vec![assign(), again()]),
         10 => Stmt::Block(vec![exit(), Stmt::Drop(Place::Loc("input".into()))]),
+        12 => Stmt::Block(vec![
+            Stmt::Var("test".into(), Ty::Bool),
+            Stmt::Assign(
+                Place::Loc("test".into()),
+                if matches!(ty, Ty::Int(_) | Ty::Bool) {
+                    RVal::Prim("eq".into(), copy("current"), copy("input"))
+                } else {
+                    RVal::Use(Operand::Bool(true))
+                },
+            ),
+            Stmt::CaseE(
+                copy("test"),
+                vec![
+                    proverb_core::Arm {
+                        variant: "true".into(),
+                        binds: vec![],
+                        body: Stmt::Block(vec![assign(), exit()]),
+                    },
+                    proverb_core::Arm {
+                        variant: "false".into(),
+                        binds: vec![],
+                        body: again(),
+                    },
+                ],
+            ),
+        ]),
+        13 if generic => {
+            callee.typed_postcondition = caller.typed_postcondition.clone();
+            Stmt::Block(vec![
+                Stmt::Assign(
+                    Place::Loc("current".into()),
+                    RVal::Instance(
+                        proverb_core::CallTarget::Function(
+                            "callee".into(),
+                            vec![ty.clone()],
+                            vec![],
+                        ),
+                        vec![Arg::Val(moved("current"))],
+                        vec![],
+                        vec![],
+                    ),
+                ),
+                exit(),
+            ])
+        }
+        13 => Stmt::Block(vec![
+            Stmt::Assign(
+                Place::Loc("current".into()),
+                RVal::Call(
+                    "callee".into(),
+                    vec![Arg::Val(moved("current"))],
+                    vec![],
+                    vec![],
+                ),
+            ),
+            exit(),
+        ]),
         _ => Stmt::Block(vec![
             Stmt::Loop("nested".into(), Box::new(Stmt::Brk("nested".into()))),
             Stmt::Ite(Operand::Bool(false), Box::new(again()), Box::new(exit())),
@@ -106,9 +164,21 @@ fn generated(seed: usize) -> (Value, bool) {
     code.push(Stmt::Loop(l, Box::new(inner)));
     code.push(Stmt::Ret(moved("current"), vec![]));
     caller.body = Some(Stmt::Block(code));
-    let program: Program = serde_json::from_value(json!({"structs":[],"enums":[],"perms":[],"fns":if generic { vec![] } else { vec![callee] }})).unwrap();
+    let mut program: Program = serde_json::from_value(json!({"structs":[],"enums":[],"perms":[],"fns":if generic { vec![] } else { vec![callee.clone()] }})).unwrap();
+    if generic && k == 13 {
+        program
+            .generics
+            .functions
+            .push(proverb_core::GenericFnDecl {
+                parameters: parameters.clone(),
+                bounds: vec![],
+                equalities: vec![],
+                logical: false,
+                definition: callee,
+            });
+    }
     (
-        json!({"program":program,"function":caller,"parameters":parameters,"bounds":[]}),
+        json!({"program":program,"function":caller,"parameters":parameters,"bounds":[],"include_trace":true}),
         ![5, 7, 8].contains(&k),
     )
 }
@@ -130,7 +200,11 @@ fn rust(request: &Value) -> Result<Value, String> {
     )?;
     let mut env = CheckedLogicEnv::new(program.logical_definitions.clone())?;
     env.check(goal.clone(), Term::Sort { level: 0 })?;
-    Ok(json!({"ok":true,"condition_type":ty,"goal":goal}))
+    let mut result = json!({"ok":true,"condition_type":ty,"goal":goal});
+    if request["include_trace"] == true {
+        result["trace"] = trace::rust(&program, &f, &parameters, &bounds)?;
+    }
+    Ok(result)
 }
 pub fn compare(root: &Path, count: usize) -> bool {
     let result = (|| -> Result<usize, String> {
@@ -152,7 +226,8 @@ pub fn compare(root: &Path, count: usize) -> bool {
             input.flush().map_err(|e| e.to_string())?;
             let mut line = String::new();
             output.read_line(&mut line).map_err(|e| e.to_string())?;
-            let lean: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+            let mut lean: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+            trace::lean(&request, &mut lean)?;
             let actual = rust(&request);
             if actual.is_ok() != expect
                 || lean["ok"] != expect
@@ -185,7 +260,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
     match result {
         Ok(accepted) => {
             println!(
-                "proof loops: {count} requests, {accepted} exact obligations, 0 disagreements; source loop/exit replay and whole-program admission are separate checks"
+                "proof loops: {count} requests, {accepted} exact obligations and loop traces, 0 disagreements; source loop/exit replay and whole-program admission are separate checks"
             );
             true
         }

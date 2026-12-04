@@ -316,3 +316,154 @@ fn carry_analysis_tracks_moves_and_nested_targets_but_not_unreachable_writes() {
         vec![types[1].clone()]
     );
 }
+
+#[test]
+fn loop_trace_retains_actual_heads_jumps_and_frozen_inputs() {
+    use super::control::{Boundary, Origin, Phase};
+    for generic in [false, true] {
+        let (p, f, parameters) = fixture(generic);
+        let post = f.typed_postcondition.as_ref().unwrap();
+        let plan = trace::derive(&p, &f, post, &parameters, &[], None).unwrap();
+        assert_eq!(
+            plan.report.goal,
+            obligation_in(&p, &f, post, &parameters, &[]).unwrap().1
+        );
+        assert_eq!(plan.report.loops.len(), 1);
+        assert_eq!(
+            plan.report.loops[0].carried,
+            vec![("flag".into(), Ty::Bool)]
+        );
+        assert_eq!(plan.report.jumps.len(), 2);
+        let back = plan
+            .report
+            .jumps
+            .iter()
+            .find(|j| j.kind == trace::JumpKind::Continue)
+            .unwrap();
+        assert_eq!(back.values, vec![c("Bool.false")]);
+        assert_eq!(back.target_path, vec![0]);
+        let exit = plan
+            .report
+            .jumps
+            .iter()
+            .find(|j| j.kind == trace::JumpKind::Break)
+            .unwrap();
+        assert_eq!(exit.values, vec![b(2)]);
+        let boundary = Boundary {
+            path: vec![0, 0],
+            phase: Phase::Before,
+        };
+        let head = plan
+            .report
+            .points
+            .iter()
+            .find(|p| p.boundary == boundary)
+            .unwrap();
+        let n = plan.entry_domains.len();
+        assert_eq!(head.state.binders.len(), n + 3);
+        assert_eq!(
+            head.state.binders[n + 1].origin,
+            Origin::LoopValue("flag".into())
+        );
+        assert_eq!(head.state.locals["flag"].value, Some(b(1)));
+        assert_eq!(
+            head.state
+                .entry_inputs
+                .iter()
+                .find(|(name, _)| name == "flag")
+                .unwrap()
+                .1,
+            b(3)
+        );
+        if generic {
+            assert_eq!(head.state.locals["x"].value, Some(b(4)));
+        }
+        assert_eq!(
+            plan.report
+                .points
+                .iter()
+                .filter(|p| p.boundary
+                    == Boundary {
+                        path: vec![0],
+                        phase: Phase::After
+                    })
+                .count(),
+            1
+        );
+        let sparse = trace::derive(
+            &p,
+            &f,
+            post,
+            &parameters,
+            &[],
+            Some(std::slice::from_ref(&boundary)),
+        )
+        .unwrap();
+        assert_eq!(sparse.report.points.len(), 1);
+        assert_eq!(sparse.report.loops.len(), 1);
+        assert_eq!(sparse.report.jumps.len(), 2);
+        assert!(
+            trace::derive(
+                &p,
+                &f,
+                post,
+                &parameters,
+                &[],
+                Some(&[boundary.clone(), boundary])
+            )
+            .is_err()
+        );
+        let missing = Boundary {
+            path: vec![1],
+            phase: Phase::After,
+        };
+        assert!(trace::derive(&p, &f, post, &parameters, &[], Some(&[missing])).is_err());
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        for point in &plan.report.points {
+            env.check(
+                close(&point.state.domains, point.goal.clone(), true),
+                close(&point.state.domains, Term::Sort { level: 0 }, false),
+            )
+            .unwrap();
+            let models = point.state.models.clone().into_iter().collect();
+            for local in point.state.locals.values() {
+                if let Some(value) = &local.value {
+                    env.check(
+                        close(&point.state.domains, value.clone(), true),
+                        close(
+                            &point.state.domains,
+                            model_type(&models, &local.ty).unwrap(),
+                            false,
+                        ),
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+    let (p, mut f, parameters) = fixture(false);
+    f.body = Some(Stmt::Block(vec![
+        Stmt::Loop(
+            "outer".into(),
+            Box::new(Stmt::Loop(
+                "inner".into(),
+                Box::new(Stmt::Brk("outer".into())),
+            )),
+        ),
+        Stmt::Ret(Operand::Copy(Place::Loc("flag".into())), vec![]),
+    ]));
+    let post = f.typed_postcondition.as_ref().unwrap();
+    let nested = trace::derive(&p, &f, post, &parameters, &[], None).unwrap();
+    assert_eq!(nested.report.loops.len(), 2);
+    assert_eq!(nested.report.jumps[0].target_path, vec![0]);
+    assert!(!nested.report.points.iter().any(|p| p.boundary
+        == Boundary {
+            path: vec![0, 0],
+            phase: Phase::After
+        }));
+    let missing = Boundary {
+        path: vec![0, 0],
+        phase: Phase::After,
+    };
+    assert!(trace::derive(&p, &f, post, &parameters, &[], Some(&[missing])).is_err());
+}

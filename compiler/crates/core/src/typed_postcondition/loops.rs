@@ -2,6 +2,7 @@
 //! quantified logical witnesses: every entry/backedge and exit is checked.
 //! This module grants no source visibility and assumes no callee body facts.
 use super::*;
+pub mod trace;
 use std::collections::BTreeSet;
 
 pub fn contains_loop(code: &Stmt) -> bool {
