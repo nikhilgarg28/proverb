@@ -4,7 +4,7 @@ mod features;
 mod resolution;
 mod workspace;
 
-pub use features::{FeatureDemand, Features};
+pub use features::{FeatureDemand, Features, Member};
 pub use resolution::Resolution;
 use workspace::Workspace;
 
@@ -33,6 +33,7 @@ pub struct Selected {
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LocalDependency {
+    pub table: String,
     pub key: String,
     pub alias: String,
     pub path: PathBuf,
@@ -756,7 +757,10 @@ fn dependencies(
     if scope.keeps_dev()
         && let Some(dev) = table(manifest, "dev-dependencies", path)?
     {
-        entries.extend(dev.iter().map(|(k, v)| (k, v, scope.dev_active(), true)));
+        entries.extend(
+            dev.iter()
+                .map(|(k, v)| (k, v, scope.dev_active(), true, "dev-dependencies".into())),
+        );
     }
     let mut target_only = cfg.clone();
     for set in [&mut target_only.declared, &mut target_only.enabled] {
@@ -766,8 +770,12 @@ fn dependencies(
         });
     }
     for (owner, shared) in std::iter::once((manifest, true)).chain(target.map(|t| (t, false))) {
+        let prefix = if shared { "" } else { "crate." };
         if let Some(deps) = table(owner, "dependencies", path)? {
-            entries.extend(deps.iter().map(|(k, v)| (k, v, true, false)));
+            entries.extend(
+                deps.iter()
+                    .map(|(k, v)| (k, v, true, false, format!("{prefix}dependencies"))),
+            );
         }
         if let Some(platforms) = table(owner, "target", path)? {
             for (selector, data) in platforms {
@@ -805,7 +813,15 @@ fn dependencies(
                             continue;
                         }
                         let selected = active && (!development || scope.dev_active());
-                        entries.extend(deps.iter().map(|(k, v)| (k, v, selected, development)));
+                        entries.extend(deps.iter().map(|(k, v)| {
+                            (
+                                k,
+                                v,
+                                selected,
+                                development,
+                                format!("{prefix}target.{selector:?}.{key}"),
+                            )
+                        }));
                     }
                 }
             }
@@ -816,7 +832,7 @@ fn dependencies(
     let mut families = BTreeMap::new();
     let directory = path.parent().expect("absolute manifest has a parent");
     let mut output = Vec::new();
-    for (key, value, active, development) in entries {
+    for (key, value, active, development, table) in entries {
         let alias = named(key, path)?;
         if aliases
             .insert(alias.clone(), key)
@@ -913,6 +929,7 @@ fn dependencies(
             .unwrap_or_default();
         if active {
             output.push(LocalDependency {
+                table,
                 key: key.clone(),
                 alias,
                 path: source,

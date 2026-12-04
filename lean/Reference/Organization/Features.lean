@@ -102,9 +102,17 @@ def uniteFeatureDemands (context : FeatureContextKey) (demands : List FeatureDem
   let active := demands.filter (·.context == context)
   ((active.flatMap (·.names)).eraseDups, active.any (·.defaults))
 
+inductive FeatureCause where
+  | root (name : String)
+  | defaultRoot
+  | included (group name : String)
+  | forwarded (group key name : String)
+  deriving BEq, Repr
+
 structure FeatureProjection where
   enabled : List String
   requests : List Request
+  causes : List FeatureCause
   deriving BEq, Repr
 
 /-- Expand the enabled local names, collect strong optional activations, then
@@ -141,7 +149,17 @@ def activateFeatures (ctx : Context) (decls : List Declaration) (groups : List F
         | _ => none
       some { request with features := (request.features ++ forwarded).eraseDups }
     else none
-  return ⟨enabled, requests⟩
+  let localCauses := localGroups.flatMap fun group =>
+    if enabled.contains group.name then group.includes.map (.included group.name ·) else []
+  let forwarding := groups.flatMap fun group =>
+    if enabled.contains group.name then
+      group.members.filterMap fun
+        | .forward key name _ =>
+          if requests.any (·.key == key) then some (.forwarded group.name key name) else none
+        | _ => none
+    else []
+  let defaultCause : List FeatureCause := if defaults && names.contains "default" then [.defaultRoot] else []
+  return ⟨enabled, requests, ((requested.map FeatureCause.root) ++ defaultCause ++ localCauses ++ forwarding).eraseDups⟩
 
 /-- The resolution closure sees all root groups and platforms. A nonmember
 still sees only its library's ordinary declarations through this projection. -/

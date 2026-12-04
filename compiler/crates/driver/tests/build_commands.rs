@@ -2664,3 +2664,64 @@ fn dependency_exposure_distinguishes_c_layout_and_executable_apis() {
     w.write("api/Proverb.toml", format!("{manifest}, public = true}}\n"));
     success(w.run(&["check", "api"]));
 }
+
+#[test]
+fn feature_report_explains_local_forwarded_and_development_requests() {
+    let w = Workspace::new();
+    for dir in ["app/src", "codec/src"] {
+        fs::create_dir_all(w.0.join(dir)).unwrap();
+    }
+    w.write(
+        "app/Proverb.toml",
+        r#"[package]
+name = "app"
+[dependencies]
+codec = { path = "../codec", optional = true, default-features = false }
+[dev-dependencies]
+codec = { path = "../codec", default-features = false, features = ["dev"] }
+[features]
+default = ["observe"]
+observe = ["codec?/logs"]
+fast = ["enable"]
+enable = ["dep:codec"]
+"#,
+    );
+    w.write("app/src/lib.prvb", "#[test] fn smoke() {}");
+    w.write(
+        "codec/Proverb.toml",
+        "[package]\nname = \"codec\"\n[features]\nlogs = []\ndev = []\n",
+    );
+    w.write("codec/src/lib.prvb", "");
+    let app = w.0.join("app/Proverb.toml");
+    let codec = w.0.join("codec/Proverb.toml");
+    let output = success(w.run(&["features", "app", "--test", "--json"]));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let contexts = &report["contexts"];
+    assert_eq!(
+        contexts["production"][app.to_str().unwrap()]["features"]["observe"][0],
+        json!({"kind":"group","name":"default"}),
+    );
+    assert!(
+        contexts["production"]
+            .get(codec.to_str().unwrap())
+            .is_none()
+    );
+    let features = &contexts["test"][codec.to_str().unwrap()]["features"];
+    assert_eq!(features["logs"][0]["group"], "observe");
+    assert_eq!(features["logs"][0]["table"], "dev-dependencies");
+    assert_eq!(features["logs"][0]["weak"], true);
+    assert_eq!(features["dev"][0]["table"], "dev-dependencies");
+
+    let output = success(w.run(&["features", "app", "--features", "fast"]));
+    let output = String::from_utf8_lossy(&output.stdout);
+    assert!(output.contains("selected root --features"), "{output}");
+    assert!(output.contains("local group fast"), "{output}");
+    assert!(
+        output.contains("optional edge activated by enable"),
+        "{output}"
+    );
+    assert!(
+        output.contains("group observe forwards codec?/logs via dependencies.codec"),
+        "{output}"
+    );
+}

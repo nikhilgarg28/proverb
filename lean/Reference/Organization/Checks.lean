@@ -242,7 +242,7 @@ def features : List Feature :=
    ⟨"diagnostics", [.forward "json" "logs" true]⟩]
 
 #guard activateFeatures ⟨.normal, false⟩ [optJson] features ["diagnostics"] false
-  matches .ok ⟨["diagnostics"], []⟩
+  matches .ok ⟨["diagnostics"], [], _⟩
 #guard (activateFeatures ⟨.normal, false⟩ [optJson] features ["diagnostics", "enable"] false).toOption.map
   (fun p => p.requests.map (·.features)) == some [["logs"]]
 #guard (activateFeatures ⟨.normal, true⟩ [optJson, devJson] features ["diagnostics"] false).toOption.map
@@ -250,7 +250,7 @@ def features : List Feature :=
 #guard (activateFeatures ⟨.normal, false⟩ [optJson] features [] true).toOption.map
   (fun p => (p.enabled, p.requests.map (·.features))) == some (["default", "fast"], [["simd"]])
 #guard activateFeatures ⟨.normal, false⟩ [{optJson with platform := false}] features ["fast"] false
-  matches .ok ⟨["fast"], []⟩
+  matches .ok ⟨["fast"], [], _⟩
 #guard activateFeatures ⟨.normal, false⟩ [optJson] features ["json"] false
   matches .error (.unknownFeature "json")
 #guard (activateFeatures ⟨.normal, false⟩ [optJson] [⟨"fast", [.forward "json" "simd" false]⟩]
@@ -258,7 +258,7 @@ def features : List Feature :=
 #guard (activateFeatures ⟨.normal, false⟩ [optJson] [] ["json"] false).toOption.map
     (·.requests.length) == some 1
 #guard activateFeatures ⟨.normal, false⟩ [optJson] [⟨"json", [.forward "json" "logs" true]⟩]
-  ["json"] false matches .ok ⟨["json"], []⟩
+  ["json"] false matches .ok ⟨["json"], [], _⟩
 #guard featureCatalogue [optJson] [⟨"json", []⟩] matches .error (.missingActivation "json")
 #guard featureCatalogue [devJson] [⟨"bad", [.forward "json" "logs" true]⟩]
   matches .error (.expectedOptional "json")
@@ -301,6 +301,11 @@ def optionalDemands : List FeatureDemand :=
     features ["fast"] false).toOption.map (·.map (fun r => (r.kind, r.features))) ==
       some [(.normal, ["simd"])]
 #guard resolutionRequests false [optJson, devJson] features ["diagnostics"] false matches .ok []
+#guard (activateFeatures ⟨.normal, false⟩ [optJson] features ["diagnostics"] false).toOption.any
+  (fun p => !p.causes.any (fun c => match c with | .forwarded .. => true | _ => false))
+#guard (activateFeatures ⟨.normal, false⟩ [optJson] features ["fast", "diagnostics"] false).toOption.any
+  (fun p => p.causes.contains (.forwarded "diagnostics" "json" "logs"))
+
 
 def codec : Request := {
   key := "codec"
