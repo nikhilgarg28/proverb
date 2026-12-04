@@ -18,6 +18,8 @@ pub const DECLARED_TWICE: Code = Code(410);
 pub const NOT_IN_MACROS: Code = Code(411);
 /// Evaluating a macro's ordinary code for a use failed.
 pub const EVALUATION: Code = Code(412);
+/// A macro's code calls what may not run while a program is compiled.
+pub const INELIGIBLE: Code = Code(413);
 
 /// Every code of this crate's range that it reports.
 pub const ALL: &[Code] = &[
@@ -34,4 +36,6 @@ pub const ALL: &[Code] = &[
     DECLARED_TWICE,
     NOT_IN_MACROS,
     EVALUATION,
+    // INELIGIBLE needs a static or a `trusted` function in the macro's
+    // code, which elaboration does not translate yet: no case reaches it
 ];

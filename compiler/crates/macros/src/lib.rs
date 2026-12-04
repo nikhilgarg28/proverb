@@ -244,6 +244,20 @@ pub fn expand_package_with(
                     diags[fi].push(d);
                 }
             }
+            if ready {
+                for (def, file, _) in macros.values_mut() {
+                    let Def::Code(m) = def else { continue };
+                    if let Err(f) = runner.eligible(&m.name) {
+                        let mut d =
+                            Diagnostic::new(codes::INELIGIBLE, f.message, m.name_span, f.label);
+                        for n in f.notes {
+                            d = d.note(n);
+                        }
+                        diags[*file].push(d);
+                        *def = Def::Reported;
+                    }
+                }
+            }
             package_code = Some(pkg);
         } else {
             for (def, file, _) in macros.values_mut() {

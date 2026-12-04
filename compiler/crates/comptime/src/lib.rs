@@ -9,6 +9,8 @@
 //! makes a [`Code`] value, kept in a table and held by the program as a
 //! handle.
 
+mod eligible;
+
 use proverb_core::{Program, Ty};
 use proverb_eval::int::Int;
 use proverb_eval::{Host, Limit, Limits, Outcome, Prepared, Val};
@@ -113,9 +115,27 @@ impl Runner for Comptime {
             }
             return found;
         }
-        let prepared = Prepared::new(&elaborated.program);
+        let mut prepared = Prepared::new(&elaborated.program);
+        prepared.trusted = false;
         self.checked = Some((elaborated.program, prepared));
         found
+    }
+
+    fn eligible(&mut self, function: &str) -> Result<(), Failure> {
+        let Some((program, _)) = &self.checked else {
+            return Ok(());
+        };
+        match eligible::check(program, function) {
+            None => Ok(()),
+            Some((chain, why)) => Err(Failure {
+                message: format!("`{function}` cannot run while the program is compiled: {why}"),
+                label: "its code calls what may not run then".into(),
+                notes: vec![
+                    format!("the calls: {}", chain.join(" → ")),
+                    "macro code, and every function it calls, performs no input or output, calls no `trusted` or foreign function, takes or gives no permission and reads no mutable static".into(),
+                ],
+            }),
+        }
     }
 
     fn call(&mut self, function: &str, generics: usize, args: &[Arg]) -> Result<Code, Failure> {
@@ -167,6 +187,13 @@ impl Runner for Comptime {
                 f.notes
                     .push("the limits are fixed so that every build gives the same result".into());
                 Err(f)
+            }
+            Outcome::Forbidden(f) => {
+                let mut fail = failure(format!(
+                    "evaluating `{function}` called `{f}`, which is trusted and cannot run while the program is compiled"
+                ));
+                fail.notes.push(chain());
+                Err(fail)
             }
             Outcome::Stuck(why) => Err(failure(format!(
                 "evaluating `{function}` went wrong in the compiler: {why}"

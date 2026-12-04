@@ -139,6 +139,8 @@ pub enum Outcome {
     /// undefined behaviour (core.dyn.stuck), which checked core never reaches
     Stuck(String),
     Exhausted(Limit),
+    /// a call of a trusted or foreign function, where they are not run
+    Forbidden(String),
 }
 
 impl Outcome {
@@ -149,6 +151,7 @@ impl Outcome {
             Outcome::Aborted => "aborts".into(),
             Outcome::Stuck(why) => format!("stuck: {why}"),
             Outcome::Exhausted(_) => "out of fuel".into(),
+            Outcome::Forbidden(f) => format!("stuck: a call of the trusted function {f}"),
         }
     }
 }
@@ -214,6 +217,7 @@ enum Fail {
     Abort,
     Stuck(String),
     Limit(Limit),
+    Forbidden(String),
 }
 
 impl Fail {
@@ -222,6 +226,7 @@ impl Fail {
             Fail::Abort => Outcome::Aborted,
             Fail::Stuck(why) => Outcome::Stuck(why),
             Fail::Limit(l) => Outcome::Exhausted(l),
+            Fail::Forbidden(f) => Outcome::Forbidden(f),
         }
     }
 }
@@ -341,6 +346,9 @@ fn put(target: &mut Val, steps: &[Step], v: Val) -> Result<u64, String> {
 /// What every run of a program shares: its functions by name, and the
 /// generic entries resolved so far. Keep one to run a program many times.
 pub struct Prepared {
+    /// whether trusted functions run (the model's primitives); macro code
+    /// may not call one (`macro.fn.code`)
+    pub trusted: bool,
     fns: HashMap<String, usize>,
     instances: Vec<(CallTarget, Rc<FnDecl>)>,
     statics: Vec<(String, Val)>,
@@ -353,6 +361,7 @@ impl Prepared {
             fns.entry(f.name.clone()).or_insert(i);
         }
         Prepared {
+            trusted: true,
             fns,
             instances: Vec::new(),
             statics: program
@@ -402,6 +411,7 @@ impl Prepared {
 }
 
 struct Machine<'p, 'h> {
+    trusted: bool,
     host: &'h mut dyn Host,
     program: &'p Program,
     fns: &'h HashMap<String, usize>,
@@ -428,6 +438,7 @@ impl<'p, 'h> Machine<'p, 'h> {
         host: &'h mut dyn Host,
     ) -> Machine<'p, 'h> {
         let Prepared {
+            trusted,
             fns,
             instances,
             statics,
@@ -435,6 +446,7 @@ impl<'p, 'h> Machine<'p, 'h> {
         let statics = statics.clone();
         let live = statics.iter().map(|(_, v)| v.cells()).sum();
         Machine {
+            trusted: *trusted,
             host,
             program,
             fns,
@@ -1134,6 +1146,7 @@ impl<'p, 'h> Machine<'p, 'h> {
         match &d.body {
             None => match self.scope(f, args) {
                 Some(r) => r,
+                None if !self.trusted => Err(Fail::Forbidden(f.to_string())),
                 None => {
                     let vs = self.arg_vals(args)?;
                     self.trusted(f, vs)

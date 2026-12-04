@@ -70,6 +70,10 @@ pub trait Runner {
     /// Check the code package. Its diagnostics, each with the index of the
     /// package file it is in; empty when every stage accepts it.
     fn prepare(&mut self, package: &str, files: &[(String, String)]) -> Vec<(usize, Diagnostic)>;
+    /// Whether a macro's function may run at all: what it calls, however
+    /// deep, is not `trusted` or foreign, takes or gives no permission and
+    /// reads no mutable static (`macro.fn.code`).
+    fn eligible(&mut self, function: &str) -> Result<(), Failure>;
     /// Run a macro's function with the arguments of a use. A macro with
     /// `generics` type parameters runs at types that are none of the
     /// program's: no type decides what a macro generates.
@@ -86,6 +90,9 @@ impl Runner for NoRunner {
     }
     fn prepare(&mut self, _: &str, _: &[(String, String)]) -> Vec<(usize, Diagnostic)> {
         Vec::new()
+    }
+    fn eligible(&mut self, _: &str) -> Result<(), Failure> {
+        Ok(())
     }
     fn call(&mut self, _: &str, _: usize, _: &[Arg]) -> Result<Code, Failure> {
         Err(Failure {
