@@ -100,3 +100,12 @@ actual source certificates in Lean, and `diff-source-fact-scope` admits the
 whole source-produced generic program before its ordinary main overlay. The
 randomized control adapter does not yet serialize these named join transitions;
 its green result alone does not cover them or prove source-map preservation.
+
+
+`diff-proof-loop` now compares actual trace reports as well as obligations:
+source-representable boundary contexts, current models, frozen inputs, loop
+signatures and labeled jumps. Static core shape maps Rust block indices to
+Lean sequence paths; extra internal sequence nodes and duplicate equivalent
+block boundaries are canonicalized. Every actual source boundary in that shape
+must still agree. The matrix includes generic calls and primitive comparisons;
+source kept/exit replay remains a separate, unfinished frontend integration.

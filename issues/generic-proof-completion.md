@@ -486,3 +486,48 @@ joined runtime telescope; differing historical captures with no such image
 still need a representation. Source-loop traversal, loop kept templates,
 complete shared exits, mixed runtime/proof exports and the broader ownership
 representations remain unfinished. P3–P9 and the parent task remain open.
+
+
+### 2026-12-03, P2 actual Rust loop traces
+
+Rust now derives optional source-boundary metadata from the actual typed loop
+body: complete binder contexts, current local models, frozen entry inputs,
+loop head signatures and every labeled continue/break. Its erased obligation
+must exactly equal ordinary loop checking. The API rejects duplicate, absent
+and unreachable boundary requests. It retains read-only generic values without
+freshening them and follows actual nested jump targets. No source event grants
+a premise, and this metadata is not a substitute for whole-program admission.
+
+The existing independent Lean trace model now participates in exact differential
+comparison. The matrix adds generic calls and primitive-comparison/Boolean-case
+paths to scalar, unit, generic, moved/unavailable and nested-loop cases. It checks
+1,232 requests with 968 accepted exact obligations and trace reports and zero
+disagreements. Static source shape determines the compared boundary set; Lean's
+additional internal sequence nodes are excluded, and equivalent empty/singleton
+block boundaries are canonicalized. Filtering never uses the points Rust
+happens to emit. Both valid and invalid requests remain counted.
+
+Four Rust loop tests and the independent focused Lean trace suite pass. Mutations
+that replace jump values with frozen inputs, change the actual target path or
+ignore duplicate requests fail the targeted test; the original checks are
+restored. Full Rust workspace, including 148 logical and 18 generic execution
+tests, workspace clippy and formatting pass. Core comparison retains 372
+fixtures, 20,000 random programs, six 1,000-case certificate suites and 20,000
+search questions with zero disagreements. Full Lean litmus/random tests pass.
+The unchanged control adapter checks 5,009 requests with 2,959 exact accepted
+contexts and zero disagreements. Repository checks retain 547 rules, 362
+examples, 104 issues, zero errors and two existing warnings at this checkpoint.
+
+perf/generic-proof-loop-trace.json retains paired frozen binaries against
+22ee6d0, eight identical source inputs and raw samples. Existing elaboration
+instruction counts remain within 0.1%; small-core checking changes from
+13,723,831 to 13,725,789 instructions (+0.0143%). Automatic source-loop replay
+is not enabled, so these measure regression overhead on existing programs,
+not tracing throughput, source-loop compilation or generated runtime speed.
+
+P2 still needs Rust source-context/invariant specialization and shared-exit
+transport, their frontend traversal, kept capture representation across general
+joins, mixed exports and the previously recorded ownership representations.
+The complete task and parent reconciliation stay open. Main advanced with four
+integer-operation/runtime-benchmark commits during validation; the branch will
+be rebased while retaining that independent work.

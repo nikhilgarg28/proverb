@@ -283,3 +283,10 @@ proofs only once. The shared-maximum instruction increase falls from 10.43% to
 program rejects at baseline and is not an equivalent-work comparison. The
 small-core records change by -0.0121%. Sources, binary hashes and all wall/stage
 samples are retained; neither whole-build nor runtime speed is claimed.
+
+
+`generic-proof-loop-trace.json` compares frozen 22ee6d0 with optional loop
+tracing on eight identical existing source programs. Elaboration counts remain
+within 0.1%, and paired small-core counts change +0.0143%. Tracing is not yet
+used by source-loop proof replay, so these are regression measurements, not
+measurements of that future path. Exact sources, hashes and all samples remain.

@@ -25,6 +25,9 @@ pub enum Origin {
     ComparisonResult(String),
     ComparisonFacts,
     BranchGuard(bool),
+    LoopInvariant(String),
+    LoopValue(String),
+    LoopPremise(String),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Binder {
