@@ -456,7 +456,7 @@ structure FlowState where
 /-- Inverse substitution is simultaneous across all edges. A term is represented
 by a source binder only when every predecessor has that binder's actual image.
 No local rewrite or goal-directed proof search changes the captured expression. -/
-private partial def abstractImages (edges : List Edge) (terms : List Term) : Except String Term := do
+partial def abstractImages (edges : List Edge) (terms : List Term) : Except String Term := do
   unless !edges.isEmpty && edges.length == terms.length do
     throw "proof join: capture abstraction has the wrong predecessor arity"
   let arity := edges.head!.arguments.length
@@ -494,6 +494,76 @@ private partial def abstractImages (edges : List Edge) (terms : List Term) : Exc
       return first
   go 0 terms
 
+/-- The type of a stored context value, without unfolding any source body.
+The domain of a context variable is shifted from its declaration telescope.
+Literal values have their fixed logical model. Other expression shapes are
+visited structurally rather than guessed to have a particular model. -/
+private def captureType (edge : Edge) : Term → Except String Term
+  | .bound index => do
+    unless index < edge.domains.length do throw "proof join: historical capture is out of scope"
+    return shift (index+1) edge.domains[edge.domains.length-1-index]!
+  | .nat _ => pure (c "Nat")
+  | .constant "Bool.true" [] | .constant "Bool.false" [] => pure (c "Bool")
+  | .constant "PUnit.unit" [1] => pure (.constant "PUnit" [1])
+  | _ => throw "proof join: historical capture is not a context value"
+
+/-- Locate a missing immutable value in the same proposition structure on all
+paths. Lambda-local variables are never promoted into the outer telescope. -/
+private partial def missingCapture (edges : List Edge) (terms : List Term)
+    (depth : Nat := 0) : Except String (List Term × List Term) := do
+  unless !edges.isEmpty && edges.length == terms.length do
+    throw "proof join: historical capture predecessor arity differs"
+  let arity := edges.head!.arguments.length
+  for index in List.range arity do
+    if (edges.zip terms).all (fun (edge,t) => t == shift depth edge.arguments[index]!) then
+      throw "proof join: historical capture already has an image"
+  if let .ok values := terms.mapM (lower depth) then
+    unless (abstractImages edges values).isOk do
+      if let .ok domains := (edges.zip values).mapM (fun (edge,value) => captureType edge value) then
+        return (values,domains)
+  let first := terms.head!
+  match first with
+  | .app .. =>
+    let parts ← terms.mapM fun t => match t with
+      | .app f a => pure (f,a)
+      | _ => throw "proof join: named proposition shapes differ"
+    match missingCapture edges (parts.map Prod.fst) depth with
+    | .ok pair => pure pair
+    | .error _ => missingCapture edges (parts.map Prod.snd) depth
+  | .lam .. | .pi .. =>
+    let lambda := match first with | .lam .. => true | _ => false
+    let parts ← terms.mapM fun t => match t,lambda with
+      | .lam d b,true | .pi d b,false => pure (d,b)
+      | _,_ => throw "proof join: named proposition binder shapes differ"
+    match missingCapture edges (parts.map Prod.fst) depth with
+    | .ok pair => pure pair
+    | .error _ => missingCapture edges (parts.map Prod.snd) (depth+1)
+  | .letE .. =>
+    let parts ← terms.mapM fun t => match t with
+      | .letE d v b => pure (d,v,b)
+      | _ => throw "proof join: named proposition let shapes differ"
+    match missingCapture edges (parts.map (·.1)) depth with
+    | .ok pair => pure pair
+    | .error _ =>
+      match missingCapture edges (parts.map (·.2.1)) depth with
+      | .ok pair => pure pair
+      | .error _ => missingCapture edges (parts.map (·.2.2)) (depth+1)
+  | _ => throw "proof join: named proposition has no recoverable historical capture"
+
+/-- Add explicit erased arguments for historical values which have no current
+runtime-place image. Dependent model arguments are recovered first. Each value
+is checked on every actual edge, and later occurrences reuse its exact images.
+No source fact or current runtime place is retargeted to the historical value. -/
+partial def recoverImages (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (joined : JoinedPoint) (terms : List Term) (pending : List (List Term) := []) : Except String (JoinedPoint × Term) := do
+  if let .ok term := abstractImages joined.edges terms then return (joined,term)
+  unless !pending.contains terms do throw "proof join: cyclic historical model dependency"
+  let (values,domains) ← missingCapture joined.edges terms
+  let (joined,domain) ← recoverImages env definitions joined domains (terms :: pending)
+  let joined ← joined.extend env definitions
+    {origin := .sourceJoinFact joined.point.id joined.point.kernel.telescope.length,domain} values
+  recoverImages env definitions joined terms pending
+
 /-- Recover named proof bindings whose captured proposition changes with the
 runtime values merged above. The declaration identity and lexical owner must
 agree on every predecessor. The proposition is inverted through the actual
@@ -517,7 +587,8 @@ def mergeNamed (env : Lean.Environment) (definitions : List ProofKernel.Definiti
         matching := matching ++ [fact]
     if matching.length != points.length then continue
     if joined.point.source.facts.any (·.origin == candidate.origin) then continue
-    let domain ← abstractImages joined.edges (matching.map (·.type))
+    let (recovered,domain) ← recoverImages env definitions joined (matching.map (·.type))
+    joined := recovered
     let ordinal := joined.point.kernel.telescope.length
     joined ← joined.extend env definitions
       {origin := .sourceJoinFact joined.point.id ordinal,domain} (matching.map (·.proof))

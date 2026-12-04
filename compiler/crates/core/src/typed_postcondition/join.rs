@@ -3,6 +3,7 @@
 use super::control::{self, Binder, Origin, PointState, SourcePoint};
 use super::*;
 use std::collections::BTreeMap;
+mod captured;
 
 fn shifted(term: &Term, count: usize) -> Result<Term> {
     (0..count).try_fold(term.clone(), |term, _| shift(&term, 0))
@@ -1350,8 +1351,9 @@ pub fn merge_named(env: &mut CheckedLogicEnv, points: &[SourcePoint]) -> Result<
         {
             continue;
         }
-        let domain = abstract_images(
-            &joined.edges,
+        let domain = captured::recover_images(
+            env,
+            &mut joined,
             &matching.iter().map(|f| f.ty.clone()).collect::<Vec<_>>(),
         )?;
         let ordinal = joined.point.state.domains.len();

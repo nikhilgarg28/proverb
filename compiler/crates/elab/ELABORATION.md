@@ -277,10 +277,13 @@ proof exports retain their captured values. Shared source statements after
 continuing, nested and repeated Boolean branches check once under a joined
 context, then transport to every actual predecessor. Branch-private guarantees
 are not exposed as shared facts. Mutable proof bindings recheck their explicit
-templates at current captures on assignment; named proofs cross joins when
-their propositions have a common image in the joined runtime context.
-Different historical captures without that image and mixed runtime/proof
-exports remain unsupported. Unreachable proof-bearing subtrees are explicitly
+templates at current captures on assignment. Named proofs retain historical
+captures even after the corresponding runtime places are overwritten on each
+arm. A join introduces checked erased arguments for those old values and their
+dependent models, retaining the proposition's structure and reusing identical
+capture relationships. It transports the stored witness from every predecessor;
+it does not reprove it from private facts or retarget current runtime places.
+Mixed runtime/proof exports remain unsupported. Unreachable proof-bearing subtrees are explicitly
 rejected rather than silently omitted. Closed static member
 predicates and their supplied/default certificates are supported. Generic runtime
 implementations retain the public trait condition while separately applying the
@@ -371,7 +374,9 @@ mutable/resource receivers and indexed evidence still require further work.
 Later-call equality transport uses the proof-site bridge described above.
 Typed source loops and richer runtime models remain separate work. The core's
 loop trace, checked kept-proof specialization and shared-exit transport helpers
-are implemented, but source traversal does not yet invoke them.
+are implemented, but source traversal does not yet invoke them. The trace also
+retains a structured certificate recipe with actual loop heads and jump
+continuations; erasure must reproduce the ordinary obligation exactly.
 
 ### Basic integer operations
 

@@ -80,7 +80,7 @@ jobs:
       - name: Explicit proof terms against Lean's kernel
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
-          (cd lean && lake build proof-kernel proof-plan proof-control proof-loop source-fact-scope && lake env lean ProofPlanAdapterTests.lean && lake env lean --run TypedPostconditionPlanTests.lean && lake env lean ProofControlTests.lean && lake env lean ProofControlAdapterTests.lean && lake env lean --run ProofJoinTests.lean && lake env lean SourceFactScopeTests.lean && lake env lean SourceFactScopeAdapterTests.lean && lake env lean SourceFactScopeGenericTests.lean)
+          (cd lean && lake build proof-kernel proof-plan proof-control proof-loop source-fact-scope && lake env lean ProofPlanAdapterTests.lean && lake env lean --run TypedPostconditionPlanTests.lean && lake env lean ProofControlTests.lean && lake env lean ProofControlAdapterTests.lean && lake build Proverb.ProofCaptured && lake env lean --run ProofJoinTests.lean && lake env lean --run ProofCapturedTests.lean && lake env lean SourceFactScopeTests.lean && lake env lean SourceFactScopeAdapterTests.lean && lake env lean SourceFactScopeGenericTests.lean)
           (cd lean && lake env lean --run ProofLoopTests.lean && lake env lean --run ProofLoopTraceTests.lean && lake env lean --run ProofLoopSourceTests.lean && lake env lean --run ProofLoopCarryTests.lean && lake env lean --run ProofLoopExitTests.lean && lake env lean ProofLoopAdapterTests.lean)
           cd compiler
           cargo xtask diff-proof-loop --fuzz 1200

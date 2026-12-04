@@ -290,3 +290,148 @@ fn named_refl(value: Term) -> Term {
         super::app,
     )
 }
+
+#[test]
+fn historical_named_captures_preserve_models_and_never_retarget_current_places() {
+    use super::pi;
+    let b = |index| Term::Bound { index };
+    let nat = |value: u32| Term::Nat {
+        value: value.to_string(),
+    };
+    use control::{Binder, Fact, FactOrigin, PointState, SourceContext, SourcePoint};
+    let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+    let make = |path: Vec<usize>| {
+        let binders = vec![
+            Binder {
+                path: path.clone(),
+                origin: Origin::CallResult("old".into()),
+                domain: c("Nat"),
+            },
+            Binder {
+                path,
+                origin: Origin::CallGuarantee,
+                domain: named_equal(c("Nat"), b(0), nat(7)),
+            },
+        ];
+        SourcePoint {
+            id: 20,
+            boundary: Boundary {
+                path: vec![],
+                phase: Phase::After,
+            },
+            state: PointState {
+                domains: binders.iter().map(|b| b.domain.clone()).collect(),
+                binders,
+                locals: [(
+                    "x".into(),
+                    super::plan::Capture {
+                        ty: Ty::Int(32),
+                        value: Some(nat(0)),
+                        readable: true,
+                        unavailable_at: None,
+                    },
+                )]
+                .into_iter()
+                .collect(),
+                local_order: vec!["x".into()],
+                models: Default::default(),
+                evidence: vec![],
+                entry_inputs: vec![],
+            },
+            source: SourceContext {
+                scopes: vec![0, 1],
+                facts: vec![Fact {
+                    origin: FactOrigin::Named(8),
+                    owner: 1,
+                    ty: named_equal(c("Nat"), b(1), nat(7)),
+                    proof: b(0),
+                }],
+                rewrites: vec![],
+            },
+        }
+    };
+    let points = vec![make(vec![0]), make(vec![1])];
+    let joined = merge_named(&mut env, &points).unwrap();
+    let fact = &joined.point.source.facts[0];
+    assert_eq!(fact.ty, named_equal(c("Nat"), b(1), nat(7)));
+    assert_eq!(joined.point.state.locals["x"].value, Some(nat(0)));
+    let source = SourceLemma {
+        domains: joined.point.state.domains.clone(),
+        goal: fact.ty.clone(),
+        proof: fact.proof.clone(),
+    };
+    let edges = joined
+        .edges
+        .iter()
+        .map(|e| Predecessor {
+            domains: e.domains.clone(),
+            arguments: e.arguments.clone(),
+            goal: substitute(&e.arguments, &fact.ty).unwrap(),
+        })
+        .collect::<Vec<_>>();
+    instantiate(&mut env, &source, &edges).unwrap();
+    assert!(
+        instantiate(
+            &mut env,
+            &SourceLemma {
+                goal: named_equal(c("Nat"), nat(0), nat(7)),
+                ..source
+            },
+            &edges
+        )
+        .is_err()
+    );
+    let mut literal = points[1].clone();
+    literal.state.binders.clear();
+    literal.state.domains.clear();
+    literal.source.facts[0].ty = named_equal(c("Nat"), nat(7), nat(7));
+    literal.source.facts[0].proof = named_refl(nat(7));
+    let mixed = merge_named(&mut env, &[points[0].clone(), literal]).unwrap();
+    assert_eq!(
+        mixed.point.source.facts[0].ty,
+        named_equal(c("Nat"), b(1), nat(7))
+    );
+    let mut generic = points.clone();
+    for point in &mut generic {
+        point.state.domains = vec![Term::Sort { level: 1 }, b(0)];
+        for (binder, domain) in point.state.binders.iter_mut().zip(&point.state.domains) {
+            binder.domain = domain.clone();
+        }
+        point.source.facts[0].ty = named_equal(b(1), b(0), b(0));
+        point.source.facts[0].proof = [b(1), b(0)].into_iter().fold(
+            Term::Constant {
+                name: "Eq.refl".into(),
+                levels: vec![1],
+            },
+            super::app,
+        );
+    }
+    let generic = merge_named(&mut env, &generic).unwrap();
+    assert_eq!(
+        generic.point.state.domains,
+        vec![Term::Sort { level: 1 }, b(0), named_equal(b(1), b(0), b(0))]
+    );
+    let mut nested = points.clone();
+    for point in &mut nested {
+        point.source.facts[0].ty = pi(c("Nat"), named_equal(c("Nat"), b(2), b(2)));
+        point.source.facts[0].proof = lam(c("Nat"), named_refl(b(2)));
+    }
+    let nested = merge_named(&mut env, &nested).unwrap();
+    assert_eq!(
+        nested.point.source.facts[0].ty,
+        pi(c("Nat"), named_equal(c("Nat"), b(2), b(2)))
+    );
+    let mut forged = points.clone();
+    forged[1].source.facts[0].proof = c("True.intro");
+    assert!(merge_named(&mut env, &forged).is_err());
+    let mut missing = points;
+    missing[1].source.facts.clear();
+    assert!(
+        merge_named(&mut env, &missing)
+            .unwrap()
+            .point
+            .source
+            .facts
+            .is_empty()
+    );
+}

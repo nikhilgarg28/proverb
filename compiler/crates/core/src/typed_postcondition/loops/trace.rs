@@ -3,6 +3,7 @@
 use super::*;
 use crate::typed_postcondition::control::{Binder, Boundary, Origin, Phase, PointState};
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
 
 type Path = Vec<usize>;
 #[derive(Clone, Debug)]
@@ -37,20 +38,87 @@ pub struct Jump {
     pub state: PointState,
     pub goal: Term,
 }
+/// A certificate recipe follows the same actual control traversal as the flat
+/// trace. It grants no additional premises; erasure must recover the ordinary
+/// obligation. Points share their state with the comparison report.
+#[derive(Clone, Debug)]
+pub enum Step {
+    Point(Arc<Point>),
+    Intro(Binder),
+    Split(VecDeque<Step>, VecDeque<Step>),
+    Loop {
+        cutpoint: Box<Cutpoint>,
+        head_binders: Vec<Binder>,
+        body: VecDeque<Step>,
+    },
+    Jump {
+        jump: Box<Jump>,
+        continuation: Option<VecDeque<Step>>,
+    },
+    Goal(Term),
+}
+pub fn erase(steps: &VecDeque<Step>) -> Result<Term> {
+    let mut result = None;
+    for step in steps.iter().rev() {
+        result = Some(match (step, result.take()) {
+            (Step::Point(_), Some(goal)) => goal,
+            (Step::Intro(b), Some(goal)) => pi(b.domain.clone(), goal),
+            (Step::Goal(goal), None) => goal.clone(),
+            (Step::Split(a, b), None) => conjunction(erase(a)?, erase(b)?),
+            (
+                Step::Loop {
+                    cutpoint,
+                    head_binders,
+                    body,
+                },
+                None,
+            ) => {
+                let domains = head_binders
+                    .iter()
+                    .map(|b| b.domain.clone())
+                    .collect::<Vec<_>>();
+                let head = closed(&domains, erase(body)?, false);
+                if head != cutpoint.head_goal {
+                    return Err("proof loop recipe: head differs from its actual cutpoint".into());
+                }
+                exists_invariant(
+                    cutpoint.invariant_type.clone(),
+                    conjunction(cutpoint.entry_goal.clone(), head),
+                )?
+            }
+            (Step::Jump { jump, continuation }, None) => {
+                match (jump.kind, continuation) {
+                    (JumpKind::Continue, None) => {}
+                    (JumpKind::Break, Some(body)) if erase(body)? == jump.goal => {}
+                    _ => {
+                        return Err(
+                            "proof loop recipe: jump changed its actual continuation".into()
+                        );
+                    }
+                }
+                jump.goal.clone()
+            }
+            _ => return Err("proof loop recipe: malformed terminal structure".into()),
+        });
+    }
+    result.ok_or_else(|| "proof loop recipe: missing terminal obligation".into())
+}
 #[derive(Debug)]
 pub struct Report {
     pub goal: Term,
-    pub points: VecDeque<Point>,
+    pub points: VecDeque<Arc<Point>>,
     pub loops: VecDeque<Cutpoint>,
     pub jumps: VecDeque<Jump>,
+    pub steps: VecDeque<Step>,
 }
 impl Report {
     fn terminal(goal: Term) -> Self {
         Self {
-            goal,
+            goal: goal.clone(),
             points: VecDeque::new(),
             loops: VecDeque::new(),
             jumps: VecDeque::new(),
+            steps: VecDeque::from([Step::Goal(goal)]),
         }
     }
     fn point(
@@ -60,20 +128,27 @@ impl Report {
         state: PointState,
     ) -> Self {
         if requested.is_none_or(|r| r.contains(&boundary)) {
-            self.points.push_front(Point {
+            let point = Arc::new(Point {
                 boundary,
                 state,
                 goal: self.goal.clone(),
             });
+            self.points.push_front(point.clone());
+            self.steps.push_front(Step::Point(point));
         }
         self
     }
-    fn introduce(mut self, domains: &[Term]) -> Self {
-        self.goal = closed(domains, self.goal, false);
+    fn introduce(mut self, binders: &[Binder]) -> Self {
+        let domains = binders.iter().map(|b| b.domain.clone()).collect::<Vec<_>>();
+        self.goal = closed(&domains, self.goal, false);
+        for binder in binders.iter().rev() {
+            self.steps.push_front(Step::Intro(binder.clone()));
+        }
         self
     }
     fn together(mut yes: Self, no: Self) -> Self {
         yes.goal = conjunction(yes.goal, no.goal);
+        yes.steps = VecDeque::from([Step::Split(yes.steps, no.steps)]);
         yes.points.extend(no.points);
         yes.loops.extend(no.loops);
         yes.jumps.extend(no.jumps);
@@ -276,7 +351,7 @@ impl Engine<'_> {
                     &bs,
                     &after,
                 )?
-                .introduce(&[c("Bool"), fact])
+                .introduce(&bs[binders.len()..])
             }
             Stmt::Assign(Place::Loc(name), call) => {
                 let (callee, args) = d.callee(call)?;
@@ -345,7 +420,7 @@ impl Engine<'_> {
                     &bs,
                     &after,
                 )?
-                .introduce(&domains)
+                .introduce(&bs[binders.len()..])
             }
             Stmt::Drop(Place::Loc(name)) => {
                 state
@@ -437,7 +512,7 @@ impl Engine<'_> {
                         &frame.continuation,
                     )?
                 };
-                report.jumps.push_front(Jump {
+                let jump = Jump {
                     path: path.clone(),
                     target_path: frame.path.clone(),
                     label: label.clone(),
@@ -445,7 +520,14 @@ impl Engine<'_> {
                     values,
                     state: before.clone(),
                     goal: report.goal.clone(),
-                });
+                };
+                let continuation =
+                    (kind == JumpKind::Break).then(|| std::mem::take(&mut report.steps));
+                report.steps = VecDeque::from([Step::Jump {
+                    jump: Box::new(jump.clone()),
+                    continuation,
+                }]);
+                report.jumps.push_front(jump);
                 report
             }
             Stmt::Loop(label, body) => {
@@ -531,7 +613,7 @@ impl Engine<'_> {
                     invariant_type.clone(),
                     conjunction(entry_goal.clone(), head_goal.clone()),
                 )?;
-                report.loops.push_front(Cutpoint {
+                let cutpoint = Cutpoint {
                     path: path.clone(),
                     label: label.clone(),
                     state: before.clone(),
@@ -539,7 +621,13 @@ impl Engine<'_> {
                     invariant_type,
                     entry_goal,
                     head_goal,
-                });
+                };
+                report.steps = VecDeque::from([Step::Loop {
+                    cutpoint: Box::new(cutpoint.clone()),
+                    head_binders: bs[binders.len() + 1..].to_vec(),
+                    body: report.steps,
+                }]);
+                report.loops.push_front(cutpoint);
                 report
             }
             _ => return Err("proof loop trace: runtime statement is not represented".into()),
@@ -595,7 +683,7 @@ impl Engine<'_> {
                     &bs,
                     &work,
                 )?
-                .introduce(&[guard]),
+                .introduce(&bs[binders.len()..]),
             );
         }
         let no = reports.pop().unwrap();
@@ -607,6 +695,15 @@ pub struct Plan {
     pub condition_type: Term,
     pub entry_domains: Vec<Term>,
     pub report: Report,
+}
+impl Plan {
+    pub fn erased(&self) -> Result<Term> {
+        Ok(closed(
+            &self.entry_domains,
+            erase(&self.report.steps)?,
+            false,
+        ))
+    }
 }
 /// Each requested boundary must exist in actual control flow; duplicates reject.
 /// Erasure is compared exactly with ordinary loop admission, independently of
@@ -688,7 +785,7 @@ pub fn derive(
             domain: domain.clone(),
         })
         .collect::<Vec<_>>();
-    let report = Engine {
+    let mut report = Engine {
         requested: points.as_ref(),
         result_type: &function.ret,
         input_names: names.clone(),
@@ -703,8 +800,8 @@ pub fn derive(
         &[],
         &binders,
         &[Work::Statement(vec![], code)],
-    )?
-    .introduce(&entry_domains);
+    )?;
+    report.goal = closed(&entry_domains, report.goal, false);
     let (condition_type, goal) = obligation_in(program, function, post, parameters, bounds)?;
     if report.goal != goal {
         return Err("proof loop trace: metadata erasure changed the ordinary obligation".into());
@@ -716,9 +813,13 @@ pub fn derive(
             }
         }
     }
-    Ok(Plan {
+    let plan = Plan {
         condition_type,
         entry_domains,
         report,
-    })
+    };
+    if plan.erased()? != plan.report.goal {
+        return Err("proof loop recipe: erasure differs from the ordinary obligation".into());
+    }
+    Ok(plan)
 }

@@ -1,0 +1,48 @@
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }
+fn identity<T: ?Discard>(x: T) -> (r: T)
+    gives(@(same<ModelOf<T>>(x, r))) {
+    rewrite same<ModelOf<T>>(x, x) => x === x using unfold!(same<ModelOf<T>>(x, x));
+    x
+}
+fn known(b: bool, n: u32) -> (r: bool)
+    gives(@(same<ModelOf<bool>>(r, r) && same<Nat>(n, n))) {
+    rewrite same<ModelOf<bool>>(b, b) => b === b using unfold!(same<ModelOf<bool>>(b, b));
+    rewrite same<Nat>(n, n) => n === n using unfold!(same<Nat>(n, n));
+    b
+}
+fn kept<T: ?Discard>(x: T, a: bool, b: bool) -> (r: T)
+    gives(@(same<ModelOf<T>>(x, r))) {
+    let mut version = 0u32;
+    let mut flag = known(false, version);
+    let mut evidence: @(same<ModelOf<bool>>(flag, flag) && same<Nat>(version, version)) = _;
+    if a {
+        version = 1;
+        flag = known(true, version);
+        evidence = _;
+        flag = false;
+    } else {
+        version = 1;
+        flag = known(false, version);
+        evidence = _;
+        flag = false;
+    }
+    prove(same<Nat>(version, version));
+    if b {
+        version = 2;
+        flag = known(false, version);
+        evidence = _;
+        flag = true;
+    } else {
+        version = 2;
+        flag = known(true, version);
+        evidence = _;
+        flag = true;
+    }
+    prove(same<Nat>(version, version));
+    identity<T>(x)
+}
+fn main() -> u32 {
+    if kept<bool>(true, true, false) { kept<u32>(42, false, true) }
+    else { 0 }
+}
