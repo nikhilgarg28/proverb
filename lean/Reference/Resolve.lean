@@ -55,7 +55,7 @@ def prelude : List (String × String) :=
 /-- The error codes this reference reports. The comparison leaves out the
 others. -/
 def codes : List String :=
-  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114"]
+  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0403"]
 
 def itemKinds : List String :=
   ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
@@ -107,6 +107,9 @@ structure World where
   items : Array Item
   std : Option Nat
   planned : Array (String × String)
+  /-- the names of the macros of the packages (RFC 0006): such a name used
+  as a value is `P0403`, not `P0100` -/
+  macros : Array String := #[]
   deriving Inhabited
 
 /-- What a name refers to. -/
@@ -233,6 +236,10 @@ def package (w : World) (name : String) : Option Nat :=
 /-- Whether a declaration can be seen from a file (`mod.vis`). -/
 def visible (w : World) (it : Item) (file : Nat) : Bool :=
   let fm := w.files[file]!.module
+  -- a macro's definition check is reached by the macro's uses anywhere in
+  -- its package, whatever its visibility: what its template names is judged
+  -- where the macro is declared (RFC 0006)
+  if it.name.endsWith "\uA78Fdef" then w.modules[it.module]!.pkg == w.modules[fm]!.pkg else
   match it.vis with
   | .file => it.file == file
   | .modl => it.module == fm
@@ -1154,7 +1161,12 @@ def resolveFile (w : World) (pre : List (String × Def)) (fi : Nat) : FileResult
     imports
     for c in f.nodes 0 do visit c
     let s ← get
-    for (_, tok) in s.missing do report "P0100" tok
+    for (name, tok) in s.missing do
+      -- a name made for a use of a macro that failed (it was reported where
+      -- the use is) is not reported again
+      if name.startsWith "\uA78F" then pure ()
+      else if (← read).w.macros.contains name then report "P0403" tok
+      else report "P0100" tok
   let ((), st) := (run ctx).run {}
   ({ pkg := w.pkgs[w.files[fi]!.pkg]!.name, path := f.path,
      uses := st.uses.map (fun (t, d) => (t, w.render d)),
@@ -1162,9 +1174,10 @@ def resolveFile (w : World) (pre : List (String × Def)) (fi : Nat) : FileResult
 
 /-- Resolve every file. The result is for each file of the packages that
 are not `std`, or of `std` when it is the only package. -/
-def resolveAll (pkgs : Array SPackage) (planned : Array (String × String)) :
+def resolveAll (pkgs : Array SPackage) (planned : Array (String × String))
+    (macros : Array String := #[]) :
     Array FileResult × Array String := Id.run do
-  let w := build pkgs planned
+  let w := { build pkgs planned with macros }
   let pre := w.preludeDefs
   let alone := pkgs.size == 1
   let mut out := #[]

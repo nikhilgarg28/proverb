@@ -810,7 +810,7 @@ fn check_import(item: Node, text: &str, diags: &mut Vec<Diagnostic>) {
         let t = n.text(text);
         if !MACRO_TYPES.contains(&t) {
             diags.push(Diagnostic::new(
-                codes::UNRESOLVED,
+                codes::NOT_IN_MACROS,
                 format!("the module `macros` declares no `{t}`"),
                 n.span(),
                 "not found in the module",

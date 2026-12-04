@@ -14,10 +14,8 @@ pub const RESERVED_CHARACTER: Code = Code(407);
 pub const TOO_DEEP: Code = Code(408);
 pub const TEMPLATE_UNTYPED: Code = Code(409);
 
-/// Codes this crate reports that belong to resolution: a macro declared
-/// twice, and a name the module `macros` does not declare.
-pub const DECLARED_TWICE: Code = Code(101);
-pub const UNRESOLVED: Code = Code(100);
+pub const DECLARED_TWICE: Code = Code(410);
+pub const NOT_IN_MACROS: Code = Code(411);
 
 /// Every code of this crate's range that it reports.
 pub const ALL: &[Code] = &[
@@ -31,4 +29,6 @@ pub const ALL: &[Code] = &[
     RESERVED_CHARACTER,
     TOO_DEEP,
     TEMPLATE_UNTYPED,
+    DECLARED_TWICE,
+    NOT_IN_MACROS,
 ];

@@ -6,7 +6,7 @@
 
 fn oneꞏdef() -> u32 { (1u32) }
 == reported
-error[P0101]: `one` is declared twice
+error[P0410]: `one` is declared twice
  --> app/main.prvb:4:10
   |
 3 | macro fn one() -> Expr<u32> { `1u32` }
