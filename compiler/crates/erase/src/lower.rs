@@ -302,25 +302,32 @@ impl<'a, 'p> Lower<'a, 'p> {
                 (Value::Use(o), self.operand_ty(o))
             }
             c::RVal::Prim(op, a, b) => {
-                let op = match op.as_str() {
+                let op = match proverb_core::intern::integer_op(op)
+                    .map_or(op.as_str(), |(base, _, _)| base)
+                {
                     "add" => Op::Add,
                     "sub" => Op::Sub,
                     "mul" => Op::Mul,
                     "div" => Op::Div,
+                    "mod" => Op::Mod,
+                    "shl32" | "shl" => Op::Shl,
+                    "shr32" | "shr" => Op::Shr,
+                    "band" => Op::BitAnd,
+                    "bor" => Op::BitOr,
+                    "bxor" => Op::BitXor,
                     "eq" => Op::Eq,
                     "lt" => Op::Lt,
                     "ne" => Op::Ne,
                     _ => return Err(Error::new(format!("unsupported primitive {op}"))),
                 };
+                let a = self.operand(a)?;
+                let b = self.operand(b)?;
                 let ty = if matches!(op, Op::Eq | Op::Lt | Op::Ne) {
-                    Type::Bool
+                    self.type_id(Type::Bool)?
                 } else {
-                    Type::U32
+                    self.operand_ty(a)
                 };
-                (
-                    Value::Prim(op, self.operand(a)?, self.operand(b)?),
-                    self.type_id(ty)?,
-                )
+                (Value::Prim(op, a, b), ty)
             }
             c::RVal::Call(name, args, _, _) => {
                 let id = *self

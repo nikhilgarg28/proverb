@@ -11,7 +11,8 @@
 //! two cannot be confused.
 
 use crate::intern::{
-    ADD, ARR, DIV, EQ, FxMap, INDEX, LE, LEN, LT, MUL, NE, NONE, NOT, Name, SLICE, SUB, UPDATE,
+    ADD, ARR, BAND, BOR, BXOR, DIV, EQ, FxMap, INDEX, LE, LEN, LT, MOD, MUL, NE, NEG, NONE, NOT,
+    Name, SHL32, SHR32, SLICE, SUB, UPDATE,
 };
 use crate::syntax::{Mode, Term, Ty};
 use num_bigint::BigUint;
@@ -726,6 +727,76 @@ impl Store {
     /// Evaluate what is closed: arithmetic and comparison of literals, and
     /// the element, field and length of a value built by an update or a
     /// literal (`eval` of the model).
+    pub fn integer_term(&mut self, n: i128) -> TermId {
+        self.signed_term(num_bigint::BigInt::from(n))
+    }
+
+    fn signed_term(&mut self, n: num_bigint::BigInt) -> TermId {
+        let magnitude = self.big_nat(n.magnitude().clone());
+        if n.sign() == num_bigint::Sign::Minus {
+            let neg = self.konst(NEG);
+            self.app(neg, magnitude)
+        } else {
+            magnitude
+        }
+    }
+
+    fn signed_value(&self, t: TermId) -> Option<i128> {
+        if let Some(n) = self.natural(t) {
+            return i128::try_from(n).ok();
+        }
+        if let Node::App(f, x) = self.node(t)
+            && self.node(f) == Node::Const(NEG)
+        {
+            return i128::try_from(self.natural(x)?).ok()?.checked_neg();
+        }
+        None
+    }
+
+    fn eval_integer(&mut self, op: Name, x: TermId, y: TermId) -> Option<TermId> {
+        let (x, y) = (self.signed_value(x)?, self.signed_value(y)?);
+        if matches!(op, EQ | NE | LT | LE) {
+            return Some(self.boolean(match op {
+                EQ => x == y,
+                NE => x != y,
+                LT => x < y,
+                _ => x <= y,
+            }));
+        }
+        let (base, bits, signed) = op.integer_op()?;
+        let modulus = 1i128 << bits;
+        let low = if signed { -(1i128 << (bits - 1)) } else { 0 };
+        let high = if signed { 1i128 << (bits - 1) } else { modulus };
+        if !(low..high).contains(&x) {
+            return None;
+        }
+        if matches!(base, SHL32 | SHR32) {
+            if !(0..i128::from(bits)).contains(&y) {
+                return None;
+            }
+        } else if !(low..high).contains(&y) {
+            return None;
+        }
+        let decode = |z: i128| {
+            let z = z.rem_euclid(modulus);
+            if signed && z >= high { z - modulus } else { z }
+        };
+        let n: num_bigint::BigInt = match base {
+            ADD => (x + y).into(),
+            SUB => (x - y).into(),
+            MUL => num_bigint::BigInt::from(x) * num_bigint::BigInt::from(y),
+            DIV if y != 0 => (x / y).into(),
+            MOD if y != 0 => (x % y).into(),
+            SHL32 => decode(((x.rem_euclid(modulus) as u128) << y) as i128).into(),
+            SHR32 => (x >> y).into(),
+            BAND => decode(x & y).into(),
+            BOR => decode(x | y).into(),
+            BXOR => decode(x ^ y).into(),
+            _ => return None,
+        };
+        Some(self.signed_term(n))
+    }
+
     pub fn eval(&mut self, t: TermId, ops: &Ops) -> TermId {
         if let Some((op, x, y)) = self.as_binary(t) {
             let (x, y) = (self.eval(x, ops), self.eval(y, ops));
@@ -735,6 +806,13 @@ impl Store {
                     MUL => m.checked_mul(n).map(Node::Nat),
                     SUB => (n <= m).then(|| Node::Nat(m - n)),
                     DIV => (n != 0).then(|| Node::Nat(m / n)),
+                    MOD => (n != 0).then(|| Node::Nat(m % n)),
+                    SHL32 => (m <= u64::from(u32::MAX) && n < 32)
+                        .then(|| Node::Nat((m << n) & u64::from(u32::MAX))),
+                    SHR32 => (m <= u64::from(u32::MAX) && n < 32).then(|| Node::Nat(m >> n)),
+                    BAND => Some(Node::Nat(m & n)),
+                    BOR => Some(Node::Nat(m | n)),
+                    BXOR => Some(Node::Nat(m ^ n)),
                     LT => Some(Node::Bool(m < n)),
                     LE => Some(Node::Bool(m <= n)),
                     NE => Some(Node::Bool(m != n)),
@@ -743,6 +821,9 @@ impl Store {
                 },
                 (Node::Bool(m), Node::Bool(n)) => match op {
                     EQ => Some(Node::Bool(m == n)),
+                    BAND => Some(Node::Bool(m & n)),
+                    BOR => Some(Node::Bool(m | n)),
+                    BXOR => Some(Node::Bool(m ^ n)),
                     LT => Some(Node::Bool(!m && n)),
                     NE => Some(Node::Bool(m != n)),
                     _ => None,
@@ -761,7 +842,9 @@ impl Store {
                     self.eval_big(op, x, y)
                 }
                 None if op == INDEX => self.index_of(x, y),
-                None => self.mk2(op, x, y),
+                None => self
+                    .eval_integer(op, x, y)
+                    .unwrap_or_else(|| self.mk2(op, x, y)),
             };
         }
         match self.node(t) {
@@ -801,6 +884,10 @@ impl Store {
             MUL => self.big_nat(m * n),
             SUB if n <= m => self.big_nat(m - n),
             DIV if n != BigUint::default() => self.big_nat(m / n),
+            MOD if n != BigUint::default() => self.big_nat(m % n),
+            BAND => self.big_nat(m & n),
+            BOR => self.big_nat(m | n),
+            BXOR => self.big_nat(m ^ n),
             LT => self.boolean(m < n),
             LE => self.boolean(m <= n),
             NE => self.boolean(m != n),

@@ -598,15 +598,36 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
   | .prim op x y => do
       let (tx, tyx, s1) ← evalOp env s x
       let (ty_, tyy, s2) ← evalOp env s1 y
-      if tyx != tyy then err s!"{op}: operands differ in type" else
-      let res ← match op, tyx with
-        | "add", .int 32 | "sub", .int 32 | "mul", .int 32 | "div", .int 32 => pure (.int 32)
-        | "eq", .int 32 | "eq", .bool | "lt", .int 32 | "lt", .bool | "ne", .int 32 | "ne", .bool => pure Ty.bool
-        | _, _ => err s!"{op}: unsupported primitive or operand type"
-      -- a proved operation (ops.split): the obligation is discharged here
-      if op == "div" && !Term.provable s2.facts (Term.mk2 "ne" ty_ (.nat 0)) then
+      let typed := integerOp op
+      let (base, bits, signed) := typed.getD (op, 32, false)
+      let shift := base == "shl" || base == "shr" || base == "shl32" || base == "shr32"
+      if (if shift && typed.isSome then tyy != .int 32 else tyx != tyy) then err s!"{op}: operands differ in type" else
+      let numeric := match tyx with
+        | .int w => [8,16,32,64].contains w
+        | .sint w => [8,16,32,64].contains w
+        | .targetInt w _ => [32,64].contains w
+        | _ => false
+      let res ← if ["eq", "lt", "ne"].contains op && (numeric || tyx == .bool) then pure Ty.bool
+        else if typed.isSome then
+          if tyx == (if signed then .sint bits else .int bits) || tyx == .targetInt bits signed then pure tyx
+          else err s!"{op}: unsupported primitive or operand type"
+        else match op, tyx with
+          | "add", .int 32 | "sub", .int 32 | "mul", .int 32 | "div", .int 32
+          | "mod", .int 32 | "shl32", .int 32 | "shr32", .int 32 => pure (.int 32)
+          | "band", .int 32 | "bor", .int 32 | "bxor", .int 32 => pure (.int 32)
+          | "band", .bool | "bor", .bool | "bxor", .bool => pure Ty.bool
+          | _, _ => err s!"{op}: unsupported primitive or operand type"
+      if (base == "div" || base == "mod") && !Term.provable s2.facts (Term.mk2 "ne" ty_ (.nat 0)) then
         err "division: the divisor is not known to be non-zero" else
-      pure (.app (.app (.const op) tx) ty_, res, s2, a)
+      if base == "mod" && signed &&
+          !(Term.provable s2.facts (Term.mk2 "ne" tx (Term.ofInt (-(2 ^ (bits - 1) : Int)))) ||
+            Term.provable s2.facts (Term.mk2 "ne" ty_ (Term.ofInt (-1)))) then
+        err "remainder: cannot exclude signed minimum with divisor minus one" else
+      if shift && !Term.provable s2.facts (Term.mk2 "lt" ty_ (.nat bits)) then
+        err s!"shift: the count is not known to be less than {bits}" else
+      let result := Term.mk2 op tx ty_
+      let s2 := if base == "mod" && !signed then { s2 with facts := s2.facts ++ [Term.mk2 "lt" result ty_] } else s2
+      pure (result, res, s2, a)
   | .call f args largs binds => do
       let (r, ty, s1, a1, _) ← checkCall env s a f args largs binds
       pure (r, ty, s1, a1)

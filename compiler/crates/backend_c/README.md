@@ -25,11 +25,14 @@ has no implementation of the fixtures' `mint` and `redeem` functions and no
 fallback for unknown trusted calls. The integration tests supply those two
 bindings in their C harness. Unused trusted declarations need no binding.
 
-Arithmetic checks are present in every build mode. Division has no check:
-its nonzero divisor was proved before erasure. Assertion failure, explicit
-abort, overflow and allocation failure terminate via C `abort`, without
-unwinding. Runtime messages identify the failed operation; core v0 contains
-no source locations to report.
+Arithmetic checks are present in every build mode at every supported width.
+C11 helpers check bounds before signed arithmetic, operate on unsigned bits
+for left shifts, and decode signed results without out-of-range signed casts.
+Signed right shift is explicit sign extension; small unsigned operands avoid
+C integer-promotion overflow. Division checks signed MIN / -1; core already
+proves nonzero divisors and excludes that pair for remainder. Shift counts
+are proved below the operand width. Helpers are emitted only for integer
+types used by the program.
 
 Library emission contains no host `main` or process-return policy.
 `emit_executable_prepared` additionally requires a sealed entry selected from

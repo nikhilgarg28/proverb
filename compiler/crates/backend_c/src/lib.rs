@@ -174,6 +174,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     let p = prepared.program();
     let options = prepared.options();
     let mut out = String::from(RUNTIME);
+    integer_helpers(p, &mut out);
     target_assertions(p, &mut out);
     for i in 0..p.structs.len() {
         if p.types
@@ -311,6 +312,86 @@ static inline uint32_t pv_mul(uint32_t a, uint32_t b) {
   return (uint32_t)r;
 }
 "#;
+
+/// C11 helpers avoid signed overflow, negative shifts and integer-promotion UB.
+fn integer_helpers(p: &Program, out: &mut String) {
+    for bits in [8, 16, 32, 64] {
+        if !p
+            .types
+            .iter()
+            .any(|t| matches!(t, Type::Integer { bits: b, .. } if *b == bits))
+        {
+            continue;
+        }
+        let u = format!("uint{bits}_t");
+        let i = format!("int{bits}_t");
+        writeln!(out, "static inline {i} pv_decode_i{bits}({u} x) {{ return x <= INT{bits}_MAX ? ({i})x : ({i})(-1 - ({i})(UINT{bits}_MAX - x)); }}").unwrap();
+        for signed in [false, true] {
+            if !p.types.contains(&Type::Integer { bits, signed }) {
+                continue;
+            }
+            let prefix = if signed { "i" } else { "u" };
+            let ty = if signed { &i } else { &u };
+            let tag = format!("{prefix}{bits}");
+            for op in [
+                "add", "sub", "mul", "div", "mod", "shl", "shr", "band", "bor", "bxor",
+            ] {
+                let rhs = if matches!(op, "shl" | "shr") {
+                    "uint32_t"
+                } else {
+                    ty
+                };
+                write!(out, "static inline {ty} pv_{op}_{tag}({ty} a, {rhs} b) {{ ").unwrap();
+                let decode = |x: &str| {
+                    if signed {
+                        format!("pv_decode_i{bits}(({u})({x}))")
+                    } else {
+                        format!("({u})({x})")
+                    }
+                };
+                let body = match op {
+                    "add" if signed => format!(
+                        "if ((b > 0 && a > INT{bits}_MAX - b) || (b < 0 && a < INT{bits}_MIN - b)) pv_abort(\"integer addition overflow\"); return ({ty})(a + b);"
+                    ),
+                    "sub" if signed => format!(
+                        "if ((b < 0 && a > INT{bits}_MAX + b) || (b > 0 && a < INT{bits}_MIN + b)) pv_abort(\"integer subtraction overflow\"); return ({ty})(a - b);"
+                    ),
+                    "add" => format!(
+                        "if ((uint64_t)b > (uint64_t)UINT{bits}_MAX - a) pv_abort(\"integer addition overflow\"); return ({ty})((uint64_t)a + b);"
+                    ),
+                    "sub" => format!(
+                        "if (a < b) pv_abort(\"integer subtraction overflow\"); return ({ty})(a - b);"
+                    ),
+                    "mul" if signed => format!(
+                        "uint64_t x = a < 0 ? (uint64_t)(-(a + 1)) + 1 : (uint64_t)a; uint64_t y = b < 0 ? (uint64_t)(-(b + 1)) + 1 : (uint64_t)b; bool neg = (a < 0) != (b < 0); uint64_t limit = (uint64_t)INT{bits}_MAX + (uint64_t)neg; if (y && x > limit / y) pv_abort(\"integer multiplication overflow\"); return pv_decode_i{bits}(({u})(neg ? UINT64_C(0) - x*y : x*y));"
+                    ),
+                    "mul" => format!(
+                        "if (b && (uint64_t)a > (uint64_t)UINT{bits}_MAX / b) pv_abort(\"integer multiplication overflow\"); return ({ty})((uint64_t)a * b);"
+                    ),
+                    "div" if signed => format!(
+                        "if (a == INT{bits}_MIN && b == -1) pv_abort(\"integer division overflow\"); return ({ty})(a / b);"
+                    ),
+                    "div" => "return a / b;".into(),
+                    "mod" => "return a % b;".into(),
+                    "shl" => format!("return {};", decode(&format!("(uint64_t)({u})a << b"))),
+                    "shr" if signed => format!(
+                        "return a < 0 ? ({ty})(-1 - ({ty})((uint64_t)(-(a + 1)) >> b)) : ({ty})((uint64_t)a >> b);"
+                    ),
+                    "shr" => "return a >> b;".into(),
+                    _ => {
+                        let op = match op {
+                            "band" => "&",
+                            "bor" => "|",
+                            _ => "^",
+                        };
+                        format!("return {};", decode(&format!("({u})a {op} ({u})b")))
+                    }
+                };
+                writeln!(out, "{body} }}").unwrap();
+            }
+        }
+    }
+}
 
 /// Add a host launcher only for an entry selected before erasure. The ordinary
 /// Proverb main keeps internal linkage; this adapter has no caller obligations.

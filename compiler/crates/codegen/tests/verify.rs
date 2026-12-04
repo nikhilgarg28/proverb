@@ -500,3 +500,78 @@ fn taking_a_trusted_function_address_requires_its_binding() {
     let prepared = Prepared::new(&p, &options).unwrap();
     assert!(prepared.called().contains(&1));
 }
+
+#[test]
+fn bitwise_results_keep_operand_types_and_shifts_require_u32() {
+    for op in [Op::Mod, Op::Shl, Op::Shr, Op::BitAnd, Op::BitOr, Op::BitXor] {
+        statement(
+            Stmt::Assign(
+                Place::Local(LocalId(0)),
+                Value::Prim(op, Operand::U32(1), Operand::Bool(true)),
+            ),
+            "type mismatch",
+        );
+        statement(
+            Stmt::Assign(
+                Place::Local(LocalId(0)),
+                Value::Prim(op, Operand::Bool(true), Operand::Bool(false)),
+            ),
+            "type mismatch",
+        );
+        let mut p = program();
+        p.functions[0].statements[0] = Stmt::Assign(
+            Place::Local(LocalId(0)),
+            Value::Prim(op, Operand::U32(1), Operand::U32(1)),
+        );
+        verify(&p, 1).unwrap();
+        p.functions[0].locals[0].ty = TypeId(1);
+        p.functions[0].statements[0] = Stmt::Assign(
+            Place::Local(LocalId(0)),
+            Value::Prim(op, Operand::Bool(true), Operand::Bool(false)),
+        );
+        assert_eq!(
+            verify(&p, 1).is_ok(),
+            matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor)
+        );
+    }
+}
+
+#[test]
+fn finite_integer_primitive_signatures_are_verified() {
+    let mut p = program();
+    let ty = TypeId(p.types.len());
+    p.types.push(Type::Integer {
+        bits: 64,
+        signed: true,
+    });
+    p.functions[0].locals[0].ty = ty;
+    let a = Operand::Integer {
+        bits: 64,
+        signed: true,
+        value: -1,
+    };
+    for op in [
+        Op::Add,
+        Op::Sub,
+        Op::Mul,
+        Op::Div,
+        Op::Mod,
+        Op::Shl,
+        Op::Shr,
+        Op::BitAnd,
+        Op::BitOr,
+        Op::BitXor,
+    ] {
+        let shift = matches!(op, Op::Shl | Op::Shr);
+        p.functions[0].statements[0] = Stmt::Assign(
+            Place::Local(LocalId(0)),
+            Value::Prim(op, a, if shift { Operand::U32(1) } else { a }),
+        );
+        verify(&p, 1).unwrap();
+        p.functions[0].statements[0] = Stmt::Assign(
+            Place::Local(LocalId(0)),
+            Value::Prim(op, a, if shift { a } else { Operand::U32(1) }),
+        );
+        assert!(verify(&p, 1).unwrap_err().contains("type mismatch"));
+    }
+}

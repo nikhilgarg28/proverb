@@ -247,7 +247,16 @@ def evalOperands (st : MState) : List Operand → Run (List Val)
 
 /-- Checked arithmetic on 32-bit unsigned integers (core.check.prim). -/
 def evalPrim (op : String) (a b : Val) : Run Val :=
-  match op, a, b with
+  match integerOp op, a, b with
+  | some (base, bits, signed), .int x, .int y =>
+      match integerEval base bits signed x y with
+      | none => stuck "invalid integer operands"
+      | some z =>
+          let low : Int := if signed then -(2 ^ (bits - 1)) else 0
+          let high : Int := if signed then 2 ^ (bits - 1) else 2 ^ bits
+          if base == "mod" && signed && x == low && y == -1 then stuck "signed remainder overflow"
+          else if z < low || z >= high then .error .abort else pure (.int z)
+  | _, _, _ => match op, a, b with
   | "add", .int x, .int y => if x + y < 4294967296 then pure (.int (x + y)) else .error .abort
   | "sub", .int x, .int y => if y ≤ x then pure (.int (x - y)) else .error .abort
   | "mul", .int x, .int y => if x * y < 4294967296 then pure (.int (x * y)) else .error .abort
@@ -259,6 +268,17 @@ def evalPrim (op : String) (a b : Val) : Run Val :=
   | "ne", .int x, .int y => pure (.bool (x != y))
   -- a proved operation: no check is emitted, so a zero divisor is undefined behaviour
   | "div", .int x, .int y => if y == 0 then stuck "division by zero" else pure (.int (x / y))
+  | "mod", .int x, .int y => if y == 0 then stuck "remainder by zero" else pure (.int (x % y))
+  | "shl32", .int x, .int y =>
+      if 0 ≤ y && y < 32 then pure (.int (Int.ofNat ((x.toNat <<< y.toNat) % 4294967296))) else stuck "shift count out of range"
+  | "shr32", .int x, .int y =>
+      if 0 ≤ y && y < 32 then pure (.int (Int.ofNat (x.toNat >>> y.toNat))) else stuck "shift count out of range"
+  | "band", .int x, .int y => pure (.int (Int.ofNat (x.toNat &&& y.toNat)))
+  | "bor", .int x, .int y => pure (.int (Int.ofNat (x.toNat ||| y.toNat)))
+  | "bxor", .int x, .int y => pure (.int (Int.ofNat (x.toNat ^^^ y.toNat)))
+  | "band", .bool x, .bool y => pure (.bool (x && y))
+  | "bor", .bool x, .bool y => pure (.bool (x || y))
+  | "bxor", .bool x, .bool y => pure (.bool (x != y))
   | _, _, _ => stuck s!"primitive {op} applied to the wrong values"
 
 /-- The trusted memory primitives, on one-cell blocks. -/

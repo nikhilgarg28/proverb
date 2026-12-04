@@ -5,6 +5,11 @@ only the current rules; the history lives here.
 
 ## 2026-12-03
 
+### 128-bit runtime integers (RFC 0009)
+
+- Add `i128` and `u128` with the existing fixed-width literal, arithmetic,
+  bitwise, and proof rules.
+
 ### Explicit logical equations (RFC 0008, proposed)
 
 - Generalize explicit body access to inherent and trait implementations sharing

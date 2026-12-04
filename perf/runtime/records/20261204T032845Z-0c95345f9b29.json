@@ -1,0 +1,6108 @@
+{
+  "schema": 2,
+  "run_id": "20261204T032845Z-0c95345f9b29",
+  "note": "Original benchmark sources with the full-width integer compiler",
+  "timestamp_utc": "2026-12-04T03:28:45Z",
+  "revision": "63507ee2ff615e1f147dcb6b9ab345c11d275651",
+  "dirty": false,
+  "cpu": 0,
+  "allowed_cpus": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpuinfo": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "machine": {
+    "runner_id": "cloud-proverb-20261203",
+    "os": {
+      "system": "Linux",
+      "distribution": "debian",
+      "version": "13",
+      "kernel": "6.18.64"
+    },
+    "cpu": {
+      "architecture": "x86_64",
+      "vendor": "GenuineIntel",
+      "model": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "isa_features": [
+        "3dnowprefetch",
+        "abm",
+        "adx",
+        "aes",
+        "apic",
+        "arat",
+        "arch_capabilities",
+        "avx",
+        "avx2",
+        "avx512_bf16",
+        "avx512_bitalg",
+        "avx512_fp16",
+        "avx512_vbmi2",
+        "avx512_vnni",
+        "avx512_vpopcntdq",
+        "avx512bw",
+        "avx512cd",
+        "avx512dq",
+        "avx512f",
+        "avx512ifma",
+        "avx512vbmi",
+        "avx512vl",
+        "avx_vnni",
+        "bmi1",
+        "bmi2",
+        "cldemote",
+        "clflush",
+        "clflushopt",
+        "clwb",
+        "cmov",
+        "constant_tsc",
+        "cpuid",
+        "cpuid_fault",
+        "cx16",
+        "cx8",
+        "de",
+        "erms",
+        "f16c",
+        "fma",
+        "fpu",
+        "fsgsbase",
+        "fsrm",
+        "fxsr",
+        "gfni",
+        "hle",
+        "ht",
+        "hypervisor",
+        "invpcid",
+        "lahf_lm",
+        "lm",
+        "mca",
+        "mce",
+        "mmx",
+        "movbe",
+        "movdir64b",
+        "movdiri",
+        "msr",
+        "mtrr",
+        "nonstop_tsc",
+        "nopl",
+        "nx",
+        "pae",
+        "pat",
+        "pcid",
+        "pclmulqdq",
+        "pdpe1gb",
+        "pge",
+        "pni",
+        "popcnt",
+        "pse",
+        "pse36",
+        "rdpid",
+        "rdrand",
+        "rdseed",
+        "rdtscp",
+        "rep_good",
+        "rtm",
+        "sep",
+        "serialize",
+        "sha_ni",
+        "smap",
+        "smep",
+        "ss",
+        "sse",
+        "sse2",
+        "sse4_1",
+        "sse4_2",
+        "ssse3",
+        "syscall",
+        "tsc",
+        "tsc_adjust",
+        "tsc_deadline_timer",
+        "tsc_known_freq",
+        "tsxldtrk",
+        "umip",
+        "vaes",
+        "vme",
+        "vpclmulqdq",
+        "waitpkg",
+        "x2apic",
+        "xgetbv1",
+        "xsave",
+        "xsavec",
+        "xsaveopt",
+        "xsaves",
+        "xtopology"
+      ],
+      "sockets": 1,
+      "physical_cores": 5,
+      "logical_cpus": 5,
+      "selected_cpu_caches": [
+        {
+          "level": "1",
+          "type": "Data",
+          "size": "48K",
+          "shared_cpu_list": "0-1",
+          "coherency_line_size": "64"
+        },
+        {
+          "level": "1",
+          "type": "Instruction",
+          "size": "32K",
+          "shared_cpu_list": "0-1",
+          "coherency_line_size": "64"
+        },
+        {
+          "level": "2",
+          "type": "Unified",
+          "size": "2048K",
+          "shared_cpu_list": "0-1",
+          "coherency_line_size": "64"
+        },
+        {
+          "level": "3",
+          "type": "Unified",
+          "size": "266240K",
+          "shared_cpu_list": "0-4",
+          "coherency_line_size": "64"
+        }
+      ],
+      "base_mhz": null,
+      "max_mhz": null,
+      "min_mhz": null,
+      "governor": null,
+      "configured_min_mhz": null,
+      "configured_max_mhz": null,
+      "boost_enabled": null
+    },
+    "memory_bytes": 18882637824,
+    "virtualization": {
+      "vm": "kvm",
+      "container": "container-other"
+    },
+    "execution": {
+      "allowed_cpus": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "pinned_cpu": 0,
+      "cgroup_cpu_quota": {
+        "version": 2,
+        "visible_limits": [
+          {
+            "path": ".",
+            "cpu_max": "400000 100000",
+            "cores": 4.0
+          }
+        ],
+        "effective_cores": 4.0
+      }
+    },
+    "observed": {
+      "cpu_mhz_at_start": 2299.998,
+      "scaling_mhz_at_start": null
+    },
+    "configuration_fingerprint": "c73889421bbb7d12f8cc28c9e306f48ab6d3894016a2bf24db31f8f1410cec58"
+  },
+  "harness_sha256": "f30d8257dd3f9e96e7bd03bb7d64c5cac6081748f2db59e6fae50793e4de3234",
+  "suite_sha256": "af2d7ddc336bf32f4b9c0906362340abce6e7190a2e2e0af004107a1a13a188e",
+  "measurement": {
+    "clock": "CLOCK_MONOTONIC_RAW",
+    "scope": "kernel-call-loop",
+    "compilation": "fresh objects; no deliberate OS cache flushing; one build per configuration",
+    "counter_calls": 4,
+    "counter_validation_calls": 4
+  },
+  "targets": {
+    "c": {
+      "triple": "x86_64-linux-gnu",
+      "cpu": "x86-64"
+    },
+    "rust": {
+      "triple": "x86_64-unknown-linux-gnu",
+      "cpu": "x86-64"
+    },
+    "proverb": {
+      "triple": "x86_64-unknown-linux-gnu",
+      "cpu": "baseline x86-64"
+    }
+  },
+  "cc": "cc (Debian 14.2.0-19) 14.2.0",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5\n",
+  "proverb_revision": "63507ee2ff615e1f147dcb6b9ab345c11d275651",
+  "proverb_llvm": "19.1.7",
+  "proverb": "/tmp/proverb-bench-63507ee",
+  "proverb_sha256": "2bc7f0f4143eae322d0f43c2582b4aecd9cdadb66e8bd87113c5660e2a581799",
+  "rounds": 9,
+  "target_sample_seconds": 0.15,
+  "shuffle_seed": 20261203,
+  "commands": [
+    {
+      "name": "harness",
+      "args": [
+        "cc",
+        "-std=c11",
+        "-O3",
+        "-march=x86-64",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-c",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/harness.c",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o"
+      ],
+      "seconds": 0.08875520899891853
+    },
+    {
+      "name": "fibonacci-idiomatic-c",
+      "args": [
+        "cc",
+        "-std=c11",
+        "-O3",
+        "-march=x86-64",
+        "-fPIC",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-c",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/fibonacci/idiomatic.c",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-c.o"
+      ],
+      "seconds": 0.061989852983970195
+    },
+    {
+      "name": "fibonacci-idiomatic-c-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-c.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-c"
+      ],
+      "seconds": 0.025248016987461597
+    },
+    {
+      "name": "fibonacci-idiomatic-rust",
+      "args": [
+        "rustc",
+        "--edition=2024",
+        "--crate-type=staticlib",
+        "-Copt-level=3",
+        "-Ctarget-cpu=x86-64",
+        "-Cpanic=abort",
+        "-Ccodegen-units=1",
+        "-Crelocation-model=pic",
+        "-Coverflow-checks=off",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/fibonacci/idiomatic.rs",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-rust.a"
+      ],
+      "seconds": 0.15846815099939704
+    },
+    {
+      "name": "fibonacci-idiomatic-rust-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-rust.a",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-rust"
+      ],
+      "seconds": 0.10382117400877178
+    },
+    {
+      "name": "fibonacci-idiomatic-rust-checked",
+      "args": [
+        "rustc",
+        "--edition=2024",
+        "--crate-type=staticlib",
+        "-Copt-level=3",
+        "-Ctarget-cpu=x86-64",
+        "-Cpanic=abort",
+        "-Ccodegen-units=1",
+        "-Crelocation-model=pic",
+        "-Coverflow-checks=on",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/fibonacci/idiomatic.rs",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-rust-checked.a"
+      ],
+      "seconds": 0.07018661400070414
+    },
+    {
+      "name": "fibonacci-idiomatic-rust-checked-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-rust-checked.a",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-rust-checked"
+      ],
+      "seconds": 0.09745741001097485
+    },
+    {
+      "name": "fibonacci-idiomatic-proverb-dev",
+      "args": [
+        "/tmp/proverb-bench-63507ee",
+        "build",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/fibonacci/idiomatic.prvb",
+        "--profile",
+        "dev",
+        "--backend",
+        "cranelift",
+        "--emit=obj",
+        "--timings-json",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-proverb-dev.timings.json",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-proverb-dev.o"
+      ],
+      "seconds": 0.05248698900686577
+    },
+    {
+      "name": "fibonacci-idiomatic-proverb-dev-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-proverb-dev.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-proverb-dev"
+      ],
+      "seconds": 0.027038653002819046
+    },
+    {
+      "name": "fibonacci-idiomatic-proverb-release",
+      "args": [
+        "/tmp/proverb-bench-63507ee",
+        "build",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/fibonacci/idiomatic.prvb",
+        "--profile",
+        "release",
+        "--backend",
+        "llvm",
+        "--emit=obj",
+        "--timings-json",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-proverb-release.timings.json",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-proverb-release.o"
+      ],
+      "seconds": 0.10915984999155626
+    },
+    {
+      "name": "fibonacci-idiomatic-proverb-release-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-proverb-release.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-proverb-release"
+      ],
+      "seconds": 0.0218616180063691
+    },
+    {
+      "name": "fibonacci-optimized-c",
+      "args": [
+        "cc",
+        "-std=c11",
+        "-O3",
+        "-march=x86-64",
+        "-fPIC",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-c",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/fibonacci/optimized.c",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-c.o"
+      ],
+      "seconds": 0.04142104400671087
+    },
+    {
+      "name": "fibonacci-optimized-c-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-c.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-c"
+      ],
+      "seconds": 0.020899546012515202
+    },
+    {
+      "name": "fibonacci-optimized-rust",
+      "args": [
+        "rustc",
+        "--edition=2024",
+        "--crate-type=staticlib",
+        "-Copt-level=3",
+        "-Ctarget-cpu=x86-64",
+        "-Cpanic=abort",
+        "-Ccodegen-units=1",
+        "-Crelocation-model=pic",
+        "-Coverflow-checks=off",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/fibonacci/optimized.rs",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-rust.a"
+      ],
+      "seconds": 0.1201244909898378
+    },
+    {
+      "name": "fibonacci-optimized-rust-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-rust.a",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-rust"
+      ],
+      "seconds": 0.10552497001481242
+    },
+    {
+      "name": "fibonacci-optimized-rust-checked",
+      "args": [
+        "rustc",
+        "--edition=2024",
+        "--crate-type=staticlib",
+        "-Copt-level=3",
+        "-Ctarget-cpu=x86-64",
+        "-Cpanic=abort",
+        "-Ccodegen-units=1",
+        "-Crelocation-model=pic",
+        "-Coverflow-checks=on",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/fibonacci/optimized.rs",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-rust-checked.a"
+      ],
+      "seconds": 0.08436513401102275
+    },
+    {
+      "name": "fibonacci-optimized-rust-checked-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-rust-checked.a",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-rust-checked"
+      ],
+      "seconds": 0.15247636300045997
+    },
+    {
+      "name": "fibonacci-optimized-proverb-dev",
+      "args": [
+        "/tmp/proverb-bench-63507ee",
+        "build",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/fibonacci/optimized.prvb",
+        "--profile",
+        "dev",
+        "--backend",
+        "cranelift",
+        "--emit=obj",
+        "--timings-json",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-proverb-dev.timings.json",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-proverb-dev.o"
+      ],
+      "seconds": 0.05591799700050615
+    },
+    {
+      "name": "fibonacci-optimized-proverb-dev-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-proverb-dev.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-proverb-dev"
+      ],
+      "seconds": 0.021876004990190268
+    },
+    {
+      "name": "fibonacci-optimized-proverb-release",
+      "args": [
+        "/tmp/proverb-bench-63507ee",
+        "build",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/fibonacci/optimized.prvb",
+        "--profile",
+        "release",
+        "--backend",
+        "llvm",
+        "--emit=obj",
+        "--timings-json",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-proverb-release.timings.json",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-proverb-release.o"
+      ],
+      "seconds": 0.09205492900218815
+    },
+    {
+      "name": "fibonacci-optimized-proverb-release-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-proverb-release.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-proverb-release"
+      ],
+      "seconds": 0.02162894100183621
+    },
+    {
+      "name": "ackermann-idiomatic-c",
+      "args": [
+        "cc",
+        "-std=c11",
+        "-O3",
+        "-march=x86-64",
+        "-fPIC",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-c",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/ackermann/idiomatic.c",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-c.o"
+      ],
+      "seconds": 0.041211454023141414
+    },
+    {
+      "name": "ackermann-idiomatic-c-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-c.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-c"
+      ],
+      "seconds": 0.02512142900377512
+    },
+    {
+      "name": "ackermann-idiomatic-rust",
+      "args": [
+        "rustc",
+        "--edition=2024",
+        "--crate-type=staticlib",
+        "-Copt-level=3",
+        "-Ctarget-cpu=x86-64",
+        "-Cpanic=abort",
+        "-Ccodegen-units=1",
+        "-Crelocation-model=pic",
+        "-Coverflow-checks=off",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/ackermann/idiomatic.rs",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-rust.a"
+      ],
+      "seconds": 0.07141372299520299
+    },
+    {
+      "name": "ackermann-idiomatic-rust-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-rust.a",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-rust"
+      ],
+      "seconds": 0.11501973701524548
+    },
+    {
+      "name": "ackermann-idiomatic-rust-checked",
+      "args": [
+        "rustc",
+        "--edition=2024",
+        "--crate-type=staticlib",
+        "-Copt-level=3",
+        "-Ctarget-cpu=x86-64",
+        "-Cpanic=abort",
+        "-Ccodegen-units=1",
+        "-Crelocation-model=pic",
+        "-Coverflow-checks=on",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/ackermann/idiomatic.rs",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-rust-checked.a"
+      ],
+      "seconds": 0.07383404902066104
+    },
+    {
+      "name": "ackermann-idiomatic-rust-checked-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-rust-checked.a",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-rust-checked"
+      ],
+      "seconds": 0.0963793029950466
+    },
+    {
+      "name": "ackermann-idiomatic-proverb-dev",
+      "args": [
+        "/tmp/proverb-bench-63507ee",
+        "build",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/ackermann/idiomatic.prvb",
+        "--profile",
+        "dev",
+        "--backend",
+        "cranelift",
+        "--emit=obj",
+        "--timings-json",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-proverb-dev.timings.json",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-proverb-dev.o"
+      ],
+      "seconds": 0.05339997401461005
+    },
+    {
+      "name": "ackermann-idiomatic-proverb-dev-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-proverb-dev.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-proverb-dev"
+      ],
+      "seconds": 0.02183196699479595
+    },
+    {
+      "name": "ackermann-idiomatic-proverb-release",
+      "args": [
+        "/tmp/proverb-bench-63507ee",
+        "build",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/ackermann/idiomatic.prvb",
+        "--profile",
+        "release",
+        "--backend",
+        "llvm",
+        "--emit=obj",
+        "--timings-json",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-proverb-release.timings.json",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-proverb-release.o"
+      ],
+      "seconds": 0.07869731599930674
+    },
+    {
+      "name": "ackermann-idiomatic-proverb-release-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-proverb-release.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-proverb-release"
+      ],
+      "seconds": 0.02124178400845267
+    },
+    {
+      "name": "ackermann-optimized-c",
+      "args": [
+        "cc",
+        "-std=c11",
+        "-O3",
+        "-march=x86-64",
+        "-fPIC",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-c",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/ackermann/optimized.c",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-c.o"
+      ],
+      "seconds": 0.023871183017035946
+    },
+    {
+      "name": "ackermann-optimized-c-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-c.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-c"
+      ],
+      "seconds": 0.022605142992688343
+    },
+    {
+      "name": "ackermann-optimized-rust",
+      "args": [
+        "rustc",
+        "--edition=2024",
+        "--crate-type=staticlib",
+        "-Copt-level=3",
+        "-Ctarget-cpu=x86-64",
+        "-Cpanic=abort",
+        "-Ccodegen-units=1",
+        "-Crelocation-model=pic",
+        "-Coverflow-checks=off",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/ackermann/optimized.rs",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-rust.a"
+      ],
+      "seconds": 0.07041382600436918
+    },
+    {
+      "name": "ackermann-optimized-rust-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-rust.a",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-rust"
+      ],
+      "seconds": 0.13533454199205153
+    },
+    {
+      "name": "ackermann-optimized-rust-checked",
+      "args": [
+        "rustc",
+        "--edition=2024",
+        "--crate-type=staticlib",
+        "-Copt-level=3",
+        "-Ctarget-cpu=x86-64",
+        "-Cpanic=abort",
+        "-Ccodegen-units=1",
+        "-Crelocation-model=pic",
+        "-Coverflow-checks=on",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/ackermann/optimized.rs",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-rust-checked.a"
+      ],
+      "seconds": 0.07485984300728887
+    },
+    {
+      "name": "ackermann-optimized-rust-checked-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-rust-checked.a",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-rust-checked"
+      ],
+      "seconds": 0.11671104698325507
+    },
+    {
+      "name": "ackermann-optimized-proverb-dev",
+      "args": [
+        "/tmp/proverb-bench-63507ee",
+        "build",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/ackermann/optimized.prvb",
+        "--profile",
+        "dev",
+        "--backend",
+        "cranelift",
+        "--emit=obj",
+        "--timings-json",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-proverb-dev.timings.json",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-proverb-dev.o"
+      ],
+      "seconds": 0.05159748200094327
+    },
+    {
+      "name": "ackermann-optimized-proverb-dev-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-proverb-dev.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-proverb-dev"
+      ],
+      "seconds": 0.02230867900652811
+    },
+    {
+      "name": "ackermann-optimized-proverb-release",
+      "args": [
+        "/tmp/proverb-bench-63507ee",
+        "build",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/ackermann/optimized.prvb",
+        "--profile",
+        "release",
+        "--backend",
+        "llvm",
+        "--emit=obj",
+        "--timings-json",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-proverb-release.timings.json",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-proverb-release.o"
+      ],
+      "seconds": 0.08338019298389554
+    },
+    {
+      "name": "ackermann-optimized-proverb-release-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-proverb-release.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-proverb-release"
+      ],
+      "seconds": 0.022916285000974312
+    },
+    {
+      "name": "collatz-idiomatic-c",
+      "args": [
+        "cc",
+        "-std=c11",
+        "-O3",
+        "-march=x86-64",
+        "-fPIC",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-c",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/collatz/idiomatic.c",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-c.o"
+      ],
+      "seconds": 0.02940576898981817
+    },
+    {
+      "name": "collatz-idiomatic-c-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-c.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-c"
+      ],
+      "seconds": 0.023349936993326992
+    },
+    {
+      "name": "collatz-idiomatic-rust",
+      "args": [
+        "rustc",
+        "--edition=2024",
+        "--crate-type=staticlib",
+        "-Copt-level=3",
+        "-Ctarget-cpu=x86-64",
+        "-Cpanic=abort",
+        "-Ccodegen-units=1",
+        "-Crelocation-model=pic",
+        "-Coverflow-checks=off",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/collatz/idiomatic.rs",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-rust.a"
+      ],
+      "seconds": 0.10572087499895133
+    },
+    {
+      "name": "collatz-idiomatic-rust-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-rust.a",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-rust"
+      ],
+      "seconds": 0.09101805099635385
+    },
+    {
+      "name": "collatz-idiomatic-rust-checked",
+      "args": [
+        "rustc",
+        "--edition=2024",
+        "--crate-type=staticlib",
+        "-Copt-level=3",
+        "-Ctarget-cpu=x86-64",
+        "-Cpanic=abort",
+        "-Ccodegen-units=1",
+        "-Crelocation-model=pic",
+        "-Coverflow-checks=on",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/collatz/idiomatic.rs",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-rust-checked.a"
+      ],
+      "seconds": 0.1218901330139488
+    },
+    {
+      "name": "collatz-idiomatic-rust-checked-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-rust-checked.a",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-rust-checked"
+      ],
+      "seconds": 0.10583342300378717
+    },
+    {
+      "name": "collatz-idiomatic-proverb-dev",
+      "args": [
+        "/tmp/proverb-bench-63507ee",
+        "build",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/collatz/idiomatic.prvb",
+        "--profile",
+        "dev",
+        "--backend",
+        "cranelift",
+        "--emit=obj",
+        "--timings-json",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-proverb-dev.timings.json",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-proverb-dev.o"
+      ],
+      "seconds": 0.06740215298486874
+    },
+    {
+      "name": "collatz-idiomatic-proverb-dev-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-proverb-dev.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-proverb-dev"
+      ],
+      "seconds": 0.02546160900965333
+    },
+    {
+      "name": "collatz-idiomatic-proverb-release",
+      "args": [
+        "/tmp/proverb-bench-63507ee",
+        "build",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/collatz/idiomatic.prvb",
+        "--profile",
+        "release",
+        "--backend",
+        "llvm",
+        "--emit=obj",
+        "--timings-json",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-proverb-release.timings.json",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-proverb-release.o"
+      ],
+      "seconds": 0.08141774000250734
+    },
+    {
+      "name": "collatz-idiomatic-proverb-release-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-proverb-release.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-proverb-release"
+      ],
+      "seconds": 0.02322440198622644
+    },
+    {
+      "name": "collatz-optimized-c",
+      "args": [
+        "cc",
+        "-std=c11",
+        "-O3",
+        "-march=x86-64",
+        "-fPIC",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-c",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/collatz/optimized.c",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-c.o"
+      ],
+      "seconds": 0.03297072998248041
+    },
+    {
+      "name": "collatz-optimized-c-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-c.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-c"
+      ],
+      "seconds": 0.020868705993052572
+    },
+    {
+      "name": "collatz-optimized-rust",
+      "args": [
+        "rustc",
+        "--edition=2024",
+        "--crate-type=staticlib",
+        "-Copt-level=3",
+        "-Ctarget-cpu=x86-64",
+        "-Cpanic=abort",
+        "-Ccodegen-units=1",
+        "-Crelocation-model=pic",
+        "-Coverflow-checks=off",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/collatz/optimized.rs",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-rust.a"
+      ],
+      "seconds": 0.15487767200102098
+    },
+    {
+      "name": "collatz-optimized-rust-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-rust.a",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-rust"
+      ],
+      "seconds": 0.1264832809974905
+    },
+    {
+      "name": "collatz-optimized-rust-checked",
+      "args": [
+        "rustc",
+        "--edition=2024",
+        "--crate-type=staticlib",
+        "-Copt-level=3",
+        "-Ctarget-cpu=x86-64",
+        "-Cpanic=abort",
+        "-Ccodegen-units=1",
+        "-Crelocation-model=pic",
+        "-Coverflow-checks=on",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/collatz/optimized.rs",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-rust-checked.a"
+      ],
+      "seconds": 0.09141393500613049
+    },
+    {
+      "name": "collatz-optimized-rust-checked-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-rust-checked.a",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-rust-checked"
+      ],
+      "seconds": 0.08788306600763462
+    },
+    {
+      "name": "collatz-optimized-proverb-dev",
+      "args": [
+        "/tmp/proverb-bench-63507ee",
+        "build",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/collatz/optimized.prvb",
+        "--profile",
+        "dev",
+        "--backend",
+        "cranelift",
+        "--emit=obj",
+        "--timings-json",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-proverb-dev.timings.json",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-proverb-dev.o"
+      ],
+      "seconds": 0.05464734599809162
+    },
+    {
+      "name": "collatz-optimized-proverb-dev-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-proverb-dev.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-proverb-dev"
+      ],
+      "seconds": 0.020684924005763605
+    },
+    {
+      "name": "collatz-optimized-proverb-release",
+      "args": [
+        "/tmp/proverb-bench-63507ee",
+        "build",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/collatz/optimized.prvb",
+        "--profile",
+        "release",
+        "--backend",
+        "llvm",
+        "--emit=obj",
+        "--timings-json",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-proverb-release.timings.json",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-proverb-release.o"
+      ],
+      "seconds": 0.08183012300287373
+    },
+    {
+      "name": "collatz-optimized-proverb-release-link",
+      "args": [
+        "cc",
+        "-O3",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-proverb-release.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-proverb-release"
+      ],
+      "seconds": 0.02317167300498113
+    },
+    {
+      "name": "overhead",
+      "args": [
+        "cc",
+        "-O3",
+        "-march=x86-64",
+        "-c",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/overhead.c",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/overhead.o"
+      ],
+      "seconds": 0.01988950397935696
+    },
+    {
+      "name": "overhead-link",
+      "args": [
+        "cc",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/harness.o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/overhead.o",
+        "-o",
+        "/workspace/proverb-integer-benchmarks/perf/runtime/build/overhead"
+      ],
+      "seconds": 0.019466357014607638
+    }
+  ],
+  "correctness": [
+    {
+      "name": "fibonacci-idiomatic-c",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        20,
+        25,
+        30
+      ],
+      "passed": true
+    },
+    {
+      "name": "fibonacci-idiomatic-rust",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        20,
+        25,
+        30
+      ],
+      "passed": true
+    },
+    {
+      "name": "fibonacci-idiomatic-rust-checked",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        20,
+        25,
+        30
+      ],
+      "passed": true
+    },
+    {
+      "name": "fibonacci-idiomatic-proverb-dev",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        20,
+        25,
+        30
+      ],
+      "passed": true
+    },
+    {
+      "name": "fibonacci-idiomatic-proverb-release",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        20,
+        25,
+        30
+      ],
+      "passed": true
+    },
+    {
+      "name": "fibonacci-optimized-c",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        20,
+        25,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46
+      ],
+      "passed": true
+    },
+    {
+      "name": "fibonacci-optimized-rust",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        20,
+        25,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46
+      ],
+      "passed": true
+    },
+    {
+      "name": "fibonacci-optimized-rust-checked",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        20,
+        25,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46
+      ],
+      "passed": true
+    },
+    {
+      "name": "fibonacci-optimized-proverb-dev",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        20,
+        25,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46
+      ],
+      "passed": true
+    },
+    {
+      "name": "fibonacci-optimized-proverb-release",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        20,
+        25,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46
+      ],
+      "passed": true
+    },
+    {
+      "name": "ackermann-idiomatic-c",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "passed": true
+    },
+    {
+      "name": "ackermann-idiomatic-rust",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "passed": true
+    },
+    {
+      "name": "ackermann-idiomatic-rust-checked",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "passed": true
+    },
+    {
+      "name": "ackermann-idiomatic-proverb-dev",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "passed": true
+    },
+    {
+      "name": "ackermann-idiomatic-proverb-release",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "passed": true
+    },
+    {
+      "name": "ackermann-optimized-c",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "passed": true
+    },
+    {
+      "name": "ackermann-optimized-rust",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "passed": true
+    },
+    {
+      "name": "ackermann-optimized-rust-checked",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "passed": true
+    },
+    {
+      "name": "ackermann-optimized-proverb-dev",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "passed": true
+    },
+    {
+      "name": "ackermann-optimized-proverb-release",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "passed": true
+    },
+    {
+      "name": "collatz-idiomatic-c",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        10,
+        100,
+        1000,
+        10000
+      ],
+      "passed": true
+    },
+    {
+      "name": "collatz-idiomatic-rust",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        10,
+        100,
+        1000,
+        10000
+      ],
+      "passed": true
+    },
+    {
+      "name": "collatz-idiomatic-rust-checked",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        10,
+        100,
+        1000,
+        10000
+      ],
+      "passed": true
+    },
+    {
+      "name": "collatz-idiomatic-proverb-dev",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        10,
+        100,
+        1000,
+        10000
+      ],
+      "passed": true
+    },
+    {
+      "name": "collatz-idiomatic-proverb-release",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        10,
+        100,
+        1000,
+        10000
+      ],
+      "passed": true
+    },
+    {
+      "name": "collatz-optimized-c",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        10,
+        100,
+        1000,
+        10000
+      ],
+      "passed": true
+    },
+    {
+      "name": "collatz-optimized-rust",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        10,
+        100,
+        1000,
+        10000
+      ],
+      "passed": true
+    },
+    {
+      "name": "collatz-optimized-rust-checked",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        10,
+        100,
+        1000,
+        10000
+      ],
+      "passed": true
+    },
+    {
+      "name": "collatz-optimized-proverb-dev",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        10,
+        100,
+        1000,
+        10000
+      ],
+      "passed": true
+    },
+    {
+      "name": "collatz-optimized-proverb-release",
+      "inputs": [
+        0,
+        1,
+        2,
+        3,
+        10,
+        100,
+        1000,
+        10000
+      ],
+      "passed": true
+    },
+    {
+      "name": "overhead",
+      "inputs": [
+        0,
+        1,
+        1234
+      ],
+      "passed": true
+    }
+  ],
+  "results": [
+    {
+      "name": "fibonacci-idiomatic-c",
+      "algorithm": "fibonacci",
+      "variant": "idiomatic",
+      "config": "c",
+      "source_sha256": "ab5040aa521b97164f9833a0912fe4baf68791551641dc2c8e340095aa871213",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": false,
+        "lto": false
+      },
+      "comparison": "same-algorithm-different-overflow-policy",
+      "compile_seconds": 0.061989852983970195,
+      "link_seconds": 0.025248016987461597,
+      "compiler_timings": null,
+      "object_bytes": 2432,
+      "executable_bytes": 16512,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "workload_sha256": "b0ab2c7d3ac8ad1ef666188b0a168ad59bb7b9a336f70fb2bafc55dbd86e917b",
+      "calls": 20,
+      "samples": [
+        {
+          "seconds": 0.15188703,
+          "calls": 20,
+          "checksum": 103166195,
+          "round": 1
+        },
+        {
+          "seconds": 0.167318682,
+          "calls": 20,
+          "checksum": 103166195,
+          "round": 2
+        },
+        {
+          "seconds": 0.153293289,
+          "calls": 20,
+          "checksum": 103166195,
+          "round": 3
+        },
+        {
+          "seconds": 0.155850922,
+          "calls": 20,
+          "checksum": 103166195,
+          "round": 4
+        },
+        {
+          "seconds": 0.150524799,
+          "calls": 20,
+          "checksum": 103166195,
+          "round": 5
+        },
+        {
+          "seconds": 0.150296463,
+          "calls": 20,
+          "checksum": 103166195,
+          "round": 6
+        },
+        {
+          "seconds": 0.146639602,
+          "calls": 20,
+          "checksum": 103166195,
+          "round": 7
+        },
+        {
+          "seconds": 0.166426175,
+          "calls": 20,
+          "checksum": 103166195,
+          "round": 8
+        },
+        {
+          "seconds": 0.152437577,
+          "calls": 20,
+          "checksum": 103166195,
+          "round": 9
+        }
+      ],
+      "median_ns": 7621878.85,
+      "q1_ns": 7526239.95,
+      "q3_ns": 7792546.1,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "fibonacci-idiomatic-c",
+        "baseline_source_sha256": "ab5040aa521b97164f9833a0912fe4baf68791551641dc2c8e340095aa871213",
+        "median": 1.0,
+        "q1": 1.0,
+        "q3": 1.0,
+        "round_ratios": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "comparison": "same-algorithm-different-overflow-policy"
+      }
+    },
+    {
+      "name": "fibonacci-idiomatic-rust",
+      "algorithm": "fibonacci",
+      "variant": "idiomatic",
+      "config": "rust",
+      "source_sha256": "ae1d032b33e0ef2e31c7311ab10e6d1ba37164134ffbd6ddcf58c6da54408dcd",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": false,
+        "lto": false
+      },
+      "comparison": "same-algorithm-different-overflow-policy",
+      "compile_seconds": 0.15846815099939704,
+      "link_seconds": 0.10382117400877178,
+      "compiler_timings": null,
+      "object_bytes": 23610044,
+      "executable_bytes": 5351816,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "workload_sha256": "b0ab2c7d3ac8ad1ef666188b0a168ad59bb7b9a336f70fb2bafc55dbd86e917b",
+      "calls": 12,
+      "samples": [
+        {
+          "seconds": 0.366350194,
+          "calls": 12,
+          "checksum": 61899717,
+          "round": 1
+        },
+        {
+          "seconds": 0.208302808,
+          "calls": 12,
+          "checksum": 61899717,
+          "round": 2
+        },
+        {
+          "seconds": 0.262681314,
+          "calls": 12,
+          "checksum": 61899717,
+          "round": 3
+        },
+        {
+          "seconds": 0.242234802,
+          "calls": 12,
+          "checksum": 61899717,
+          "round": 4
+        },
+        {
+          "seconds": 0.214644369,
+          "calls": 12,
+          "checksum": 61899717,
+          "round": 5
+        },
+        {
+          "seconds": 0.207171047,
+          "calls": 12,
+          "checksum": 61899717,
+          "round": 6
+        },
+        {
+          "seconds": 0.210777686,
+          "calls": 12,
+          "checksum": 61899717,
+          "round": 7
+        },
+        {
+          "seconds": 0.206286591,
+          "calls": 12,
+          "checksum": 61899717,
+          "round": 8
+        },
+        {
+          "seconds": 0.218677536,
+          "calls": 12,
+          "checksum": 61899717,
+          "round": 9
+        }
+      ],
+      "median_ns": 17887030.75,
+      "q1_ns": 17358567.333333332,
+      "q3_ns": 20186233.5,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "fibonacci-idiomatic-c",
+        "baseline_source_sha256": "ab5040aa521b97164f9833a0912fe4baf68791551641dc2c8e340095aa871213",
+        "median": 2.3908970948810087,
+        "q1": 2.297359974022365,
+        "q3": 2.5904541649102337,
+        "round_ratios": [
+          4.019985489654164,
+          2.074910837910298,
+          2.855977537281492,
+          2.5904541649102337,
+          2.3766224394692603,
+          2.297359974022365,
+          2.3956430496403915,
+          2.0658468236742205,
+          2.3908970948810087
+        ],
+        "comparison": "same-algorithm-different-overflow-policy"
+      }
+    },
+    {
+      "name": "fibonacci-idiomatic-rust-checked",
+      "algorithm": "fibonacci",
+      "variant": "idiomatic",
+      "config": "rust-checked",
+      "source_sha256": "ae1d032b33e0ef2e31c7311ab10e6d1ba37164134ffbd6ddcf58c6da54408dcd",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "same-algorithm-different-overflow-policy",
+      "compile_seconds": 0.07018661400070414,
+      "link_seconds": 0.09745741001097485,
+      "compiler_timings": null,
+      "object_bytes": 23610564,
+      "executable_bytes": 5351816,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "workload_sha256": "b0ab2c7d3ac8ad1ef666188b0a168ad59bb7b9a336f70fb2bafc55dbd86e917b",
+      "calls": 8,
+      "samples": [
+        {
+          "seconds": 0.246578752,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 1
+        },
+        {
+          "seconds": 0.271369363,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 2
+        },
+        {
+          "seconds": 0.24846203,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 3
+        },
+        {
+          "seconds": 0.24728419,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 4
+        },
+        {
+          "seconds": 0.250417622,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 5
+        },
+        {
+          "seconds": 0.250196495,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 6
+        },
+        {
+          "seconds": 0.254947332,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 7
+        },
+        {
+          "seconds": 0.250301359,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 8
+        },
+        {
+          "seconds": 0.260713096,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 9
+        }
+      ],
+      "median_ns": 31287669.875,
+      "q1_ns": 31057753.75,
+      "q3_ns": 31868416.500000004,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "fibonacci-idiomatic-c",
+        "baseline_source_sha256": "ab5040aa521b97164f9833a0912fe4baf68791551641dc2c8e340095aa871213",
+        "median": 4.058588017686566,
+        "q1": 4.052069591904966,
+        "q3": 4.161716284035241,
+        "round_ratios": [
+          4.058588017686566,
+          4.054678170964793,
+          4.052069591904966,
+          3.96667832994918,
+          4.159075841051282,
+          4.161716284035241,
+          4.346495225757637,
+          3.759945798790364,
+          4.275735371994268
+        ],
+        "comparison": "same-algorithm-different-overflow-policy"
+      }
+    },
+    {
+      "name": "fibonacci-idiomatic-proverb-dev",
+      "algorithm": "fibonacci",
+      "variant": "idiomatic",
+      "config": "proverb-dev",
+      "source_sha256": "0182e390dcc2acb312db230fabe179af1110741e71cc3e5c096f1605deb29a42",
+      "build_config": {
+        "profile": "dev",
+        "optimization": "none",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "same-algorithm-different-overflow-policy",
+      "compile_seconds": 0.05248698900686577,
+      "link_seconds": 0.027038653002819046,
+      "compiler_timings": {
+        "artifact": "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-proverb-dev.o",
+        "backend": "cranelift",
+        "command": "build",
+        "compiler": "0.0.0",
+        "emit": "obj",
+        "host": "x86_64-linux",
+        "profile": "dev",
+        "schema": 1,
+        "stages": [
+          {
+            "ms": 0.113825,
+            "stage": "read-input"
+          },
+          {
+            "ms": 17.509578,
+            "stage": "parse"
+          },
+          {
+            "ms": 3.049143,
+            "stage": "resolve"
+          },
+          {
+            "ms": 21.019475999999997,
+            "stage": "typecheck"
+          },
+          {
+            "ms": 1.162866,
+            "stage": "elaborate"
+          },
+          {
+            "ms": 0.519506,
+            "stage": "core-check+erase-prepare"
+          },
+          {
+            "ms": 0.24456199999999997,
+            "stage": "erase"
+          },
+          {
+            "ms": 0.18284,
+            "stage": "backend-prepare"
+          },
+          {
+            "ms": 3.7875959999999997,
+            "stage": "codegen-cranelift"
+          },
+          {
+            "ms": 0.173854,
+            "stage": "native-object"
+          },
+          {
+            "ms": 0.0,
+            "stage": "c-compile"
+          },
+          {
+            "ms": 0.088901,
+            "stage": "write-artifact"
+          },
+          {
+            "ms": 0.014820999999999999,
+            "stage": "publish-artifact"
+          }
+        ],
+        "success": true,
+        "threads": 0,
+        "total_ms": 48.399803
+      },
+      "object_bytes": 2440,
+      "executable_bytes": 16912,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "workload_sha256": "b0ab2c7d3ac8ad1ef666188b0a168ad59bb7b9a336f70fb2bafc55dbd86e917b",
+      "calls": 4,
+      "samples": [
+        {
+          "seconds": 0.16861359,
+          "calls": 4,
+          "checksum": 20633239,
+          "round": 1
+        },
+        {
+          "seconds": 0.165909627,
+          "calls": 4,
+          "checksum": 20633239,
+          "round": 2
+        },
+        {
+          "seconds": 0.167529884,
+          "calls": 4,
+          "checksum": 20633239,
+          "round": 3
+        },
+        {
+          "seconds": 0.180066431,
+          "calls": 4,
+          "checksum": 20633239,
+          "round": 4
+        },
+        {
+          "seconds": 0.166490985,
+          "calls": 4,
+          "checksum": 20633239,
+          "round": 5
+        },
+        {
+          "seconds": 0.166436765,
+          "calls": 4,
+          "checksum": 20633239,
+          "round": 6
+        },
+        {
+          "seconds": 0.163503882,
+          "calls": 4,
+          "checksum": 20633239,
+          "round": 7
+        },
+        {
+          "seconds": 0.170618062,
+          "calls": 4,
+          "checksum": 20633239,
+          "round": 8
+        },
+        {
+          "seconds": 0.166862254,
+          "calls": 4,
+          "checksum": 20633239,
+          "round": 9
+        }
+      ],
+      "median_ns": 41715563.5,
+      "q1_ns": 41609191.25,
+      "q3_ns": 42153397.5,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "fibonacci-idiomatic-c",
+        "baseline_source_sha256": "ab5040aa521b97164f9833a0912fe4baf68791551641dc2c8e340095aa871213",
+        "median": 5.530350683278442,
+        "q1": 5.464358064624734,
+        "q3": 5.550625027034895,
+        "round_ratios": [
+          5.550625027034895,
+          4.9578930761599,
+          5.464358064624734,
+          5.776880517909287,
+          5.530350683278442,
+          5.536948830259565,
+          5.575024746725648,
+          5.125938332717193,
+          5.473133897949585
+        ],
+        "comparison": "same-algorithm-different-overflow-policy"
+      }
+    },
+    {
+      "name": "fibonacci-idiomatic-proverb-release",
+      "algorithm": "fibonacci",
+      "variant": "idiomatic",
+      "config": "proverb-release",
+      "source_sha256": "0182e390dcc2acb312db230fabe179af1110741e71cc3e5c096f1605deb29a42",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "same-algorithm-different-overflow-policy",
+      "compile_seconds": 0.10915984999155626,
+      "link_seconds": 0.0218616180063691,
+      "compiler_timings": {
+        "artifact": "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-idiomatic-proverb-release.o",
+        "backend": "llvm",
+        "command": "build",
+        "compiler": "0.0.0",
+        "emit": "obj",
+        "host": "x86_64-linux",
+        "profile": "release",
+        "schema": 1,
+        "stages": [
+          {
+            "ms": 0.122791,
+            "stage": "read-input"
+          },
+          {
+            "ms": 16.487637,
+            "stage": "parse"
+          },
+          {
+            "ms": 4.227398,
+            "stage": "resolve"
+          },
+          {
+            "ms": 19.062117999999998,
+            "stage": "typecheck"
+          },
+          {
+            "ms": 1.180948,
+            "stage": "elaborate"
+          },
+          {
+            "ms": 0.399394,
+            "stage": "core-check+erase-prepare"
+          },
+          {
+            "ms": 0.312305,
+            "stage": "erase"
+          },
+          {
+            "ms": 0.224315,
+            "stage": "backend-prepare"
+          },
+          {
+            "ms": 0.365445,
+            "stage": "codegen-llvm"
+          },
+          {
+            "ms": 22.027293,
+            "stage": "llvm-verify"
+          },
+          {
+            "ms": 19.220094,
+            "stage": "llvm-optimize"
+          },
+          {
+            "ms": 18.129057,
+            "stage": "llvm-object"
+          },
+          {
+            "ms": 0.0,
+            "stage": "c-compile"
+          },
+          {
+            "ms": 0.064264,
+            "stage": "write-artifact"
+          },
+          {
+            "ms": 0.012452999999999999,
+            "stage": "publish-artifact"
+          }
+        ],
+        "success": true,
+        "threads": 0,
+        "total_ms": 102.573477
+      },
+      "object_bytes": 1528,
+      "executable_bytes": 16472,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "workload_sha256": "b0ab2c7d3ac8ad1ef666188b0a168ad59bb7b9a336f70fb2bafc55dbd86e917b",
+      "calls": 8,
+      "samples": [
+        {
+          "seconds": 0.252033577,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 1
+        },
+        {
+          "seconds": 0.258621702,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 2
+        },
+        {
+          "seconds": 0.259591499,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 3
+        },
+        {
+          "seconds": 0.26705846,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 4
+        },
+        {
+          "seconds": 0.261244277,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 5
+        },
+        {
+          "seconds": 0.249784968,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 6
+        },
+        {
+          "seconds": 0.250779157,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 7
+        },
+        {
+          "seconds": 0.246187087,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 8
+        },
+        {
+          "seconds": 0.252907759,
+          "calls": 8,
+          "checksum": 41266478,
+          "round": 9
+        }
+      ],
+      "median_ns": 31613469.875,
+      "q1_ns": 31347394.624999996,
+      "q3_ns": 32448937.375,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "fibonacci-idiomatic-c",
+        "baseline_source_sha256": "ab5040aa521b97164f9833a0912fe4baf68791551641dc2c8e340095aa871213",
+        "median": 4.154871029799284,
+        "q1": 4.147726629766622,
+        "q3": 4.275433675140498,
+        "round_ratios": [
+          4.148372263912198,
+          3.864208391266195,
+          4.233575727506245,
+          4.2838768063239305,
+          4.3388909790206736,
+          4.154871029799284,
+          4.275433675140498,
+          3.698142539777772,
+          4.147726629766622
+        ],
+        "comparison": "same-algorithm-different-overflow-policy"
+      }
+    },
+    {
+      "name": "fibonacci-optimized-c",
+      "algorithm": "fibonacci",
+      "variant": "optimized",
+      "config": "c",
+      "source_sha256": "629ec8e78739106a7205d0643e2366ed654e6dd027cca2f9484cbc75d2554fb1",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": false,
+        "lto": false
+      },
+      "comparison": "best-tested-implementation",
+      "compile_seconds": 0.04142104400671087,
+      "link_seconds": 0.020899546012515202,
+      "compiler_timings": null,
+      "object_bytes": 2224,
+      "executable_bytes": 16512,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "workload_sha256": "b0ab2c7d3ac8ad1ef666188b0a168ad59bb7b9a336f70fb2bafc55dbd86e917b",
+      "calls": 20334320,
+      "samples": [
+        {
+          "seconds": 0.159983645,
+          "calls": 20334320,
+          "checksum": 104890721115620,
+          "round": 1
+        },
+        {
+          "seconds": 0.164993156,
+          "calls": 20334320,
+          "checksum": 104890721115620,
+          "round": 2
+        },
+        {
+          "seconds": 0.161441795,
+          "calls": 20334320,
+          "checksum": 104890721115620,
+          "round": 3
+        },
+        {
+          "seconds": 0.167098258,
+          "calls": 20334320,
+          "checksum": 104890721115620,
+          "round": 4
+        },
+        {
+          "seconds": 0.163369106,
+          "calls": 20334320,
+          "checksum": 104890721115620,
+          "round": 5
+        },
+        {
+          "seconds": 0.15881866,
+          "calls": 20334320,
+          "checksum": 104890721115620,
+          "round": 6
+        },
+        {
+          "seconds": 0.173823515,
+          "calls": 20334320,
+          "checksum": 104890721115620,
+          "round": 7
+        },
+        {
+          "seconds": 0.152657263,
+          "calls": 20334320,
+          "checksum": 104890721115620,
+          "round": 8
+        },
+        {
+          "seconds": 0.155465873,
+          "calls": 20334320,
+          "checksum": 104890721115620,
+          "round": 9
+        }
+      ],
+      "median_ns": 7.939375154910516,
+      "q1_ns": 7.810374775256808,
+      "q3_ns": 8.114023778518288,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "fibonacci-optimized-c",
+        "baseline_source_sha256": "629ec8e78739106a7205d0643e2366ed654e6dd027cca2f9484cbc75d2554fb1",
+        "median": 1.0,
+        "q1": 1.0,
+        "q3": 1.0,
+        "round_ratios": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "comparison": "best-tested-implementation"
+      }
+    },
+    {
+      "name": "fibonacci-optimized-rust",
+      "algorithm": "fibonacci",
+      "variant": "optimized",
+      "config": "rust",
+      "source_sha256": "b8c438aa64294ce3b86f35a01d093796aeefe2cd2c7725f4f771e15f205bbdff",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": false,
+        "lto": false
+      },
+      "comparison": "best-tested-implementation",
+      "compile_seconds": 0.1201244909898378,
+      "link_seconds": 0.10552497001481242,
+      "compiler_timings": null,
+      "object_bytes": 23609876,
+      "executable_bytes": 5351760,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "workload_sha256": "b0ab2c7d3ac8ad1ef666188b0a168ad59bb7b9a336f70fb2bafc55dbd86e917b",
+      "calls": 31965652,
+      "samples": [
+        {
+          "seconds": 0.154763772,
+          "calls": 31965652,
+          "checksum": 164888734376707,
+          "round": 1
+        },
+        {
+          "seconds": 0.166685384,
+          "calls": 31965652,
+          "checksum": 164888734376707,
+          "round": 2
+        },
+        {
+          "seconds": 0.208248918,
+          "calls": 31965652,
+          "checksum": 164888734376707,
+          "round": 3
+        },
+        {
+          "seconds": 0.170249057,
+          "calls": 31965652,
+          "checksum": 164888734376707,
+          "round": 4
+        },
+        {
+          "seconds": 0.151434563,
+          "calls": 31965652,
+          "checksum": 164888734376707,
+          "round": 5
+        },
+        {
+          "seconds": 0.154402854,
+          "calls": 31965652,
+          "checksum": 164888734376707,
+          "round": 6
+        },
+        {
+          "seconds": 0.172357227,
+          "calls": 31965652,
+          "checksum": 164888734376707,
+          "round": 7
+        },
+        {
+          "seconds": 0.155223357,
+          "calls": 31965652,
+          "checksum": 164888734376707,
+          "round": 8
+        },
+        {
+          "seconds": 0.155624329,
+          "calls": 31965652,
+          "checksum": 164888734376707,
+          "round": 9
+        }
+      ],
+      "median_ns": 4.8684859924020945,
+      "q1_ns": 4.841564689498591,
+      "q3_ns": 5.325999826313569,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "fibonacci-optimized-c",
+        "baseline_source_sha256": "629ec8e78739106a7205d0643e2366ed654e6dd027cca2f9484cbc75d2554fb1",
+        "median": 0.6367786715803652,
+        "q1": 0.6184432913553825,
+        "q3": 0.6468233459931542,
+        "round_ratios": [
+          0.615374938463022,
+          0.6426546831489217,
+          0.8205647614860865,
+          0.6481251575238117,
+          0.5896593138964306,
+          0.6184432913553825,
+          0.6307642301226017,
+          0.6468233459931542,
+          0.6367786715803652
+        ],
+        "comparison": "best-tested-implementation"
+      }
+    },
+    {
+      "name": "fibonacci-optimized-rust-checked",
+      "algorithm": "fibonacci",
+      "variant": "optimized",
+      "config": "rust-checked",
+      "source_sha256": "b8c438aa64294ce3b86f35a01d093796aeefe2cd2c7725f4f771e15f205bbdff",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "best-tested-implementation",
+      "compile_seconds": 0.08436513401102275,
+      "link_seconds": 0.15247636300045997,
+      "compiler_timings": null,
+      "object_bytes": 23610588,
+      "executable_bytes": 5351760,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "workload_sha256": "b0ab2c7d3ac8ad1ef666188b0a168ad59bb7b9a336f70fb2bafc55dbd86e917b",
+      "calls": 15272708,
+      "samples": [
+        {
+          "seconds": 0.162123656,
+          "calls": 15272708,
+          "checksum": 78781358585303,
+          "round": 1
+        },
+        {
+          "seconds": 0.150224844,
+          "calls": 15272708,
+          "checksum": 78781358585303,
+          "round": 2
+        },
+        {
+          "seconds": 0.157303097,
+          "calls": 15272708,
+          "checksum": 78781358585303,
+          "round": 3
+        },
+        {
+          "seconds": 0.152327547,
+          "calls": 15272708,
+          "checksum": 78781358585303,
+          "round": 4
+        },
+        {
+          "seconds": 0.149747249,
+          "calls": 15272708,
+          "checksum": 78781358585303,
+          "round": 5
+        },
+        {
+          "seconds": 0.155552156,
+          "calls": 15272708,
+          "checksum": 78781358585303,
+          "round": 6
+        },
+        {
+          "seconds": 0.15171977,
+          "calls": 15272708,
+          "checksum": 78781358585303,
+          "round": 7
+        },
+        {
+          "seconds": 0.149803985,
+          "calls": 15272708,
+          "checksum": 78781358585303,
+          "round": 8
+        },
+        {
+          "seconds": 0.166845031,
+          "calls": 15272708,
+          "checksum": 78781358585303,
+          "round": 9
+        }
+      ],
+      "median_ns": 9.973840068179134,
+      "q1_ns": 9.836162912300818,
+      "q3_ns": 10.29962053880687,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "fibonacci-optimized-c",
+        "baseline_source_sha256": "629ec8e78739106a7205d0643e2366ed654e6dd027cca2f9484cbc75d2554fb1",
+        "median": 1.2972835188971439,
+        "q1": 1.2137245355075832,
+        "q3": 1.306530342020484,
+        "round_ratios": [
+          1.349225083826606,
+          1.2122423079831066,
+          1.2972835188971439,
+          1.2137245355075832,
+          1.220400917478734,
+          1.3040315914126193,
+          1.1621100393875208,
+          1.306530342020484,
+          1.4288670198598883
+        ],
+        "comparison": "best-tested-implementation"
+      }
+    },
+    {
+      "name": "fibonacci-optimized-proverb-dev",
+      "algorithm": "fibonacci",
+      "variant": "optimized",
+      "config": "proverb-dev",
+      "source_sha256": "069c711b9aa8fef2aa2c6b1776d98116b4bb8d1f9ebc3b6ebf38677c8dae17d3",
+      "build_config": {
+        "profile": "dev",
+        "optimization": "none",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "best-tested-implementation",
+      "compile_seconds": 0.05591799700050615,
+      "link_seconds": 0.021876004990190268,
+      "compiler_timings": {
+        "artifact": "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-proverb-dev.o",
+        "backend": "cranelift",
+        "command": "build",
+        "compiler": "0.0.0",
+        "emit": "obj",
+        "host": "x86_64-linux",
+        "profile": "dev",
+        "schema": 1,
+        "stages": [
+          {
+            "ms": 0.105752,
+            "stage": "read-input"
+          },
+          {
+            "ms": 20.198562,
+            "stage": "parse"
+          },
+          {
+            "ms": 3.753606,
+            "stage": "resolve"
+          },
+          {
+            "ms": 19.368192999999998,
+            "stage": "typecheck"
+          },
+          {
+            "ms": 2.5183940000000002,
+            "stage": "elaborate"
+          },
+          {
+            "ms": 0.479158,
+            "stage": "core-check+erase-prepare"
+          },
+          {
+            "ms": 0.125213,
+            "stage": "erase"
+          },
+          {
+            "ms": 0.083126,
+            "stage": "backend-prepare"
+          },
+          {
+            "ms": 4.506005,
+            "stage": "codegen-cranelift"
+          },
+          {
+            "ms": 0.19825800000000002,
+            "stage": "native-object"
+          },
+          {
+            "ms": 0.0,
+            "stage": "c-compile"
+          },
+          {
+            "ms": 0.105845,
+            "stage": "write-artifact"
+          },
+          {
+            "ms": 0.014228,
+            "stage": "publish-artifact"
+          }
+        ],
+        "success": true,
+        "threads": 0,
+        "total_ms": 52.034534
+      },
+      "object_bytes": 2608,
+      "executable_bytes": 16880,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "workload_sha256": "b0ab2c7d3ac8ad1ef666188b0a168ad59bb7b9a336f70fb2bafc55dbd86e917b",
+      "calls": 1532736,
+      "samples": [
+        {
+          "seconds": 0.165977059,
+          "calls": 1532736,
+          "checksum": 7906327052976,
+          "round": 1
+        },
+        {
+          "seconds": 0.156973106,
+          "calls": 1532736,
+          "checksum": 7906327052976,
+          "round": 2
+        },
+        {
+          "seconds": 0.152797943,
+          "calls": 1532736,
+          "checksum": 7906327052976,
+          "round": 3
+        },
+        {
+          "seconds": 0.148273826,
+          "calls": 1532736,
+          "checksum": 7906327052976,
+          "round": 4
+        },
+        {
+          "seconds": 0.151876734,
+          "calls": 1532736,
+          "checksum": 7906327052976,
+          "round": 5
+        },
+        {
+          "seconds": 0.15138415,
+          "calls": 1532736,
+          "checksum": 7906327052976,
+          "round": 6
+        },
+        {
+          "seconds": 0.147726046,
+          "calls": 1532736,
+          "checksum": 7906327052976,
+          "round": 7
+        },
+        {
+          "seconds": 0.149524404,
+          "calls": 1532736,
+          "checksum": 7906327052976,
+          "round": 8
+        },
+        {
+          "seconds": 0.152286571,
+          "calls": 1532736,
+          "checksum": 7906327052976,
+          "round": 9
+        }
+      ],
+      "median_ns": 99.0886454027308,
+      "q1_ns": 97.55391926594012,
+      "q3_ns": 99.68966801849764,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "fibonacci-optimized-c",
+        "baseline_source_sha256": "629ec8e78739106a7205d0643e2366ed654e6dd027cca2f9484cbc75d2554fb1",
+        "median": 12.621809397956802,
+        "q1": 12.33342259940908,
+        "q3": 12.994420131898943,
+        "round_ratios": [
+          13.763686542583505,
+          12.621809397956802,
+          12.556361939495885,
+          11.77212506826188,
+          12.33342259940908,
+          12.645650511429258,
+          11.274851789716454,
+          12.994420131898943,
+          12.995375524259533
+        ],
+        "comparison": "best-tested-implementation"
+      }
+    },
+    {
+      "name": "fibonacci-optimized-proverb-release",
+      "algorithm": "fibonacci",
+      "variant": "optimized",
+      "config": "proverb-release",
+      "source_sha256": "069c711b9aa8fef2aa2c6b1776d98116b4bb8d1f9ebc3b6ebf38677c8dae17d3",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "best-tested-implementation",
+      "compile_seconds": 0.09205492900218815,
+      "link_seconds": 0.02162894100183621,
+      "compiler_timings": {
+        "artifact": "/workspace/proverb-integer-benchmarks/perf/runtime/build/fibonacci-optimized-proverb-release.o",
+        "backend": "llvm",
+        "command": "build",
+        "compiler": "0.0.0",
+        "emit": "obj",
+        "host": "x86_64-linux",
+        "profile": "release",
+        "schema": 1,
+        "stages": [
+          {
+            "ms": 0.07731,
+            "stage": "read-input"
+          },
+          {
+            "ms": 15.956673,
+            "stage": "parse"
+          },
+          {
+            "ms": 3.786995,
+            "stage": "resolve"
+          },
+          {
+            "ms": 28.975925999999998,
+            "stage": "typecheck"
+          },
+          {
+            "ms": 0.9058189999999999,
+            "stage": "elaborate"
+          },
+          {
+            "ms": 0.5184430000000001,
+            "stage": "core-check+erase-prepare"
+          },
+          {
+            "ms": 0.11163300000000001,
+            "stage": "erase"
+          },
+          {
+            "ms": 0.070354,
+            "stage": "backend-prepare"
+          },
+          {
+            "ms": 0.25304899999999997,
+            "stage": "codegen-llvm"
+          },
+          {
+            "ms": 15.779529,
+            "stage": "llvm-verify"
+          },
+          {
+            "ms": 14.142333,
+            "stage": "llvm-optimize"
+          },
+          {
+            "ms": 6.269276,
+            "stage": "llvm-object"
+          },
+          {
+            "ms": 0.0,
+            "stage": "c-compile"
+          },
+          {
+            "ms": 0.096661,
+            "stage": "write-artifact"
+          },
+          {
+            "ms": 0.01432,
+            "stage": "publish-artifact"
+          }
+        ],
+        "success": true,
+        "threads": 0,
+        "total_ms": 87.544039
+      },
+      "object_bytes": 1448,
+      "executable_bytes": 16448,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "workload_sha256": "b0ab2c7d3ac8ad1ef666188b0a168ad59bb7b9a336f70fb2bafc55dbd86e917b",
+      "calls": 14455468,
+      "samples": [
+        {
+          "seconds": 0.156842846,
+          "calls": 14455468,
+          "checksum": 74565781525213,
+          "round": 1
+        },
+        {
+          "seconds": 0.160191541,
+          "calls": 14455468,
+          "checksum": 74565781525213,
+          "round": 2
+        },
+        {
+          "seconds": 0.209730828,
+          "calls": 14455468,
+          "checksum": 74565781525213,
+          "round": 3
+        },
+        {
+          "seconds": 0.150211819,
+          "calls": 14455468,
+          "checksum": 74565781525213,
+          "round": 4
+        },
+        {
+          "seconds": 0.148827986,
+          "calls": 14455468,
+          "checksum": 74565781525213,
+          "round": 5
+        },
+        {
+          "seconds": 0.14678368,
+          "calls": 14455468,
+          "checksum": 74565781525213,
+          "round": 6
+        },
+        {
+          "seconds": 0.148526061,
+          "calls": 14455468,
+          "checksum": 74565781525213,
+          "round": 7
+        },
+        {
+          "seconds": 0.146221277,
+          "calls": 14455468,
+          "checksum": 74565781525213,
+          "round": 8
+        },
+        {
+          "seconds": 0.153789718,
+          "calls": 14455468,
+          "checksum": 74565781525213,
+          "round": 9
+        }
+      ],
+      "median_ns": 10.391349418780491,
+      "q1_ns": 10.274732094457267,
+      "q3_ns": 10.85007043701387,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "fibonacci-optimized-c",
+        "baseline_source_sha256": "629ec8e78739106a7205d0643e2366ed654e6dd027cca2f9484cbc75d2554fb1",
+        "median": 1.3473815553688162,
+        "q1": 1.28148099383069,
+        "q3": 1.379070993718013,
+        "round_ratios": [
+          1.379070993718013,
+          1.3657498027597197,
+          1.8274427944501996,
+          1.2645315806541593,
+          1.28148099383069,
+          1.300090968469191,
+          1.2019644771477798,
+          1.3473815553688162,
+          1.3915208811941615
+        ],
+        "comparison": "best-tested-implementation"
+      }
+    },
+    {
+      "name": "ackermann-idiomatic-c",
+      "algorithm": "ackermann",
+      "variant": "idiomatic",
+      "config": "c",
+      "source_sha256": "453a674747e4e73c3894ab338613a739ada174e092e4d7a5fdc74553327ce6f4",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": false,
+        "lto": false
+      },
+      "comparison": "same-algorithm-different-overflow-policy",
+      "compile_seconds": 0.041211454023141414,
+      "link_seconds": 0.02512142900377512,
+      "compiler_timings": null,
+      "object_bytes": 2208,
+      "executable_bytes": 16512,
+      "input": 9,
+      "expected": [
+        4093,
+        2045,
+        1021,
+        509
+      ],
+      "workload_sha256": "dcce3cf280d9c33e6eda51c779abf87148694095b11101b0f7a1a479d87ebc10",
+      "calls": 88,
+      "samples": [
+        {
+          "seconds": 0.15541538,
+          "calls": 88,
+          "checksum": 168696,
+          "round": 1
+        },
+        {
+          "seconds": 0.154953685,
+          "calls": 88,
+          "checksum": 168696,
+          "round": 2
+        },
+        {
+          "seconds": 0.171091399,
+          "calls": 88,
+          "checksum": 168696,
+          "round": 3
+        },
+        {
+          "seconds": 0.152532731,
+          "calls": 88,
+          "checksum": 168696,
+          "round": 4
+        },
+        {
+          "seconds": 0.152732762,
+          "calls": 88,
+          "checksum": 168696,
+          "round": 5
+        },
+        {
+          "seconds": 0.160493889,
+          "calls": 88,
+          "checksum": 168696,
+          "round": 6
+        },
+        {
+          "seconds": 0.153422563,
+          "calls": 88,
+          "checksum": 168696,
+          "round": 7
+        },
+        {
+          "seconds": 0.156574843,
+          "calls": 88,
+          "checksum": 168696,
+          "round": 8
+        },
+        {
+          "seconds": 0.152310553,
+          "calls": 88,
+          "checksum": 168696,
+          "round": 9
+        }
+      ],
+      "median_ns": 1760837.3295454546,
+      "q1_ns": 1735599.5681818181,
+      "q3_ns": 1779259.5795454546,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "ackermann-idiomatic-c",
+        "baseline_source_sha256": "453a674747e4e73c3894ab338613a739ada174e092e4d7a5fdc74553327ce6f4",
+        "median": 1.0,
+        "q1": 1.0,
+        "q3": 1.0,
+        "round_ratios": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "comparison": "same-algorithm-different-overflow-policy"
+      }
+    },
+    {
+      "name": "ackermann-idiomatic-rust",
+      "algorithm": "ackermann",
+      "variant": "idiomatic",
+      "config": "rust",
+      "source_sha256": "ceee5e44233561f703a1ba12c9f73566668ec36d9f4627cdcc7ee420db116948",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": false,
+        "lto": false
+      },
+      "comparison": "same-algorithm-different-overflow-policy",
+      "compile_seconds": 0.07141372299520299,
+      "link_seconds": 0.11501973701524548,
+      "compiler_timings": null,
+      "object_bytes": 23610036,
+      "executable_bytes": 5351816,
+      "input": 9,
+      "expected": [
+        4093,
+        2045,
+        1021,
+        509
+      ],
+      "workload_sha256": "dcce3cf280d9c33e6eda51c779abf87148694095b11101b0f7a1a479d87ebc10",
+      "calls": 44,
+      "samples": [
+        {
+          "seconds": 0.163306451,
+          "calls": 44,
+          "checksum": 84348,
+          "round": 1
+        },
+        {
+          "seconds": 0.1666072,
+          "calls": 44,
+          "checksum": 84348,
+          "round": 2
+        },
+        {
+          "seconds": 0.166469282,
+          "calls": 44,
+          "checksum": 84348,
+          "round": 3
+        },
+        {
+          "seconds": 0.180880414,
+          "calls": 44,
+          "checksum": 84348,
+          "round": 4
+        },
+        {
+          "seconds": 0.159498431,
+          "calls": 44,
+          "checksum": 84348,
+          "round": 5
+        },
+        {
+          "seconds": 0.159262921,
+          "calls": 44,
+          "checksum": 84348,
+          "round": 6
+        },
+        {
+          "seconds": 0.162603776,
+          "calls": 44,
+          "checksum": 84348,
+          "round": 7
+        },
+        {
+          "seconds": 0.168699452,
+          "calls": 44,
+          "checksum": 84348,
+          "round": 8
+        },
+        {
+          "seconds": 0.163708323,
+          "calls": 44,
+          "checksum": 84348,
+          "round": 9
+        }
+      ],
+      "median_ns": 3720643.7045454546,
+      "q1_ns": 3695540.3636363638,
+      "q3_ns": 3786527.272727273,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "ackermann-idiomatic-c",
+        "baseline_source_sha256": "453a674747e4e73c3894ab338613a739ada174e092e4d7a5fdc74553327ce6f4",
+        "median": 2.1196853033930867,
+        "q1": 2.0885948621815666,
+        "q3": 2.1504128798227677,
+        "round_ratios": [
+          2.101548135068743,
+          2.1504128798227677,
+          1.9459690314414928,
+          2.3716931154927,
+          2.0885948621815666,
+          1.9846602508336004,
+          2.1196853033930867,
+          2.1548730149453195,
+          2.149664875814613
+        ],
+        "comparison": "same-algorithm-different-overflow-policy"
+      }
+    },
+    {
+      "name": "ackermann-idiomatic-rust-checked",
+      "algorithm": "ackermann",
+      "variant": "idiomatic",
+      "config": "rust-checked",
+      "source_sha256": "ceee5e44233561f703a1ba12c9f73566668ec36d9f4627cdcc7ee420db116948",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "same-algorithm-different-overflow-policy",
+      "compile_seconds": 0.07383404902066104,
+      "link_seconds": 0.0963793029950466,
+      "compiler_timings": null,
+      "object_bytes": 23610572,
+      "executable_bytes": 5351816,
+      "input": 9,
+      "expected": [
+        4093,
+        2045,
+        1021,
+        509
+      ],
+      "workload_sha256": "dcce3cf280d9c33e6eda51c779abf87148694095b11101b0f7a1a479d87ebc10",
+      "calls": 32,
+      "samples": [
+        {
+          "seconds": 0.156278868,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 1
+        },
+        {
+          "seconds": 0.157237942,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 2
+        },
+        {
+          "seconds": 0.177478607,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 3
+        },
+        {
+          "seconds": 0.16792066,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 4
+        },
+        {
+          "seconds": 0.154298509,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 5
+        },
+        {
+          "seconds": 0.157757409,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 6
+        },
+        {
+          "seconds": 0.154604307,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 7
+        },
+        {
+          "seconds": 0.150941403,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 8
+        },
+        {
+          "seconds": 0.152747582,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 9
+        }
+      ],
+      "median_ns": 4883714.625,
+      "q1_ns": 4821828.40625,
+      "q3_ns": 4929919.03125,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "ackermann-idiomatic-c",
+        "baseline_source_sha256": "453a674747e4e73c3894ab338613a739ada174e092e4d7a5fdc74553327ce6f4",
+        "median": 2.7711819952453793,
+        "q1": 2.75789065318409,
+        "q3": 2.7905392537131335,
+        "round_ratios": [
+          2.7652790026315284,
+          2.7905392537131335,
+          2.852663384031362,
+          3.0274277000914642,
+          2.778191752664042,
+          2.703111485758813,
+          2.7711819952453793,
+          2.651057157694228,
+          2.75789065318409
+        ],
+        "comparison": "same-algorithm-different-overflow-policy"
+      }
+    },
+    {
+      "name": "ackermann-idiomatic-proverb-dev",
+      "algorithm": "ackermann",
+      "variant": "idiomatic",
+      "config": "proverb-dev",
+      "source_sha256": "b1dd2035e0046660f81b181ee9e545c4c7f21df904e212e94aa7c8cee9deb44c",
+      "build_config": {
+        "profile": "dev",
+        "optimization": "none",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "same-algorithm-different-overflow-policy",
+      "compile_seconds": 0.05339997401461005,
+      "link_seconds": 0.02183196699479595,
+      "compiler_timings": {
+        "artifact": "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-proverb-dev.o",
+        "backend": "cranelift",
+        "command": "build",
+        "compiler": "0.0.0",
+        "emit": "obj",
+        "host": "x86_64-linux",
+        "profile": "dev",
+        "schema": 1,
+        "stages": [
+          {
+            "ms": 0.106852,
+            "stage": "read-input"
+          },
+          {
+            "ms": 16.355569,
+            "stage": "parse"
+          },
+          {
+            "ms": 3.834418,
+            "stage": "resolve"
+          },
+          {
+            "ms": 21.638728,
+            "stage": "typecheck"
+          },
+          {
+            "ms": 1.045709,
+            "stage": "elaborate"
+          },
+          {
+            "ms": 0.550418,
+            "stage": "core-check+erase-prepare"
+          },
+          {
+            "ms": 0.26318,
+            "stage": "erase"
+          },
+          {
+            "ms": 0.17111500000000002,
+            "stage": "backend-prepare"
+          },
+          {
+            "ms": 4.741364,
+            "stage": "codegen-cranelift"
+          },
+          {
+            "ms": 0.166885,
+            "stage": "native-object"
+          },
+          {
+            "ms": 0.0,
+            "stage": "c-compile"
+          },
+          {
+            "ms": 0.086106,
+            "stage": "write-artifact"
+          },
+          {
+            "ms": 0.014068,
+            "stage": "publish-artifact"
+          }
+        ],
+        "success": true,
+        "threads": 0,
+        "total_ms": 49.503966000000005
+      },
+      "object_bytes": 2664,
+      "executable_bytes": 16912,
+      "input": 9,
+      "expected": [
+        4093,
+        2045,
+        1021,
+        509
+      ],
+      "workload_sha256": "dcce3cf280d9c33e6eda51c779abf87148694095b11101b0f7a1a479d87ebc10",
+      "calls": 12,
+      "samples": [
+        {
+          "seconds": 0.209658937,
+          "calls": 12,
+          "checksum": 23004,
+          "round": 1
+        },
+        {
+          "seconds": 0.207197881,
+          "calls": 12,
+          "checksum": 23004,
+          "round": 2
+        },
+        {
+          "seconds": 0.202061078,
+          "calls": 12,
+          "checksum": 23004,
+          "round": 3
+        },
+        {
+          "seconds": 0.209247499,
+          "calls": 12,
+          "checksum": 23004,
+          "round": 4
+        },
+        {
+          "seconds": 0.198590144,
+          "calls": 12,
+          "checksum": 23004,
+          "round": 5
+        },
+        {
+          "seconds": 0.202806972,
+          "calls": 12,
+          "checksum": 23004,
+          "round": 6
+        },
+        {
+          "seconds": 0.232021074,
+          "calls": 12,
+          "checksum": 23004,
+          "round": 7
+        },
+        {
+          "seconds": 0.194998783,
+          "calls": 12,
+          "checksum": 23004,
+          "round": 8
+        },
+        {
+          "seconds": 0.205291808,
+          "calls": 12,
+          "checksum": 23004,
+          "round": 9
+        }
+      ],
+      "median_ns": 17107650.666666668,
+      "q1_ns": 16838423.166666668,
+      "q3_ns": 17437291.583333332,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "ackermann-idiomatic-c",
+        "baseline_source_sha256": "453a674747e4e73c3894ab338613a739ada174e092e4d7a5fdc74553327ce6f4",
+        "median": 9.805840547343763,
+        "q1": 9.266714996232661,
+        "q3": 9.892836032916005,
+        "round_ratios": [
+          9.892836032916005,
+          9.805840547343763,
+          8.660758210684026,
+          10.060015639091477,
+          9.535136427812827,
+          9.266714996232661,
+          11.09020630818167,
+          9.132955511463189,
+          9.884234736293463
+        ],
+        "comparison": "same-algorithm-different-overflow-policy"
+      }
+    },
+    {
+      "name": "ackermann-idiomatic-proverb-release",
+      "algorithm": "ackermann",
+      "variant": "idiomatic",
+      "config": "proverb-release",
+      "source_sha256": "b1dd2035e0046660f81b181ee9e545c4c7f21df904e212e94aa7c8cee9deb44c",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "same-algorithm-different-overflow-policy",
+      "compile_seconds": 0.07869731599930674,
+      "link_seconds": 0.02124178400845267,
+      "compiler_timings": {
+        "artifact": "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-idiomatic-proverb-release.o",
+        "backend": "llvm",
+        "command": "build",
+        "compiler": "0.0.0",
+        "emit": "obj",
+        "host": "x86_64-linux",
+        "profile": "release",
+        "schema": 1,
+        "stages": [
+          {
+            "ms": 0.10476500000000001,
+            "stage": "read-input"
+          },
+          {
+            "ms": 17.015816,
+            "stage": "parse"
+          },
+          {
+            "ms": 3.71134,
+            "stage": "resolve"
+          },
+          {
+            "ms": 19.419932,
+            "stage": "typecheck"
+          },
+          {
+            "ms": 1.00592,
+            "stage": "elaborate"
+          },
+          {
+            "ms": 0.44084799999999996,
+            "stage": "core-check+erase-prepare"
+          },
+          {
+            "ms": 0.24736000000000002,
+            "stage": "erase"
+          },
+          {
+            "ms": 0.23089,
+            "stage": "backend-prepare"
+          },
+          {
+            "ms": 0.327728,
+            "stage": "codegen-llvm"
+          },
+          {
+            "ms": 17.037465,
+            "stage": "llvm-verify"
+          },
+          {
+            "ms": 8.165230000000001,
+            "stage": "llvm-optimize"
+          },
+          {
+            "ms": 5.530821,
+            "stage": "llvm-object"
+          },
+          {
+            "ms": 0.0,
+            "stage": "c-compile"
+          },
+          {
+            "ms": 0.07068500000000001,
+            "stage": "write-artifact"
+          },
+          {
+            "ms": 0.016867,
+            "stage": "publish-artifact"
+          }
+        ],
+        "success": true,
+        "threads": 0,
+        "total_ms": 73.92206
+      },
+      "object_bytes": 1536,
+      "executable_bytes": 16472,
+      "input": 9,
+      "expected": [
+        4093,
+        2045,
+        1021,
+        509
+      ],
+      "workload_sha256": "dcce3cf280d9c33e6eda51c779abf87148694095b11101b0f7a1a479d87ebc10",
+      "calls": 32,
+      "samples": [
+        {
+          "seconds": 0.153048339,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 1
+        },
+        {
+          "seconds": 0.15727349,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 2
+        },
+        {
+          "seconds": 0.167770243,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 3
+        },
+        {
+          "seconds": 0.157284684,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 4
+        },
+        {
+          "seconds": 0.153617884,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 5
+        },
+        {
+          "seconds": 0.155361965,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 6
+        },
+        {
+          "seconds": 0.157470219,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 7
+        },
+        {
+          "seconds": 0.151593708,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 8
+        },
+        {
+          "seconds": 0.152556369,
+          "calls": 32,
+          "checksum": 61344,
+          "round": 9
+        }
+      ],
+      "median_ns": 4855061.40625,
+      "q1_ns": 4782760.59375,
+      "q3_ns": 4915146.375,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "ackermann-idiomatic-c",
+        "baseline_source_sha256": "453a674747e4e73c3894ab338613a739ada174e092e4d7a5fdc74553327ce6f4",
+        "median": 2.7544382610835902,
+        "q1": 2.69661812894522,
+        "q3": 2.7911701325463794,
+        "round_ratios": [
+          2.7081163540571085,
+          2.7911701325463794,
+          2.69661812894522,
+          2.8356725678765957,
+          2.7659368917848814,
+          2.662066489958381,
+          2.822551610286943,
+          2.6625139071670665,
+          2.7544382610835902
+        ],
+        "comparison": "same-algorithm-different-overflow-policy"
+      }
+    },
+    {
+      "name": "ackermann-optimized-c",
+      "algorithm": "ackermann",
+      "variant": "optimized",
+      "config": "c",
+      "source_sha256": "ed6f56114a5d7ea7f023ccc4d439265c7b1f5ff7bc5a5fb66271f6a73035d7d2",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": false,
+        "lto": false
+      },
+      "comparison": "best-tested-implementation",
+      "compile_seconds": 0.023871183017035946,
+      "link_seconds": 0.022605142992688343,
+      "compiler_timings": null,
+      "object_bytes": 1504,
+      "executable_bytes": 16480,
+      "input": 9,
+      "expected": [
+        4093,
+        2045,
+        1021,
+        509
+      ],
+      "workload_sha256": "dcce3cf280d9c33e6eda51c779abf87148694095b11101b0f7a1a479d87ebc10",
+      "calls": 104792808,
+      "samples": [
+        {
+          "seconds": 0.148137928,
+          "calls": 104792808,
+          "checksum": 200887812936,
+          "round": 1
+        },
+        {
+          "seconds": 0.155971829,
+          "calls": 104792808,
+          "checksum": 200887812936,
+          "round": 2
+        },
+        {
+          "seconds": 0.152114866,
+          "calls": 104792808,
+          "checksum": 200887812936,
+          "round": 3
+        },
+        {
+          "seconds": 0.153403044,
+          "calls": 104792808,
+          "checksum": 200887812936,
+          "round": 4
+        },
+        {
+          "seconds": 0.144875856,
+          "calls": 104792808,
+          "checksum": 200887812936,
+          "round": 5
+        },
+        {
+          "seconds": 0.14955252,
+          "calls": 104792808,
+          "checksum": 200887812936,
+          "round": 6
+        },
+        {
+          "seconds": 0.138047844,
+          "calls": 104792808,
+          "checksum": 200887812936,
+          "round": 7
+        },
+        {
+          "seconds": 0.180785767,
+          "calls": 104792808,
+          "checksum": 200887812936,
+          "round": 8
+        },
+        {
+          "seconds": 0.149401791,
+          "calls": 104792808,
+          "checksum": 200887812936,
+          "round": 9
+        }
+      ],
+      "median_ns": 1.427125800465238,
+      "q1_ns": 1.4136268588203114,
+      "q3_ns": 1.463869963289847,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "ackermann-optimized-c",
+        "baseline_source_sha256": "ed6f56114a5d7ea7f023ccc4d439265c7b1f5ff7bc5a5fb66271f6a73035d7d2",
+        "median": 1.0,
+        "q1": 1.0,
+        "q3": 1.0,
+        "round_ratios": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "comparison": "best-tested-implementation"
+      }
+    },
+    {
+      "name": "ackermann-optimized-rust",
+      "algorithm": "ackermann",
+      "variant": "optimized",
+      "config": "rust",
+      "source_sha256": "c35d140b3f6d105e594d7804f04e7981c7d88279cbd25f517d3f9a38ff75ac32",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": false,
+        "lto": false
+      },
+      "comparison": "best-tested-implementation",
+      "compile_seconds": 0.07041382600436918,
+      "link_seconds": 0.13533454199205153,
+      "compiler_timings": null,
+      "object_bytes": 23609764,
+      "executable_bytes": 5351760,
+      "input": 9,
+      "expected": [
+        4093,
+        2045,
+        1021,
+        509
+      ],
+      "workload_sha256": "dcce3cf280d9c33e6eda51c779abf87148694095b11101b0f7a1a479d87ebc10",
+      "calls": 107626812,
+      "samples": [
+        {
+          "seconds": 0.170195074,
+          "calls": 107626812,
+          "checksum": 206320598604,
+          "round": 1
+        },
+        {
+          "seconds": 0.154065829,
+          "calls": 107626812,
+          "checksum": 206320598604,
+          "round": 2
+        },
+        {
+          "seconds": 0.188181889,
+          "calls": 107626812,
+          "checksum": 206320598604,
+          "round": 3
+        },
+        {
+          "seconds": 0.148680325,
+          "calls": 107626812,
+          "checksum": 206320598604,
+          "round": 4
+        },
+        {
+          "seconds": 0.149701974,
+          "calls": 107626812,
+          "checksum": 206320598604,
+          "round": 5
+        },
+        {
+          "seconds": 0.163140406,
+          "calls": 107626812,
+          "checksum": 206320598604,
+          "round": 6
+        },
+        {
+          "seconds": 0.153553903,
+          "calls": 107626812,
+          "checksum": 206320598604,
+          "round": 7
+        },
+        {
+          "seconds": 0.155752193,
+          "calls": 107626812,
+          "checksum": 206320598604,
+          "round": 8
+        },
+        {
+          "seconds": 0.146300777,
+          "calls": 107626812,
+          "checksum": 206320598604,
+          "round": 9
+        }
+      ],
+      "median_ns": 1.4314818597432766,
+      "q1_ns": 1.3909356898911025,
+      "q3_ns": 1.5157970673701642,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "ackermann-optimized-c",
+        "baseline_source_sha256": "ed6f56114a5d7ea7f023ccc4d439265c7b1f5ff7bc5a5fb66271f6a73035d7d2",
+        "median": 1.0061031611168243,
+        "q1": 0.9534585781084521,
+        "q3": 1.0830343543725602,
+        "round_ratios": [
+          1.1186435467275873,
+          0.9617698570654071,
+          1.2045287380653655,
+          0.9436925483254006,
+          1.0061031611168243,
+          1.0621327614398253,
+          1.0830343543725602,
+          0.8388434845192999,
+          0.9534585781084521
+        ],
+        "comparison": "best-tested-implementation"
+      }
+    },
+    {
+      "name": "ackermann-optimized-rust-checked",
+      "algorithm": "ackermann",
+      "variant": "optimized",
+      "config": "rust-checked",
+      "source_sha256": "c35d140b3f6d105e594d7804f04e7981c7d88279cbd25f517d3f9a38ff75ac32",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "best-tested-implementation",
+      "compile_seconds": 0.07485984300728887,
+      "link_seconds": 0.11671104698325507,
+      "compiler_timings": null,
+      "object_bytes": 23609780,
+      "executable_bytes": 5351760,
+      "input": 9,
+      "expected": [
+        4093,
+        2045,
+        1021,
+        509
+      ],
+      "workload_sha256": "dcce3cf280d9c33e6eda51c779abf87148694095b11101b0f7a1a479d87ebc10",
+      "calls": 114560492,
+      "samples": [
+        {
+          "seconds": 0.160701711,
+          "calls": 114560492,
+          "checksum": 219612463164,
+          "round": 1
+        },
+        {
+          "seconds": 0.195749078,
+          "calls": 114560492,
+          "checksum": 219612463164,
+          "round": 2
+        },
+        {
+          "seconds": 0.164241218,
+          "calls": 114560492,
+          "checksum": 219612463164,
+          "round": 3
+        },
+        {
+          "seconds": 0.165036435,
+          "calls": 114560492,
+          "checksum": 219612463164,
+          "round": 4
+        },
+        {
+          "seconds": 0.168199995,
+          "calls": 114560492,
+          "checksum": 219612463164,
+          "round": 5
+        },
+        {
+          "seconds": 0.157604981,
+          "calls": 114560492,
+          "checksum": 219612463164,
+          "round": 6
+        },
+        {
+          "seconds": 0.210375393,
+          "calls": 114560492,
+          "checksum": 219612463164,
+          "round": 7
+        },
+        {
+          "seconds": 0.168027305,
+          "calls": 114560492,
+          "checksum": 219612463164,
+          "round": 8
+        },
+        {
+          "seconds": 0.164642839,
+          "calls": 114560492,
+          "checksum": 219612463164,
+          "round": 9
+        }
+      ],
+      "median_ns": 1.4406051520798286,
+      "q1_ns": 1.4336636927152862,
+      "q3_ns": 1.4682199077846139,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "ackermann-optimized-c",
+        "baseline_source_sha256": "ed6f56114a5d7ea7f023ccc4d439265c7b1f5ff7bc5a5fb66271f6a73035d7d2",
+        "median": 0.9923179388437949,
+        "q1": 0.9841073238788685,
+        "q3": 1.0620050237925824,
+        "round_ratios": [
+          0.9923179388437949,
+          1.1480218867666414,
+          0.9876591817612619,
+          0.9841073238788685,
+          1.0620050237925824,
+          0.9639906269022294,
+          1.3939972583131615,
+          0.8501826409499924,
+          1.008053658351163
+        ],
+        "comparison": "best-tested-implementation"
+      }
+    },
+    {
+      "name": "ackermann-optimized-proverb-dev",
+      "algorithm": "ackermann",
+      "variant": "optimized",
+      "config": "proverb-dev",
+      "source_sha256": "190dc4330edb57cb5cbf74ecc5589df5a5c92f4cb1f7acb9b6cb07d69a8f4930",
+      "build_config": {
+        "profile": "dev",
+        "optimization": "none",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "best-tested-implementation",
+      "compile_seconds": 0.05159748200094327,
+      "link_seconds": 0.02230867900652811,
+      "compiler_timings": {
+        "artifact": "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-proverb-dev.o",
+        "backend": "cranelift",
+        "command": "build",
+        "compiler": "0.0.0",
+        "emit": "obj",
+        "host": "x86_64-linux",
+        "profile": "dev",
+        "schema": 1,
+        "stages": [
+          {
+            "ms": 0.281779,
+            "stage": "read-input"
+          },
+          {
+            "ms": 16.379495000000002,
+            "stage": "parse"
+          },
+          {
+            "ms": 3.8940759999999996,
+            "stage": "resolve"
+          },
+          {
+            "ms": 17.101647,
+            "stage": "typecheck"
+          },
+          {
+            "ms": 0.9856649999999999,
+            "stage": "elaborate"
+          },
+          {
+            "ms": 0.584769,
+            "stage": "core-check+erase-prepare"
+          },
+          {
+            "ms": 0.158792,
+            "stage": "erase"
+          },
+          {
+            "ms": 0.08512499999999999,
+            "stage": "backend-prepare"
+          },
+          {
+            "ms": 7.5778039999999995,
+            "stage": "codegen-cranelift"
+          },
+          {
+            "ms": 0.144212,
+            "stage": "native-object"
+          },
+          {
+            "ms": 0.0,
+            "stage": "c-compile"
+          },
+          {
+            "ms": 0.09420300000000001,
+            "stage": "write-artifact"
+          },
+          {
+            "ms": 0.016677,
+            "stage": "publish-artifact"
+          }
+        ],
+        "success": true,
+        "threads": 0,
+        "total_ms": 47.793391
+      },
+      "object_bytes": 3488,
+      "executable_bytes": 16880,
+      "input": 9,
+      "expected": [
+        4093,
+        2045,
+        1021,
+        509
+      ],
+      "workload_sha256": "dcce3cf280d9c33e6eda51c779abf87148694095b11101b0f7a1a479d87ebc10",
+      "calls": 16642832,
+      "samples": [
+        {
+          "seconds": 0.157755617,
+          "calls": 16642832,
+          "checksum": 31904308944,
+          "round": 1
+        },
+        {
+          "seconds": 0.159772753,
+          "calls": 16642832,
+          "checksum": 31904308944,
+          "round": 2
+        },
+        {
+          "seconds": 0.172447768,
+          "calls": 16642832,
+          "checksum": 31904308944,
+          "round": 3
+        },
+        {
+          "seconds": 0.157611034,
+          "calls": 16642832,
+          "checksum": 31904308944,
+          "round": 4
+        },
+        {
+          "seconds": 0.153602666,
+          "calls": 16642832,
+          "checksum": 31904308944,
+          "round": 5
+        },
+        {
+          "seconds": 0.148490086,
+          "calls": 16642832,
+          "checksum": 31904308944,
+          "round": 6
+        },
+        {
+          "seconds": 0.157712507,
+          "calls": 16642832,
+          "checksum": 31904308944,
+          "round": 7
+        },
+        {
+          "seconds": 0.153656335,
+          "calls": 16642832,
+          "checksum": 31904308944,
+          "round": 8
+        },
+        {
+          "seconds": 0.149309021,
+          "calls": 16642832,
+          "checksum": 31904308944,
+          "round": 9
+        }
+      ],
+      "median_ns": 9.470205191039602,
+      "q1_ns": 9.2293586812629,
+      "q3_ns": 9.47889259472186,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "ackermann-optimized-c",
+        "baseline_source_sha256": "ed6f56114a5d7ea7f023ccc4d439265c7b1f5ff7bc5a5fb66271f6a73035d7d2",
+        "median": 6.469294014173646,
+        "q1": 6.292663270099286,
+        "q3": 6.705371035912623,
+        "round_ratios": [
+          6.705371035912623,
+          6.450016149865971,
+          7.138223914635221,
+          6.469294014173646,
+          6.6758564121872475,
+          6.251841685013608,
+          7.193508407604624,
+          5.351684256369144,
+          6.292663270099286
+        ],
+        "comparison": "best-tested-implementation"
+      }
+    },
+    {
+      "name": "ackermann-optimized-proverb-release",
+      "algorithm": "ackermann",
+      "variant": "optimized",
+      "config": "proverb-release",
+      "source_sha256": "190dc4330edb57cb5cbf74ecc5589df5a5c92f4cb1f7acb9b6cb07d69a8f4930",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "best-tested-implementation",
+      "compile_seconds": 0.08338019298389554,
+      "link_seconds": 0.022916285000974312,
+      "compiler_timings": {
+        "artifact": "/workspace/proverb-integer-benchmarks/perf/runtime/build/ackermann-optimized-proverb-release.o",
+        "backend": "llvm",
+        "command": "build",
+        "compiler": "0.0.0",
+        "emit": "obj",
+        "host": "x86_64-linux",
+        "profile": "release",
+        "schema": 1,
+        "stages": [
+          {
+            "ms": 0.092119,
+            "stage": "read-input"
+          },
+          {
+            "ms": 18.475122,
+            "stage": "parse"
+          },
+          {
+            "ms": 4.019613,
+            "stage": "resolve"
+          },
+          {
+            "ms": 21.620935,
+            "stage": "typecheck"
+          },
+          {
+            "ms": 1.0884390000000002,
+            "stage": "elaborate"
+          },
+          {
+            "ms": 0.8368180000000001,
+            "stage": "core-check+erase-prepare"
+          },
+          {
+            "ms": 0.35547,
+            "stage": "erase"
+          },
+          {
+            "ms": 0.093959,
+            "stage": "backend-prepare"
+          },
+          {
+            "ms": 0.31050799999999995,
+            "stage": "codegen-llvm"
+          },
+          {
+            "ms": 18.108508999999998,
+            "stage": "llvm-verify"
+          },
+          {
+            "ms": 7.45551,
+            "stage": "llvm-optimize"
+          },
+          {
+            "ms": 4.645538999999999,
+            "stage": "llvm-object"
+          },
+          {
+            "ms": 0.0,
+            "stage": "c-compile"
+          },
+          {
+            "ms": 0.152602,
+            "stage": "write-artifact"
+          },
+          {
+            "ms": 0.015967000000000002,
+            "stage": "publish-artifact"
+          }
+        ],
+        "success": true,
+        "threads": 0,
+        "total_ms": 77.927359
+      },
+      "object_bytes": 1256,
+      "executable_bytes": 16448,
+      "input": 9,
+      "expected": [
+        4093,
+        2045,
+        1021,
+        509
+      ],
+      "workload_sha256": "dcce3cf280d9c33e6eda51c779abf87148694095b11101b0f7a1a479d87ebc10",
+      "calls": 66525512,
+      "samples": [
+        {
+          "seconds": 0.178549011,
+          "calls": 66525512,
+          "checksum": 127529406504,
+          "round": 1
+        },
+        {
+          "seconds": 0.155238979,
+          "calls": 66525512,
+          "checksum": 127529406504,
+          "round": 2
+        },
+        {
+          "seconds": 0.223173521,
+          "calls": 66525512,
+          "checksum": 127529406504,
+          "round": 3
+        },
+        {
+          "seconds": 0.154006121,
+          "calls": 66525512,
+          "checksum": 127529406504,
+          "round": 4
+        },
+        {
+          "seconds": 0.154811128,
+          "calls": 66525512,
+          "checksum": 127529406504,
+          "round": 5
+        },
+        {
+          "seconds": 0.151510214,
+          "calls": 66525512,
+          "checksum": 127529406504,
+          "round": 6
+        },
+        {
+          "seconds": 0.148827071,
+          "calls": 66525512,
+          "checksum": 127529406504,
+          "round": 7
+        },
+        {
+          "seconds": 0.153329337,
+          "calls": 66525512,
+          "checksum": 127529406504,
+          "round": 8
+        },
+        {
+          "seconds": 0.151710916,
+          "calls": 66525512,
+          "checksum": 127529406504,
+          "round": 9
+        }
+      ],
+      "median_ns": 2.3149933968189527,
+      "q1_ns": 2.2804922718971334,
+      "q3_ns": 2.333525505222718,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "ackermann-optimized-c",
+        "baseline_source_sha256": "ed6f56114a5d7ea7f023ccc4d439265c7b1f5ff7bc5a5fb66271f6a73035d7d2",
+        "median": 1.5995737882044538,
+        "q1": 1.581420108939405,
+        "q3": 1.6982262844283416,
+        "round_ratios": [
+          1.8986041905296083,
+          1.5678260093488248,
+          2.31107616311324,
+          1.581420108939405,
+          1.6832530578591363,
+          1.5958476494323974,
+          1.6982262844283416,
+          1.3359932801937584,
+          1.5995737882044538
+        ],
+        "comparison": "best-tested-implementation"
+      }
+    },
+    {
+      "name": "collatz-idiomatic-c",
+      "algorithm": "collatz",
+      "variant": "idiomatic",
+      "config": "c",
+      "source_sha256": "4aaefad277531375984a05ff42db2dfd72c772ececd5b5b6077e0f928858c88c",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": false,
+        "lto": false
+      },
+      "comparison": "same-algorithm-different-overflow-policy",
+      "compile_seconds": 0.02940576898981817,
+      "link_seconds": 0.023349936993326992,
+      "compiler_timings": null,
+      "object_bytes": 1560,
+      "executable_bytes": 16480,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "workload_sha256": "fd965cadc3299a26e00f6fd8925d9522a1ca23ec4915e7db3856b5db62f76b0c",
+      "calls": 8,
+      "samples": [
+        {
+          "seconds": 0.161495758,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 1
+        },
+        {
+          "seconds": 0.161859197,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 2
+        },
+        {
+          "seconds": 0.168836435,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 3
+        },
+        {
+          "seconds": 0.159345822,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 4
+        },
+        {
+          "seconds": 0.165024038,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 5
+        },
+        {
+          "seconds": 0.215111653,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 6
+        },
+        {
+          "seconds": 0.164808784,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 7
+        },
+        {
+          "seconds": 0.16034703,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 8
+        },
+        {
+          "seconds": 0.159046866,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 9
+        }
+      ],
+      "median_ns": 20232399.625,
+      "q1_ns": 20043378.75,
+      "q3_ns": 20628004.75,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "collatz-idiomatic-c",
+        "baseline_source_sha256": "4aaefad277531375984a05ff42db2dfd72c772ececd5b5b6077e0f928858c88c",
+        "median": 1.0,
+        "q1": 1.0,
+        "q3": 1.0,
+        "round_ratios": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "comparison": "same-algorithm-different-overflow-policy"
+      }
+    },
+    {
+      "name": "collatz-idiomatic-rust",
+      "algorithm": "collatz",
+      "variant": "idiomatic",
+      "config": "rust",
+      "source_sha256": "041b3b3a305dbc049b26627a70ccde49cb41c6b954a67d0ba0ab262bca6be548",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": false,
+        "lto": false
+      },
+      "comparison": "same-algorithm-different-overflow-policy",
+      "compile_seconds": 0.10572087499895133,
+      "link_seconds": 0.09101805099635385,
+      "compiler_timings": null,
+      "object_bytes": 23609864,
+      "executable_bytes": 5351760,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "workload_sha256": "fd965cadc3299a26e00f6fd8925d9522a1ca23ec4915e7db3856b5db62f76b0c",
+      "calls": 12,
+      "samples": [
+        {
+          "seconds": 0.176240811,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 1
+        },
+        {
+          "seconds": 0.180221325,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 2
+        },
+        {
+          "seconds": 0.184165279,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 3
+        },
+        {
+          "seconds": 0.176192777,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 4
+        },
+        {
+          "seconds": 0.173412022,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 5
+        },
+        {
+          "seconds": 0.176546863,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 6
+        },
+        {
+          "seconds": 0.175425105,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 7
+        },
+        {
+          "seconds": 0.175381413,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 8
+        },
+        {
+          "seconds": 0.173496995,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 9
+        }
+      ],
+      "median_ns": 14682731.416666666,
+      "q1_ns": 14615117.75,
+      "q3_ns": 14712238.583333334,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "collatz-idiomatic-c",
+        "baseline_source_sha256": "4aaefad277531375984a05ff42db2dfd72c772ececd5b5b6077e0f928858c88c",
+        "median": 0.7272363564418385,
+        "q1": 0.7096106600725844,
+        "q3": 0.7291743538997886,
+        "round_ratios": [
+          0.727535357306413,
+          0.742296713605962,
+          0.7271940601367629,
+          0.7371504935556662,
+          0.7005525744477702,
+          0.5471479904748194,
+          0.7096106600725844,
+          0.7291743538997886,
+          0.7272363564418385
+        ],
+        "comparison": "same-algorithm-different-overflow-policy"
+      }
+    },
+    {
+      "name": "collatz-idiomatic-rust-checked",
+      "algorithm": "collatz",
+      "variant": "idiomatic",
+      "config": "rust-checked",
+      "source_sha256": "041b3b3a305dbc049b26627a70ccde49cb41c6b954a67d0ba0ab262bca6be548",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "same-algorithm-different-overflow-policy",
+      "compile_seconds": 0.1218901330139488,
+      "link_seconds": 0.10583342300378717,
+      "compiler_timings": null,
+      "object_bytes": 23611288,
+      "executable_bytes": 5351760,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "workload_sha256": "fd965cadc3299a26e00f6fd8925d9522a1ca23ec4915e7db3856b5db62f76b0c",
+      "calls": 8,
+      "samples": [
+        {
+          "seconds": 0.205665636,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 1
+        },
+        {
+          "seconds": 0.215488509,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 2
+        },
+        {
+          "seconds": 0.262971493,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 3
+        },
+        {
+          "seconds": 0.206080799,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 4
+        },
+        {
+          "seconds": 0.206855908,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 5
+        },
+        {
+          "seconds": 0.209595017,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 6
+        },
+        {
+          "seconds": 0.205549585,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 7
+        },
+        {
+          "seconds": 0.222179797,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 8
+        },
+        {
+          "seconds": 0.21157643,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 9
+        }
+      ],
+      "median_ns": 26199377.125,
+      "q1_ns": 25760099.875,
+      "q3_ns": 26936063.625,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "collatz-idiomatic-c",
+        "baseline_source_sha256": "4aaefad277531375984a05ff42db2dfd72c772ececd5b5b6077e0f928858c88c",
+        "median": 1.2932927667221799,
+        "q1": 1.2534895552610341,
+        "q3": 1.3313331154114152,
+        "round_ratios": [
+          1.2735048805430544,
+          1.3313331154114152,
+          1.5575517985794949,
+          1.2932927667221799,
+          1.2534895552610341,
+          0.9743545460087185,
+          1.247200422278463,
+          1.3856184115165713,
+          1.3302772655702628
+        ],
+        "comparison": "same-algorithm-different-overflow-policy"
+      }
+    },
+    {
+      "name": "collatz-idiomatic-proverb-dev",
+      "algorithm": "collatz",
+      "variant": "idiomatic",
+      "config": "proverb-dev",
+      "source_sha256": "bcab95503f5e9c486c1ed7e0a623df0a0527059f02a77fd9d5419d41c4a61e2c",
+      "build_config": {
+        "profile": "dev",
+        "optimization": "none",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "same-algorithm-different-overflow-policy",
+      "compile_seconds": 0.06740215298486874,
+      "link_seconds": 0.02546160900965333,
+      "compiler_timings": {
+        "artifact": "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-proverb-dev.o",
+        "backend": "cranelift",
+        "command": "build",
+        "compiler": "0.0.0",
+        "emit": "obj",
+        "host": "x86_64-linux",
+        "profile": "dev",
+        "schema": 1,
+        "stages": [
+          {
+            "ms": 0.447555,
+            "stage": "read-input"
+          },
+          {
+            "ms": 23.7208,
+            "stage": "parse"
+          },
+          {
+            "ms": 3.7841110000000002,
+            "stage": "resolve"
+          },
+          {
+            "ms": 22.590016000000002,
+            "stage": "typecheck"
+          },
+          {
+            "ms": 2.566395,
+            "stage": "elaborate"
+          },
+          {
+            "ms": 0.690002,
+            "stage": "core-check+erase-prepare"
+          },
+          {
+            "ms": 0.14805100000000002,
+            "stage": "erase"
+          },
+          {
+            "ms": 0.08377799999999999,
+            "stage": "backend-prepare"
+          },
+          {
+            "ms": 5.851601,
+            "stage": "codegen-cranelift"
+          },
+          {
+            "ms": 0.146126,
+            "stage": "native-object"
+          },
+          {
+            "ms": 0.0,
+            "stage": "c-compile"
+          },
+          {
+            "ms": 0.12825799999999998,
+            "stage": "write-artifact"
+          },
+          {
+            "ms": 0.016182,
+            "stage": "publish-artifact"
+          }
+        ],
+        "success": true,
+        "threads": 0,
+        "total_ms": 60.672815
+      },
+      "object_bytes": 2856,
+      "executable_bytes": 16880,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "workload_sha256": "fd965cadc3299a26e00f6fd8925d9522a1ca23ec4915e7db3856b5db62f76b0c",
+      "calls": 4,
+      "samples": [
+        {
+          "seconds": 0.364625662,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 1
+        },
+        {
+          "seconds": 0.334629432,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 2
+        },
+        {
+          "seconds": 0.403315012,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 3
+        },
+        {
+          "seconds": 0.330246061,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 4
+        },
+        {
+          "seconds": 0.341913399,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 5
+        },
+        {
+          "seconds": 0.336590343,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 6
+        },
+        {
+          "seconds": 0.341516042,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 7
+        },
+        {
+          "seconds": 0.391328676,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 8
+        },
+        {
+          "seconds": 0.327864846,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 9
+        }
+      ],
+      "median_ns": 85379010.5,
+      "q1_ns": 83657358.0,
+      "q3_ns": 91156415.5,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "collatz-idiomatic-c",
+        "baseline_source_sha256": "4aaefad277531375984a05ff42db2dfd72c772ececd5b5b6077e0f928858c88c",
+        "median": 4.14439126011633,
+        "q1": 4.134821353401376,
+        "q3": 4.515606682374902,
+        "round_ratios": [
+          4.515606682374902,
+          4.134821353401376,
+          4.777582658624603,
+          4.145023155988364,
+          4.143801147321337,
+          3.129447784960306,
+          4.14439126011633,
+          4.881021818739018,
+          4.12287087756888
+        ],
+        "comparison": "same-algorithm-different-overflow-policy"
+      }
+    },
+    {
+      "name": "collatz-idiomatic-proverb-release",
+      "algorithm": "collatz",
+      "variant": "idiomatic",
+      "config": "proverb-release",
+      "source_sha256": "bcab95503f5e9c486c1ed7e0a623df0a0527059f02a77fd9d5419d41c4a61e2c",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "same-algorithm-different-overflow-policy",
+      "compile_seconds": 0.08141774000250734,
+      "link_seconds": 0.02322440198622644,
+      "compiler_timings": {
+        "artifact": "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-idiomatic-proverb-release.o",
+        "backend": "llvm",
+        "command": "build",
+        "compiler": "0.0.0",
+        "emit": "obj",
+        "host": "x86_64-linux",
+        "profile": "release",
+        "schema": 1,
+        "stages": [
+          {
+            "ms": 0.09214,
+            "stage": "read-input"
+          },
+          {
+            "ms": 16.412647999999997,
+            "stage": "parse"
+          },
+          {
+            "ms": 3.870229,
+            "stage": "resolve"
+          },
+          {
+            "ms": 17.896371000000002,
+            "stage": "typecheck"
+          },
+          {
+            "ms": 1.081729,
+            "stage": "elaborate"
+          },
+          {
+            "ms": 0.700299,
+            "stage": "core-check+erase-prepare"
+          },
+          {
+            "ms": 0.144606,
+            "stage": "erase"
+          },
+          {
+            "ms": 0.085535,
+            "stage": "backend-prepare"
+          },
+          {
+            "ms": 0.415499,
+            "stage": "codegen-llvm"
+          },
+          {
+            "ms": 17.486539,
+            "stage": "llvm-verify"
+          },
+          {
+            "ms": 11.884241,
+            "stage": "llvm-optimize"
+          },
+          {
+            "ms": 5.750302,
+            "stage": "llvm-object"
+          },
+          {
+            "ms": 0.0,
+            "stage": "c-compile"
+          },
+          {
+            "ms": 0.139044,
+            "stage": "write-artifact"
+          },
+          {
+            "ms": 0.018765999999999998,
+            "stage": "publish-artifact"
+          }
+        ],
+        "success": true,
+        "threads": 0,
+        "total_ms": 76.58607
+      },
+      "object_bytes": 1688,
+      "executable_bytes": 16448,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "workload_sha256": "fd965cadc3299a26e00f6fd8925d9522a1ca23ec4915e7db3856b5db62f76b0c",
+      "calls": 8,
+      "samples": [
+        {
+          "seconds": 0.221462291,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 1
+        },
+        {
+          "seconds": 0.254232587,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 2
+        },
+        {
+          "seconds": 0.247532194,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 3
+        },
+        {
+          "seconds": 0.219674715,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 4
+        },
+        {
+          "seconds": 0.225129548,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 5
+        },
+        {
+          "seconds": 0.213911445,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 6
+        },
+        {
+          "seconds": 0.210682389,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 7
+        },
+        {
+          "seconds": 0.216066665,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 8
+        },
+        {
+          "seconds": 0.228456324,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 9
+        }
+      ],
+      "median_ns": 27682786.375,
+      "q1_ns": 27008333.125,
+      "q3_ns": 28557040.5,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "collatz-idiomatic-c",
+        "baseline_source_sha256": "4aaefad277531375984a05ff42db2dfd72c772ececd5b5b6077e0f928858c88c",
+        "median": 1.3713195550312847,
+        "q1": 1.3474940259261428,
+        "q3": 1.4364088381345406,
+        "round_ratios": [
+          1.3713195550312847,
+          1.5707021393415166,
+          1.4661064953189755,
+          1.3786035444343185,
+          1.3642227564447307,
+          0.9944205347164525,
+          1.2783444176130805,
+          1.3474940259261428,
+          1.4364088381345406
+        ],
+        "comparison": "same-algorithm-different-overflow-policy"
+      }
+    },
+    {
+      "name": "collatz-optimized-c",
+      "algorithm": "collatz",
+      "variant": "optimized",
+      "config": "c",
+      "source_sha256": "13be3068c16076ebe7b3399e77bccaae435bf71ef69c267b3b6c71413d2b5dc9",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": false,
+        "lto": false
+      },
+      "comparison": "best-tested-implementation",
+      "compile_seconds": 0.03297072998248041,
+      "link_seconds": 0.020868705993052572,
+      "compiler_timings": null,
+      "object_bytes": 1800,
+      "executable_bytes": 16584,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "workload_sha256": "fd965cadc3299a26e00f6fd8925d9522a1ca23ec4915e7db3856b5db62f76b0c",
+      "calls": 172,
+      "samples": [
+        {
+          "seconds": 0.140395622,
+          "calls": 172,
+          "checksum": 1849620705,
+          "round": 1
+        },
+        {
+          "seconds": 0.151425268,
+          "calls": 172,
+          "checksum": 1849620705,
+          "round": 2
+        },
+        {
+          "seconds": 0.155098417,
+          "calls": 172,
+          "checksum": 1849620705,
+          "round": 3
+        },
+        {
+          "seconds": 0.143843777,
+          "calls": 172,
+          "checksum": 1849620705,
+          "round": 4
+        },
+        {
+          "seconds": 0.143680272,
+          "calls": 172,
+          "checksum": 1849620705,
+          "round": 5
+        },
+        {
+          "seconds": 0.137873347,
+          "calls": 172,
+          "checksum": 1849620705,
+          "round": 6
+        },
+        {
+          "seconds": 0.14086961,
+          "calls": 172,
+          "checksum": 1849620705,
+          "round": 7
+        },
+        {
+          "seconds": 0.143743015,
+          "calls": 172,
+          "checksum": 1849620705,
+          "round": 8
+        },
+        {
+          "seconds": 0.140547091,
+          "calls": 172,
+          "checksum": 1849620705,
+          "round": 9
+        }
+      ],
+      "median_ns": 835350.4186046511,
+      "q1_ns": 817134.25,
+      "q3_ns": 836301.0290697674,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "collatz-optimized-c",
+        "baseline_source_sha256": "13be3068c16076ebe7b3399e77bccaae435bf71ef69c267b3b6c71413d2b5dc9",
+        "median": 1.0,
+        "q1": 1.0,
+        "q3": 1.0,
+        "round_ratios": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "comparison": "best-tested-implementation"
+      }
+    },
+    {
+      "name": "collatz-optimized-rust",
+      "algorithm": "collatz",
+      "variant": "optimized",
+      "config": "rust",
+      "source_sha256": "d5010f478a838573a32142a67cb6227d52477246cf6ca3262fabc3cb9213aae9",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": false,
+        "lto": false
+      },
+      "comparison": "best-tested-implementation",
+      "compile_seconds": 0.15487767200102098,
+      "link_seconds": 0.1264832809974905,
+      "compiler_timings": null,
+      "object_bytes": 23612048,
+      "executable_bytes": 5351984,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "workload_sha256": "fd965cadc3299a26e00f6fd8925d9522a1ca23ec4915e7db3856b5db62f76b0c",
+      "calls": 276,
+      "samples": [
+        {
+          "seconds": 0.157722086,
+          "calls": 276,
+          "checksum": 2967996015,
+          "round": 1
+        },
+        {
+          "seconds": 0.162717904,
+          "calls": 276,
+          "checksum": 2967996015,
+          "round": 2
+        },
+        {
+          "seconds": 0.158914421,
+          "calls": 276,
+          "checksum": 2967996015,
+          "round": 3
+        },
+        {
+          "seconds": 0.174367007,
+          "calls": 276,
+          "checksum": 2967996015,
+          "round": 4
+        },
+        {
+          "seconds": 0.152757365,
+          "calls": 276,
+          "checksum": 2967996015,
+          "round": 5
+        },
+        {
+          "seconds": 0.160068384,
+          "calls": 276,
+          "checksum": 2967996015,
+          "round": 6
+        },
+        {
+          "seconds": 0.154127737,
+          "calls": 276,
+          "checksum": 2967996015,
+          "round": 7
+        },
+        {
+          "seconds": 0.163842405,
+          "calls": 276,
+          "checksum": 2967996015,
+          "round": 8
+        },
+        {
+          "seconds": 0.15311402,
+          "calls": 276,
+          "checksum": 2967996015,
+          "round": 9
+        }
+      ],
+      "median_ns": 575776.8876811594,
+      "q1_ns": 558433.8297101449,
+      "q3_ns": 589557.6231884058,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "collatz-optimized-c",
+        "baseline_source_sha256": "13be3068c16076ebe7b3399e77bccaae435bf71ef69c267b3b6c71413d2b5dc9",
+        "median": 0.6818405950733087,
+        "q1": 0.6696630788753553,
+        "q3": 0.7103279917560728,
+        "round_ratios": [
+          0.7000971535517919,
+          0.6696630788753553,
+          0.6385211828510114,
+          0.7554271681557835,
+          0.662558731571137,
+          0.7235101142752287,
+          0.6818405950733087,
+          0.7103279917560728,
+          0.6789104018452115
+        ],
+        "comparison": "best-tested-implementation"
+      }
+    },
+    {
+      "name": "collatz-optimized-rust-checked",
+      "algorithm": "collatz",
+      "variant": "optimized",
+      "config": "rust-checked",
+      "source_sha256": "d5010f478a838573a32142a67cb6227d52477246cf6ca3262fabc3cb9213aae9",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "best-tested-implementation",
+      "compile_seconds": 0.09141393500613049,
+      "link_seconds": 0.08788306600763462,
+      "compiler_timings": null,
+      "object_bytes": 23613864,
+      "executable_bytes": 5351984,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "workload_sha256": "fd965cadc3299a26e00f6fd8925d9522a1ca23ec4915e7db3856b5db62f76b0c",
+      "calls": 144,
+      "samples": [
+        {
+          "seconds": 0.151076793,
+          "calls": 144,
+          "checksum": 1548519660,
+          "round": 1
+        },
+        {
+          "seconds": 0.153241602,
+          "calls": 144,
+          "checksum": 1548519660,
+          "round": 2
+        },
+        {
+          "seconds": 0.161707608,
+          "calls": 144,
+          "checksum": 1548519660,
+          "round": 3
+        },
+        {
+          "seconds": 0.157453709,
+          "calls": 144,
+          "checksum": 1548519660,
+          "round": 4
+        },
+        {
+          "seconds": 0.152622771,
+          "calls": 144,
+          "checksum": 1548519660,
+          "round": 5
+        },
+        {
+          "seconds": 0.184188802,
+          "calls": 144,
+          "checksum": 1548519660,
+          "round": 6
+        },
+        {
+          "seconds": 0.153433309,
+          "calls": 144,
+          "checksum": 1548519660,
+          "round": 7
+        },
+        {
+          "seconds": 0.153281075,
+          "calls": 144,
+          "checksum": 1548519660,
+          "round": 8
+        },
+        {
+          "seconds": 0.16928581,
+          "calls": 144,
+          "checksum": 1548519660,
+          "round": 9
+        }
+      ],
+      "median_ns": 1065509.0902777778,
+      "q1_ns": 1064177.7916666667,
+      "q3_ns": 1122969.5,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "collatz-optimized-c",
+        "baseline_source_sha256": "13be3068c16076ebe7b3399e77bccaae435bf71ef69c267b3b6c71413d2b5dc9",
+        "median": 1.2853166894572634,
+        "q1": 1.2687853271649336,
+        "q3": 1.3074580763561445,
+        "round_ratios": [
+          1.2853166894572634,
+          1.2087717101921633,
+          1.2453431681382023,
+          1.3074580763561445,
+          1.2687853271649336,
+          1.5956912344905778,
+          1.3009730312150205,
+          1.2737017410704945,
+          1.4386814685319798
+        ],
+        "comparison": "best-tested-implementation"
+      }
+    },
+    {
+      "name": "collatz-optimized-proverb-dev",
+      "algorithm": "collatz",
+      "variant": "optimized",
+      "config": "proverb-dev",
+      "source_sha256": "65b889b05b03c4f55cfa50d49410fdaaca7aa6d4d91496ae31e39dfbf973f61b",
+      "build_config": {
+        "profile": "dev",
+        "optimization": "none",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "best-tested-implementation",
+      "compile_seconds": 0.05464734599809162,
+      "link_seconds": 0.020684924005763605,
+      "compiler_timings": {
+        "artifact": "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-proverb-dev.o",
+        "backend": "cranelift",
+        "command": "build",
+        "compiler": "0.0.0",
+        "emit": "obj",
+        "host": "x86_64-linux",
+        "profile": "dev",
+        "schema": 1,
+        "stages": [
+          {
+            "ms": 0.107266,
+            "stage": "read-input"
+          },
+          {
+            "ms": 18.108691999999998,
+            "stage": "parse"
+          },
+          {
+            "ms": 3.6628429999999996,
+            "stage": "resolve"
+          },
+          {
+            "ms": 19.755931,
+            "stage": "typecheck"
+          },
+          {
+            "ms": 1.12875,
+            "stage": "elaborate"
+          },
+          {
+            "ms": 0.8722,
+            "stage": "core-check+erase-prepare"
+          },
+          {
+            "ms": 0.17386,
+            "stage": "erase"
+          },
+          {
+            "ms": 0.091227,
+            "stage": "backend-prepare"
+          },
+          {
+            "ms": 6.198689,
+            "stage": "codegen-cranelift"
+          },
+          {
+            "ms": 0.145535,
+            "stage": "native-object"
+          },
+          {
+            "ms": 0.0,
+            "stage": "c-compile"
+          },
+          {
+            "ms": 0.160046,
+            "stage": "write-artifact"
+          },
+          {
+            "ms": 0.01745,
+            "stage": "publish-artifact"
+          }
+        ],
+        "success": true,
+        "threads": 0,
+        "total_ms": 50.948572
+      },
+      "object_bytes": 3024,
+      "executable_bytes": 16880,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "workload_sha256": "fd965cadc3299a26e00f6fd8925d9522a1ca23ec4915e7db3856b5db62f76b0c",
+      "calls": 4,
+      "samples": [
+        {
+          "seconds": 0.26764364,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 1
+        },
+        {
+          "seconds": 0.292259623,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 2
+        },
+        {
+          "seconds": 0.270763259,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 3
+        },
+        {
+          "seconds": 0.256341105,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 4
+        },
+        {
+          "seconds": 0.256059951,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 5
+        },
+        {
+          "seconds": 0.257143591,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 6
+        },
+        {
+          "seconds": 0.255541253,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 7
+        },
+        {
+          "seconds": 0.26989351,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 8
+        },
+        {
+          "seconds": 0.264677124,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 9
+        }
+      ],
+      "median_ns": 66169281.0,
+      "q1_ns": 64085276.25,
+      "q3_ns": 67473377.5,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "collatz-optimized-c",
+        "baseline_source_sha256": "13be3068c16076ebe7b3399e77bccaae435bf71ef69c267b3b6c71413d2b5dc9",
+        "median": 80.19805606808109,
+        "q1": 76.63249616481795,
+        "q3": 80.97724578305217,
+        "round_ratios": [
+          81.97318659979298,
+          82.99251475652004,
+          75.06730476172429,
+          76.6294360791152,
+          76.63249616481795,
+          80.19805606808109,
+          78.00315397338007,
+          80.73728612134649,
+          80.97724578305217
+        ],
+        "comparison": "best-tested-implementation"
+      }
+    },
+    {
+      "name": "collatz-optimized-proverb-release",
+      "algorithm": "collatz",
+      "variant": "optimized",
+      "config": "proverb-release",
+      "source_sha256": "65b889b05b03c4f55cfa50d49410fdaaca7aa6d4d91496ae31e39dfbf973f61b",
+      "build_config": {
+        "profile": "release",
+        "optimization": "O3",
+        "overflow_checks": true,
+        "lto": false
+      },
+      "comparison": "best-tested-implementation",
+      "compile_seconds": 0.08183012300287373,
+      "link_seconds": 0.02317167300498113,
+      "compiler_timings": {
+        "artifact": "/workspace/proverb-integer-benchmarks/perf/runtime/build/collatz-optimized-proverb-release.o",
+        "backend": "llvm",
+        "command": "build",
+        "compiler": "0.0.0",
+        "emit": "obj",
+        "host": "x86_64-linux",
+        "profile": "release",
+        "schema": 1,
+        "stages": [
+          {
+            "ms": 0.085502,
+            "stage": "read-input"
+          },
+          {
+            "ms": 16.636364,
+            "stage": "parse"
+          },
+          {
+            "ms": 3.742014,
+            "stage": "resolve"
+          },
+          {
+            "ms": 19.401456,
+            "stage": "typecheck"
+          },
+          {
+            "ms": 1.032292,
+            "stage": "elaborate"
+          },
+          {
+            "ms": 0.627622,
+            "stage": "core-check+erase-prepare"
+          },
+          {
+            "ms": 0.149454,
+            "stage": "erase"
+          },
+          {
+            "ms": 0.120664,
+            "stage": "backend-prepare"
+          },
+          {
+            "ms": 0.293684,
+            "stage": "codegen-llvm"
+          },
+          {
+            "ms": 16.920643,
+            "stage": "llvm-verify"
+          },
+          {
+            "ms": 11.869093000000001,
+            "stage": "llvm-optimize"
+          },
+          {
+            "ms": 5.616587,
+            "stage": "llvm-object"
+          },
+          {
+            "ms": 0.0,
+            "stage": "c-compile"
+          },
+          {
+            "ms": 0.139395,
+            "stage": "write-artifact"
+          },
+          {
+            "ms": 0.018386,
+            "stage": "publish-artifact"
+          }
+        ],
+        "success": true,
+        "threads": 0,
+        "total_ms": 77.307871
+      },
+      "object_bytes": 1480,
+      "executable_bytes": 16448,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "workload_sha256": "fd965cadc3299a26e00f6fd8925d9522a1ca23ec4915e7db3856b5db62f76b0c",
+      "calls": 8,
+      "samples": [
+        {
+          "seconds": 0.172695896,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 1
+        },
+        {
+          "seconds": 0.16501592,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 2
+        },
+        {
+          "seconds": 0.186239135,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 3
+        },
+        {
+          "seconds": 0.175188298,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 4
+        },
+        {
+          "seconds": 0.162748454,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 5
+        },
+        {
+          "seconds": 0.166448527,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 6
+        },
+        {
+          "seconds": 0.164914674,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 7
+        },
+        {
+          "seconds": 0.162512228,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 8
+        },
+        {
+          "seconds": 0.17770628,
+          "calls": 8,
+          "checksum": 86028870,
+          "round": 9
+        }
+      ],
+      "median_ns": 20806065.875,
+      "q1_ns": 20614334.25,
+      "q3_ns": 21898537.25,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "collatz-optimized-c",
+        "baseline_source_sha256": "13be3068c16076ebe7b3399e77bccaae435bf71ef69c267b3b6c71413d2b5dc9",
+        "median": 25.816778017147655,
+        "q1": 24.35332083029464,
+        "q3": 26.184993786696797,
+        "round_ratios": [
+          26.446421270885498,
+          23.429658252280593,
+          25.816778017147655,
+          26.184993786696797,
+          24.35332083029464,
+          25.956019842616865,
+          25.16983961977321,
+          24.30735783578771,
+          27.184376373894494
+        ],
+        "comparison": "best-tested-implementation"
+      }
+    },
+    {
+      "name": "overhead",
+      "algorithm": "overhead",
+      "variant": "identity",
+      "config": "c",
+      "comparison": "harness-floor",
+      "input": 9,
+      "expected": [
+        9,
+        8,
+        7,
+        6
+      ],
+      "workload_sha256": "8c1dbdd4902291831e99f336a815a0a38eed6cedea8a845761ec7fe9c66b35a7",
+      "calls": 113928168,
+      "samples": [
+        {
+          "seconds": 0.1572756,
+          "calls": 113928168,
+          "checksum": 854461260,
+          "round": 1
+        },
+        {
+          "seconds": 0.159497428,
+          "calls": 113928168,
+          "checksum": 854461260,
+          "round": 2
+        },
+        {
+          "seconds": 0.16623194,
+          "calls": 113928168,
+          "checksum": 854461260,
+          "round": 3
+        },
+        {
+          "seconds": 0.164868671,
+          "calls": 113928168,
+          "checksum": 854461260,
+          "round": 4
+        },
+        {
+          "seconds": 0.166292337,
+          "calls": 113928168,
+          "checksum": 854461260,
+          "round": 5
+        },
+        {
+          "seconds": 0.158930103,
+          "calls": 113928168,
+          "checksum": 854461260,
+          "round": 6
+        },
+        {
+          "seconds": 0.159344109,
+          "calls": 113928168,
+          "checksum": 854461260,
+          "round": 7
+        },
+        {
+          "seconds": 0.165219915,
+          "calls": 113928168,
+          "checksum": 854461260,
+          "round": 8
+        },
+        {
+          "seconds": 0.168723241,
+          "calls": 113928168,
+          "checksum": 854461260,
+          "round": 9
+        }
+      ],
+      "median_ns": 1.4471282554109006,
+      "q1_ns": 1.3986366304073283,
+      "q3_ns": 1.4590942952755985,
+      "counters": [],
+      "relative_to_c": {
+        "baseline": "overhead",
+        "baseline_source_sha256": null,
+        "median": 1.0,
+        "q1": 1.0,
+        "q3": 1.0,
+        "round_ratios": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "comparison": "harness-floor"
+      }
+    }
+  ],
+  "sources": {
+    "ackermann/idiomatic.c": "453a674747e4e73c3894ab338613a739ada174e092e4d7a5fdc74553327ce6f4",
+    "ackermann/idiomatic.prvb": "b1dd2035e0046660f81b181ee9e545c4c7f21df904e212e94aa7c8cee9deb44c",
+    "ackermann/idiomatic.rs": "ceee5e44233561f703a1ba12c9f73566668ec36d9f4627cdcc7ee420db116948",
+    "ackermann/optimized.c": "ed6f56114a5d7ea7f023ccc4d439265c7b1f5ff7bc5a5fb66271f6a73035d7d2",
+    "ackermann/optimized.prvb": "190dc4330edb57cb5cbf74ecc5589df5a5c92f4cb1f7acb9b6cb07d69a8f4930",
+    "ackermann/optimized.rs": "c35d140b3f6d105e594d7804f04e7981c7d88279cbd25f517d3f9a38ff75ac32",
+    "candidates/ackermann-loop.prvb": "f4d3a8cbf21ded940e28fc652e8378ad991a2ef2d6ec332d294c1daf89792b2b",
+    "candidates/ackermann-unrolled.prvb": "190dc4330edb57cb5cbf74ecc5589df5a5c92f4cb1f7acb9b6cb07d69a8f4930",
+    "candidates/collatz-ctz.c": "c9863d975d2b670b1922606c17cccd099f6202a4a64c79084725c4d1b27715ad",
+    "candidates/collatz-ctz.prvb": "a085614e17b7877b6473a753172302ed53793f56d846178151b1a26cc17f46cb",
+    "candidates/collatz-ctz.rs": "13c50bd9339be5ecd7fe01852b414d622ac2b28eb0f9efc18a9cbc3a5ffb10e1",
+    "candidates/collatz-memo.c": "13be3068c16076ebe7b3399e77bccaae435bf71ef69c267b3b6c71413d2b5dc9",
+    "candidates/collatz-memo.rs": "d5010f478a838573a32142a67cb6227d52477246cf6ca3262fabc3cb9213aae9",
+    "candidates/fibonacci-doubling.prvb": "f8d5c3a0a87be4b6965dfe9a4ff5ba0aae69439fc9d33a20f6dd78bf1fd7bfdc",
+    "candidates/fibonacci-doubling.rs": "789c9de403b498bfada5eeef4e7afb53cc3182256eb139cad203470ac201a990",
+    "candidates/fibonacci-iterative.c": "96f930e73c2925de582d6c35fe18acdae0184caa1eed2f3efced0137d9ff9a96",
+    "candidates/fibonacci-iterative.prvb": "e1654ac4dfbe0027bf823fa571f3c7bf0e93d346492054c57d47ead101e56591",
+    "candidates/fibonacci-iterative.rs": "22f027ddc97d851684a7762a7e0f356fb24ebd8c238c76638721ff2f5ca359e4",
+    "candidates/fibonacci-pairs.c": "d96894fa74fb22954ae5f3051186ec44e1af20ed829d56da01b41fcf8e6b3b0b",
+    "candidates/fibonacci-pairs.prvb": "069c711b9aa8fef2aa2c6b1776d98116b4bb8d1f9ebc3b6ebf38677c8dae17d3",
+    "candidates/fibonacci-pairs.rs": "b8c438aa64294ce3b86f35a01d093796aeefe2cd2c7725f4f771e15f205bbdff",
+    "collatz/idiomatic.c": "4aaefad277531375984a05ff42db2dfd72c772ececd5b5b6077e0f928858c88c",
+    "collatz/idiomatic.prvb": "bcab95503f5e9c486c1ed7e0a623df0a0527059f02a77fd9d5419d41c4a61e2c",
+    "collatz/idiomatic.rs": "041b3b3a305dbc049b26627a70ccde49cb41c6b954a67d0ba0ab262bca6be548",
+    "collatz/optimized.c": "13be3068c16076ebe7b3399e77bccaae435bf71ef69c267b3b6c71413d2b5dc9",
+    "collatz/optimized.prvb": "65b889b05b03c4f55cfa50d49410fdaaca7aa6d4d91496ae31e39dfbf973f61b",
+    "collatz/optimized.rs": "d5010f478a838573a32142a67cb6227d52477246cf6ca3262fabc3cb9213aae9",
+    "fibonacci/idiomatic.c": "ab5040aa521b97164f9833a0912fe4baf68791551641dc2c8e340095aa871213",
+    "fibonacci/idiomatic.prvb": "0182e390dcc2acb312db230fabe179af1110741e71cc3e5c096f1605deb29a42",
+    "fibonacci/idiomatic.rs": "ae1d032b33e0ef2e31c7311ab10e6d1ba37164134ffbd6ddcf58c6da54408dcd",
+    "fibonacci/optimized.c": "629ec8e78739106a7205d0643e2366ed654e6dd027cca2f9484cbc75d2554fb1",
+    "fibonacci/optimized.prvb": "069c711b9aa8fef2aa2c6b1776d98116b4bb8d1f9ebc3b6ebf38677c8dae17d3",
+    "fibonacci/optimized.rs": "b8c438aa64294ce3b86f35a01d093796aeefe2cd2c7725f4f771e15f205bbdff",
+    "harness.c": "f30d8257dd3f9e96e7bd03bb7d64c5cac6081748f2db59e6fae50793e4de3234",
+    "history.py": "7398a2991cfd161422c89ee683873ec3f1d88d43a5f86a8139feb29f9e7b8465",
+    "publish.py": "20a743b4dc307b49f3ef7c5c5b14dbffc32ceb1a116e03d60ad416d8a11d2cad",
+    "report.py": "a1bc5c0f287a9178e1537b69531ebd9fbdfd1c896cd67792bb6694a628e7ca6b",
+    "run.py": "d8fcb56ec6e00e31c41180d90a6b3b250d367b90048eadf0894cdb195d235964",
+    "test_harness.py": "ba04fdadb9b74aa60dd23d44c112bf026a53cf72997ce47d6655b22bedf842b6",
+    "test_history.py": "5f1f8ea05ab8e28ecc52d7947042fadff35bb068772caedb78b2c39be9bb2100",
+    "test_publish.py": "c5aee6e9be6329f56efd0020060b452780b88ee9e9d969304d897632ae7a61bb",
+    "tune.py": "96d2379f5b30ad275108d569c4a9cb2d522d3a31606616b30e02a37086953227"
+  }
+}

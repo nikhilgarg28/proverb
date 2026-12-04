@@ -426,6 +426,28 @@
                 "Loc": "_t2"
               },
               {
+                "Use": {
+                  "Copy": {
+                    "Loc": "later"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t3",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t3"
+              },
+              {
                 "Call": [
                   "Counter::done",
                   [
@@ -452,13 +474,13 @@
                 "Prim": [
                   "add",
                   {
-                    "Copy": {
-                      "Loc": "later"
+                    "Move": {
+                      "Loc": "_t2"
                     }
                   },
                   {
                     "Move": {
-                      "Loc": "_t2"
+                      "Loc": "_t3"
                     }
                   }
                 ]

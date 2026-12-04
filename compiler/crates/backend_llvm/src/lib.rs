@@ -4,6 +4,7 @@ mod llvm;
 mod lower;
 use proverb_codegen::{Options, Prepared, Result, native_layout::layouts};
 use proverb_erase::*;
+use std::fmt::Write as _;
 use std::{
     collections::{BTreeMap, HashMap},
     time::Instant,
@@ -67,6 +68,16 @@ declare { i32, i1 } @llvm.uadd.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.usub.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     );
+    for bits in [8, 16, 32, 64] {
+        for sign in ["s", "u"] {
+            if bits == 32 && sign == "u" {
+                continue;
+            }
+            for op in ["add", "sub", "mul"] {
+                writeln!(ir, "declare {{ i{bits}, i1 }} @llvm.{sign}{op}.with.overflow.i{bits}(i{bits}, i{bits})").unwrap();
+            }
+        }
+    }
     // Intern foreign declarations by symbol: several checked bindings may name
     // the same C implementation, including a definition exported by this module.
     let mut declarations = BTreeMap::from([
@@ -194,4 +205,5 @@ const MESSAGES: &[&str] = &[
     "proverb: invalid enum tag\n",
     "proverb: core function reached its end\n",
     "proverb: integer division by zero\n",
+    "proverb: integer division overflow\n",
 ];

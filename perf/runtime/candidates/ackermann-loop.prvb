@@ -1,4 +1,4 @@
-// A(3,n) = 2^(n+3) - 3. Shifts are not in the current source fragment.
+// A(3,n) = 2^(n+3) - 3. This candidate doubles in a loop.
 pub extern fn bench(n: u32) -> u32 {
     assert(n <= 12);
     let mut power = 8u32;

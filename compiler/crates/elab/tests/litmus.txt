@@ -114,7 +114,7 @@ ops-for/for-lend-holds.reject.prvb: 1 left out
 ops-for/for-lend.accept.prvb: 1 left out
 ops-for/for-range-fact.accept.prvb: 1 left out
 ops-int/as-narrowing-fact.reject.prvb: 1 left out
-ops-int/bool-bit-operators.accept.prvb: 1 left out
+ops-int/bool-bit-operators.accept.prvb: core accepts
 ops-int/le-load.accept.prvb: 1 left out
 ops-int/shift-by-u32.accept.prvb: 1 left out
 ops-precedence/arithmetic-groups.accept.prvb: core accepts
@@ -168,10 +168,10 @@ type-numeric/permission-field.reject.prvb: 2 left out
 type-numeric/pointer-identity.accept.prvb: 1 left out
 type-numeric/pointer-identity.reject.prvb: 1 left out
 type-numeric/pointer-order.accept.prvb: 2 left out
-type-numeric/remainder-assignment.accept.prvb: 1 left out
-type-numeric/remainder-assignment.reject.prvb: 1 left out
-type-numeric/remainder-min.accept.prvb: 1 left out
-type-numeric/remainder-min.reject.prvb: 1 left out
+type-numeric/remainder-assignment.accept.prvb: core accepts
+type-numeric/remainder-assignment.reject.prvb: core rejects
+type-numeric/remainder-min.accept.prvb: core accepts
+type-numeric/remainder-min.reject.prvb: core rejects
 type-numeric/right-shift-families.accept.prvb: 3 left out
 type-numeric/rotate.accept.prvb: 3 left out
 type-numeric/rotate.reject.prvb: 1 left out
@@ -179,8 +179,8 @@ type-numeric/rotation-max-count.accept.prvb: 3 left out
 type-numeric/shift-families.accept.prvb: 2 left out
 type-numeric/shift-families.reject.prvb: 1 left out
 type-numeric/signed-division.accept.prvb: 2 left out
-type-numeric/signed-division.reject.prvb: 1 left out
-type-numeric/signed-divisor.accept.prvb: 3 left out
+type-numeric/signed-division.reject.prvb: core rejects
+type-numeric/signed-divisor.accept.prvb: 1 left out
 type-numeric/signed-shift.accept.prvb: 2 left out
 type-numeric/signed-shift.reject.prvb: 1 left out
 type-numeric/signed-wrapping.accept.prvb: 2 left out
