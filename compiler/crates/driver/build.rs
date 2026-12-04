@@ -4,6 +4,19 @@ use std::fmt::Write;
 use std::path::PathBuf;
 
 fn main() {
+    for name in [
+        "ARCH",
+        "OS",
+        "FAMILY",
+        "ENV",
+        "ABI",
+        "VENDOR",
+        "FEATURE",
+        "HAS_ATOMIC",
+    ] {
+        let value = std::env::var(format!("CARGO_CFG_TARGET_{name}")).unwrap_or_default();
+        println!("cargo::rustc-env=PROVERB_CFG_TARGET_{name}={value}");
+    }
     let dir =
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../../diagnostics");
     println!("cargo::rerun-if-changed={}", dir.display());

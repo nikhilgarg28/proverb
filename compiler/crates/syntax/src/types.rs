@@ -29,6 +29,21 @@ impl P<'_> {
         ]) || self.anchored_type()
     }
 
+    pub(crate) fn at_type_element(&self) -> bool {
+        self.at_type_start() || (self.explicit_modules && self.at_attribute())
+    }
+
+    pub(crate) fn type_element(&mut self) {
+        if self.explicit_modules && self.at_attribute() {
+            let attributed = self.open();
+            self.attributes();
+            self.ty();
+            self.close(attributed, AttributedForm);
+        } else {
+            self.ty();
+        }
+    }
+
     fn anchored_type(&self) -> bool {
         self.explicit_modules
             && ((self.at(ColonColon) && self.nth(1) == Ident)
@@ -84,14 +99,24 @@ impl P<'_> {
                 kind
             }
             LParen => {
-                self.list_here(RParen, "the types of a tuple", P::at_type_start, P::ty);
+                self.list_here(
+                    RParen,
+                    "the types of a tuple",
+                    P::at_type_element,
+                    P::type_element,
+                );
                 TupleType
             }
             Fn | Extern => {
                 self.eat(Extern);
                 self.expect(Fn, "`fn`");
                 if self.at(LParen) {
-                    self.list_here(RParen, "the parameter types", P::at_type_start, P::ty);
+                    self.list_here(
+                        RParen,
+                        "the parameter types",
+                        P::at_type_element,
+                        P::type_element,
+                    );
                 } else {
                     self.expected("`(` and the parameter types");
                 }
@@ -105,9 +130,10 @@ impl P<'_> {
                 self.list_here(
                     Pipe,
                     "the closure's parameter types",
-                    P::at_type_start,
+                    P::at_type_element,
                     |p| {
                         let m = p.open();
+                        p.attributes();
                         if p.at(Ident) && p.nth(1) == Colon {
                             p.bump();
                             p.bump();

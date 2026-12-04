@@ -243,6 +243,7 @@ impl Selector<'_> {
         span: Span,
         active: bool,
         depth: usize,
+        position: Kind,
     ) -> Result<bool, String> {
         if depth >= 128 {
             return Err("conditional attribute is nested too deeply".into());
@@ -265,7 +266,8 @@ impl Selector<'_> {
                     let mut keep = true;
                     while tokens.kind() != Kind::RParen {
                         // Nested attributes must still be syntactically and semantically valid.
-                        keep &= self.attribute(tokens, span, active && selected, depth + 1)?;
+                        keep &=
+                            self.attribute(tokens, span, active && selected, depth + 1, position)?;
                         if tokens.take(Kind::Comma).is_none() {
                             break;
                         }
@@ -274,7 +276,56 @@ impl Selector<'_> {
                     Ok(keep)
                 }
             }
+            "derive" => {
+                let start = tokens.tokens[begin].start;
+                tokens.require(Kind::LParen)?;
+                let mut nesting = 1;
+                while nesting != 0 {
+                    match tokens.kind() {
+                        Kind::LParen => nesting += 1,
+                        Kind::RParen => nesting -= 1,
+                        Kind::Eof => return Err("unclosed derive attribute".into()),
+                        _ => {}
+                    }
+                    tokens.at += 1;
+                }
+                let end = tokens.tokens[tokens.at - 1].end;
+                if !matches!(
+                    position,
+                    Kind::StructItem | Kind::EnumItem | Kind::UnionItem
+                ) {
+                    return Err("derive applies to a type declaration".into());
+                }
+                let text = &tokens.text[start as usize..end as usize];
+                let parsed = crate::parse_module(&format!("#[{text}] struct CfgDerive;"));
+                if let Some(diagnostic) = parsed.diags.first() {
+                    return Err(diagnostic.message.clone());
+                }
+                if active {
+                    let derive = parsed
+                        .tree
+                        .root()
+                        .child(Kind::StructItem)
+                        .and_then(|n| n.child(Kind::Bounds))
+                        .ok_or("expected a derive attribute")?;
+                    let base = self.elems.len() as u32;
+                    for e in
+                        &parsed.tree.elems[derive.index() as usize..derive.end_index() as usize]
+                    {
+                        self.elems.push(Elem {
+                            kind: e.kind,
+                            start: span.start + start + e.start.saturating_sub(2),
+                            end: span.start + start + e.end.min(end - start + 2).saturating_sub(2),
+                            next: base + e.next - derive.index(),
+                        });
+                    }
+                }
+                Ok(true)
+            }
             _ => {
+                if depth > 0 && !matches!(name, "path" | "test" | "ignore") {
+                    return Err(format!("unsupported conditional attribute `{name}`"));
+                }
                 // Consume the payload of an ordinary attribute. Preserve its token
                 // spans when cfg_attr copies it into the selected tree.
                 let mut delimiters = Vec::new();
@@ -297,12 +348,31 @@ impl Selector<'_> {
                     }
                     tokens.at += 1;
                 }
-                if active {
-                    if depth > 0 && name == "derive" {
-                        return Err(
-                            "conditional derive is not supported by this compiler yet".into()
-                        );
+                let payload = &tokens.tokens[begin + 1..tokens.at];
+                let string_value = matches!(
+                    payload,
+                    [
+                        Tok { kind: Kind::Eq, .. },
+                        Tok {
+                            kind: Kind::Str,
+                            ..
+                        }
+                    ]
+                );
+                match name {
+                    "test" if !payload.is_empty() => return Err("test takes no arguments".into()),
+                    "path" if !string_value => {
+                        return Err("path expects one string value".into());
                     }
+                    "path" if active && position != Kind::ModItem => {
+                        return Err("path applies to a module".into());
+                    }
+                    "ignore" if !payload.is_empty() && !string_value => {
+                        return Err("ignore takes an optional string reason".into());
+                    }
+                    _ => {}
+                }
+                if active {
                     self.emit_attribute(&tokens.tokens[begin..tokens.at], span.start);
                 }
                 if name == "test" && active {
@@ -348,14 +418,18 @@ impl Selector<'_> {
     ) -> bool {
         let i = self.elems.len();
         let span = node.span();
-        self.elems.push(Elem {
-            kind: node.kind(),
-            start: span.start,
-            end: span.end,
-            next: 0,
-        });
+        let attributed = node.kind() == Kind::AttributedForm;
+        if !attributed {
+            self.elems.push(Elem {
+                kind: node.kind(),
+                start: span.start,
+                end: span.end,
+                next: 0,
+            });
+        }
         let mut selected = parent_selected;
         let mut test_marker = None;
+        let mut saw_derive = false;
         if node.kind() == Kind::CfgExpr {
             let text = node.text(self.text);
             let result = text
@@ -401,16 +475,28 @@ impl Selector<'_> {
                         tokens.require(Kind::Hash)?;
                         tokens.require(Kind::LBracket)?;
                         // Always inspect predicates even when a prior cfg is false.
-                        let include = self.attribute(&mut tokens, attr_span, true, 0)?;
+                        let include =
+                            self.attribute(&mut tokens, attr_span, true, 0, node.kind())?;
                         tokens.require(Kind::RBracket)?;
                         Ok::<_, String>(include)
                     })();
+                    let mut index = start;
+                    while let Some(elem) = self.elems.get(index) {
+                        if elem.kind == Kind::Bounds && std::mem::replace(&mut saw_derive, true) {
+                            self.error(attr_span, "a declaration has one derive list".into());
+                        }
+                        index = self.elems[index].next as usize;
+                    }
                     if self.elems[start..].windows(2).any(|w| {
                         w[0].kind == Kind::Attr
                             && w[1].kind == Kind::Ident
                             && &self.text[w[1].start as usize..w[1].end as usize] == "test"
                     }) {
                         test_marker = Some(attr_span);
+                    }
+                    if attributed && self.elems.len() > start {
+                        self.elems.truncate(start);
+                        self.error(attr_span, "only cfg attributes apply to this form".into());
                     }
                     match result {
                         Ok(include) => selected &= include,
@@ -419,7 +505,30 @@ impl Selector<'_> {
                 } else if child.kind() == Kind::Comma && removed_child {
                     removed_child = false;
                 } else {
-                    removed_child = !self.node(child, selected, Some(node.kind()), parent);
+                    if child.kind() == Kind::Bounds
+                        && matches!(
+                            node.kind(),
+                            Kind::StructItem | Kind::EnumItem | Kind::UnionItem
+                        )
+                        && std::mem::replace(&mut saw_derive, true)
+                    {
+                        self.error(child.span(), "a declaration has one derive list".into());
+                    }
+                    removed_child = !self.node(
+                        child,
+                        selected,
+                        if attributed {
+                            parent
+                        } else {
+                            Some(node.kind())
+                        },
+                        if attributed { grandparent } else { parent },
+                    );
+                    if attributed {
+                        selected &= !removed_child;
+                    } else if removed_child && node.kind() == Kind::ParenExpr {
+                        self.elems[i].kind = Kind::TupleExpr;
+                    }
                 }
             }
         }
@@ -435,8 +544,29 @@ impl Selector<'_> {
             );
         }
         if !selected {
+            if attributed
+                && parent_selected
+                && !matches!(
+                    parent,
+                    Some(
+                        Kind::Args
+                            | Kind::ArrayExpr
+                            | Kind::TupleExpr
+                            | Kind::ParenExpr
+                            | Kind::TuplePat
+                            | Kind::TupleStructPat
+                            | Kind::TupleType
+                            | Kind::FnType
+                            | Kind::ReturnExpr
+                            | Kind::BreakExpr
+                            | Kind::RangeExpr
+                    )
+                )
+            {
+                self.error(span, "configuration removed a required form".into());
+            }
             self.elems.truncate(i);
-        } else {
+        } else if !attributed {
             self.elems[i].next = self.elems.len() as u32;
         }
         selected

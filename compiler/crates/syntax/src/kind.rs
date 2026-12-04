@@ -15,6 +15,11 @@ macro_rules! kinds {
         }
 
         impl Kind {
+            pub(crate) fn from_tag(tag: u8) -> Option<Self> {
+                const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*];
+                ALL.get(usize::from(tag)).copied()
+            }
+
             /// The keyword a word is, if it is one.
             pub fn keyword(word: &str) -> Option<Kind> {
                 match word {
@@ -163,6 +168,7 @@ kinds! {
         // items
         Attr,
         CfgExpr,
+        AttributedForm,
         AbortExpr,
         ModItem,
         Vis,
