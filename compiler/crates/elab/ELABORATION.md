@@ -22,7 +22,7 @@ functions are declared with their bodies still to be written
 
 | Surface | Core |
 |---|---|
-| Fixed-width 8/16/32/64-bit integers, `bool`, `()`; a struct or enum of the program with no generic parameters | `int(width)` or `sint(width)`, `bool`, `()`, the named type. A struct or enum is `plain` when it is not declared `!Discard`, does not implement `Drop`, and every part is plain |
+| Fixed-width 8/16/32/64/128-bit integers, `bool`, `()`; a struct or enum of the program with no generic parameters | `int(width)` or `sint(width)`, `bool`, `()`, the named type. A struct or enum is `plain` when it is not declared `!Discard`, does not implement `Drop`, and every part is plain |
 | An extern declaration | Preserve private C versus unrestricted public export linkage. Extern structs retain qualification and publication. Resolved extern aliases publish target typedefs only when unrestricted public |
 | A function, an associated function, a method | A core function. One in the root module of the first package keeps its name; any other is named by its module's path, `a::b::name`; a method by its type, `Type::name`. File-private duplicates and block-local functions have internal declaration suffixes so their identities survive removal of lexical scopes. Noncapturing block-local functions are collected before their bodies, so forward calls lower normally. A receiver is the parameter `self`, with its mode |
 | `let x = e;`, `let x;` | `var x: T;` and, with a value, the statements computing `e` into `x` |
@@ -351,7 +351,7 @@ entry-prefix proof-statement bridge.
 ### Basic integer operations
 
 Runtime arithmetic, comparisons, remainder, shifts, bitwise operations and
-compound assignments cover u8/u16/u32/u64, i8/i16/i32/i64, usize and isize.
+compound assignments cover u8/u16/u32/u64/u128, i8/i16/i32/i64/i128, usize and isize.
 Target integers retain their source identity while operations use the selected
 32/64-bit width. Unary signed negation is checked subtraction from zero.
 Addition, subtraction and multiplication abort on overflow in both profiles.

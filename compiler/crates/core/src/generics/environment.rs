@@ -716,7 +716,7 @@ impl<'p> Environment<'p> {
                 }
             }
             Ty::Int(n) | Ty::SInt(n) => {
-                if !matches!(n, 8 | 16 | 32 | 64) {
+                if !matches!(n, 8 | 16 | 32 | 64 | 128) {
                     return Err("unsupported fixed integer width".into());
                 }
             }

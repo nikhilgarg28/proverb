@@ -70,3 +70,9 @@ width, including 64-bit multiplication. Signed division guards MIN / -1
 before issuing the native instruction. Division/remainder truncate toward
 zero; signed right shift uses `sshr`, unsigned uses `ushr`. Core establishes
 nonzero divisors, bounded u32 shift counts and the signed remainder exclusion.
+
+The backend represents 128-bit scalars in Cranelift's I128 type. Checked
+multiplication accounts for both 64-bit limbs and cross-product carries.
+Wide division and remainder call the compiler runtime routines supplied
+by the system C linker driver. Wide values do not extend defined extern
+signature eligibility.

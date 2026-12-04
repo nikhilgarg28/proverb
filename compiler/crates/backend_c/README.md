@@ -88,3 +88,8 @@ proverb emit-header core.json > library.h &&
 cc -std=c11 -c library.c -o library.o &&
 cc -std=c11 caller.c library.o -o app
 ```
+
+Programs using `i128` or `u128` require a C compiler with `__int128` and
+checked arithmetic builtins, such as GCC or Clang on x86-64. The extension
+is used for internal values. Constants are built from 64-bit halves, and
+signed shifts use the same explicit finite-bit semantics as narrower types.

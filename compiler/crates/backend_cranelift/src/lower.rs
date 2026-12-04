@@ -185,6 +185,102 @@ impl Lower<'_, '_> {
             }
         }
     }
+    fn wide_constant(&mut self, bits: u128) -> ir::Value {
+        let lo = self.b.ins().iconst(types::I64, bits as i64);
+        let hi = self.b.ins().iconst(types::I64, (bits >> 64) as i64);
+        self.b.ins().iconcat(lo, hi)
+    }
+
+    fn wide_add_sub(&mut self, op: Op, signed: bool, a: ir::Value, b: ir::Value) -> ir::Value {
+        let add = op == Op::Add;
+        let result = if add {
+            self.b.ins().iadd(a, b)
+        } else {
+            self.b.ins().isub(a, b)
+        };
+        let fits = if signed {
+            let signs = self.b.ins().bxor(a, b);
+            // Add can overflow when the signs agree, subtract when they differ.
+            let risky = if add { self.b.ins().bnot(signs) } else { signs };
+            let changed = self.b.ins().bxor(a, result);
+            let overflow = self.b.ins().band(risky, changed);
+            self.b
+                .ins()
+                .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, overflow, 0)
+        } else if add {
+            self.b
+                .ins()
+                .icmp(IntCC::UnsignedGreaterThanOrEqual, result, a)
+        } else {
+            self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, a, b)
+        };
+        self.require(fits, if add { 0 } else { 1 });
+        result
+    }
+
+    fn wide_mul(&mut self, signed: bool, mut a: ir::Value, mut b: ir::Value) -> ir::Value {
+        let negative = if signed {
+            let sa = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, a, 0);
+            let sb = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, b, 0);
+            let na = self.b.ins().ineg(a);
+            let nb = self.b.ins().ineg(b);
+            a = self.b.ins().select(sa, na, a);
+            b = self.b.ins().select(sb, nb, b);
+            Some(self.b.ins().bxor(sa, sb))
+        } else {
+            None
+        };
+        let (a_lo, a_hi) = self.b.ins().isplit(a);
+        let (b_lo, b_hi) = self.b.ins().isplit(b);
+        // The high×high term starts at bit 128. Cross products may occupy
+        // only the high limb and must fit there together with the low carry.
+        let a_hi_nonzero = self.b.ins().icmp_imm_s(IntCC::NotEqual, a_hi, 0);
+        let b_hi_nonzero = self.b.ins().icmp_imm_s(IntCC::NotEqual, b_hi, 0);
+        let mut overflow = self.b.ins().band(a_hi_nonzero, b_hi_nonzero);
+        let lo = self.b.ins().imul(a_lo, b_lo);
+        let carry = self.b.ins().umulhi(a_lo, b_lo);
+        let (cross_a, oa) = self.b.ins().umul_overflow(a_lo, b_hi);
+        let (cross_b, ob) = self.b.ins().umul_overflow(a_hi, b_lo);
+        let (hi, oc) = self.b.ins().uadd_overflow(carry, cross_a);
+        let (hi, od) = self.b.ins().uadd_overflow(hi, cross_b);
+        for flag in [oa, ob, oc, od] {
+            overflow = self.b.ins().bor(overflow, flag);
+        }
+        let fits = self.b.ins().icmp_imm_s(IntCC::Equal, overflow, 0);
+        self.require(fits, 2);
+        let magnitude = self.b.ins().iconcat(lo, hi);
+        if let Some(negative) = negative {
+            let max = self.wide_constant(i128::MAX as u128);
+            let min_magnitude = self.wide_constant(1u128 << 127);
+            let limit = self.b.ins().select(negative, min_magnitude, max);
+            let fits = self
+                .b
+                .ins()
+                .icmp(IntCC::UnsignedLessThanOrEqual, magnitude, limit);
+            self.require(fits, 2);
+            let negated = self.b.ins().ineg(magnitude);
+            self.b.ins().select(negative, negated, magnitude)
+        } else {
+            magnitude
+        }
+    }
+
+    fn wide_div_rem(&mut self, op: Op, signed: bool, a: ir::Value, b: ir::Value) -> ir::Value {
+        if signed && op == Op::Div {
+            let min = self.wide_constant(i128::MIN as u128);
+            let x = self.b.ins().icmp(IntCC::NotEqual, a, min);
+            let y = self.b.ins().icmp_imm_s(IntCC::NotEqual, b, -1);
+            let valid = self.b.ins().bor(x, y);
+            self.require(valid, 8);
+        }
+        // Core proves nonzero divisors and the signed remainder exclusion.
+        let idx = 2 * usize::from(op == Op::Mod) + usize::from(signed);
+        let decl = &self.shared.imports.wide_div_rem.as_ref().unwrap()[idx];
+        let reference = self.reference(decl);
+        let call = self.b.ins().call(reference, &[a, b]);
+        self.b.inst_results(call)[0]
+    }
+
     fn operand(&mut self, o: Operand) -> Value {
         match o {
             Operand::Integer {
@@ -198,10 +294,12 @@ impl Lower<'_, '_> {
                     Type::Integer { bits, signed }
                 });
                 let scalar = self.scalar(ty).unwrap();
-                Value {
-                    ty,
-                    value: self.b.ins().iconst(scalar, value as i64),
-                }
+                let value = if bits == 128 {
+                    self.wide_constant(value.bits())
+                } else {
+                    self.b.ins().iconst(scalar, value.bits() as i64)
+                };
+                Value { ty, value }
             }
             Operand::Function(id) => {
                 let f = &self.shared.p.functions[id];
@@ -500,6 +598,13 @@ impl Lower<'_, '_> {
                     _ => 32,
                 };
                 let (value, ty) = match op {
+                    Op::Add | Op::Sub if bits == 128 => {
+                        (self.wide_add_sub(*op, signed, a, b), operand_ty)
+                    }
+                    Op::Mul if bits == 128 => (self.wide_mul(signed, a, b), operand_ty),
+                    Op::Div | Op::Mod if bits == 128 => {
+                        (self.wide_div_rem(*op, signed, a, b), operand_ty)
+                    }
                     Op::Add | Op::Sub | Op::Mul => {
                         let (value, overflow) = match (op, signed) {
                             (Op::Add, true) => self.b.ins().sadd_overflow(a, b),

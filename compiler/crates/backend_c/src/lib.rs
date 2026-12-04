@@ -20,6 +20,7 @@ fn representation(p: &Program, ty: TypeId) -> String {
         return "void".into();
     }
     match p.types[ty.0] {
+        Type::Integer { bits: 128, signed } => if signed { "pv_i128" } else { "pv_u128" }.into(),
         Type::Integer { bits, signed } => format!("{}int{bits}_t", if signed { "" } else { "u" }),
         Type::U32 => "uint32_t".into(),
         Type::Bool => "bool".into(),
@@ -175,6 +176,12 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     let options = prepared.options();
     let mut out = String::from(RUNTIME);
     integer_helpers(p, &mut out);
+    if p.types
+        .iter()
+        .any(|ty| matches!(ty, Type::Integer { bits: 128, .. }))
+    {
+        out.push_str(WIDE_INTEGER_HELPERS);
+    }
     target_assertions(p, &mut out);
     for i in 0..p.structs.len() {
         if p.types
@@ -392,6 +399,56 @@ fn integer_helpers(p: &Program, out: &mut String) {
         }
     }
 }
+
+// Require the extension only for programs with 128-bit storage or values.
+// Unsigned arithmetic gives finite-bit shifts; decode every negative result
+// without a cast whose mathematical value is outside the signed range.
+const WIDE_INTEGER_HELPERS: &str = r#"
+#ifndef __SIZEOF_INT128__
+#error "Proverb 128-bit integers require C compiler support for __int128"
+#endif
+__extension__ typedef unsigned __int128 pv_u128;
+__extension__ typedef __int128 pv_i128;
+#define PV_I128_MAX ((pv_i128)(((pv_u128)1 << 127) - 1))
+#define PV_I128_MIN (-PV_I128_MAX - 1)
+static inline pv_i128 pv_decode_i128(pv_u128 x) {
+    return x <= (pv_u128)PV_I128_MAX ? (pv_i128)x : -1 - (pv_i128)(~x);
+}
+#define PV_WIDE_CHECKED(tag, ty) \
+static inline ty pv_add_##tag(ty a, ty b) { \
+    ty r; if (__builtin_add_overflow(a, b, &r)) pv_abort("integer addition overflow"); return r; \
+} \
+static inline ty pv_sub_##tag(ty a, ty b) { \
+    ty r; if (__builtin_sub_overflow(a, b, &r)) pv_abort("integer subtraction overflow"); return r; \
+} \
+static inline ty pv_mul_##tag(ty a, ty b) { \
+    ty r; if (__builtin_mul_overflow(a, b, &r)) pv_abort("integer multiplication overflow"); return r; \
+}
+PV_WIDE_CHECKED(u128, pv_u128)
+PV_WIDE_CHECKED(i128, pv_i128)
+#undef PV_WIDE_CHECKED
+static inline pv_u128 pv_div_u128(pv_u128 a, pv_u128 b) { return a / b; }
+static inline pv_i128 pv_div_i128(pv_i128 a, pv_i128 b) {
+    if (a == PV_I128_MIN && b == -1) pv_abort("integer division overflow");
+    return a / b;
+}
+static inline pv_u128 pv_mod_u128(pv_u128 a, pv_u128 b) { return a % b; }
+static inline pv_i128 pv_mod_i128(pv_i128 a, pv_i128 b) { return a % b; }
+static inline pv_u128 pv_shl_u128(pv_u128 a, uint32_t count) { return a << count; }
+static inline pv_u128 pv_shr_u128(pv_u128 a, uint32_t count) { return a >> count; }
+static inline pv_i128 pv_shl_i128(pv_i128 a, uint32_t count) { return pv_decode_i128((pv_u128)a << count); }
+static inline pv_i128 pv_shr_i128(pv_i128 a, uint32_t count) {
+    return a < 0 ? -1 - (pv_i128)((pv_u128)(-(a + 1)) >> count) : (pv_i128)((pv_u128)a >> count);
+}
+static inline pv_u128 pv_band_u128(pv_u128 a, pv_u128 b) { return a & b; }
+static inline pv_u128 pv_bor_u128(pv_u128 a, pv_u128 b) { return a | b; }
+static inline pv_u128 pv_bxor_u128(pv_u128 a, pv_u128 b) { return a ^ b; }
+static inline pv_i128 pv_band_i128(pv_i128 a, pv_i128 b) { return pv_decode_i128((pv_u128)a & (pv_u128)b); }
+static inline pv_i128 pv_bor_i128(pv_i128 a, pv_i128 b) { return pv_decode_i128((pv_u128)a | (pv_u128)b); }
+static inline pv_i128 pv_bxor_i128(pv_i128 a, pv_i128 b) { return pv_decode_i128((pv_u128)a ^ (pv_u128)b); }
+#undef PV_I128_MAX
+#undef PV_I128_MIN
+"#;
 
 /// Add a host launcher only for an entry selected before erasure. The ordinary
 /// Proverb main keeps internal linkage; this adapter has no caller obligations.

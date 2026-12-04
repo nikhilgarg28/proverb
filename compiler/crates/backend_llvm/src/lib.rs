@@ -68,7 +68,7 @@ declare { i32, i1 } @llvm.uadd.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.usub.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     );
-    for bits in [8, 16, 32, 64] {
+    for bits in [8, 16, 32, 64, 128] {
         for sign in ["s", "u"] {
             if bits == 32 && sign == "u" {
                 continue;
@@ -132,9 +132,9 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         let stride = layouts[element.0].size as usize;
         for (i, v) in s.init.iter().enumerate() {
             let bits = match v {
-                Operand::U32(n) => u64::from(*n),
-                Operand::Integer { value, .. } => *value as u64,
-                Operand::Bool(b) => u64::from(*b),
+                Operand::U32(n) => u128::from(*n),
+                Operand::Integer { value, .. } => value.bits(),
+                Operand::Bool(b) => u128::from(*b),
                 Operand::Unit => 0,
                 _ => return Err("unsupported LLVM static initializer".into()),
             };

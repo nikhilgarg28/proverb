@@ -30,7 +30,7 @@ pub struct Lexed {
 }
 
 const INT_SUFFIXES: &[&str] = &[
-    "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize",
+    "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
 ];
 const FLOAT_SUFFIXES: &[&str] = &["f32", "f64"];
 
@@ -229,7 +229,7 @@ impl Lexer<'_> {
                         span,
                         "not a number's type",
                     )
-                    .help("the types are `u8`, `u16`, `u32`, `u64`, `usize`, `i8`, `i16`, `i32`, `i64`, `isize`, `f32` and `f64`")
+                    .help("the types are `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `f32` and `f64`")
                 };
                 self.error(d);
             }

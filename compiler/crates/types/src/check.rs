@@ -24,9 +24,9 @@ pub(crate) enum Suffix {
     Float(u8),
 }
 
-/// The value of an integer literal and its suffix. `None` if the value
-/// does not fit in 128 bits.
-pub(crate) fn int_value(text: &str) -> Option<(i128, Option<Suffix>)> {
+/// Keep the suffix even when the magnitude exceeds u128, so the range
+/// diagnostic can name the written type.
+fn integer_literal(text: &str) -> Option<(Option<u128>, Option<Suffix>)> {
     let s: String = text.chars().filter(|c| *c != '_').collect();
     let (radix, body) = if let Some(r) = s.strip_prefix("0x") {
         (16, r)
@@ -49,8 +49,12 @@ pub(crate) fn int_value(text: &str) -> Option<(i128, Option<Suffix>)> {
         "f64" => Some(Suffix::Float(64)),
         s => Some(Suffix::Int(IntTy::from_name(s)?)),
     };
-    let value = i128::from_str_radix(digits, radix).ok()?;
-    Some((value, suffix))
+    Some((u128::from_str_radix(digits, radix).ok(), suffix))
+}
+
+pub(crate) fn int_value(text: &str) -> Option<(u128, Option<Suffix>)> {
+    let (value, suffix) = integer_literal(text)?;
+    Some((value?, suffix))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -222,7 +226,7 @@ struct Fcx<'c, 'r> {
     diags: Vec<(FileId, Diagnostic)>,
     /// integer literals to hold to their type's range: where, the type,
     /// the value with its sign
-    literals: Vec<(Span, Ty, i128)>,
+    literals: Vec<(Span, Ty, Option<u128>, bool)>,
     /// negations to hold to signed types
     negations: Vec<(Span, Ty)>,
     /// the expression about to be checked is the function's result: the
@@ -729,7 +733,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if n.kind() == K::Lit
             && let Some(tok) = n.child(K::Int)
             && let Some((value, Some(Suffix::Int(_)))) = int_value(tok.text(self.text))
-            && (to.min(self.cx.sigs.target)..=to.max(self.cx.sigs.target)).contains(&value)
+            && value <= to.max(self.cx.sigs.target)
         {
             let text = tok.text(self.text);
             // the suffix starts at its letter; no digit of any radix is `i` or `u`
@@ -875,11 +879,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             *done = true;
         }
         // a literal must fit in its type
-        for (span, ty, value) in std::mem::take(&mut self.literals) {
+        for (span, ty, value, negative) in std::mem::take(&mut self.literals) {
             // a negative unsigned number is reported as a negation
             if let Kind::Int(t) = self.kind(ty)
-                && (value < t.min(self.cx.sigs.target) || value > t.max(self.cx.sigs.target))
-                && !(value < 0 && !t.signed())
+                && !value.is_some_and(|n| t.fits_literal(n, negative, self.cx.sigs.target))
+                && (!negative || t.signed())
             {
                 let text = &self.text[span.start as usize..span.end as usize];
                 let mut d = Diagnostic::new(
@@ -900,10 +904,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         "nothing in the function says which integer type it is, so it is an `i32`",
                     );
                     if let Some(wider) =
-                        [IntTy::U32, IntTy::I64, IntTy::U64].into_iter().find(|w| {
-                            (w.min(self.cx.sigs.target)..=w.max(self.cx.sigs.target))
-                                .contains(&value)
-                        })
+                        [IntTy::U32, IntTy::I64, IntTy::U64, IntTy::I128, IntTy::U128]
+                            .into_iter()
+                            .find(|w| {
+                                value.is_some_and(|n| {
+                                    w.fits_literal(n, negative, self.cx.sigs.target)
+                                })
+                            })
                     {
                         d = d.fix(
                             format!("give it a type that holds it, such as `{}`", wider.name()),
@@ -1875,19 +1882,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if text.starts_with("b'") {
             return self.mk(Kind::Int(IntTy::U8));
         }
-        let parsed = int_value(text);
+        let parsed = integer_literal(text);
         let ty = match parsed.and_then(|(_, s)| s) {
             Some(Suffix::Int(t)) => self.mk(Kind::Int(t)),
             Some(Suffix::Float(w)) => self.mk(Kind::Float(w)),
             None => self.fresh(VarKind::Int),
         };
-        let value = match parsed {
-            Some((v, _)) if negated.is_some() => -v,
-            Some((v, _)) => v,
-            None => i128::MAX,
-        };
-        self.literals
-            .push((negated.unwrap_or(tok.span()), ty, value));
+        self.literals.push((
+            negated.unwrap_or(tok.span()),
+            ty,
+            parsed.and_then(|(value, _)| value),
+            negated.is_some(),
+        ));
         ty
     }
 

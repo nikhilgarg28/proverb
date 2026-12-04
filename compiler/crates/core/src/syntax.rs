@@ -123,6 +123,58 @@ pub enum Operand {
     Unit,
 }
 
+/// A mathematical runtime integer, including values above i128::MAX.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum IntegerValue {
+    Signed(i128),
+    Unsigned(u128),
+}
+
+impl IntegerValue {
+    pub fn parse(text: &str, signed: bool) -> Option<Self> {
+        if signed {
+            text.parse().ok().map(Self::Signed)
+        } else {
+            text.parse().ok().map(Self::Unsigned)
+        }
+    }
+
+    pub fn signed_min(bits: u32) -> i128 {
+        i128::MIN >> (128 - bits)
+    }
+
+    pub fn unsigned_max(bits: u32) -> u128 {
+        u128::MAX >> (128 - bits)
+    }
+
+    pub fn fits(self, bits: u32, signed: bool) -> bool {
+        match self {
+            Self::Signed(n) if signed => {
+                (Self::signed_min(bits)..=!Self::signed_min(bits)).contains(&n)
+            }
+            Self::Unsigned(n) if !signed => n <= Self::unsigned_max(bits),
+            _ => false,
+        }
+    }
+
+    pub fn bits(self) -> u128 {
+        match self {
+            Self::Signed(n) => n as u128,
+            Self::Unsigned(n) => n,
+        }
+    }
+}
+
+impl std::fmt::Display for IntegerValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Signed(n) => n.fmt(f),
+            Self::Unsigned(n) => n.fmt(f),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Arg {
     Val(Operand),

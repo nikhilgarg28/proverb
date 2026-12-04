@@ -54,8 +54,29 @@ impl Emit<'_> {
                 signed,
                 value,
             } => {
-                if signed && value < 0 {
-                    format!("(-INT{bits}_C({}) - INT{bits}_C(1))", -(value + 1))
+                if bits == 128 {
+                    let raw = value.bits();
+                    let high = (raw >> 64) as u64;
+                    let low = raw as u64;
+                    if let IntegerValue::Signed(n) = value
+                        && n < 0
+                    {
+                        // Construct the representable magnitude minus one, then
+                        // negate and subtract one. This is a constant expression.
+                        let m = (-(n + 1)) as u128;
+                        format!(
+                            "(-((pv_i128)(((pv_u128)UINT64_C({}) << 64) | UINT64_C({}))) - 1)",
+                            (m >> 64) as u64,
+                            m as u64
+                        )
+                    } else {
+                        let ty = if signed { "pv_i128" } else { "pv_u128" };
+                        format!("(({ty})(((pv_u128)UINT64_C({high}) << 64) | UINT64_C({low})))")
+                    }
+                } else if let IntegerValue::Signed(n) = value
+                    && n < 0
+                {
+                    format!("(-INT{bits}_C({}) - INT{bits}_C(1))", -(n + 1))
                 } else {
                     format!("{}INT{bits}_C({value})", if signed { "" } else { "U" })
                 }

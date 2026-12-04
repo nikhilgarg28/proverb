@@ -15,7 +15,7 @@ fn verify_program(p: &Program, threads: usize) -> Result<()> {
         }
         match t {
             Type::Integer { bits, signed }
-                if !matches!(bits, 8 | 16 | 32 | 64) || (*bits == 32 && !signed) =>
+                if !matches!(bits, 8 | 16 | 32 | 64 | 128) || (*bits == 32 && !signed) =>
             {
                 return Err(format!("type {i}: invalid or noncanonical integer type"));
             }
@@ -269,12 +269,10 @@ impl Verify<'_> {
                 signed,
                 value,
             } => {
-                if !matches!(bits, 8 | 16 | 32 | 64) {
+                if !matches!(bits, 8 | 16 | 32 | 64 | 128) {
                     return Err("invalid integer width".into());
                 }
-                let low = if signed { -(1i128 << (bits - 1)) } else { 0 };
-                let high = 1i128 << (bits - u32::from(signed));
-                if value < low || value >= high {
+                if !value.fits(bits, signed) {
                     return Err("integer constant is out of range".into());
                 }
                 self.ty(if bits == 32 && !signed {

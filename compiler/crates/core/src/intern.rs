@@ -227,6 +227,26 @@ known! {
     BAND_I64 = 108 "band_i64",
     BOR_I64 = 109 "bor_i64",
     BXOR_I64 = 110 "bxor_i64",
+    ADD_U128 = 111 "add_u128",
+    SUB_U128 = 112 "sub_u128",
+    MUL_U128 = 113 "mul_u128",
+    DIV_U128 = 114 "div_u128",
+    MOD_U128 = 115 "mod_u128",
+    SHL_U128 = 116 "shl_u128",
+    SHR_U128 = 117 "shr_u128",
+    BAND_U128 = 118 "band_u128",
+    BOR_U128 = 119 "bor_u128",
+    BXOR_U128 = 120 "bxor_u128",
+    ADD_I128 = 121 "add_i128",
+    SUB_I128 = 122 "sub_i128",
+    MUL_I128 = 123 "mul_i128",
+    DIV_I128 = 124 "div_i128",
+    MOD_I128 = 125 "mod_i128",
+    SHL_I128 = 126 "shl_i128",
+    SHR_I128 = 127 "shr_i128",
+    BAND_I128 = 128 "band_i128",
+    BOR_I128 = 129 "bor_i128",
+    BXOR_I128 = 130 "bxor_i128",
 
 }
 
@@ -234,11 +254,15 @@ impl Name {
     /// Explicit width/sign encoding of a finite integer primitive.
     pub fn integer_op(self) -> Option<(Name, u32, bool)> {
         let i = self.0.checked_sub(31)?;
-        if i >= 80 {
+        if i >= 100 {
             return None;
         }
         let base = [ADD, SUB, MUL, DIV, MOD, SHL32, SHR32, BAND, BOR, BXOR][(i % 10) as usize];
-        Some((base, [8, 16, 32, 64][((i / 10) % 4) as usize], i >= 40))
+        if i >= 80 {
+            Some((base, 128, i >= 90))
+        } else {
+            Some((base, [8, 16, 32, 64][((i / 10) % 4) as usize], i >= 40))
+        }
     }
 }
 
@@ -261,6 +285,7 @@ pub fn integer_op(name: &str) -> Option<(&str, u32, bool)> {
         "16" => 16,
         "32" => 32,
         "64" => 64,
+        "128" => 128,
         _ => return None,
     };
     Some((op, bits, signed))

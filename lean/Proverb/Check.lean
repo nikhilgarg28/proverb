@@ -364,7 +364,7 @@ def Env.paramMode (env : Env) (x : String) : Option Mode :=
 /-- core.check.move and core.check.copy. Returns the value's term and type. -/
 def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
   | .integer bits signed value =>
-      let widthOK := [8, 16, 32, 64].contains bits
+      let widthOK := [8, 16, 32, 64, 128].contains bits
       let low : Int := if signed then -(2 ^ (bits - 1) : Int) else 0
       let high : Int := if signed then 2 ^ (bits - 1) else 2 ^ bits
       if !widthOK || value < low || value >= high then err "integer literal is outside its resolved type" else
@@ -603,8 +603,8 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
       let shift := base == "shl" || base == "shr" || base == "shl32" || base == "shr32"
       if (if shift && typed.isSome then tyy != .int 32 else tyx != tyy) then err s!"{op}: operands differ in type" else
       let numeric := match tyx with
-        | .int w => [8,16,32,64].contains w
-        | .sint w => [8,16,32,64].contains w
+        | .int w => [8,16,32,64,128].contains w
+        | .sint w => [8,16,32,64,128].contains w
         | .targetInt w _ => [32,64].contains w
         | _ => false
       let res ← if ["eq", "lt", "ne"].contains op && (numeric || tyx == .bool) then pure Ty.bool
