@@ -953,3 +953,53 @@ The initial checkpoint before inferred-type normalization is retained separately
 These are compiler measurements, not generated runtime speed. P2 still needs
 conditional runtime/proof values and further condition forms; P3–P9 and the
 parent reconciliation task remain open.
+
+
+### 2026-12-04, P2 conditional runtime/proof values
+
+Proof-valued `if` expressions now lower the selected runtime arm and export its
+checked result. They compose with nested blocks, else-if, runtime call conditions,
+earlier joins, early returns and explicit kept-proof assignments inside loops.
+New named values at a join are reconstructed from checked all-predecessor facts
+in their recorded lexical owner; restoring the pre-fork environment alone lost
+these newly declared values. Anonymous facts and rewrites remain lexical.
+
+Every explicit proof result leaf is registered before lowering and must appear
+exactly once at its actual source boundary, with the declared destination.
+Coverage rejects missing, duplicated and misdirected exports even when the
+proof is unused. A returning branch contributes no continuing result. No runtime
+proof fields, counters, copying or additional core assumptions are introduced.
+The independent Lean model composes runtime calls, explicit branch exports and
+shared witness transport, and rejects missing/forged witnesses on either arm.
+
+All 160 logical tests and 24 generic execution tests pass, as do formatting and
+workspace clippy. The final expanded execution fixture also passes through
+sanitized C, Cranelift and LLVM in both profiles; it covers a real loop backedge,
+a direct loop exit, early return, nested conditional values and observable runtime
+prefix mutation. Mutation tests detect omitted value-leaf coverage, a joined
+binding assigned to the wrong lexical owner and unchecked branch witnesses.
+Original checks are restored and the focused source, marker and independent
+Lean control/join/conditional tests pass. Full workspace/core/Lean random checks
+passed at preceding d8d6c9f; core kernel/model logic is unchanged in this increment.
+Current actual-kernel comparison checks 6,511 terms/2,210 accepted plus 210
+direct-context prefixes; source-scope comparison checks 4,020 requests/2,012
+accepted. Both report zero disagreements. Repository checks retain zero errors
+and two existing warnings. No preservation theorem is claimed.
+
+`perf/generic-proof-conditional.json` retains twelve identical accepted workloads
+and a thirteenth newly accepted source fixture. The existing workloads change
+-0.124% to +0.475% elaboration instructions, including -0.006% on the seven-loop
+stress case. The new fixture costs 465,230,079 instructions with a three-sample
+elaboration median of 106.8 ms. Its baseline exits with errors; that rejection's
+cost is not comparable checking work. Whole-source verdicts, exact sources,
+frozen d8d6c9f/head hashes and raw samples are retained.
+
+P2 continues with further condition-fact forms. Effectful Boolean call conditions
+already compile in the represented path, but re-running such a call cannot name
+its old result as a stable logical fact. P5 also needs to propagate divergence
+from a let initializer: `fn f(c:bool)->u32 { let h:@True = if c { return 1; }
+else { return 2; }; }` currently reports a missing return value. The conditional
+lowerer handles the paths, but its positive test currently needs an unreachable
+scalar tail to get through that independent frontend gap. Proof-valued alias
+tails, broader models and ownership limitations retain their recorded tasks.
+P2–P9 and the parent task remain open.

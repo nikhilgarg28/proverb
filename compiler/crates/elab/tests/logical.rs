@@ -2750,3 +2750,50 @@ fn compound_historical_captures_reach_checked_source_and_keep_known_conjuncts() 
         elaborate(&source.replace("        evidence = learned(old, version);", ""));
     assert!(!diagnostics.is_empty(), "missing named updates must reject");
 }
+
+#[test]
+fn conditional_proof_values_check_every_arm_and_export_only_the_result() {
+    let prelude = format!(
+        "{RUNTIME_POST} fn learn(n:u32)->u32 gives(@(model(n) === n)) {{ rewrite model(n) => n using unfold!(model(n)); n }}"
+    );
+    for body in [
+        "fn choice(b:bool)->bool { b } let h = if choice(b) { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; prove(model(n) === n) by h; n",
+        "let count = if c { 3u32 } else { 7u32 }; let h = if b { let y=learn(count); prove(model(count) === count) } else { let y=learn(count); prove(model(count) === count) }; prove(model(count) === count) by h; n",
+        "let h = if b { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; prove(model(n) === n) by h; n",
+        "let h = if b { return n; } else { let y=learn(n); prove(model(n) === n) }; prove(model(n) === n) by h; n",
+        "let h = if b { let y=learn(n); prove(model(n) === n) } else { return n; }; prove(model(n) === n) by h; n",
+        "let h = if b { let y=learn(n); prove(model(n) === n) } else if c { let y=learn(n); { prove(model(n) === n) } } else { return n; }; prove(model(n) === n) by h; n",
+        "let h: @(model(n) === n) = if b { let y=learn(n); _ } else { let y=learn(n); _ }; prove(model(n) === n) by h; n",
+        "let h = { let ignored=keep(n); if b { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) } }; prove(model(n) === n) by h; n",
+        "let mut old=n; let h=if b { let y=learn(old); prove(model(old) === old) } else { let y=learn(old); prove(model(old) === old) }; old=9; prove(model(n) === n) by h; n",
+        "let mut h: @(model(n) === n) = { rewrite model(n) => n using unfold!(model(n)); _ }; h = if b { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; prove(model(n) === n) by h; n",
+        "if b { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; n",
+        // P5 still needs divergence propagation from a let initializer into the enclosing block.
+        "let h: @(model(n) === n) = if b { return n; } else { return n; }; n",
+    ] {
+        let (core, diagnostics) = elaborate(&format!(
+            "{prelude} fn f(n:u32,b:bool,c:bool)->u32 {{ {body} }}"
+        ));
+        assert!(diagnostics.is_empty(), "{body}\n{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+    for body in [
+        "let h = if b { let y=learn(n); prove(model(n) === n) } else { let y=keep(n); prove(model(n) === n) }; n",
+        "let h = if b { let y=keep(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; n",
+        "let h = if b { let bad: @(false) = _; let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; n",
+        "let h = if b { let y=learn(n); prove(model(n) === n) } else { let bad: @(false) = _; let y=learn(n); prove(model(n) === n) }; n",
+        "if b { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; prove(model(n) === n); n",
+        "{ let h = if b { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; }; prove(model(n) === n); n",
+        "let h: @(model(n) === n) = if b { let y=learn(n); _ } else { let y=keep(n); _ }; n",
+        "let mut old=n; let h=if b { let y=learn(old); prove(model(old) === old) } else { let y=learn(old); prove(model(old) === old) }; old=9; prove(model(old) === old) by h; n",
+        "let h = if b { return n; prove(false) } else { let y=learn(n); prove(model(n) === n) }; n",
+    ] {
+        let (_, diagnostics) = elaborate(&format!(
+            "{prelude} fn f(n:u32,b:bool,c:bool)->u32 {{ {body} }}"
+        ));
+        assert!(!diagnostics.is_empty(), "unexpectedly accepted {body}");
+    }
+    let (core, diagnostics) = elaborate(include_str!("generic-conditional-proofs.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}

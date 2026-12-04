@@ -40,6 +40,8 @@ pub(super) fn boundary(
 pub(crate) struct Markers {
     owned: HashMap<String, ProofEvent>,
     sources: FastSet<u32>,
+    exports: HashMap<u32, (u32, FastSet<u32>)>,
+    exported: FastSet<(u32, u32)>,
 }
 
 pub(super) struct Site {
@@ -69,13 +71,28 @@ impl Markers {
         event: ProofEvent,
         taken: &mut FastSet<String>,
     ) -> Result<Stmt, String> {
-        if let ProofEvent::Statement(source)
-        | ProofEvent::Export {
-            statement: source, ..
-        } = event
-            && !self.sources.insert(source)
-        {
-            return Err("a source proof was mapped more than once".into());
+        match event {
+            ProofEvent::Statement(source) if !self.sources.insert(source) => {
+                return Err("a source proof was mapped more than once".into());
+            }
+            ProofEvent::Export {
+                statement,
+                value,
+                target,
+            } => {
+                let Some((owner, leaves)) = self.exports.get(&statement) else {
+                    return Err("a proof export has no declared value leaves".into());
+                };
+                if *owner != target || !leaves.contains(&value) {
+                    return Err(
+                        "a proof export differs from its declared value or destination".into(),
+                    );
+                }
+                if !self.exported.insert((statement, value)) {
+                    return Err("a source proof value was mapped more than once".into());
+                }
+            }
+            _ => {}
         }
         let mut serial = self.owned.len();
         let name = loop {
@@ -89,8 +106,38 @@ impl Markers {
         Ok(Stmt::Var(name, CTy::Unit))
     }
 
+    pub fn begin_exports(
+        &mut self,
+        source: u32,
+        target: u32,
+        values: Vec<u32>,
+    ) -> Result<(), String> {
+        if !self.sources.insert(source) {
+            return Err("a source proof was mapped more than once".into());
+        }
+        let count = values.len();
+        let leaves: FastSet<_> = values.into_iter().collect();
+        if leaves.len() != count {
+            return Err("a source proof has duplicate value leaves".into());
+        }
+        self.exports.insert(source, (target, leaves));
+        Ok(())
+    }
+
     pub fn has_source(&self, source: u32) -> bool {
         self.sources.contains(&source)
+            && self.exports.get(&source).is_none_or(|(_, leaves)| {
+                leaves
+                    .iter()
+                    .all(|value| self.exported.contains(&(source, *value)))
+            })
+    }
+
+    fn complete(&self) -> Result<(), String> {
+        if self.sources.iter().any(|source| !self.has_source(*source)) {
+            return Err("a source proof value was not mapped to its runtime boundary".into());
+        }
+        Ok(())
     }
 
     /// Source scopes are preserved through runtime cleanup by private markers,
@@ -99,6 +146,7 @@ impl Markers {
         self,
         body: Stmt,
     ) -> Result<proverb_core::source_fact_scope::Code, String> {
+        self.complete()?;
         use proverb_core::source_fact_scope::{Case, Code};
         struct Strip {
             owned: HashMap<String, ProofEvent>,
@@ -257,6 +305,7 @@ impl Markers {
     }
 
     pub(super) fn strip(self, code: Vec<Stmt>) -> Result<Stripped, String> {
+        self.complete()?;
         if self.owned.is_empty() {
             return Ok(Stripped {
                 code,
@@ -390,37 +439,34 @@ mod tests {
     }
 
     #[test]
-    fn proof_export_and_statement_share_one_source_identity() {
+    fn proof_exports_cover_every_declared_value_once() {
+        let export = |value, target| ProofEvent::Export {
+            statement: 17,
+            value,
+            target,
+        };
         let mut markers = Markers::default();
         let mut taken = FastSet::default();
-        markers
-            .insert(
-                ProofEvent::Export {
-                    statement: 17,
-                    value: 23,
-                    target: 0,
-                },
-                &mut taken,
-            )
-            .unwrap();
-        assert!(markers.has_source(17));
+        assert!(markers.insert(export(23, 0), &mut taken).is_err());
+        markers.begin_exports(17, 0, vec![23, 24]).unwrap();
+        assert!(!markers.has_source(17));
+        let first = markers.insert(export(23, 0), &mut taken).unwrap();
+        assert!(!markers.has_source(17));
+        assert!(markers.insert(export(23, 0), &mut taken).is_err());
+        assert!(markers.insert(export(24, 1), &mut taken).is_err());
+        assert!(markers.insert(export(25, 0), &mut taken).is_err());
         assert!(
             markers
                 .insert(ProofEvent::Statement(17), &mut taken)
                 .is_err()
         );
-        assert!(
-            markers
-                .insert(
-                    ProofEvent::Export {
-                        statement: 17,
-                        value: 24,
-                        target: 0
-                    },
-                    &mut taken
-                )
-                .is_err()
-        );
+        let second = markers.insert(export(24, 0), &mut taken).unwrap();
+        assert!(markers.has_source(17));
+        assert!(markers.strip(vec![first, second]).is_ok());
+        let mut incomplete = Markers::default();
+        incomplete.begin_exports(17, 0, vec![23, 24]).unwrap();
+        let one = incomplete.insert(export(23, 0), &mut taken).unwrap();
+        assert!(incomplete.strip(vec![one]).is_err());
     }
 
     #[test]

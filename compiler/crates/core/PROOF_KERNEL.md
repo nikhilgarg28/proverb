@@ -278,6 +278,12 @@ Neither adapter adds an axiom or makes a certificate from unchecked inference.
 Mixed proof-valued blocks execute their runtime prefix before checking the final
 value. Only an explicitly exported proof survives the initializer's lexical
 scope; anonymous facts and rewrites do not. Pure logical blocks keep their own
-logical evaluator. Conditional proof values containing runtime code, proof-valued
-alias tails without frontend metadata and effectful condition expressions retain
-the gaps tracked in `issues/generic-proof-completion.md`.
+logical evaluator. Conditional proof values may run a runtime prefix in each
+arm, return early, nest, or update a kept proof. A branch join admits the named
+result only from all continuing predecessors. Coverage maps every explicit value
+leaf to exactly one source boundary; omitted, duplicate or misdirected exports
+reject even if their result is unused. New joined bindings retain their recorded
+lexical owner, while anonymous facts and rewrites still end with their blocks.
+Proof-valued alias tails without frontend metadata, further condition-fact forms
+and divergence propagation from let initializers retain the gaps tracked in
+`issues/generic-proof-completion.md`.

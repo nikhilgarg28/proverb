@@ -58,3 +58,57 @@ pub(super) fn event(statement: Node<'_>, target: u32, ty: Term, proof: Term) -> 
         proof,
     })
 }
+
+/// A conditional initializer creates its binding inside the arms, after the
+/// saved pre-fork lexical environment. Recover only named facts admitted by the
+/// checked all-predecessor join, placing them in their recorded active owner.
+pub(super) fn restore_joined(
+    cx: &mut Context<'_>,
+    scopes: &mut SourceScopes,
+    point: &SourcePoint,
+) -> Result<()> {
+    let depth = point.state.domains.len();
+    for fact in &point.source.facts {
+        let FactOrigin::Named(token) = fact.origin else {
+            continue;
+        };
+        if let Some((_, value, at_depth)) = cx
+            .local_values
+            .iter_mut()
+            .find(|(name, _, _)| *name == token)
+        {
+            *value = fact.proof.clone();
+            *at_depth = depth;
+            continue;
+        }
+        let first_inner = if fact.owner == 0 {
+            0
+        } else {
+            scopes
+                .iter()
+                .position(|(scope, _, _)| *scope == fact.owner)
+                .ok_or_else(|| {
+                    Box::new(codes::core_rejected(
+                        cx.resolved
+                            .world
+                            .file(cx.file)
+                            .parsed
+                            .tree
+                            .node(token)
+                            .span(),
+                        "a joined proof has no active lexical owner",
+                    ))
+                })?
+                + 1
+        };
+        let position = scopes
+            .get(first_inner)
+            .map_or(cx.local_values.len(), |(_, start, _)| *start);
+        cx.local_values
+            .insert(position, (token, fact.proof.clone(), depth));
+        for (_, start, _) in &mut scopes[first_inner..] {
+            *start += 1;
+        }
+    }
+    Ok(())
+}
