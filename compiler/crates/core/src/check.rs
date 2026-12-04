@@ -3224,6 +3224,12 @@ pub(crate) fn check_program_with_sources(
         source.declaration.validate(prog, &source.code)?;
     }
     let mut logic = (!prog.logical_definitions.is_empty()
+        || prog.structs.iter().any(|d| d.model_origin.is_some())
+        || prog
+            .generics
+            .structs
+            .iter()
+            .any(|d| d.definition.model_origin.is_some())
         || prog.fns.iter().any(|f| f.typed_postcondition.is_some())
         || prog
             .generics
@@ -3246,6 +3252,7 @@ pub(crate) fn check_program_with_sources(
     .then(|| crate::proof_kernel::CheckedLogicEnv::new(prog.logical_definitions.clone()))
     .transpose()?;
     if let Some(environment) = &mut logic {
+        crate::runtime_model::validate(environment, prog)?;
         crate::logical_witness::check(environment, prog)?;
         for f in &prog.fns {
             crate::typed_postcondition::check(environment, prog, f, &[], &[])

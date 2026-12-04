@@ -54,7 +54,7 @@ def derive (env : Lean.Environment) (definitions : List ProofKernel.Definition)
   for name in changed do
     let some binding := joined.point.kernel.locals.find? (·.name == name)
       | throw "proof loop exit: changed place has no outer declaration"
-    let domain ← ProofLoop.model joined.point.kernel.models binding.ty
+    let domain ← RuntimeModel.captured env definitions (joined.point.kernel.telescope.map (·.domain)) joined.point.kernel.models binding.ty binding.value
     let values ← points.mapM fun point => do
       let some actual := point.kernel.locals.find? (·.name == name)
         | throw "proof loop exit: current place disappeared"
@@ -81,7 +81,7 @@ def derive (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     | some value =>
       for (actual,edge) in actuals.zip joined.edges do
         let some actual := actual.value | throw "proof loop exit: outer capture disappeared"
-        let model ← ProofJoin.substitute edge.arguments (← ProofLoop.model joined.point.kernel.models binding.ty)
+        let model ← ProofJoin.substitute edge.arguments (← RuntimeModel.captured env definitions (joined.point.kernel.telescope.map (·.domain)) joined.point.kernel.models binding.ty binding.value)
         let expected ← ProofJoin.substitute edge.arguments value
         let equation := apply (.constant "Eq" [1]) [model,expected,actual]
         let proof := apply (.constant "Eq.refl" [1]) [model,actual]

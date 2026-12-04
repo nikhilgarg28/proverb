@@ -28,12 +28,14 @@ fn check_point(env: &mut CheckedLogicEnv, point: &Point) -> Result<()> {
     let models = state.models.clone().into_iter().collect();
     for local in state.locals.values() {
         if let Some(value) = &local.value {
-            check_at(
+            let model = crate::runtime_model::captured(
                 env,
                 &state.domains,
-                value.clone(),
-                model_type(&models, &local.ty)?,
+                &models,
+                &local.ty,
+                Some(value),
             )?;
+            check_at(env, &state.domains, value.clone(), model)?;
         }
     }
     Ok(())
@@ -148,18 +150,24 @@ fn current_values(point: &Point, places: &[(String, Ty)]) -> Result<Vec<Term>> {
         })
         .collect()
 }
-fn family_domains(point: &Point, places: &[(String, Ty)]) -> Result<Vec<Term>> {
+fn family_domains(
+    env: &mut CheckedLogicEnv,
+    point: &Point,
+    places: &[(String, Ty)],
+) -> Result<Vec<Term>> {
+    let models = point.state.models.clone().into_iter().collect();
     places
         .iter()
         .enumerate()
-        .map(|(i, (_, ty))| {
-            let models = point
-                .state
-                .models
-                .iter()
-                .map(|(name, v)| Ok((name.clone(), shifts(v, i)?)))
-                .collect::<Result<_>>()?;
-            model_type(&models, ty)
+        .map(|(i, (name, ty))| {
+            let model = crate::runtime_model::captured(
+                env,
+                &point.state.domains,
+                &models,
+                ty,
+                point.state.locals.get(name).and_then(|v| v.value.as_ref()),
+            )?;
+            shifts(&model, i)
         })
         .collect()
 }
@@ -357,7 +365,7 @@ impl Context {
             })
             .collect::<Result<Vec<_>>>()?;
         let ty = closed(
-            &family_domains(&self.point, &places)?,
+            &family_domains(env, &self.point, &places)?,
             Term::Sort { level: 0 },
             false,
         );
@@ -457,7 +465,7 @@ pub fn enter_head(
     {
         return Err("loop source: loop head has an unexpected binder identity or order".into());
     }
-    let domains = family_domains(&entry.point, &cutpoint.carried)?;
+    let domains = family_domains(env, &entry.point, &cutpoint.carried)?;
     if cutpoint.invariant_type != closed(&domains, Term::Sort { level: 0 }, false) {
         return Err("loop source: invariant type does not match carried places".into());
     }

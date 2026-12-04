@@ -2,6 +2,44 @@ use proverb_core::generics::specialize::Specialized;
 use proverb_testkit::{fixtures, run_program};
 
 #[test]
+fn aggregate_core_certificates_preserve_fields_and_nominal_models() {
+    let mut accepted = 0;
+    let mut rejected = 0;
+    for (_, fixture) in fixtures()
+        .into_iter()
+        .filter(|(_, f)| f.name.starts_with("aggregate model "))
+    {
+        let result = proverb_core::check_program(&fixture.program);
+        assert_eq!(
+            result.is_ok(),
+            fixture.expect == "accept",
+            "{}: {result:?}",
+            fixture.name
+        );
+        if fixture.expect != "accept" {
+            rejected += 1;
+            continue;
+        }
+        for release in [false, true] {
+            assert_eq!(
+                run_program(&fixture.program, release, true).unwrap(),
+                fixture.lean.outcome,
+                "{}: C",
+                fixture.name
+            );
+            assert_eq!(
+                run_native(&fixture.program, release).unwrap(),
+                fixture.lean.outcome,
+                "{}: native",
+                fixture.name
+            );
+        }
+        accepted += 1;
+    }
+    assert_eq!((accepted, rejected), (4, 20));
+}
+
+#[test]
 fn signed_core_certificates_preserve_exact_runtime_values() {
     let mut count = 0;
     for (_, fixture) in fixtures() {
@@ -1003,6 +1041,31 @@ fn conditional_generic_proofs_execute_with_dictionary_and_specialized_calls() {
 #[test]
 fn compound_generic_conditions_execute_with_dictionary_and_specialized_calls() {
     let source = include_str!("../../elab/tests/generic-compound-conditions.prvb");
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+    for release in [false, true] {
+        assert_eq!(
+            run_program(&elaborated.program, release, true).unwrap(),
+            "returns 42"
+        );
+        assert_eq!(
+            run_native(&elaborated.program, release).unwrap(),
+            "returns 42"
+        );
+    }
+}
+
+#[test]
+fn aggregate_generic_models_execute_with_dictionary_and_specialized_calls() {
+    let source = include_str!("../../elab/tests/generic-struct-models.prvb");
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = proverb_types::check_with_locals(&resolved, 1);

@@ -797,3 +797,28 @@ model litmus and generator reject changed signs, false successor claims,
 out-of-range runtime operands, Nat certificates for Int values and forged proofs.
 Runtime declaration/type identities remain distinct when models coincide.
 Int arithmetic and source numeric-expression elaboration are separate gaps.
+
+### Nonrecursive structural logical models
+
+RuntimeModel derives nonrecursive struct models from their actual fields using
+checked PSigma products and a nominal marker. The marker retains the source
+constructor and phantom model arguments through physical specialization; its
+arguments must be closed types even when no certificate uses them. Nested
+generic structs preserve binder scope. These are ordinary kernel terms, not
+new axioms or runtime identity storage.
+
+Typed postconditions and loop traces model construction and field reads.
+Source join/head/exit helpers can infer a captured aggregate's model from its
+actual checked value; final core admission still derives the model from the
+program declaration. Historical captures survive writes without becoming facts
+about the current value. The aggregate litmus family checks field values,
+nominal origins, metadata and forged certificates; native tests also cover
+phantom arguments, malformed unused types and recursion rejection. Mutating
+nominal identity or omitting argument Sort checks makes rejection tests fail.
+
+Ordinary and generic JSON exports preserve model origins through one shared
+serializer, with an adapter round-trip test. The plan adapter now accepts the
+represented struct declarations and constructor rvalues. Enums, associated and
+indexed models, recursive/custom models and partial resource availability remain
+unsupported. Fixed helper tests and source-certificate rechecking supplement
+the comparisons; no source-preservation theorem is claimed.

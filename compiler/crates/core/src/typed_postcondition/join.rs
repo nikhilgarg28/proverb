@@ -663,19 +663,19 @@ impl JoinedPoint {
         Ok(())
     }
 }
-fn runtime_model(state: &PointState, ty: &Ty) -> Result<Term> {
-    match ty {
-        Ty::Param(name) => state
-            .models
-            .get(name)
-            .cloned()
-            .ok_or_else(|| "proof join: missing abstract model".into()),
-        Ty::Int(_) | Ty::TargetInt(_, false) => Ok(c("Nat")),
-        Ty::SInt(_) | Ty::TargetInt(_, true) => Ok(c("Int")),
-        Ty::Bool => Ok(c("Bool")),
-        Ty::Unit => Ok(cu("PUnit", 1)),
-        _ => Err("proof join: runtime model is not represented".into()),
-    }
+fn runtime_model(
+    env: &mut CheckedLogicEnv,
+    state: &PointState,
+    ty: &Ty,
+    value: Option<&Term>,
+) -> Result<Term> {
+    crate::runtime_model::captured(
+        env,
+        &state.domains,
+        &state.models.clone().into_iter().collect(),
+        ty,
+        value,
+    )
 }
 fn guard_condition(tag: bool, term: &Term) -> Result<Term> {
     let mut head = term;
@@ -712,7 +712,11 @@ impl Choice<'_> {
             .ok_or("proof join: missing branch value")?;
         let extra = joined.point.state.domains.len() - self.shared;
         let test = shifted(self.condition, extra)?;
-        let model = runtime_model(&joined.point.state, self.ty)?;
+        let original = runtime_model(env, &p.state, self.ty, Some(value))?;
+        let model = shifted(
+            &lower(&original, p.state.domains.len() - self.shared)?,
+            extra,
+        )?;
         if let Ok(common) = lower(value, p.state.domains.len() - self.shared) {
             return Ok(lam(
                 bool_eq(test, boolean(tag)),
@@ -842,7 +846,16 @@ pub fn merge_conditional(env: &mut CheckedLogicEnv, points: &[SourcePoint]) -> R
         let before = joined.point.state.domains.len();
         let no = choices.add(env, &mut joined, false)?;
         let yes = shifted(&yes, joined.point.state.domains.len() - before)?;
-        let model = runtime_model(&joined.point.state, &ty)?;
+        let original = runtime_model(
+            env,
+            &points[0].state,
+            &ty,
+            points[0].state.locals[&name].value.as_ref(),
+        )?;
+        let model = shifted(
+            &lower(&original, points[0].state.domains.len() - shared)?,
+            joined.point.state.domains.len() - shared,
+        )?;
         let values = points
             .iter()
             .map(|p| {
@@ -1258,7 +1271,7 @@ impl FlowState {
                         .map(|b| b.value.clone().unwrap())
                         .collect::<Vec<_>>(),
                 )?;
-                let model = runtime_model(&joined.point.state, &binding.ty)?;
+                let model = runtime_model(env, &joined.point.state, &binding.ty, Some(&value))?;
                 for (edge, actual) in joined.edges.iter().zip(&bindings) {
                     let ty = substitute(&edge.arguments, &model)?;
                     let image = substitute(&edge.arguments, &value)?;

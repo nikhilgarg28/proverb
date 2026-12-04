@@ -173,6 +173,16 @@ impl<'p> Builder<'p> {
                     };
                     let mut definition = d.definition.clone();
                     definition.name = name.clone();
+                    // Model metadata is optional for layouts outside the represented
+                    // proof fragment. A requested certificate still fails closed on
+                    // those types; no replacement model is invented.
+                    definition.model_origin = crate::runtime_model::struct_model(
+                        self.env.program,
+                        &Default::default(),
+                        &t,
+                    )
+                    .ok()
+                    .map(|(shape, _)| shape.origin);
                     definition.copy = classes.copy;
                     definition.plain = classes.plain;
                     let index = self.out.structs.len();

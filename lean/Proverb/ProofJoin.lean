@@ -331,15 +331,9 @@ def mergeCommon (env : Lean.Environment) (definitions : List ProofKernel.Definit
     edges := (edges.zip witnesses).map fun (edge,proof) => {edge with arguments := edge.arguments ++ [proof]}
   return {point := {first with kernel := state,source := view},edges}
 
-private def runtimeModel (state : TypedPostcondition.PointState) : Ty → Except String Term
-  | .param name => match state.models.lookup name with
-    | some model => pure model
-    | none => throw "proof join: missing abstract model"
-  | .int _ | .targetInt _ false => pure (c "Nat")
-  | .sint _ | .targetInt _ true => pure (c "Int")
-  | .bool => pure (c "Bool")
-  | .unit => pure (.constant "PUnit" [1])
-  | _ => throw "proof join: runtime model is not represented"
+private def runtimeModel (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (state : TypedPostcondition.PointState) (ty : Ty) (value : Option Term) : Except String Term :=
+  RuntimeModel.captured env definitions (state.telescope.map (·.domain)) state.models ty value
 
 private def guardCondition (tag : Bool) : Term → Except String Term
   | .app (.app (.app (.constant "Eq" [1]) (.constant "Bool" [])) value) rhs =>
@@ -355,7 +349,8 @@ private def choice (env : Lean.Environment) (definitions : List ProofKernel.Defi
   let value ← p.kernel.capture name
   let extra := joined.point.kernel.telescope.length - shared
   let test := shift extra condition
-  let model ← runtimeModel joined.point.kernel ty
+  let originalModel ← runtimeModel env definitions p.kernel ty (some value)
+  let model := shift extra (← lower (p.kernel.telescope.length - shared) originalModel)
   if let .ok commonValue := lower (p.kernel.telescope.length - shared) value then
     return (joined,.lam (boolEq test (boolean tag)) (shift (extra+1) commonValue))
   let domain := .pi (boolEq test (boolean tag)) (shift 1 model)
@@ -417,7 +412,9 @@ def mergeConditional (env : Lean.Environment) (definitions : List ProofKernel.De
     let (next,no) ← choice env definitions points shared.length condition tags name ty false joined
     let yes := shift (next.point.kernel.telescope.length - before) yes
     joined := next
-    let model ← runtimeModel joined.point.kernel ty
+    let originalModel ← runtimeModel env definitions left.kernel ty (some (← left.kernel.capture name))
+    let model := shift (joined.point.kernel.telescope.length - shared.length)
+      (← lower (left.kernel.telescope.length - shared.length) originalModel)
     let values ← points.mapM fun p => p.kernel.capture name
     joined ← joined.extend env definitions {origin := .sourceJoinValue joined.point.id name,domain := model} values
     let model := shift 1 model
@@ -704,7 +701,7 @@ def FlowState.advanceStraight (flow : FlowState) (env : Lean.Environment)
       locals := locals ++ [{binding with value := none}]
       continue
     let value ← abstractImages joined.edges (all.map (·.value.get!))
-    let model ← runtimeModel joined.point.kernel binding.ty
+    let model ← runtimeModel env definitions joined.point.kernel binding.ty (some value)
     for (edge,actual) in joined.edges.zip all do
       let type ← substitute edge.arguments model
       let image ← substitute edge.arguments value

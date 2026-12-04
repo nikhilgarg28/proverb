@@ -27,8 +27,8 @@ def shift (n : Nat) (term : Term) (cutoff : Nat := 0) : Term :=
     | t => t
   go cutoff term
 
-def model (models : LogicalWitness.Models) (ty : Ty) : Except String Term :=
-  LogicalWitness.modelUsing models ty
+def model (models : LogicalWitness.Models) (ty : Ty) (program : Program := {}) : Except String Term :=
+  RuntimeModel.type program models ty
 
 def shiftModels (n : Nat) (models : LogicalWitness.Models) : LogicalWitness.Models :=
   models.map fun (name,term) => (name,shift n term)
@@ -51,24 +51,18 @@ def State.shift (state : State) (n : Nat) : State :=
     models := shiftModels n state.models,evidence := shiftEvidence n state.evidence
     entryInputs := state.entryInputs.map fun (name,value) => (name,ProofLoop.shift n value)}
 
-def State.read (state : State) : Operand → Except String Term
-  | .copy (.loc name) | .move (.loc name) => match state.locals.lookup name with
-    | some (some value) => pure value
-    | _ => throw "proof loop: a required place has no current whole value"
-  | .bool b => pure (c (if b then "Bool.true" else "Bool.false"))
-  | .nat n => pure (.nat (toString n))
-  | .integer _ false n | .targetInteger _ false n =>
-    if n < 0 then throw "proof loop: a negative unsigned literal is invalid" else pure (.nat (toString n.toNat))
-  | .integer _ true n | .targetInteger _ true n =>
-    match n with
-    | .ofNat k => pure (.app (c "Int.ofNat") (.nat (toString k)))
-    | .negSucc k => pure (.app (c "Int.negSucc") (.nat (toString k)))
-  | .unit => pure (.constant "PUnit.unit" [1])
-  | _ => throw "proof loop: this operand is not represented"
+def State.read (state : State) (operand : Operand) (program : Program := {}) : Except String Term :=
+  TypedPostcondition.runtimeValue program state.models state.types state.locals operand
 
-def State.operandType (state : State) : Operand → Except String Ty
+def State.operandType (state : State) (operand : Operand) (program : Program := {}) : Except String Ty :=
+  match operand with
   | .copy (.loc name) | .move (.loc name) => match state.types.lookup name with
     | some ty => pure ty | _ => throw "proof loop: unknown operand place"
+  | .copy (.field parent field) | .move (.field parent field) => do
+    let some ty := state.types.lookup parent | throw "proof loop: unknown field parent"
+    let (shape,_) ← RuntimeModel.structModel program state.models ty
+    let some fieldTy := shape.fields.lookup field | throw "proof loop: unknown field"
+    pure fieldTy
   | .bool _ => pure .bool
   | .nat _ => pure (.int 32)
   | .integer bits signed _ => pure (if signed then .sint bits else .int bits)
@@ -79,9 +73,18 @@ def State.operandType (state : State) : Operand → Except String Ty
 def State.assign (state : State) (name : String) (value : Option Term) : State :=
   {state with locals := state.locals.map fun (other,old) => (other,if other == name then value else old)}
 
-def State.consume (state : State) (operand : Operand) : Except String State := do
-  discard <| state.read operand
-  return match operand with | .move (.loc name) => state.assign name none | _ => state
+def State.consume (state : State) (operand : Operand) (program : Program := {}) : Except String State := do
+  discard <| state.read operand program
+  return match operand with
+    | .move (.loc name) | .move (.field name _) => state.assign name none
+    | _ => state
+
+def State.construct (state : State) (program : Program) (name : String) (ty : Ty)
+    (fields : List (String × Operand)) : Except String State := do
+  unless state.types.lookup name == some ty do throw "proof loop: constructor destination type mismatch"
+  let value ← TypedPostcondition.runtimeConstruct program state.models state.types state.locals ty fields
+  let next ← fields.foldlM (fun state (_,operand) => state.consume operand program) state
+  pure (next.assign name (some value))
 
 structure Frame where
   label : String
@@ -104,7 +107,7 @@ private def mergeEffects (left right : Effects) : Effects :=
     else paths ++ [(exit,names)]) left
 
 private def consumed : Operand → Except String (List String)
-  | .move (.loc name) => pure [name]
+  | .move (.loc name) | .move (.field name _) => pure [name]
   | .move _ => throw "proof loop: projected move effects are not represented"
   | _ => pure []
 
@@ -115,6 +118,7 @@ private def argumentEffects : Arg → Except String (List String)
 
 private def valueEffects : RVal → Except String (List String)
   | .use operand => consumed operand
+  | .struct _ fields | .construct _ fields => return (← fields.mapM (fun (_,o) => consumed o)).flatten
   | .prim _ a b => return (← consumed a) ++ (← consumed b)
   | .call _ args _ _ | .instance _ args _ _ => return (← args.mapM argumentEffects).flatten
   | _ => throw "proof loop: runtime value effects are not represented"
@@ -363,23 +367,29 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
   | .seq a b :: rest => body program context state inputs post frames (a::b::rest)
   | .skip :: rest => body program context state inputs post frames rest
   | .var name ty :: rest => do
-    discard <| model state.models ty
+    discard <| model state.models ty program
     if state.types.lookup name |>.isSome then throw "proof loop: duplicate local"
     body program context {state with types := state.types ++ [(name,ty)],locals := state.locals ++ [(name,none)]} inputs post frames rest
   | .assign (.loc name) (.use operand) :: rest => do
     let some ty := state.types.lookup name | throw "proof loop: assignment has no declared place"
-    unless ty == (← state.operandType operand) do throw "proof loop: assignment changes the place type"
-    let value ← state.read operand
-    let state := match operand with | .move (.loc source) => state.assign source none | _ => state
+    unless ty == (← state.operandType operand program) do throw "proof loop: assignment changes the place type"
+    let value ← state.read operand program
+    let state ← state.consume operand program
     body program context (state.assign name (some value)) inputs post frames rest
+  | .assign (.loc name) (.struct ty fields) :: rest => do
+    let next ← state.construct program name (.named ty) fields
+    body program context next inputs post frames rest
+  | .assign (.loc name) (.construct ty fields) :: rest => do
+    let next ← state.construct program name ty fields
+    body program context next inputs post frames rest
   | .assign (.loc name) (.prim op a b) :: rest => do
     unless state.types.lookup name == some .bool do throw "proof loop: comparison destination is not Bool"
-    let ty ← state.operandType a
-    unless ty == (← state.operandType b) do throw "proof loop: comparison operand types differ"
-    let left ← state.read a
-    let consumed ← state.consume a
-    let right ← consumed.read b
-    let consumed ← consumed.consume b
+    let ty ← state.operandType a program
+    unless ty == (← state.operandType b program) do throw "proof loop: comparison operand types differ"
+    let left ← state.read a program
+    let consumed ← state.consume a program
+    let right ← consumed.read b program
+    let consumed ← consumed.consume b program
     let fact ← TypedPostcondition.primitiveComparisonFacts op ty (shift 1 left) (shift 1 right) (.bound 0)
     let next := ((consumed.shift 1).assign name (some (.bound 0))).shift 1
     let goal ← body program context next (inputs.map (shift 2)) (shift 2 post) (shiftFrames 2 frames) rest
@@ -391,7 +401,7 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
         callee.params.all (·.mode != .mut) && args.length == callee.params.length do
       throw "proof loop: this call signature is not represented"
     unless state.types.lookup name == some callee.ret do throw "proof loop: call result has the wrong destination type"
-    let resultType ← model state.models callee.ret
+    let resultType ← model state.models callee.ret program
     let mut consumed := state
     let mut arguments := []
     for (arg,parameter) in args.zip callee.params do
@@ -399,9 +409,9 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
         | .val operand,.val => pure operand
         | .shr (.loc name),.shr => pure (.copy (.loc name))
         | _,_ => throw "proof loop: this call argument is not represented"
-      unless (← consumed.operandType operand) == parameter.ty do throw "proof loop: call argument has the wrong type"
-      arguments := arguments ++ [← consumed.read operand]
-      consumed ← consumed.consume operand
+      unless (← consumed.operandType operand program) == parameter.ty do throw "proof loop: call argument has the wrong type"
+      arguments := arguments ++ [← consumed.read operand program]
+      consumed ← consumed.consume operand program
     let next := (consumed.shift 1).assign name (some (.bound 0))
     match callee.typedPostcondition with
     | none => return .pi resultType (← body program context next (inputs.map (shift 1)) (shift 1 post) (shiftFrames 1 frames) rest)
@@ -417,17 +427,17 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
     body program context {state with
       types := state.types.filter (·.1 != name),locals := state.locals.filter (·.1 != name)} inputs post frames rest
   | .ret operand [] :: _ => do
-    unless (← state.operandType operand) == state.resultType do
+    unless (← state.operandType operand program) == state.resultType do
       throw "proof loop: return has the wrong runtime type"
-    return apply post (inputs ++ [← state.read operand])
+    return apply post (inputs ++ [← state.read operand program])
   | .caseE operand arms :: rest => do
-    unless (← state.operandType operand) == .bool do throw "proof loop: branch condition is not Bool"
+    unless (← state.operandType operand program) == .bool do throw "proof loop: branch condition is not Bool"
     let (yes,no) ← match arms with
       | .cons "true" [] yes (.cons "false" [] no .nil)
       | .cons "false" [] no (.cons "true" [] yes .nil) => pure (yes,no)
       | _ => throw "proof loop: Boolean branch is incomplete"
-    let value ← state.read operand
-    let state := match operand with | .move (.loc source) => state.assign source none | _ => state
+    let value ← state.read operand program
+    let state ← state.consume operand program
     let arm (tag : Bool) (code : Stmt) := do
       let guard := equalBool value (c (if tag then "Bool.true" else "Bool.false"))
       let next ← body program context (state.shift 1) (inputs.map (shift 1)) (shift 1 post) (shiftFrames 1 frames) (code::rest)
@@ -445,7 +455,7 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
     if frames.any (·.label == label) then throw "proof loop: duplicate enclosing loop label"
     let carried ← carriedPlaces state code
     let entry ← values state carried
-    let domains ← carried.zipIdx.mapM fun ((_,ty),index) => model (shiftModels index state.models) ty
+    let domains ← carried.zipIdx.mapM fun ((_,ty),index) => model (shiftModels index state.models) ty program
     let invariantType := domains.foldr ProofKernel.Term.pi (.sort 0)
     let count := domains.length
     let headValues := (List.range count).map fun index => ProofKernel.Term.bound (count - 1 - index)

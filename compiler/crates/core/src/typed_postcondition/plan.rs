@@ -207,11 +207,11 @@ impl Trace {
     }
     fn operand(&mut self, operand: &Operand) -> Result<()> {
         match operand {
-            Operand::Move(Place::Loc(name)) => {
+            Operand::Move(Place::Loc(name) | Place::Field(name, _)) => {
                 self.read(name)?;
                 self.remove(name);
             }
-            Operand::Copy(Place::Loc(name)) => self.read(name)?,
+            Operand::Copy(Place::Loc(name) | Place::Field(name, _)) => self.read(name)?,
             _ => {}
         }
         Ok(())
@@ -224,6 +224,11 @@ impl Trace {
             Stmt::Assign(Place::Loc(name), value) => {
                 match value {
                     crate::RVal::Use(o) => self.operand(o)?,
+                    crate::RVal::Struct(_, fields) | crate::RVal::Construct(_, fields) => {
+                        for (_, o) in fields {
+                            self.operand(o)?;
+                        }
+                    }
                     crate::RVal::Prim(_, a, b) => {
                         self.operand(a)?;
                         self.operand(b)?;

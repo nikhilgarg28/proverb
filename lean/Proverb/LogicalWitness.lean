@@ -1,17 +1,9 @@
-import Proverb.GenericEnvironment
+import Proverb.RuntimeModel
 
 /-! Logical trait interfaces are checked dependent types or type families.
 Their model telescope retains receiver/trait argument identity. Implementations
 supply ordinary checked values, never axioms or runtime calls. -/
 namespace Proverb.LogicalWitness
-private def model (ty : Ty) : Except String ProofKernel.Term :=
-  match ty with
-  | .int _ | .targetInt _ false => .ok (.constant "Nat" [])
-  | .sint _ | .targetInt _ true => .ok (.constant "Int" [])
-  | .bool => .ok (.constant "Bool" [])
-  | .unit => .ok (.constant "PUnit" [1])
-  | _ => .error "this logical witness model is not represented yet"
-
 def instantiatedUsing (model : Ty → Except String ProofKernel.Term) (t : TraitDecl) (a : TraitApplication) (interface : ProofKernel.Term) : Except String ProofKernel.Term := do
   unless t.parameters.length == a.types.length do throw "wrong logical interface type argument count"
   let arguments := ("Self",a.receiver) :: (t.parameters.map (·.name)).zip a.types
@@ -20,19 +12,15 @@ def instantiatedUsing (model : Ty → Except String ProofKernel.Term) (t : Trait
     model ty
   pure (models.foldl ProofKernel.Term.app interface)
 
-def instantiated (t : TraitDecl) (a : TraitApplication) (interface : ProofKernel.Term) : Except String ProofKernel.Term :=
-  instantiatedUsing model t a interface
+def instantiated (t : TraitDecl) (a : TraitApplication) (interface : ProofKernel.Term) (program : Program := {}) : Except String ProofKernel.Term :=
+  instantiatedUsing (RuntimeModel.type program []) t a interface
 
 
 abbrev Models := List (String × ProofKernel.Term)
 abbrev Evidence := List (TraitApplication × ProofKernel.Term)
 
-def modelUsing (models : Models) (ty : Ty) : Except String ProofKernel.Term :=
-  match ty with
-  | .param n => match models.lookup n with
-    | some t => .ok t
-    | none => .error "unbound logical witness model parameter"
-  | _ => model ty
+def modelUsing (models : Models) (ty : Ty) (program : Program := {}) : Except String ProofKernel.Term :=
+  RuntimeModel.type program models ty
 
 private def shift (t : ProofKernel.Term) : ProofKernel.Term :=
   let rec go (depth : Nat) : ProofKernel.Term → ProofKernel.Term
@@ -61,7 +49,7 @@ def scope (p : Program) (parameters : List TypeParameter) (bounds : List TraitAp
     if evidence.any (·.1 == a) then continue
     let some tr := p.traits.find? (·.name == a.name) | continue
     let some interface := tr.logicalInterface | continue
-    let domain ← instantiatedUsing (modelUsing models) tr a interface
+    let domain ← instantiatedUsing (fun ty => modelUsing models ty p) tr a interface
     domains := domains ++ [domain]
     models := models.map fun (n,t) => (n,shift t)
     evidence := evidence.map (fun (a,t) => (a,shift t)) ++ [(a,.bound 0)]
@@ -120,12 +108,12 @@ private partial def selectWitness (p : Program) (context : Generics.Scope)
   let mut term := witness
   for parameter in d.parameters do
     let some ty := m.types.lookup parameter.name | throw "undetermined logical witness model parameter"
-    term := .app term (shifted state.nodes.length (← modelUsing models ty))
+    term := .app term (shifted state.nodes.length (← modelUsing models ty p))
   term := (arguments.map (useWitness state.nodes.length)).foldl ProofKernel.Term.app term
   if d.parameters.isEmpty && arguments.isEmpty then return (.outer witness,state)
   let some tr := p.traits.find? (·.name == application.name) | throw "unknown logical witness trait"
   let some interface := tr.logicalInterface | throw "logical witness has no interface"
-  let type ← instantiatedUsing (fun ty => return shifted state.nodes.length (← modelUsing models ty)) tr application interface
+  let type ← instantiatedUsing (fun ty => return shifted state.nodes.length (← modelUsing models ty p)) tr application interface
   let result := WitnessRef.node state.nodes.length
   return (result,{nodes := state.nodes ++ [{type,value := term}],memo := (application,result)::state.memo})
 
@@ -158,7 +146,7 @@ def check (env : Lean.Environment) (p : Program) : Except String Unit := do
       unless d.indices.isEmpty && d.equalities.isEmpty do
         throw "indexed or associated logical implementation witnesses are not represented yet"
       let binders ← scope p d.parameters d.bounds
-      let result ← instantiatedUsing (modelUsing binders.models) t d.application interface
+      let result ← instantiatedUsing (fun ty => modelUsing binders.models ty p) t d.application interface
       let type := binders.domains.foldr ProofKernel.Term.pi result
       ProofKernel.check env {definitions := p.logicalDefinitions,term := witness,type}
 

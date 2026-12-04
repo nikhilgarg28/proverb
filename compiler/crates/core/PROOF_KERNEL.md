@@ -65,7 +65,7 @@ source-to-core preservation proof.
 
 Runtime functions can carry a typed postcondition predicate and an explicit
 certificate. A separate symbolic pass derives the obligation from the actual
-scalar body: entry snapshots stay fixed across assignment, Boolean branches
+represented body: entry snapshots stay fixed across assignment, Boolean branches
 add only the actual test's equality, and direct calls introduce a fresh result
 and the callee's exact typed guarantee. Every callee's body certificate is also
 checked. The existing ownership/type checker still validates the runtime body.
@@ -73,7 +73,7 @@ The predicate's type and the certificate's proposition are checked independently
 an arbitrary well-typed value cannot serve as a certificate. These guarantees
 also preserve the existing ban on taking a contracted function's address.
 
-This fragment supports unsigned/signed integer and Boolean models, value/shared scalar
+This fragment supports unsigned/signed integer, Boolean and nonrecursive struct models, value/shared
 parameters, abstract generic model parameters, straight-line statements, Boolean
 branches and ordinary/direct generic/trait-member typed calls.
 It rejects mutable/resource contracts, mixed legacy contracts,
@@ -143,7 +143,7 @@ Generic runtime certificates quantify one abstract Sort 1 model for every ordina
 type parameter. Explicit `models` arguments apply the closed predicate and
 certificate; type substitution retains them through specialization. Abstract
 models are not assigned Nat, Bool or a shared layout identity. The current
-concrete model bridge covers unsigned integers, signed integers, Bool and Unit. Every typed generic
+concrete model bridge covers unsigned integers, signed integers, Bool, Unit and nonrecursive structs. Every typed generic
 body is checked before dictionary compilation, and specialized certificates are
 checked again. Generic calls instantiate checked declarations, with fresh result
 and guarantee binders; call and branch binders shift model terms as well as value
@@ -152,7 +152,7 @@ entry captures; the ownership checker still requires Discard evidence.
 
 The generated certificate corpus varies model telescopes, model positions and
 which input is promised/returned. These are additional planted checks, not a
-source-to-core theorem. Aggregate and associated models, mutable/resource
+source-to-core theorem. Enum, recursive, indexed and associated models, mutable/resource
 contracts, generic runtime implementation proof adaptation and totality remain separate work.
 
 Runtime certificates may request logical witnesses by full trait application.
@@ -189,14 +189,14 @@ selected in the implementation/member scope, then kernel-checked against the
 obligation of the unchanged public predicate and actual body. They do not become
 caller assumptions. Release discharges these arguments before removing generic
 declarations. Source static generic implementations and member-owned parameters
-use this path; aggregate model values and indexed evidence remain gaps.
+use this path; enum/recursive models and indexed evidence remain gaps.
 
 Unused model parameters may be removed from a source predicate only when its
 complete remaining term and binder domains do not mention them. A certificate
 parameter is removed only when both its checked value and independently derived
 obligation omit it. The rebuilt declaration is checked normally. This permits
 static inherited defaults on aggregate receivers without inventing a dummy model;
-it does not supply an aggregate value model.
+it does not require a represented value model for an unused receiver.
 
 Source proof search also builds checked conjunction projections, applications of
 declared implications, and Boolean constructor discrimination from Bool.rec and
@@ -308,3 +308,23 @@ Signed values flow through typed calls, joins, loops, explicit unfolding and
 logical trait models in the represented whole-place fragment. Signed arithmetic,
 order reasoning and general source Int literal/operator elaboration are separate
 coverage gaps; this bridge does not implement those operations.
+
+
+Nonrecursive struct models use checked `PSigma` products of actual field models
+and an ordinary nominal marker built from `Eq`, functions and `PUnit`. There are
+no added axioms or runtime fields. Constructor models derive from actual operands;
+field reads project the parent model. Concrete layout metadata retains source
+constructor identity and model arguments, including phantom arguments, across
+both compilation profiles. Model-only certificate applications close before
+removing generic declarations. The ordinary type/ownership checker remains in
+force; a projected move makes the whole parent unavailable to this proof slice.
+
+Source `ModelOf<Wrap<T>>`, generic field-return contracts, concrete struct logical
+trait implementations/defaults, branch joins and carried whole-struct loops are
+covered. Runtime field expressions obey source field visibility. Source helper
+points recover an aggregate's type by kernel inference on its actual captured
+value under the complete telescope; final admission still derives it from the
+runtime declaration. This introduces no assumption from helper metadata.
+Enums, indexed/associated/recursive models, custom `Model` implementations,
+field operations on arbitrary logical `ModelOf` parameters, and mutable/projected
+resource effects remain explicit integration work.

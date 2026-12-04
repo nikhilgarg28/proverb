@@ -235,6 +235,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
         for source in [
             include_str!("../../crates/elab/tests/generic-proof-sequence.prvb"),
             include_str!("../../crates/elab/tests/generic-unfold-equations.prvb"),
+            include_str!("../../crates/elab/tests/generic-struct-models.prvb"),
         ] {
             let resolved =
                 proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
@@ -305,7 +306,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
     match result {
         Ok((total, accepted)) => {
             println!(
-                "proof plans: {total} requests, {accepted} exact contexts compared, 0 disagreements; straight-line scalar/generic slice only"
+                "proof plans: {total} requests, {accepted} exact contexts compared, 0 disagreements; straight-line represented scalar/struct/generic slice only"
             );
             true
         }

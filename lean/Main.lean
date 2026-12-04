@@ -4,7 +4,7 @@ open Proverb Proverb.Litmus
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{module := `Init}] {}
-  let reports := (tests ++ GenericLitmus.tests ++ SignedModelLitmus.tests ++ TypedPostconditionLitmus.tests ++ LogicalWitnessLitmus.tests ++ LogicalEvidenceLitmus.tests ++ MemberCertificateLitmus.tests).map (runTest · (some env))
+  let reports := (tests ++ GenericLitmus.tests ++ SignedModelLitmus.tests ++ AggregateModelLitmus.tests ++ TypedPostconditionLitmus.tests ++ LogicalWitnessLitmus.tests ++ LogicalEvidenceLitmus.tests ++ MemberCertificateLitmus.tests).map (runTest · (some env))
   for r in reports do IO.println r.line
   let bad := reports.filter (!·.ok)
   IO.println s!"\n{reports.length - bad.length} of {reports.length} litmus programs behave as specified"
@@ -26,6 +26,8 @@ def main : IO UInt32 := do
   IO.println s!"generated comparison certificates: 1000; expectations agree: {comparisons}"
   let signedModels := SignedModelLitmus.generatedChecks env 1000
   IO.println s!"generated signed model certificates: 1000; expectations agree: {signedModels}"
+  let aggregateModels := AggregateModelLitmus.generatedChecks env 1000
+  IO.println s!"generated aggregate model certificates: 1000; expectations agree: {aggregateModels}"
   let integers := IntegerModel.edgeTests && IntegerModel.matrixTests
   IO.println s!"integer contract edge/width matrix: {integers}"
-  pure (if bad.isEmpty && t.unsound.isEmpty && integers && signedModels && witnesses && genericWitnesses && certificates && evidence && members && comparisons then 0 else 1)
+  pure (if bad.isEmpty && t.unsound.isEmpty && integers && signedModels && aggregateModels && witnesses && genericWitnesses && certificates && evidence && members && comparisons then 0 else 1)

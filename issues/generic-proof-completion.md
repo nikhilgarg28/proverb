@@ -1103,3 +1103,69 @@ P3 remains open for aggregate, associated and indexed models. Signed arithmetic,
 order reasoning and general source Int literal/operator elaboration are also
 not completed by this model bridge. P2's dependent gaps and P4–P9 remain open;
 the parent reconciliation task is not closed.
+
+### 2026-12-04, P3 nonrecursive structural models
+
+Nonrecursive structs now have checked structural models through generic calls,
+logical trait evidence, field projections, joins, retained loop proofs and both
+compilation profiles. Models use ordinary dependent products of the actual
+field models with a checked nominal marker; phantom model arguments remain in
+the marker. Specialization retains the source constructor and model arguments
+when it changes the physical declaration name. Invalid unused model arguments
+reject too. Source/runtime declaration identity remains separate from model
+equality, and no ghost identity storage or new kernel assumption is introduced.
+
+The source fixture covers concrete Pair, Wrap<T>, nested Wrap<Wrap<u32>>,
+ModelOf<Wrap<T>>, concrete logical implementation/default/helper evidence,
+field-return guarantees, branch joins and a real backedge updating a retained
+proof about a mutable Pair. All execute through sanitized C, Cranelift and LLVM
+in development and release. Four positive aggregate core fixtures execute
+through the same matrix; twenty negative fixtures reject. Source regressions
+also reject stale field claims and private-field observations.
+
+The independent model adds 24 litmus cases and 1,000 generated cases, including
+changed fields, nominal origins, malformed model arguments and forged witnesses.
+Differential comparison exposed an ordinary-program exporter omission of model
+origins; both export paths now share the serializer and the adapter has a
+round-trip regression. Rust and native Lean mutations that omit model-argument
+Sort checking fail their rejection tests. A native mutation that erases nominal
+identity also fails. Original checks are restored.
+
+Full Rust workspace tests including docs pass: 166 logical tests, 29 generic
+execution tests and 34 core unit tests. Formatting and workspace clippy pass.
+The full Lean suite and core comparison cover 748 litmus programs, 20,000 random
+programs and eight 1,000-case certificate families; core comparison additionally
+checks 20,000 search questions. Actual-kernel comparison checks 6,608 terms,
+2,270 accepted, plus 245 direct-context comparisons. Plan comparison checks
+2,007 requests/1,821 exact contexts; control comparison 5,009/2,959; loop
+comparison 1,207/951 exact obligations/traces; source-scope comparison
+4,026/2,015 accepted. All report zero disagreements. Focused model, context,
+loop, source-head/exit and adapter tests pass. Repository checks retain 547
+rules, 362 examples, 108 issues, zero errors and two existing warnings.
+
+P3 remains open for enums, associated/indexed/recursive models, custom Model
+implementations and broader logical model values. Arbitrary logical parameters
+of type ModelOf<Struct> still need source field-type metadata; this increment's
+field observations use typed runtime captures. Logical struct fields remain
+explicitly unsupported by source elaboration. A projected move conservatively
+removes the whole parent from this proof slice; partial resource availability,
+projected writes and holds remain P6. Comparison helpers now retain represented
+struct declarations, but still reject their documented unsupported metadata.
+Neither differential agreement nor source-certificate rechecking is a
+source-to-core preservation theorem. P2 and P4–P9 retain their dependent work;
+the completion and parent reconciliation tasks remain open.
+
+`perf/generic-proof-aggregate-models.json` retains frozen 48ea41b/head hashes,
+exact sources, verdicts and raw same-machine measurements. Seven existing
+accepted workloads change -0.013% to +0.227% elaboration instructions;
+small-core checking changes 13,910,205 to 13,910,638 (+0.0031%). The new aggregate
+fixture costs 467,249,109 instructions and 60.8 ms median; the baseline rejects
+it, so that cheaper failure is not comparable work. The larger 200-copy package
+(72,400 files, distinct from the 20-copy gate) changes 6,575,103,787 to
+6,646,413,802 instructions (+1.085%), with the same 74,801 expected errors.
+Initial wall medians were 2.116/3.004 seconds; alternating repeats were
+2.666/2.493 seconds. The noisy timings support no speedup claim. All samples
+are retained, including the initially slower ones. The long seven-loop stress
+case was not repeated. These measure compiler costs, not generated runtime
+speed. PR guards report 290 changed files, zero errors and zero expectation
+changes.

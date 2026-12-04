@@ -1183,6 +1183,7 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
     let members = diff_evidence(root, &exporter, fuzz.min(1000), "member-certificate");
     let comparisons = diff_evidence(root, &exporter, fuzz.min(1000), "comparison-certificate");
 
+    let aggregate_models = diff_evidence(root, &exporter, fuzz.min(1000), "aggregate-model");
     let signed_models = diff_evidence(root, &exporter, fuzz.min(1000), "signed-model");
 
     // the proof search alone, where random programs ask it little
@@ -1232,6 +1233,7 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         && certificates
         && comparisons
         && signed_models
+        && aggregate_models
         && evidence
         && members
 }

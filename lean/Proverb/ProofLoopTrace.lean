@@ -120,24 +120,30 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
     let result ← match code with
       | .skip => after state telescope inputs post frames
       | .var name ty => do
-        discard <| model state.models ty
+        discard <| model state.models ty program
         if state.types.lookup name |>.isSome then throw "proof loop trace: duplicate local"
         after {state with types := state.types ++ [(name,ty)],locals := state.locals ++ [(name,none)]}
           telescope inputs post frames
       | .assign (.loc name) (.use operand) => do
         let some ty := state.types.lookup name | throw "proof loop trace: unknown destination"
-        unless ty == (← state.operandType operand) do throw "proof loop trace: assignment type mismatch"
-        let value ← state.read operand
-        let consumed ← state.consume operand
+        unless ty == (← state.operandType operand program) do throw "proof loop trace: assignment type mismatch"
+        let value ← state.read operand program
+        let consumed ← state.consume operand program
         after (consumed.assign name (some value)) telescope inputs post frames
+      | .assign (.loc name) (.struct ty fields) => do
+        let next ← state.construct program name (.named ty) fields
+        after next telescope inputs post frames
+      | .assign (.loc name) (.construct ty fields) => do
+        let next ← state.construct program name ty fields
+        after next telescope inputs post frames
       | .assign (.loc name) (.prim op a b) => do
         unless state.types.lookup name == some .bool do throw "proof loop trace: comparison destination is not Bool"
-        let ty ← state.operandType a
-        unless ty == (← state.operandType b) do throw "proof loop trace: comparison operand types differ"
-        let left ← state.read a
-        let consumed ← state.consume a
-        let right ← consumed.read b
-        let consumed ← consumed.consume b
+        let ty ← state.operandType a program
+        unless ty == (← state.operandType b program) do throw "proof loop trace: comparison operand types differ"
+        let left ← state.read a program
+        let consumed ← state.consume a program
+        let right ← consumed.read b program
+        let consumed ← consumed.consume b program
         let fact ← TypedPostcondition.primitiveComparisonFacts op ty (shift 1 left) (shift 1 right) (.bound 0)
         let next := ((consumed.shift 1).assign name (some (.bound 0))).shift 1
         let binders := telescope ++ [{origin := .ordinary (.comparisonResult path name),domain := c "Bool"},
@@ -151,7 +157,7 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
             callee.params.all (·.mode != .mut) && args.length == callee.params.length do
           throw "proof loop trace: call signature is not represented"
         unless state.types.lookup name == some callee.ret do throw "proof loop trace: result type mismatch"
-        let resultType ← model state.models callee.ret
+        let resultType ← model state.models callee.ret program
         let mut consumed := state
         let mut arguments := []
         for (arg,parameter) in args.zip callee.params do
@@ -159,9 +165,9 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
             | .val operand,.val => pure operand
             | .shr (.loc name),.shr => pure (.copy (.loc name))
             | _,_ => throw "proof loop trace: call argument is not represented"
-          unless (← consumed.operandType operand) == parameter.ty do throw "proof loop trace: argument type mismatch"
-          arguments := arguments ++ [← consumed.read operand]
-          consumed ← consumed.consume operand
+          unless (← consumed.operandType operand program) == parameter.ty do throw "proof loop trace: argument type mismatch"
+          arguments := arguments ++ [← consumed.read operand program]
+          consumed ← consumed.consume operand program
         let next := (consumed.shift 1).assign name (some (.bound 0))
         let first := telescope ++ [{origin := .ordinary (.callResult path name callee.ret),domain := resultType}]
         match callee.typedPostcondition with
@@ -178,16 +184,16 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
       | .end_ name => after {state with
           types := state.types.filter (·.1 != name),locals := state.locals.filter (·.1 != name)} telescope inputs post frames
       | .ret operand [] => do
-        unless (← state.operandType operand) == state.resultType do throw "proof loop trace: return type mismatch"
-        pure {goal := apply post (inputs ++ [← state.read operand])}
+        unless (← state.operandType operand program) == state.resultType do throw "proof loop trace: return type mismatch"
+        pure {goal := apply post (inputs ++ [← state.read operand program])}
       | .caseE operand arms => do
-        unless (← state.operandType operand) == .bool do throw "proof loop trace: condition is not Bool"
+        unless (← state.operandType operand program) == .bool do throw "proof loop trace: condition is not Bool"
         let (yes,no) ← match arms with
           | .cons "true" [] yes (.cons "false" [] no .nil)
           | .cons "false" [] no (.cons "true" [] yes .nil) => pure (yes,no)
           | _ => throw "proof loop trace: Boolean branch is incomplete"
-        let value ← state.read operand
-        let consumed ← state.consume operand
+        let value ← state.read operand program
+        let consumed ← state.consume operand program
         let arm (tag : Bool) (code : Stmt) := do
           let guard := boolEq value (c (if tag then "Bool.true" else "Bool.false"))
           let binders := telescope ++ [{origin := .ordinary (.branchGuard path tag),domain := guard}]
@@ -212,7 +218,7 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
         if frames.any (·.label == label) then throw "proof loop trace: duplicate enclosing label"
         let carried ← ProofLoop.carriedPlaces state body
         let entry ← values state carried
-        let domains ← carried.zipIdx.mapM fun ((_,ty),index) => model (shiftModels index state.models) ty
+        let domains ← carried.zipIdx.mapM fun ((_,ty),index) => model (shiftModels index state.models) ty program
         let invariantType := domains.foldr ProofKernel.Term.pi (.sort 0)
         let count := domains.length
         let headValues := (List.range count).map fun index => ProofKernel.Term.bound (count - 1 - index)

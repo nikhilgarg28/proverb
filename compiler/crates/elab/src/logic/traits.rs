@@ -44,8 +44,11 @@ pub(super) struct Task {
     pub file: FileId,
     pub name: String,
 }
-#[derive(Default)]
 pub(super) struct Traits {
+    /// One immutable ADT snapshot for the whole logical elaboration pass.
+    /// Function bodies and certificates are not copied into this view.
+    pub model_program: proverb_core::Program,
+    model_names: crate::HashMap<ItemId, String>,
     pub interfaces: std::collections::HashMap<ItemId, Interface>,
     pub implementations: Vec<Implementation>,
     pub tasks: BTreeMap<u32, Task>,
@@ -234,16 +237,82 @@ impl Interface {
         }
     }
 }
-pub(super) fn concrete_model(receiver: &Receiver) -> Option<Term> {
-    if let Receiver::Builtin(i) = receiver {
-        return match proverb_resolve::names::BUILTIN[*i as usize].0 {
-            "u8" | "u16" | "u32" | "u64" | "u128" | "usize" => Some(c("Nat")),
-            "i8" | "i16" | "i32" | "i64" | "i128" | "isize" => Some(c("Int")),
-            "bool" => Some(c("Bool")),
-            _ => None,
-        };
+fn runtime_type(
+    receiver: &Receiver,
+    names: &crate::HashMap<ItemId, String>,
+    available: &[(Receiver, Term)],
+) -> Option<proverb_core::Ty> {
+    use proverb_core::Ty;
+    if let Some(index) = available.iter().position(|(r, _)| r == receiver) {
+        return Some(Ty::Param(format!("$model{index}")));
     }
-    None
+    Some(match receiver {
+        Receiver::Item(id) => Ty::Named(names.get(id)?.clone()),
+        Receiver::Applied(id, args) => Ty::Apply(
+            names.get(id)?.clone(),
+            args.iter()
+                .map(|a| runtime_type(a, names, available))
+                .collect::<Option<Vec<_>>>()?,
+            vec![],
+        ),
+        Receiver::Builtin(i) => match proverb_resolve::names::BUILTIN[*i as usize].0 {
+            "bool" => Ty::Bool,
+            name => {
+                // The logical integer model is independent of the width;
+                // the runtime type lowering still owns target validation.
+                let signed = name.starts_with('i');
+                let width = match &name[1..] {
+                    "size" => 64,
+                    n => n.parse().ok()?,
+                };
+                if signed {
+                    Ty::SInt(width)
+                } else if name.starts_with('u') {
+                    Ty::Int(width)
+                } else {
+                    return None;
+                }
+            }
+        },
+        _ => return None,
+    })
+}
+impl Traits {
+    pub(super) fn model(
+        &self,
+        receiver: &Receiver,
+        available: &[(Receiver, Term)],
+    ) -> Option<Term> {
+        let ty = runtime_type(receiver, &self.model_names, available)?;
+        let models = available
+            .iter()
+            .enumerate()
+            .map(|(i, (_, t))| (format!("$model{i}"), t.clone()))
+            .collect();
+        proverb_core::runtime_model::model_type(Some(&self.model_program), &models, &ty).ok()
+    }
+    pub(super) fn field_model(
+        &self,
+        receiver: &Receiver,
+        available: &[(Receiver, Term)],
+        value: Term,
+        field: &str,
+    ) -> Option<Term> {
+        let ty = runtime_type(receiver, &self.model_names, available)?;
+        let models = available
+            .iter()
+            .enumerate()
+            .map(|(i, (_, t))| (format!("$model{i}"), t.clone()))
+            .collect();
+        let (shape, fields) =
+            proverb_core::runtime_model::struct_model(&self.model_program, &models, &ty).ok()?;
+        let index = shape.fields.iter().position(|(n, _)| n == field)?;
+        let (tail, _) = proverb_core::runtime_model::marker(&shape.origin).ok()?;
+        proverb_core::runtime_model::project(&fields, &tail, value, index).ok()
+    }
+    fn concrete_model(&self, receiver: &Receiver) -> Option<Term> {
+        self.model(receiver, &[])
+    }
 }
 impl Receiver {
     fn from_type(
@@ -251,16 +320,28 @@ impl Receiver {
         ty: proverb_types::Ty,
         parameters: &[proverb_types::Generic],
     ) -> Option<Self> {
+        Self::from_view(
+            proverb_types::View {
+                global: &checked.sigs.interner,
+                local: &checked.sigs.interner,
+            },
+            ty,
+            parameters,
+        )
+    }
+    pub(super) fn from_view(
+        view: proverb_types::View<'_>,
+        ty: proverb_types::Ty,
+        parameters: &[proverb_types::Generic],
+    ) -> Option<Self> {
         use proverb_types::Kind;
-        match checked.sigs.interner.global_kind(ty) {
+        match view.kind(ty) {
             Kind::Param(i) => parameters.get(i as usize).map(|g| Self::Local(g.decl)),
             Kind::Adt(id, args) => {
-                let args = checked
-                    .sigs
-                    .interner
-                    .global_list(args)
+                let args = view
+                    .list(args)
                     .iter()
-                    .map(|t| Self::from_type(checked, *t, parameters))
+                    .map(|t| Self::from_view(view, *t, parameters))
                     .collect::<Option<Vec<_>>>()?;
                 Some(if args.is_empty() {
                     Self::Item(id)
@@ -378,9 +459,30 @@ impl Traits {
         resolved: &Resolved,
         checked: &Checked,
         names: &Names,
+        program: &proverb_core::Program,
         diags: &mut Vec<(FileId, Diagnostic)>,
     ) -> Self {
-        let mut result = Self::default();
+        let mut result = Self {
+            model_program: proverb_core::Program {
+                structs: program.structs.clone(),
+                generics: proverb_core::GenericDeclarations {
+                    structs: program.generics.structs.clone(),
+                    ..Default::default()
+                },
+                logical_definitions: vec![],
+                target: program.target,
+                type_exports: vec![],
+                enums: vec![],
+                perms: vec![],
+                fns: vec![],
+                scopes: vec![],
+                statics: vec![],
+            },
+            model_names: names.items.clone(),
+            interfaces: Default::default(),
+            implementations: vec![],
+            tasks: Default::default(),
+        };
         let mut declarations: Vec<_> = checked.sigs.traits.iter().collect();
         declarations.sort_by_key(|(id, _)| id.0);
         for (&id, tr) in declarations {
@@ -578,7 +680,7 @@ impl Traits {
                 ));
                 continue;
             };
-            if interface.self_model && concrete_model(&receiver).is_none() {
+            if interface.self_model && result.concrete_model(&receiver).is_none() {
                 let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
                 diags.push((
                     imp.file,
@@ -630,7 +732,7 @@ impl Traits {
                 }
                 if result.interfaces[&bound.interface].self_model
                     && !matches!(receiver, Receiver::Local(_))
-                    && concrete_model(&receiver).is_none()
+                    && result.concrete_model(&receiver).is_none()
                 {
                     diags.push((
                         imp.file,
@@ -883,7 +985,7 @@ impl Traits {
                         .map(|i| Term::Bound {
                             index: (domains.len() - 1 - i) as u32,
                         }),
-                    _ => concrete_model(receiver),
+                    _ => self.concrete_model(receiver),
                 }
             } else {
                 None
@@ -1325,7 +1427,7 @@ impl Traits {
             i.members.iter().position(|m| *m == id).map(|m| {
                 let interface = &self.interfaces[&i.trait_id];
                 let members = interface.members_at(if interface.self_model {
-                    concrete_model(&i.receiver)
+                    self.concrete_model(&i.receiver)
                 } else {
                     None
                 });
@@ -1361,7 +1463,7 @@ impl Traits {
         };
         let interface = &self.interfaces[&implementation.trait_id];
         let members = interface.members_at(if interface.self_model {
-            concrete_model(&implementation.receiver)
+            self.concrete_model(&implementation.receiver)
         } else {
             None
         });
@@ -1386,7 +1488,7 @@ impl Traits {
             .unwrap();
         let interface = &self.interfaces[&imp.trait_id];
         let model = if interface.self_model {
-            concrete_model(&imp.receiver)
+            self.concrete_model(&imp.receiver)
         } else {
             None
         };
@@ -1804,7 +1906,7 @@ impl Traits {
             .unwrap();
         let (domains, prefix) = self.implementation_scope(imp);
         let mut arguments: Vec<Term> = if interface.self_model {
-            concrete_model(&imp.receiver).into_iter().collect()
+            self.concrete_model(&imp.receiver).into_iter().collect()
         } else {
             vec![]
         };

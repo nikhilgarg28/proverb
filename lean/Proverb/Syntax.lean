@@ -768,8 +768,16 @@ inductive Linkage where
   | exported (name : String)
   deriving Repr, BEq, Inhabited
 
+/-- Logical identity retained when a concrete runtime layout receives an
+internal name. Arguments are closed model types, never runtime storage. -/
+structure ModelOrigin where
+  name : String
+  arguments : List ProofKernel.Term := []
+  deriving Repr, Inhabited
+
 structure StructDecl where
   name : String
+  modelOrigin : Option ModelOrigin := none
   linkage : Linkage := .internal
   fields : List (String × Ty)
   copy : Bool := false

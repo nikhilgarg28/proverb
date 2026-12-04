@@ -207,7 +207,7 @@ fn rust(request: &Value) -> Result<Value, String> {
     Ok(result)
 }
 pub fn compare(root: &Path, count: usize) -> bool {
-    let result = (|| -> Result<usize, String> {
+    let result = (|| -> Result<(usize, usize), String> {
         let mut child = Adapter(
             Command::new(root.join("lean/.lake/build/bin/proof-loop"))
                 .current_dir(root.join("lean"))
@@ -219,16 +219,35 @@ pub fn compare(root: &Path, count: usize) -> bool {
         );
         let mut input = child.0.stdin.take().unwrap();
         let mut output = BufReader::new(child.0.stdout.take().unwrap());
+        let mut requests = (0..count).map(generated).collect::<Vec<_>>();
+        let source = include_str!("../../crates/elab/tests/generic-struct-models.prvb");
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let elab = proverb_elab::elaborate(&resolved, &checked, 1);
+        if resolved.errors() != 0 || checked.errors() != 0 || !elab.diags.is_empty() {
+            return Err("aggregate source loop fixture did not elaborate".into());
+        }
+        for f in &elab.program.fns {
+            if f.body.is_some() && f.typed_postcondition.is_some() {
+                requests.push((json!({"program":elab.program,"function":f,"parameters":[],"bounds":[],"include_trace":true}), true));
+            }
+        }
+        for g in &elab.program.generics.functions {
+            if g.definition.body.is_some() && g.definition.typed_postcondition.is_some() {
+                requests.push((json!({"program":elab.program,"function":g.definition,"parameters":g.parameters,"bounds":g.bounds,"include_trace":true}), true));
+            }
+        }
         let mut accepted = 0;
-        for seed in 0..count {
-            let (request, expect) = generated(seed);
+        for (seed, (request, expect)) in requests.iter().enumerate() {
+            let expect = *expect;
             writeln!(input, "{request}").map_err(|e| e.to_string())?;
             input.flush().map_err(|e| e.to_string())?;
             let mut line = String::new();
             output.read_line(&mut line).map_err(|e| e.to_string())?;
             let mut lean: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-            trace::lean(&request, &mut lean)?;
-            let actual = rust(&request);
+            trace::lean(request, &mut lean)?;
+            let actual = rust(request);
             if actual.is_ok() != expect
                 || lean["ok"] != expect
                 || actual.as_ref().is_ok_and(|a| *a != lean)
@@ -255,10 +274,10 @@ pub fn compare(root: &Path, count: usize) -> bool {
             }
             accepted += usize::from(actual.is_ok());
         }
-        Ok(accepted)
+        Ok((requests.len(), accepted))
     })();
     match result {
-        Ok(accepted) => {
+        Ok((count, accepted)) => {
             println!(
                 "proof loops: {count} requests, {accepted} exact obligations and loop traces, 0 disagreements; source loop/exit replay and whole-program admission are separate checks"
             );
