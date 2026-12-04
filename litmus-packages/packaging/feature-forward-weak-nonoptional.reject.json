@@ -1,0 +1,19 @@
+{
+  "question": "Must this activation form name an optional requirement?",
+  "spec": [
+    "cfg.feature-forwarding"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\njson={path=\"../json\"}\n[features]\nunused=[\"json?/diagnostics\"]\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Select no features. json exists and declares diagnostics; only the use of an optional-only entry for a non-optional requirement is invalid.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "json is not an optional dependency"
+  }
+}

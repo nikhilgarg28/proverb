@@ -1,0 +1,11 @@
+// A(3,n) = 2^(n+3) - 3. Shifts are not in the current source fragment.
+pub extern fn bench(n: u32) -> u32 {
+    assert(n <= 12);
+    let mut power = 8u32;
+    let mut remaining = n;
+    while remaining != 0 {
+        power = power * 2;
+        remaining = remaining - 1;
+    }
+    power - 3
+}

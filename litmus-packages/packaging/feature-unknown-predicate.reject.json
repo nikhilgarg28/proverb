@@ -1,0 +1,19 @@
+{
+  "question": "Is an undeclared feature predicate rejected even in an inactive declaration?",
+  "spec": [
+    "cfg.features",
+    "cfg.predicate"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\none={path=\"../codec\",features=[\"json\"]}\ntwo={path=\"../codec\",features=[\"compression\"]}\n",
+    "app/src/lib.prvb": "fn f() { one::json(); one::compression(); two::json(); two::compression(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\njson=[]\ncompression=[]\n",
+    "codec/src/lib.prvb": "#[cfg(feature = \"json\")]\npub fn json() {}\n#[cfg(feature = \"compression\")]\npub fn compression() {}\n#[cfg(all(false, feature = \"jsno\"))]\nfn unused() {}\n"
+  },
+  "error": {
+    "path": "codec/src/lib.prvb",
+    "contains": "unknown feature jsno"
+  }
+}

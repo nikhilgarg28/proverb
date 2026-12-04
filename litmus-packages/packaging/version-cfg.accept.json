@@ -1,0 +1,14 @@
+{
+  "question": "May distinct coexisting versions use different explicit option sets?",
+  "spec": [
+    "cfg.inputs",
+    "pkg.resolve"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\none={package=\"acme.dev/common\",version=\"^1.0.0\",cfg=[\"trace\"]}\ntwo={package=\"acme.dev/common\",version=\"^2.0.0\"}\n",
+    "app/src/lib.prvb": "fn consume_one(t: one::Token) {}\nfn consume_two(t: two::Token) {}\nfn run() { consume_one(one::make()); consume_two(two::make()); }\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"authorized-repository\": \"https://github.com/acme/common.git\",\n  \"tags\": {\n    \"v1.4.0\": \"1111111111111111111111111111111111111111\",\n    \"v2.1.0\": \"2222222222222222222222222222222222222222\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"1.4.0\\\"\\n[cfg]\\nflags=[\\\"trace\\\"]\\n\",\n      \"source\": \"pub struct Token { value: u32 }\\npub fn make() -> Token { Token { value: 0u32 } }\\n\"\n    },\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"2.1.0\\\"\\n[cfg]\\nflags=[\\\"trace\\\"]\\n\",\n      \"source\": \"pub struct Token { value: u32 }\\npub fn make() -> Token { Token { value: 0u32 } }\\n\"\n    }\n  }\n}"
+  }
+}

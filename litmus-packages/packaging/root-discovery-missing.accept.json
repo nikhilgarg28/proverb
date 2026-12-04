@@ -1,0 +1,12 @@
+{
+  "question": "Does absence of any ancestor manifest produce an error?",
+  "spec": [
+    "pkg.root"
+  ],
+  "rfc": "0006",
+  "entry": "empty",
+  "files": {
+    "empty/src/lib.prvb": "fn f() {}\n",
+    "empty/scenario.txt": "Invoke a package command from empty/src with no manifest path. The isolated virtual filesystem has no Proverb.toml in this directory or any ancestor. Report no manifest found; do not infer a package from source files or acquire imports. Repeat explicit loose-source/core mode on its supplied input: that mode does not perform package discovery. Paper operations; outcomes are not executed.\n"
+  }
+}

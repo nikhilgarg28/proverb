@@ -1,0 +1,19 @@
+{
+  "question": "May binary and integration-test pub signatures name a private external dependency?",
+  "spec": [
+    "mod.dependency.exposure",
+    "mod.dependency.visibility",
+    "pkg.crate.own-library"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib]\nname=\"codec\"\n[dependencies]\ndep={path=\"../external\"}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[[test]]\nname=\"integration\"\npath=\"tests/integration.prvb\"\n",
+    "app/src/lib.prvb": "pub struct Value { pub n: u32 }\n",
+    "app/src/bin/tool.prvb": "pub fn value() -> dep::Value { dep::Value { n: 1u32 } }\nfn main() {}\n",
+    "external/Proverb.toml": "manifest-version=1\n[package]\nname=\"external\"\n",
+    "external/src/lib.prvb": "pub fn external() {}\npub struct Value { pub n: u32 }\n",
+    "app/scenario.txt": "Select tool and integration separately. Their pub signatures need no public-dependency authorization for dep or their own codec library. Their normal library dependency has no exposed external identity. Source names still require direct aliases. A private field or item access would remain an ordinary visibility error. Paper specification; verdict not executed.\n",
+    "app/tests/integration.prvb": "pub fn value() -> dep::Value { dep::Value { n: 1u32 } }\npub fn own() -> codec::Value { codec::Value { n: 2u32 } }\n#[test]\nfn check() {}\n"
+  }
+}

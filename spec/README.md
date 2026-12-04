@@ -34,6 +34,8 @@ predate numbered RFCs without changing their status.
 | [15-text](15-text.md) | Strings, characters, literals, formatting |
 | [16-modules](16-modules.md) | Modules, packages, visibility |
 | [17-packages](17-packages.md) | Proposed manifests, registry-free packages and crate dependency visibility (RFC 0006) |
+| [17-generic-declarations](17-generic-declarations.md) | Accepted generic checking and compilation boundaries (RFC 0007) |
+| [22-logical-unfolding](22-logical-unfolding.md) | Proposed explicit proof-body access and implementation contexts (RFC 0008) |
 | [18-try-blocks](18-try-blocks.md) | Proposed local propagation and lawful Try protocol (RFC 0002) |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Proposed target layout, cfg and testing (RFC 0006) |
 | [20-builtin-forms](20-builtin-forms.md) | Proposed reserved bang syntax and assertion wrappers (RFC 0006) |

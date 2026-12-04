@@ -1,0 +1,19 @@
+{
+  "question": "Are nested forwarding expressions rejected?",
+  "spec": [
+    "cfg.feature-forwarding"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\njson={path=\"../json\",optional=true,features=[\"base\"],default-features=false}\n[features]\nsupport=[\"dep:json\"]\nfast=[\"support\",\"json/simd\"]\ndiag=[\"json?/diagnostics\"]\nunused=[\"json/simd/nested\"]\n",
+    "app/src/lib.prvb": "#[cfg(feature=\"support\")]\nfn f() { json::value(); }\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "The dependency and first feature name exist. Reject the extra slash even in a disabled group; forwarding entries select one direct dependency feature.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "nested feature forwarding is not allowed"
+  }
+}

@@ -43,7 +43,7 @@ T ::= int(w, sign) | bool | char | float(w)   primitive; w is a concrete support
     | S<T..; t..>                             struct, enum or union applied to types and logical indices
     | fn(M T, ..) -> T                        a function pointer
     | extern fn(T, ..) -> T                   a pointer to a function with the C ABI
-    | I::N<T..>                               an associated type of trait I
+    | I::N<T, U..; u..; t..>                  full associated type application (core.ty.assoc)
     | !                                       empty
     | a                                       type parameter
     | A                                       a logical type (in a field or parameter position)
@@ -716,17 +716,15 @@ content is a fresh variable about which nothing is known
 an `extern fn` type ([trust.abi.call](11-trust-and-c.md)).
 
 r[core.check.trait]
-A call of `I::m<T, U..; t..>` is checked against the declaration of `m` in
-the trait `I`, with `Self` replaced by `T`. If `T` is a type parameter,
-one of its bounds is `I` or a trait built on `I`. Otherwise `D` holds
-exactly one implementation of `I` for `T` ([gen.impl.coherence](07-generics.md)),
-and the call means the function that implementation names for `m`. A type
-argument for a parameter bounded by `I` is a type parameter so bounded or
-a type with an implementation of `I`. Each function an implementation names
-has the member's declaration, with `Self` replaced, as its signature, and
-its body is checked against it. A logic member or law `I::l<T>(..)` is a
-term: the kernel types it from the declaration, and for a type parameter it
-stands for the member that the bound provides.
+A call `I::m<T, U..; t..>` is checked against the full trait application
+and the member's declaration with Self and trait arguments substituted.
+An abstract receiver uses its declared bound (including supertraits);
+a concrete receiver uses the independently checked unique implementation
+and must satisfy its bounds and logical-index constraints. The member's
+own generic arguments are checked too. Runtime members, logical members,
+laws and defaults share this selection. The kernel checks logical calls
+against their declarations and checks their definitions under the ordinary
+totality rules; an implementation is not evidence for its own unproved law.
 
 r[core.check.static]
 `static X` is a place of the static's type whose content is the term of its

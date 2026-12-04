@@ -1,0 +1,20 @@
+{
+  "question": "Does a missing explicit path fail without conventional fallback?",
+  "spec": [
+    "mod.path"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "#[path=\"missing.prvb\"] mod a;\n",
+    "app/src/a.prvb": "fn f() {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "module path does not exist"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module/import/attribute syntax awaits implementation; paper source."
+  }
+}

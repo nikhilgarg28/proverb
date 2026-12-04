@@ -14,7 +14,10 @@
 //! the front end does not yet check ownership, so the core is where a use
 //! after a move is found.
 
+mod cleanup;
 pub mod codes;
+mod logic;
+pub mod logical_access;
 mod lower;
 
 use proverb_core::{EnumDecl, Linkage, Program, StructDecl};
@@ -30,6 +33,7 @@ pub struct Elaborated {
     pub program: Program,
     /// the constructs not elaborated yet, with their files
     pub diags: Vec<(FileId, Diagnostic)>,
+    sources: Vec<(String, FileId, u32)>,
 }
 
 impl Elaborated {
@@ -100,6 +104,76 @@ pub(crate) fn linkage(
     }
 }
 
+/// Until trait metadata is emitted, never erase a non-class requirement.
+pub(crate) fn pending_bounds(
+    resolved: &Resolved,
+    file: FileId,
+    decl: proverb_syntax::Node<'_>,
+    traits: bool,
+) -> Option<proverb_syntax::Span> {
+    use proverb_resolve::Def;
+    use proverb_syntax::Kind as K;
+    if let Some(w) = decl.child(K::WhereClause) {
+        return Some(w.span());
+    }
+    let parameters = if decl.kind() == K::TypeItem {
+        vec![decl]
+    } else {
+        decl.child(K::Generics)?.children().collect::<Vec<_>>()
+    };
+    for p in parameters {
+        if let Some(bounds) = p.child(K::Bounds) {
+            for b in bounds.children().filter(|b| b.kind() == K::Bound) {
+                let last = b
+                    .child(K::PathType)
+                    .and_then(|p| p.children().filter(|c| c.kind() == K::PathSeg).last())
+                    .and_then(|s| s.child(K::Ident));
+                let uses = &resolved.files[file.0 as usize].uses;
+                let def = last.and_then(|last| {
+                    uses.binary_search_by_key(&last.index(), |u| u.at)
+                        .ok()
+                        .map(|i| uses[i].def)
+                });
+                let named = match def {
+                    Some(Def::Builtin(i)) => Some(proverb_resolve::names::BUILTIN[i as usize].0),
+                    Some(Def::Planned(i)) => Some(proverb_resolve::names::PLANNED[i as usize].0),
+                    _ => None,
+                };
+                if matches!(named, Some("Copy" | "Discard"))
+                    && b.child(K::PathType).is_some_and(|path| {
+                        path.children()
+                            .filter(|s| s.kind() == K::PathSeg)
+                            .flat_map(|s| s.children())
+                            .chain(path.child(K::ValueArgs))
+                            .any(|a| {
+                                matches!(a.kind(), K::GenericArgs | K::ValueArgs)
+                                    && a.children().any(|c| !c.is_token())
+                            })
+                    })
+                {
+                    return Some(b.span());
+                }
+                let represented = traits
+                    && matches!(def,Some(Def::Item(id)) if resolved.world.item(id).kind==proverb_resolve::ItemKind::Interface);
+                if !matches!(named, Some("Copy" | "Discard")) && !represented {
+                    return Some(b.span());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn generic_parameters(ps: &[proverb_types::Generic]) -> Vec<proverb_core::syntax::TypeParameter> {
+    ps.iter()
+        .map(|p| proverb_core::syntax::TypeParameter {
+            name: p.name.clone(),
+            copy: p.copy,
+            discard: !p.maybe_linear,
+        })
+        .collect()
+}
+
 /// Elaborate every function whose body was checked, against the types
 /// `checked` kept, on `threads` threads (0: as many as the machine has).
 /// `checked` must come from `check_with_locals`.
@@ -124,34 +198,47 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             .items
             .insert(**id, item_name(resolved, &modules, **id));
     }
+    for (&id, tr) in &sigs.traits {
+        if !in_std(tr.file) {
+            names.items.insert(id, item_name(resolved, &modules, id));
+        }
+    }
     let item_of_fn: HashMap<FnId, ItemId> = sigs.fn_of_item.iter().map(|(i, f)| (*f, *i)).collect();
     for (i, f) in sigs.fns.iter().enumerate() {
         if in_std(f.file) {
             continue;
         }
-        let name = match f.owner {
-            Some(o) => match sigs.interner.global_kind(sigs.impls[o.0 as usize].self_ty) {
-                Kind::Adt(id, _) => format!("{}::{}", item_name(resolved, &modules, id), f.name),
-                Kind::Int(t) => format!("{}::{}", t.name(), f.name),
-                Kind::Bool => format!("bool::{}", f.name),
-                _ => format!("?::{}", f.name),
-            },
-            None => item_of_fn.get(&FnId(i as u32)).map_or_else(
-                || {
-                    format!(
-                        "{}::{}#{}",
-                        resolved.world.file(f.file).path,
-                        f.name,
-                        f.node
-                    )
+        let name = if let Some(tr) = f.trait_owner {
+            format!("{}::{}", item_name(resolved, &modules, tr), f.name)
+        } else {
+            match f.owner {
+                Some(o) => match sigs.interner.global_kind(sigs.impls[o.0 as usize].self_ty) {
+                    Kind::Adt(id, _) => {
+                        format!("{}::{}", item_name(resolved, &modules, id), f.name)
+                    }
+                    Kind::Int(t) => format!("{}::{}", t.name(), f.name),
+                    Kind::Bool => format!("bool::{}", f.name),
+                    _ => format!("?::{}", f.name),
                 },
-                |item| item_name(resolved, &modules, *item),
-            ),
+                None => item_of_fn.get(&FnId(i as u32)).map_or_else(
+                    || {
+                        format!(
+                            "{}::{}#{}",
+                            resolved.world.file(f.file).path,
+                            f.name,
+                            f.node
+                        )
+                    },
+                    |item| item_name(resolved, &modules, *item),
+                ),
+            }
         };
         names.fns.insert(FnId(i as u32), name);
     }
 
     let mut program = Program {
+        logical_definitions: Vec::new(),
+        generics: Default::default(),
         target: Some(checked.sigs.target),
         scopes: Vec::new(),
         statics: Vec::new(),
@@ -169,9 +256,14 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             sigs,
             names: &names,
             local: None,
+            parameters: &adt.generics,
         };
         let at = resolved.world.item(*id).name_span;
-        if !adt.generics.is_empty() {
+        if adt
+            .generics
+            .iter()
+            .any(|p| p.kind != proverb_types::GenericKind::Type)
+        {
             diags.push((
                 adt.file,
                 codes::not_yet(
@@ -186,6 +278,17 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         let item = resolved.world.item(*id);
         let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
         let linkage = linkage(decl, item.vis, &item.name);
+        if let Some(span) = pending_bounds(resolved, adt.file, decl, false) {
+            diags.push((
+                adt.file,
+                codes::not_yet(
+                    span,
+                    "this bound",
+                    "a generic declaration with trait or associated-type requirements",
+                ),
+            ));
+            continue;
+        }
         // a type is plain when it needs nothing done at the end of its
         // life: not linear, no `Drop`, and every part plain
         let drops =
@@ -227,7 +330,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                     let plain = !adt.not_discard
                         && !drops
                         && adt.fields.iter().all(|f| f.logical || lw.plain(f.ty));
-                    program.structs.push(StructDecl {
+                    let mut definition = StructDecl {
                         linear: adt.not_discard,
                         invariants: Vec::new(),
                         linkage,
@@ -235,7 +338,21 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                         fields,
                         copy: adt.copy,
                         plain,
-                    });
+                    };
+                    if adt.generics.is_empty() {
+                        program.structs.push(definition);
+                    } else {
+                        definition.plain = !adt.not_discard && !drops;
+                        program
+                            .generics
+                            .structs
+                            .push(proverb_core::syntax::GenericStructDecl {
+                                parameters: generic_parameters(&adt.generics),
+                                indices: vec![],
+                                bounds: vec![],
+                                definition,
+                            });
+                    }
                 }
             }
             AdtKind::Enum => {
@@ -268,13 +385,28 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                             .variants
                             .iter()
                             .all(|v| v.payload.iter().all(|t| lw.plain(*t)));
-                    program.enums.push(EnumDecl {
+                    let mut definition = EnumDecl {
                         linkage,
                         name,
                         variants,
                         copy: adt.copy,
                         plain,
-                    });
+                    };
+                    if adt.generics.is_empty() {
+                        program.enums.push(definition);
+                    } else {
+                        definition.plain = !adt.not_discard && !drops;
+                        program
+                            .generics
+                            .enums
+                            .push(proverb_core::syntax::GenericEnumDecl {
+                                parameters: generic_parameters(&adt.generics),
+                                indices: vec![],
+                                bounds: vec![],
+                                linear: adt.not_discard,
+                                definition,
+                            });
+                    }
                 }
             }
             AdtKind::Union => {
@@ -297,6 +429,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                 sigs,
                 names: &names,
                 local: None,
+                parameters: &[],
             };
             match lw.core_ty(*ty) {
                 Some(target) => {
@@ -321,7 +454,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         let what = match item.kind {
             proverb_resolve::ItemKind::Const => "a constant",
             proverb_resolve::ItemKind::Static => "a static",
-            proverb_resolve::ItemKind::Interface => "a trait",
+            proverb_resolve::ItemKind::Interface => continue,
             proverb_resolve::ItemKind::Prop => "a proposition",
             proverb_resolve::ItemKind::Perm => "a permission",
             proverb_resolve::ItemKind::Type => "a type alias",
@@ -335,27 +468,16 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     // each function on its own, on whichever thread takes it
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
-        if in_std(f.file) {
+        if in_std(f.file) || f.logic {
             return None;
         }
-        let interface = f
-            .owner
-            .and_then(|o| sigs.impls[o.0 as usize].interface.as_ref());
-        let left_out = if f.logic {
-            Some("a logic fn")
-        } else if interface.is_some() {
-            Some("a method of an implementation of a trait")
-        } else {
-            None
-        };
-        if let Some(what) = left_out {
-            return Some(Err(Box::new(codes::not_yet(
-                f.name_span,
-                "declared here",
-                what,
-            ))));
-        }
-        let Some(body) = checked.bodies.get(i).and_then(|b| b.as_ref()) else {
+        let empty = proverb_types::Body::default();
+        let body = checked
+            .bodies
+            .get(i)
+            .and_then(|b| b.as_ref())
+            .or_else(|| f.trait_owner.map(|_| &empty));
+        let Some(body) = body else {
             return Some(Err(Box::new(codes::not_yet(
                 f.name_span,
                 "declared here",
@@ -371,15 +493,406 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             body,
         ))
     });
+    let mut trait_members: HashMap<ItemId, Vec<proverb_core::GenericFnDecl>> = HashMap::default();
+    let mut impl_members: HashMap<proverb_types::ImplId, Vec<proverb_core::GenericFnDecl>> =
+        HashMap::default();
     for (f, r) in sigs.fns.iter().zip(lowered) {
         match r {
-            Some(Ok(decl)) => program.fns.push(decl),
+            Some(Ok(decl)) => {
+                let lw = lower::Types {
+                    sigs,
+                    names: &names,
+                    local: None,
+                    parameters: &f.generics,
+                };
+                let Some(bounds) = f
+                    .bounds
+                    .iter()
+                    .map(|b| lw.application(b))
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    diags.push((
+                        f.file,
+                        codes::not_yet(
+                            f.name_span,
+                            "declared here",
+                            "a trait requirement with unsupported arguments",
+                        ),
+                    ));
+                    continue;
+                };
+                let mut generic = proverb_core::GenericFnDecl {
+                    parameters: generic_parameters(&f.generics),
+                    bounds,
+                    equalities: vec![],
+                    definition: decl,
+                    logical: f.logic,
+                };
+                let owner = if let Some(tr) = f.trait_owner {
+                    Some((1 + sigs.traits[&tr].generics.len(), true, tr.0))
+                } else {
+                    f.owner
+                        .filter(|o| sigs.impls[o.0 as usize].interface.is_some())
+                        .map(|o| (sigs.impls[o.0 as usize].generics.len(), false, o.0))
+                };
+                if let Some((outer, is_trait, id)) = owner {
+                    generic.parameters = generic.parameters[outer..].to_vec();
+                    generic.bounds=f.bounds.iter().zip(generic.bounds).filter_map(|(b,c)|matches!(sigs.interner.global_kind(b.receiver),Kind::Param(i) if i as usize>=outer).then_some(c)).collect();
+                    generic.definition.name = f.name.clone();
+                    if is_trait {
+                        trait_members.entry(ItemId(id)).or_default().push(generic);
+                    } else {
+                        impl_members
+                            .entry(proverb_types::ImplId(id))
+                            .or_default()
+                            .push(generic);
+                    }
+                } else if f.generics.is_empty() && generic.bounds.is_empty() {
+                    program.fns.push(generic.definition);
+                } else {
+                    program.generics.functions.push(generic);
+                }
+            }
             Some(Err(d)) => diags.push((f.file, *d)),
             None => {}
         }
     }
+    let mut traits: Vec<_> = sigs.traits.iter().collect();
+    traits.sort_by_key(|(id, _)| id.0);
+    'traits: for (&id, tr) in traits {
+        if in_std(tr.file) {
+            continue;
+        }
+        let decl = resolved.world.file(tr.file).parsed.tree.node(tr.node);
+        if let Some(span) = pending_bounds(resolved, tr.file, decl, true) {
+            diags.push((
+                tr.file,
+                codes::not_yet(
+                    span,
+                    "declared here",
+                    "an unsupported trait declaration requirement",
+                ),
+            ));
+            continue;
+        }
+
+        if decl.child(proverb_syntax::Kind::ItemList).is_some_and(|l| {
+            l.children().any(|n| {
+                !n.is_token()
+                    && !matches!(
+                        n.kind(),
+                        proverb_syntax::Kind::FnItem | proverb_syntax::Kind::TypeItem
+                    )
+            })
+        }) || decl.child(proverb_syntax::Kind::Bounds).is_some()
+        {
+            diags.push((
+                tr.file,
+                codes::not_yet(
+                    decl.span(),
+                    "declared here",
+                    "logical trait members other than functions, or supertrait bounds",
+                ),
+            ));
+            continue;
+        }
+        if tr
+            .generics
+            .iter()
+            .any(|p| p.kind != proverb_types::GenericKind::Type)
+        {
+            diags.push((
+                tr.file,
+                codes::not_yet(decl.span(), "declared here", "logical trait parameters"),
+            ));
+            continue;
+        }
+        let mut outer = vec![proverb_types::Generic {
+            decl: u32::MAX,
+            name: "Self".into(),
+            kind: proverb_types::GenericKind::Type,
+            maybe_linear: true,
+            copy: false,
+            bound_nodes: vec![],
+        }];
+        outer.extend(tr.generics.clone());
+        let lw = lower::Types {
+            sigs,
+            names: &names,
+            local: None,
+            parameters: &outer,
+        };
+        let bounds = tr
+            .bounds
+            .iter()
+            .map(|b| lw.application(b))
+            .collect::<Option<Vec<_>>>();
+        let Some(bounds) = bounds else {
+            diags.push((
+                tr.file,
+                codes::not_yet(decl.span(), "declared here", "unsupported trait bounds"),
+            ));
+            continue;
+        };
+        let mut associated = vec![];
+        for a in &tr.associated {
+            let source = resolved.world.file(tr.file).parsed.tree.node(a.node);
+            if a.indexed
+                || a.value.is_some()
+                || pending_bounds(resolved, tr.file, source, true).is_some()
+            {
+                diags.push((
+                    tr.file,
+                    codes::not_yet(
+                        source.span(),
+                        "declared here",
+                        "an indexed/default associated type or unsupported associated requirement",
+                    ),
+                ));
+                continue 'traits;
+            }
+            let Some(bounds) = a
+                .bounds
+                .iter()
+                .map(|b| lw.application(b))
+                .collect::<Option<Vec<_>>>()
+            else {
+                diags.push((
+                    tr.file,
+                    codes::not_yet(
+                        source.span(),
+                        "declared here",
+                        "unsupported associated-type bound arguments",
+                    ),
+                ));
+                continue 'traits;
+            };
+            associated.push(proverb_core::AssociatedDecl {
+                name: a.name.clone(),
+                indices: vec![],
+                copy: a.copy,
+                discard: a.discard,
+                bounds,
+            });
+        }
+        program.generics.traits.push(proverb_core::TraitDecl {
+            logical_interface: None,
+            logical_models: vec![],
+            name: names.items[&id].clone(),
+            parameters: generic_parameters(&tr.generics),
+            indices: vec![],
+            bounds,
+            associated,
+            members: trait_members.remove(&id).unwrap_or_default(),
+        });
+    }
+    'implementations: for (i, d) in sigs.impls.iter().enumerate() {
+        if in_std(d.file) {
+            continue;
+        }
+        let Some((interface, _)) = &d.interface else {
+            continue;
+        };
+        let decl = resolved.world.file(d.file).parsed.tree.node(d.node);
+        if decl.children().any(|c| {
+            c.kind() == proverb_syntax::Kind::Ident
+                && c.text(&resolved.world.file(d.file).text) == "derive"
+        }) {
+            diags.push((
+                d.file,
+                codes::not_yet(
+                    decl.span(),
+                    "declared here",
+                    "derived-trait implementation generation",
+                ),
+            ));
+            continue;
+        }
+        if let Some(span) = pending_bounds(resolved, d.file, decl, true) {
+            diags.push((
+                d.file,
+                codes::not_yet(
+                    span,
+                    "declared here",
+                    "an unsupported implementation requirement",
+                ),
+            ));
+            continue;
+        }
+
+        let proverb_resolve::Def::Item(tr) = interface else {
+            diags.push((
+                d.file,
+                codes::not_yet(
+                    decl.span(),
+                    "declared here",
+                    "an implementation whose trait declaration is not represented",
+                ),
+            ));
+            continue;
+        };
+        let Some(name) = names.items.get(tr) else {
+            diags.push((
+                d.file,
+                codes::not_yet(
+                    decl.span(),
+                    "declared here",
+                    "an implementation of a standard trait not elaborated yet",
+                ),
+            ));
+            continue;
+        };
+        if decl.child(proverb_syntax::Kind::ItemList).is_some_and(|l| {
+            l.children().any(|n| {
+                !n.is_token()
+                    && !matches!(
+                        n.kind(),
+                        proverb_syntax::Kind::FnItem | proverb_syntax::Kind::TypeItem
+                    )
+            })
+        }) {
+            diags.push((
+                d.file,
+                codes::not_yet(
+                    decl.span(),
+                    "declared here",
+                    "implementation members other than functions or associated types",
+                ),
+            ));
+            continue;
+        }
+        let lw = lower::Types {
+            sigs,
+            names: &names,
+            local: None,
+            parameters: &d.generics,
+        };
+        let application = d.interface_args.as_ref().and_then(|ts| {
+            Some(proverb_core::TraitApplication {
+                name: name.clone(),
+                receiver: lw.core_ty(d.self_ty)?,
+                types: ts.iter().map(|t| lw.core_ty(*t)).collect::<Option<_>>()?,
+                indices: vec![],
+            })
+        });
+        let bounds = d
+            .bounds
+            .iter()
+            .map(|b| lw.application(b))
+            .collect::<Option<Vec<_>>>();
+        let (Some(application), Some(bounds)) = (application, bounds) else {
+            diags.push((
+                d.file,
+                codes::not_yet(
+                    resolved.world.file(d.file).parsed.tree.node(d.node).span(),
+                    "declared here",
+                    "unsupported implementation arguments",
+                ),
+            ));
+            continue;
+        };
+        let mut associated = vec![];
+        for a in &d.associated {
+            let source = resolved.world.file(d.file).parsed.tree.node(a.node);
+            let value = a.value.and_then(|t| lw.core_ty(t));
+            if a.indexed
+                || source.child(proverb_syntax::Kind::Bounds).is_some()
+                || source.child(proverb_syntax::Kind::WhereClause).is_some()
+                || value.is_none()
+            {
+                diags.push((d.file,codes::not_yet(source.span(),"defined here","an associated definition with unsupported indices, requirements or value type")));
+                continue 'implementations;
+            }
+            associated.push(proverb_core::AssociatedDefinition {
+                name: a.name.clone(),
+                indices: vec![],
+                value: value.unwrap(),
+            });
+        }
+        program.generics.impls.push(proverb_core::ImplDecl {
+            logical_witness: None,
+            name: format!("impl {}:{}", d.file.0, d.node),
+            parameters: generic_parameters(&d.generics),
+            indices: vec![],
+            application,
+            bounds,
+            equalities: vec![],
+            associated,
+            members: impl_members
+                .remove(&proverb_types::ImplId(i as u32))
+                .unwrap_or_default(),
+        });
+    }
+    logic::elaborate(resolved, checked, &names, &mut program, &mut diags);
+    let bodies: Vec<_> = program
+        .generics
+        .functions
+        .iter()
+        .map(|f| cleanup::function(&program, f))
+        .collect();
+    for (f, body) in program.generics.functions.iter_mut().zip(bodies) {
+        f.definition = body;
+    }
+    let traits: Vec<_> = program
+        .generics
+        .traits
+        .iter()
+        .map(|tr| {
+            let parent = proverb_core::generics::declarations::trait_scope(tr);
+            tr.members
+                .iter()
+                .map(|m| {
+                    cleanup::in_scope(
+                        &program,
+                        m,
+                        proverb_core::generics::calls::member_scope(&parent, m),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let impls: Vec<_> = program
+        .generics
+        .impls
+        .iter()
+        .map(|d| {
+            let parent = proverb_core::generics::declarations::impl_scope(d);
+            d.members
+                .iter()
+                .map(|m| {
+                    cleanup::in_scope(
+                        &program,
+                        m,
+                        proverb_core::generics::calls::member_scope(&parent, m),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    for (t, bodies) in program.generics.traits.iter_mut().zip(traits) {
+        for (m, b) in t.members.iter_mut().zip(bodies) {
+            m.definition = b;
+        }
+    }
+    for (d, bodies) in program.generics.impls.iter_mut().zip(impls) {
+        for (m, b) in d.members.iter_mut().zip(bodies) {
+            m.definition = b;
+        }
+    }
     diags.sort_by_key(|(f, d)| (f.0, d.primary.span.start));
-    Elaborated { program, diags }
+    let sources = names
+        .fns
+        .into_iter()
+        .map(|(id, name)| {
+            let f = &checked.sigs.fns[id.0 as usize];
+            (name, f.file, f.node)
+        })
+        .collect();
+    Elaborated {
+        program,
+        diags,
+        sources,
+    }
 }
 
 /// Whether the core checker accepts the program, as a diagnostic if not:
@@ -387,6 +900,76 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
 /// function the checker names, or at the start of the first file.
 pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileId, Diagnostic)> {
     let err = proverb_core::check_program(&elaborated.program).err()?;
+    if let Some(name) = err.strip_suffix(": division: the divisor is not known to be non-zero")
+        && let Some((_, file, node)) = elaborated.sources.iter().find(|(n, _, _)| n == name)
+    {
+        let source = resolved.world.file(*file);
+        let decl = source.parsed.tree.node(*node);
+        let mut divisions = vec![];
+        fn collect<'a>(
+            n: proverb_syntax::Node<'a>,
+            text: &'a str,
+            out: &mut Vec<proverb_syntax::Node<'a>>,
+        ) {
+            if n.kind() == proverb_syntax::Kind::BinExpr
+                && n.children().any(|c| c.is_token() && c.text(text) == "/")
+                && let Some(rhs) = n.children().filter(|c| !c.is_token()).nth(1)
+            {
+                out.push(rhs);
+            }
+            for child in n
+                .children()
+                .filter(|c| !c.is_token() && c.kind() != proverb_syntax::Kind::FnItem)
+            {
+                collect(child, text, out);
+            }
+        }
+        if let Some(body) = decl.child(proverb_syntax::Kind::Block) {
+            collect(body, &source.text, &mut divisions);
+        }
+        // Do not guess which source operation failed if there is more than
+        // one. Statement-level provenance is still needed for that case.
+        if let [divisor] = divisions.as_slice() {
+            return Some((
+                *file,
+                codes::nonzero_proof(divisor.span(), divisor.text(&source.text)),
+            ));
+        }
+    }
+    if let Some((_, file, node)) = elaborated
+        .sources
+        .iter()
+        .find(|(name, _, _)| err.starts_with(&format!("{name}: cannot prove ")))
+    {
+        let source = resolved.world.file(*file);
+        let decl = source.parsed.tree.node(*node);
+        let mut proofs = vec![];
+        fn collect_proofs<'a>(
+            n: proverb_syntax::Node<'a>,
+            out: &mut Vec<proverb_syntax::Node<'a>>,
+        ) {
+            if n.kind() == proverb_syntax::Kind::ProveExpr
+                && let Some(goal) = n.child(proverb_syntax::Kind::ParenExpr)
+            {
+                out.push(goal);
+            }
+            for child in n
+                .children()
+                .filter(|c| !c.is_token() && c.kind() != proverb_syntax::Kind::FnItem)
+            {
+                collect_proofs(child, out);
+            }
+        }
+        if let Some(body) = decl.child(proverb_syntax::Kind::Block) {
+            collect_proofs(body, &mut proofs);
+        }
+        if let [goal] = proofs.as_slice() {
+            return Some((
+                *file,
+                codes::runtime_proof(goal.span(), goal.text(&source.text)),
+            ));
+        }
+    }
     // the checker's messages start with the function's name
     let at = resolved.world.items.iter().find(|it| {
         err.starts_with(&format!("{}:", it.name)) || err.contains(&format!("`{}`", it.name))

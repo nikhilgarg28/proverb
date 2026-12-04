@@ -1,0 +1,13 @@
+{
+  "question": "Can explicitly supplied members of different traits share the same receiver/module context?",
+  "spec": [
+    "logic.unfold.context",
+    "logic.unfold.lookup"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "struct S {}\ntrait P { logic fn p(n: Nat) -> Prop; }\ntrait Q { logic fn law(n: Nat) -> @(S::p(n)); }\nimpl P for S { logic fn p(n: Nat) -> Prop { n === n } }\nimpl Q for S { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using unfold!(S::p(n)); _ } }\n"
+  }
+}

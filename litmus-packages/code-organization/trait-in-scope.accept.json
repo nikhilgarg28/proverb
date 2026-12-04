@@ -1,0 +1,16 @@
+{
+  "question": "Can a trait imported anonymously enable a method from a same-crate impl?",
+  "spec": [
+    "mod.method.own",
+    "mod.method.outside"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "mod a { pub struct S {} pub trait T { fn n(&self) -> u32; } impl T for S { fn n(&self) -> u32 { 1u32 } } }\nmod b { use crate::a::T as _; fn f(s: &crate::a::S) -> u32 { s.n() } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 syntax awaits implementation; paper source."
+  }
+}

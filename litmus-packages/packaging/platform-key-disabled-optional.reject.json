@@ -1,0 +1,20 @@
+{
+  "question": "Does an inactive optional dependency still have to be unambiguous for a selected target?",
+  "spec": [
+    "pkg.target-dependencies.unique",
+    "pkg.optional-dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[target.'cfg(unix)'.dependencies]\ncodec={path=\"../codec\",optional=true}\n[target.'cfg(all(unix, target_arch=\"x86_64\"))'.dependencies]\ncodec={path=\"../codec\",optional=true}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nwindows_support=[]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature=\"windows_support\")]\npub fn windows_support() {}\n",
+    "app/scenario.txt": "Select app library on x86_64-unknown-linux-gnu with no root features. The codec optional dependency is not activated, but both declarations match this target. Reject the overlap before optional activation. The source needs no codec alias; removing either declaration accepts. Paper specification; no semantic execution is claimed.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "dependency key codec has multiple matching declarations"
+  }
+}

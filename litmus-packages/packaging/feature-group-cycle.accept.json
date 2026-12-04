@@ -1,0 +1,15 @@
+{
+  "question": "Do indirect local feature cycles reach a finite closure?",
+  "spec": [
+    "cfg.feature-groups"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",features=[\"a\"]}\n",
+    "app/src/lib.prvb": "fn f() { codec::all_enabled(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\na=[\"b\"]\nb=[\"a\",\"json\"]\njson=[]\n",
+    "codec/src/lib.prvb": "#[cfg(all(feature = \"a\", feature = \"b\", feature = \"json\"))]\npub fn all_enabled() {}\n",
+    "app/scenario.txt": "One normal target build context; dependency forwarding is not used. Reach {a,b,json} and terminate without duplicate work. There is no default declaration, so the automatic default request adds nothing.\n"
+  }
+}

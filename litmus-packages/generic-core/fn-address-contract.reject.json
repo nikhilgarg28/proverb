@@ -1,0 +1,17 @@
+{
+  "question": "Do generic compilation strategies retain the no-contract function-address restriction?",
+  "spec": [
+    "elab.dictionary",
+    "elab.specialize"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "fn id<T>(x: T) -> (r: T) gives(@(r === x)) { x }\nfn f() { let p: fn(u32) -> u32 = id; }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "function has a gives block"
+  }
+}

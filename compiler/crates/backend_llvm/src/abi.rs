@@ -1,0 +1,159 @@
+use proverb_codegen::native_layout::Layout;
+use proverb_erase::*;
+
+pub(crate) fn scalar(p: &Program, t: TypeId) -> Option<String> {
+    match p.types[t.0] {
+        Type::U32 => Some("i32".into()),
+        Type::Integer { bits, .. } => Some(format!("i{bits}")),
+        Type::Bool => Some("i8".into()),
+        Type::Pointer(_) | Type::FnPtr(..) => Some("ptr".into()),
+        _ => None,
+    }
+}
+#[derive(Clone)]
+pub(crate) enum Pass {
+    Void,
+    Scalar(String),
+    Pointer,
+    Chunks(usize),
+    Stack(u32),
+}
+#[derive(Clone)]
+pub(crate) struct Abi {
+    pub args: Vec<Pass>,
+    pub result: Pass,
+    pub foreign: bool,
+    pub size: u32,
+    pub align: u32,
+    arg_ext: Vec<&'static str>,
+    ret_ext: &'static str,
+}
+impl Abi {
+    pub fn new(
+        p: &Program,
+        layouts: &[Layout],
+        params: &[(Mode, TypeId)],
+        result: TypeId,
+        foreign: bool,
+    ) -> Self {
+        let extension = |t: TypeId| {
+            if foreign {
+                match p.types[t.0] {
+                    Type::Bool
+                    | Type::Integer {
+                        bits: 8 | 16,
+                        signed: false,
+                    } => "zeroext ",
+                    Type::Integer {
+                        bits: 8 | 16,
+                        signed: true,
+                    } => "signext ",
+                    _ => "",
+                }
+            } else {
+                ""
+            }
+        };
+        let ret_ext = extension(result);
+        let arg_ext = params
+            .iter()
+            .map(|&(mode, t)| {
+                if mode == Mode::Value {
+                    extension(t)
+                } else {
+                    ""
+                }
+            })
+            .collect();
+        let size = layouts[result.0].size;
+        let alignment = layouts[result.0].align;
+        let result = if size == 0 {
+            Pass::Void
+        } else if let Some(s) = scalar(p, result) {
+            Pass::Scalar(s)
+        } else if foreign && size <= 16 {
+            Pass::Chunks(size.div_ceil(8) as usize)
+        } else {
+            Pass::Pointer
+        };
+        let mut gprs = usize::from(matches!(result, Pass::Pointer));
+        let args = params
+            .iter()
+            .map(|&(mode, t)| {
+                if p.zero_sized(t) {
+                    return Pass::Void;
+                }
+                if mode != Mode::Value || scalar(p, t).is_some() {
+                    gprs = (gprs + 1).min(6);
+                    return Pass::Scalar(if mode != Mode::Value {
+                        "ptr".into()
+                    } else {
+                        scalar(p, t).unwrap()
+                    });
+                }
+                if !foreign {
+                    return Pass::Pointer;
+                }
+                let size = layouts[t.0].size;
+                let n = size.div_ceil(8) as usize;
+                if size <= 16 && gprs + n <= 6 {
+                    gprs += n;
+                    Pass::Chunks(n)
+                } else {
+                    Pass::Stack(size)
+                }
+            })
+            .collect();
+        Self {
+            args,
+            result,
+            foreign,
+            size,
+            align: alignment,
+            arg_ext,
+            ret_ext,
+        }
+    }
+    pub fn function(p: &Program, layouts: &[Layout], id: usize, foreign: bool) -> Self {
+        let f = &p.functions[id];
+        Self::new(
+            p,
+            layouts,
+            &f.params
+                .iter()
+                .map(|a| (a.mode, f.locals[a.local.0].ty))
+                .collect::<Vec<_>>(),
+            f.result,
+            foreign,
+        )
+    }
+    pub fn ret(&self) -> String {
+        match &self.result {
+            Pass::Scalar(s) => format!("{}{s}", self.ret_ext),
+            Pass::Chunks(1) => "i64".into(),
+            Pass::Chunks(2) => "{ i64, i64 }".into(),
+            Pass::Void | Pass::Pointer => "void".into(),
+            _ => unreachable!(),
+        }
+    }
+    pub fn params(&self) -> Vec<String> {
+        let mut ps = Vec::new();
+        if matches!(self.result, Pass::Pointer) {
+            ps.push(if self.foreign {
+                format!("ptr sret([{} x i8]) align {}", self.size, self.align)
+            } else {
+                "ptr".into()
+            });
+        }
+        for (a, ext) in self.args.iter().zip(&self.arg_ext) {
+            match a {
+                Pass::Void => (),
+                Pass::Scalar(s) => ps.push(format!("{s} {ext}").trim().into()),
+                Pass::Pointer => ps.push("ptr".into()),
+                Pass::Chunks(n) => ps.extend((0..*n).map(|_| "i64".into())),
+                Pass::Stack(n) => ps.push(format!("ptr byval([{n} x i8]) align 8")),
+            }
+        }
+        ps
+    }
+}

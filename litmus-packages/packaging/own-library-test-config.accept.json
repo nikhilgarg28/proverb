@@ -1,0 +1,17 @@
+{
+  "question": "Do binary and integration tests use the normal library configuration?",
+  "spec": [
+    "pkg.crate.own-library",
+    "test.integration",
+    "cfg.identity"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\n[[test]]\nname=\"integration\"\npath=\"tests/integration.prvb\"\n[test.dependencies]\n",
+    "app/src/lib.prvb": "#[cfg(not(test))]\npub fn production() {}\n#[cfg(test)]\nfn unit_helper() {}\n",
+    "app/src/bin/tool.prvb": "fn main() { codec::production(); }\n#[cfg(test)]\nfn unit_helper() { codec::production(); }\n",
+    "app/tests/integration.prvb": "fn exercise() { codec::production(); }\n",
+    "app/scenario.txt": "Unit-test tool and check integration in the test graph. Each sets test for its own crate but calls production in codec built with test unset. Separately select library unit tests: unit_helper is included there, without a self-dependency or production function. These are different configuration artifacts; never substitute the library unit-test build for the normal library dependency. This does not change P03b feature unions or independent production validation.\n"
+  }
+}

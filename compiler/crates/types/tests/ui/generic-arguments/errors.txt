@@ -1,0 +1,44 @@
+error[P0207]: `256` is not a value of `u8`
+ --> app/main.prvb:4:41
+  |
+4 | fn outside_range() -> u8 { identity<u8>(256) }
+  |                                         ^^^ out of the range of `u8`
+  |
+  = the values of `u8` are 0 to 255
+
+error[P0200]: expected `u32`, found `u8`
+ --> app/main.prvb:5:28
+  |
+5 | fn wrong_result() -> u32 { identity<u8>(1) }
+  |                      --- the function returns `u32`
+  |                            ^^^^^^^^^^^^^^^ this is `u8`
+help: convert it with `as u32`; every `u8` is a `u32`
+  |
+5 | fn wrong_result() -> u32 { identity<u8>(1) as u32 }
+
+error[P0201]: `identity` takes 1 generic argument, and 2 are given
+ --> app/main.prvb:6:34
+  |
+1 | fn identity<T: ?Discard>(value: T) -> T { value }
+  |    -------- declared here
+...
+6 | fn wrong_count() -> u8 { identity<u8, u32>(1) }
+  |                                  ^^^^^^^^^ 2 given
+help: give one generic argument for each parameter declared by this function, or omit the list to infer them
+
+error[P0209]: `T` is a type parameter, but this argument is a value
+ --> app/main.prvb:7:35
+  |
+7 | fn wrong_kind() -> u32 { identity<1>(1) }
+  |                                   ^ expected a type
+help: write a type, such as `u32`, in this position
+
+error[P0200]: expected `u8`, found `bool`
+  --> app/main.prvb:19:23
+   |
+11 |     fn choose<U: ?Discard>(&self, value: U) -> U { value }
+   |                                          - the parameter `value` is `u8`
+...
+19 |     holder.choose<u8>(false)
+   |                       ^^^^^ this is `bool`
+

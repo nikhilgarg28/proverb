@@ -1,0 +1,19 @@
+{
+  "question": "Are ambiguous equal-precedence release candidates diagnosed?",
+  "spec": [
+    "pkg.git.instances",
+    "pkg.resolve"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n[dependencies]\ncodec={package=\"acme.dev/codec\",version=\"^1.4\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "app/remote.json": "{\n  \"identity\": \"acme.dev/codec\",\n  \"authorized-repository\": \"https://github.com/acme/codec.git\",\n  \"tags\": {\n    \"v1.4.2+first\": \"1111111111111111111111111111111111111111\",\n    \"v1.4.2+second\": \"2222222222222222222222222222222222222222\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"[package]\\nname=\\\"codec\\\"\\nidentity=\\\"acme.dev/codec\\\"\\nversion=\\\"1.4.2+first\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    },\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"[package]\\nname=\\\"codec\\\"\\nidentity=\\\"acme.dev/codec\\\"\\nversion=\\\"1.4.2+second\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 2u32 }\\n\"\n    }\n  }\n}",
+    "app/scenario.txt": "Fresh resolution has no satisfying lock or patch preference. Both tags match with equal SemVer precedence but distinct contents. Diagnose ambiguity rather than choosing fetch order. An explicit snapshot selector would resolve the choice. Existing locks retain their immutable selected record.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "equal-precedence release candidates have different contents"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "Do only active platform requests join the ordinary feature union?",
+  "spec": [
+    "pkg.target-dependencies",
+    "cfg.feature-contexts",
+    "cfg.features"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncommon={path=\"../codec\"}\n[target.'cfg(unix)'.dependencies]\nunix_codec={path=\"../codec\",features=[\"json\"]}\n[target.'cfg(windows)'.dependencies]\nwindows_codec={path=\"../codec\",features=[\"compression\"]}\n",
+    "app/src/lib.prvb": "#[cfg(unix)]\nfn unix() { common::json(); }\n#[cfg(windows)]\nfn windows() { common::compression(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\njson=[]\ncompression=[]\n",
+    "codec/src/lib.prvb": "#[cfg(feature = \"json\")]\npub fn json() {}\n#[cfg(feature = \"compression\")]\npub fn compression() {}\n",
+    "app/scenario.txt": "Separate Linux and Windows checks use one target context each. Linux gives codec {json}, visible through common and unix_codec; Windows gives codec {compression}, visible through common and windows_codec. Forbid a union of both features in either build, or per-caller copies. All dependency aliases are distinct, so the repeated-key rule pkg.target-dependencies.unique does not reject them. Same-key normal/dev composition is specified separately by pkg.dev-dependencies.alias. Both platforms' requirements still participate in shared version resolution and lock coverage under pkg.resolve.platforms; their build feature requests remain separate.\n"
+  }
+}

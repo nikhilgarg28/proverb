@@ -1,0 +1,17 @@
+{
+  "question": "Does strong forwarding preserve development-edge selection?",
+  "spec": [
+    "cfg.feature-forwarding",
+    "pkg.optional-dependencies",
+    "cfg.feature-contexts"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dev-dependencies]\njson={path=\"../json\",optional=false,default-features=false}\n[features]\ndiag=[\"json/diagnostics\"]\n",
+    "app/src/lib.prvb": "#[cfg(test)]\nfn helper() { json::value(); }\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Select diag. Normal production validation has no json edge/features. The test graph activates the ordinary non-optional dev edge and forwards diagnostics with defaults off. Dependency-owned dev edges still do not propagate. optional=false is valid here; optional=true is separately rejected. No same-name normal/dev collision is used.\n"
+  }
+}

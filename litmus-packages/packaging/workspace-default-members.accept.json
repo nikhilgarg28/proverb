@@ -1,0 +1,16 @@
+{
+  "question": "Do root defaults and explicit/member selection follow Cargo?",
+  "spec": [
+    "pkg.workspace.selection"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[workspace]\nmembers=[\"a\",\"b\"]\ndefault-members=[\"a\"]\n",
+    "app/a/Proverb.toml": "[package]\nname=\"a\"\nversion=\"1.0.0\"\n",
+    "app/a/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/b/Proverb.toml": "[package]\nname=\"b\"\nversion=\"1.0.0\"\n",
+    "app/b/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "At app or with --manifest-path app/Proverb.toml, default build selection is a; --workspace selects a and b; -p b selects b. From b/src or with its exact manifest, select b despite default-members. Variant: remove default-members and the virtual root selects both; add a root package with src/lib.prvb and no default-members and it selects only that root package; restore default-members=[\"a\"] and root invocation selects a. Package-editing operations at a virtual root still require one explicit member. Root location/lock policy is independent of build selection.\n"
+  }
+}

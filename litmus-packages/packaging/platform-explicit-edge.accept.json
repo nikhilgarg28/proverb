@@ -1,0 +1,16 @@
+{
+  "question": "Does a crate-local platform requirement retain its scope and predicate?",
+  "spec": [
+    "pkg.target-dependencies",
+    "pkg.crate.dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib.target.'cfg(unix)'.dependencies]\nnative={path=\"../posix\"}\n",
+    "app/src/lib.prvb": "#[cfg(unix)]\nfn use_native() { native::value(); }\n",
+    "posix/Proverb.toml": "manifest-version=1\n[package]\nname=\"posix\"\n",
+    "posix/src/lib.prvb": "pub fn value() {}\n",
+    "app/scenario.txt": "Select the library. On Linux native resolves to posix; on Windows the platform requirement still participates in resolution but creates no native build alias or dependency compilation. An empty [lib.dependencies] added alongside the platform table changes neither result. Shared platform requirements would be inherited independently. This does not select sibling crates. Repeated keys are governed separately by pkg.target-dependencies.unique.\n"
+  }
+}

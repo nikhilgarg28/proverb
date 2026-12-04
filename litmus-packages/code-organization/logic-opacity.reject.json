@@ -1,5 +1,5 @@
 {
-  "question": "Do child proofs rely on contracts instead of parent bodies (boundary)?",
+  "question": "Does a descendant still need an explicit opening or lemma to prove an opaque result?",
   "spec": [
     "logic.fn.opaque",
     "mod.check",

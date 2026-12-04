@@ -1,0 +1,21 @@
+//~ question: May a function and an implementation call each other through a trait's type argument that stays the same?
+//~ spec: gen.recursion
+//~ rfc: 0007
+
+trait Step<A> { fn step(&self, more: bool, x: A) -> u32; }
+
+struct Runner {}
+
+impl<T> Step<T> for Runner {
+    fn step(&self, more: bool, x: T) -> u32 {
+        if more { again(false, x, &self) } else { 1 }
+    }
+}
+
+fn again<T, S: Step<T>>(more: bool, x: T, s: &S) -> u32 { s.step(more, x) }
+
+fn main() -> u32 {
+    let runner = Runner {};
+    again(true, 7u32, &runner)
+}
+

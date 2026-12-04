@@ -79,7 +79,8 @@ Each backend/profile sample records these nonoverlapping wall-clock stages:
 | `erase_ms` | Function erasure |
 | `backend_prepare_ms` | Runtime IR verification, publication and runtime bindings |
 | `codegen_ms` | C text emission, or native layout, ABI preparation, lowering and parallel machine-code generation |
-| `object_ms` | Native relocation/object assembly and serialization; zero for C |
+| `object_ms` | Cranelift relocation/object assembly, or LLVM machine-code generation and object emission; zero for C |
+| `llvm_verify_ms`, `llvm_optimize_ms` | LLVM loading/setup/verification and the O0/O3 optimization pipeline; zero for other backends |
 | `c_compile_ms` | External C compilation, including process startup; zero for native codegen |
 | `write_ms` | Writing generated C or native object bytes |
 | `link_ms` | System linker driver, including process startup |
@@ -89,7 +90,7 @@ The log includes compiler versions, host target, machine, thread count,
 profile, every run (not just the best), and source/object/artifact sizes.
 Core input generation is outside each sample; this is a backend measurement,
 not a source parsing benchmark. C compilation uses `-O0`/`-O2`; Cranelift uses
-`none`/`speed`. These names do not imply equal optimization quality or runtime
+`none`/`speed`; LLVM uses `default<O0>`/`default<O3>` and corresponding machine optimization. These names do not imply equal optimization quality or runtime
 performance. Overflow checks remain present in every configuration.
 
 The generated corpus uses the test-only `mint`/`redeem` bindings. Their tiny
@@ -97,3 +98,96 @@ C implementation is compiled **once**, shared across all samples, and recorded
 as `fixture_bindings_compile_ms`. It is excluded from sample totals. Production
 native memory primitives do not require this fixture C compilation. Set `CC`
 to the C compiler/linker-driver executable to measure another toolchain.
+
+`generic-query-source.json` records PR59's paired frozen-corpus and implementation
+index measurements. Compare entries within one named corpus. The current corpus
+contains additional generic fixtures; its time is not directly comparable to the
+older main corpus. `perf/log.jsonl` also retains the standard baseline and head
+benchmark records, including core instruction counts.
+
+`logical-source.json` measures the new logical-source path before and after
+reusing its admitted prefix and separating unrelated opaque bundles. It keeps
+the exact synthetic sources, hashes, timing and whole-process peak RSS. This
+is a comparison within PR59: main does not implement these logical bodies.
+Elaboration is measured separately from parsing, name/type checking and core
+admission; it is not a whole-build benchmark.
+
+`logical-witnesses.json` retains the closed logical-trait workload before and
+after conservative opaque-component splitting, plus the preceding published
+binary. That binary reports unsupported-source errors on the witness workloads;
+its shorter time does not mean it checks the same feature. The benchmark's
+`accepted` flag means the measurement completed; inspect `errors` separately.
+
+`generic-certificates.json` measures abstract runtime certificates and generic
+forwarding. It preserves the preceding binary's unsupported verdicts, current
+scalar/closed-trait comparison workloads, and a long-callee workload before and
+after signature-only substitution. All raw repeats are retained; same-host wall
+time remains noisy. These are elaboration measurements, not whole builds.
+
+`logical-families.json` retains the preceding published binary and dependent
+logical-trait workload, equivalent closed-trait/generic-forwarding workloads,
+and compact-witness term measurements. Wall time is noisy; the file also records
+callgrind counts for a single closed-trait elaboration. The preceding binary's
+unsupported verdict on the new dependent workload is not equivalent work.
+
+`logical-evidence.json` records declared trait evidence in runtime certificates.
+The new 80-function workload is rejected by the preceding binary; its time is
+not equivalent checking work. Existing closed-witness/forwarding samples are
+paired on the same host, with exact sources, binary hashes and all repeats.
+Callgrind measures existing forwarding and the standard small-core workload.
+
+`typed-comparisons.json` pairs the preceding recursive-contract compiler with
+primitive comparison certificates and filtered proof search on identical existing
+inputs. New integer max/comparison sources are measured separately because the
+base rejects them. `comparison-proof-search.json` retains expensive failed proof
+searches, intermediate optimization samples and the final rewrite-aware filter.
+Its `accepted` flag means the measurement ran; `errors: 1` records rejection.
+
+`generic-implementation-witnesses.json` measures the generic witness increment
+against the preceding comparison compiler on identical inputs. New wrapper law
+and default sources are reported separately. `generic-witness-sharing.json`
+retains the initial exponential diamond, the intermediate shared-let version,
+and final context-keyed inference measurements. Inputs, binary hashes and raw
+samples are retained; none of these is a complete compiler performance gate.
+
+`private-implementation-certificates.json` compares separate private body-proof
+arguments against the generic-witness checkpoint on identical source inputs.
+It records optimized binary hashes, paired wall samples and instruction counts.
+The generic runtime contract/default sources have head-only costs because the
+baseline rejects them. Standard small-core samples are in `log.jsonl`.
+
+`short-associated-types.json` pairs the private-certificate checkpoint with
+concrete short associated lookup and closed-cycle diagnostics. Identical
+accepted inputs measure ordinary functions, qualified associated outputs and
+conditional outputs at the type stage, with three paired wall samples and
+measured-region callgrind counts. Sources and optimized binary hashes are kept.
+`associated-component-preflight.json` retains the initial source-order-sensitive
+preflight and the shared-fragment implementation on chains of 8–128 traits.
+These are type-stage measurements, not full builds or preservation evidence.
+
+## LLVM backend measurement
+
+The paired PR59/LLVM entries record a 100-function, seven-unit workload, three
+samples per backend/profile. On that host, median full pipeline times at the
+LLVM head were C O0 262.39 ms, C O2 503.80 ms, Cranelift dev 39.95 ms,
+Cranelift speed 41.50 ms, LLVM O0 135.41 ms and LLVM O3 1,259.66 ms. LLVM O3's
+median optimization stage alone was 1,176.42 ms, including verification after
+each pass. LLVM object generation and linking are separate columns. C's
+external compilation dominates its total; no C compilation is hidden in LLVM.
+These are compile-time observations, not generated-program speed comparisons.
+
+The small-stage core instruction counts were 13,473,930 at the PR59 base and
+13,475,211 at the LLVM head (+0.01%). The shared preparation time was 0.164 /
+0.169 ms on one worker. Full `bench --record` runs on both revisions encountered
+the existing 120 parser-corpus syntax errors and therefore did not write a
+record. The recorded `--only small` pairs exclude that failing parser workload;
+the separate full backend pipeline records cover all three backends.
+
+## Generated-program runtime
+
+[`runtime/`](runtime/README.md) contains an extensible source benchmark suite,
+its append-only `log.jsonl`, machine metadata, optional hardware/simulated
+instruction profiles, C-relative comparisons and HTML history reports.
+`--record` adds a reviewed local observation; CI stores automated history and
+raw samples in the repository's separate `runtime-results` branch. Runtime
+measurements are separate from the compiler execution measurements above.

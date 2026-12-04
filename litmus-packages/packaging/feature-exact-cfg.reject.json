@@ -1,0 +1,19 @@
+{
+  "question": "Do conflicting exact choices remain errors even when feature requests union?",
+  "spec": [
+    "cfg.features",
+    "cfg.inputs"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\none={path=\"../codec\",features=[\"json\"],cfg=['backend=\"scalar\"']}\ntwo={path=\"../codec\",features=[\"compression\"],cfg=['backend=\"vector\"']}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\njson=[]\ncompression=[]\n[cfg.values]\nbackend=[\"scalar\",\"vector\"]\n",
+    "codec/src/lib.prvb": "#[cfg(feature = \"json\")]\npub fn json() {}\n#[cfg(feature = \"compression\")]\npub fn compression() {}\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "conflicting exact cfg requests"
+  }
+}

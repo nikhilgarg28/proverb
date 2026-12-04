@@ -5,7 +5,7 @@ specification, the design record behind it, and a corpus of small programs
 that the specification must accept or reject.
 
 The compiler parses, resolves and type checks source, and compiles the
-modelled core fragment to C11 or Linux x86-64 objects through the Cranelift prototype. The source elaborator and backend support a limited fragment;
+modelled core fragment to C11 or Linux x86-64 objects through Cranelift or LLVM. The source elaborator and backend support a limited fragment;
 the programs in `examples/` and `litmus/` are written against the
 specification. The Lean model in `lean/` checks and runs core programs;
 native executions are compared with it. The plan for the compiler is in
@@ -57,10 +57,10 @@ All check the input first and accept raw programs or exported fixtures.
 Only `pub extern` definitions publish foreign names; type qualification is
 validated before erasure. These library outputs have no host launcher. See
 `compiler/crates/backend_c/README.md` for bindings and representation.
-`cargo xtask diff-run --fuzz 200` compares C and Cranelift execution with Lean
-(requires `cd lean && lake build export` and a C compiler with sanitizers; Cranelift memory operations are not sanitizer-instrumented).
+`cargo xtask diff-run --fuzz 200` compares C, Cranelift and LLVM O0/O3 execution with Lean
+(requires `cd lean && lake build export` and a C compiler with sanitizers; LLVM 19 is also required; native memory operations are not sanitizer-instrumented).
 `cargo xtask bench-backends --record` measures erasure, shared verification,
-both code generators, external C compilation and linking. See
+all three code generators, external C compilation and linking. See
 `compiler/crates/backend_cranelift/README.md` for the native prototype’s scope.
 
 ## Building a program
@@ -77,8 +77,8 @@ proverb build path/to/package --emit header -o library.h
 ```
 
 Development builds default to Cranelift on Linux x86-64; release builds use
-C. `--backend c|cranelift` selects explicitly. `build` emits an executable by
-default; `--emit obj|c|header|clif` emits a library artifact without a launcher.
+LLVM at O3 on that host (C elsewhere). `--backend c|cranelift|llvm` selects explicitly. `build` emits an executable by
+default; `--emit obj|c|header|clif|llvm-ir` emits a library artifact without a launcher.
 Source paths default to `.` without searching parent directories.
 `b`, `c` and `r` are aliases for `build`, `check` and `run`.
 `--core file.json` requires an explicit file and accepts core input instead of
@@ -98,3 +98,7 @@ A proverb is a short saying that is true. A checked contract is the same
 thing. The word also has "prove" inside it.
 
 Source files end in `.prvb`. Packages and handles use `proverb-lang`.
+
+The LLVM backend needs the LLVM 19 shared library (`libllvm19` on Debian/Ubuntu).
+See [its README](compiler/crates/backend_llvm/README.md) for installation,
+optimization policy, ABI support and limitations.

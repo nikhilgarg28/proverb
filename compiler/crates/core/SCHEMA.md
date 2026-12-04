@@ -81,6 +81,11 @@ JSON number truncation, represents signed minima directly, and can carry
 an out-of-range value for the checker to reject. `Nat` as a runtime operand
 is retained as legacy u32 notation; logical `Nat` terms remain mathematical.
 `SInt`, `Indexed`, `Array`, `Slice`, `FnPtr`, and `ExternFn` extend the types.
+`TargetInt` is `[width, signed]`: resolved `usize` or `isize` with a concrete
+32- or 64-bit width and distinct ordinary type identity. `TargetInteger`
+has the same fields as `Integer`, but inhabits that source type. Neither
+constructor adds a runtime tag. Erasure maps it to the corresponding fixed
+integer representation after generic identity and applicability checks.
 
 Struct declarations carry `linear` for an explicit enclosing !Discard
 obligation, separately from field obligations. `invariants` contains the
@@ -107,3 +112,39 @@ and `endian` (`Little` or `Big`). Integer types are already concrete: this
 metadata records assumptions, not a request to reinterpret their widths.
 Legacy target-independent core fixtures may omit it. Erasure retains it;
 C emits target assertions and native emission rejects a different host.
+
+## Typed logical definitions
+
+`logical_definitions` is an optional ordered array of `{name, type, value,
+opaqueBody}` records. Every definition has a body and every type and body is
+checked before admission. `opaqueBody` defaults to false; true hides a body from
+conversion only after it has been checked. These declarations have no runtime
+entry. Both compilation profiles preserve them through validation and erase
+them before runtime IR.
+
+Their typed terms use the independent kernel format in `PROOF_KERNEL.md`,
+with lower-camel tagged record constructors (`sort`, `bound`, `constant`, `app`,
+`lam`, `pi`, `letE`, `nat`), de Bruijn binders, concrete universe levels and
+natural literals as decimal strings. This is distinct from legacy core `Term`.
+An old reader that ignores this field has not validated the program's laws.
+
+## Typed runtime postconditions
+
+A function may contain `typed_postcondition` with optional `models` (an array
+of runtime types, empty by default) and `condition` and `proof`, both
+using the explicit proof-term schema from `PROOF_KERNEL.md`. The condition is a
+closed predicate of the entry parameter models followed by the result model.
+The checker derives the exact certificate obligation from the actual body;
+the frontend supplies no assumed verification condition. Boolean branch facts
+and typed callee guarantees are bound in that obligation with fresh results.
+Every typed callee is independently checked in the same program. This fragment
+requires a body and cannot mix with legacy/resource contracts or member
+metadata. Omission retains the existing legacy path. No certificate field has runtime
+storage or changes the function-pointer eligibility rule.
+
+Ordinary generic certificates quantify abstract model types. `models` applies
+the closed predicate/certificate to the corresponding models and is substituted
+with ordinary type arguments during specialization. Each body obligation is
+derived independently, including generic calls. Unknown model parameters and
+unrepresented concrete model types reject; metadata never supplies an assumed
+carrier or proof. Current concrete models are unsigned integers and Boolean.

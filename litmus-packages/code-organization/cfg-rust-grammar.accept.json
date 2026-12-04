@@ -1,0 +1,13 @@
+{
+  "question": "Are Boolean predicates, trailing commas, raw strings and applicable Rust built-ins available?",
+  "spec": [
+    "cfg.predicate"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "#[cfg(all(true, not(false,), any(unix, windows, target_family = r#\"wasm\"#),),)]\nfn platform() {}\n#[cfg(all(not(proc_macro), panic = \"abort\", target_has_atomic = \"64\", not(debug_assertions),))]\nfn runtime() {}\n#[cfg(all(target_vendor = \"unknown\", target_abi = \"\", target_feature = \"sse2\",))]\nfn target() {}\n",
+    "app/scenario.txt": "Select an x86_64-unknown-linux-gnu target in a release profile with sse2 and 64-bit atomics. Platform and runtime are active. Change selected target/profile facts and verify selection follows target facts, never host facts.\n"
+  }
+}

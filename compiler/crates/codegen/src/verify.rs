@@ -430,6 +430,15 @@ impl Verify<'_> {
             }
             Value::Address(p) => self.ty(Type::Pointer(self.place(*p)?)),
             Value::Load(l) => self.pointee(*l),
+            Value::PointerCast(o, to) => {
+                let from = self.operand(*o)?;
+                if !matches!(self.p.types[from.0], Type::Pointer(_))
+                    || !matches!(self.p.types.get(to.0), Some(Type::Pointer(_)))
+                {
+                    return Err("layout casts require object pointer types".into());
+                }
+                Ok(*to)
+            }
         }
     }
     fn arguments(

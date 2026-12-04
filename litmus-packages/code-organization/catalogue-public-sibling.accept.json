@@ -1,0 +1,16 @@
+{
+  "question": "Does shared public visibility survive empty sibling dependency tables?",
+  "spec": [
+    "mod.dependency.visibility"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ndep={path=\"../dep\",public=true}\n[[bin]]\nname=\"cli\"\npath=\"src/main.prvb\"\n[bin.dependencies]\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\n",
+    "dep/src/lib.prvb": "pub fn f() {}\n",
+    "app/src/main.prvb": "fn main() {}\n",
+    "app/scenario.txt": "Both library and cli inherit the shared public dep edge, despite the empty CLI table. Check each selected crate with the same public authorization; table presence cannot remove or privatize that edge. The CLI additionally gets its automatic app library edge under P06b/P06c3.\n"
+  }
+}

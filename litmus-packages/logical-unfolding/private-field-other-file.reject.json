@@ -1,0 +1,17 @@
+{
+  "question": "Does unfolding authority leave ordinary private-field access unchanged across modules?",
+  "spec": [
+    "logic.unfold.privacy"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/owner/main.prvb": "pub struct S { value: u32 }\n",
+    "app/main.prvb": "use app::owner::S;\nimpl S { fn read(&self) -> u32 { self.value } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "private"
+  }
+}

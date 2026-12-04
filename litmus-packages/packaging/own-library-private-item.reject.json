@@ -1,0 +1,23 @@
+{
+  "question": "Does sharing a package leave library item privacy intact?",
+  "spec": [
+    "pkg.crate.own-library",
+    "mod.vis"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[lib.dependencies]\ncrypto={path=\"../crypto\"}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nargs={path=\"../args\"}\n",
+    "app/src/lib.prvb": "pub fn encode() { crypto::hash(); }\nfn secret() {}\n",
+    "app/src/bin/tool.prvb": "fn main() { codec::secret(); }\n",
+    "crypto/Proverb.toml": "manifest-version=1\n[package]\nname=\"crypto\"\n",
+    "crypto/src/lib.prvb": "pub fn hash() {}\n",
+    "args/Proverb.toml": "manifest-version=1\n[package]\nname=\"args\"\n",
+    "args/src/lib.prvb": "pub fn parse() {}\n",
+    "app/scenario.txt": "Select tool. The automatic codec alias resolves, but secret is not visible outside the library crate. The call is otherwise well typed and has no permission requirements. Shared package membership cannot widen private or pub(crate) visibility.\n"
+  },
+  "error": {
+    "path": "app/src/bin/tool.prvb",
+    "contains": "secret is private"
+  }
+}

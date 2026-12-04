@@ -1,0 +1,21 @@
+{
+  "question": "Must a library-only invocation resolve unselected root-crate requirements?",
+  "spec": [
+    "pkg.resolve.scope"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncommon={package=\"acme.dev/common\",version=\"^1\"}\n[target.'cfg(windows)'.dependencies]\nwindows_helper={path=\"../windows_helper\"}\n[lib.dependencies]\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.target.'cfg(windows)'.dependencies]\ncli_only={package=\"acme.dev/unavailable\",version=\"^1\"}\n",
+    "app/src/lib.prvb": "fn f() { common::value(); }\n",
+    "windows_helper/Proverb.toml": "manifest-version=1\n[package]\nname=\"windows_helper\"\n[dependencies]\ncommon={package=\"acme.dev/common\",version=\"=1.4.0\"}\n",
+    "windows_helper/src/lib.prvb": "pub fn value() { common::value(); }\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"authorized-repository\": \"https://github.com/acme/common.git\",\n  \"tags\": {\n    \"v1.4.0\": \"1111111111111111111111111111111111111111\",\n    \"v1.8.0\": \"2222222222222222222222222222222222222222\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"1.4.0\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    },\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"1.8.0\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    }\n  }\n}\n",
+    "app/src/bin/tool.prvb": "fn main() {}\n",
+    "app/scenario.txt": "Select only the library. The unselected tool requirement is part of the standalone root package resolution closure. No candidate for acme.dev/unavailable is offered, so resolution fails at that requirement before checking tool bodies. This intentionally migrates the earlier RFC-only selected-root acceptance under P11.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "no eligible release for acme.dev/unavailable"
+  }
+}

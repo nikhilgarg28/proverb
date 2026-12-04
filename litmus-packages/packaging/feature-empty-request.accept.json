@@ -1,0 +1,15 @@
+{
+  "question": "Does an empty request leave another edge free to enable a feature?",
+  "spec": [
+    "cfg.features"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\none={path=\"../codec\",features=[\"json\"]}\ntwo={path=\"../codec\",features=[]}\n",
+    "app/src/lib.prvb": "fn f() { one::json(); two::json(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\njson=[]\ncompression=[]\n",
+    "codec/src/lib.prvb": "#[cfg(feature = \"json\")]\npub fn json() {}\n#[cfg(feature = \"compression\")]\npub fn compression() {}\n",
+    "app/scenario.txt": "One normal target build context, leaf features only, no default declarations or forwarding. The effective feature set is {json}; the empty second request is not a veto and does not enable compression.\n"
+  }
+}

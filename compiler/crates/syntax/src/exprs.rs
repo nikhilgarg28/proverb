@@ -76,7 +76,7 @@ impl P<'_> {
         self.at_any(&[
             Ident, Int, Float, Str, Char, Underscore, LParen, LBrace, LBracket, Minus, Bang, Star,
             Amp, Pipe, DotDot, True, False, If, Match, While, Loop, For, Return, Break, Continue,
-            Move, Forall, Exists, Prove, Using, SelfLower, SelfUpper,
+            Move, Forall, Exists, Prove, Unfold, Using, SelfLower, SelfUpper, Lt,
         ])
     }
 
@@ -362,6 +362,10 @@ impl P<'_> {
                 Hole
             }
             Ident | SelfLower | SelfUpper => return Some(self.path_expr(m)),
+            Lt => {
+                self.qualified_path();
+                QualifiedExpr
+            }
             LParen => {
                 // `()`, `(e)` or `(a, b)`
                 let open = self.tok(0);
@@ -458,6 +462,14 @@ impl P<'_> {
             Continue => {
                 self.bump();
                 ContinueExpr
+            }
+            Unfold => {
+                self.bump();
+                self.expect(Bang, "`!` in the proof expression `unfold!(call)`");
+                self.expect(LParen, "`(` and the logical call to unfold");
+                self.expr();
+                self.expect(RParen, "`)` after the logical call");
+                UnfoldExpr
             }
             Prove => {
                 self.bump();

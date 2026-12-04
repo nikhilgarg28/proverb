@@ -1,0 +1,11 @@
+error[P0312]: cannot establish `gives(@(related<T>(x,r)))`
+ --> app/main.prvb:6:42
+  |
+6 | fn identity<T: Relation>(x: T) -> (r: T) gives(@(related<T>(x,r))) { x }
+  |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^ this guarantee must hold on every return path
+  |                                                                    ----- checked against the values returned by this body
+  |
+  = the current search uses declared logical laws, checked callee guarantees, branch conditions, computation, reflexivity and conjunction; these do not establish this guarantee
+help: check the returned value and the declared guarantee
+
+the core checker accepts the program

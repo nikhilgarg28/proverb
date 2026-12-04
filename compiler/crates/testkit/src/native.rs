@@ -1,10 +1,16 @@
 use super::*;
-use proverb_backend_cranelift::{NativeOptions, emit};
+
 use proverb_erase::Linkage;
 
 /// Native objects are not sanitizer-instrumented. The C differential path
 /// remains separately sanitized; both must agree with the Lean outcome.
 pub fn run_cranelift(p: &proverb_core::Program, optimized: bool) -> Result<String> {
+    run_native(p, optimized, false)
+}
+pub fn run_llvm(p: &proverb_core::Program, optimized: bool) -> Result<String> {
+    run_native(p, optimized, true)
+}
+fn run_native(p: &proverb_core::Program, optimized: bool, llvm: bool) -> Result<String> {
     proverb_core::foreign::check_test_entry(p)?;
     // Keep the public ABI conservative: a test-only ordinary wrapper calls
     // main and forwards its scalar result to an explicitly bound C observer.
@@ -23,6 +29,8 @@ pub fn run_cranelift(p: &proverb_core::Program, optimized: bool) -> Result<Strin
     entry.linkage = Linkage::Export("test_entry".into());
     entry.ret = c::Ty::Unit;
     entry.gives_p.clear();
+    // The adapter has a new unit result; main retains and checks its own certificate.
+    entry.typed_postcondition = None;
     entry.body = Some(c::Stmt::Block(vec![
         c::Stmt::Var("result".into(), main.ret.clone()),
         c::Stmt::Assign(
@@ -60,14 +68,27 @@ pub fn run_cranelift(p: &proverb_core::Program, optimized: bool) -> Result<Strin
         "@test.observe".into(),
         proverb_backend_c::Binding::External("test_observe".into()),
     );
-    let output = emit(
-        &ir,
-        &options,
-        &NativeOptions {
-            optimize: optimized,
-            retain_ir: false,
-        },
-    )?;
+    let object = if llvm {
+        proverb_backend_llvm::emit(
+            &ir,
+            &options,
+            &proverb_backend_llvm::NativeOptions {
+                optimize: optimized,
+                retain_ir: false,
+            },
+        )?
+        .object
+    } else {
+        proverb_backend_cranelift::emit(
+            &ir,
+            &options,
+            &proverb_backend_cranelift::NativeOptions {
+                optimize: optimized,
+                retain_ir: false,
+            },
+        )?
+        .object
+    };
     let mut harness = proverb_backend_c::header(&ir)?;
     harness.push_str("\n#include <stdio.h>\n#include <inttypes.h>\n");
     for f in &ir.functions {
@@ -100,12 +121,12 @@ pub fn run_cranelift(p: &proverb_core::Program, optimized: bool) -> Result<Strin
         }
     }
     match main.ret {
-        c::Ty::Int(bits) => harness.push_str(&format!("void test_observe(uint{bits}_t x) {{ printf(\"returns %\" PRIu64 \"\\n\", (uint64_t)x); }}\n")),
-        c::Ty::SInt(bits) => harness.push_str(&format!("void test_observe(int{bits}_t x) {{ printf(\"returns %\" PRId64 \"\\n\", (int64_t)x); }}\n")),
+        c::Ty::Int(bits) | c::Ty::TargetInt(bits, false) => harness.push_str(&format!("void test_observe(uint{bits}_t x) {{ printf(\"returns %\" PRIu64 \"\\n\", (uint64_t)x); }}\n")),
+        c::Ty::SInt(bits) | c::Ty::TargetInt(bits, true) => harness.push_str(&format!("void test_observe(int{bits}_t x) {{ printf(\"returns %\" PRId64 \"\\n\", (int64_t)x); }}\n")),
         c::Ty::Bool => harness.push_str("void test_observe(bool x) { printf(\"returns %s\\n\", x ? \"true\" : \"false\"); }\n"),
         c::Ty::Unit => harness.push_str("void test_observe(void) { puts(\"returns ()\"); }\n"),
         _ => unreachable!(),
     }
     harness.push_str("int main(void) { test_entry(); return 0; }\n");
-    run_c_with_objects(&harness, &[&output.object], optimized, false)
+    run_c_with_objects(&harness, &[&object], optimized, false)
 }

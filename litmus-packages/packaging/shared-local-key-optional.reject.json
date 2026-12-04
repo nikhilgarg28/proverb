@@ -1,0 +1,19 @@
+{
+  "question": "Does disabled optional activation leave duplicate declaration validation intact?",
+  "spec": [
+    "pkg.crate.dependency-keys"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",optional=true}\n[lib.dependencies]\ncodec={path=\"../codec\",optional=true}\n",
+    "app/src/lib.prvb": "pub fn value() {}\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nsimd=[]\n",
+    "codec/src/lib.prvb": "pub fn plain() {}\n#[cfg(feature=\"simd\")]\npub fn simd() {}\n",
+    "app/scenario.txt": "Select the library with no features. Both optional declarations would be inactive, but duplicate validation is a manifest rule and still rejects. Each otherwise-valid optional requirement can synthesize its codec feature. Do not defer duplicate detection until an edge is activated.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "dependency key codec is declared in both shared and crate-local dependencies"
+  }
+}

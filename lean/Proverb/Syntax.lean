@@ -7,6 +7,8 @@ are uninterpreted except for the evaluation below; there are no proof
 terms, so each proof obligation is discharged by a small search. See LOG.md
 for each restriction.
 -/
+import Proverb.ProofKernel
+
 namespace Proverb
 
 inductive Mode where
@@ -445,8 +447,17 @@ def matchT (vars : List String) : Term → Term → List (String × Term) → Op
 end Term
 
 inductive Ty where
+  /-- A declaration-bound ordinary type parameter, never a runtime tag. -/
+  | param (name : String)
+  /-- A nominal generic type application. Logical arguments remain explicit. -/
+  | apply (name : String) (types : List Ty) (indices : List Term)
+  /-- Full trait and associated-member identity, including erased indices. -/
+  | assoc (traitName : String) (receiver : Ty) (types : List Ty)
+      (indices : List Term) (member : String) (memberIndices : List Term)
   | int (bits : Nat)
   | sint (bits : Nat)
+  /-- Resolved usize/isize: concrete width with distinct source identity. -/
+  | targetInt (bits : Nat) (signed : Bool)
   | bool
   | unit
   | ptr (t : Ty)
@@ -468,9 +479,17 @@ inductive Ty where
 
 namespace Ty
 /-- Substitute in every logical index. -/
-def substIdx (m : List (String × Term)) : Ty → Ty
+partial def substIdx (m : List (String × Term)) : Ty → Ty
   | perm k i => perm k (i.substMany m)
   | indexed n is => indexed n (is.map (·.substMany m))
+  | apply n ts is => apply n (ts.map (substIdx m)) (is.map (·.substMany m))
+  | assoc n s ts is a js => assoc n (substIdx m s) (ts.map (substIdx m))
+      (is.map (·.substMany m)) a (js.map (·.substMany m))
+  | ptr t => ptr (substIdx m t)
+  | array t n => array (substIdx m t) n
+  | slice t => slice (substIdx m t)
+  | fnPtr ps r => fnPtr (ps.map fun (mode,t) => (mode,substIdx m t)) (substIdx m r)
+  | externFn ps r => externFn (ps.map (substIdx m)) (substIdx m r)
   | t => t
 def isPerm : Ty → Bool
   | perm _ _ => true
@@ -483,6 +502,25 @@ def declName? : Ty → Option String
   | named n | indexed n _ => some n
   | _ => none
 end Ty
+
+structure TypeParameter where
+  name : String
+  copy : Bool := false
+  discard : Bool := true
+  deriving Repr, BEq, Inhabited
+
+structure TraitApplication where
+  name : String
+  receiver : Ty
+  types : List Ty := []
+  indices : List Term := []
+  deriving Repr, BEq, Inhabited
+
+inductive CallTarget where
+  | function (name : String) (types : List Ty) (indices : List Term)
+  | member (application : TraitApplication) (name : String)
+      (types : List Ty) (indices : List Term)
+  deriving Repr, BEq, Inhabited
 
 /-- An index in an element or range place: a local, or a literal. -/
 inductive Ix where
@@ -519,13 +557,19 @@ def Root.place : Root → Place
 
 /-- Match a parameter's type against an argument's. The logical indices of
 the parameter's type may be variables of the pattern. -/
-def Ty.matchT (vars : List String) (pat t : Ty) (b : List (String × Term)) :
+partial def Ty.matchT (vars : List String) (pat t : Ty) (b : List (String × Term)) :
     Option (List (String × Term)) :=
   match pat, t with
   | .indexed n is, .indexed n' is' =>
       if n != n' || is.length != is'.length then none else
       (is.zip is').foldl (fun acc (p, q) => acc.bind (Term.matchT vars p q)) (some b)
   | .perm k i, .perm k' i' => if k == k' then Term.matchT vars i i' b else none
+  | .apply n ts is, .apply n' us js => do
+      if n != n' || ts.length != us.length || is.length != js.length then none else do
+        let b ← (ts.zip us).foldlM (fun b (p,q) => Ty.matchT vars p q b) b
+        (is.zip js).foldlM (fun b (p,q) => Term.matchT vars p q b) b
+  | .ptr u, .ptr v | .slice u, .slice v => Ty.matchT vars u v b
+  | .array u n, .array v m => if n == m then Ty.matchT vars u v b else none
   | _, _ => if pat == t then some b else none
 
 def Place.root : Place → String
@@ -538,10 +582,12 @@ inductive Operand where
   | move (p : Place)
   | nat (n : Nat)
   | integer (bits : Nat) (signed : Bool) (value : Int)
+  | targetInteger (bits : Nat) (signed : Bool) (value : Int)
   | bool (b : Bool)
   | unit
   /-- `fn g`: the address of a function -/
   | fnAddr (f : String)
+  | fnInstance (target : CallTarget)
   deriving Repr, BEq, Inhabited
 
 inductive Arg where
@@ -561,6 +607,9 @@ inductive RVal where
   | use (o : Operand)
   | prim (op : String) (a b : Operand)
   | call (f : String) (args : List Arg) (largs : List LArg) (binds : List String)
+  | instance (target : CallTarget) (args : List Arg) (largs : List LArg) (binds : List String)
+  | construct (ty : Ty) (fields : List (String × Operand))
+  | variant (ty : Ty) (name : String) (args : List Operand)
   | struct (n : String) (fields : List (String × Operand))
   | enum (n : String) (v : String) (args : List Operand)
   /-- `[o, ..]` -/
@@ -592,6 +641,8 @@ inductive Stmt where
   | ret (o : Operand) (gives : List String)
   | abort
   | end_ (x : String)
+  /-- Explicit class-provided disposal; Discard does not imply plain. -/
+  | drop (p : Place)
   /-- `let h := t` with `t : @P`. The model has no proof terms: `P` must
   follow from what is known by the model's search, and is then known. A
   local's name in `P` stands for the local's content. -/
@@ -651,6 +702,28 @@ structure Param where
   ty : Ty
   deriving Repr, Inhabited
 
+/-- Arguments for a checked implementation certificate. They are not part of
+its public predicate and cannot add caller obligations. -/
+structure ProofArguments where
+  models : List Ty := []
+  evidence : List TraitApplication := []
+  deriving Repr, Inhabited
+
+structure TypedPostcondition where
+  /-- Types whose logical models instantiate the closed predicate/certificate.
+  Substitution retains these arguments through specialization. -/
+  models : List Ty := []
+  /-- Full trait applications whose checked logical witnesses instantiate the
+  predicate/certificate. Model-type equality never identifies these witnesses. -/
+  evidence : List TraitApplication := []
+  /-- Closed predicate over entry parameter models, then the result model. -/
+  condition : ProofKernel.Term
+  /-- Certificate for the obligation derived from this function's actual body. -/
+  proof : ProofKernel.Term
+  /-- None reuses the predicate arguments; some uses this private proof scope. -/
+  proofArguments : Option ProofArguments := none
+  deriving Repr, Inhabited
+
 /-- A function. `needs` and `gives` list permissions; `needsP` and `givesP`
 list propositions. Each may mention parameter names and the logical
 parameters `lparams`; `gives` and `givesP` may also mention `result` and,
@@ -671,11 +744,77 @@ structure FnDecl where
   retMode : Mode := .val
   gives : List (String × Ty) := []
   givesP : List Term := []
+  typedPostcondition : Option TypedPostcondition := none
   body : Option Stmt := none
   deriving Inhabited
 
-/-- `static X: T = t` or `static mut X: T = t`. `init` is the initializer's
-term: a literal, or an array literal of literals. -/
+/-- Templates are checked under these parameters and bounds, before instances
+are chosen. Both compilation profiles consume the same checked body. -/
+structure GenericFnDecl where
+  parameters : List TypeParameter := []
+  bounds : List TraitApplication := []
+  equalities : List (Ty × Ty) := []
+  definition : FnDecl
+  logical : Bool := false
+  deriving Inhabited
+
+structure GenericStructDecl where
+  parameters : List TypeParameter := []
+  indices : List String := []
+  bounds : List TraitApplication := []
+  definition : StructDecl
+  deriving Inhabited
+
+structure GenericEnumDecl where
+  parameters : List TypeParameter := []
+  indices : List String := []
+  bounds : List TraitApplication := []
+  /-- Explicit enclosing !Discard, independent of conditional field classes. -/
+  linear : Bool := false
+  definition : EnumDecl
+  deriving Inhabited
+
+structure AssociatedDecl where
+  name : String
+  indices : List String := []
+  copy : Bool := false
+  discard : Bool := true
+  bounds : List TraitApplication := []
+  deriving Repr, BEq, Inhabited
+
+structure TraitDecl where
+  name : String
+  /-- Closed checked type of this trait's erased logical witness. -/
+  logicalInterface : Option ProofKernel.Term := none
+  /-- Model binders named by Self or an ordinary trait parameter. -/
+  logicalModels : List String := []
+  parameters : List TypeParameter := []
+  indices : List String := []
+  bounds : List TraitApplication := []
+  associated : List AssociatedDecl := []
+  members : List GenericFnDecl := []
+  deriving Inhabited
+
+structure AssociatedDefinition where
+  name : String
+  indices : List String := []
+  value : Ty
+  deriving Repr, BEq, Inhabited
+
+structure ImplDecl where
+  name : String
+  /-- Checked logical implementation; no runtime dictionary storage. -/
+  logicalWitness : Option ProofKernel.Term := none
+  parameters : List TypeParameter := []
+  indices : List String := []
+  application : TraitApplication
+  bounds : List TraitApplication := []
+  equalities : List (Ty × Ty) := []
+  associated : List AssociatedDefinition := []
+  members : List GenericFnDecl := []
+  deriving Inhabited
+
+/-- A static's initializer is a closed logical value. -/
 structure StaticDecl where
   name : String
   ty : Ty
@@ -684,6 +823,13 @@ structure StaticDecl where
   deriving Repr, Inhabited
 
 structure Program where
+  /-- Independently checked pure logical definitions; never runtime entries. -/
+  logicalDefinitions : List ProofKernel.Definition := []
+  genericFns : List GenericFnDecl := []
+  genericStructs : List GenericStructDecl := []
+  genericEnums : List GenericEnumDecl := []
+  traits : List TraitDecl := []
+  impls : List ImplDecl := []
   /-- Published aliases; targets are already resolved, not new nominal types. -/
   typeExports : List (String × Ty) := []
   structs : List StructDecl := []

@@ -1,0 +1,12 @@
+{
+  "question": "Does an accessible inherent method win at the same receiver candidate?",
+  "spec": [
+    "mod.method.clash"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "struct S {}\ntrait A { fn n(&self) -> u32; }\ntrait B { fn n(&self) -> u32; }\nimpl A for S { fn n(&self) -> u32 { 1u32 } }\nimpl B for S { fn n(&self) -> u32 { 2u32 } }\nimpl S { fn n(&self) -> u32 { 3u32 } }\nfn f(s: &S) -> u32 { s.n() }\n"
+  }
+}

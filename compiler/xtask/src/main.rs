@@ -2,12 +2,14 @@
 
 mod backend_bench;
 mod bench;
+mod proof_kernel;
 mod questions;
 mod reference;
 pub(crate) mod repo;
 mod rfc;
 mod runtime;
 mod stdgen;
+mod unfolding;
 
 use repo::{Example, Outcome};
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,6 +47,13 @@ fn main() -> ExitCode {
             ),
             None => usage(),
         },
+        Some("diff-unfolding") => unfolding::compare(&root),
+        Some("diff-proof") => proof_kernel::compare(
+            &root,
+            flag(&args, "--fuzz")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(2000),
+        ),
         Some("diff-core") => {
             let fuzz = flag(&args, "--fuzz")
                 .and_then(|n| n.parse().ok())
@@ -107,7 +116,9 @@ fn usage() -> bool {
          \x20 std                       write std/prim's integer files from int.template\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
-         \x20 diff-run [--fuzz <n>] [--backend all|c|cranelift]  execution against Lean\n\
+         \x20 diff-proof [--fuzz <n>] explicit proofs against Lean kernel\n\
+         \x20 diff-unfolding         logical body access against Lean\n\
+         \x20 diff-run [--fuzz <n>] [--backend all|c|cranelift|llvm]  execution against Lean\n\
          \x20 check-core <file>         the core checker on one serialized program\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
          \x20                           a stage against its Lean reference (resolve, types)\n\
@@ -1002,6 +1013,55 @@ fn verdict(r: &Result<(), String>) -> String {
 /// Compare the compiler's core checker with the Lean checker: on the
 /// exported litmus programs, and on random programs if the Lean exporter
 /// has been built.
+fn diff_evidence(root: &Path, exporter: &Path, count: usize, kind: &str) -> bool {
+    let out = root.join(format!("compiler/target/fuzz-{kind}.jsonl"));
+    if !Command::new(exporter)
+        .current_dir(root.join("lean"))
+        .arg(kind)
+        .arg(count.to_string())
+        .arg(&out)
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        eprintln!("error: {kind} export failed");
+        return false;
+    }
+    let text = match fs::read_to_string(&out) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return false;
+        }
+    };
+    let (mut total, mut accepted, mut bad) = (0, 0, 0);
+    for line in text.lines() {
+        let case = match proverb_core::FuzzCase::from_json(line) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("error: {kind}: {e}");
+                bad += 1;
+                continue;
+            }
+        };
+        total += 1;
+        let result = proverb_core::check_program(&case.program);
+        accepted += usize::from(result.is_ok());
+        if result.is_ok() != (case.verdict == "accept") {
+            bad += 1;
+            if bad <= 5 {
+                eprintln!(
+                    "{kind} disagreement at seed {}: Lean {}, Rust {}",
+                    case.seed,
+                    case.verdict,
+                    verdict(&result)
+                );
+            }
+        }
+    }
+    println!("{kind}: {total} compared, {accepted} accepted by the compiler, {bad} disagreements");
+    total == count && bad == 0
+}
+
 fn diff_core(root: &Path, fuzz: usize) -> bool {
     let mut disagreements = 0usize;
     let mut total = 0usize;
@@ -1084,6 +1144,13 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         "random programs: {n} compared, {accepted_n} accepted by the compiler, {bad} disagreements"
     );
 
+    let witnesses = diff_evidence(root, &exporter, fuzz.min(1000), "witness");
+    let generic_witnesses = diff_evidence(root, &exporter, fuzz.min(1000), "generic-witness");
+    let certificates = diff_evidence(root, &exporter, fuzz.min(1000), "certificate");
+    let evidence = diff_evidence(root, &exporter, fuzz.min(1000), "evidence");
+    let members = diff_evidence(root, &exporter, fuzz.min(1000), "member-certificate");
+    let comparisons = diff_evidence(root, &exporter, fuzz.min(1000), "comparison-certificate");
+
     // the proof search alone, where random programs ask it little
     let out = root.join("compiler/target/fuzz-search.jsonl");
     let status = Command::new(&exporter)
@@ -1123,5 +1190,45 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
     println!(
         "random questions: {asked} compared, {proved} proved by the compiler, {by_linear} by linear, {differ} disagreements"
     );
-    disagreements == 0 && bad == 0 && differ == 0
+    disagreements == 0
+        && bad == 0
+        && differ == 0
+        && witnesses
+        && generic_witnesses
+        && certificates
+        && comparisons
+        && evidence
+        && members
+}
+
+#[cfg(all(test, unix))]
+mod exporter_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn proof_exports_run_beside_the_pinned_lean_toolchain() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("proverb-export-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(root.join("lean")).unwrap();
+        fs::create_dir_all(root.join("compiler/target")).unwrap();
+        fs::write(root.join("lean/lean-toolchain"), "pinned-test-toolchain").unwrap();
+        let exporter = root.join("lean/export");
+        fs::write(
+            &exporter,
+            "#!/bin/sh\ntest -f lean-toolchain || exit 23\n: > \"$3\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&exporter, fs::Permissions::from_mode(0o755)).unwrap();
+        let ok = diff_evidence(&root, &exporter, 0, "certificate");
+        fs::remove_dir_all(root).unwrap();
+        assert!(
+            ok,
+            "exporter could not find the project's pinned Lean toolchain"
+        );
+    }
 }

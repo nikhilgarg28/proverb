@@ -1,12 +1,3 @@
-error[P0300]: the compiler cannot translate a generic function to the core yet
- --> app/main.prvb:9:4
-  |
-9 | fn generic<T>(x: T) -> T { x }
-  |    ^^^^^^^ a generic function
-  |
-  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic
-  = the function is left out of the core program; the rest is still checked
-
 error[P0300]: the compiler cannot translate taking a place apart through an alias to the core yet
   --> app/main.prvb:13:31
    |

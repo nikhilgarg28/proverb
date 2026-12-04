@@ -1,0 +1,17 @@
+{
+  "question": "Do unselected sibling dependencies contribute no build feature requests?",
+  "spec": [
+    "cfg.features",
+    "pkg.crate.dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib.dependencies]\napi={path=\"../codec\",features=[\"json\"]}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nextra={path=\"../codec\",features=[\"compression\"]}\n",
+    "app/src/lib.prvb": "fn f() { api::json(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\njson=[]\ncompression=[]\n",
+    "codec/src/lib.prvb": "#[cfg(feature = \"json\")]\npub fn json() {}\n#[cfg(feature = \"compression\")]\nfn bad() { no_such_function(); }\n",
+    "app/scenario.txt": "Select only the library in one normal target context. Its api edge requests json. The unselected tool requirement must not request compression or activate the invalid body in codec. Also selecting tool, or moving its requirement into the shared table, would activate compression and fail ordinary checking. This replaces the earlier unused-catalogue scenario with declaration scope; no default or forwarding declarations are used.\n",
+    "app/src/bin/tool.prvb": "fn main() {}\n"
+  }
+}

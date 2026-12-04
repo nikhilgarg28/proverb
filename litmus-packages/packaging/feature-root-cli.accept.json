@@ -1,0 +1,16 @@
+{
+  "question": "Do root feature flags preserve dependency defaults and explicit requests?",
+  "spec": [
+    "cfg.feature-defaults",
+    "cfg.feature-groups"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\"}\n[features]\ndefault=[\"json\"]\nfull=[\"json\",\"compression\"]\njson=[]\ncompression=[]\n",
+    "app/src/lib.prvb": "fn f() { codec::compression(); }\n#[cfg(feature = \"json\")]\npub fn json_build() {}\n#[cfg(feature = \"compression\")]\npub fn compressed_build() {}\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\ndefault=[\"compression\"]\ncompression=[]\n",
+    "codec/src/lib.prvb": "#[cfg(feature = \"compression\")]\npub fn compression() {}\n",
+    "app/scenario.txt": "One normal target build context; dependency forwarding is not used. Run independently: plain check -> app {default,json}; --no-default-features -> app {}; --no-default-features --features json -> app {json}; --features compression -> app {default,json,compression}; --no-default-features --features full -> app {full,json,compression}; --no-default-features --features default -> app {default,json}. In every run codec retains {default,compression}, so f resolves. Comma lists, quoted space lists and repeated --features flags must produce the same explicit union. Root feature names do not get forwarded to codec: its declaration does not include json or full.\n"
+  }
+}

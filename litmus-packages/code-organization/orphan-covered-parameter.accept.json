@@ -1,0 +1,14 @@
+{
+  "question": "May covered parameters precede the first local argument?",
+  "spec": [
+    "mod.coherence.orphan"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n[dependencies]\nwire={path=\"../wire\",public=true}\n",
+    "app/src/lib.prvb": "pub struct Local {}\nimpl<T> wire::Pair<wire::Holder<T>, Local> for wire::Packet { fn code(&self) -> u32 { 1u32 } }\n",
+    "wire/Proverb.toml": "[package]\nname=\"wire\"\n",
+    "wire/src/lib.prvb": "pub struct Packet {}\npub struct Other {}\npub struct Holder<T> { value: T }\npub trait Convert<T> { fn code(&self) -> u32; }\npub trait Pair<A, B> { fn code(&self) -> u32; }\n"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "Can tests augment a normal dependency through the same key?",
+  "spec": [
+    "pkg.dev-dependencies.alias",
+    "pkg.dev-dependencies",
+    "cfg.feature-contexts"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",features=[\"base\"],default-features=false}\n[dev-dependencies]\ncodec={path=\"../codec\",features=[\"test_support\"],default-features=false}\n",
+    "app/src/lib.prvb": "fn f() { codec::base(); }\n#[test]\nfn check() { codec::base(); codec::test_support(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\ntest_support=[]\ndiagnostics=[]\n[cfg]\nflags=[\"trace\"]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\npub struct Value { pub n: u32 }\n#[cfg(feature=\"baseline\")]\npub fn baseline() {}\n#[cfg(feature=\"base\")]\npub fn base() {}\n#[cfg(feature=\"test_support\")]\npub fn test_support() {}\n#[cfg(feature=\"diagnostics\")]\npub fn diagnostics() {}\n",
+    "app/scenario.txt": "Select app production: codec receives {base}, without test_support or defaults. Select app unit tests: one codec alias names one instance with {base,test_support}. The independent production validation during default test still receives {base}. Downstream normal consumers do not activate app development entries. Neither entry replaces the other. Paper specification; verdict not executed.\n"
+  }
+}

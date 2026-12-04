@@ -1,0 +1,19 @@
+{
+  "question": "Does a free function lack an implementation context even in the same file?",
+  "spec": [
+    "logic.unfold.lookup",
+    "logic.unfold.helpers",
+    "gen.trait.default.contract",
+    "mod.declaration.complete"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\nlogic fn caller(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using unfold!(S::p(n)); _ }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "not in an implementation context"
+  }
+}

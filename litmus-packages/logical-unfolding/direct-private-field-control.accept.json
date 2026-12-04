@@ -1,0 +1,12 @@
+{
+  "question": "Can a method still use a private field in its declaring file?",
+  "spec": [
+    "logic.unfold.privacy"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "struct S { value: u32 }\nimpl S { fn read(&self) -> u32 { self.value } }\n"
+  }
+}

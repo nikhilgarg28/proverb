@@ -35,22 +35,23 @@ name/type-only command. The developer commands `parse`, `resolve`, `elab`,
 ## Artifacts and profiles
 
 `build` defaults to `--emit exe`. Other artifacts (`obj`, `c`, `header`,
-`clif`) are libraries and do not include a host launcher. Library artifacts
+`clif`, `llvm-ir`) are libraries and do not include a host launcher. Library artifacts
 need no `main`. Object files are PIC; use the system linker to make shared
-libraries. Headers use the same extern admission/publication policy for both
+libraries. Headers use the same extern admission/publication policy for all
 backends. Only approved pub extern definitions have public foreign names.
 Ordinary function layouts and calling conventions remain internal details.
 
 `--profile dev` defaults to Cranelift on Linux x86-64 and C elsewhere.
-`--profile release` defaults to C. Explicit `--backend c|cranelift` overrides
+`--profile release` defaults to LLVM on Linux x86-64 and C elsewhere. Explicit `--backend c|cranelift|llvm` overrides
 that choice. C uses `-O0`/`-O2`; Cranelift uses no optimization/speed
-optimization. Both preserve overflow checks, assertions and explicit aborts.
-`--emit c` implies C, and `--emit clif` implies Cranelift; conflicting explicit
+optimization. LLVM uses O0/O3. All preserve overflow checks, assertions and explicit aborts.
+`--emit c` implies C, `--emit clif` implies Cranelift, and `--emit llvm-ir`
+implies LLVM; conflicting explicit
 backends are errors. Native objects use the host ISA, without source debug or
 unwind information. There is no target selection or incremental cache yet.
 
 The default path is `target/<profile>/<first-input-name>` with `.o`, `.c`,
-`.h` or `.clif` for non-executable artifacts. `-o` overrides it. `run` always
+`.h`, `.clif` or `.ll` for non-executable artifacts. `-o` overrides it. `run` always
 builds an executable at the default path and forwards its status. Program
 arguments and build manifests are not supported. On Unix, a signal is
 reported as `128 + signal`; ordinary nonzero program statuses are not compiler
@@ -60,9 +61,12 @@ eight bits as POSIX status; a unit entry returns success.
 ## Tools, errors and timing
 
 `CC` names a compiler/linker-driver executable, default `cc`; it is not a
-shell command. C builds invoke compilation and linking separately. Cranelift
-emits objects in process and uses CC only for final linking. C text, headers,
-Cranelift IR and native object emission need no external compiler. `check`
+shell command. C builds invoke compilation and linking separately. Cranelift and LLVM
+emit objects in process and uses CC only for final linking. C text, headers,
+Cranelift/LLVM IR and native object emission need no external compiler.
+LLVM emission requires `libLLVM-19.so` (`libllvm19` on Debian/Ubuntu), or an
+absolute path supplied with `PROVERB_LLVM_LIBRARY`. It is loaded only when
+that backend is selected; no silent fallback changes the requested backend. `check`
 uses neither compiler nor linker. This prototype supplies only the five
 model memory primitives, not arbitrary trusted FFI imports or test bindings.
 
@@ -81,7 +85,8 @@ It reports failed stages as well as successful ones. Times include reading,
 parsing, resolution, typing, elaboration, core check/declaration preparation,
 erasure, backend preparation, C text/native code generation, native object
 assembly, artifact writes, C compilation and linking as applicable. Native
-C compilation is explicitly zero. Samples do not overlap; total also includes
+C compilation is explicitly zero. LLVM reports `codegen-llvm`, `llvm-verify`,
+`llvm-optimize` and `llvm-object`; release uses O3 without LTO or fast math. Samples do not overlap; total also includes
 setup, diagnostics and small gaps. Timing-report serialization and program
 execution are excluded. `--threads N` selects workers, with 0 meaning all
 available cores. C compiler and linker processes use their default workers.
@@ -103,7 +108,7 @@ assumptions (defaults: host). These options also apply to `typecheck` and
 size types become concrete integers during elaboration. `--core` rejects
 retargeting options because the serialized artifact already records its
 assumptions. C and public headers assert the selected width/byte order at
-C compilation; Cranelift currently requires the host assumptions.
+C compilation; both native backends currently require the host assumptions.
 
 This is not a cross-toolchain installer or a new Rust backend. `--emit c`
 can produce source for a different supported target, but compiling it needs

@@ -1,0 +1,15 @@
+{
+  "question": "Is an absent automatic default group harmless?",
+  "spec": [
+    "cfg.feature-defaults"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\"}\n",
+    "app/src/lib.prvb": "fn f() { codec::value(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\njson=[]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n",
+    "app/scenario.txt": "One normal target build context; dependency forwarding is not used. The implicit automatic default request has no target and adds nothing. Effective features are empty. Do not invent a default cfg value or emit an unknown-feature error.\n"
+  }
+}

@@ -7,7 +7,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[crates.lib]\nkind = \"lib\"\nroot = \"src/lib.prvb\"\n[crates.inspect]\nkind = \"bin\"\nroot = \"src/bin/inspect.prvb\"\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[lib]\nname = \"lib\"\npath = \"src/lib.prvb\"\n[[bin]]\nname = \"inspect\"\npath = \"src/bin/inspect.prvb\"\n",
     "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
     "app/src/bin/inspect.prvb": "fn main() {}\n"
   }

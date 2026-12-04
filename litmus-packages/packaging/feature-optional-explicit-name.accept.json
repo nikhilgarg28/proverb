@@ -1,0 +1,16 @@
+{
+  "question": "Can an explicit same-named feature coexist with dep syntax?",
+  "spec": [
+    "cfg.feature-forwarding",
+    "cfg.feature-groups"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\njson={path=\"../json\",optional=true}\n[features]\njson=[\"dep:json\",\"local\"]\nlocal=[]\nfast=[\"json/simd\"]\n",
+    "app/src/lib.prvb": "#[cfg(feature=\"json\")]\nfn f() { json::value(); }\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Select fast. Require local fast,json,local and dependency default,baseline,simd. An explicit json feature is not deleted by dep:json; strong forwarding to this optional dependency enables the existing local feature and expands its members. Select json directly as a second case. This is ordinary membership expansion, not automatic appending of dep:json.\n"
+  }
+}

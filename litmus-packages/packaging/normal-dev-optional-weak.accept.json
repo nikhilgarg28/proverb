@@ -1,0 +1,18 @@
+{
+  "question": "Can an active dev entry receive weak forwarding while its normal optional entry stays disabled?",
+  "spec": [
+    "pkg.dev-dependencies.alias",
+    "pkg.optional-dependencies",
+    "cfg.feature-forwarding",
+    "cfg.feature-contexts"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",optional=true,features=[\"base\"],default-features=false}\n[dev-dependencies]\ncodec={path=\"../codec\",features=[\"test_support\"],default-features=false}\n[features]\ncodec=[]\nsupport=[\"dep:codec\"]\ndiag=[\"codec?/diagnostics\"]\n",
+    "app/src/lib.prvb": "#[test]\nfn check() { codec::test_support(); codec::diagnostics(); }\n#[cfg(feature=\"support\")]\nfn normal() { codec::base(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\ntest_support=[]\ndiagnostics=[]\n[cfg]\nflags=[\"trace\"]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\npub struct Value { pub n: u32 }\n#[cfg(feature=\"baseline\")]\npub fn baseline() {}\n#[cfg(feature=\"base\")]\npub fn base() {}\n#[cfg(feature=\"test_support\")]\npub fn test_support() {}\n#[cfg(feature=\"diagnostics\")]\npub fn diagnostics() {}\n",
+    "app/scenario.txt": "Select app unit tests with --features diag: the non-optional dev entry supplies codec, receiving {test_support,diagnostics}. Normal codec stays disabled; base and defaults are absent and the app feature codec remains disabled. In production with the same flags there is no codec build alias or active edge. Repeat tests with diag,support: normal activation contributes base as well, still without enabling the explicit empty codec feature. Forwarding to an active dev entry does not activate the optional normal one; another consumer merely building codec would not satisfy this local forwarding condition. Paper specification; verdict not executed.\n"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "question": "Can generator success exempt a generated body from type checking?",
+  "spec": [
+    "pkg.build-task.outputs",
+    "pkg.check",
+    "pkg.source"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "generated/schema.prvb": "pub fn value() -> u32 { true }\n",
+    "app/task-input.json": "{\"task\": \"schema\", \"tool\": \"generator-v1\", \"host\": \"x86_64-unknown-linux-gnu\", \"target\": \"aarch64-unknown-linux-gnu\", \"files\": [\"app/schema.txt\"], \"environment\": {\"MODE\": \"stable\"}, \"outputs\": [\"generated/schema.prvb\"], \"enforcement\": \"available\", \"operation\": \"read declared schema; write declared output\", \"completed\": true, \"compiler_selected_module\": \"generated/schema.prvb\"}\n",
+    "app/schema.txt": "u32 value = 1\n",
+    "app/scenario.txt": "Synthetic resolved task input for a future executor unit-test harness; task-input.json is NOT Proverb manifest syntax or a wire protocol. Assume metadata and task dependency resolution succeeded, and the declared generator/toolchain and all declared inputs are available. The correctly attributed, completed generated module is otherwise identical to the acceptance case. Reject its bool body for a u32 return; generator success is not a certificate of source correctness.\n"
+  },
+  "error": {
+    "path": "generated/schema.prvb",
+    "contains": "expected u32"
+  }
+}

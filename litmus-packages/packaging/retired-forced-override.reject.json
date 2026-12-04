@@ -1,0 +1,19 @@
+{
+  "question": "Does retired forced-override syntax receive migration guidance?",
+  "spec": [
+    "pkg.manifest",
+    "pkg.override"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n[dependencies]\n[overrides.\"acme.dev/dep\"]\npath=\"../fork\"\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "fork/Proverb.toml": "[package]\nname=\"fork\"\nversion=\"1.0.0\"\nidentity=\"acme.dev/dep\"\n",
+    "fork/src/lib.prvb": "pub fn f() {}\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "overrides is retired; use a candidate patch table"
+  }
+}

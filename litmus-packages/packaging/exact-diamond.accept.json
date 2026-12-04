@@ -1,5 +1,5 @@
 {
-  "question": "Does one canonical identity require compatible selections across a diamond? (allowed)",
+  "question": "Do identical exact selections across a diamond share one selected instance?",
   "spec": [
     "pkg.resolve"
   ],
@@ -12,6 +12,7 @@
     "a/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
     "b/Proverb.toml": "manifest-version = 1\n[package]\nname = \"b\"\nversion = \"1.0.0\"\n\n[dependencies]\ncommon = { package = \"acme.dev/common\", rev = \"1111111111111111111111111111111111111111\" }\n",
     "b/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
-    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"authorized-repository\": \"https://github.com/acme/common.git\",\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"manifest-version = 1\\n[package]\\nname = \\\"common\\\"\\nversion = \\\"1.0.0\\\"\\nidentity = \\\"acme.dev/common\\\"\\n\",\n      \"source\": \"pub fn value() {}\"\n    },\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"manifest-version = 1\\n[package]\\nname = \\\"common\\\"\\nversion = \\\"1.0.0\\\"\\nidentity = \\\"acme.dev/common\\\"\\n\",\n      \"source\": \"pub fn value() {}\"\n    }\n  }\n}"
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"authorized-repository\": \"https://github.com/acme/common.git\",\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"manifest-version = 1\\n[package]\\nname = \\\"common\\\"\\nversion = \\\"1.0.0\\\"\\nidentity = \\\"acme.dev/common\\\"\\n\",\n      \"source\": \"pub fn value() {}\"\n    },\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"manifest-version = 1\\n[package]\\nname = \\\"common\\\"\\nversion = \\\"1.0.0\\\"\\nidentity = \\\"acme.dev/common\\\"\\n\",\n      \"source\": \"pub fn value() {}\"\n    }\n  }\n}",
+    "app/scenario.txt": "Resolve both common edges to the same selected instance at revision 1111111111111111111111111111111111111111. Record one common node and two incoming edges; aliases do not duplicate its types.\n"
   }
 }

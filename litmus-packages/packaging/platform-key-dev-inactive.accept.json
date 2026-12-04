@@ -1,0 +1,16 @@
+{
+  "question": "Does production checking ignore overlaps in unavailable development edges?",
+  "spec": [
+    "pkg.target-dependencies.unique",
+    "pkg.dev-dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[target.'cfg(unix)'.dev-dependencies]\ncodec={path=\"../codec\"}\n[target.'cfg(all(unix, target_arch=\"x86_64\"))'.dev-dependencies]\ncodec={path=\"../codec\"}\n",
+    "app/src/lib.prvb": "#[cfg(test)]\n#[test]\nfn uses_codec() { codec::value(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nwindows_support=[]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature=\"windows_support\")]\npub fn windows_support() {}\n",
+    "app/scenario.txt": "Select the normal app library on x86_64-unknown-linux-gnu. Development edges are not directly available in this graph; there is no codec alias or selected-target overlap error. Source cfg(test) is false. A test graph is covered by the rejection companion. Paper specification; no semantic execution is claimed.\n"
+  }
+}

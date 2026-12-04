@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+proverb-backend-llvm = { path = "../backend_llvm" }
 proverb-backend-cranelift = { path = "../backend_cranelift" }
 proverb-core = { path = "../core" }
 proverb-erase = { path = "../erase" }

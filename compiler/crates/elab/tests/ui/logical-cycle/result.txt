@@ -1,0 +1,10 @@
+error[P0312]: logical definition depends on itself
+ --> app/main.prvb:4:27
+  |
+4 | impl Bad for S { logic fn bad() -> @(0 === 1) { helper<S>() } }
+  |                           ^^^ this logical dependency forms a cycle
+  |
+  = a trait's logical implementation must be established before a helper can use its witness
+help: prove the required law independently, without calling a helper or default that requires this same implementation
+
+the core checker accepts the program

@@ -1,0 +1,12 @@
+//~ question: Is an associated type of a type parameter unknown inside the generic function?
+//~ spec: core.ty.assoc
+//~ rfc: 0007
+
+trait Source {
+    type Item;
+    fn get(&self) -> Item;
+}
+
+fn pull<S: Source>(s: &S) -> u32 {
+    s.get() //~ error[P0200]: this is S::Item, which is not known to be u32 here
+}

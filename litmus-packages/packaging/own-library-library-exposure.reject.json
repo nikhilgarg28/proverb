@@ -1,0 +1,21 @@
+{
+  "question": "Does an executable still require its normal library dependency to have a valid public API?",
+  "spec": [
+    "mod.dependency.exposure",
+    "pkg.crate.own-library"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib]\nname=\"codec\"\n[lib.dependencies]\ndep={path=\"../external\"}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n",
+    "app/src/lib.prvb": "pub fn value() -> dep::Value { dep::Value { n: 1u32 } }\n",
+    "app/src/bin/tool.prvb": "fn main() {}\n",
+    "external/Proverb.toml": "manifest-version=1\n[package]\nname=\"external\"\n",
+    "external/src/lib.prvb": "pub fn external() {}\npub struct Value { pub n: u32 }\n",
+    "app/scenario.txt": "Select tool. Its body is empty and its own declarations need no exposure authorization. The normal codec library still exposes private dep::Value without a public path; reject at that library declaration. Making the library dep entry public repairs the sole error. Paper specification; verdict not executed.\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no public dependency path from codec to dep"
+  }
+}

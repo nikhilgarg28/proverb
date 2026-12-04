@@ -1,0 +1,20 @@
+{
+  "question": "Does qualification forbid selecting a different implementation from the expected result?",
+  "spec": [
+    "gen.member.qualified",
+    "core.ty.assoc",
+    "core.syntax.types",
+    "gen.assoc",
+    "mod.method.clash"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "trait Family<A> { type Out; fn make() -> Out; }\nstruct S {}\nimpl Family<u32> for S { type Out = u32; fn make() -> u32 { 7 } }\nimpl Family<bool> for S { type Out = bool; fn make() -> bool { true } }\nfn f() -> bool { <S as Family<u32>>::make() }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "expected bool"
+  }
+}

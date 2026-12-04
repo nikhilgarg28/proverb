@@ -1,0 +1,17 @@
+{
+  "question": "Does the automatic own-library edge authorize a published C signature using its public C type?",
+  "spec": [
+    "pkg.crate.own-library",
+    "mod.dependency.exposure",
+    "mod.dependency.representation",
+    "mod.dependency.visibility"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib]\nname=\"codec\"\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n",
+    "app/src/lib.prvb": "#[derive(Copy)]\npub extern struct Value { pub n: u32 }\n",
+    "app/src/bin/tool.prvb": "pub extern fn echo(value: codec::Value) -> codec::Value { value }\nfn main() {}\n",
+    "app/scenario.txt": "Select tool. Its explicitly published C echo signature may use the public C-eligible codec::Value through fixed own-library authorization. No configurable local-crate entry is required. C eligibility, source privacy, ownership/permissions and layout checks still apply. This resolves the earlier P15 open case; no executable pub exemption is used to skip C checking.\n"
+  }
+}

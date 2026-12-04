@@ -1,0 +1,22 @@
+{
+  "question": "Must a selected package belong to the enclosing workspace it discovers?",
+  "spec": [
+    "pkg.workspace.root"
+  ],
+  "rfc": "0006",
+  "entry": "repo/outsider",
+  "files": {
+    "repo/Proverb.toml": "manifest-version=1\n[workspace]\nmembers=[\"codec\", \"transport\"]\n",
+    "repo/codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n",
+    "repo/codec/src/lib.prvb": "pub fn value() {}\n",
+    "repo/transport/Proverb.toml": "manifest-version=1\n[package]\nname=\"transport\"\n",
+    "repo/transport/src/lib.prvb": "pub fn value() {}\n",
+    "repo/outsider/Proverb.toml": "manifest-version=1\n[package]\nname=\"outsider\"\n",
+    "repo/outsider/src/lib.prvb": "pub fn value() {}\n",
+    "repo/outsider/scenario.txt": "Select repo/outsider directly. It has a valid package manifest but is not declared as a member of the nearest workspace repo; there are no path-dependency membership inputs. Report both locations and the membership mismatch. Do not silently add membership or create outsider/Proverb.lock. Adding outsider to the explicit member list or declaring a separate workspace there resolves the issue under the current membership rules. Paper operations; outcomes are not executed.\n"
+  },
+  "error": {
+    "path": "repo/outsider/Proverb.toml",
+    "contains": "package outsider is not a member of the enclosing workspace"
+  }
+}

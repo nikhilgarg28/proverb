@@ -1,0 +1,20 @@
+{
+  "question": "Does automatic own-library C authorization stop at a private transitive edge?",
+  "spec": [
+    "mod.dependency.representation"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n[lib]\nname=\"codec\"\n[lib.dependencies]\nstorage={path=\"../storage\",public=false}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nstorage={path=\"../storage\",public=false}\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/src/bin/tool.prvb": "pub extern fn echo(value: storage::Table) -> storage::Table { value }\nfn main() {}\n",
+    "storage/Proverb.toml": "[package]\nname=\"storage\"\n",
+    "storage/src/lib.prvb": "#[derive(Copy)]\npub extern struct Table { pub n: u32 }\n",
+    "app/scenario.txt": "Both routes to storage are private beyond codec. The automatic codec edge cannot authorize its private dependency. The normal library exposes no storage declaration, and every type is source-visible and C-eligible, so only tool C dependency exposure fails.\n"
+  },
+  "error": {
+    "path": "app/src/bin/tool.prvb",
+    "contains": "published C signature mentions private dependency storage"
+  }
+}

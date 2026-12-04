@@ -1,0 +1,20 @@
+{
+  "question": "Must exact cfg requests still agree when normal and dev keys match?",
+  "spec": [
+    "pkg.dev-dependencies.alias",
+    "cfg.inputs"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",features=[\"base\"],cfg=[\"trace\"],default-features=false}\n[dev-dependencies]\ncodec={path=\"../codec\",features=[\"test_support\"],default-features=false}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\ntest_support=[]\ndiagnostics=[]\n[cfg]\nflags=[\"trace\"]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\npub struct Value { pub n: u32 }\n#[cfg(feature=\"baseline\")]\npub fn baseline() {}\n#[cfg(feature=\"base\")]\npub fn base() {}\n#[cfg(feature=\"test_support\")]\npub fn test_support() {}\n#[cfg(feature=\"diagnostics\")]\npub fn diagnostics() {}\n",
+    "app/scenario.txt": "Select app unit tests. Both codec entries target the same instance, but one requests trace and the other its false default. Features may union; exact cfg must not union or take precedence from either table. Making both cfg requests identical removes the sole error. Merely renaming the dev key still reaches the same instance and cannot repair this cfg disagreement. Paper specification; verdict not executed.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "conflicting cfg requests for codec"
+  }
+}

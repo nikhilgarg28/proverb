@@ -1,0 +1,1724 @@
+{
+  "cpu": 0,
+  "rounds": 5,
+  "initial_results": [
+    {
+      "algorithm": "fibonacci",
+      "variant": "idiomatic",
+      "config": "c",
+      "median_ns": 7320892.65
+    },
+    {
+      "algorithm": "fibonacci",
+      "variant": "idiomatic",
+      "config": "rust",
+      "median_ns": 17211046.083333332
+    },
+    {
+      "algorithm": "fibonacci",
+      "variant": "idiomatic",
+      "config": "rust-checked",
+      "median_ns": 30131184.75
+    },
+    {
+      "algorithm": "fibonacci",
+      "variant": "idiomatic",
+      "config": "proverb-dev",
+      "median_ns": 43464632.25
+    },
+    {
+      "algorithm": "fibonacci",
+      "variant": "idiomatic",
+      "config": "proverb-release",
+      "median_ns": 31035159.625
+    },
+    {
+      "algorithm": "fibonacci",
+      "variant": "optimized",
+      "config": "c",
+      "median_ns": 7.656272210901618
+    },
+    {
+      "algorithm": "fibonacci",
+      "variant": "optimized",
+      "config": "rust",
+      "median_ns": 12.48704872756619
+    },
+    {
+      "algorithm": "fibonacci",
+      "variant": "optimized",
+      "config": "rust-checked",
+      "median_ns": 17.959455340898923
+    },
+    {
+      "algorithm": "fibonacci",
+      "variant": "optimized",
+      "config": "proverb-dev",
+      "median_ns": 106.2587784846961
+    },
+    {
+      "algorithm": "fibonacci",
+      "variant": "optimized",
+      "config": "proverb-release",
+      "median_ns": 22.61334199416978
+    },
+    {
+      "algorithm": "ackermann",
+      "variant": "idiomatic",
+      "config": "c",
+      "median_ns": 1752185.5
+    },
+    {
+      "algorithm": "ackermann",
+      "variant": "idiomatic",
+      "config": "rust",
+      "median_ns": 3712477.8636363638
+    },
+    {
+      "algorithm": "ackermann",
+      "variant": "idiomatic",
+      "config": "rust-checked",
+      "median_ns": 4770160.277777778
+    },
+    {
+      "algorithm": "ackermann",
+      "variant": "idiomatic",
+      "config": "proverb-dev",
+      "median_ns": 16356420.0
+    },
+    {
+      "algorithm": "ackermann",
+      "variant": "idiomatic",
+      "config": "proverb-release",
+      "median_ns": 4738153.416666667
+    },
+    {
+      "algorithm": "ackermann",
+      "variant": "optimized",
+      "config": "c",
+      "median_ns": 1.3613165950165682
+    },
+    {
+      "algorithm": "ackermann",
+      "variant": "optimized",
+      "config": "rust",
+      "median_ns": 1.400018317537928
+    },
+    {
+      "algorithm": "ackermann",
+      "variant": "optimized",
+      "config": "rust-checked",
+      "median_ns": 1.4037552057458274
+    },
+    {
+      "algorithm": "ackermann",
+      "variant": "optimized",
+      "config": "proverb-dev",
+      "median_ns": 32.84967049577566
+    },
+    {
+      "algorithm": "ackermann",
+      "variant": "optimized",
+      "config": "proverb-release",
+      "median_ns": 4.226138276355667
+    },
+    {
+      "algorithm": "collatz",
+      "variant": "idiomatic",
+      "config": "c",
+      "median_ns": 19914401.875
+    },
+    {
+      "algorithm": "collatz",
+      "variant": "idiomatic",
+      "config": "rust",
+      "median_ns": 14583986.916666666
+    },
+    {
+      "algorithm": "collatz",
+      "variant": "idiomatic",
+      "config": "rust-checked",
+      "median_ns": 25459979.375
+    },
+    {
+      "algorithm": "collatz",
+      "variant": "idiomatic",
+      "config": "proverb-dev",
+      "median_ns": 84228838.0
+    },
+    {
+      "algorithm": "collatz",
+      "variant": "idiomatic",
+      "config": "proverb-release",
+      "median_ns": 26553346.0
+    },
+    {
+      "algorithm": "collatz",
+      "variant": "optimized",
+      "config": "c",
+      "median_ns": 8669971.55
+    },
+    {
+      "algorithm": "collatz",
+      "variant": "optimized",
+      "config": "rust",
+      "median_ns": 9563599.5
+    },
+    {
+      "algorithm": "collatz",
+      "variant": "optimized",
+      "config": "rust-checked",
+      "median_ns": 11575402.625
+    },
+    {
+      "algorithm": "collatz",
+      "variant": "optimized",
+      "config": "proverb-dev",
+      "median_ns": 66020022.75000001
+    },
+    {
+      "algorithm": "collatz",
+      "variant": "optimized",
+      "config": "proverb-release",
+      "median_ns": 20268423.25
+    },
+    {
+      "algorithm": "overhead",
+      "variant": "identity",
+      "config": "c",
+      "median_ns": 1.4011072769738386
+    }
+  ],
+  "candidates": [
+    {
+      "name": "ackermann-loop-proverb-dev",
+      "source": "candidates/ackermann-loop.prvb",
+      "sha256": "f4d3a8cbf21ded940e28fc652e8378ad991a2ef2d6ec332d294c1daf89792b2b",
+      "config": "proverb-dev",
+      "algorithm": "ackermann",
+      "commands": [
+        [
+          "/workspace/proverb-llvm/compiler/target/debug/proverb",
+          "build",
+          "/workspace/proverb-runtime/perf/runtime/candidates/ackermann-loop.prvb",
+          "--profile",
+          "dev",
+          "--backend",
+          "cranelift",
+          "--emit=obj",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/ackermann-loop-proverb-dev.candidate.o"
+        ]
+      ],
+      "calls": 3052008,
+      "input": 9,
+      "expected": [
+        4093,
+        2045,
+        1021,
+        509
+      ],
+      "samples": [
+        {
+          "seconds": 0.105585495,
+          "calls": 3052008,
+          "checksum": 5850699336,
+          "round": 1
+        },
+        {
+          "seconds": 0.098193916,
+          "calls": 3052008,
+          "checksum": 5850699336,
+          "round": 2
+        },
+        {
+          "seconds": 0.102884986,
+          "calls": 3052008,
+          "checksum": 5850699336,
+          "round": 3
+        },
+        {
+          "seconds": 0.102260521,
+          "calls": 3052008,
+          "checksum": 5850699336,
+          "round": 4
+        },
+        {
+          "seconds": 0.101052433,
+          "calls": 3052008,
+          "checksum": 5850699336,
+          "round": 5
+        }
+      ],
+      "median_ns": 33.50598065273748
+    },
+    {
+      "name": "ackermann-loop-proverb-release",
+      "source": "candidates/ackermann-loop.prvb",
+      "sha256": "f4d3a8cbf21ded940e28fc652e8378ad991a2ef2d6ec332d294c1daf89792b2b",
+      "config": "proverb-release",
+      "algorithm": "ackermann",
+      "commands": [
+        [
+          "/workspace/proverb-llvm/compiler/target/debug/proverb",
+          "build",
+          "/workspace/proverb-runtime/perf/runtime/candidates/ackermann-loop.prvb",
+          "--profile",
+          "release",
+          "--backend",
+          "llvm",
+          "--emit=obj",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/ackermann-loop-proverb-release.candidate.o"
+        ]
+      ],
+      "calls": 27691404,
+      "input": 9,
+      "expected": [
+        4093,
+        2045,
+        1021,
+        509
+      ],
+      "samples": [
+        {
+          "seconds": 0.127470957,
+          "calls": 27691404,
+          "checksum": 53084421468,
+          "round": 1
+        },
+        {
+          "seconds": 0.11930211,
+          "calls": 27691404,
+          "checksum": 53084421468,
+          "round": 2
+        },
+        {
+          "seconds": 0.121988942,
+          "calls": 27691404,
+          "checksum": 53084421468,
+          "round": 3
+        },
+        {
+          "seconds": 0.110699873,
+          "calls": 27691404,
+          "checksum": 53084421468,
+          "round": 4
+        },
+        {
+          "seconds": 0.11340962,
+          "calls": 27691404,
+          "checksum": 53084421468,
+          "round": 5
+        }
+      ],
+      "median_ns": 4.308272343287469
+    },
+    {
+      "name": "ackermann-unrolled-proverb-dev",
+      "source": "candidates/ackermann-unrolled.prvb",
+      "sha256": "190dc4330edb57cb5cbf74ecc5589df5a5c92f4cb1f7acb9b6cb07d69a8f4930",
+      "config": "proverb-dev",
+      "algorithm": "ackermann",
+      "commands": [
+        [
+          "/workspace/proverb-llvm/compiler/target/debug/proverb",
+          "build",
+          "/workspace/proverb-runtime/perf/runtime/candidates/ackermann-unrolled.prvb",
+          "--profile",
+          "dev",
+          "--backend",
+          "cranelift",
+          "--emit=obj",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/ackermann-unrolled-proverb-dev.candidate.o"
+        ]
+      ],
+      "calls": 10375224,
+      "input": 9,
+      "expected": [
+        4093,
+        2045,
+        1021,
+        509
+      ],
+      "samples": [
+        {
+          "seconds": 0.102994836,
+          "calls": 10375224,
+          "checksum": 19889304408,
+          "round": 1
+        },
+        {
+          "seconds": 0.10861067,
+          "calls": 10375224,
+          "checksum": 19889304408,
+          "round": 2
+        },
+        {
+          "seconds": 0.10603811,
+          "calls": 10375224,
+          "checksum": 19889304408,
+          "round": 3
+        },
+        {
+          "seconds": 0.104416493,
+          "calls": 10375224,
+          "checksum": 19889304408,
+          "round": 4
+        },
+        {
+          "seconds": 0.126747575,
+          "calls": 10375224,
+          "checksum": 19889304408,
+          "round": 5
+        }
+      ],
+      "median_ns": 10.220320062487325
+    },
+    {
+      "name": "ackermann-unrolled-proverb-release",
+      "source": "candidates/ackermann-unrolled.prvb",
+      "sha256": "190dc4330edb57cb5cbf74ecc5589df5a5c92f4cb1f7acb9b6cb07d69a8f4930",
+      "config": "proverb-release",
+      "algorithm": "ackermann",
+      "commands": [
+        [
+          "/workspace/proverb-llvm/compiler/target/debug/proverb",
+          "build",
+          "/workspace/proverb-runtime/perf/runtime/candidates/ackermann-unrolled.prvb",
+          "--profile",
+          "release",
+          "--backend",
+          "llvm",
+          "--emit=obj",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/ackermann-unrolled-proverb-release.candidate.o"
+        ]
+      ],
+      "calls": 43591304,
+      "input": 9,
+      "expected": [
+        4093,
+        2045,
+        1021,
+        509
+      ],
+      "samples": [
+        {
+          "seconds": 0.103233758,
+          "calls": 43591304,
+          "checksum": 83564529768,
+          "round": 1
+        },
+        {
+          "seconds": 0.117676579,
+          "calls": 43591304,
+          "checksum": 83564529768,
+          "round": 2
+        },
+        {
+          "seconds": 0.102814826,
+          "calls": 43591304,
+          "checksum": 83564529768,
+          "round": 3
+        },
+        {
+          "seconds": 0.112187373,
+          "calls": 43591304,
+          "checksum": 83564529768,
+          "round": 4
+        },
+        {
+          "seconds": 0.099781914,
+          "calls": 43591304,
+          "checksum": 83564529768,
+          "round": 5
+        }
+      ],
+      "median_ns": 2.368219083329097
+    },
+    {
+      "name": "collatz-ctz-c",
+      "source": "candidates/collatz-ctz.c",
+      "sha256": "c9863d975d2b670b1922606c17cccd099f6202a4a64c79084725c4d1b27715ad",
+      "config": "c",
+      "algorithm": "collatz",
+      "commands": [
+        [
+          "cc",
+          "-std=c11",
+          "-O3",
+          "-march=x86-64",
+          "-fPIC",
+          "-c",
+          "/workspace/proverb-runtime/perf/runtime/candidates/collatz-ctz.c",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/collatz-ctz-c.candidate.o"
+        ]
+      ],
+      "calls": 12,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "samples": [
+        {
+          "seconds": 0.104768129,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 1
+        },
+        {
+          "seconds": 0.104897693,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 2
+        },
+        {
+          "seconds": 0.108430305,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 3
+        },
+        {
+          "seconds": 0.107162949,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 4
+        },
+        {
+          "seconds": 0.104993532,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 5
+        }
+      ],
+      "median_ns": 8749461.0
+    },
+    {
+      "name": "collatz-ctz-proverb-dev",
+      "source": "candidates/collatz-ctz.prvb",
+      "sha256": "a085614e17b7877b6473a753172302ed53793f56d846178151b1a26cc17f46cb",
+      "config": "proverb-dev",
+      "algorithm": "collatz",
+      "commands": [
+        [
+          "/workspace/proverb-llvm/compiler/target/debug/proverb",
+          "build",
+          "/workspace/proverb-runtime/perf/runtime/candidates/collatz-ctz.prvb",
+          "--profile",
+          "dev",
+          "--backend",
+          "cranelift",
+          "--emit=obj",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/collatz-ctz-proverb-dev.candidate.o"
+        ]
+      ],
+      "calls": 4,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "samples": [
+        {
+          "seconds": 0.522423489,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 1
+        },
+        {
+          "seconds": 0.501465262,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 2
+        },
+        {
+          "seconds": 0.490197911,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 3
+        },
+        {
+          "seconds": 0.505063394,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 4
+        },
+        {
+          "seconds": 0.502760205,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 5
+        }
+      ],
+      "median_ns": 125690051.24999999
+    },
+    {
+      "name": "collatz-ctz-proverb-release",
+      "source": "candidates/collatz-ctz.prvb",
+      "sha256": "a085614e17b7877b6473a753172302ed53793f56d846178151b1a26cc17f46cb",
+      "config": "proverb-release",
+      "algorithm": "collatz",
+      "commands": [
+        [
+          "/workspace/proverb-llvm/compiler/target/debug/proverb",
+          "build",
+          "/workspace/proverb-runtime/perf/runtime/candidates/collatz-ctz.prvb",
+          "--profile",
+          "release",
+          "--backend",
+          "llvm",
+          "--emit=obj",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/collatz-ctz-proverb-release.candidate.o"
+        ]
+      ],
+      "calls": 4,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "samples": [
+        {
+          "seconds": 0.110822582,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 1
+        },
+        {
+          "seconds": 0.110334318,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 2
+        },
+        {
+          "seconds": 0.113824022,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 3
+        },
+        {
+          "seconds": 0.111795002,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 4
+        },
+        {
+          "seconds": 0.112529318,
+          "calls": 4,
+          "checksum": 43014435,
+          "round": 5
+        }
+      ],
+      "median_ns": 27948750.5
+    },
+    {
+      "name": "collatz-ctz-rust",
+      "source": "candidates/collatz-ctz.rs",
+      "sha256": "13c50bd9339be5ecd7fe01852b414d622ac2b28eb0f9efc18a9cbc3a5ffb10e1",
+      "config": "rust",
+      "algorithm": "collatz",
+      "commands": [
+        [
+          "rustc",
+          "--edition=2024",
+          "--crate-type=staticlib",
+          "-Copt-level=3",
+          "-Ctarget-cpu=x86-64",
+          "-Cpanic=abort",
+          "-Ccodegen-units=1",
+          "-Crelocation-model=pic",
+          "-Coverflow-checks=off",
+          "/workspace/proverb-runtime/perf/runtime/candidates/collatz-ctz.rs",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/collatz-ctz-rust.candidate.a"
+        ]
+      ],
+      "calls": 12,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "samples": [
+        {
+          "seconds": 0.116115377,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 1
+        },
+        {
+          "seconds": 0.118569694,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 2
+        },
+        {
+          "seconds": 0.118401549,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 3
+        },
+        {
+          "seconds": 0.119421256,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 4
+        },
+        {
+          "seconds": 0.116281533,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 5
+        }
+      ],
+      "median_ns": 9866795.75
+    },
+    {
+      "name": "collatz-ctz-rust-checked",
+      "source": "candidates/collatz-ctz.rs",
+      "sha256": "13c50bd9339be5ecd7fe01852b414d622ac2b28eb0f9efc18a9cbc3a5ffb10e1",
+      "config": "rust-checked",
+      "algorithm": "collatz",
+      "commands": [
+        [
+          "rustc",
+          "--edition=2024",
+          "--crate-type=staticlib",
+          "-Copt-level=3",
+          "-Ctarget-cpu=x86-64",
+          "-Cpanic=abort",
+          "-Ccodegen-units=1",
+          "-Crelocation-model=pic",
+          "-Coverflow-checks=on",
+          "/workspace/proverb-runtime/perf/runtime/candidates/collatz-ctz.rs",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/collatz-ctz-rust-checked.candidate.a"
+        ]
+      ],
+      "calls": 12,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "samples": [
+        {
+          "seconds": 0.141754978,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 1
+        },
+        {
+          "seconds": 0.137069015,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 2
+        },
+        {
+          "seconds": 0.145705259,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 3
+        },
+        {
+          "seconds": 0.141392415,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 4
+        },
+        {
+          "seconds": 0.139505365,
+          "calls": 12,
+          "checksum": 129043305,
+          "round": 5
+        }
+      ],
+      "median_ns": 11782701.25
+    },
+    {
+      "name": "collatz-memo-c",
+      "source": "candidates/collatz-memo.c",
+      "sha256": "13be3068c16076ebe7b3399e77bccaae435bf71ef69c267b3b6c71413d2b5dc9",
+      "config": "c",
+      "algorithm": "collatz",
+      "commands": [
+        [
+          "cc",
+          "-std=c11",
+          "-O3",
+          "-march=x86-64",
+          "-fPIC",
+          "-c",
+          "/workspace/proverb-runtime/perf/runtime/candidates/collatz-memo.c",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/collatz-memo-c.candidate.o"
+        ]
+      ],
+      "calls": 124,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "samples": [
+        {
+          "seconds": 0.102579902,
+          "calls": 124,
+          "checksum": 1333447485,
+          "round": 1
+        },
+        {
+          "seconds": 0.099039961,
+          "calls": 124,
+          "checksum": 1333447485,
+          "round": 2
+        },
+        {
+          "seconds": 0.104428916,
+          "calls": 124,
+          "checksum": 1333447485,
+          "round": 3
+        },
+        {
+          "seconds": 0.102651447,
+          "calls": 124,
+          "checksum": 1333447485,
+          "round": 4
+        },
+        {
+          "seconds": 0.1024691,
+          "calls": 124,
+          "checksum": 1333447485,
+          "round": 5
+        }
+      ],
+      "median_ns": 827257.2741935484
+    },
+    {
+      "name": "collatz-memo-rust",
+      "source": "candidates/collatz-memo.rs",
+      "sha256": "d5010f478a838573a32142a67cb6227d52477246cf6ca3262fabc3cb9213aae9",
+      "config": "rust",
+      "algorithm": "collatz",
+      "commands": [
+        [
+          "rustc",
+          "--edition=2024",
+          "--crate-type=staticlib",
+          "-Copt-level=3",
+          "-Ctarget-cpu=x86-64",
+          "-Cpanic=abort",
+          "-Ccodegen-units=1",
+          "-Crelocation-model=pic",
+          "-Coverflow-checks=off",
+          "/workspace/proverb-runtime/perf/runtime/candidates/collatz-memo.rs",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/collatz-memo-rust.candidate.a"
+        ]
+      ],
+      "calls": 180,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "samples": [
+        {
+          "seconds": 0.103918879,
+          "calls": 180,
+          "checksum": 1935649575,
+          "round": 1
+        },
+        {
+          "seconds": 0.103498892,
+          "calls": 180,
+          "checksum": 1935649575,
+          "round": 2
+        },
+        {
+          "seconds": 0.122448669,
+          "calls": 180,
+          "checksum": 1935649575,
+          "round": 3
+        },
+        {
+          "seconds": 0.103264081,
+          "calls": 180,
+          "checksum": 1935649575,
+          "round": 4
+        },
+        {
+          "seconds": 0.102824494,
+          "calls": 180,
+          "checksum": 1935649575,
+          "round": 5
+        }
+      ],
+      "median_ns": 574993.8444444444
+    },
+    {
+      "name": "collatz-memo-rust-checked",
+      "source": "candidates/collatz-memo.rs",
+      "sha256": "d5010f478a838573a32142a67cb6227d52477246cf6ca3262fabc3cb9213aae9",
+      "config": "rust-checked",
+      "algorithm": "collatz",
+      "commands": [
+        [
+          "rustc",
+          "--edition=2024",
+          "--crate-type=staticlib",
+          "-Copt-level=3",
+          "-Ctarget-cpu=x86-64",
+          "-Cpanic=abort",
+          "-Ccodegen-units=1",
+          "-Crelocation-model=pic",
+          "-Coverflow-checks=on",
+          "/workspace/proverb-runtime/perf/runtime/candidates/collatz-memo.rs",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/collatz-memo-rust-checked.candidate.a"
+        ]
+      ],
+      "calls": 96,
+      "input": 100000,
+      "expected": [
+        10753840,
+        10753712,
+        10753486,
+        10753397
+      ],
+      "samples": [
+        {
+          "seconds": 0.101532265,
+          "calls": 96,
+          "checksum": 1032346440,
+          "round": 1
+        },
+        {
+          "seconds": 0.099755307,
+          "calls": 96,
+          "checksum": 1032346440,
+          "round": 2
+        },
+        {
+          "seconds": 0.100980439,
+          "calls": 96,
+          "checksum": 1032346440,
+          "round": 3
+        },
+        {
+          "seconds": 0.114675736,
+          "calls": 96,
+          "checksum": 1032346440,
+          "round": 4
+        },
+        {
+          "seconds": 0.104099479,
+          "calls": 96,
+          "checksum": 1032346440,
+          "round": 5
+        }
+      ],
+      "median_ns": 1057627.7604166667
+    },
+    {
+      "name": "fibonacci-doubling-proverb-dev",
+      "source": "candidates/fibonacci-doubling.prvb",
+      "sha256": "f8d5c3a0a87be4b6965dfe9a4ff5ba0aae69439fc9d33a20f6dd78bf1fd7bfdc",
+      "config": "proverb-dev",
+      "algorithm": "fibonacci",
+      "commands": [
+        [
+          "/workspace/proverb-llvm/compiler/target/debug/proverb",
+          "build",
+          "/workspace/proverb-runtime/perf/runtime/candidates/fibonacci-doubling.prvb",
+          "--profile",
+          "dev",
+          "--backend",
+          "cranelift",
+          "--emit=obj",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/fibonacci-doubling-proverb-dev.candidate.o"
+        ]
+      ],
+      "calls": 927088,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "samples": [
+        {
+          "seconds": 0.099726689,
+          "calls": 927088,
+          "checksum": 4782207069508,
+          "round": 1
+        },
+        {
+          "seconds": 0.095832264,
+          "calls": 927088,
+          "checksum": 4782207069508,
+          "round": 2
+        },
+        {
+          "seconds": 0.098904977,
+          "calls": 927088,
+          "checksum": 4782207069508,
+          "round": 3
+        },
+        {
+          "seconds": 0.098774659,
+          "calls": 927088,
+          "checksum": 4782207069508,
+          "round": 4
+        },
+        {
+          "seconds": 0.102119967,
+          "calls": 927088,
+          "checksum": 4782207069508,
+          "round": 5
+        }
+      ],
+      "median_ns": 106.68348312134339
+    },
+    {
+      "name": "fibonacci-doubling-proverb-release",
+      "source": "candidates/fibonacci-doubling.prvb",
+      "sha256": "f8d5c3a0a87be4b6965dfe9a4ff5ba0aae69439fc9d33a20f6dd78bf1fd7bfdc",
+      "config": "proverb-release",
+      "algorithm": "fibonacci",
+      "commands": [
+        [
+          "/workspace/proverb-llvm/compiler/target/debug/proverb",
+          "build",
+          "/workspace/proverb-runtime/perf/runtime/candidates/fibonacci-doubling.prvb",
+          "--profile",
+          "release",
+          "--backend",
+          "llvm",
+          "--emit=obj",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/fibonacci-doubling-proverb-release.candidate.o"
+        ]
+      ],
+      "calls": 4253396,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "samples": [
+        {
+          "seconds": 0.09890633,
+          "calls": 4253396,
+          "checksum": 21940334057411,
+          "round": 1
+        },
+        {
+          "seconds": 0.100010067,
+          "calls": 4253396,
+          "checksum": 21940334057411,
+          "round": 2
+        },
+        {
+          "seconds": 0.102629898,
+          "calls": 4253396,
+          "checksum": 21940334057411,
+          "round": 3
+        },
+        {
+          "seconds": 0.099110619,
+          "calls": 4253396,
+          "checksum": 21940334057411,
+          "round": 4
+        },
+        {
+          "seconds": 0.099387766,
+          "calls": 4253396,
+          "checksum": 21940334057411,
+          "round": 5
+        }
+      ],
+      "median_ns": 23.36668534977698
+    },
+    {
+      "name": "fibonacci-iterative-c",
+      "source": "candidates/fibonacci-iterative.c",
+      "sha256": "96f930e73c2925de582d6c35fe18acdae0184caa1eed2f3efced0137d9ff9a96",
+      "config": "c",
+      "algorithm": "fibonacci",
+      "commands": [
+        [
+          "cc",
+          "-std=c11",
+          "-O3",
+          "-march=x86-64",
+          "-fPIC",
+          "-c",
+          "/workspace/proverb-runtime/perf/runtime/candidates/fibonacci-iterative.c",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/fibonacci-iterative-c.candidate.o"
+        ]
+      ],
+      "calls": 7630996,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "samples": [
+        {
+          "seconds": 0.103612174,
+          "calls": 7630996,
+          "checksum": 39363041069011,
+          "round": 1
+        },
+        {
+          "seconds": 0.103272331,
+          "calls": 7630996,
+          "checksum": 39363041069011,
+          "round": 2
+        },
+        {
+          "seconds": 0.102800338,
+          "calls": 7630996,
+          "checksum": 39363041069011,
+          "round": 3
+        },
+        {
+          "seconds": 0.102269888,
+          "calls": 7630996,
+          "checksum": 39363041069011,
+          "round": 4
+        },
+        {
+          "seconds": 0.103026939,
+          "calls": 7630996,
+          "checksum": 39363041069011,
+          "round": 5
+        }
+      ],
+      "median_ns": 13.50111296087693
+    },
+    {
+      "name": "fibonacci-iterative-proverb-dev",
+      "source": "candidates/fibonacci-iterative.prvb",
+      "sha256": "e1654ac4dfbe0027bf823fa571f3c7bf0e93d346492054c57d47ead101e56591",
+      "config": "proverb-dev",
+      "algorithm": "fibonacci",
+      "commands": [
+        [
+          "/workspace/proverb-llvm/compiler/target/debug/proverb",
+          "build",
+          "/workspace/proverb-runtime/perf/runtime/candidates/fibonacci-iterative.prvb",
+          "--profile",
+          "dev",
+          "--backend",
+          "cranelift",
+          "--emit=obj",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/fibonacci-iterative-proverb-dev.candidate.o"
+        ]
+      ],
+      "calls": 642020,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "samples": [
+        {
+          "seconds": 0.102838278,
+          "calls": 642020,
+          "checksum": 3311738025695,
+          "round": 1
+        },
+        {
+          "seconds": 0.097915775,
+          "calls": 642020,
+          "checksum": 3311738025695,
+          "round": 2
+        },
+        {
+          "seconds": 0.096783482,
+          "calls": 642020,
+          "checksum": 3311738025695,
+          "round": 3
+        },
+        {
+          "seconds": 0.099071546,
+          "calls": 642020,
+          "checksum": 3311738025695,
+          "round": 4
+        },
+        {
+          "seconds": 0.159632468,
+          "calls": 642020,
+          "checksum": 3311738025695,
+          "round": 5
+        }
+      ],
+      "median_ns": 154.3122426092645
+    },
+    {
+      "name": "fibonacci-iterative-proverb-release",
+      "source": "candidates/fibonacci-iterative.prvb",
+      "sha256": "e1654ac4dfbe0027bf823fa571f3c7bf0e93d346492054c57d47ead101e56591",
+      "config": "proverb-release",
+      "algorithm": "fibonacci",
+      "commands": [
+        [
+          "/workspace/proverb-llvm/compiler/target/debug/proverb",
+          "build",
+          "/workspace/proverb-runtime/perf/runtime/candidates/fibonacci-iterative.prvb",
+          "--profile",
+          "release",
+          "--backend",
+          "llvm",
+          "--emit=obj",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/fibonacci-iterative-proverb-release.candidate.o"
+        ]
+      ],
+      "calls": 7250320,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "samples": [
+        {
+          "seconds": 0.098814281,
+          "calls": 7250320,
+          "checksum": 37399396346620,
+          "round": 1
+        },
+        {
+          "seconds": 0.101546326,
+          "calls": 7250320,
+          "checksum": 37399396346620,
+          "round": 2
+        },
+        {
+          "seconds": 0.098706758,
+          "calls": 7250320,
+          "checksum": 37399396346620,
+          "round": 3
+        },
+        {
+          "seconds": 0.09866237,
+          "calls": 7250320,
+          "checksum": 37399396346620,
+          "round": 4
+        },
+        {
+          "seconds": 0.123563122,
+          "calls": 7250320,
+          "checksum": 37399396346620,
+          "round": 5
+        }
+      ],
+      "median_ns": 13.628954446148583
+    },
+    {
+      "name": "fibonacci-iterative-rust",
+      "source": "candidates/fibonacci-iterative.rs",
+      "sha256": "22f027ddc97d851684a7762a7e0f356fb24ebd8c238c76638721ff2f5ca359e4",
+      "config": "rust",
+      "algorithm": "fibonacci",
+      "commands": [
+        [
+          "rustc",
+          "--edition=2024",
+          "--crate-type=staticlib",
+          "-Copt-level=3",
+          "-Ctarget-cpu=x86-64",
+          "-Cpanic=abort",
+          "-Ccodegen-units=1",
+          "-Crelocation-model=pic",
+          "-Coverflow-checks=off",
+          "/workspace/proverb-runtime/perf/runtime/candidates/fibonacci-iterative.rs",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/fibonacci-iterative-rust.candidate.a"
+        ]
+      ],
+      "calls": 19215784,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "samples": [
+        {
+          "seconds": 0.102022579,
+          "calls": 19215784,
+          "checksum": 99120965961094,
+          "round": 1
+        },
+        {
+          "seconds": 0.105588953,
+          "calls": 19215784,
+          "checksum": 99120965961094,
+          "round": 2
+        },
+        {
+          "seconds": 0.103760901,
+          "calls": 19215784,
+          "checksum": 99120965961094,
+          "round": 3
+        },
+        {
+          "seconds": 0.100875433,
+          "calls": 19215784,
+          "checksum": 99120965961094,
+          "round": 4
+        },
+        {
+          "seconds": 0.130918377,
+          "calls": 19215784,
+          "checksum": 99120965961094,
+          "round": 5
+        }
+      ],
+      "median_ns": 5.399774529105864
+    },
+    {
+      "name": "fibonacci-iterative-rust-checked",
+      "source": "candidates/fibonacci-iterative.rs",
+      "sha256": "22f027ddc97d851684a7762a7e0f356fb24ebd8c238c76638721ff2f5ca359e4",
+      "config": "rust-checked",
+      "algorithm": "fibonacci",
+      "commands": [
+        [
+          "rustc",
+          "--edition=2024",
+          "--crate-type=staticlib",
+          "-Copt-level=3",
+          "-Ctarget-cpu=x86-64",
+          "-Cpanic=abort",
+          "-Ccodegen-units=1",
+          "-Crelocation-model=pic",
+          "-Coverflow-checks=on",
+          "/workspace/proverb-runtime/perf/runtime/candidates/fibonacci-iterative.rs",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/fibonacci-iterative-rust-checked.candidate.a"
+        ]
+      ],
+      "calls": 7491096,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "samples": [
+        {
+          "seconds": 0.099940857,
+          "calls": 7491096,
+          "checksum": 38641393534986,
+          "round": 1
+        },
+        {
+          "seconds": 0.099449882,
+          "calls": 7491096,
+          "checksum": 38641393534986,
+          "round": 2
+        },
+        {
+          "seconds": 0.100097491,
+          "calls": 7491096,
+          "checksum": 38641393534986,
+          "round": 3
+        },
+        {
+          "seconds": 0.102167139,
+          "calls": 7491096,
+          "checksum": 38641393534986,
+          "round": 4
+        },
+        {
+          "seconds": 0.104773928,
+          "calls": 7491096,
+          "checksum": 38641393534986,
+          "round": 5
+        }
+      ],
+      "median_ns": 13.36219573210649
+    },
+    {
+      "name": "fibonacci-pairs-c",
+      "source": "candidates/fibonacci-pairs.c",
+      "sha256": "d96894fa74fb22954ae5f3051186ec44e1af20ed829d56da01b41fcf8e6b3b0b",
+      "config": "c",
+      "algorithm": "fibonacci",
+      "commands": [
+        [
+          "cc",
+          "-std=c11",
+          "-O3",
+          "-march=x86-64",
+          "-fPIC",
+          "-c",
+          "/workspace/proverb-runtime/perf/runtime/candidates/fibonacci-pairs.c",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/fibonacci-pairs-c.candidate.o"
+        ]
+      ],
+      "calls": 11449672,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "samples": [
+        {
+          "seconds": 0.101094787,
+          "calls": 11449672,
+          "checksum": 59060954711902,
+          "round": 1
+        },
+        {
+          "seconds": 0.097784616,
+          "calls": 11449672,
+          "checksum": 59060954711902,
+          "round": 2
+        },
+        {
+          "seconds": 0.097959229,
+          "calls": 11449672,
+          "checksum": 59060954711902,
+          "round": 3
+        },
+        {
+          "seconds": 0.09985091,
+          "calls": 11449672,
+          "checksum": 59060954711902,
+          "round": 4
+        },
+        {
+          "seconds": 0.099503662,
+          "calls": 11449672,
+          "checksum": 59060954711902,
+          "round": 5
+        }
+      ],
+      "median_ns": 8.69052510849219
+    },
+    {
+      "name": "fibonacci-pairs-proverb-dev",
+      "source": "candidates/fibonacci-pairs.prvb",
+      "sha256": "069c711b9aa8fef2aa2c6b1776d98116b4bb8d1f9ebc3b6ebf38677c8dae17d3",
+      "config": "proverb-dev",
+      "algorithm": "fibonacci",
+      "commands": [
+        [
+          "/workspace/proverb-llvm/compiler/target/debug/proverb",
+          "build",
+          "/workspace/proverb-runtime/perf/runtime/candidates/fibonacci-pairs.prvb",
+          "--profile",
+          "dev",
+          "--backend",
+          "cranelift",
+          "--emit=obj",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/fibonacci-pairs-proverb-dev.candidate.o"
+        ]
+      ],
+      "calls": 934712,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "samples": [
+        {
+          "seconds": 0.103208293,
+          "calls": 934712,
+          "checksum": 4821534023042,
+          "round": 1
+        },
+        {
+          "seconds": 0.102036542,
+          "calls": 934712,
+          "checksum": 4821534023042,
+          "round": 2
+        },
+        {
+          "seconds": 0.103945186,
+          "calls": 934712,
+          "checksum": 4821534023042,
+          "round": 3
+        },
+        {
+          "seconds": 0.102717971,
+          "calls": 934712,
+          "checksum": 4821534023042,
+          "round": 4
+        },
+        {
+          "seconds": 0.101067941,
+          "calls": 934712,
+          "checksum": 4821534023042,
+          "round": 5
+        }
+      ],
+      "median_ns": 109.89264179768742
+    },
+    {
+      "name": "fibonacci-pairs-proverb-release",
+      "source": "candidates/fibonacci-pairs.prvb",
+      "sha256": "069c711b9aa8fef2aa2c6b1776d98116b4bb8d1f9ebc3b6ebf38677c8dae17d3",
+      "config": "proverb-release",
+      "algorithm": "fibonacci",
+      "commands": [
+        [
+          "/workspace/proverb-llvm/compiler/target/debug/proverb",
+          "build",
+          "/workspace/proverb-runtime/perf/runtime/candidates/fibonacci-pairs.prvb",
+          "--profile",
+          "release",
+          "--backend",
+          "llvm",
+          "--emit=obj",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/fibonacci-pairs-proverb-release.candidate.o"
+        ]
+      ],
+      "calls": 9796688,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "samples": [
+        {
+          "seconds": 0.102094014,
+          "calls": 9796688,
+          "checksum": 50534351228108,
+          "round": 1
+        },
+        {
+          "seconds": 0.102157988,
+          "calls": 9796688,
+          "checksum": 50534351228108,
+          "round": 2
+        },
+        {
+          "seconds": 0.101917532,
+          "calls": 9796688,
+          "checksum": 50534351228108,
+          "round": 3
+        },
+        {
+          "seconds": 0.108698409,
+          "calls": 9796688,
+          "checksum": 50534351228108,
+          "round": 4
+        },
+        {
+          "seconds": 0.111009178,
+          "calls": 9796688,
+          "checksum": 50534351228108,
+          "round": 5
+        }
+      ],
+      "median_ns": 10.427808663499338
+    },
+    {
+      "name": "fibonacci-pairs-rust",
+      "source": "candidates/fibonacci-pairs.rs",
+      "sha256": "b8c438aa64294ce3b86f35a01d093796aeefe2cd2c7725f4f771e15f205bbdff",
+      "config": "rust",
+      "algorithm": "fibonacci",
+      "commands": [
+        [
+          "rustc",
+          "--edition=2024",
+          "--crate-type=staticlib",
+          "-Copt-level=3",
+          "-Ctarget-cpu=x86-64",
+          "-Cpanic=abort",
+          "-Ccodegen-units=1",
+          "-Crelocation-model=pic",
+          "-Coverflow-checks=off",
+          "/workspace/proverb-runtime/perf/runtime/candidates/fibonacci-pairs.rs",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/fibonacci-pairs-rust.candidate.a"
+        ]
+      ],
+      "calls": 20106972,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "samples": [
+        {
+          "seconds": 0.098791237,
+          "calls": 20106972,
+          "checksum": 103717989710577,
+          "round": 1
+        },
+        {
+          "seconds": 0.094706166,
+          "calls": 20106972,
+          "checksum": 103717989710577,
+          "round": 2
+        },
+        {
+          "seconds": 0.095215299,
+          "calls": 20106972,
+          "checksum": 103717989710577,
+          "round": 3
+        },
+        {
+          "seconds": 0.096330933,
+          "calls": 20106972,
+          "checksum": 103717989710577,
+          "round": 4
+        },
+        {
+          "seconds": 0.100643525,
+          "calls": 20106972,
+          "checksum": 103717989710577,
+          "round": 5
+        }
+      ],
+      "median_ns": 4.790921924991988
+    },
+    {
+      "name": "fibonacci-pairs-rust-checked",
+      "source": "candidates/fibonacci-pairs.rs",
+      "sha256": "b8c438aa64294ce3b86f35a01d093796aeefe2cd2c7725f4f771e15f205bbdff",
+      "config": "rust-checked",
+      "algorithm": "fibonacci",
+      "commands": [
+        [
+          "rustc",
+          "--edition=2024",
+          "--crate-type=staticlib",
+          "-Copt-level=3",
+          "-Ctarget-cpu=x86-64",
+          "-Cpanic=abort",
+          "-Ccodegen-units=1",
+          "-Crelocation-model=pic",
+          "-Coverflow-checks=on",
+          "/workspace/proverb-runtime/perf/runtime/candidates/fibonacci-pairs.rs",
+          "-o",
+          "/workspace/proverb-runtime/perf/runtime/build/fibonacci-pairs-rust-checked.candidate.a"
+        ]
+      ],
+      "calls": 9734860,
+      "input": 35,
+      "expected": [
+        9227465,
+        5702887,
+        3524578,
+        2178309
+      ],
+      "samples": [
+        {
+          "seconds": 0.097355414,
+          "calls": 9734860,
+          "checksum": 50215423252885,
+          "round": 1
+        },
+        {
+          "seconds": 0.099205243,
+          "calls": 9734860,
+          "checksum": 50215423252885,
+          "round": 2
+        },
+        {
+          "seconds": 0.095510277,
+          "calls": 9734860,
+          "checksum": 50215423252885,
+          "round": 3
+        },
+        {
+          "seconds": 0.098263414,
+          "calls": 9734860,
+          "checksum": 50215423252885,
+          "round": 4
+        },
+        {
+          "seconds": 0.118153787,
+          "calls": 9734860,
+          "checksum": 50215423252885,
+          "round": 5
+        }
+      ],
+      "median_ns": 10.093973000125322
+    }
+  ],
+  "screening_context": {
+    "timestamp_utc": "2026-12-03T15:38:02Z",
+    "cc": "cc (Debian 14.2.0-19) 14.2.0",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5\n",
+    "proverb_sha256": "14e5acefb039c2773f30e305bc2783fa639c380bbd734487f9d18a2b9d47faeb",
+    "cpuinfo": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41"
+  },
+  "initial_source_hashes": {
+    "ackermann/idiomatic.c": "453a674747e4e73c3894ab338613a739ada174e092e4d7a5fdc74553327ce6f4",
+    "ackermann/idiomatic.prvb": "b1dd2035e0046660f81b181ee9e545c4c7f21df904e212e94aa7c8cee9deb44c",
+    "ackermann/idiomatic.rs": "ceee5e44233561f703a1ba12c9f73566668ec36d9f4627cdcc7ee420db116948",
+    "ackermann/optimized.c": "ed6f56114a5d7ea7f023ccc4d439265c7b1f5ff7bc5a5fb66271f6a73035d7d2",
+    "ackermann/optimized.prvb": "f4d3a8cbf21ded940e28fc652e8378ad991a2ef2d6ec332d294c1daf89792b2b",
+    "ackermann/optimized.rs": "c35d140b3f6d105e594d7804f04e7981c7d88279cbd25f517d3f9a38ff75ac32",
+    "collatz/idiomatic.c": "4aaefad277531375984a05ff42db2dfd72c772ececd5b5b6077e0f928858c88c",
+    "collatz/idiomatic.prvb": "bcab95503f5e9c486c1ed7e0a623df0a0527059f02a77fd9d5419d41c4a61e2c",
+    "collatz/idiomatic.rs": "041b3b3a305dbc049b26627a70ccde49cb41c6b954a67d0ba0ab262bca6be548",
+    "collatz/optimized.c": "c9863d975d2b670b1922606c17cccd099f6202a4a64c79084725c4d1b27715ad",
+    "collatz/optimized.prvb": "65b889b05b03c4f55cfa50d49410fdaaca7aa6d4d91496ae31e39dfbf973f61b",
+    "collatz/optimized.rs": "13c50bd9339be5ecd7fe01852b414d622ac2b28eb0f9efc18a9cbc3a5ffb10e1",
+    "fibonacci/idiomatic.c": "ab5040aa521b97164f9833a0912fe4baf68791551641dc2c8e340095aa871213",
+    "fibonacci/idiomatic.prvb": "0182e390dcc2acb312db230fabe179af1110741e71cc3e5c096f1605deb29a42",
+    "fibonacci/idiomatic.rs": "ae1d032b33e0ef2e31c7311ab10e6d1ba37164134ffbd6ddcf58c6da54408dcd",
+    "fibonacci/optimized.c": "629ec8e78739106a7205d0643e2366ed654e6dd027cca2f9484cbc75d2554fb1",
+    "fibonacci/optimized.prvb": "f8d5c3a0a87be4b6965dfe9a4ff5ba0aae69439fc9d33a20f6dd78bf1fd7bfdc",
+    "fibonacci/optimized.rs": "789c9de403b498bfada5eeef4e7afb53cc3182256eb139cad203470ac201a990",
+    "harness.c": "f30d8257dd3f9e96e7bd03bb7d64c5cac6081748f2db59e6fae50793e4de3234",
+    "run.py": "a7a8f9758a80136304e8bbc08571aa623f70c7074db5b274182ce123749c8688"
+  }
+}

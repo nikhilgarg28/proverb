@@ -1,0 +1,16 @@
+{
+  "question": "Do duplicate inherent methods remain rejected?",
+  "spec": [
+    "mod.method.clash"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "struct S {}\nimpl S { fn n(&self) -> u32 { 1u32 } }\nimpl S { fn n(&self) -> u32 { 2u32 } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "duplicate inherent method n"
+  }
+}

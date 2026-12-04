@@ -1,0 +1,4 @@
+trait Bad { logic fn bad() -> @(0 === 1); }
+logic fn helper<T: Bad>() -> @(0 === 1) { T::bad() }
+struct S {}
+impl Bad for S { logic fn bad() -> @(0 === 1) { helper<S>() } }

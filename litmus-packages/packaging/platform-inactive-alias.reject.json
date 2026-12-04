@@ -1,0 +1,21 @@
+{
+  "question": "Is an inactive platform requirement absent from the import environment?",
+  "spec": [
+    "pkg.target-dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[target.'cfg(windows)'.dependencies]\nwin_api={path=\"../win_api\"}\n[target.'cfg(unix)'.dependencies]\nposix={path=\"../posix\"}\n",
+    "app/src/lib.prvb": "fn bad() { win_api::value(); }\n",
+    "win_api/Proverb.toml": "manifest-version=1\n[package]\nname=\"win_api\"\n",
+    "win_api/src/lib.prvb": "pub fn value() {}\n",
+    "posix/Proverb.toml": "manifest-version=1\n[package]\nname=\"posix\"\n",
+    "posix/src/lib.prvb": "pub fn value() {}\n",
+    "app/scenario.txt": "Check app for x86_64-unknown-linux-gnu. Both dependency packages and all manifest entries are valid; only the unguarded reference to the inactive Windows alias is wrong.\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "win_api is not available for the selected target"
+  }
+}

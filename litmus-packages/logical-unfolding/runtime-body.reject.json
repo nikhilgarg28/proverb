@@ -1,0 +1,16 @@
+{
+  "question": "Does a runtime function remain outside logical unfolding?",
+  "spec": [
+    "logic.unfold.checked"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "struct S {}\nimpl S { fn value() -> u32 { 0 } logic fn law() -> @(0 === 0) { let equation = unfold!(Self::value()); _ } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "not a pure logical function"
+  }
+}

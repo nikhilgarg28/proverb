@@ -1,0 +1,16 @@
+{
+  "question": "Does a binary-to-own-library edge preserve root default opt-out?",
+  "spec": [
+    "cfg.feature-defaults",
+    "pkg.crate.dependencies",
+    "pkg.crate.own-library"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[features]\ndefault=[\"json\"]\njson=[]\n[[bin]]\nname=\"app\"\npath=\"src/main.prvb\"\n[bin.dependencies]\n",
+    "app/src/lib.prvb": "#[cfg(not(feature = \"json\"))]\npub fn lean() {}\n",
+    "app/src/main.prvb": "fn main() { app::lean(); }\n",
+    "app/scenario.txt": "One normal target context. Build the package binary with --no-default-features. Both root binary and its library have an empty feature set. The implicit local library edge must not add an independent default request; doing so would remove lean and reject the call.\nRepeat with the explicit empty bin.dependencies table removed; both shapes retain the same own-library edge and preserve default opt-out.\n"
+  }
+}

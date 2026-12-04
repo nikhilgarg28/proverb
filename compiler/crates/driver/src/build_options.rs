@@ -8,10 +8,10 @@ usage: proverb build [<path>..] [options]
 Aliases: b = build, c = check, r = run.
 
   --profile dev|release       optimization profile (default: dev)
-  --backend cranelift|c        dev defaults to Cranelift on Linux x86-64;
-                              release and other hosts default to C
-  --emit exe|obj|c|header|clif  build artifact (default: exe); obj/c/header/clif
-                              are library artifacts with no host launcher
+  --backend cranelift|llvm|c   Linux x86-64: dev uses Cranelift, release LLVM O3;
+                              other hosts default to C
+  --emit <kind>               exe (default), obj, c, header, clif, or llvm-ir;
+                              all except exe are libraries with no host launcher
   -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
   --core                      read core JSON instead of source (explicit file required)
   --std <directory>           replace the built-in standard library
@@ -41,12 +41,14 @@ pub enum Mode {
 pub enum Backend {
     C,
     Cranelift,
+    Llvm,
 }
 impl Backend {
     pub fn name(self) -> &'static str {
         match self {
             Self::C => "c",
             Self::Cranelift => "cranelift",
+            Self::Llvm => "llvm",
         }
     }
 }
@@ -57,6 +59,7 @@ pub enum Emit {
     C,
     Header,
     Clif,
+    LlvmIr,
 }
 impl Emit {
     pub fn suffix(self) -> &'static str {
@@ -66,6 +69,7 @@ impl Emit {
             Self::C => ".c",
             Self::Header => ".h",
             Self::Clif => ".clif",
+            Self::LlvmIr => ".ll",
         }
     }
     pub fn name(self) -> &'static str {
@@ -75,6 +79,7 @@ impl Emit {
             Self::C => "c",
             Self::Header => "header",
             Self::Clif => "clif",
+            Self::LlvmIr => "llvm-ir",
         }
     }
 }
@@ -165,7 +170,12 @@ impl Options {
                     backend = Some(match value()? {
                         "c" => Backend::C,
                         "cranelift" => Backend::Cranelift,
-                        s => return Err(format!("unknown backend {s:?}; use c or cranelift")),
+                        "llvm" => Backend::Llvm,
+                        s => {
+                            return Err(format!(
+                                "unknown backend {s:?}; use c, cranelift, or llvm"
+                            ));
+                        }
                     })
                 }
                 "--emit" => {
@@ -175,9 +185,10 @@ impl Options {
                         "c" => Emit::C,
                         "header" => Emit::Header,
                         "clif" => Emit::Clif,
+                        "llvm-ir" => Emit::LlvmIr,
                         s => {
                             return Err(format!(
-                                "unknown artifact {s:?}; use exe, obj, c, header, or clif"
+                                "unknown artifact {s:?}; use exe, obj, c, header, clif, or llvm-ir"
                             ));
                         }
                     };
@@ -233,6 +244,10 @@ impl Options {
         result.backend = backend.unwrap_or(match result.emit {
             Emit::C | Emit::Header => Backend::C,
             Emit::Clif => Backend::Cranelift,
+            Emit::LlvmIr => Backend::Llvm,
+            _ if result.release && cfg!(all(target_os = "linux", target_arch = "x86_64")) => {
+                Backend::Llvm
+            }
             _ if !result.release && cfg!(all(target_os = "linux", target_arch = "x86_64")) => {
                 Backend::Cranelift
             }
@@ -243,6 +258,9 @@ impl Options {
         }
         if result.emit == Emit::Clif && result.backend != Backend::Cranelift {
             return Err("--emit clif requires --backend cranelift".into());
+        }
+        if result.emit == Emit::LlvmIr && result.backend != Backend::Llvm {
+            return Err("--emit llvm-ir requires --backend llvm".into());
         }
         if result.output.as_deref() == Some(std::path::Path::new("-")) {
             return Err("--output expects a file; use emit-c or emit-header for stdout".into());

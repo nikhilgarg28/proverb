@@ -1,0 +1,19 @@
+{
+  "question": "Can a public result expose a pub type without exposing its module path?",
+  "spec": [
+    "mod.vis.signature",
+    "mod.dependency.exposure"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n[dependencies]\nwire={path=\"../wire\",public=true}\n",
+    "app/src/lib.prvb": "mod internal { pub struct Holder { pub packet: wire::Packet } }\npub fn make() -> internal::Holder { internal::Holder { packet: wire::make() } }\n",
+    "wire/Proverb.toml": "[package]\nname=\"wire\"\n",
+    "wire/src/lib.prvb": "pub struct Packet { pub n: u32 }\npub fn make() -> Packet { Packet { n: 1u32 } }\npub trait Inspect { fn inspect(&self) -> u32; }\n",
+    "app/scenario.txt": "Holder is pub but its module has no public path. The public result makes it externally usable by inference, including its public packet field. This does not permit naming app::internal::Holder or accessing any private members. The wire edge authorizes that semantic surface.\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 inline module syntax awaits implementation; paper source."
+  }
+}

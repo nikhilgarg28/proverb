@@ -1,0 +1,13 @@
+{
+  "question": "Does an unused manifest key warn without rejecting the package?",
+  "spec": [
+    "pkg.manifest"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\ndepedencies = {}\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Expect an unused-key warning, no semantic effect and successful manifest validation. This migrates the earlier RFC 0006 strict-schema rejection under the authorized Rust-alignment batch.\n"
+  }
+}

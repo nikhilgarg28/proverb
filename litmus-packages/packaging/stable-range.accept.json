@@ -1,5 +1,5 @@
 {
-  "question": "Is the initial caret grammar explicitly bounded? (allowed)",
+  "question": "Does a stable-major caret retain its next-major boundary and satisfying lock?",
   "spec": [
     "pkg.version"
   ],

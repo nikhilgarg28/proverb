@@ -1,0 +1,20 @@
+{
+  "question": "Does the same duplicate rule cover integration-test additions?",
+  "spec": [
+    "pkg.crate.dependency-keys"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",default-features=false}\n[[test]]\nname=\"integration\"\npath=\"tests/integration.prvb\"\n[test.dependencies]\ncodec={path=\"../codec\",default-features=false}\n",
+    "app/src/lib.prvb": "pub fn value() { codec::plain(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nsimd=[]\n",
+    "codec/src/lib.prvb": "pub fn plain() {}\n#[cfg(feature=\"simd\")]\npub fn simd() {}\n",
+    "app/tests/integration.prvb": "fn exercise() { codec::plain(); }\n",
+    "app/scenario.txt": "Select integration. This repeats an ordinary shared dependency in the integration crate ordinary dependency table, not dev-dependencies. There is no normal/dev collision, source mismatch or invalid feature. Reject the shared/local declaration duplicate.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "dependency key codec is declared in both shared and crate-local dependencies"
+  }
+}

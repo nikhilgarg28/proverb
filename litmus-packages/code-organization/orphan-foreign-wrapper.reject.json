@@ -1,0 +1,18 @@
+{
+  "question": "Does a foreign container of a local type remain foreign?",
+  "spec": [
+    "mod.coherence.orphan"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n[dependencies]\nwire={path=\"../wire\",public=true}\n",
+    "app/src/lib.prvb": "pub struct Local {}\nimpl wire::Convert<wire::Holder<Local>> for wire::Packet { fn code(&self) -> u32 { 1u32 } }\n",
+    "wire/Proverb.toml": "[package]\nname=\"wire\"\n",
+    "wire/src/lib.prvb": "pub struct Packet {}\npub struct Other {}\npub struct Holder<T> { value: T }\npub trait Convert<T> { fn code(&self) -> u32; }\npub trait Pair<A, B> { fn code(&self) -> u32; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "implementation has no local trait or local type anchor"
+  }
+}

@@ -3,8 +3,8 @@ use std::path::Path;
 use std::process::Command;
 
 pub fn compare(root: &Path, count: usize, backend: &str) -> bool {
-    if !matches!(backend, "all" | "c" | "cranelift") {
-        eprintln!("error: --backend must be all, c, or cranelift");
+    if !matches!(backend, "all" | "c" | "cranelift" | "llvm") {
+        eprintln!("error: --backend must be all, c, cranelift, or llvm");
         return false;
     }
     let exporter = root.join("lean/.lake/build/bin/export");
@@ -55,13 +55,13 @@ pub fn compare(root: &Path, count: usize, backend: &str) -> bool {
             return false;
         };
         let mut results = Vec::new();
-        if backend != "cranelift" {
+        if matches!(backend, "all" | "c") {
             results.push((
                 "C (sanitized, optimized)",
                 proverb_testkit::run_program(&case.program, true, true),
             ));
         }
-        if backend != "c" {
+        if matches!(backend, "all" | "cranelift") {
             results.push((
                 "Cranelift dev",
                 proverb_testkit::run_cranelift(&case.program, false),
@@ -70,6 +70,10 @@ pub fn compare(root: &Path, count: usize, backend: &str) -> bool {
                 "Cranelift optimized",
                 proverb_testkit::run_cranelift(&case.program, true),
             ));
+        }
+        if matches!(backend, "all" | "llvm") {
+            results.push(("LLVM O0", proverb_testkit::run_llvm(&case.program, false)));
+            results.push(("LLVM O3", proverb_testkit::run_llvm(&case.program, true)));
         }
         for (name, got) in results {
             if got.as_deref() != Ok(want) {
@@ -88,7 +92,7 @@ pub fn compare(root: &Path, count: usize, backend: &str) -> bool {
         }
     }
     println!(
-        "runtime: {n} random programs checked, {accepted} executed (backend={backend}; C uses sanitizers, Cranelift does not), {bad} disagreements"
+        "runtime: {n} random programs checked, {accepted} executed (backend={backend}; C uses sanitizers, native backends do not), {bad} disagreements"
     );
     bad == 0 && n == count
 }

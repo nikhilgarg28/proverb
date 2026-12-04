@@ -1,0 +1,30 @@
+//~ question: Is an associated type the implementation's type once the type argument is known, through a conditional implementation too?
+//~ spec: core.ty.assoc, core.check.impl.founded
+//~ rfc: 0007
+
+struct Wrap<T> { v: T }
+
+trait Source {
+    type Item;
+    fn get(&self) -> Item;
+}
+
+struct Const { v: u32 }
+
+impl Source for Const {
+    type Item = u32;
+    fn get(&self) -> u32 { self.v }
+}
+
+impl<S: Source> Source for Wrap<S> {
+    type Item = S::Item;
+    fn get(&self) -> S::Item { self.v.get() }
+}
+
+fn pull<S: Source>(s: &S) -> S::Item { s.get() }
+
+fn main() -> u32 {
+    let wrapped = Wrap { v: Const { v: 5 } };
+    pull(&wrapped)
+}
+

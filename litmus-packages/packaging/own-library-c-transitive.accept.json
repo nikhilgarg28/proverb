@@ -1,0 +1,17 @@
+{
+  "question": "Can own-library public paths authorize C exposure of the same dependency instance?",
+  "spec": [
+    "mod.dependency.visibility",
+    "mod.dependency.representation"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n[lib]\nname=\"codec\"\n[lib.dependencies]\nstorage={path=\"../storage\",public=true}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nstorage={path=\"../storage\",public=false}\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/src/bin/tool.prvb": "pub extern fn echo(value: storage::Table) -> storage::Table { value }\nfn main() {}\n",
+    "storage/Proverb.toml": "[package]\nname=\"storage\"\n",
+    "storage/src/lib.prvb": "#[derive(Copy)]\npub extern struct Table { pub n: u32 }\n",
+    "app/scenario.txt": "Select tool. Its direct storage edge is private. C authorization reaches the same storage instance through automatic codec then codec public storage. No source name is inherited transitively: the explicit direct storage alias supplies source lookup. All C types are otherwise eligible.\n"
+  }
+}

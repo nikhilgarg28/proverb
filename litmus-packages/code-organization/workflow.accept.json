@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn one() -> TestResult { Ok(()) }\n#[test]\n#[ignore(\"slow fixture\")]\nfn two() -> TestResult { Ok(()) }\n",
-    "app/scenario.txt": "Select the library unit-test target with test=true. Check every active test body before execution.\nList yields both identities and ignored metadata without execution. Exact one runs one fresh child. An exact nonexistent name is an error. --ignored runs only two. After a body-only edit to one, reuse checking/code for two; relink as needed. Both active bodies still check even if one is filtered out. These observations await a runner.\n"
+    "app/src/lib.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn one() -> TestResult { Ok(()) }\n#[test]\n#[ignore = \"slow fixture\"]\nfn two() -> TestResult { Ok(()) }\n#[test]\n#[ignore]\nfn three() {}\n",
+    "app/scenario.txt": "Select the library unit-test target with test=true. Check every active test body before execution.\nList yields app::lib::app::one, app::lib::app::two and app::lib::app::three with ignored metadata for two and three. --exact app::lib::app::one runs one fresh child. An exact nonexistent name is an error. --ignored runs only two and three. --include-ignored runs all three. --lib selects library-unit tests, --bin NAME binary-unit tests, and --test NAME integration tests; a missing target is an error. --jobs 2 bounds builds independently of --test-jobs 1, which permits only one live test child. After a body-only edit to one, reuse checking/code for two and three; relink as needed. Active bodies still check even when filtered out. These observations await a runner.\n"
   }
 }

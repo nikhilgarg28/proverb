@@ -1,0 +1,16 @@
+{
+  "question": "Does an explicit binary entry require a name even when its path is conventional?",
+  "spec": [
+    "pkg.target"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[[bin]]\npath=\"src/main.prvb\"\n",
+    "app/src/main.prvb": "fn main() {}\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "binary target name is required"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "Does explicit prerelease opt-in admit later previews of the requested triple?",
+  "spec": [
+    "pkg.version"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\nversion=\"1.0.0\"\n[dependencies]\ncodec={package=\"github.com/acme/codec\",version=\">=1.4.0-beta.1, <1.4.0\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "app/scenario.txt": "Offer authenticated codec versions 1.4.0-alpha.1, 1.4.0-beta.1, 1.4.0-beta.2, 1.4.0 and 1.5.0-beta.1 with matching tags/manifests. Without a lock choose 1.4.0-beta.2. The alpha is too early, stable 1.4.0 fails the written upper bound, and the 1.5.0 prerelease has neither the permitted triple nor numeric range. A lock at beta.1 remains satisfying.\n"
+  }
+}

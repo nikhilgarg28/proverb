@@ -1,0 +1,14 @@
+{
+  "question": "Can an inherent method open an explicitly supplied trait logical method in its context?",
+  "spec": [
+    "logic.unfold.context",
+    "logic.unfold.lookup",
+    "gen.trait.default.contract"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "struct S {}\ntrait P { logic fn p(n: Nat) -> Prop; }\nimpl P for S { logic fn p(n: Nat) -> Prop { n === n } }\nimpl S { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using unfold!(S::p(n)); _ } }\n"
+  }
+}

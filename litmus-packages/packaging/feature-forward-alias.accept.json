@@ -1,0 +1,16 @@
+{
+  "question": "Does forwarding use the exact dependency key rather than its normalized source alias?",
+  "spec": [
+    "cfg.feature-forwarding",
+    "pkg.crate.dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[features]\nsupport=[\"dep:json-lib\",\"json-lib/simd\"]\n[lib.dependencies]\njson-lib={path=\"../json\",optional=true}\n",
+    "app/src/lib.prvb": "#[cfg(feature=\"support\")]\nfn f() { json_lib::value(); }\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Select the library with support. Forward through manifest key json-lib, providing source alias json_lib and dependency features default,baseline,simd. Neither source spelling json_lib nor published package name json is the forwarding key. Crate-local source entries no longer use a separate catalogue-alias indirection.\n"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "question": "Does development alias reuse preserve normal crate-local scope?",
+  "spec": [
+    "pkg.dev-dependencies.alias",
+    "pkg.crate.dependencies",
+    "cfg.feature-contexts"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib.dependencies]\ncodec={path=\"../codec\",features=[\"base\"],default-features=false}\n[dev-dependencies]\ncodec={path=\"../codec\",features=[\"test_support\"],default-features=false}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n",
+    "app/src/lib.prvb": "pub fn value() { codec::base(); }\n#[test]\nfn check() { codec::test_support(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\ntest_support=[]\ndiagnostics=[]\n[cfg]\nflags=[\"trace\"]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\npub struct Value { pub n: u32 }\n#[cfg(feature=\"baseline\")]\npub fn baseline() {}\n#[cfg(feature=\"base\")]\npub fn base() {}\n#[cfg(feature=\"test_support\")]\npub fn test_support() {}\n#[cfg(feature=\"diagnostics\")]\npub fn diagnostics() {}\n",
+    "app/scenario.txt": "Select normal tool: it gets only its automatic app library alias; codec is transitive through app, with {base}. Select library unit tests: normal and dev entries compose directly. Select tool unit tests: codec is a direct dev alias, while app normal library reaches codec through its local normal edge. The shared instance gets {base,test_support}, but normal tool never gains a direct codec alias. Paper specification; verdict not executed.\n",
+    "app/src/bin/tool.prvb": "fn main() { app::value(); }\n#[test]\nfn check() { codec::test_support(); }\n"
+  }
+}

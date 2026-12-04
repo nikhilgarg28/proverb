@@ -1,0 +1,66 @@
+name: runtime benchmarks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  correctness:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install LLVM
+        run: sudo apt-get update && sudo apt-get install -y libllvm19
+      - name: Test benchmark tooling and negative controls
+        run: python3 -m unittest discover -s perf/runtime -p 'test_*.py'
+      - name: Build compiler
+        working-directory: compiler
+        run: cargo build -p proverb-driver
+      - name: Validate every benchmark configuration
+        run: python3 perf/runtime/run.py --proverb compiler/target/debug/proverb --validate-only
+
+  record:
+    # Never run pull-request code on a persistent self-hosted machine or publish it.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: correctness
+    runs-on: ${{ fromJSON(vars.RUNTIME_BENCH_RUNNER || '"ubuntu-24.04"') }}
+    permissions:
+      contents: write
+    concurrency:
+      group: runtime-history-writer
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install measurement dependencies on hosted runner
+        if: vars.RUNTIME_BENCH_RUNNER == ''
+        run: sudo apt-get update && sudo apt-get install -y libllvm19 valgrind linux-tools-generic
+      - name: Build compiler
+        working-directory: compiler
+        run: cargo build --release -p proverb-driver
+      - name: Measure and record
+        env:
+          PROVERB_BENCH_RUNNER_ID: ${{ vars.RUNTIME_BENCH_RUNNER_ID || format('github-hosted-{0}-{1}', github.run_id, github.run_attempt) }}
+        run: |
+          python3 perf/runtime/run.py --proverb compiler/target/release/proverb \
+            --compiler-revision "$GITHUB_SHA" --record --counters all \
+            --log "$RUNNER_TEMP/runtime-record.jsonl" --output "$RUNNER_TEMP/runtime-raw.json" \
+            --note "GitHub Actions $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
+      - name: Retain raw run even if publication fails
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/runtime-record.jsonl
+            ${{ runner.temp }}/runtime-raw.json
+            perf/runtime/build/*.log
+          retention-days: 90
+      - name: Append to durable results branch
+        run: |
+          python3 perf/runtime/publish.py --record "$RUNNER_TEMP/runtime-record.jsonl" \
+            --raw "$RUNNER_TEMP/runtime-raw.json"

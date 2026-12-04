@@ -1,0 +1,17 @@
+{
+  "question": "Does an off-platform declaration leave the generated alias available?",
+  "spec": [
+    "pkg.crate.own-library.alias",
+    "pkg.crate.own-library"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib]\nname=\"codec\"\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.target.'cfg(windows)'.dependencies]\ncodec={path=\"../external\"}\n",
+    "app/src/lib.prvb": "pub fn own() {}\n",
+    "app/src/bin/tool.prvb": "fn main() { codec::own(); }\n",
+    "external/Proverb.toml": "manifest-version=1\n[package]\nname=\"external\"\n",
+    "external/src/lib.prvb": "pub fn external() {}\npub struct Value { pub n: u32 }\n",
+    "app/scenario.txt": "Select tool on x86_64-unknown-linux-gnu. The external declaration does not match, so codec names the own library. Its version requirement may remain in resolution without creating an alias collision. A separate Windows selection would reject. Paper specification; verdict not executed.\n"
+  }
+}

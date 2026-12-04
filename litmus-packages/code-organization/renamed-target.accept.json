@@ -1,0 +1,14 @@
+{
+  "question": "Does an explicit name for src/main.prvb suppress a second inferred binary?",
+  "spec": [
+    "pkg.target",
+    "org.targets"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[[bin]]\nname=\"renamed\"\npath=\"src/main.prvb\"\n",
+    "app/src/main.prvb": "fn main() {}\n",
+    "app/scenario.txt": "Discover exactly one binary, renamed. --bin renamed selects it; --bin app reports no target. No second binary is inferred from the same source path.\n"
+  }
+}

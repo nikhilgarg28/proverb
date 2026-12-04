@@ -1,5 +1,5 @@
 {
-  "question": "Does a missing local manifest avoid editing a parent?",
+  "question": "Does a package-editing command discover the nearest ancestor package?",
   "spec": [
     "pkg.root"
   ],
@@ -8,6 +8,9 @@
   "files": {
     "workspace/Proverb.toml": "manifest-version = 1\n[package]\nname=\"parent\"\n",
     "workspace/app/src/lib.prvb": "fn f() {}\n",
-    "workspace/app/scenario.txt": "Run proverb add in workspace/app, which has no manifest. Report the missing local manifest; searching upward or editing workspace/Proverb.toml is forbidden."
+    "workspace/app/scenario.txt": "Run a proverb add operation from workspace/app with a helper path requirement relative to the selected package. Discover workspace/Proverb.toml, edit that parent package manifest, and do not create workspace/app/Proverb.toml or a child lock. This explicitly replaces the earlier no-parent-search scenario under owner decision P08. No mutation is actually executed by the fixture checker.\n",
+    "workspace/src/lib.prvb": "fn f() {}\n",
+    "workspace/helper/Proverb.toml": "manifest-version=1\n[package]\nname=\"helper\"\n",
+    "workspace/helper/src/lib.prvb": "pub fn value() {}\n"
   }
 }

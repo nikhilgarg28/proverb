@@ -1,0 +1,18 @@
+{
+  "question": "Does optional activation preserve crate-local dependency scope?",
+  "spec": [
+    "pkg.optional-dependencies",
+    "pkg.crate.dependencies",
+    "cfg.feature-forwarding"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[features]\nsupport=[\"dep:json\"]\nfast=[\"support\",\"json/simd\"]\ndiag=[\"json?/diagnostics\"]\n[lib.dependencies]\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\njson={path=\"../json\",optional=true,features=[\"base\"],default-features=false}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/src/bin/tool.prvb": "#[cfg(feature=\"support\")]\nfn main() { json::value(); }\n#[cfg(not(feature=\"support\"))]\nfn main() {}\n",
+    "app/scenario.txt": "Select only the library with support and fast: json is declared only for tool, so it creates no library build edge or alias. The empty library table does not suppress anything shared. Select only tool with support: its json edge activates with base. Moving json to the shared table would activate it for the library too. Optional activation changes eligibility within the declared scope, not which crates own the declaration.\n"
+  }
+}

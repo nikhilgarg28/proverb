@@ -1,0 +1,20 @@
+{
+  "question": "May a binary expose its own library public types without extra dependency authorization?",
+  "spec": [
+    "pkg.crate.own-library",
+    "mod.dependency.visibility",
+    "mod.dependency.exposure"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[lib.dependencies]\ncrypto={path=\"../crypto\"}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nargs={path=\"../args\"}\n",
+    "app/src/lib.prvb": "pub struct Value { pub n: u32 }\n",
+    "app/src/bin/tool.prvb": "pub fn expose() -> codec::Value { codec::Value { n: 1u32 } }\nfn main() {}\n",
+    "crypto/Proverb.toml": "manifest-version=1\n[package]\nname=\"crypto\"\n",
+    "crypto/src/lib.prvb": "pub fn hash() {}\n",
+    "args/Proverb.toml": "manifest-version=1\n[package]\nname=\"args\"\n",
+    "args/src/lib.prvb": "pub fn parse() {}\n",
+    "app/scenario.txt": "Select tool. Its pub result may name codec::Value through the automatic own-library alias without any public configuration. Value and n remain public library items; item privacy is unchanged. The normal codec library is still independently checked. This supersedes the earlier local-only private-edge rejection under the owner's P06c3 decision. Paper specification.\n"
+  }
+}

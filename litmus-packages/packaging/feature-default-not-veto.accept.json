@@ -1,0 +1,16 @@
+{
+  "question": "Can another active edge enable defaults despite one caller opting out?",
+  "spec": [
+    "cfg.feature-defaults",
+    "cfg.features"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",default-features=false,features=[\"compression\"]}\nother={path=\"../codec\"}\n",
+    "app/src/lib.prvb": "fn f() { codec::json(); codec::defaults(); other::compression(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\ndefault=[\"json\"]\nfull=[\"formatting\",\"compression\"]\nformatting=[\"json\"]\njson=[]\ncompression=[]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature = \"default\")]\npub fn defaults() {}\n#[cfg(feature = \"json\")]\npub fn json() {}\n#[cfg(feature = \"compression\")]\npub fn compression() {}\n#[cfg(feature = \"full\")]\npub fn full() {}\n#[cfg(feature = \"formatting\")]\npub fn formatting() {}\n",
+    "app/scenario.txt": "One normal target build context; dependency forwarding is not used. The shared instance has {default,json,compression}. Inspection attributes compression to codec, automatic default to other, and json to default -> json. The opted-out alias sees the complete union. A graph-wide veto would incorrectly reject this caller.\n"
+  }
+}

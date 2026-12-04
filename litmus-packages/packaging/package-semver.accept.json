@@ -1,0 +1,13 @@
+{
+  "question": "May a package declare a zero-major prerelease with build metadata?",
+  "spec": [
+    "pkg.manifest",
+    "pkg.version"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\nversion=\"0.4.2-beta.1+build.7\"\n",
+    "app/src/lib.prvb": "fn f() {}\n"
+  }
+}

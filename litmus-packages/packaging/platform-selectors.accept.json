@@ -1,0 +1,18 @@
+{
+  "question": "Do Boolean predicates and exact target identifiers retain their separate meanings?",
+  "spec": [
+    "pkg.target-predicate",
+    "pkg.target-dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[target.'cfg(all(unix, any(target_os = \"linux\", target_os = \"macos\"), not(windows)))'.dependencies]\nposix={path=\"../posix\"}\n[target.x86_64-unknown-linux-gnu.dependencies]\nlinux_api={path=\"../linux_api\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "posix/Proverb.toml": "manifest-version=1\n[package]\nname=\"posix\"\n",
+    "posix/src/lib.prvb": "pub fn value() {}\n",
+    "linux_api/Proverb.toml": "manifest-version=1\n[package]\nname=\"linux_api\"\n",
+    "linux_api/src/lib.prvb": "pub fn value() {}\n",
+    "app/scenario.txt": "Check graph selection for x86_64-unknown-linux-gnu: both posix and linux_api compile. For aarch64-unknown-linux-gnu and aarch64-apple-darwin, only posix compiles; for x86_64-pc-windows-msvc, neither does. Exact target names have no architecture-prefix or wildcard matching. All target facts come from selected target metadata. The dependency keys here are distinct; repeated-key applicability is covered by pkg.target-dependencies.unique. No lock/fetch or multi-target invocation behavior is asserted; these are separate selections.\n"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "question": "Can an incompatible patch satisfy an exact release pin?",
+  "spec": [
+    "pkg.override",
+    "pkg.resolve"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n[dependencies]\ndep={package=\"acme.dev/dep\",version=\"=1.0.0\"}\n[patch.\"https://github.com/acme/dep.git\"]\nnew_dep={package=\"acme.dev/dep\",path=\"../fork\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "fork/Proverb.toml": "[package]\nname=\"fork\"\nversion=\"1.5.0\"\nidentity=\"acme.dev/dep\"\n",
+    "fork/src/lib.prvb": "pub fn value() {}\n",
+    "app/scenario.txt": "Original source authority remains valid but supplies no 1.0.0 release. Only the 1.5.0 patch candidate exists, so =1.0.0 has no solution. Diagnose the unsatisfied pin, not automatic acceptance of the patch.\n",
+    "app/remote.json": "{\n  \"identity\": \"acme.dev/dep\",\n  \"authorized-repository\": \"https://github.com/acme/dep.git\",\n  \"tags\": {},\n  \"commits\": {}\n}"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "no eligible release for =1.0.0"
+  }
+}

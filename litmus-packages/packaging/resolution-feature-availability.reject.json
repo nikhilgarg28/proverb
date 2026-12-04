@@ -1,0 +1,18 @@
+{
+  "question": "Are forwarded feature names checked even in unselected root groups?",
+  "spec": [
+    "pkg.resolve.scope",
+    "cfg.feature-forwarding"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n[dependencies]\ncodec={package=\"acme.dev/codec\",version=\"^1\",optional=true}\n[features]\nextra=[\"codec/missing\"]\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"identity\": \"acme.dev/codec\",\n  \"authorized-repository\": \"https://github.com/acme/codec.git\",\n  \"default-branch\": \"main\",\n  \"branches\": {\n    \"main\": \"1111111111111111111111111111111111111111\"\n  },\n  \"tags\": {\n    \"v1.4.2\": \"1111111111111111111111111111111111111111\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"[package]\\nname=\\\"codec\\\"\\nversion=\\\"1.4.2\\\"\\nidentity=\\\"acme.dev/codec\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    }\n  }\n}"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "codec has no candidate providing feature missing"
+  }
+}

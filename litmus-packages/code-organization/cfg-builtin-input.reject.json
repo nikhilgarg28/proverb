@@ -1,0 +1,17 @@
+{
+  "question": "Are compiler-owned target facts protected from manifest redefinition?",
+  "spec": [
+    "cfg.predicate",
+    "cfg.inputs"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n[cfg]\nflags=[\"unix\"]\n",
+    "app/src/lib.prvb": "fn f() {}\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "unix is compiler-owned"
+  }
+}

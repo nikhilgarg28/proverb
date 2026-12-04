@@ -1,0 +1,12 @@
+{
+  "question": "Is tool metadata allowed under package and workspace?",
+  "spec": [
+    "pkg.manifest"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n[package.metadata.tool]\nanything={nested=true}\n[workspace]\nmembers=[]\n[workspace.metadata.tool]\nanything=\"opaque\"\n",
+    "app/src/lib.prvb": "fn f() {}\n"
+  }
+}

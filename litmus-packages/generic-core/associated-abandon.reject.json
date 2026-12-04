@@ -1,0 +1,16 @@
+{
+  "question": "Is an abstract potentially linear associated result accounted for?",
+  "spec": [
+    "gen.assoc.discard"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "trait Source { type Item: ?Discard; fn get(&self) -> Item; }\nfn abandon<S: Source>(s: &S) { s.get(); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot discard"
+  }
+}

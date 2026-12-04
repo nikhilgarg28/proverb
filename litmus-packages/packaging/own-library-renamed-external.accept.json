@@ -1,0 +1,17 @@
+{
+  "question": "Does renaming an external alias preserve automatic own-library access?",
+  "spec": [
+    "pkg.crate.own-library.alias",
+    "pkg.crate.own-library"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib]\nname=\"codec\"\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nother_codec={path=\"../external\"}\n",
+    "app/src/lib.prvb": "pub fn own() {}\n",
+    "app/src/bin/tool.prvb": "fn main() { codec::own(); other_codec::external(); }\n",
+    "external/Proverb.toml": "manifest-version=1\n[package]\nname=\"external\"\n",
+    "external/src/lib.prvb": "pub fn external() {}\npub struct Value { pub n: u32 }\n",
+    "app/scenario.txt": "Select tool. codec resolves to this package library and other_codec to external. Both calls resolve, with no explicit own-library entry. Paper specification; verdict not executed.\n"
+  }
+}

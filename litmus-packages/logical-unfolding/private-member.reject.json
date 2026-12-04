@@ -1,0 +1,17 @@
+{
+  "question": "Does a normal call still obey private member visibility outside its module?",
+  "spec": [
+    "logic.unfold.privacy"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/owner/main.prvb": "pub struct S {}\nimpl S { logic fn p(n: Nat) -> Prop { n === n } }\n",
+    "app/main.prvb": "use app::owner::S;\nlogic fn caller(n: Nat) -> Prop { S::p(n) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "private"
+  }
+}

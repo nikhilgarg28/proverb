@@ -1,0 +1,23 @@
+{
+  "question": "Does inheritance preserve shared/local duplicate-key rejection?",
+  "spec": [
+    "pkg.workspace.inheritance",
+    "pkg.crate.dependency-keys"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[workspace]\nmembers=[\"member\"]\n[workspace.package]\nversion=\"1.2.0\"\nauthors=[\"A\"]\nreadme=\"README.md\"\npublish=false\n[workspace.dependencies]\nhelper={path=\"helper\",features=[\"base\"],cfg=['mode=\"safe\"']}\nunused={path=\"unused\"}\n",
+    "app/README.md": "Workspace documentation\n",
+    "app/helper/Proverb.toml": "[package]\nname=\"helper\"\nversion=\"1.0.0\"\n[features]\ndefault=[\"default_mode\"]\ndefault_mode=[]\nbase=[]\nextra=[]\n[cfg]\nvalues={mode=[\"safe\",\"fast\"]}\n",
+    "app/helper/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/unused/Proverb.toml": "[package]\nname=\"unused\"\nversion=\"1.0.0\"\n",
+    "app/unused/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/member/Proverb.toml": "[package]\nname=\"member\"\nversion=\"1.0.0\"\n[dependencies]\nhelper={workspace=true}\n[lib.dependencies]\nhelper={workspace=true}\n",
+    "app/member/src/lib.prvb": "pub fn value() -> u32 { helper::value() }\n"
+  },
+  "error": {
+    "path": "app/member/Proverb.toml",
+    "contains": "dependency key helper is declared both shared and crate-local"
+  }
+}

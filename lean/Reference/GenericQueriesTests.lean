@@ -1,0 +1,99 @@
+import Reference.GenericQueries
+import Reference.TypeDecisionsTests
+
+namespace Reference.GenericQueriesTests
+open Reference Reference.Types Reference.TypeDecisionsTests
+
+private def applied (name : String) (args : List Tree) : Tree :=
+  node "PathType" [node "PathSeg" [tok "Ident" name,node "GenericArgs" args]]
+private def projected (name : String) : Tree :=
+  node "PathType" [node "PathSeg" [tok "Ident" name],tok "ColonColon" "::",node "PathSeg" [tok "Ident" "Out"]]
+private def associated (value : Tree) : Tree :=
+  node "TypeItem" [tok "Type" "type",tok "Ident" "Out",tok "Eq" "=",value]
+private def implementation (receiver value : Tree) : Tree :=
+  node "ImplItem" [tok "Impl" "impl",ty "Family",tok "For" "for",receiver,node "ItemList" [associated value]]
+
+private def world (extra : List Tree := []) : World × String × String := Id.run do
+  let trait := node "TraitItem" [tok "Trait" "trait",tok "Ident" "Family",node "ItemList" [
+    node "TypeItem" [tok "Type" "type",tok "Ident" "Out"]]]
+  let wrap := node "StructItem" [tok "Struct" "struct",tok "Ident" "Wrap",node "Generics" [node "GenericParam" [tok "Ident" "W"]],
+    node "FieldList" [node "Field" [tok "Ident" "value",ty "W"]]]
+  let conditional := node "ImplItem" [tok "Impl" "impl",node "Generics" [node "GenericParam" [tok "Ident" "S",node "Bounds" [node "Bound" [ty "Family"]]]],
+    ty "Family",tok "For" "for",applied "Wrap" [ty "S"],node "ItemList" [associated (projected "S")]]
+  let mut f := sourceFile ([trait,wrap,implementation (ty "bool") (ty "u32"),conditional,
+    implementation (ty "usize") (ty "bool"),implementation (ty "u64") (ty "u32")] ++ extra)
+  let decls := f.src.nodes 0
+  for (name,n) in [("W",decls[1]!),("S",decls[3]!)] do
+    let p := (f.src.nodes ((f.src.child n "Generics").getD 0))[0]!
+    let tok := (f.src.child p "Ident").getD 0
+    f := named f name (.loc tok "generic")
+  -- The type selected after a generic receiver is deliberately a member.
+  f := named f "Out" .member
+  return (build #[f],keyOf f decls[0]!,keyOf f decls[1]!)
+
+def run : IO Unit := do
+  let (w,family,wrap) := world
+  let scope : TyScope := {file := 0,generics := #[],selfTy := none}
+  let out := fun t => Ty.assoc family "Out" [t]
+  let check (label : String) (input expected : Ty) : IO Unit := do
+    match Queries.normalize w scope #[] input with
+    | .error e => throw (IO.userError s!"{label}: {e}")
+    | .ok actual => assertThat label (actual == expected)
+  check "concrete associated output" (out .bool) (.int "u32")
+  check "conditional output normalization" (out (.adt wrap [.bool])) (.int "u32")
+  check "source usize retains its own implementation" (out (.int "usize")) .bool
+  check "source u64 retains its own implementation" (out (.int "u64")) (.int "u32")
+  let scope : TyScope := {scope with generics := #[{decl := 0,name := "T",kind := .type}]}
+  let requirement : TraitApplication := {key := family,receiver := .param 0}
+  assertThat "declared parent keeps the output abstract"
+    ((Queries.normalize w scope #[requirement] (out (.param 0))).toOption == some (out (.param 0)))
+  assertThat "a missing parent bound cannot manufacture evidence"
+    (!(Queries.normalize w scope #[] (out (.param 0))).isOk)
+  let concrete : TraitApplication := {key := family,receiver := .bool}
+  assertThat "concrete-looking declared parent remains abstract"
+    ((Queries.normalize w scope #[concrete] (out .bool)).toOption == some (out .bool))
+  let (bad,_,_) := world [implementation (ty "char") (ty "NotRepresented")]
+  assertThat "an unsupported implementation is not omitted"
+    (!(Queries.normalize bad scope #[] (out .bool)).isOk)
+  let recursive := node "QualifiedType" [tok "Lt" "<",ty "char",tok "As" "as",ty "Family",tok "Gt" ">",tok "ColonColon" "::",tok "Ident" "Out"]
+  let (cyclic,_,_) := world [implementation (ty "char") recursive]
+  assertThat "an unused normalization cycle is rejected before the query"
+    (!(Queries.normalize cyclic scope #[] (out .bool)).isOk)
+  let constrained := node "ImplItem" [tok "Impl" "impl",ty "Family",tok "For" "for",ty "char",
+    node "WhereClause" [tok "Where" "where",node "WherePred" [ty "char",node "Bounds" [node "Bound" [ty "Family"]]]],
+    node "ItemList" [associated (ty "u32")]]
+  let (unsupported,_,_) := world [constrained]
+  assertThat "a where prerequisite is never silently dropped"
+    (!(Queries.normalize unsupported scope #[] (out .bool)).isOk)
+  let indexed := node "PathType" [node "PathSeg" [tok "Ident" "Wrap",node "GenericArgs" [ty "bool"]],
+    node "ValueArgs" [lit "7"]]
+  let (lostIndex,_,_) := world [implementation (ty "char") indexed]
+  assertThat "an unrepresented value argument cannot disappear from a type"
+    (!(Queries.normalize lostIndex scope #[] (out .bool)).isOk)
+  let unresolved := Queries.normalize w scope #[] (out (.var 0))
+  assertThat "an inference variable is not a concrete type" (!unresolved.isOk)
+  let plainScope : TyScope := {file := 0,generics := #[],selfTy := none}
+  let present : TraitApplication := {key := family,receiver := .bool}
+  let absent : TraitApplication := {key := family,receiver := .char}
+  assertThat "a present call requirement is discharged"
+    ((Queries.checkRequirements w plainScope #[] [] #[present]).toOption == some none)
+  assertThat "a missing call requirement is reported"
+    ((Queries.checkRequirements w plainScope #[] [] #[absent]).toOption == some (some (.bound 0)))
+  assertThat "an abstract declared requirement is usable"
+    ((Queries.checkRequirements w scope #[requirement] [] #[requirement]).toOption == some none)
+  assertThat "Copy cannot be inferred from an opaque type parameter"
+    ((Queries.checkRequirements w scope #[] [(.param 0,true,true)] #[]).toOption == some (some (.copy 0)))
+  assertThat "default Discard remains available for an ordinary parameter"
+    ((Queries.checkRequirements w scope #[] [(.param 0,false,true)] #[]).toOption == some none)
+  let dropImpl := node "ImplItem" [tok "Impl" "impl",node "Generics" [node "GenericParam" [tok "Ident" "D"]],
+    ty "Drop",tok "For" "for",applied "Wrap" [ty "bool"],node "ItemList" []]
+  let (dropWorld,_,dropWrap) := world [dropImpl]
+  let dropWorld := {dropWorld with files := dropWorld.files.map fun f => named f "Drop" (.builtin "class" "Drop")}
+  assertThat "custom Drop is an explicit unsupported query, not missing Discard"
+    (match Queries.checkRequirements dropWorld plainScope #[] [(.adt dropWrap [.bool],false,true)] #[] with
+      | .error "unrepresented Drop implementation" => true
+      | _ => false)
+  IO.println "Source generic query adapter regressions passed"
+
+#eval run
+end Reference.GenericQueriesTests

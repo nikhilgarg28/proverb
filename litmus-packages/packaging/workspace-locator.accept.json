@@ -1,0 +1,15 @@
+{
+  "question": "Can a local external member explicitly locate its owning workspace?",
+  "spec": [
+    "pkg.workspace",
+    "pkg.workspace.root"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "root/Proverb.toml": "[workspace]\nmembers=[\"../app\"]\n",
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\nworkspace=\"../root\"\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "From app/src, select app using root/Proverb.lock and cache context. The non-ancestor locator names a workspace which explicitly lists app.\n"
+  }
+}

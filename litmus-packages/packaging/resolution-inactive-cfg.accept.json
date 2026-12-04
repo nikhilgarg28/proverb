@@ -1,0 +1,19 @@
+{
+  "question": "Does broad lock resolution avoid merging inactive exact cfg requests?",
+  "spec": [
+    "pkg.resolve.scope",
+    "pkg.lock"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[workspace]\nmembers=[\"a\",\"b\"]\n",
+    "app/a/Proverb.toml": "[package]\nname=\"a\"\n",
+    "app/a/src/lib.prvb": "fn f() {}\n",
+    "app/b/Proverb.toml": "[package]\nname=\"b\"\n[dependencies]\nscalar={path=\"../../dep\",cfg=['mode=\"scalar\"']}\nvector={path=\"../../dep\",cfg=['mode=\"vector\"']}\n",
+    "app/b/src/lib.prvb": "fn f() {}\n",
+    "dep/Proverb.toml": "[package]\nname=\"dep\"\n[cfg]\nvalues={mode=[\"scalar\",\"vector\"]}\n",
+    "dep/src/lib.prvb": "pub fn value() {}\n",
+    "app/scenario.txt": "Selecting a resolves b and dep metadata but activates neither exact cfg request. The lock preserves both conditional requests; it does not create a second dep instance or reject a. Selecting b activates both incompatible cfg requests and fails cfg.inputs without needing a different package resolution. The sufficient lock is not a proof that every selectable build succeeds.\n"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "question": "Does an automatic library edge preserve the direct/transitive distinction?",
+  "spec": [
+    "pkg.crate.own-library",
+    "pkg.crate.dependencies",
+    "pkg.import"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[lib.dependencies]\ncrypto={path=\"../crypto\"}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nargs={path=\"../args\"}\n",
+    "app/src/lib.prvb": "pub fn encode() { crypto::hash(); }\nfn secret() {}\n",
+    "app/src/bin/tool.prvb": "fn main() { codec::encode(); args::parse(); }\n",
+    "crypto/Proverb.toml": "manifest-version=1\n[package]\nname=\"crypto\"\n",
+    "crypto/src/lib.prvb": "pub fn hash() {}\n",
+    "args/Proverb.toml": "manifest-version=1\n[package]\nname=\"args\"\n",
+    "args/src/lib.prvb": "pub fn parse() {}\n",
+    "app/scenario.txt": "Select tool. Its direct aliases are codec and args; codec directly depends on crypto. Build/check codec, crypto and args. The automatic codec edge permits calling public encode; it supplies no crypto alias and does not expose secret. A library-only selection includes crypto, not args. No source or alias conflicts are involved.\n"
+  }
+}

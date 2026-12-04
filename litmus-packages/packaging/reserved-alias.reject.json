@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n[crates.lib]\nkind = \"lib\"\nroot = \"src/lib.prvb\"\n[crates.lib.dependencies]\nstd = { dependency = \"dep\" }\n",
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib]\nname=\"lib\"\npath=\"src/lib.prvb\"\n[lib.dependencies]\nstd={path=\"../dep\"}\n",
     "app/src/lib.prvb": "fn f() {}\n",
     "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\nversion = \"1.0.0\"\n",
     "dep/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n"

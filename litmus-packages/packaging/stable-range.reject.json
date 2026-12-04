@@ -1,5 +1,5 @@
 {
-  "question": "Is the initial caret grammar explicitly bounded? (boundary)",
+  "question": "Does zero-major caret reject a release across the next minor boundary?",
   "spec": [
     "pkg.version"
   ],
@@ -8,10 +8,10 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ncodec = { package = \"github.com/acme/codec\", version = \"^0.4.0\" }\n",
     "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
-    "app/scenario.txt": "Offer an otherwise valid authenticated codec release v0.4.2 with manifest version 0.4.2, requested identity github.com/acme/codec and checked source. If zero-major caret syntax were admitted with its proposed next-minor boundary, this release would satisfy ^0.4.0. Reject solely because that range grammar is not supported yet; do not use missing candidates as the reason.\n"
+    "app/scenario.txt": "Offer only an otherwise valid authenticated codec v0.5.0, with matching identity and manifest version. ^0.4.0 is valid syntax, but this release lies outside its upper bound; diagnose no eligible release, not unsupported grammar.\n"
   },
   "error": {
     "path": "app/Proverb.toml",
-    "contains": "zero-major version ranges are not supported"
+    "contains": "no eligible release satisfies ^0.4.0"
   }
 }

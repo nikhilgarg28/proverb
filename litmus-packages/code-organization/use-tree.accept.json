@@ -1,0 +1,19 @@
+{
+  "question": "Can nested use trees import self and anonymous traits, including inside blocks?",
+  "spec": [
+    "mod.use.forms",
+    "mod.use.namespaces",
+    "mod.use.file",
+    "mod.names.collision",
+    "mod.use.clash"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "mod a { pub struct X {} pub mod b { pub struct Y {} } pub trait T { fn n(&self) -> u32; } impl T for X { fn n(&self) -> u32 { 1u32 } } }\nuse crate::a::{self as m, b::{Y as Z,}, T as _,};\nuse crate::a::T as _;\nfn f(x: &m::X) -> u32 { use crate::a::{self, X}; pub use crate::a::b::Y; x.n() }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 syntax awaits implementation; paper source."
+  }
+}

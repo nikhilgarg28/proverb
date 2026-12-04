@@ -1,0 +1,28 @@
+{
+  "question": "Do crates combine shared requirements with only their own additions?",
+  "spec": [
+    "pkg.crate.dependencies",
+    "pkg.dev-dependencies",
+    "pkg.import",
+    "pkg.crate.own-library"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "common/Proverb.toml": "manifest-version=1\n[package]\nname=\"common\"\n",
+    "common/src/lib.prvb": "pub fn value() {}\n",
+    "crypto/Proverb.toml": "manifest-version=1\n[package]\nname=\"crypto\"\n",
+    "crypto/src/lib.prvb": "pub fn value() {}\n",
+    "args/Proverb.toml": "manifest-version=1\n[package]\nname=\"args\"\n",
+    "args/src/lib.prvb": "pub fn value() {}\n",
+    "helper/Proverb.toml": "manifest-version=1\n[package]\nname=\"helper\"\n",
+    "helper/src/lib.prvb": "pub fn value() {}\n",
+    "extra/Proverb.toml": "manifest-version=1\n[package]\nname=\"extra\"\n",
+    "extra/src/lib.prvb": "pub fn value() {}\n",
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncommon={path=\"../common\"}\n[dev-dependencies]\nhelper={path=\"../helper\"}\n[lib.dependencies]\ncrypto={path=\"../crypto\"}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nargs={path=\"../args\"}\n[[test]]\nname=\"integration\"\npath=\"tests/integration.prvb\"\n[test.dependencies]\nextra={path=\"../extra\"}\n",
+    "app/src/lib.prvb": "fn f() { common::value(); crypto::value(); }\n#[cfg(test)]\nfn unit_helper() { common::value(); crypto::value(); helper::value(); }\n",
+    "app/src/bin/tool.prvb": "fn main() { common::value(); args::value(); }\n",
+    "app/tests/integration.prvb": "fn f() { common::value(); helper::value(); extra::value(); }\n",
+    "app/scenario.txt": "Select the library: direct edges common+crypto. Select tool: common+args+app (own library), reaching crypto transitively. Select integration: common+helper+extra+app; crypto is transitive and args is absent. Neither receives a direct crypto alias. Unit-test the library: common+crypto+helper, with no self-edge. All source aliases used above resolve. No table repeats a shared key; P06b supplies the own-library edge independently. Future graph observations, not executed tests.\n"
+  }
+}

@@ -1,0 +1,920 @@
+{
+  "machine": "b038eec645a2",
+  "base": "retained optimized statement-form checkpoint binary (prior 7dd4043 publication; binary hash below)",
+  "head": "8e9aab3 plus proof-valued unfold expressions, ordered rewrites, equality helpers and compact source normalization",
+  "method": "same-host paired optimized binaries, elab stage only; source variants retain the same intended guarantees. Head uses explicit rewrite with proof-valued unfold. Each stage measurement excludes prior stages. Three repeats plus callgrind per version/workload. No full pipeline claim.",
+  "binaries": {
+    "base": "1fbdee9c20d8eef793277c3aba15bc6d24f72702d070e139307282e87a832dad",
+    "head": "83343a27fcb2276c81761464e873f57218bb7d95df2a2c23e7c7486f03738658"
+  },
+  "sources": {
+    "closed-witnesses-40": {
+      "base": "trait Truth { logic fn law(n: Nat) -> @(n === n); logic fn again(n: Nat) -> @(n === n) { Self::law(n) } }\nlogic fn generic_law<T: Truth>(n: Nat) -> @(n === n) { T::again(n) }\nstruct S0 {}\nimpl Truth for S0 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_0(n: Nat) -> @(n === n) { generic_law<S0>(n) }\nstruct S1 {}\nimpl Truth for S1 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_1(n: Nat) -> @(n === n) { generic_law<S1>(n) }\nstruct S2 {}\nimpl Truth for S2 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_2(n: Nat) -> @(n === n) { generic_law<S2>(n) }\nstruct S3 {}\nimpl Truth for S3 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_3(n: Nat) -> @(n === n) { generic_law<S3>(n) }\nstruct S4 {}\nimpl Truth for S4 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_4(n: Nat) -> @(n === n) { generic_law<S4>(n) }\nstruct S5 {}\nimpl Truth for S5 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_5(n: Nat) -> @(n === n) { generic_law<S5>(n) }\nstruct S6 {}\nimpl Truth for S6 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_6(n: Nat) -> @(n === n) { generic_law<S6>(n) }\nstruct S7 {}\nimpl Truth for S7 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_7(n: Nat) -> @(n === n) { generic_law<S7>(n) }\nstruct S8 {}\nimpl Truth for S8 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_8(n: Nat) -> @(n === n) { generic_law<S8>(n) }\nstruct S9 {}\nimpl Truth for S9 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_9(n: Nat) -> @(n === n) { generic_law<S9>(n) }\nstruct S10 {}\nimpl Truth for S10 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_10(n: Nat) -> @(n === n) { generic_law<S10>(n) }\nstruct S11 {}\nimpl Truth for S11 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_11(n: Nat) -> @(n === n) { generic_law<S11>(n) }\nstruct S12 {}\nimpl Truth for S12 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_12(n: Nat) -> @(n === n) { generic_law<S12>(n) }\nstruct S13 {}\nimpl Truth for S13 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_13(n: Nat) -> @(n === n) { generic_law<S13>(n) }\nstruct S14 {}\nimpl Truth for S14 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_14(n: Nat) -> @(n === n) { generic_law<S14>(n) }\nstruct S15 {}\nimpl Truth for S15 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_15(n: Nat) -> @(n === n) { generic_law<S15>(n) }\nstruct S16 {}\nimpl Truth for S16 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_16(n: Nat) -> @(n === n) { generic_law<S16>(n) }\nstruct S17 {}\nimpl Truth for S17 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_17(n: Nat) -> @(n === n) { generic_law<S17>(n) }\nstruct S18 {}\nimpl Truth for S18 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_18(n: Nat) -> @(n === n) { generic_law<S18>(n) }\nstruct S19 {}\nimpl Truth for S19 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_19(n: Nat) -> @(n === n) { generic_law<S19>(n) }\nstruct S20 {}\nimpl Truth for S20 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_20(n: Nat) -> @(n === n) { generic_law<S20>(n) }\nstruct S21 {}\nimpl Truth for S21 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_21(n: Nat) -> @(n === n) { generic_law<S21>(n) }\nstruct S22 {}\nimpl Truth for S22 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_22(n: Nat) -> @(n === n) { generic_law<S22>(n) }\nstruct S23 {}\nimpl Truth for S23 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_23(n: Nat) -> @(n === n) { generic_law<S23>(n) }\nstruct S24 {}\nimpl Truth for S24 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_24(n: Nat) -> @(n === n) { generic_law<S24>(n) }\nstruct S25 {}\nimpl Truth for S25 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_25(n: Nat) -> @(n === n) { generic_law<S25>(n) }\nstruct S26 {}\nimpl Truth for S26 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_26(n: Nat) -> @(n === n) { generic_law<S26>(n) }\nstruct S27 {}\nimpl Truth for S27 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_27(n: Nat) -> @(n === n) { generic_law<S27>(n) }\nstruct S28 {}\nimpl Truth for S28 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_28(n: Nat) -> @(n === n) { generic_law<S28>(n) }\nstruct S29 {}\nimpl Truth for S29 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_29(n: Nat) -> @(n === n) { generic_law<S29>(n) }\nstruct S30 {}\nimpl Truth for S30 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_30(n: Nat) -> @(n === n) { generic_law<S30>(n) }\nstruct S31 {}\nimpl Truth for S31 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_31(n: Nat) -> @(n === n) { generic_law<S31>(n) }\nstruct S32 {}\nimpl Truth for S32 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_32(n: Nat) -> @(n === n) { generic_law<S32>(n) }\nstruct S33 {}\nimpl Truth for S33 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_33(n: Nat) -> @(n === n) { generic_law<S33>(n) }\nstruct S34 {}\nimpl Truth for S34 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_34(n: Nat) -> @(n === n) { generic_law<S34>(n) }\nstruct S35 {}\nimpl Truth for S35 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_35(n: Nat) -> @(n === n) { generic_law<S35>(n) }\nstruct S36 {}\nimpl Truth for S36 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_36(n: Nat) -> @(n === n) { generic_law<S36>(n) }\nstruct S37 {}\nimpl Truth for S37 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_37(n: Nat) -> @(n === n) { generic_law<S37>(n) }\nstruct S38 {}\nimpl Truth for S38 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_38(n: Nat) -> @(n === n) { generic_law<S38>(n) }\nstruct S39 {}\nimpl Truth for S39 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_39(n: Nat) -> @(n === n) { generic_law<S39>(n) }\n",
+      "head": "trait Truth { logic fn law(n: Nat) -> @(n === n); logic fn again(n: Nat) -> @(n === n) { Self::law(n) } }\nlogic fn generic_law<T: Truth>(n: Nat) -> @(n === n) { T::again(n) }\nstruct S0 {}\nimpl Truth for S0 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_0(n: Nat) -> @(n === n) { generic_law<S0>(n) }\nstruct S1 {}\nimpl Truth for S1 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_1(n: Nat) -> @(n === n) { generic_law<S1>(n) }\nstruct S2 {}\nimpl Truth for S2 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_2(n: Nat) -> @(n === n) { generic_law<S2>(n) }\nstruct S3 {}\nimpl Truth for S3 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_3(n: Nat) -> @(n === n) { generic_law<S3>(n) }\nstruct S4 {}\nimpl Truth for S4 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_4(n: Nat) -> @(n === n) { generic_law<S4>(n) }\nstruct S5 {}\nimpl Truth for S5 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_5(n: Nat) -> @(n === n) { generic_law<S5>(n) }\nstruct S6 {}\nimpl Truth for S6 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_6(n: Nat) -> @(n === n) { generic_law<S6>(n) }\nstruct S7 {}\nimpl Truth for S7 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_7(n: Nat) -> @(n === n) { generic_law<S7>(n) }\nstruct S8 {}\nimpl Truth for S8 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_8(n: Nat) -> @(n === n) { generic_law<S8>(n) }\nstruct S9 {}\nimpl Truth for S9 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_9(n: Nat) -> @(n === n) { generic_law<S9>(n) }\nstruct S10 {}\nimpl Truth for S10 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_10(n: Nat) -> @(n === n) { generic_law<S10>(n) }\nstruct S11 {}\nimpl Truth for S11 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_11(n: Nat) -> @(n === n) { generic_law<S11>(n) }\nstruct S12 {}\nimpl Truth for S12 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_12(n: Nat) -> @(n === n) { generic_law<S12>(n) }\nstruct S13 {}\nimpl Truth for S13 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_13(n: Nat) -> @(n === n) { generic_law<S13>(n) }\nstruct S14 {}\nimpl Truth for S14 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_14(n: Nat) -> @(n === n) { generic_law<S14>(n) }\nstruct S15 {}\nimpl Truth for S15 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_15(n: Nat) -> @(n === n) { generic_law<S15>(n) }\nstruct S16 {}\nimpl Truth for S16 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_16(n: Nat) -> @(n === n) { generic_law<S16>(n) }\nstruct S17 {}\nimpl Truth for S17 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_17(n: Nat) -> @(n === n) { generic_law<S17>(n) }\nstruct S18 {}\nimpl Truth for S18 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_18(n: Nat) -> @(n === n) { generic_law<S18>(n) }\nstruct S19 {}\nimpl Truth for S19 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_19(n: Nat) -> @(n === n) { generic_law<S19>(n) }\nstruct S20 {}\nimpl Truth for S20 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_20(n: Nat) -> @(n === n) { generic_law<S20>(n) }\nstruct S21 {}\nimpl Truth for S21 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_21(n: Nat) -> @(n === n) { generic_law<S21>(n) }\nstruct S22 {}\nimpl Truth for S22 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_22(n: Nat) -> @(n === n) { generic_law<S22>(n) }\nstruct S23 {}\nimpl Truth for S23 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_23(n: Nat) -> @(n === n) { generic_law<S23>(n) }\nstruct S24 {}\nimpl Truth for S24 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_24(n: Nat) -> @(n === n) { generic_law<S24>(n) }\nstruct S25 {}\nimpl Truth for S25 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_25(n: Nat) -> @(n === n) { generic_law<S25>(n) }\nstruct S26 {}\nimpl Truth for S26 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_26(n: Nat) -> @(n === n) { generic_law<S26>(n) }\nstruct S27 {}\nimpl Truth for S27 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_27(n: Nat) -> @(n === n) { generic_law<S27>(n) }\nstruct S28 {}\nimpl Truth for S28 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_28(n: Nat) -> @(n === n) { generic_law<S28>(n) }\nstruct S29 {}\nimpl Truth for S29 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_29(n: Nat) -> @(n === n) { generic_law<S29>(n) }\nstruct S30 {}\nimpl Truth for S30 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_30(n: Nat) -> @(n === n) { generic_law<S30>(n) }\nstruct S31 {}\nimpl Truth for S31 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_31(n: Nat) -> @(n === n) { generic_law<S31>(n) }\nstruct S32 {}\nimpl Truth for S32 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_32(n: Nat) -> @(n === n) { generic_law<S32>(n) }\nstruct S33 {}\nimpl Truth for S33 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_33(n: Nat) -> @(n === n) { generic_law<S33>(n) }\nstruct S34 {}\nimpl Truth for S34 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_34(n: Nat) -> @(n === n) { generic_law<S34>(n) }\nstruct S35 {}\nimpl Truth for S35 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_35(n: Nat) -> @(n === n) { generic_law<S35>(n) }\nstruct S36 {}\nimpl Truth for S36 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_36(n: Nat) -> @(n === n) { generic_law<S36>(n) }\nstruct S37 {}\nimpl Truth for S37 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_37(n: Nat) -> @(n === n) { generic_law<S37>(n) }\nstruct S38 {}\nimpl Truth for S38 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_38(n: Nat) -> @(n === n) { generic_law<S38>(n) }\nstruct S39 {}\nimpl Truth for S39 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_39(n: Nat) -> @(n === n) { generic_law<S39>(n) }\n"
+    },
+    "generic-forwarders-80": {
+      "base": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(r, x))) { unfold same<ModelOf<T>>(x,x); x }\nfn forward_0(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_1(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_2(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_3(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_4(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_5(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_6(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_7(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_8(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_9(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_10(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_11(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_12(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_13(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_14(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_15(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_16(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_17(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_18(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_19(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_20(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_21(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_22(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_23(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_24(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_25(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_26(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_27(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_28(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_29(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_30(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_31(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_32(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_33(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_34(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_35(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_36(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_37(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_38(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_39(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_40(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_41(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_42(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_43(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_44(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_45(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_46(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_47(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_48(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_49(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_50(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_51(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_52(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_53(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_54(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_55(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_56(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_57(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_58(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_59(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_60(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_61(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_62(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_63(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_64(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_65(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_66(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_67(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_68(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_69(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_70(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_71(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_72(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_73(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_74(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_75(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_76(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_77(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_78(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_79(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\n",
+      "head": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(r, x))) { rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x)); x }\nfn forward_0(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_1(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_2(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_3(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_4(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_5(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_6(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_7(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_8(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_9(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_10(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_11(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_12(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_13(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_14(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_15(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_16(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_17(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_18(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_19(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_20(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_21(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_22(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_23(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_24(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_25(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_26(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_27(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_28(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_29(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_30(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_31(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_32(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_33(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_34(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_35(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_36(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_37(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_38(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_39(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_40(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_41(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_42(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_43(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_44(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_45(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_46(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_47(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_48(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_49(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_50(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_51(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_52(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_53(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_54(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_55(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_56(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_57(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_58(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_59(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_60(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_61(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_62(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_63(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_64(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_65(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_66(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_67(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_68(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_69(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_70(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_71(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_72(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_73(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_74(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_75(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_76(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_77(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_78(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_79(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\n"
+    },
+    "trait-certificates-80": {
+      "base": "use std::logical::ModelOf;\ntrait Relation { logic fn rel(a:ModelOf<Self>,b:ModelOf<Self>)->Prop;\n logic fn refl(a:ModelOf<Self>)->@(Self::rel(a,a)); }\nlogic fn related<T:Relation>(a:ModelOf<T>,b:ModelOf<T>)->Prop { T::rel(a,b) }\nfn identity0<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward0<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity0<T>(x) }\nfn identity1<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward1<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity1<T>(x) }\nfn identity2<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward2<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity2<T>(x) }\nfn identity3<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward3<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity3<T>(x) }\nfn identity4<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward4<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity4<T>(x) }\nfn identity5<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward5<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity5<T>(x) }\nfn identity6<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward6<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity6<T>(x) }\nfn identity7<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward7<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity7<T>(x) }\nfn identity8<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward8<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity8<T>(x) }\nfn identity9<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward9<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity9<T>(x) }\nfn identity10<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward10<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity10<T>(x) }\nfn identity11<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward11<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity11<T>(x) }\nfn identity12<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward12<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity12<T>(x) }\nfn identity13<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward13<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity13<T>(x) }\nfn identity14<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward14<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity14<T>(x) }\nfn identity15<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward15<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity15<T>(x) }\nfn identity16<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward16<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity16<T>(x) }\nfn identity17<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward17<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity17<T>(x) }\nfn identity18<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward18<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity18<T>(x) }\nfn identity19<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward19<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity19<T>(x) }\nfn identity20<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward20<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity20<T>(x) }\nfn identity21<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward21<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity21<T>(x) }\nfn identity22<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward22<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity22<T>(x) }\nfn identity23<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward23<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity23<T>(x) }\nfn identity24<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward24<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity24<T>(x) }\nfn identity25<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward25<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity25<T>(x) }\nfn identity26<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward26<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity26<T>(x) }\nfn identity27<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward27<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity27<T>(x) }\nfn identity28<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward28<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity28<T>(x) }\nfn identity29<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward29<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity29<T>(x) }\nfn identity30<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward30<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity30<T>(x) }\nfn identity31<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward31<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity31<T>(x) }\nfn identity32<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward32<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity32<T>(x) }\nfn identity33<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward33<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity33<T>(x) }\nfn identity34<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward34<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity34<T>(x) }\nfn identity35<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward35<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity35<T>(x) }\nfn identity36<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward36<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity36<T>(x) }\nfn identity37<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward37<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity37<T>(x) }\nfn identity38<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward38<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity38<T>(x) }\nfn identity39<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward39<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity39<T>(x) }\n",
+      "head": "use std::logical::ModelOf;\ntrait Relation { logic fn rel(a:ModelOf<Self>,b:ModelOf<Self>)->Prop;\n logic fn refl(a:ModelOf<Self>)->@(Self::rel(a,a)); }\nlogic fn related<T:Relation>(a:ModelOf<T>,b:ModelOf<T>)->Prop { T::rel(a,b) }\nfn identity0<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward0<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity0<T>(x) }\nfn identity1<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward1<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity1<T>(x) }\nfn identity2<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward2<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity2<T>(x) }\nfn identity3<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward3<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity3<T>(x) }\nfn identity4<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward4<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity4<T>(x) }\nfn identity5<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward5<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity5<T>(x) }\nfn identity6<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward6<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity6<T>(x) }\nfn identity7<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward7<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity7<T>(x) }\nfn identity8<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward8<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity8<T>(x) }\nfn identity9<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward9<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity9<T>(x) }\nfn identity10<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward10<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity10<T>(x) }\nfn identity11<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward11<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity11<T>(x) }\nfn identity12<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward12<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity12<T>(x) }\nfn identity13<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward13<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity13<T>(x) }\nfn identity14<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward14<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity14<T>(x) }\nfn identity15<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward15<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity15<T>(x) }\nfn identity16<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward16<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity16<T>(x) }\nfn identity17<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward17<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity17<T>(x) }\nfn identity18<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward18<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity18<T>(x) }\nfn identity19<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward19<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity19<T>(x) }\nfn identity20<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward20<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity20<T>(x) }\nfn identity21<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward21<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity21<T>(x) }\nfn identity22<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward22<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity22<T>(x) }\nfn identity23<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward23<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity23<T>(x) }\nfn identity24<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward24<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity24<T>(x) }\nfn identity25<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward25<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity25<T>(x) }\nfn identity26<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward26<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity26<T>(x) }\nfn identity27<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward27<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity27<T>(x) }\nfn identity28<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward28<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity28<T>(x) }\nfn identity29<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward29<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity29<T>(x) }\nfn identity30<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward30<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity30<T>(x) }\nfn identity31<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward31<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity31<T>(x) }\nfn identity32<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward32<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity32<T>(x) }\nfn identity33<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward33<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity33<T>(x) }\nfn identity34<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward34<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity34<T>(x) }\nfn identity35<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward35<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity35<T>(x) }\nfn identity36<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward36<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity36<T>(x) }\nfn identity37<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward37<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity37<T>(x) }\nfn identity38<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward38<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity38<T>(x) }\nfn identity39<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward39<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity39<T>(x) }\n"
+    },
+    "helper-chain-4": {
+      "base": "logic fn f0(n: Nat) -> Nat { n }\nlogic fn f1(n: Nat) -> Nat { f0(n) + f0(n) }\nlogic fn f2(n: Nat) -> Nat { f1(n) + f1(n) }\nlogic fn f3(n: Nat) -> Nat { f2(n) + f2(n) }\nlogic fn f4(n: Nat) -> Nat { f3(n) + f3(n) }\nlogic fn law(n: Nat) -> @(f4(n) === f3(n) + f3(n)) { unfold f4(n); _ }\n",
+      "head": "logic fn f0(n: Nat) -> Nat { n }\nlogic fn f1(n: Nat) -> Nat { f0(n) + f0(n) }\nlogic fn f2(n: Nat) -> Nat { f1(n) + f1(n) }\nlogic fn f3(n: Nat) -> Nat { f2(n) + f2(n) }\nlogic fn f4(n: Nat) -> Nat { f3(n) + f3(n) }\nlogic fn law(n: Nat) -> @(f4(n) === f3(n) + f3(n)) { rewrite f4(n) => (f3(n) + f3(n)) using unfold!(f4(n)); _ }\n"
+    },
+    "helper-chain-8": {
+      "base": "logic fn f0(n: Nat) -> Nat { n }\nlogic fn f1(n: Nat) -> Nat { f0(n) + f0(n) }\nlogic fn f2(n: Nat) -> Nat { f1(n) + f1(n) }\nlogic fn f3(n: Nat) -> Nat { f2(n) + f2(n) }\nlogic fn f4(n: Nat) -> Nat { f3(n) + f3(n) }\nlogic fn f5(n: Nat) -> Nat { f4(n) + f4(n) }\nlogic fn f6(n: Nat) -> Nat { f5(n) + f5(n) }\nlogic fn f7(n: Nat) -> Nat { f6(n) + f6(n) }\nlogic fn f8(n: Nat) -> Nat { f7(n) + f7(n) }\nlogic fn law(n: Nat) -> @(f8(n) === f7(n) + f7(n)) { unfold f8(n); _ }\n",
+      "head": "logic fn f0(n: Nat) -> Nat { n }\nlogic fn f1(n: Nat) -> Nat { f0(n) + f0(n) }\nlogic fn f2(n: Nat) -> Nat { f1(n) + f1(n) }\nlogic fn f3(n: Nat) -> Nat { f2(n) + f2(n) }\nlogic fn f4(n: Nat) -> Nat { f3(n) + f3(n) }\nlogic fn f5(n: Nat) -> Nat { f4(n) + f4(n) }\nlogic fn f6(n: Nat) -> Nat { f5(n) + f5(n) }\nlogic fn f7(n: Nat) -> Nat { f6(n) + f6(n) }\nlogic fn f8(n: Nat) -> Nat { f7(n) + f7(n) }\nlogic fn law(n: Nat) -> @(f8(n) === f7(n) + f7(n)) { rewrite f8(n) => (f7(n) + f7(n)) using unfold!(f8(n)); _ }\n"
+    },
+    "helper-chain-16": {
+      "base": "logic fn f0(n: Nat) -> Nat { n }\nlogic fn f1(n: Nat) -> Nat { f0(n) + f0(n) }\nlogic fn f2(n: Nat) -> Nat { f1(n) + f1(n) }\nlogic fn f3(n: Nat) -> Nat { f2(n) + f2(n) }\nlogic fn f4(n: Nat) -> Nat { f3(n) + f3(n) }\nlogic fn f5(n: Nat) -> Nat { f4(n) + f4(n) }\nlogic fn f6(n: Nat) -> Nat { f5(n) + f5(n) }\nlogic fn f7(n: Nat) -> Nat { f6(n) + f6(n) }\nlogic fn f8(n: Nat) -> Nat { f7(n) + f7(n) }\nlogic fn f9(n: Nat) -> Nat { f8(n) + f8(n) }\nlogic fn f10(n: Nat) -> Nat { f9(n) + f9(n) }\nlogic fn f11(n: Nat) -> Nat { f10(n) + f10(n) }\nlogic fn f12(n: Nat) -> Nat { f11(n) + f11(n) }\nlogic fn f13(n: Nat) -> Nat { f12(n) + f12(n) }\nlogic fn f14(n: Nat) -> Nat { f13(n) + f13(n) }\nlogic fn f15(n: Nat) -> Nat { f14(n) + f14(n) }\nlogic fn f16(n: Nat) -> Nat { f15(n) + f15(n) }\nlogic fn law(n: Nat) -> @(f16(n) === f15(n) + f15(n)) { unfold f16(n); _ }\n",
+      "head": "logic fn f0(n: Nat) -> Nat { n }\nlogic fn f1(n: Nat) -> Nat { f0(n) + f0(n) }\nlogic fn f2(n: Nat) -> Nat { f1(n) + f1(n) }\nlogic fn f3(n: Nat) -> Nat { f2(n) + f2(n) }\nlogic fn f4(n: Nat) -> Nat { f3(n) + f3(n) }\nlogic fn f5(n: Nat) -> Nat { f4(n) + f4(n) }\nlogic fn f6(n: Nat) -> Nat { f5(n) + f5(n) }\nlogic fn f7(n: Nat) -> Nat { f6(n) + f6(n) }\nlogic fn f8(n: Nat) -> Nat { f7(n) + f7(n) }\nlogic fn f9(n: Nat) -> Nat { f8(n) + f8(n) }\nlogic fn f10(n: Nat) -> Nat { f9(n) + f9(n) }\nlogic fn f11(n: Nat) -> Nat { f10(n) + f10(n) }\nlogic fn f12(n: Nat) -> Nat { f11(n) + f11(n) }\nlogic fn f13(n: Nat) -> Nat { f12(n) + f12(n) }\nlogic fn f14(n: Nat) -> Nat { f13(n) + f13(n) }\nlogic fn f15(n: Nat) -> Nat { f14(n) + f14(n) }\nlogic fn f16(n: Nat) -> Nat { f15(n) + f15(n) }\nlogic fn law(n: Nat) -> @(f16(n) === f15(n) + f15(n)) { rewrite f16(n) => (f15(n) + f15(n)) using unfold!(f16(n)); _ }\n"
+    }
+  },
+  "samples": [
+    {
+      "accepted": true,
+      "check_ms": 33.687988000000004,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 24076,
+      "workload": "closed-witnesses-40",
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 24.362831,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 20604,
+      "workload": "closed-witnesses-40",
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 34.190882,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 24076,
+      "workload": "closed-witnesses-40",
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 26.700377,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 20988,
+      "workload": "closed-witnesses-40",
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 34.441874999999996,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 24076,
+      "workload": "closed-witnesses-40",
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 23.557157,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 20860,
+      "workload": "closed-witnesses-40",
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 25.278603,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 12076,
+      "workload": "generic-forwarders-80",
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 36.306594,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 11912,
+      "workload": "generic-forwarders-80",
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 26.678759,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 11236,
+      "workload": "generic-forwarders-80",
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 33.80098,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 11912,
+      "workload": "generic-forwarders-80",
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 25.225114,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 11520,
+      "workload": "generic-forwarders-80",
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 33.799808,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 11976,
+      "workload": "generic-forwarders-80",
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 121.852498,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 14740,
+      "workload": "trait-certificates-80",
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 160.083323,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 14568,
+      "workload": "trait-certificates-80",
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 124.27803499999999,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 14924,
+      "workload": "trait-certificates-80",
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 179.66842699999998,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 15232,
+      "workload": "trait-certificates-80",
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 124.835161,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 14996,
+      "workload": "trait-certificates-80",
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 176.07655599999998,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 15100,
+      "workload": "trait-certificates-80",
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.785279,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 9852,
+      "workload": "helper-chain-4",
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.769807,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 9972,
+      "workload": "helper-chain-4",
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.843156,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 9972,
+      "workload": "helper-chain-4",
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.835625,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 9972,
+      "workload": "helper-chain-4",
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.827423,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 9960,
+      "workload": "helper-chain-4",
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.943314,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 9972,
+      "workload": "helper-chain-4",
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.512096,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 10280,
+      "workload": "helper-chain-8",
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.562612,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 10104,
+      "workload": "helper-chain-8",
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 4.028502,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 10280,
+      "workload": "helper-chain-8",
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 4.421681,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 10296,
+      "workload": "helper-chain-8",
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.553689,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 10128,
+      "workload": "helper-chain-8",
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.7833390000000002,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 10040,
+      "workload": "helper-chain-8",
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 5.550048,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 11472,
+      "workload": "helper-chain-16",
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 5.706651,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 11404,
+      "workload": "helper-chain-16",
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 5.585861,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 11448,
+      "workload": "helper-chain-16",
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 5.574525,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 11148,
+      "workload": "helper-chain-16",
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 6.324948,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 11396,
+      "workload": "helper-chain-16",
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 5.603408,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 11468,
+      "workload": "helper-chain-16",
+      "version": "head",
+      "repeat": 2
+    }
+  ],
+  "instructions": [
+    {
+      "workload": "closed-witnesses-40",
+      "version": "base",
+      "instructions": 311426253
+    },
+    {
+      "workload": "closed-witnesses-40",
+      "version": "head",
+      "instructions": 235971382
+    },
+    {
+      "workload": "generic-forwarders-80",
+      "version": "base",
+      "instructions": 250906774
+    },
+    {
+      "workload": "generic-forwarders-80",
+      "version": "head",
+      "instructions": 328248202
+    },
+    {
+      "workload": "trait-certificates-80",
+      "version": "base",
+      "instructions": 1255428485
+    },
+    {
+      "workload": "trait-certificates-80",
+      "version": "head",
+      "instructions": 1644985341
+    },
+    {
+      "workload": "helper-chain-4",
+      "version": "base",
+      "instructions": 28302001
+    },
+    {
+      "workload": "helper-chain-4",
+      "version": "head",
+      "instructions": 28913475
+    },
+    {
+      "workload": "helper-chain-8",
+      "version": "base",
+      "instructions": 36486104
+    },
+    {
+      "workload": "helper-chain-8",
+      "version": "head",
+      "instructions": 37110600
+    },
+    {
+      "workload": "helper-chain-16",
+      "version": "base",
+      "instructions": 54933292
+    },
+    {
+      "workload": "helper-chain-16",
+      "version": "head",
+      "instructions": 55569987
+    }
+  ],
+  "prior_iteration": {
+    "machine": "b038eec645a2",
+    "base": "retained optimized statement-form checkpoint binary (prior 7dd4043 publication; binary hash below)",
+    "head": "8e9aab3 plus proof-valued unfold expressions, ordered rewrites, equality helpers and compact source normalization",
+    "method": "same-host paired optimized binaries, elab stage only; source variants retain the same intended guarantees. Head uses explicit rewrite with proof-valued unfold. Each stage measurement excludes prior stages. Three repeats plus callgrind per version/workload. No full pipeline claim.",
+    "binaries": {
+      "base": "1fbdee9c20d8eef793277c3aba15bc6d24f72702d070e139307282e87a832dad",
+      "head": "8751d5e75b2470eca9afa5db8a7b3e6d0c84b21975a40c7984f8b0f693ccc7de"
+    },
+    "sources": {
+      "closed-witnesses-40": {
+        "base": "trait Truth { logic fn law(n: Nat) -> @(n === n); logic fn again(n: Nat) -> @(n === n) { Self::law(n) } }\nlogic fn generic_law<T: Truth>(n: Nat) -> @(n === n) { T::again(n) }\nstruct S0 {}\nimpl Truth for S0 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_0(n: Nat) -> @(n === n) { generic_law<S0>(n) }\nstruct S1 {}\nimpl Truth for S1 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_1(n: Nat) -> @(n === n) { generic_law<S1>(n) }\nstruct S2 {}\nimpl Truth for S2 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_2(n: Nat) -> @(n === n) { generic_law<S2>(n) }\nstruct S3 {}\nimpl Truth for S3 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_3(n: Nat) -> @(n === n) { generic_law<S3>(n) }\nstruct S4 {}\nimpl Truth for S4 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_4(n: Nat) -> @(n === n) { generic_law<S4>(n) }\nstruct S5 {}\nimpl Truth for S5 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_5(n: Nat) -> @(n === n) { generic_law<S5>(n) }\nstruct S6 {}\nimpl Truth for S6 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_6(n: Nat) -> @(n === n) { generic_law<S6>(n) }\nstruct S7 {}\nimpl Truth for S7 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_7(n: Nat) -> @(n === n) { generic_law<S7>(n) }\nstruct S8 {}\nimpl Truth for S8 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_8(n: Nat) -> @(n === n) { generic_law<S8>(n) }\nstruct S9 {}\nimpl Truth for S9 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_9(n: Nat) -> @(n === n) { generic_law<S9>(n) }\nstruct S10 {}\nimpl Truth for S10 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_10(n: Nat) -> @(n === n) { generic_law<S10>(n) }\nstruct S11 {}\nimpl Truth for S11 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_11(n: Nat) -> @(n === n) { generic_law<S11>(n) }\nstruct S12 {}\nimpl Truth for S12 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_12(n: Nat) -> @(n === n) { generic_law<S12>(n) }\nstruct S13 {}\nimpl Truth for S13 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_13(n: Nat) -> @(n === n) { generic_law<S13>(n) }\nstruct S14 {}\nimpl Truth for S14 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_14(n: Nat) -> @(n === n) { generic_law<S14>(n) }\nstruct S15 {}\nimpl Truth for S15 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_15(n: Nat) -> @(n === n) { generic_law<S15>(n) }\nstruct S16 {}\nimpl Truth for S16 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_16(n: Nat) -> @(n === n) { generic_law<S16>(n) }\nstruct S17 {}\nimpl Truth for S17 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_17(n: Nat) -> @(n === n) { generic_law<S17>(n) }\nstruct S18 {}\nimpl Truth for S18 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_18(n: Nat) -> @(n === n) { generic_law<S18>(n) }\nstruct S19 {}\nimpl Truth for S19 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_19(n: Nat) -> @(n === n) { generic_law<S19>(n) }\nstruct S20 {}\nimpl Truth for S20 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_20(n: Nat) -> @(n === n) { generic_law<S20>(n) }\nstruct S21 {}\nimpl Truth for S21 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_21(n: Nat) -> @(n === n) { generic_law<S21>(n) }\nstruct S22 {}\nimpl Truth for S22 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_22(n: Nat) -> @(n === n) { generic_law<S22>(n) }\nstruct S23 {}\nimpl Truth for S23 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_23(n: Nat) -> @(n === n) { generic_law<S23>(n) }\nstruct S24 {}\nimpl Truth for S24 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_24(n: Nat) -> @(n === n) { generic_law<S24>(n) }\nstruct S25 {}\nimpl Truth for S25 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_25(n: Nat) -> @(n === n) { generic_law<S25>(n) }\nstruct S26 {}\nimpl Truth for S26 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_26(n: Nat) -> @(n === n) { generic_law<S26>(n) }\nstruct S27 {}\nimpl Truth for S27 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_27(n: Nat) -> @(n === n) { generic_law<S27>(n) }\nstruct S28 {}\nimpl Truth for S28 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_28(n: Nat) -> @(n === n) { generic_law<S28>(n) }\nstruct S29 {}\nimpl Truth for S29 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_29(n: Nat) -> @(n === n) { generic_law<S29>(n) }\nstruct S30 {}\nimpl Truth for S30 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_30(n: Nat) -> @(n === n) { generic_law<S30>(n) }\nstruct S31 {}\nimpl Truth for S31 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_31(n: Nat) -> @(n === n) { generic_law<S31>(n) }\nstruct S32 {}\nimpl Truth for S32 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_32(n: Nat) -> @(n === n) { generic_law<S32>(n) }\nstruct S33 {}\nimpl Truth for S33 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_33(n: Nat) -> @(n === n) { generic_law<S33>(n) }\nstruct S34 {}\nimpl Truth for S34 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_34(n: Nat) -> @(n === n) { generic_law<S34>(n) }\nstruct S35 {}\nimpl Truth for S35 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_35(n: Nat) -> @(n === n) { generic_law<S35>(n) }\nstruct S36 {}\nimpl Truth for S36 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_36(n: Nat) -> @(n === n) { generic_law<S36>(n) }\nstruct S37 {}\nimpl Truth for S37 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_37(n: Nat) -> @(n === n) { generic_law<S37>(n) }\nstruct S38 {}\nimpl Truth for S38 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_38(n: Nat) -> @(n === n) { generic_law<S38>(n) }\nstruct S39 {}\nimpl Truth for S39 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_39(n: Nat) -> @(n === n) { generic_law<S39>(n) }\n",
+        "head": "trait Truth { logic fn law(n: Nat) -> @(n === n); logic fn again(n: Nat) -> @(n === n) { Self::law(n) } }\nlogic fn generic_law<T: Truth>(n: Nat) -> @(n === n) { T::again(n) }\nstruct S0 {}\nimpl Truth for S0 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_0(n: Nat) -> @(n === n) { generic_law<S0>(n) }\nstruct S1 {}\nimpl Truth for S1 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_1(n: Nat) -> @(n === n) { generic_law<S1>(n) }\nstruct S2 {}\nimpl Truth for S2 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_2(n: Nat) -> @(n === n) { generic_law<S2>(n) }\nstruct S3 {}\nimpl Truth for S3 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_3(n: Nat) -> @(n === n) { generic_law<S3>(n) }\nstruct S4 {}\nimpl Truth for S4 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_4(n: Nat) -> @(n === n) { generic_law<S4>(n) }\nstruct S5 {}\nimpl Truth for S5 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_5(n: Nat) -> @(n === n) { generic_law<S5>(n) }\nstruct S6 {}\nimpl Truth for S6 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_6(n: Nat) -> @(n === n) { generic_law<S6>(n) }\nstruct S7 {}\nimpl Truth for S7 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_7(n: Nat) -> @(n === n) { generic_law<S7>(n) }\nstruct S8 {}\nimpl Truth for S8 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_8(n: Nat) -> @(n === n) { generic_law<S8>(n) }\nstruct S9 {}\nimpl Truth for S9 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_9(n: Nat) -> @(n === n) { generic_law<S9>(n) }\nstruct S10 {}\nimpl Truth for S10 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_10(n: Nat) -> @(n === n) { generic_law<S10>(n) }\nstruct S11 {}\nimpl Truth for S11 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_11(n: Nat) -> @(n === n) { generic_law<S11>(n) }\nstruct S12 {}\nimpl Truth for S12 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_12(n: Nat) -> @(n === n) { generic_law<S12>(n) }\nstruct S13 {}\nimpl Truth for S13 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_13(n: Nat) -> @(n === n) { generic_law<S13>(n) }\nstruct S14 {}\nimpl Truth for S14 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_14(n: Nat) -> @(n === n) { generic_law<S14>(n) }\nstruct S15 {}\nimpl Truth for S15 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_15(n: Nat) -> @(n === n) { generic_law<S15>(n) }\nstruct S16 {}\nimpl Truth for S16 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_16(n: Nat) -> @(n === n) { generic_law<S16>(n) }\nstruct S17 {}\nimpl Truth for S17 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_17(n: Nat) -> @(n === n) { generic_law<S17>(n) }\nstruct S18 {}\nimpl Truth for S18 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_18(n: Nat) -> @(n === n) { generic_law<S18>(n) }\nstruct S19 {}\nimpl Truth for S19 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_19(n: Nat) -> @(n === n) { generic_law<S19>(n) }\nstruct S20 {}\nimpl Truth for S20 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_20(n: Nat) -> @(n === n) { generic_law<S20>(n) }\nstruct S21 {}\nimpl Truth for S21 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_21(n: Nat) -> @(n === n) { generic_law<S21>(n) }\nstruct S22 {}\nimpl Truth for S22 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_22(n: Nat) -> @(n === n) { generic_law<S22>(n) }\nstruct S23 {}\nimpl Truth for S23 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_23(n: Nat) -> @(n === n) { generic_law<S23>(n) }\nstruct S24 {}\nimpl Truth for S24 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_24(n: Nat) -> @(n === n) { generic_law<S24>(n) }\nstruct S25 {}\nimpl Truth for S25 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_25(n: Nat) -> @(n === n) { generic_law<S25>(n) }\nstruct S26 {}\nimpl Truth for S26 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_26(n: Nat) -> @(n === n) { generic_law<S26>(n) }\nstruct S27 {}\nimpl Truth for S27 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_27(n: Nat) -> @(n === n) { generic_law<S27>(n) }\nstruct S28 {}\nimpl Truth for S28 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_28(n: Nat) -> @(n === n) { generic_law<S28>(n) }\nstruct S29 {}\nimpl Truth for S29 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_29(n: Nat) -> @(n === n) { generic_law<S29>(n) }\nstruct S30 {}\nimpl Truth for S30 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_30(n: Nat) -> @(n === n) { generic_law<S30>(n) }\nstruct S31 {}\nimpl Truth for S31 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_31(n: Nat) -> @(n === n) { generic_law<S31>(n) }\nstruct S32 {}\nimpl Truth for S32 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_32(n: Nat) -> @(n === n) { generic_law<S32>(n) }\nstruct S33 {}\nimpl Truth for S33 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_33(n: Nat) -> @(n === n) { generic_law<S33>(n) }\nstruct S34 {}\nimpl Truth for S34 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_34(n: Nat) -> @(n === n) { generic_law<S34>(n) }\nstruct S35 {}\nimpl Truth for S35 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_35(n: Nat) -> @(n === n) { generic_law<S35>(n) }\nstruct S36 {}\nimpl Truth for S36 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_36(n: Nat) -> @(n === n) { generic_law<S36>(n) }\nstruct S37 {}\nimpl Truth for S37 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_37(n: Nat) -> @(n === n) { generic_law<S37>(n) }\nstruct S38 {}\nimpl Truth for S38 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_38(n: Nat) -> @(n === n) { generic_law<S38>(n) }\nstruct S39 {}\nimpl Truth for S39 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_39(n: Nat) -> @(n === n) { generic_law<S39>(n) }\n"
+      },
+      "generic-forwarders-80": {
+        "base": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(r, x))) { unfold same<ModelOf<T>>(x,x); x }\nfn forward_0(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_1(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_2(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_3(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_4(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_5(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_6(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_7(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_8(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_9(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_10(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_11(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_12(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_13(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_14(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_15(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_16(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_17(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_18(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_19(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_20(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_21(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_22(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_23(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_24(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_25(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_26(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_27(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_28(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_29(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_30(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_31(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_32(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_33(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_34(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_35(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_36(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_37(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_38(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_39(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_40(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_41(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_42(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_43(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_44(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_45(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_46(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_47(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_48(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_49(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_50(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_51(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_52(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_53(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_54(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_55(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_56(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_57(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_58(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_59(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_60(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_61(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_62(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_63(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_64(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_65(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_66(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_67(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_68(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_69(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_70(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_71(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_72(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_73(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_74(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_75(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_76(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_77(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_78(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_79(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\n",
+        "head": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(r, x))) { rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x)); x }\nfn forward_0(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_1(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_2(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_3(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_4(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_5(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_6(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_7(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_8(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_9(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_10(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_11(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_12(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_13(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_14(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_15(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_16(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_17(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_18(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_19(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_20(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_21(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_22(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_23(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_24(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_25(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_26(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_27(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_28(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_29(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_30(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_31(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_32(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_33(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_34(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_35(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_36(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_37(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_38(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_39(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_40(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_41(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_42(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_43(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_44(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_45(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_46(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_47(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_48(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_49(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_50(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_51(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_52(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_53(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_54(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_55(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_56(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_57(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_58(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_59(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_60(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_61(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_62(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_63(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_64(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_65(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_66(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_67(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_68(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_69(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_70(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_71(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_72(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_73(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_74(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_75(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_76(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_77(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_78(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_79(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\n"
+      },
+      "trait-certificates-80": {
+        "base": "use std::logical::ModelOf;\ntrait Relation { logic fn rel(a:ModelOf<Self>,b:ModelOf<Self>)->Prop;\n logic fn refl(a:ModelOf<Self>)->@(Self::rel(a,a)); }\nlogic fn related<T:Relation>(a:ModelOf<T>,b:ModelOf<T>)->Prop { T::rel(a,b) }\nfn identity0<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward0<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity0<T>(x) }\nfn identity1<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward1<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity1<T>(x) }\nfn identity2<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward2<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity2<T>(x) }\nfn identity3<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward3<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity3<T>(x) }\nfn identity4<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward4<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity4<T>(x) }\nfn identity5<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward5<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity5<T>(x) }\nfn identity6<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward6<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity6<T>(x) }\nfn identity7<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward7<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity7<T>(x) }\nfn identity8<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward8<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity8<T>(x) }\nfn identity9<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward9<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity9<T>(x) }\nfn identity10<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward10<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity10<T>(x) }\nfn identity11<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward11<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity11<T>(x) }\nfn identity12<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward12<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity12<T>(x) }\nfn identity13<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward13<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity13<T>(x) }\nfn identity14<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward14<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity14<T>(x) }\nfn identity15<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward15<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity15<T>(x) }\nfn identity16<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward16<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity16<T>(x) }\nfn identity17<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward17<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity17<T>(x) }\nfn identity18<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward18<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity18<T>(x) }\nfn identity19<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward19<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity19<T>(x) }\nfn identity20<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward20<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity20<T>(x) }\nfn identity21<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward21<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity21<T>(x) }\nfn identity22<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward22<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity22<T>(x) }\nfn identity23<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward23<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity23<T>(x) }\nfn identity24<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward24<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity24<T>(x) }\nfn identity25<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward25<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity25<T>(x) }\nfn identity26<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward26<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity26<T>(x) }\nfn identity27<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward27<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity27<T>(x) }\nfn identity28<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward28<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity28<T>(x) }\nfn identity29<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward29<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity29<T>(x) }\nfn identity30<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward30<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity30<T>(x) }\nfn identity31<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward31<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity31<T>(x) }\nfn identity32<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward32<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity32<T>(x) }\nfn identity33<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward33<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity33<T>(x) }\nfn identity34<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward34<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity34<T>(x) }\nfn identity35<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward35<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity35<T>(x) }\nfn identity36<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward36<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity36<T>(x) }\nfn identity37<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward37<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity37<T>(x) }\nfn identity38<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward38<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity38<T>(x) }\nfn identity39<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { unfold related<T>(x,x); x }\nfn forward39<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity39<T>(x) }\n",
+        "head": "use std::logical::ModelOf;\ntrait Relation { logic fn rel(a:ModelOf<Self>,b:ModelOf<Self>)->Prop;\n logic fn refl(a:ModelOf<Self>)->@(Self::rel(a,a)); }\nlogic fn related<T:Relation>(a:ModelOf<T>,b:ModelOf<T>)->Prop { T::rel(a,b) }\nfn identity0<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward0<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity0<T>(x) }\nfn identity1<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward1<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity1<T>(x) }\nfn identity2<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward2<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity2<T>(x) }\nfn identity3<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward3<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity3<T>(x) }\nfn identity4<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward4<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity4<T>(x) }\nfn identity5<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward5<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity5<T>(x) }\nfn identity6<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward6<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity6<T>(x) }\nfn identity7<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward7<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity7<T>(x) }\nfn identity8<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward8<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity8<T>(x) }\nfn identity9<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward9<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity9<T>(x) }\nfn identity10<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward10<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity10<T>(x) }\nfn identity11<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward11<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity11<T>(x) }\nfn identity12<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward12<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity12<T>(x) }\nfn identity13<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward13<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity13<T>(x) }\nfn identity14<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward14<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity14<T>(x) }\nfn identity15<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward15<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity15<T>(x) }\nfn identity16<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward16<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity16<T>(x) }\nfn identity17<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward17<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity17<T>(x) }\nfn identity18<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward18<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity18<T>(x) }\nfn identity19<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward19<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity19<T>(x) }\nfn identity20<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward20<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity20<T>(x) }\nfn identity21<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward21<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity21<T>(x) }\nfn identity22<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward22<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity22<T>(x) }\nfn identity23<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward23<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity23<T>(x) }\nfn identity24<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward24<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity24<T>(x) }\nfn identity25<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward25<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity25<T>(x) }\nfn identity26<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward26<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity26<T>(x) }\nfn identity27<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward27<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity27<T>(x) }\nfn identity28<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward28<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity28<T>(x) }\nfn identity29<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward29<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity29<T>(x) }\nfn identity30<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward30<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity30<T>(x) }\nfn identity31<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward31<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity31<T>(x) }\nfn identity32<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward32<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity32<T>(x) }\nfn identity33<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward33<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity33<T>(x) }\nfn identity34<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward34<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity34<T>(x) }\nfn identity35<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward35<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity35<T>(x) }\nfn identity36<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward36<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity36<T>(x) }\nfn identity37<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward37<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity37<T>(x) }\nfn identity38<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward38<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity38<T>(x) }\nfn identity39<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }\nfn forward39<T:Relation>(x:T)->(r:T) gives(@(related<T>(x,r))) { identity39<T>(x) }\n"
+      },
+      "helper-chain-4": {
+        "base": "logic fn f0(n: Nat) -> Nat { n }\nlogic fn f1(n: Nat) -> Nat { f0(n) + f0(n) }\nlogic fn f2(n: Nat) -> Nat { f1(n) + f1(n) }\nlogic fn f3(n: Nat) -> Nat { f2(n) + f2(n) }\nlogic fn f4(n: Nat) -> Nat { f3(n) + f3(n) }\nlogic fn law(n: Nat) -> @(f4(n) === f3(n) + f3(n)) { unfold f4(n); _ }\n",
+        "head": "logic fn f0(n: Nat) -> Nat { n }\nlogic fn f1(n: Nat) -> Nat { f0(n) + f0(n) }\nlogic fn f2(n: Nat) -> Nat { f1(n) + f1(n) }\nlogic fn f3(n: Nat) -> Nat { f2(n) + f2(n) }\nlogic fn f4(n: Nat) -> Nat { f3(n) + f3(n) }\nlogic fn law(n: Nat) -> @(f4(n) === f3(n) + f3(n)) { rewrite f4(n) => (f3(n) + f3(n)) using unfold!(f4(n)); _ }\n"
+      },
+      "helper-chain-8": {
+        "base": "logic fn f0(n: Nat) -> Nat { n }\nlogic fn f1(n: Nat) -> Nat { f0(n) + f0(n) }\nlogic fn f2(n: Nat) -> Nat { f1(n) + f1(n) }\nlogic fn f3(n: Nat) -> Nat { f2(n) + f2(n) }\nlogic fn f4(n: Nat) -> Nat { f3(n) + f3(n) }\nlogic fn f5(n: Nat) -> Nat { f4(n) + f4(n) }\nlogic fn f6(n: Nat) -> Nat { f5(n) + f5(n) }\nlogic fn f7(n: Nat) -> Nat { f6(n) + f6(n) }\nlogic fn f8(n: Nat) -> Nat { f7(n) + f7(n) }\nlogic fn law(n: Nat) -> @(f8(n) === f7(n) + f7(n)) { unfold f8(n); _ }\n",
+        "head": "logic fn f0(n: Nat) -> Nat { n }\nlogic fn f1(n: Nat) -> Nat { f0(n) + f0(n) }\nlogic fn f2(n: Nat) -> Nat { f1(n) + f1(n) }\nlogic fn f3(n: Nat) -> Nat { f2(n) + f2(n) }\nlogic fn f4(n: Nat) -> Nat { f3(n) + f3(n) }\nlogic fn f5(n: Nat) -> Nat { f4(n) + f4(n) }\nlogic fn f6(n: Nat) -> Nat { f5(n) + f5(n) }\nlogic fn f7(n: Nat) -> Nat { f6(n) + f6(n) }\nlogic fn f8(n: Nat) -> Nat { f7(n) + f7(n) }\nlogic fn law(n: Nat) -> @(f8(n) === f7(n) + f7(n)) { rewrite f8(n) => (f7(n) + f7(n)) using unfold!(f8(n)); _ }\n"
+      },
+      "helper-chain-16": {
+        "base": "logic fn f0(n: Nat) -> Nat { n }\nlogic fn f1(n: Nat) -> Nat { f0(n) + f0(n) }\nlogic fn f2(n: Nat) -> Nat { f1(n) + f1(n) }\nlogic fn f3(n: Nat) -> Nat { f2(n) + f2(n) }\nlogic fn f4(n: Nat) -> Nat { f3(n) + f3(n) }\nlogic fn f5(n: Nat) -> Nat { f4(n) + f4(n) }\nlogic fn f6(n: Nat) -> Nat { f5(n) + f5(n) }\nlogic fn f7(n: Nat) -> Nat { f6(n) + f6(n) }\nlogic fn f8(n: Nat) -> Nat { f7(n) + f7(n) }\nlogic fn f9(n: Nat) -> Nat { f8(n) + f8(n) }\nlogic fn f10(n: Nat) -> Nat { f9(n) + f9(n) }\nlogic fn f11(n: Nat) -> Nat { f10(n) + f10(n) }\nlogic fn f12(n: Nat) -> Nat { f11(n) + f11(n) }\nlogic fn f13(n: Nat) -> Nat { f12(n) + f12(n) }\nlogic fn f14(n: Nat) -> Nat { f13(n) + f13(n) }\nlogic fn f15(n: Nat) -> Nat { f14(n) + f14(n) }\nlogic fn f16(n: Nat) -> Nat { f15(n) + f15(n) }\nlogic fn law(n: Nat) -> @(f16(n) === f15(n) + f15(n)) { unfold f16(n); _ }\n",
+        "head": "logic fn f0(n: Nat) -> Nat { n }\nlogic fn f1(n: Nat) -> Nat { f0(n) + f0(n) }\nlogic fn f2(n: Nat) -> Nat { f1(n) + f1(n) }\nlogic fn f3(n: Nat) -> Nat { f2(n) + f2(n) }\nlogic fn f4(n: Nat) -> Nat { f3(n) + f3(n) }\nlogic fn f5(n: Nat) -> Nat { f4(n) + f4(n) }\nlogic fn f6(n: Nat) -> Nat { f5(n) + f5(n) }\nlogic fn f7(n: Nat) -> Nat { f6(n) + f6(n) }\nlogic fn f8(n: Nat) -> Nat { f7(n) + f7(n) }\nlogic fn f9(n: Nat) -> Nat { f8(n) + f8(n) }\nlogic fn f10(n: Nat) -> Nat { f9(n) + f9(n) }\nlogic fn f11(n: Nat) -> Nat { f10(n) + f10(n) }\nlogic fn f12(n: Nat) -> Nat { f11(n) + f11(n) }\nlogic fn f13(n: Nat) -> Nat { f12(n) + f12(n) }\nlogic fn f14(n: Nat) -> Nat { f13(n) + f13(n) }\nlogic fn f15(n: Nat) -> Nat { f14(n) + f14(n) }\nlogic fn f16(n: Nat) -> Nat { f15(n) + f15(n) }\nlogic fn law(n: Nat) -> @(f16(n) === f15(n) + f15(n)) { rewrite f16(n) => (f15(n) + f15(n)) using unfold!(f16(n)); _ }\n"
+      }
+    },
+    "samples": [
+      {
+        "accepted": true,
+        "check_ms": 36.039381,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 24016,
+        "workload": "closed-witnesses-40",
+        "version": "base",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 23.834813,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 20988,
+        "workload": "closed-witnesses-40",
+        "version": "head",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 33.511147,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 23936,
+        "workload": "closed-witnesses-40",
+        "version": "base",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 23.995290999999998,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 20668,
+        "workload": "closed-witnesses-40",
+        "version": "head",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 33.955397,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 23972,
+        "workload": "closed-witnesses-40",
+        "version": "base",
+        "repeat": 2
+      },
+      {
+        "accepted": true,
+        "check_ms": 26.70214,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 20796,
+        "workload": "closed-witnesses-40",
+        "version": "head",
+        "repeat": 2
+      },
+      {
+        "accepted": true,
+        "check_ms": 27.226393,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 12084,
+        "workload": "generic-forwarders-80",
+        "version": "base",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 39.266745,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 11380,
+        "workload": "generic-forwarders-80",
+        "version": "head",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 26.782615,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 11628,
+        "workload": "generic-forwarders-80",
+        "version": "base",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 39.629673999999994,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 11712,
+        "workload": "generic-forwarders-80",
+        "version": "head",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 26.06566,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 11920,
+        "workload": "generic-forwarders-80",
+        "version": "base",
+        "repeat": 2
+      },
+      {
+        "accepted": true,
+        "check_ms": 44.481716,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 11644,
+        "workload": "generic-forwarders-80",
+        "version": "head",
+        "repeat": 2
+      },
+      {
+        "accepted": true,
+        "check_ms": 117.553962,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 15412,
+        "workload": "trait-certificates-80",
+        "version": "base",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 185.105126,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 15228,
+        "workload": "trait-certificates-80",
+        "version": "head",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 124.95450600000001,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 14720,
+        "workload": "trait-certificates-80",
+        "version": "base",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 177.046551,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 15228,
+        "workload": "trait-certificates-80",
+        "version": "head",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 117.05334500000001,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 15040,
+        "workload": "trait-certificates-80",
+        "version": "base",
+        "repeat": 2
+      },
+      {
+        "accepted": true,
+        "check_ms": 182.35263600000002,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 14536,
+        "workload": "trait-certificates-80",
+        "version": "head",
+        "repeat": 2
+      },
+      {
+        "accepted": true,
+        "check_ms": 2.8034510000000004,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 9864,
+        "workload": "helper-chain-4",
+        "version": "base",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 2.948965,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 9788,
+        "workload": "helper-chain-4",
+        "version": "head",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 2.787106,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 9804,
+        "workload": "helper-chain-4",
+        "version": "base",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 2.8536249999999996,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 9596,
+        "workload": "helper-chain-4",
+        "version": "head",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 2.878761,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 9804,
+        "workload": "helper-chain-4",
+        "version": "base",
+        "repeat": 2
+      },
+      {
+        "accepted": true,
+        "check_ms": 2.886072,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 9980,
+        "workload": "helper-chain-4",
+        "version": "head",
+        "repeat": 2
+      },
+      {
+        "accepted": true,
+        "check_ms": 3.634925,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 10284,
+        "workload": "helper-chain-8",
+        "version": "base",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 3.691689,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 10296,
+        "workload": "helper-chain-8",
+        "version": "head",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 3.951194,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 10240,
+        "workload": "helper-chain-8",
+        "version": "base",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 3.6331520000000004,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 10232,
+        "workload": "helper-chain-8",
+        "version": "head",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 3.823655,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 10220,
+        "workload": "helper-chain-8",
+        "version": "base",
+        "repeat": 2
+      },
+      {
+        "accepted": true,
+        "check_ms": 3.7597110000000002,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 10360,
+        "workload": "helper-chain-8",
+        "version": "head",
+        "repeat": 2
+      },
+      {
+        "accepted": true,
+        "check_ms": 5.255397,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 11472,
+        "workload": "helper-chain-16",
+        "version": "base",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 5.532236999999999,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 11092,
+        "workload": "helper-chain-16",
+        "version": "head",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 5.171403,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 11316,
+        "workload": "helper-chain-16",
+        "version": "base",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 5.36514,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 11348,
+        "workload": "helper-chain-16",
+        "version": "head",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 5.401082,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 11420,
+        "workload": "helper-chain-16",
+        "version": "base",
+        "repeat": 2
+      },
+      {
+        "accepted": true,
+        "check_ms": 5.741848,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 11412,
+        "workload": "helper-chain-16",
+        "version": "head",
+        "repeat": 2
+      }
+    ],
+    "instructions": [
+      {
+        "workload": "closed-witnesses-40",
+        "version": "base",
+        "instructions": 311433651
+      },
+      {
+        "workload": "closed-witnesses-40",
+        "version": "head",
+        "instructions": 240637771
+      },
+      {
+        "workload": "generic-forwarders-80",
+        "version": "base",
+        "instructions": 250903384
+      },
+      {
+        "workload": "generic-forwarders-80",
+        "version": "head",
+        "instructions": 378713073
+      },
+      {
+        "workload": "trait-certificates-80",
+        "version": "base",
+        "instructions": 1254548456
+      },
+      {
+        "workload": "trait-certificates-80",
+        "version": "head",
+        "instructions": 1845140286
+      },
+      {
+        "workload": "helper-chain-4",
+        "version": "base",
+        "instructions": 28303209
+      },
+      {
+        "workload": "helper-chain-4",
+        "version": "head",
+        "instructions": 28918847
+      },
+      {
+        "workload": "helper-chain-8",
+        "version": "base",
+        "instructions": 36502777
+      },
+      {
+        "workload": "helper-chain-8",
+        "version": "head",
+        "instructions": 37109133
+      },
+      {
+        "workload": "helper-chain-16",
+        "version": "base",
+        "instructions": 54933234
+      },
+      {
+        "workload": "helper-chain-16",
+        "version": "head",
+        "instructions": 55556015
+      }
+    ]
+  }
+}

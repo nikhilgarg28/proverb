@@ -6,14 +6,18 @@
 //! are checked in parallel. What this stage does and leaves to later
 //! stages is written out in `TYPES.md`.
 
+mod associated;
 mod check;
 pub mod codes;
+mod coherence;
 mod foreign;
 pub mod items;
+mod queries;
 pub mod ty;
 
-pub use check::{Body, BodyLocal};
-pub use items::{AdtKind, AdtSig, FnId, FnSig, ImplId, ImplSig, Mode, Sigs};
+pub use check::{Body, BodyCall, BodyLocal};
+pub use items::{AdtKind, AdtSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs};
+pub use queries::class_evidence;
 pub use ty::{IntTy, Kind, List, Std, Ty, View};
 
 use items::Reader;
@@ -71,6 +75,9 @@ fn run(
     let mut sigs = items::collect(resolved, threads);
     sigs.target = target;
     let reader = Reader { resolved };
+    let (cycle_errors, rejected) = associated::cycles(&reader, &sigs);
+    sigs.diags.extend(cycle_errors);
+    sigs.invalid_associated_traits = rejected;
     let foreign = foreign::Values::new(&sigs);
     let cx = check::Cx {
         foreign: &foreign,
@@ -93,6 +100,7 @@ fn run(
     for (file, d) in classes(&cx.reader, &sigs)
         .into_iter()
         .chain(own_clashes(&cx.reader, &sigs))
+        .chain(coherence::check(&cx.reader, &sigs))
         .chain(foreign::types(&cx.reader, &foreign))
     {
         files[file.0 as usize].diags.push(d);
@@ -363,7 +371,7 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         let mut seen: Vec<&items::FnSig> = Vec::new();
         for imp in impls {
             let imp = &sigs.impls[imp.0 as usize];
-            if world.file(imp.file).module != module {
+            if world.file(imp.file).module != module || imp.interface.is_some() {
                 continue;
             }
             for f in &imp.methods {
@@ -391,7 +399,7 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                             )
                         };
                         d = d
-                            .note("the methods of a type's `impl` blocks in its own module, a trait's included, are all callable as `x.name(..)`, so their names must differ")
+                            .note("ordinary methods in the type's own module must have distinct names; trait members retain their trait application identity")
                             .help("rename one of them");
                         out.push((f.file, d));
                     }

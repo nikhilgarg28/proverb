@@ -929,6 +929,10 @@ partial def visit (n : Nat) : M Unit := do
   match f.kind n with
   | "PathExpr" => segPath n
   | "PathType" => segPath n true
+  | "QualifiedExpr" | "QualifiedType" =>
+    for c in f.children n do
+      if f.kind c == "Ident" then use c .member
+      else if !f.isToken c then visit c
   | "TakeExpr" =>
     for child in f.nodes n do
       if f.kind child == "CallExpr" then

@@ -1,0 +1,14 @@
+//~ question: Is a field of a type parameter rejected, though every caller passes a struct that has it?
+//~ spec: core.check.generic
+//~ rfc: 0007
+
+struct Pair { a: u32, b: u32 }
+
+fn first<T>(x: &T) -> u32 {
+    x.a //~ error[P0203]: T is a type parameter and has no fields
+}
+
+fn main() -> u32 {
+    let pair = Pair { a: 1, b: 2 };
+    first(&pair)
+}

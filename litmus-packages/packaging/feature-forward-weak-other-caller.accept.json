@@ -1,0 +1,18 @@
+{
+  "question": "Does another package building a dependency leave this optional edge disabled?",
+  "spec": [
+    "cfg.feature-forwarding",
+    "cfg.feature-contexts"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/src/lib.prvb": "fn f() { codec::value(); json::value(); }\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[dependencies]\njson={path=\"../json\",optional=true,features=[\"base\"],default-features=false}\n[features]\nsupport=[\"dep:json\"]\nfast=[\"support\",\"json/simd\"]\ndiag=[\"json?/diagnostics\"]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n",
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",features=[\"diag\"]}\njson={path=\"../json\",default-features=false}\n",
+    "app/scenario.txt": "The root directly builds json with no features. codec enables diag but not support, so its optional json edge remains inactive and cannot forward diagnostics or base. Require json feature set empty, despite json being present elsewhere in the same target graph. Key weak activation by consuming package and requirement, not merely by globally selected dependency instance.\n"
+  }
+}

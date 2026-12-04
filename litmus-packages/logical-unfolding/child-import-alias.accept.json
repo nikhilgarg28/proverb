@@ -1,0 +1,14 @@
+{
+  "question": "Does an imported alias preserve receiver identity while inheriting ancestor body access?",
+  "spec": [
+    "logic.unfold.context",
+    "logic.unfold.lookup"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/owner/main.prvb": "pub struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\n",
+    "app/owner/child/main.prvb": "use app::owner::S as Alias;\nimpl Alias { logic fn law(n: Nat) -> @(Alias::p(n)) { rewrite Alias::p(n) => (n === n) using unfold!(Alias::p(n)); _ } }\n"
+  }
+}

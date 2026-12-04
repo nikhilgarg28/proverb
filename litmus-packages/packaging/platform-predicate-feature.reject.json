@@ -1,0 +1,19 @@
+{
+  "question": "Does platform-table validation reject feature predicate inputs?",
+  "spec": [
+    "pkg.target-predicate"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[features]\njson=[]\n[target.'cfg(all(windows, feature = \"json\"))'.dependencies]\nhelper={path=\"../helper\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "helper/Proverb.toml": "manifest-version=1\n[package]\nname=\"helper\"\n",
+    "helper/src/lib.prvb": "pub fn value() {}\n",
+    "app/scenario.txt": "Check manifest admission for a Linux target. The helper source/requirement is valid. Reject the predicate even if its table is inactive or another operand is false; source-level cfg permissions do not authorize dependency-table inputs.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "feature is not a platform predicate input"
+  }
+}

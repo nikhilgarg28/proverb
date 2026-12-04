@@ -1,0 +1,18 @@
+{
+  "question": "Does a failed version assertion preserve the explicitly selected snapshot?",
+  "spec": [
+    "pkg.git"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n[dependencies]\ncodec={package=\"acme.dev/codec\",tag=\"v1.4.2\",version=\"^2\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"identity\": \"acme.dev/codec\",\n  \"authorized-repository\": \"https://github.com/acme/codec.git\",\n  \"default-branch\": \"main\",\n  \"branches\": {\n    \"main\": \"1111111111111111111111111111111111111111\"\n  },\n  \"tags\": {\n    \"v1.4.2\": \"1111111111111111111111111111111111111111\",\n    \"v2.0.0\": \"2222222222222222222222222222222222222222\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"[package]\\nname=\\\"codec\\\"\\nversion=\\\"1.4.2\\\"\\nidentity=\\\"acme.dev/codec\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    },\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"[package]\\nname=\\\"codec\\\"\\nidentity=\\\"acme.dev/codec\\\"\\nversion=\\\"2.0.0\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 2u32 }\\n\"\n    }\n  }\n}",
+    "app/scenario.txt": "The selected v1.4.2 tag fails the ^2 assertion even though valid v2.0.0 is offered. A mutation treating version as release search would select v2.0.0 and accept; the correct rule never falls back.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "selected revision declares 1.4.2, which does not satisfy ^2"
+  }
+}

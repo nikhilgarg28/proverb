@@ -1,0 +1,13 @@
+pub extern fn bench(n: u32) -> u32 {
+    assert(n <= 46);
+    let half = n / 2;
+    let mut remaining = half;
+    let mut a = 0u32;
+    let mut b = 1u32;
+    while remaining != 0 {
+        a = a + b;
+        b = a + b;
+        remaining = remaining - 1;
+    }
+    if half * 2 == n { a } else { b }
+}

@@ -1,0 +1,18 @@
+{
+  "question": "Does an unmatched member glob fail rather than silently creating an empty workspace?",
+  "spec": [
+    "pkg.workspace"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n[workspace]\nmembers=[\"missing-*\"]\n",
+    "app/missing/README": "No manifest here.\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "app/scenario.txt": "The missing-* pattern matches no directory; its literal fallback has no Proverb.toml. Correct it to a real member or remove the entry.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "workspace member manifest not found"
+  }
+}

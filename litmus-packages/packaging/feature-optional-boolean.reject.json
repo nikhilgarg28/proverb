@@ -1,0 +1,19 @@
+{
+  "question": "Must optional be Boolean?",
+  "spec": [
+    "pkg.optional-dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\njson={path=\"../json\",optional=\"true\",features=[\"base\"],default-features=false}\n[features]\nsupport=[\"dep:json\"]\nfast=[\"support\",\"json/simd\"]\ndiag=[\"json?/diagnostics\"]\n",
+    "app/src/lib.prvb": "#[cfg(feature=\"support\")]\nfn f() { json::value(); }\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Reject at manifest admission before graph selection; all referenced feature and dependency names exist.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "optional must be a Boolean"
+  }
+}

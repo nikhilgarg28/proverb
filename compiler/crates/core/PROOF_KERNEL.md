@@ -1,0 +1,240 @@
+# Explicit proof terms
+
+`proof_kernel` checks typed dependent expressions independently of the frontend.
+`CheckedLogicEnv` admits a sequence of definitions only after checking each type
+and body. `CheckedTerm` owns the checked term and type and identifies that exact
+immutable environment. A copied or changed request is unchecked input. `CheckedProof` additionally
+requires that its expected type has sort Prop. Consumers must still match the
+exact expected proposition and local context, not only environment identity.
+Consuming `with_definition` admits one new definition without rechecking the
+prefix. Certificates keep their old declaration snapshot; extension cannot
+retroactively change what an existing certificate proves.
+
+Terms use de Bruijn binders and concrete universe levels. The current vocabulary
+contains sorts, dependent functions, lambdas, applications, lets, unbounded
+natural literals and a fixed logical prelude. The prelude includes Nat/Bool
+constructors and recursors, their represented operations, propositional
+constructors/eliminators, natural order, dependent pairs and equality transport. User constants require bodies;
+there are no user axioms, metavariables or unchecked recursive declarations.
+Opaque definitions are checked before their bodies become unavailable to
+conversion. Definitions must be supplied in dependency order; recursion must
+already be represented by a checked eliminator.
+
+Conversion includes beta, let and transparent-definition reduction, the modeled
+constructor/recursor equations, function/record eta and proof irrelevance at the same
+proposition. Context-dependent equality transport reductions are not cached
+across different binder telescopes. Interning, normalization and successful inference caches are private to an environment.
+Inference keys contain the complete binder telescope, term and reduction mode;
+no result from another scope or source-comparison mode can authorize a check.
+Changing a declaration requires another environment. Natural literals serialize
+as decimal strings, avoiding a machine-width limit on the logical domain.
+
+`cargo xtask diff-proof --fuzz 2000` sends exactly the same definition sequence,
+term and claimed type to Lean's actual kernel. Build its executable with
+`cd lean && lake build proof-kernel`. The adapter admits only the fixed prelude
+names and uses checked declaration admission, `Lean.Kernel.check` and definitional
+equality. It does not introduce `sorry`, call a tactic or accept a search verdict.
+The comparison includes positive dependent derivations, targeted negative cases
+and arbitrary small syntax; every Rust-accepted case is checked again by Lean.
+
+Programs carry `logical_definitions`. Core admission checks every type and
+body, including unused definitions, before runtime functions. The Lean core
+entry requires an actual kernel environment when this field is nonempty; it
+fails closed when one was not supplied. Runtime erasure reuses normal core
+admission and gives logical definitions no runtime entry.
+
+The untrusted `seal` builder groups a file's definitions by dependencies in
+their types and bodies, packaging each connected group into a checked opaque
+pair. Unrelated definitions do not inflate one another's dependent interfaces.
+Exports are transparent projections of that
+opaque value. An exported law retains its exact relationship to the exported
+function without making the function's body available to clients. Neither
+field order nor a supplied universe annotation grants authority. Checked
+transparent suffix abbreviations share projection chains between exports;
+they still end at the same opaque root. Suffix type annotations still grow
+with the dependent interface, so this is not a linear-size guarantee.
+
+Source elaboration currently uses this path for standalone pure logical
+definitions, including explicit `Logical + Copy` parameters at `Sort 1`,
+in the represented vocabulary. Source universe-polymorphic declarations and
+general trait evidence are not implemented by that slice. The comparison includes the
+exact environment emitted from a source fixture with a dependent exported law
+and a client in another file. Source calls and body typing are not independently
+elaborated by the Lean frontend reference yet; kernel rechecking is not a
+source-to-core preservation proof.
+
+Runtime functions can carry a typed postcondition predicate and an explicit
+certificate. A separate symbolic pass derives the obligation from the actual
+scalar body: entry snapshots stay fixed across assignment, Boolean branches
+add only the actual test's equality, and direct calls introduce a fresh result
+and the callee's exact typed guarantee. Every callee's body certificate is also
+checked. The existing ownership/type checker still validates the runtime body.
+The predicate's type and the certificate's proposition are checked independently;
+an arbitrary well-typed value cannot serve as a certificate. These guarantees
+also preserve the existing ban on taking a contracted function's address.
+
+This fragment supports unsigned integer and Boolean models, value/shared scalar
+parameters, abstract generic model parameters, straight-line statements, Boolean
+branches and ordinary/direct generic/trait-member typed calls.
+It rejects mutable/resource contracts, mixed legacy contracts,
+unsupported statements and missing bodies. Source elaboration currently selects
+it for a guarantee containing a resolved pure logical call or a deferred trait
+member call. The latter's actual logical declaration is resolved on this path. The complete
+selected guarantee must check; failure never falls back to legacy search.
+Source definitions become opaque before subsequent source checking. The untrusted
+`unfold` builder pairs each supplied definition with its pointwise equality to
+the body; ordinary kernel admission checks the pair constructor and all universe
+annotations. Explicit source unfolding expressions return that equality as an ordinary proof.
+Standard equality helpers and explicit rewrites use checked `Eq.rec` transport. No reduction rule, assumed equation or runtime state is added.
+The internal equation is unavailable to ordinary source naming or automatic law
+enumeration. Core kernel acceptance establishes mathematical validity, not
+source module authority; that policy is separately checked in the frontend.
+These runtime certificates express partial correctness at returns. They do
+not establish termination and cannot be used as total logical definitions.
+Source trait contracts support value/shared receivers and recursive runtime
+calls. Checked predicate declarations are scheduled before body certificates;
+every present runtime body must still prove its declared guarantee. Pure logical
+bodies cannot use that scheduling to justify a cycle. Generic implementation certificates instantiate their own checked model/evidence arguments.
+The legacy `Term`/`Search` path remains a
+separate scaffold, and its successes are not certificates from this kernel.
+General user inductives, universe parameters and integer logical operations
+remain outside this vocabulary. Structural/measured source recursion requires
+checked elaboration into eliminators, not a self-assumed logical constant.
+
+
+Logical trait interfaces carry a checked type or a family of types. Explicit
+`logical_models` binders name Self or ordinary trait parameters; each concrete
+implementation witness is checked against that family's application to the
+corresponding models. Both core checkers validate unused declarations, missing
+or extraneous evidence, model binder identity and order, and the actual dependent
+proof. This evidence is erased and is not a runtime dictionary field. Model
+types do not identify implementations: unsigned integers share Nat models while
+retaining distinct declaration/application identities.
+
+The source fragment supports Self-dependent models for unsigned integers and
+Boolean values, dependent logical member signatures, checked defaults, and
+explicit model/evidence parameters on logical helpers. Signature dependencies
+determine member order, independent of source declaration order. Defaults bind
+the members their signatures and bodies require, including transitive signature
+dependencies; their checked templates instantiate without reopening private
+helper bodies. Exact implementation signatures substitute Self's model and prior
+members while preserving declaration structure. Concrete and generic callers
+still see opaque trait operations, including in the implementation file. The owner-authorized RFC 0008 access rule permits explicit equations in the
+matching implementation/module context; obtaining one does not make the body
+transparent.
+
+The generated comparison corpus includes dependent operation/law pairs, concrete
+receiver and ordinary trait-argument models, and independent value, proof, family
+and metadata mutations. A two-model Bool/Nat fixture rejects swapped binders.
+Exact source-emitted definitions and witnesses are also rechecked by Lean's actual
+kernel. These comparisons are not a source-to-core preservation proof.
+
+Trait/member ordinary or logical parameters in source logical interfaces,
+associated/aggregate models, general source
+type aliases and resource inputs remain integration work. A source type parameter with
+both a pure logical carrier and trait evidence remains outside this fragment.
+The default demand scan conservatively requires a full witness when an ordinary
+helper takes abstract Self as an argument; ModelOf<Self> consumes no witness.
+Selecting a cyclic implementation witness rejects. The declaration-level boundary
+for an unused self-calling logical default is recorded separately in
+`issues/unused-logical-default-recursion.md`; no full source-totality claim is made.
+
+Generic runtime certificates quantify one abstract Sort 1 model for every ordinary
+type parameter. Explicit `models` arguments apply the closed predicate and
+certificate; type substitution retains them through specialization. Abstract
+models are not assigned Nat, Bool or a shared layout identity. The current
+concrete model bridge covers unsigned integers and Bool. Every typed generic
+body is checked before dictionary compilation, and specialized certificates are
+checked again. Generic calls instantiate checked declarations, with fresh result
+and guarantee binders; call and branch binders shift model terms as well as value
+terms. Explicit whole-local disposal empties its model value without changing
+entry captures; the ownership checker still requires Discard evidence.
+
+The generated certificate corpus varies model telescopes, model positions and
+which input is promised/returned. These are additional planted checks, not a
+source-to-core theorem. Aggregate and associated models, mutable/resource
+contracts, generic runtime implementation proof adaptation and totality remain separate work.
+
+Runtime certificates may request logical witnesses by full trait application.
+The generic scope quantifies witnesses only from its declared bounds, then
+applies the closed predicate and certificate to the requested models/evidence.
+An exact declared bound takes precedence over a concrete implementation even
+when its receiver is concrete. Missing, unknown or exchanged evidence rejects;
+equal model types never identify distinct witnesses. Concrete calls select an
+independently checked implementation witness. Calls and branches shift evidence
+binders alongside models and values. Release specialization applies concrete
+models and witnesses before dropping generic metadata, then rechecks the result.
+
+Source ordinary generic certificates support receiver bounds without trait
+arguments, including direct/qualified logical member guarantees and logical
+helper calls. Proof search can project a declared law or apply a one-argument
+law to an available value, checking every candidate in the kernel. Runtime call
+dependencies include their instantiated concrete witnesses even for inferred
+type arguments and when no source guarantee names that witness. The concrete
+source forwarding fixture checks and runs through both profiles/backends.
+Logical implementation-body opacity is unchanged. General trait-argument bounds,
+aggregate/indexed runtime implementation contracts and arbitrary law-application search remain work.
+
+Core trait members may declare typed predicates. Required declarations check
+that predicate's type; their `proof` field is inert because there is no body to
+certify. Every supplied implementation and default must separately prove its
+predicate against its actual body, including unused members. Exact conformance
+compares model arguments, evidence applications and predicate structure after
+substitution and binder renaming; certificate terms are private implementation
+artifacts. A trait call exposes the declared predicate, including on a concrete
+receiver. The source bridge supports closed implementations and ordinary generic
+callers with value/shared receivers, including declared logical operations.
+A certificate may supply separate `proof_arguments`; these are substituted and
+selected in the implementation/member scope, then kernel-checked against the
+obligation of the unchanged public predicate and actual body. They do not become
+caller assumptions. Release discharges these arguments before removing generic
+declarations. Source static generic implementations and member-owned parameters
+use this path; aggregate model values and indexed evidence remain gaps.
+
+Unused model parameters may be removed from a source predicate only when its
+complete remaining term and binder domains do not mention them. A certificate
+parameter is removed only when both its checked value and independently derived
+obligation omit it. The rebuilt declaration is checked normally. This permits
+static inherited defaults on aggregate receivers without inventing a dummy model;
+it does not supply an aggregate value model.
+
+Source proof search also builds checked conjunction projections, applications of
+declared implications, and Boolean constructor discrimination from Bool.rec and
+Eq.rec. Non-rigid candidate types still undergo conversion, including proof
+irrelevance. The source generic max uses the comparison's branch guarantees and
+the trait's reflexivity law; Bool and u32 instances execute through both profiles
+and backends. Primitive u32/Bool eq, ne and lt contribute exact true/false
+relations over their actual captured operands. Static local types are retained
+separately from model values; a later write cannot change an earlier fact or
+reuse the entry value for a new comparison. Existing runtime type/ownership
+checks still apply. Signed and other-width comparison certificates remain work.
+
+Natural strict-order weakening is an ordinary proof built with Nat.le.rec,
+rechecked by both kernels. It can be used after a declared implication and before
+or after an explicit equation rewrite. Search filters use only incompatible fixed
+constructor heads; they never require syntactic equality of arguments or levels.
+The comparison-certificate generator independently varies operation, type,
+operands, overwrite order, returned result, call continuation and proof validity.
+These checks do not complete the remaining generic model bridge.
+
+Generic logical witnesses quantify one model for each ordinary implementation
+parameter, then one evidence value for each distinct declared logical bound.
+Deduplication precedes instantiation: two declaration slots remain distinct when
+their actual applications coincide. Witness validation, selection and runtime
+certificates share that scope builder. Model-dependent interfaces retain exact
+model/evidence order, and every implementation witness checks even if unused.
+
+Selection validates coherence and size-change termination before recursive
+queries, checks the unique candidate's class/bound/index requirements, and uses
+exact declared evidence first. An inherited or normalized bound without a
+represented proof path reports a gap; it never falls back to a concrete witness.
+Associated equality and indexed witness telescopes remain unsupported. Ordinary
+trait arguments are represented in core; the source logical interface still has
+its separately documented parameter limitations.
+
+Witness selection constructs a checked let DAG. Completed evidence queries cache
+by full application and declared scope; in-progress and failed results never
+become evidence. This avoids expanding an acyclic diamond into an exponential
+proof tree. The independent Lean model constructs and checks the same logical
+obligation without trusting Rust's caches. Differential agreement remains a test,
+not a preservation theorem.

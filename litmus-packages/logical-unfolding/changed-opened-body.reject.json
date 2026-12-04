@@ -1,0 +1,18 @@
+{
+  "question": "Does changing the opened body require proving its actual new equation?",
+  "spec": [
+    "logic.unfold.checked",
+    "logic.unfold.dependencies",
+    "mod.check"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "struct S {}\nimpl S { logic fn p(n: Nat) -> Prop { n === n + 1 } logic fn law(n: Nat) -> @(Self::p(n)) { rewrite Self::p(n) => (n === n + 1) using unfold!(Self::p(n)); _ } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

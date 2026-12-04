@@ -1,0 +1,19 @@
+{
+  "question": "Can associated definitions distinguish otherwise identical trait implementations?",
+  "spec": [
+    "mod.coherence",
+    "gen.impl.coherence"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n[dependencies]\nwire={path=\"../wire\",public=true}\n",
+    "app/src/lib.prvb": "pub struct Local {}\nimpl wire::Values for Local { type Item = u32; fn number(&self) -> u32 { 1u32 } }\nimpl wire::Values for Local { type Item = bool; fn number(&self) -> u32 { 2u32 } }\n",
+    "wire/Proverb.toml": "[package]\nname=\"wire\"\n",
+    "wire/src/lib.prvb": "pub trait Values { type Item; fn number(&self) -> u32; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "duplicate trait implementation"
+  }
+}

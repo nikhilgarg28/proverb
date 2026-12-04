@@ -1,0 +1,19 @@
+{
+  "question": "Are host and target requests separate even when their platforms coincide?",
+  "spec": [
+    "cfg.feature-contexts",
+    "cfg.identity"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\"}\n",
+    "app/src/lib.prvb": "pub fn target() { codec::target_only(); }\n",
+    "tool/Proverb.toml": "manifest-version=1\n[package]\nname=\"tool\"\n[dependencies]\ncodec={path=\"../codec\",features=[\"json\"]}\n",
+    "tool/src/lib.prvb": "pub fn host() { codec::json(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\njson=[]\n",
+    "codec/src/lib.prvb": "#[cfg(not(feature = \"json\"))]\npub fn value() -> u32 { 1u32 }\n#[cfg(feature = \"json\")]\npub fn value() -> u32 { 2u32 }\n#[cfg(feature = \"json\")]\npub fn json() {}\n#[cfg(not(feature = \"json\"))]\npub fn target_only() {}\n",
+    "app/context-input.json": "{\"roots\": [{\"package\": \"app\", \"role\": \"target\", \"platform\": \"x86_64-unknown-linux-gnu\"}, {\"package\": \"tool\", \"role\": \"host\", \"platform\": \"x86_64-unknown-linux-gnu\"}]}\n",
+    "app/scenario.txt": "This is a resolver-boundary scenario. Supply context-input.json as synthetic role assignments to the future resolver unit-test harness, after root/role selection; it is not a new Proverb manifest field, CLI or build-hook syntax. Resolve the ordinary manifest edges of both roots in one validation graph. The host tool and its transitive codec requests have host role even on this native build where platform triples coincide. Require host codec {json}, target codec {}, and successful checking of both callers against the appropriate codec artifact. Forbid one command-wide feature union or substituting an incompatible host artifact for target. Repeat with the target platform aarch64-unknown-linux-gnu and the host unchanged; require the same separation. P19 must separately supply any real host-tool entry mechanism. No hook or cross-platform execution is claimed.\n"
+  }
+}

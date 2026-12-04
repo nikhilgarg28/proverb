@@ -1,0 +1,19 @@
+{
+  "question": "Can each crate declare the same dependency key independently after removing the shared entry?",
+  "spec": [
+    "pkg.crate.dependency-keys",
+    "pkg.crate.dependencies",
+    "cfg.features",
+    "cfg.feature-contexts"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib.dependencies]\ncodec={path=\"../codec\",default-features=false}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\ncodec={path=\"../codec\",features=[\"simd\"],default-features=false}\n",
+    "app/src/lib.prvb": "pub fn value() { codec::plain(); }\n",
+    "app/src/bin/tool.prvb": "fn main() { app::value(); codec::plain(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nsimd=[]\n",
+    "codec/src/lib.prvb": "pub fn plain() {}\n#[cfg(feature=\"simd\")]\npub fn simd() {}\n",
+    "app/scenario.txt": "Select only the library: codec has an empty feature set. Select tool: its own-library app edge also builds the library, and both codec requests share one instance/context, enabling simd for that shared build. The library direct request is still empty; there is no per-crate configured copy. Both sources are valid in either feature set. Keeping the old shared declaration would be a duplicate; rejecting equal keys in distinct local tables would incorrectly reject this repaired case.\n"
+  }
+}

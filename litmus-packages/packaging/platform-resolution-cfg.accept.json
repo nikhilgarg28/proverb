@@ -1,0 +1,18 @@
+{
+  "question": "Do inactive exact cfg requests stay out of current build consistency checks?",
+  "spec": [
+    "pkg.resolve.platforms",
+    "cfg.inputs",
+    "pkg.resolve"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncommon={package=\"acme.dev/common\",version=\"^1\",cfg=['backend=\"scalar\"']}\n[target.'cfg(windows)'.dependencies]\nwindows_helper={path=\"../windows_helper\"}\n",
+    "app/src/lib.prvb": "fn f() { common::value(); }\n",
+    "windows_helper/Proverb.toml": "manifest-version=1\n[package]\nname=\"windows_helper\"\n[dependencies]\ncommon={package=\"acme.dev/common\",version=\"=1.4.0\",cfg=['backend=\"vector\"']}\n",
+    "windows_helper/src/lib.prvb": "pub fn value() { common::value(); }\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"authorized-repository\": \"https://github.com/acme/common.git\",\n  \"tags\": {\n    \"v1.4.0\": \"1111111111111111111111111111111111111111\",\n    \"v1.8.0\": \"2222222222222222222222222222222222222222\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"1.4.0\\\"\\n[cfg.values]\\nbackend=[\\\"scalar\\\",\\\"vector\\\"]\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    },\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"1.8.0\\\"\\n[cfg.values]\\nbackend=[\\\"scalar\\\",\\\"vector\\\"]\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    }\n  }\n}\n",
+    "app/scenario.txt": "Select app library on Linux. Shared version resolution must choose common 1.4.0 because of helper, while the Linux build receives only the active exact cfg request backend=scalar. The off-platform vector request must not create a Linux exact-cfg conflict or a second instance. A separate Windows build activates both requests and must reject their existing cfg.inputs disagreement. All names/values are declared in candidate metadata. Across-platform version resolution is not across-platform cfg/proof checking. Future observations only.\n"
+  }
+}

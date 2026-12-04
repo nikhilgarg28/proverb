@@ -1,0 +1,855 @@
+//! Derive typed obligations from actual runtime code, then check explicit
+//! certificates. Branches and typed direct calls bind only their actual facts.
+//! This fragment is deliberately separate from boolean search.
+//! It complements normal ownership/type checks; unsupported bodies fail closed.
+use crate::logical_witness::Scope;
+use crate::proof_kernel::{CheckedLogicEnv, Term};
+use crate::syntax::{FnDecl, Mode, Operand, Place, Stmt, Ty, TypeParameter, TypedPostcondition};
+use std::collections::HashMap;
+
+type Result<T> = std::result::Result<T, String>;
+type Models = HashMap<String, Term>;
+#[derive(Clone)]
+struct Local {
+    ty: Ty,
+    value: Option<Term>,
+}
+type Locals = HashMap<String, Local>;
+type Evidence = Vec<(crate::TraitApplication, Term)>;
+
+#[derive(Clone, Copy, Default)]
+struct Declarations<'a> {
+    traits: &'a [crate::TraitDecl],
+    program: Option<&'a crate::Program>,
+    parameters: &'a [TypeParameter],
+    bounds: &'a [crate::TraitApplication],
+}
+impl<'a> From<&'a crate::Program> for Declarations<'a> {
+    fn from(p: &'a crate::Program) -> Self {
+        Self {
+            traits: &p.generics.traits,
+            program: Some(p),
+            parameters: &[],
+            bounds: &[],
+        }
+    }
+}
+impl Declarations<'_> {
+    fn witness(
+        &self,
+        models: &Models,
+        evidence: &Evidence,
+        application: &crate::TraitApplication,
+    ) -> Result<Term> {
+        if let Some((_, value)) = evidence.iter().find(|(a, _)| a == application) {
+            return Ok(value.clone());
+        }
+        let p = self
+            .program
+            .ok_or("no program for logical witness selection")?;
+        let scope = crate::generics::environment::Scope {
+            parameters: self.parameters.to_vec(),
+            bounds: self.bounds.to_vec(),
+            ..Default::default()
+        };
+        crate::logical_witness::selected(p, &scope, models, evidence, application)
+    }
+    fn apply(
+        &self,
+        models: &Models,
+        evidence: &Evidence,
+        post: &TypedPostcondition,
+        term: &Term,
+    ) -> Result<Term> {
+        self.apply_arguments(models, evidence, &post.models, &post.evidence, term)
+    }
+    fn apply_arguments(
+        &self,
+        models: &Models,
+        evidence: &Evidence,
+        arguments: &[Ty],
+        bounds: &[crate::TraitApplication],
+        term: &Term,
+    ) -> Result<Term> {
+        let initial = apply_models(models, arguments, term)?;
+        bounds.iter().try_fold(initial, |term, a| {
+            Ok(app(term, self.witness(models, evidence, a)?))
+        })
+    }
+}
+fn shift_evidence(evidence: &Evidence) -> Result<Evidence> {
+    evidence
+        .iter()
+        .map(|(a, t)| Ok((a.clone(), shift(t, 0)?)))
+        .collect()
+}
+fn c(name: &str) -> Term {
+    Term::Constant {
+        name: name.into(),
+        levels: vec![],
+    }
+}
+fn pi(domain: Term, body: Term) -> Term {
+    Term::Pi {
+        domain: Box::new(domain),
+        body: Box::new(body),
+    }
+}
+fn model_type(models: &Models, ty: &Ty) -> Result<Term> {
+    match ty {
+        Ty::Param(name) => models
+            .get(name)
+            .cloned()
+            .ok_or("typed postcondition: unbound model parameter".into()),
+        Ty::Int(_) | Ty::TargetInt(_, false) => Ok(c("Nat")),
+        Ty::Bool => Ok(c("Bool")),
+        _ => Err("typed postcondition: this runtime model type is not represented".into()),
+    }
+}
+fn value(locals: &Locals, operand: &Operand) -> Result<Term> {
+    match operand {
+        Operand::Copy(Place::Loc(x)) | Operand::Move(Place::Loc(x)) => locals
+            .get(x)
+            .and_then(|local| local.value.clone())
+            .ok_or_else(|| format!("typed postcondition: {x} has no model value")),
+        Operand::Nat(n) => Ok(Term::Nat {
+            value: n.to_string(),
+        }),
+        Operand::Integer(_, false, n) | Operand::TargetInteger(_, false, n) => {
+            if n.starts_with('-') {
+                Err("typed postcondition: negative unsigned literal".into())
+            } else {
+                Ok(Term::Nat { value: n.clone() })
+            }
+        }
+        Operand::Bool(b) => Ok(c(if *b { "Bool.true" } else { "Bool.false" })),
+        _ => Err("typed postcondition: this operand is not represented".into()),
+    }
+}
+fn app(f: Term, arg: Term) -> Term {
+    Term::App {
+        r#fn: Box::new(f),
+        arg: Box::new(arg),
+    }
+}
+fn shift(t: &Term, depth: u32) -> Result<Term> {
+    Ok(match t {
+        Term::Bound { index } if *index >= depth => Term::Bound {
+            index: index
+                .checked_add(1)
+                .ok_or("typed postcondition: binder overflow")?,
+        },
+        Term::App { r#fn, arg } => app(shift(r#fn, depth)?, shift(arg, depth)?),
+        Term::Lam { domain, body } => Term::Lam {
+            domain: Box::new(shift(domain, depth)?),
+            body: Box::new(shift(body, depth + 1)?),
+        },
+        Term::Pi { domain, body } => pi(shift(domain, depth)?, shift(body, depth + 1)?),
+        Term::LetE {
+            r#type,
+            value,
+            body,
+        } => Term::LetE {
+            r#type: Box::new(shift(r#type, depth)?),
+            value: Box::new(shift(value, depth)?),
+            body: Box::new(shift(body, depth + 1)?),
+        },
+        _ => t.clone(),
+    })
+}
+fn shifted(locals: &Locals) -> Result<Locals> {
+    locals
+        .iter()
+        .map(|(n, local)| {
+            Ok((
+                n.clone(),
+                Local {
+                    ty: local.ty.clone(),
+                    value: local.value.as_ref().map(|t| shift(t, 0)).transpose()?,
+                },
+            ))
+        })
+        .collect()
+}
+fn operand_type(locals: &Locals, operand: &Operand) -> Result<Ty> {
+    match operand {
+        Operand::Copy(Place::Loc(name)) | Operand::Move(Place::Loc(name)) => locals
+            .get(name)
+            .map(|local| local.ty.clone())
+            .ok_or("typed postcondition: undeclared comparison operand".into()),
+        Operand::Nat(_) => Ok(Ty::Int(32)),
+        Operand::Integer(width, signed, _) => Ok(if *signed {
+            Ty::SInt(*width)
+        } else {
+            Ty::Int(*width)
+        }),
+        Operand::TargetInteger(width, signed, _) => Ok(Ty::TargetInt(*width, *signed)),
+        Operand::Bool(_) => Ok(Ty::Bool),
+        _ => Err("typed postcondition: this comparison operand is not represented".into()),
+    }
+}
+fn equality(model: Term, left: Term, right: Term) -> Term {
+    [model, left, right].into_iter().fold(
+        Term::Constant {
+            name: "Eq".into(),
+            levels: vec![1],
+        },
+        app,
+    )
+}
+fn implies(premise: Term, conclusion: Term) -> Result<Term> {
+    Ok(pi(premise, shift(&conclusion, 0)?))
+}
+fn conjunction(left: Term, right: Term) -> Term {
+    app(app(c("And"), left), right)
+}
+fn less_equal(left: Term, right: Term) -> Term {
+    app(app(c("Nat.le"), left), right)
+}
+/// The relation comes from the represented primitive and its actual operands.
+/// Result and relation binders are erased; they are not runtime proof objects.
+fn comparison_facts(op: &str, ty: &Ty, left: Term, right: Term, result: Term) -> Result<Term> {
+    let model = match ty {
+        Ty::Int(32) => c("Nat"),
+        Ty::Bool => c("Bool"),
+        _ => {
+            return Err(
+                "typed postcondition: this primitive comparison type is not represented".into(),
+            );
+        }
+    };
+    let equal = equality(model, left.clone(), right.clone());
+    let (positive, negative) = match op {
+        "eq" => (equal.clone(), implies(equal, c("False"))?),
+        "ne" => (implies(equal.clone(), c("False"))?, equal),
+        "lt" if *ty == Ty::Bool => {
+            let relation = conjunction(
+                equality(c("Bool"), left, c("Bool.false")),
+                equality(c("Bool"), right, c("Bool.true")),
+            );
+            (relation.clone(), implies(relation, c("False"))?)
+        }
+        "lt" => (
+            less_equal(app(c("Nat.succ"), left.clone()), right.clone()),
+            less_equal(right, left),
+        ),
+        _ => return Err("typed postcondition: this primitive is not represented".into()),
+    };
+    Ok(conjunction(
+        implies(
+            equality(c("Bool"), result.clone(), c("Bool.true")),
+            positive,
+        )?,
+        implies(equality(c("Bool"), result, c("Bool.false")), negative)?,
+    ))
+}
+
+struct Derivation<'a> {
+    functions: &'a [FnDecl],
+    generic_functions: &'a [crate::GenericFnDecl],
+    post: Term,
+    models: Models,
+    evidence: Evidence,
+    declarations: Declarations<'a>,
+}
+impl Derivation<'_> {
+    fn shifted(&self) -> Result<Self> {
+        Ok(Self {
+            functions: self.functions,
+            generic_functions: self.generic_functions,
+            post: shift(&self.post, 0)?,
+            models: shift_models(&self.models)?,
+            evidence: shift_evidence(&self.evidence)?,
+            declarations: self.declarations,
+        })
+    }
+    fn body(&self, locals: &mut Locals, inputs: &[Term], code: &[&Stmt]) -> Result<Term> {
+        let Some((statement, rest)) = code.split_first() else {
+            return Err("typed postcondition: the body does not return a value".into());
+        };
+        match statement {
+            Stmt::Skip => {}
+            Stmt::Block(statements) => {
+                let mut code = statements.iter().collect::<Vec<_>>();
+                code.extend_from_slice(rest);
+                return self.body(locals, inputs, &code);
+            }
+            Stmt::Var(name, ty) => {
+                model_type(&self.models, ty)?;
+                if locals.contains_key(name) {
+                    return Err(format!("typed postcondition: duplicate local {name}"));
+                }
+                locals.insert(
+                    name.clone(),
+                    Local {
+                        ty: ty.clone(),
+                        value: None,
+                    },
+                );
+            }
+            Stmt::Assign(Place::Loc(name), crate::RVal::Use(operand)) => {
+                if !locals.contains_key(name) {
+                    return Err(format!("typed postcondition: undeclared local {name}"));
+                }
+                let value = value(locals, operand)?;
+                locals.get_mut(name).unwrap().value = Some(value);
+            }
+            Stmt::Assign(Place::Loc(name), crate::RVal::Prim(op, left, right)) => {
+                if locals.get(name).is_none_or(|local| local.ty != Ty::Bool) {
+                    return Err("typed postcondition: comparison destination must be bool".into());
+                }
+                let ty = operand_type(locals, left)?;
+                if ty != operand_type(locals, right)? {
+                    return Err("typed postcondition: comparison operand types differ".into());
+                }
+                let facts = comparison_facts(
+                    op,
+                    &ty,
+                    shift(&value(locals, left)?, 0)?,
+                    shift(&value(locals, right)?, 0)?,
+                    Term::Bound { index: 0 },
+                )?;
+                let mut next = shifted(locals)?;
+                next.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
+                let inputs = inputs
+                    .iter()
+                    .map(|t| shift(&shift(t, 0)?, 0))
+                    .collect::<Result<Vec<_>>>()?;
+                let goal = self
+                    .shifted()?
+                    .shifted()?
+                    .body(&mut shifted(&next)?, &inputs, rest)?;
+                return Ok(pi(c("Bool"), pi(facts, goal)));
+            }
+            Stmt::Assign(Place::Loc(name), call) => {
+                use std::borrow::Cow;
+                let (callee, arguments) = match call {
+                    crate::RVal::Call(callee, arguments, logical, results)
+                        if logical.is_empty() && results.is_empty() =>
+                    {
+                        (
+                            Cow::Borrowed(
+                                self.functions
+                                    .iter()
+                                    .find(|f| &f.name == callee)
+                                    .ok_or("typed postcondition: unknown callee")?,
+                            ),
+                            arguments,
+                        )
+                    }
+                    crate::RVal::Instance(
+                        crate::CallTarget::Function(name, types, indices),
+                        arguments,
+                        logical,
+                        results,
+                    ) if indices.is_empty() && logical.is_empty() && results.is_empty() => {
+                        let template = self
+                            .generic_functions
+                            .iter()
+                            .find(|g| &g.definition.name == name)
+                            .ok_or("typed postcondition: unknown generic callee")?;
+                        if template.parameters.len() != types.len() {
+                            return Err("typed postcondition: wrong type argument count".into());
+                        }
+                        let substitution = crate::generics::substitute::Substitution {
+                            types: template
+                                .parameters
+                                .iter()
+                                .map(|p| p.name.clone())
+                                .zip(types.iter().cloned())
+                                .collect(),
+                            ..Default::default()
+                        };
+                        (
+                            Cow::Owned(substitution.signature(&template.definition)),
+                            arguments,
+                        )
+                    }
+                    crate::RVal::Instance(
+                        crate::CallTarget::Member(application, name, types, indices),
+                        arguments,
+                        logical,
+                        results,
+                    ) if indices.is_empty() && logical.is_empty() && results.is_empty() => {
+                        let declaration = self
+                            .declarations
+                            .traits
+                            .iter()
+                            .find(|t| t.name == application.name)
+                            .ok_or("typed postcondition: unknown trait")?;
+                        if application.types.len() != declaration.parameters.len()
+                            || !application.indices.is_empty()
+                            || !declaration.indices.is_empty()
+                        {
+                            return Err(
+                                "typed postcondition: this trait application is not represented"
+                                    .into(),
+                            );
+                        }
+                        let declared = declaration
+                            .members
+                            .iter()
+                            .find(|m| &m.definition.name == name)
+                            .ok_or("typed postcondition: unknown trait member")?;
+                        let member =
+                            crate::generics::calls::member_at(declaration, application, declared);
+                        if member.parameters.len() != types.len()
+                            || !member.definition.lparams.is_empty()
+                        {
+                            return Err("typed postcondition: wrong member argument count".into());
+                        }
+                        let substitution = crate::generics::substitute::Substitution {
+                            types: member
+                                .parameters
+                                .iter()
+                                .map(|p| p.name.clone())
+                                .zip(types.iter().cloned())
+                                .collect(),
+                            ..Default::default()
+                        };
+                        (
+                            Cow::Owned(substitution.signature(&member.definition)),
+                            arguments,
+                        )
+                    }
+                    _ => return Err("typed postcondition: this call is not represented".into()),
+                };
+                if !locals.contains_key(name) {
+                    return Err(format!("typed postcondition: undeclared local {name}"));
+                }
+                let contract = callee
+                    .typed_postcondition
+                    .as_ref()
+                    .ok_or("typed postcondition: the callee has no typed guarantee")?;
+                if callee.params.len() != arguments.len() {
+                    return Err("typed postcondition: wrong call arity".into());
+                }
+                let arguments = arguments
+                    .iter()
+                    .map(|arg| match arg {
+                        crate::Arg::Val(o) => value(locals, o),
+                        crate::Arg::Shr(Place::Loc(x)) => {
+                            value(locals, &Operand::Copy(Place::Loc(x.clone())))
+                        }
+                        _ => Err("typed postcondition: mutable or projected call argument".into()),
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let result_type = model_type(&self.models, &callee.ret)?;
+                let arguments = arguments
+                    .iter()
+                    .map(|t| shift(t, 0))
+                    .collect::<Result<Vec<_>>>()?;
+                let guarantee = app(
+                    arguments.into_iter().fold(
+                        shift(
+                            &self.declarations.apply(
+                                &self.models,
+                                &self.evidence,
+                                contract,
+                                &contract.condition,
+                            )?,
+                            0,
+                        )?,
+                        app,
+                    ),
+                    Term::Bound { index: 0 },
+                );
+                let mut next = shifted(locals)?;
+                next.get_mut(name)
+                    .ok_or("typed postcondition: undeclared call destination")?
+                    .value = Some(Term::Bound { index: 0 });
+                let inputs = inputs
+                    .iter()
+                    .map(|t| shift(&shift(t, 0)?, 0))
+                    .collect::<Result<Vec<_>>>()?;
+                let goal = self
+                    .shifted()?
+                    .shifted()?
+                    .body(&mut shifted(&next)?, &inputs, rest)?;
+                return Ok(pi(result_type, pi(guarantee, goal)));
+            }
+            Stmt::Drop(Place::Loc(name)) => {
+                locals
+                    .get_mut(name)
+                    .ok_or("typed postcondition: undeclared disposed local")?
+                    .value = None;
+            }
+            Stmt::End(name) => {
+                locals.remove(name);
+            }
+            Stmt::Ret(operand, permissions) if permissions.is_empty() => {
+                return Ok(app(
+                    inputs.iter().cloned().fold(self.post.clone(), app),
+                    value(locals, operand)?,
+                ));
+            }
+            Stmt::Ite(test, yes, no) => return self.branches(locals, inputs, test, yes, no, rest),
+            Stmt::CaseE(test, arms) => {
+                let yes = arms.iter().find(|a| a.variant == "true");
+                let no = arms.iter().find(|a| a.variant == "false");
+                if arms.len() != 2 || arms.iter().any(|a| !a.binds.is_empty()) {
+                    return Err(
+                        "typed postcondition: only complete boolean branches are represented"
+                            .into(),
+                    );
+                }
+                let (Some(yes), Some(no)) = (yes, no) else {
+                    return Err(
+                        "typed postcondition: only complete boolean branches are represented"
+                            .into(),
+                    );
+                };
+                return self.branches(locals, inputs, test, &yes.body, &no.body, rest);
+            }
+            _ => {
+                return Err(
+                    "typed postcondition: this runtime statement is not represented".into(),
+                );
+            }
+        }
+        self.body(locals, inputs, rest)
+    }
+    fn branches(
+        &self,
+        locals: &Locals,
+        inputs: &[Term],
+        test: &Operand,
+        yes: &Stmt,
+        no: &Stmt,
+        rest: &[&Stmt],
+    ) -> Result<Term> {
+        let test = value(locals, test)?;
+        let branch = |truth, statement| -> Result<Term> {
+            let premise = [
+                c("Bool"),
+                test.clone(),
+                c(if truth { "Bool.true" } else { "Bool.false" }),
+            ]
+            .into_iter()
+            .fold(
+                Term::Constant {
+                    name: "Eq".into(),
+                    levels: vec![1],
+                },
+                app,
+            );
+            let inputs = inputs
+                .iter()
+                .map(|t| shift(t, 0))
+                .collect::<Result<Vec<_>>>()?;
+            let mut code = vec![statement];
+            code.extend_from_slice(rest);
+            let goal = self
+                .shifted()?
+                .body(&mut shifted(locals)?, &inputs, &code)?;
+            Ok(pi(premise, goal))
+        };
+        Ok(app(app(c("And"), branch(true, yes)?), branch(false, no)?))
+    }
+}
+
+fn shift_models(models: &Models) -> Result<Models> {
+    models
+        .iter()
+        .map(|(n, t)| Ok((n.clone(), shift(t, 0)?)))
+        .collect()
+}
+
+fn apply_models(models: &Models, arguments: &[Ty], term: &Term) -> Result<Term> {
+    arguments
+        .iter()
+        .try_fold(term.clone(), |f, t| Ok(app(f, model_type(models, t)?)))
+}
+/// Apply explicit model/evidence arguments under exactly the declared scope.
+/// These remain candidate terms; checking the resulting certificate is required.
+pub fn instantiated_terms(
+    parameters: &[TypeParameter],
+    post: &TypedPostcondition,
+) -> Result<(Term, Term)> {
+    instantiated_terms_scoped(Declarations::default(), parameters, &[], post)
+}
+pub fn instantiated_terms_in(
+    program: &crate::Program,
+    parameters: &[TypeParameter],
+    bounds: &[crate::TraitApplication],
+    post: &TypedPostcondition,
+) -> Result<(Term, Term)> {
+    instantiated_terms_scoped(program.into(), parameters, bounds, post)
+}
+/// Instantiate a declaration's predicate without requesting a body certificate.
+pub fn instantiated_condition_in(
+    program: &crate::Program,
+    parameters: &[TypeParameter],
+    bounds: &[crate::TraitApplication],
+    post: &TypedPostcondition,
+) -> Result<Term> {
+    let declarations = Declarations {
+        parameters,
+        bounds,
+        ..program.into()
+    };
+    let scope = Scope::new(declarations.traits, parameters, bounds)?;
+    Ok(scope.close(
+        declarations.apply(&scope.models, &scope.evidence, post, &post.condition)?,
+        true,
+    ))
+}
+
+fn instantiated_terms_scoped(
+    declarations: Declarations<'_>,
+    parameters: &[TypeParameter],
+    bounds: &[crate::TraitApplication],
+    post: &TypedPostcondition,
+) -> Result<(Term, Term)> {
+    let declarations = Declarations {
+        parameters,
+        bounds,
+        ..declarations
+    };
+    let scope = Scope::new(declarations.traits, parameters, bounds)?;
+    Ok((
+        scope.close(
+            declarations.apply(&scope.models, &scope.evidence, post, &post.condition)?,
+            true,
+        ),
+        scope.close(
+            declarations.apply_arguments(
+                &scope.models,
+                &scope.evidence,
+                post.proof_arguments
+                    .as_ref()
+                    .map_or(&post.models, |a| &a.models),
+                post.proof_arguments
+                    .as_ref()
+                    .map_or(&post.evidence, |a| &a.evidence),
+                &post.proof,
+            )?,
+            true,
+        ),
+    ))
+}
+
+/// Construct the required predicate type and exact certificate obligation.
+/// Entry values retain their identity when a runtime local is overwritten.
+pub fn obligation(
+    functions: &[FnDecl],
+    function: &FnDecl,
+    post: &TypedPostcondition,
+) -> Result<(Term, Term)> {
+    obligation_with_parameters(functions, function, post, &[], &[])
+}
+pub fn obligation_with_parameters(
+    functions: &[FnDecl],
+    function: &FnDecl,
+    post: &TypedPostcondition,
+    parameters: &[TypeParameter],
+    generic_functions: &[crate::GenericFnDecl],
+) -> Result<(Term, Term)> {
+    obligation_scoped(
+        functions,
+        function,
+        post,
+        parameters,
+        generic_functions,
+        Declarations::default(),
+        &[],
+    )
+}
+pub fn obligation_in(
+    program: &crate::Program,
+    function: &FnDecl,
+    post: &TypedPostcondition,
+    parameters: &[TypeParameter],
+    bounds: &[crate::TraitApplication],
+) -> Result<(Term, Term)> {
+    obligation_scoped(
+        &program.fns,
+        function,
+        post,
+        parameters,
+        &program.generics.functions,
+        program.into(),
+        bounds,
+    )
+}
+fn contract_scope(
+    declarations: Declarations<'_>,
+    function: &FnDecl,
+    parameters: &[TypeParameter],
+    bounds: &[crate::TraitApplication],
+) -> Result<(Scope, Vec<Term>, Term, Models)> {
+    if !function.lparams.is_empty()
+        || !function.lresults.is_empty()
+        || !function.needs.is_empty()
+        || !function.needs_p.is_empty()
+        || !function.gives.is_empty()
+        || !function.gives_p.is_empty()
+        || function.ret_mode != Mode::Val
+        || function.params.iter().any(|p| p.mode == Mode::Mut)
+    {
+        return Err("typed postcondition: resources, mutable parameters or mixed contracts are not represented".into());
+    }
+    let scope = Scope::new(declarations.traits, parameters, bounds)?;
+    let mut models = scope.models.clone();
+    let mut domains = Vec::new();
+    for p in &function.params {
+        domains.push(model_type(&models, &p.ty)?);
+        models = shift_models(&models)?;
+    }
+    let result_type = model_type(&models, &function.ret)?;
+    let mut names = std::collections::HashSet::new();
+    if function.params.iter().any(|p| !names.insert(&p.name)) {
+        return Err("typed postcondition: duplicate parameter".into());
+    }
+    Ok((scope, domains, result_type, models))
+}
+
+/// Required trait declarations provide a checked predicate type, not a proof
+/// of an absent body. Supplied implementations and defaults are checked below.
+pub(crate) fn check_declaration(
+    environment: &mut CheckedLogicEnv,
+    program: &crate::Program,
+    function: &FnDecl,
+    parameters: &[TypeParameter],
+    bounds: &[crate::TraitApplication],
+) -> Result<()> {
+    if function.typed_postcondition.is_none() {
+        return Ok(());
+    }
+    let (condition, type_) = declaration_terms_in(program, function, parameters, bounds)?;
+    environment.check(condition, type_).map(|_| ())
+}
+
+/// Export the exact predicate judgement for independent kernel comparison;
+/// a required declaration has no body certificate to manufacture or compare.
+pub fn declaration_terms_in(
+    program: &crate::Program,
+    function: &FnDecl,
+    parameters: &[TypeParameter],
+    bounds: &[crate::TraitApplication],
+) -> Result<(Term, Term)> {
+    let post = function
+        .typed_postcondition
+        .as_ref()
+        .ok_or("no typed predicate")?;
+    let declarations = Declarations {
+        parameters,
+        bounds,
+        ..program.into()
+    };
+    let (scope, domains, result_type, _) =
+        contract_scope(declarations, function, parameters, bounds)?;
+    let type_ = scope.close(
+        domains
+            .iter()
+            .rev()
+            .fold(pi(result_type, Term::Sort { level: 0 }), |body, domain| {
+                pi(domain.clone(), body)
+            }),
+        false,
+    );
+    let condition = declarations.apply(&scope.models, &scope.evidence, post, &post.condition)?;
+    Ok((scope.close(condition, true), type_))
+}
+
+fn obligation_scoped(
+    functions: &[FnDecl],
+    function: &FnDecl,
+    post: &TypedPostcondition,
+    parameters: &[TypeParameter],
+    generic_functions: &[crate::GenericFnDecl],
+    declarations: Declarations<'_>,
+    bounds: &[crate::TraitApplication],
+) -> Result<(Term, Term)> {
+    let declarations = Declarations {
+        parameters,
+        bounds,
+        ..declarations
+    };
+    let (scope, domains, result_type, models) =
+        contract_scope(declarations, function, parameters, bounds)?;
+    let mut evidence = scope.evidence.clone();
+    for _ in &function.params {
+        evidence = shift_evidence(&evidence)?;
+    }
+    let code = function
+        .body
+        .as_ref()
+        .ok_or("typed postcondition: a checked body is required")?;
+    let mut locals = Locals::new();
+    let mut inputs = vec![];
+    for (i, p) in function.params.iter().enumerate() {
+        let index = u32::try_from(function.params.len() - 1 - i)
+            .map_err(|_| "too many runtime parameters")?;
+        let term = Term::Bound { index };
+        if locals
+            .insert(
+                p.name.clone(),
+                Local {
+                    ty: p.ty.clone(),
+                    value: Some(term.clone()),
+                },
+            )
+            .is_some()
+        {
+            return Err(format!("typed postcondition: duplicate local {}", p.name));
+        }
+        inputs.push(term);
+    }
+    let goal = Derivation {
+        functions,
+        generic_functions,
+        post: declarations.apply(&models, &evidence, post, &post.condition)?,
+        models,
+        evidence,
+        declarations,
+    }
+    .body(&mut locals, &inputs, &[code])?;
+    let close = |term| {
+        scope.close(
+            domains
+                .iter()
+                .rev()
+                .fold(term, |body, domain| pi(domain.clone(), body)),
+            false,
+        )
+    };
+    Ok((close(pi(result_type, Term::Sort { level: 0 })), close(goal)))
+}
+
+pub(crate) fn check(
+    environment: &mut CheckedLogicEnv,
+    program: &crate::Program,
+    function: &FnDecl,
+    parameters: &[TypeParameter],
+    bounds: &[crate::TraitApplication],
+) -> Result<()> {
+    let Some(post) = &function.typed_postcondition else {
+        return Ok(());
+    };
+    let (signature, goal) = obligation_in(program, function, post, parameters, bounds)?;
+    let (condition, proof) = instantiated_terms_in(program, parameters, bounds, post)?;
+    environment.check(condition, signature)?;
+    environment.check_proof(proof, goal)?;
+    Ok(())
+}
+
+/// Before release removes generic declarations, close all requested evidence
+/// using the original checked implementation identities. The output still
+/// undergoes ordinary core certificate validation.
+pub(crate) fn discharge_evidence(
+    program: &crate::Program,
+    post: &TypedPostcondition,
+) -> Result<TypedPostcondition> {
+    if post.evidence.is_empty() && post.proof_arguments.is_none() {
+        return Ok(post.clone());
+    }
+    let (condition, proof) = instantiated_terms_in(program, &[], &[], post)?;
+    Ok(TypedPostcondition {
+        models: vec![],
+        evidence: vec![],
+        proof_arguments: None,
+        condition,
+        proof,
+    })
+}

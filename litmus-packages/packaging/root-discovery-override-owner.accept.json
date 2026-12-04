@@ -1,0 +1,22 @@
+{
+  "question": "Does an explicit member selection still use only workspace-root patch candidates?",
+  "spec": [
+    "pkg.workspace.root",
+    "pkg.override"
+  ],
+  "rfc": "0006",
+  "entry": "repo/codec",
+  "files": {
+    "repo/Proverb.toml": "manifest-version=1\n[workspace]\nmembers=[\"codec\", \"transport\"]\n[patch.\"https://github.com/acme/dep.git\"]\ndep={package=\"acme.dev/dep\",path=\"../fork\"}\n",
+    "repo/codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[dependencies]\ndep={package=\"acme.dev/dep\",version=\"^1.0.0\"}\n[patch.\"https://github.com/acme/dep.git\"]\ndep={package=\"acme.dev/dep\",path=\"../../member_fork\"}\n",
+    "repo/codec/src/lib.prvb": "pub fn value() { dep::value(); }\n",
+    "repo/transport/Proverb.toml": "manifest-version=1\n[package]\nname=\"transport\"\n",
+    "repo/transport/src/lib.prvb": "pub fn value() {}\n",
+    "fork/Proverb.toml": "manifest-version=1\n[package]\nname=\"fork\"\nidentity=\"acme.dev/dep\"\nversion=\"1.0.0\"\n",
+    "fork/src/lib.prvb": "pub fn value() {}\n",
+    "member_fork/Proverb.toml": "manifest-version=1\n[package]\nname=\"member_fork\"\nidentity=\"acme.dev/dep\"\nversion=\"1.0.0\"\n",
+    "member_fork/src/lib.prvb": "pub fn value() {}\n",
+    "repo/codec/scenario.txt": "Select codec by cwd or --manifest-path. The owning root repo supplies fork as a same-version candidate, which wins on fresh resolution; the member-local patch is ignored with a warning. Selection provenance identifies repo/fork path relative to the root (the actual package is ../fork). Original-source authority is supplied by remote.json. No forced graph-wide identity replacement is implied.\n",
+    "repo/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"identity\": \"acme.dev/dep\",\n  \"authorized-repository\": \"https://github.com/acme/dep.git\",\n  \"default-branch\": \"main\",\n  \"branches\": {\n    \"main\": \"1111111111111111111111111111111111111111\"\n  },\n  \"tags\": {\n    \"v1.0.0\": \"1111111111111111111111111111111111111111\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"[package]\\nname=\\\"dep\\\"\\nversion=\\\"1.0.0\\\"\\nidentity=\\\"acme.dev/dep\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    }\n  }\n}"
+  }
+}

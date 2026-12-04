@@ -1,0 +1,22 @@
+//~ question: Does a call through a bound reach each type's own implementation?
+//~ spec: gen.impl.coherence, core.check.impl, core.check.trait
+//~ rfc: 0007
+
+trait Side { fn side(&self) -> u32; }
+
+struct Sq { s: u32 }
+struct Rect { w: u32, h: u32 }
+
+impl Side for Sq { fn side(&self) -> u32 { self.s } }
+impl Side for Rect { fn side(&self) -> u32 { self.h } }
+
+fn longer<A: Side, B: Side>(a: &A, b: &B) -> u32 {
+    if a.side() > b.side() { a.side() } else { b.side() }
+}
+
+fn main() -> u32 {
+    let square = Sq { s: 2 };
+    let rectangle = Rect { w: 3, h: 4 };
+    longer(&square, &rectangle)
+}
+

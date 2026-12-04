@@ -1,0 +1,419 @@
+//! Simultaneous substitution. A substituted caller term is never traversed
+//! again as if it belonged to the callee's binder scope.
+
+use crate::syntax::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Default, Clone)]
+pub struct Substitution {
+    pub types: BTreeMap<String, Ty>,
+    pub indices: BTreeMap<String, Term>,
+}
+
+impl Substitution {
+    pub fn term(&self, t: &Term) -> Term {
+        match t {
+            Term::Var(n) => self.indices.get(n).cloned().unwrap_or_else(|| t.clone()),
+            Term::App(f, a) => Term::App(Box::new(self.term(f)), Box::new(self.term(a))),
+            _ => t.clone(),
+        }
+    }
+    pub fn ty(&self, t: &Ty) -> Ty {
+        match t {
+            Ty::Param(n) => self.types.get(n).cloned().unwrap_or_else(|| t.clone()),
+            Ty::Apply(n, ts, is) => Ty::Apply(
+                n.clone(),
+                ts.iter().map(|t| self.ty(t)).collect(),
+                is.iter().map(|t| self.term(t)).collect(),
+            ),
+            Ty::Assoc(n, s, ts, is, m, js) => Ty::Assoc(
+                n.clone(),
+                Box::new(self.ty(s)),
+                ts.iter().map(|t| self.ty(t)).collect(),
+                is.iter().map(|t| self.term(t)).collect(),
+                m.clone(),
+                js.iter().map(|t| self.term(t)).collect(),
+            ),
+            Ty::Ptr(u) => Ty::Ptr(Box::new(self.ty(u))),
+            Ty::Array(u, n) => Ty::Array(Box::new(self.ty(u)), *n),
+            Ty::Slice(u) => Ty::Slice(Box::new(self.ty(u))),
+            Ty::FnPtr(ps, r) => Ty::FnPtr(
+                ps.iter().map(|(m, t)| (*m, self.ty(t))).collect(),
+                Box::new(self.ty(r)),
+            ),
+            Ty::ExternFn(ps, r) => Ty::ExternFn(
+                ps.iter().map(|t| self.ty(t)).collect(),
+                Box::new(self.ty(r)),
+            ),
+            Ty::Indexed(n, is) => Ty::Indexed(n.clone(), is.iter().map(|t| self.term(t)).collect()),
+            Ty::Perm(n, i) => Ty::Perm(n.clone(), self.term(i)),
+            Ty::Ref(i, m, t) => Ty::Ref(self.term(i), *m, Box::new(self.ty(t))),
+            _ => t.clone(),
+        }
+    }
+    pub fn application(&self, a: &TraitApplication) -> TraitApplication {
+        TraitApplication {
+            name: a.name.clone(),
+            receiver: self.ty(&a.receiver),
+            types: a.types.iter().map(|t| self.ty(t)).collect(),
+            indices: a.indices.iter().map(|t| self.term(t)).collect(),
+        }
+    }
+    pub fn target(&self, t: &CallTarget) -> CallTarget {
+        match t {
+            CallTarget::Function(n, ts, is) => CallTarget::Function(
+                n.clone(),
+                ts.iter().map(|t| self.ty(t)).collect(),
+                is.iter().map(|t| self.term(t)).collect(),
+            ),
+            CallTarget::Member(a, n, ts, is) => CallTarget::Member(
+                Box::new(self.application(a)),
+                n.clone(),
+                ts.iter().map(|t| self.ty(t)).collect(),
+                is.iter().map(|t| self.term(t)).collect(),
+            ),
+        }
+    }
+    pub fn operand(&self, o: &Operand) -> Operand {
+        match o {
+            Operand::FnInstance(t) => Operand::FnInstance(self.target(t)),
+            _ => o.clone(),
+        }
+    }
+    pub fn arg(&self, a: &Arg) -> Arg {
+        match a {
+            Arg::Val(o) => Arg::Val(self.operand(o)),
+            _ => a.clone(),
+        }
+    }
+    pub fn rval(&self, r: &RVal) -> RVal {
+        match r {
+            RVal::Use(o) => RVal::Use(self.operand(o)),
+            RVal::Prim(n, a, b) => RVal::Prim(n.clone(), self.operand(a), self.operand(b)),
+            RVal::Call(n, args, ls, bs) => RVal::Call(
+                n.clone(),
+                args.iter().map(|a| self.arg(a)).collect(),
+                ls.clone(),
+                bs.clone(),
+            ),
+            RVal::Instance(t, args, ls, bs) => RVal::Instance(
+                self.target(t),
+                args.iter().map(|a| self.arg(a)).collect(),
+                ls.clone(),
+                bs.clone(),
+            ),
+            RVal::Construct(t, fs) => RVal::Construct(
+                self.ty(t),
+                fs.iter()
+                    .map(|(n, o)| (n.clone(), self.operand(o)))
+                    .collect(),
+            ),
+            RVal::Variant(t, n, os) => RVal::Variant(
+                self.ty(t),
+                n.clone(),
+                os.iter().map(|o| self.operand(o)).collect(),
+            ),
+            RVal::Struct(n, fs) => RVal::Struct(
+                n.clone(),
+                fs.iter()
+                    .map(|(n, o)| (n.clone(), self.operand(o)))
+                    .collect(),
+            ),
+            RVal::Enum(n, v, os) => RVal::Enum(
+                n.clone(),
+                v.clone(),
+                os.iter().map(|o| self.operand(o)).collect(),
+            ),
+            RVal::Array(os) => RVal::Array(os.iter().map(|o| self.operand(o)).collect()),
+            RVal::CallPtr(o, args) => {
+                RVal::CallPtr(self.operand(o), args.iter().map(|a| self.arg(a)).collect())
+            }
+            RVal::Len(_) | RVal::Deref(..) => r.clone(),
+        }
+    }
+    pub fn statement(&self, s: &Stmt) -> Stmt {
+        match s {
+            Stmt::Block(ss) => Stmt::Block(ss.iter().map(|s| self.statement(s)).collect()),
+            Stmt::Var(n, t) => Stmt::Var(n.clone(), self.ty(t)),
+            Stmt::Assign(p, r) => Stmt::Assign(p.clone(), self.rval(r)),
+            Stmt::Ite(o, a, b) => Stmt::Ite(
+                self.operand(o),
+                Box::new(self.statement(a)),
+                Box::new(self.statement(b)),
+            ),
+            Stmt::CaseE(o, arms) => Stmt::CaseE(
+                self.operand(o),
+                arms.iter()
+                    .map(|a| Arm {
+                        body: self.statement(&a.body),
+                        ..a.clone()
+                    })
+                    .collect(),
+            ),
+            Stmt::Loop(n, b) => Stmt::Loop(n.clone(), Box::new(self.statement(b))),
+            Stmt::Ret(o, gs) => Stmt::Ret(self.operand(o), gs.clone()),
+            Stmt::Prove(t) => Stmt::Prove(self.term(t)),
+            Stmt::Let(n, t) => Stmt::Let(n.clone(), self.term(t)),
+            Stmt::Assert(o) => Stmt::Assert(self.operand(o)),
+            Stmt::Store(n, o, k) => Stmt::Store(n.clone(), self.operand(o), k.clone()),
+            Stmt::HoldCall(x, n, args, ls, bs) => Stmt::HoldCall(
+                x.clone(),
+                n.clone(),
+                args.iter().map(|a| self.arg(a)).collect(),
+                ls.clone(),
+                bs.clone(),
+            ),
+            _ => s.clone(),
+        }
+    }
+    /// Instantiate a callable signature without traversing its implementation.
+    pub fn signature(&self, f: &FnDecl) -> FnDecl {
+        let param = |p: &Param| Param {
+            name: p.name.clone(),
+            mode: p.mode,
+            ty: self.ty(&p.ty),
+        };
+        FnDecl {
+            name: f.name.clone(),
+            linkage: f.linkage.clone(),
+            params: f.params.iter().map(param).collect(),
+            lparams: f.lparams.clone(),
+            needs: f.needs.iter().map(param).collect(),
+            needs_p: f.needs_p.iter().map(|t| self.term(t)).collect(),
+            ret: self.ty(&f.ret),
+            gives: f
+                .gives
+                .iter()
+                .map(|(n, t)| (n.clone(), self.ty(t)))
+                .collect(),
+            gives_p: f.gives_p.iter().map(|t| self.term(t)).collect(),
+            typed_postcondition: f.typed_postcondition.as_ref().map(|p| TypedPostcondition {
+                models: p.models.iter().map(|t| self.ty(t)).collect(),
+                evidence: p.evidence.iter().map(|a| self.application(a)).collect(),
+                condition: p.condition.clone(),
+                proof: p.proof.clone(),
+                proof_arguments: p.proof_arguments.as_ref().map(|a| ProofArguments {
+                    models: a.models.iter().map(|t| self.ty(t)).collect(),
+                    evidence: a.evidence.iter().map(|b| self.application(b)).collect(),
+                }),
+            }),
+            body: None,
+            lresults: f.lresults.clone(),
+            ret_mode: f.ret_mode,
+        }
+    }
+    pub fn function(&self, f: &FnDecl) -> FnDecl {
+        let mut out = self.signature(f);
+        out.body = f.body.as_ref().map(|s| self.statement(s));
+        out
+    }
+    pub fn member(&self, m: &GenericFnDecl) -> GenericFnDecl {
+        GenericFnDecl {
+            parameters: m.parameters.clone(),
+            bounds: m.bounds.iter().map(|b| self.application(b)).collect(),
+            equalities: m
+                .equalities
+                .iter()
+                .map(|(a, b)| (self.ty(a), self.ty(b)))
+                .collect(),
+            definition: self.function(&m.definition),
+            logical: m.logical,
+        }
+    }
+}
+
+pub fn type_variables(t: &Ty, out: &mut BTreeSet<String>) {
+    match t {
+        Ty::Param(n) => {
+            out.insert(n.clone());
+        }
+        Ty::Apply(_, ts, _) => {
+            for t in ts {
+                type_variables(t, out);
+            }
+        }
+        Ty::Assoc(_, s, ts, _, _, _) => {
+            type_variables(s, out);
+            for t in ts {
+                type_variables(t, out);
+            }
+        }
+        Ty::Ptr(t) | Ty::Array(t, _) | Ty::Slice(t) | Ty::Ref(_, _, t) => type_variables(t, out),
+        Ty::FnPtr(ps, r) => {
+            type_variables(r, out);
+            for (_, t) in ps {
+                type_variables(t, out);
+            }
+        }
+        Ty::ExternFn(ps, r) => {
+            type_variables(r, out);
+            for t in ps {
+                type_variables(t, out);
+            }
+        }
+        _ => {}
+    }
+}
+pub fn term_variables(t: &Term, out: &mut BTreeSet<String>) {
+    match t {
+        Term::Var(n) => {
+            out.insert(n.clone());
+        }
+        Term::App(a, b) => {
+            term_variables(a, out);
+            term_variables(b, out);
+        }
+        _ => {}
+    }
+}
+pub fn index_variables(t: &Ty, out: &mut BTreeSet<String>) {
+    match t {
+        Ty::Apply(_, ts, is) => {
+            for t in ts {
+                index_variables(t, out);
+            }
+            for t in is {
+                term_variables(t, out);
+            }
+        }
+        Ty::Assoc(_, s, ts, is, _, js) => {
+            index_variables(s, out);
+            for t in ts {
+                index_variables(t, out);
+            }
+            for t in is.iter().chain(js) {
+                term_variables(t, out);
+            }
+        }
+        Ty::Perm(_, i) => term_variables(i, out),
+        Ty::Indexed(_, is) => {
+            for i in is {
+                term_variables(i, out);
+            }
+        }
+        Ty::Ref(i, _, u) => {
+            term_variables(i, out);
+            index_variables(u, out);
+        }
+        Ty::Ptr(u) | Ty::Array(u, _) | Ty::Slice(u) => index_variables(u, out),
+        Ty::FnPtr(ps, r) => {
+            index_variables(r, out);
+            for (_, t) in ps {
+                index_variables(t, out);
+            }
+        }
+        Ty::ExternFn(ps, r) => {
+            index_variables(r, out);
+            for t in ps {
+                index_variables(t, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The result is signature-only. Runtime bodies retain their original scoped
+/// binders and are instantiated with a single simultaneous substitution.
+pub fn fresh_signature(
+    m: &GenericFnDecl,
+    mut avoid_types: BTreeSet<String>,
+    mut avoid_terms: BTreeSet<String>,
+) -> GenericFnDecl {
+    let mut next = 0;
+    let mut fresh = |used: &mut BTreeSet<String>| loop {
+        let n = format!("$generic {next}");
+        next += 1;
+        if !used.contains(&format!("final {n}")) && used.insert(n.clone()) {
+            break n;
+        }
+    };
+    avoid_types.extend(m.parameters.iter().map(|p| p.name.clone()));
+    let f = &m.definition;
+    for t in std::iter::once(&f.ret)
+        .chain(f.params.iter().map(|p| &p.ty))
+        .chain(f.needs.iter().map(|p| &p.ty))
+        .chain(f.gives.iter().map(|(_, t)| t))
+        .chain(
+            m.bounds
+                .iter()
+                .flat_map(|b| std::iter::once(&b.receiver).chain(&b.types)),
+        )
+        .chain(m.equalities.iter().flat_map(|(a, b)| [a, b]))
+    {
+        type_variables(t, &mut avoid_types);
+        index_variables(t, &mut avoid_terms);
+    }
+    for t in f
+        .needs_p
+        .iter()
+        .chain(&f.gives_p)
+        .chain(m.bounds.iter().flat_map(|b| &b.indices))
+    {
+        term_variables(t, &mut avoid_terms);
+    }
+    let binders: Vec<_> = f
+        .lparams
+        .iter()
+        .chain(&f.lresults)
+        .chain(f.params.iter().map(|p| &p.name))
+        .chain(f.needs.iter().map(|p| &p.name))
+        .chain(f.gives.iter().map(|(n, _)| n))
+        .cloned()
+        .collect();
+    avoid_terms.extend(binders.iter().cloned());
+    avoid_terms.insert("result".into());
+    let mut subst = Substitution::default();
+    for p in &m.parameters {
+        subst
+            .types
+            .insert(p.name.clone(), Ty::Param(fresh(&mut avoid_types)));
+    }
+    let mut renaming = BTreeMap::new();
+    for n in binders {
+        let new = fresh(&mut avoid_terms);
+        subst.indices.insert(n.clone(), Term::Var(new.clone()));
+        renaming.insert(n, new);
+    }
+    for p in f.params.iter().chain(&f.needs) {
+        subst.indices.insert(
+            format!("final {}", p.name),
+            Term::Var(format!("final {}", renaming[&p.name])),
+        );
+    }
+    let mut out = subst.member(&GenericFnDecl {
+        definition: FnDecl {
+            body: None,
+            ..f.clone()
+        },
+        ..m.clone()
+    });
+    for p in &mut out.parameters {
+        if let Ty::Param(n) = &subst.types[&p.name] {
+            p.name = n.clone();
+        }
+    }
+    let f = &mut out.definition;
+    for n in f.lparams.iter_mut().chain(&mut f.lresults) {
+        *n = renaming[n].clone();
+    }
+    for p in f.params.iter_mut().chain(&mut f.needs) {
+        p.name = renaming[&p.name].clone();
+    }
+    for (n, _) in &mut f.gives {
+        *n = renaming[n].clone();
+    }
+    out
+}
+
+pub fn substitute_parent(parent: &Substitution, m: &GenericFnDecl) -> GenericFnDecl {
+    let mut types: BTreeSet<_> = parent.types.keys().cloned().collect();
+    let mut indices: BTreeSet<_> = parent.indices.keys().cloned().collect();
+    for t in parent.types.values() {
+        type_variables(t, &mut types);
+        index_variables(t, &mut indices);
+    }
+    for t in parent.indices.values() {
+        term_variables(t, &mut indices);
+    }
+    parent.member(&fresh_signature(m, types, indices))
+}

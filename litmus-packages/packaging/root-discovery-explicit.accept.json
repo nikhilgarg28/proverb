@@ -1,0 +1,17 @@
+{
+  "question": "Does an explicit manifest path select exactly that project without fallback?",
+  "spec": [
+    "pkg.root",
+    "pkg.workspace.root"
+  ],
+  "rfc": "0006",
+  "entry": "repo/codec",
+  "files": {
+    "repo/Proverb.toml": "manifest-version=1\n[workspace]\nmembers=[\"codec\", \"transport\"]\n",
+    "repo/codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n",
+    "repo/codec/src/lib.prvb": "pub fn value() {}\n",
+    "repo/transport/Proverb.toml": "manifest-version=1\n[package]\nname=\"transport\"\n",
+    "repo/transport/src/lib.prvb": "pub fn value() {}\n",
+    "repo/codec/scenario.txt": "Invoke from repo/codec/src with --manifest-path ../../transport/Proverb.toml. Select transport, retaining repo as workspace root. Repeat with a nonexistent exact file: report the missing explicit manifest, do not fall back to codec or repo and do not edit either. An explicit path to a malformed manifest likewise fails at that file. A path is relative to invocation cwd, not to the package that ancestor lookup would otherwise find. Paper operations; outcomes are not executed.\n"
+  }
+}

@@ -1,0 +1,472 @@
+//! Explicit body access and local proof transport. Equation construction lives
+//! in the untrusted core helper; only checked equalities enter this scope.
+use super::*;
+use traits::shifted;
+
+#[derive(Clone)]
+pub(super) struct Rewrite {
+    left: Term,
+    right: Term,
+    ty: Term,
+    equation: Term,
+    level: u32,
+    parameters: usize,
+}
+
+fn spine(term: &Term) -> (&Term, Vec<Term>) {
+    let mut head = term;
+    let mut args = vec![];
+    while let Term::App { r#fn, arg } = head {
+        args.push((**arg).clone());
+        head = r#fn;
+    }
+    args.reverse();
+    (head, args)
+}
+fn eq(level: u32, ty: Term, left: Term, right: Term) -> Term {
+    apps(cu("Eq", vec![level]), [ty, left, right])
+}
+
+/// Exact captured applications, lifted under every intervening binder. This
+/// does not normalize or open other source names while looking for a match.
+fn replace(term: &Term, needle: &Term, value: &Term, depth: u32) -> Term {
+    if *term == shifted(needle, depth, 0) {
+        return shifted(value, depth, 0);
+    }
+    match term {
+        Term::App { r#fn, arg } => app(
+            replace(r#fn, needle, value, depth),
+            replace(arg, needle, value, depth),
+        ),
+        Term::Lam { domain, body } => lam(
+            replace(domain, needle, value, depth),
+            replace(body, needle, value, depth + 1),
+        ),
+        Term::Pi { domain, body } => pi(
+            replace(domain, needle, value, depth),
+            replace(body, needle, value, depth + 1),
+        ),
+        Term::LetE {
+            r#type,
+            value: v,
+            body,
+        } => Term::LetE {
+            r#type: Box::new(replace(r#type, needle, value, depth)),
+            value: Box::new(replace(v, needle, value, depth)),
+            body: Box::new(replace(body, needle, value, depth + 1)),
+        },
+        _ => term.clone(),
+    }
+}
+
+/// Most source comparison terms are already compact applications of opaque
+/// names to variables. Do not ask the kernel to re-infer their whole telescope
+/// when there is no remaining primitive computation. Beta/let is handled first.
+fn needs_computation(term: &Term) -> bool {
+    if matches!(term,Term::Constant { name, .. } if name == "Nat.zero") {
+        return true;
+    }
+    if let Term::App { .. } = term {
+        let (head, args) = spine(term);
+        if let Term::Constant { name, .. } = head {
+            match name.as_str() {
+                "Nat.add" | "Nat.sub" | "Nat.mul" | "Nat.pred" | "Nat.succ" | "Nat.rec"
+                | "Nat.le.rec" | "Bool.rec" | "Eq.rec" | "And.left" | "And.right" => return true,
+                "PSigma.fst" | "PSigma.snd"
+                    if args.get(2).is_some_and(|arg| {
+                        matches!(spine(arg).0,
+                        Term::Constant { name, .. } if name == "PSigma.mk")
+                    }) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+    }
+    match term {
+        Term::App { r#fn, arg } => needs_computation(r#fn) || needs_computation(arg),
+        Term::Lam { domain, body } | Term::Pi { domain, body } => {
+            needs_computation(domain) || needs_computation(body)
+        }
+        Term::LetE { .. } => true,
+        _ => false,
+    }
+}
+
+fn contains(term: &Term, needle: &Term, depth: u32) -> bool {
+    if *term == shifted(needle, depth, 0) {
+        return true;
+    }
+    match term {
+        Term::App { r#fn, arg } => contains(r#fn, needle, depth) || contains(arg, needle, depth),
+        Term::Lam { domain, body } | Term::Pi { domain, body } => {
+            contains(domain, needle, depth) || contains(body, needle, depth + 1)
+        }
+        Term::LetE {
+            r#type,
+            value,
+            body,
+        } => {
+            contains(r#type, needle, depth)
+                || contains(value, needle, depth)
+                || contains(body, needle, depth + 1)
+        }
+        _ => false,
+    }
+}
+
+impl Rewrite {
+    fn lift(&self, parameters: usize) -> Self {
+        let by = (parameters - self.parameters) as u32;
+        Self {
+            left: shifted(&self.left, by, 0),
+            right: shifted(&self.right, by, 0),
+            ty: shifted(&self.ty, by, 0),
+            equation: shifted(&self.equation, by, 0),
+            level: self.level,
+            parameters,
+        }
+    }
+    /// Eq.rec over `left = right` with motive `P(b) -> P(left)` transports
+    /// a result of the opened type back to its original opaque type. Its base
+    /// case is identity; no equality is assumed by the transport builder.
+    fn fold(&self, goal: &Term, proof: Term, sort: u32) -> Term {
+        let variable = Term::Bound { index: 1 };
+        let original = shifted(goal, 2, 0);
+        let changed = replace(&original, &shifted(&self.left, 2, 0), &variable, 0);
+        let motive = lam(
+            self.ty.clone(),
+            lam(
+                eq(
+                    self.level,
+                    shifted(&self.ty, 1, 0),
+                    shifted(&self.left, 1, 0),
+                    Term::Bound { index: 0 },
+                ),
+                pi(changed, shifted(&original, 1, 0)),
+            ),
+        );
+        app(
+            apps(
+                cu("Eq.rec", vec![sort, self.level]),
+                [
+                    self.ty.clone(),
+                    self.left.clone(),
+                    motive,
+                    lam(goal.clone(), Term::Bound { index: 0 }),
+                    self.right.clone(),
+                    self.equation.clone(),
+                ],
+            ),
+            proof,
+        )
+    }
+    fn rewrite(&self, ty: &Term, value: Term, sort: u32) -> Term {
+        let motive = lam(
+            self.ty.clone(),
+            lam(
+                eq(
+                    self.level,
+                    shifted(&self.ty, 1, 0),
+                    shifted(&self.left, 1, 0),
+                    Term::Bound { index: 0 },
+                ),
+                replace(
+                    &shifted(ty, 2, 0),
+                    &shifted(&self.left, 2, 0),
+                    &Term::Bound { index: 1 },
+                    0,
+                ),
+            ),
+        );
+        apps(
+            cu("Eq.rec", vec![sort, self.level]),
+            [
+                self.ty.clone(),
+                self.left.clone(),
+                motive,
+                value,
+                self.right.clone(),
+                self.equation.clone(),
+            ],
+        )
+    }
+}
+
+impl Context<'_> {
+    fn inferred(&mut self, term: Term) -> Option<Term> {
+        let checked = self.environment.infer(self.close(term, true)).ok()?;
+        let mut ty = checked.type_();
+        for _ in &self.parameters {
+            let Term::Pi { body, .. } = ty else {
+                return None;
+            };
+            ty = body;
+        }
+        Some(ty.clone())
+    }
+    pub(super) fn convert(&mut self, value: Term, expected: &Term) -> Option<Term> {
+        if self.check(value.clone(), expected.clone()) {
+            return Some(value);
+        }
+        let actual = runtime::substitute_binders(&self.inferred(value.clone())?);
+        let Term::Sort { level: sort } = self.inferred(actual.clone())? else {
+            return None;
+        };
+        let mut value = value;
+        let (_, rewrites) = self.rewrite_steps(&actual)?;
+        for (o, original) in rewrites {
+            value = o.rewrite(&original, value, sort);
+        }
+        let (goal, folds) = self.rewrite_steps(expected)?;
+        if !self.check(value.clone(), goal) {
+            return None;
+        }
+        for (o, original) in folds.into_iter().rev() {
+            value = o.fold(&original, value, sort);
+        }
+        self.check(value.clone(), expected.clone()).then_some(value)
+    }
+    fn denied(&self, at: Node<'_>, reason: &str, owner: Option<FnId>) -> Box<Diagnostic> {
+        let world = &self.resolved.world;
+        let mut d = Diagnostic::new(codes::UNFOLD_ACCESS,
+            format!("cannot open `{}` here", at.text(self.text)), at.span(), reason)
+            .note(format!("this proof is in module `{}`", world.module(world.file(self.file).module).shown()))
+            .help("use a declared lemma, or put this proof in an implementation and module allowed to open the body");
+        if let Some(owner) = owner {
+            let f = &self.checked.sigs.fns[owner.0 as usize];
+            let file = world.file(f.file);
+            d = d.related(
+                &proverb_syntax::Source::new(&file.path, &file.text),
+                f.name_span,
+                format!(
+                    "`{}` is defined in module `{}`",
+                    f.name,
+                    world.module(file.module).shown()
+                ),
+            );
+        }
+        Box::new(d)
+    }
+    pub(super) fn unfold(&mut self, at: Node<'_>) -> Result<Term> {
+        let target = children(at).into_iter().find(|n| n.kind() != K::Args);
+        if at.kind() != K::CallExpr
+            || !target.is_some_and(|n| matches!(n.kind(), K::PathExpr | K::QualifiedExpr))
+        {
+            return Err(self.denied(at, "an opening must name one logical declaration", None));
+        }
+        let target = target.unwrap();
+        let token = if target.kind() == K::QualifiedExpr {
+            target.child(K::Ident)
+        } else {
+            target
+                .children()
+                .filter(|n| n.kind() == K::PathSeg)
+                .last()
+                .and_then(|n| n.child(K::Ident))
+        };
+        if token.is_some_and(|t| {
+            matches!(
+                resolved_at(self.resolved, self.file, t.index()),
+                Some(Def::Local(_))
+            )
+        }) {
+            return Err(self.denied(
+                at,
+                "a local function value is an indirect call, even when its value is known",
+                None,
+            ));
+        }
+        let call = self.expr(at)?;
+        self.infer(call.clone(), at)?; // ordinary argument checking comes first
+        let (head, arguments) = spine(&call);
+        let Term::Constant { name, levels } = head else {
+            return Err(self.denied(at, "this call has no selected supplied definition", None));
+        };
+        let task = self.traits.tasks.values().find(|t| t.name == *name);
+        let Some(task) = task else {
+            return Err(self.denied(
+                at,
+                "abstract evidence does not expose a supplied body",
+                None,
+            ));
+        };
+        let Some(id) = task.function else {
+            return Err(self.denied(at, "this is not a logical function definition", None));
+        };
+        let f = &self.checked.sigs.fns[id.0 as usize];
+        if !f.logic
+            || !levels.is_empty()
+            || task.default_for.is_some()
+            || f.trait_owner.is_some() && f.owner.is_none()
+        {
+            return Err(self.denied(
+                at,
+                "an inherited trait default has no openable body",
+                Some(id),
+            ));
+        }
+        let world = &self.resolved.world;
+        if !crate::logical_access::descendant(
+            world,
+            world.file(f.file).module,
+            world.file(self.file).module,
+        ) {
+            return Err(self.denied(
+                at,
+                "the proof's module is neither the defining module nor a descendant",
+                Some(id),
+            ));
+        }
+        if let Some(owner) = f.owner {
+            let current = &self.checked.sigs.fns[self.current.0 as usize];
+            if !current.owner.is_some_and(|i| {
+                let caller = crate::logical_access::constructor(
+                    self.checked,
+                    self.checked.sigs.impls[i.0 as usize].self_ty,
+                );
+                let owner = crate::logical_access::constructor(
+                    self.checked,
+                    self.checked.sigs.impls[owner.0 as usize].self_ty,
+                );
+                owner.is_some()
+                    && crate::logical_access::permits(
+                        world,
+                        crate::logical_access::Context {
+                            module: world.file(self.file).module,
+                            receiver: caller,
+                        },
+                        crate::logical_access::Context {
+                            module: world.file(f.file).module,
+                            receiver: owner,
+                        },
+                    )
+            }) {
+                return Err(self.denied(
+                    at,
+                    "opening a member requires an implementation of the same receiver constructor",
+                    Some(id),
+                ));
+            }
+        }
+        let equation = apps(c(&unfold::equation_name(name)), arguments);
+        let equation_type = self.infer(equation.clone(), at).map_err(|_| {
+            self.denied(
+                at,
+                "the complete checked definition equation is unavailable",
+                Some(id),
+            )
+        })?;
+        let (head, parts) = spine(&equation_type);
+        let (Term::Constant { name, levels }, [_, left, _]) = (head, parts.as_slice()) else {
+            return Err(self.denied(at, "supply all arguments of the logical call", Some(id)));
+        };
+        if name != "Eq" || levels.len() != 1 || *left != call {
+            return Err(self.denied(
+                at,
+                "the checked equation does not match this exact application",
+                Some(id),
+            ));
+        }
+        Ok(equation)
+    }
+    fn comparison_form(&mut self, term: &Term) -> Option<Term> {
+        let compact = runtime::substitute_binders(term);
+        if !needs_computation(&compact) {
+            return Some(compact);
+        }
+        let term = self
+            .environment
+            .normalize_opaque(self.close(compact, true))
+            .ok()?;
+        let mut body = &term;
+        for _ in &self.parameters {
+            let Term::Lam { body: inner, .. } = body else {
+                return None;
+            };
+            body = inner;
+        }
+        Some(body.clone())
+    }
+    pub(super) fn add_rewrite(&mut self, statement: Node<'_>) -> Result<()> {
+        let parts = children(statement);
+        let [left, right, rest @ ..] = parts.as_slice() else {
+            return Err(unsupported(statement, "this rewrite"));
+        };
+        let left_term = self.expr(*left)?;
+        let ty = self.infer(left_term.clone(), *left)?;
+        let right_term = self.logical_value(*right, &ty, *left)?;
+        let Term::Sort { level } = self.infer(ty.clone(), *left)? else {
+            return Err(self.mismatch(*left));
+        };
+        let expected = eq(level, ty.clone(), left_term.clone(), right_term.clone());
+        let equation = match rest {
+            [proof] => self.logical_value(*proof, &expected, statement)?,
+            [] => self.proof(&expected).ok_or_else(|| {
+                Box::new(codes::logical_proof(
+                    statement.span(),
+                    statement.text(self.text),
+                    statement.span(),
+                ))
+            })?,
+            _ => return Err(unsupported(statement, "this rewrite proof")),
+        };
+        let left_term = self
+            .comparison_form(&left_term)
+            .ok_or_else(|| self.mismatch(*left))?;
+        let right_term = self
+            .comparison_form(&right_term)
+            .ok_or_else(|| self.mismatch(*right))?;
+        if contains(&right_term, &left_term, 0) {
+            return Err(Box::new(
+                Diagnostic::new(
+                    codes::PROOF_NOT_FOUND,
+                    "a rewrite's replacement contains the term being replaced",
+                    right.span(),
+                    "this replacement would reintroduce the original term",
+                )
+                .also(left.span(), "the term being replaced")
+                .help("use an equation whose right side does not contain its left side"),
+            ));
+        }
+        self.rewrites.push(Rewrite {
+            left: left_term,
+            right: right_term,
+            ty,
+            equation,
+            level,
+            parameters: self.parameters.len(),
+        });
+        Ok(())
+    }
+    pub(super) fn rewrite_steps(&mut self, goal: &Term) -> Option<(Term, Vec<(Rewrite, Term)>)> {
+        let mut rewritten = self.comparison_form(goal)?;
+        let mut steps = vec![];
+        // logic.rewrite.compare: apply each active exact-term rule once, in
+        // source order. Do not search for a fixed point or reorder rules.
+        for rewrite in &self.rewrites {
+            let rewrite = rewrite.lift(self.parameters.len());
+            let next = replace(&rewritten, &rewrite.left, &rewrite.right, 0);
+            if next != rewritten {
+                steps.push((rewrite, rewritten));
+                rewritten = next;
+            }
+        }
+        Some((self.comparison_form(&rewritten)?, steps))
+    }
+    pub(super) fn proof_rewritten(&mut self, goal: &Term) -> Option<Term> {
+        let (rewritten, steps) = self.rewrite_steps(goal)?;
+        if steps.is_empty() {
+            return None;
+        }
+        let saved = std::mem::take(&mut self.rewrites);
+        let proof = self.proof(&rewritten);
+        self.rewrites = saved;
+        let mut proof = proof?;
+        for (opening, original) in steps.into_iter().rev() {
+            proof = opening.fold(&original, proof, 0);
+        }
+        self.check(proof.clone(), goal.clone()).then_some(proof)
+    }
+}

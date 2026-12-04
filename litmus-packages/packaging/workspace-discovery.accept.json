@@ -1,0 +1,21 @@
+{
+  "question": "Do globs, exclusions and optional path-member discovery compose without creating build edges?",
+  "spec": [
+    "pkg.workspace",
+    "pkg.workspace.selection"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[workspace]\nmembers=[\"crates/*\"]\nexclude=[\"crates/skip\"]\ndefault-members=[\"crates/*\"]\n[workspace.dependencies]\nunused={path=\"unused\"}\n",
+    "app/crates/a/Proverb.toml": "[package]\nname=\"a\"\nversion=\"1.0.0\"\n[dependencies]\nhelper={path=\"../../helper\",optional=true}\n",
+    "app/crates/a/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/crates/skip/Proverb.toml": "[package]\nname=\"skip\"\nversion=\"1.0.0\"\n",
+    "app/crates/skip/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/helper/Proverb.toml": "[package]\nname=\"helper\"\nversion=\"1.0.0\"\n",
+    "app/helper/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/unused/Proverb.toml": "[package]\nname=\"unused\"\nversion=\"1.0.0\"\n",
+    "app/unused/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Membership is crates/a and helper, even with helper disabled. The glob-selected skip is excluded and can be invoked standalone; unused is not a member solely because its workspace source definition exists. Build -p a: no helper body is selected, and membership supplies no extra aliases. No broad lock-coverage assertion is made.\ndefault-members expands the same crates glob and skips excluded skip. Variant: add literal crates/skip to members; it wins over exclusion and skip becomes a member. An exclude string containing * is a literal path, not a wildcard.\n"
+  }
+}

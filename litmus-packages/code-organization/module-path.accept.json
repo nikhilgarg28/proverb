@@ -1,0 +1,28 @@
+{
+  "question": "Do path overrides follow file/inline context without changing logical module identity?",
+  "spec": [
+    "mod.path",
+    "mod.no-declaration"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "#[path = \"chosen.prvb\"] mod a;\nmod b;\nmod nested { #[path = \"file.prvb\"] mod c; }\n#[path = \"other\"] mod renamed { #[path = \"inside.prvb\"] mod d; }\npub fn value() -> u32 { a::child::value() }\n",
+    "app/src/chosen.prvb": "pub mod child;\n",
+    "app/src/child.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/src/a.prvb": "fn unused() {}\n",
+    "app/src/a/mod.prvb": "fn unused() {}\n",
+    "app/src/b.prvb": "#[path=\"sibling.prvb\"] mod sibling;\nmod inner { #[path=\"leaf.prvb\"] mod leaf; }\n",
+    "app/src/sibling.prvb": "fn f() {}\n",
+    "app/src/b/inner/leaf.prvb": "fn f() {}\n",
+    "app/src/nested/file.prvb": "fn f() {}\n",
+    "app/src/other/inside.prvb": "fn f() {}\n",
+    "app/scenario.txt": "a selects chosen.prvb despite both default candidates existing. Its child is src/child.prvb. b directly selects sibling relative to src; b::inner::leaf uses src/b/inner. Inline renamed selects src/other. Logical names and privacy follow declarations, not paths.\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module/import/attribute syntax awaits implementation; paper source.",
+    "app/src/chosen.prvb": "RFC 0006 module/import/attribute syntax awaits implementation; paper source.",
+    "app/src/b.prvb": "RFC 0006 module/import/attribute syntax awaits implementation; paper source."
+  }
+}

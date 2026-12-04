@@ -1,0 +1,16 @@
+{
+  "question": "Does a hyphenated dependency alias normalize for source lookup?",
+  "spec": [
+    "pkg.manifest",
+    "pkg.crate.dependencies",
+    "pkg.import"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n[dependencies]\nsome-dep={path=\"../dep\"}\n",
+    "app/src/lib.prvb": "fn f() -> u32 { some_dep::value() }\n",
+    "dep/Proverb.toml": "manifest-version=1\n[package]\nname=\"some-dep\"\n",
+    "dep/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n"
+  }
+}

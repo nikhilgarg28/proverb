@@ -1,0 +1,20 @@
+{
+  "question": "Must a library-only invocation resolve unselected root-crate requirements?",
+  "spec": [
+    "pkg.resolve.scope"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib]\nname=\"lib\"\npath=\"src/lib.prvb\"\n[lib.dependencies]\ndep={path=\"../dep\"}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nbad_cli={package=\"acme.dev/unavailable\",version=\"^1.0.0\"}\n",
+    "app/src/lib.prvb": "fn f() { dep::value(); }\n",
+    "app/src/bin/tool.prvb": "fn main() { let invalid: u32 = true; }\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname=\"dep\"\n",
+    "dep/src/lib.prvb": "pub fn value() {}\n",
+    "app/scenario.txt": "Select only the library. The unselected tool requirement is part of the standalone root package resolution closure. No candidate for acme.dev/unavailable is offered, so resolution fails at that requirement before checking tool bodies. This intentionally migrates the earlier RFC-only selected-root acceptance under P11.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "no eligible release for acme.dev/unavailable"
+  }
+}

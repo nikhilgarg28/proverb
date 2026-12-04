@@ -1,0 +1,18 @@
+{
+  "question": "Does the lock cover and revalidate off-platform resolution requirements?",
+  "spec": [
+    "pkg.resolve.platforms",
+    "pkg.lock",
+    "pkg.lock.locked"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncommon={package=\"acme.dev/common\",version=\"^1\"}\n[target.'cfg(windows)'.dependencies]\nwindows_helper={path=\"../windows_helper\"}\n",
+    "app/src/lib.prvb": "fn f() { common::value(); }\n",
+    "windows_helper/Proverb.toml": "manifest-version=1\n[package]\nname=\"windows_helper\"\n[dependencies]\ncommon={package=\"acme.dev/common\",version=\"=1.4.0\"}\n",
+    "windows_helper/src/lib.prvb": "pub fn value() { common::value(); }\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"authorized-repository\": \"https://github.com/acme/common.git\",\n  \"tags\": {\n    \"v1.4.0\": \"1111111111111111111111111111111111111111\",\n    \"v1.8.0\": \"2222222222222222222222222222222222222222\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"1.4.0\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    },\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"1.8.0\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    }\n  }\n}\n",
+    "app/scenario.txt": "Start on Linux with both authorized releases available. Write a lock covering common 1.4.0 and the Windows-only helper requirement and selection, including its transitive edge. The build-active graph still excludes helper. For these same manifests, switching to Windows requires no new resolution edges or release selections: helper was already resolved. A Windows --locked check derives its context from the complete resolution records without rewriting the lock; require unchanged selections and activation of helper in the Windows build. A lock containing only the Linux build graph is insufficient even for Linux --locked. Next change only helper manifest common requirement to =1.8.0: Linux --locked must fail without changing the lock; an ordinary Linux resolution selects 1.8.0 and updates the changed requirements. Do not treat an inactive local manifest change as irrelevant. Exact lock wire format remains open; workspace coverage follows pkg.resolve.scope. These observations await a runner.\n"
+  }
+}

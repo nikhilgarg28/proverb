@@ -1,0 +1,18 @@
+{
+  "question": "Does a private dev entry preserve a normal library public edge?",
+  "spec": [
+    "pkg.dev-dependencies.alias",
+    "mod.dependency.visibility",
+    "mod.dependency.exposure"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",features=[\"base\"],public=true,default-features=false}\n[dev-dependencies]\ncodec={path=\"../codec\",features=[\"test_support\"],default-features=false}\n[[test]]\nname=\"integration\"\npath=\"tests/integration.prvb\"\n",
+    "app/src/lib.prvb": "pub fn value() -> codec::Value { codec::Value { n: 1u32 } }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\ntest_support=[]\ndiagnostics=[]\n[cfg]\nflags=[\"trace\"]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\npub struct Value { pub n: u32 }\n#[cfg(feature=\"baseline\")]\npub fn baseline() {}\n#[cfg(feature=\"base\")]\npub fn base() {}\n#[cfg(feature=\"test_support\")]\npub fn test_support() {}\n#[cfg(feature=\"diagnostics\")]\npub fn diagnostics() {}\n",
+    "app/scenario.txt": "Select integration tests. The normal app library with test unset is checked, including its public result. Its normal public codec edge still authorizes Value; the private dev codec entry cannot downgrade that authorization. In the test graph codec receives base and test_support. Independent production validation also retains the normal public edge. Paper specification; verdict not executed.\n",
+    "app/tests/integration.prvb": "#[test]\nfn check() { codec::test_support(); }\n"
+  }
+}

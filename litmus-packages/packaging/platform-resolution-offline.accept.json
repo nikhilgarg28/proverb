@@ -1,0 +1,15 @@
+{
+  "question": "Can missing off-platform metadata fail offline resolution without activating compilation?",
+  "spec": [
+    "pkg.resolve.platforms",
+    "pkg.lock.offline"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[target.'cfg(windows)'.dependencies]\ncommon={package=\"acme.dev/common\",version=\"^1\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"authorized-repository\": \"https://github.com/acme/common.git\",\n  \"tags\": {\n    \"v1.4.0\": \"1111111111111111111111111111111111111111\",\n    \"v1.8.0\": \"2222222222222222222222222222222222222222\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"1.4.0\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    },\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"1.8.0\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    }\n  }\n}\n",
+    "app/scenario.txt": "Model the authorized fixture repository as remotely available, with an empty local metadata cache and no sufficient lock. Invoke an offline Linux check. Require missing metadata/source input failure for common rather than dropping its Windows-only requirement; no network acquisition is permitted. Then supply the metadata and cached source inputs needed by the implementation, and require offline resolution success with the common selection recorded but no common compilation. This is an accepted-source command/cache scenario, not a manifest error. It does not mandate eager downloading of every inactive source body or prove network authentication behavior.\n"
+  }
+}

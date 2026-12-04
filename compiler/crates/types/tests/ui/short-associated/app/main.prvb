@@ -1,0 +1,22 @@
+trait Shape { type Inner; }
+struct A {}
+struct B {}
+impl Shape for A { type Inner = B::Inner; }
+impl Shape for B { type Inner = A::Inner; }
+fn dependent(x: A::Inner) -> u32 { x }
+
+trait One { type Out; }
+trait Two { type Out; }
+struct Choice {}
+impl One for Choice { type Out = u32; }
+impl Two for Choice { type Out = bool; }
+fn ambiguous(x: Choice::Out) -> u32 { x }
+
+trait Value { type Item; }
+struct Good {}
+impl Value for Good { type Item = u32; }
+fn accepted(x: Good::Item) -> u32 { x }
+
+fn unavailable(x: HiddenOnly::Out) -> u32 { x }
+fn visible_choice(x: VisibleChoice::Out) -> u32 { x }
+impl Good { fn own(x: Self::Item) -> u32 { x } }

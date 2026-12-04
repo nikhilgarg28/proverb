@@ -56,8 +56,13 @@ impl Ord for u32 {
 ```
 
 r[gen.trait.contract]
-A runtime member's contract in the trait is the contract generic code
-relies on. An implementation's member must satisfy it.
+A trait member's signature is the signature every caller sees, including
+concrete calls. An implementation matches its parameter/result types,
+modes, generic bounds, `needs` and `gives` exactly after Self/associated
+substitution and consistent parameter renaming, and its body is checked
+against that contract. A stronger public guarantee or weaker public
+requirement belongs to a separate ordinary method. Elaboration does not
+adapt a differing source contract into the trait contract.
 
 r[gen.trait.logical]
 A trait may take a logical parameter of an opaque type, as a struct
@@ -76,9 +81,10 @@ An implementation may define a method that has a default. Its definition is
 checked against the declared contract, as for any method.
 
 r[gen.trait.default.contract]
-A caller knows the declared contract of a trait method and never its
-body, whether or not the type is known and whether or not it defines the
-method itself.
+A caller knows a trait method by its declared contract. Its logical body is
+available only through an explicit opening authorized by chapter 22; a
+concrete receiver alone grants no opening. Inherited defaults stay opaque.
+This is a proposed revision under RFC 0008.
 
 ```
 trait Iterator {
@@ -121,9 +127,15 @@ exception is a *derived trait*: a trait declared with exactly one
 blanket implementation, which no other implementation may add to.
 
 r[gen.impl.coherence]
-Proposed by RFC 0006: an implementation lives in the crate of the trait or
-the underlying type. At most one applicable implementation exists across
-the resolved crate graph, indexed before bodies are checked (`mod.coherence`).
+Proposed ownership revision by RFC 0006: an implementation satisfies the ordered
+local-type test in mod.coherence.orphan. Implementations of one trait may not have
+overlapping receiver and ordinary trait-argument patterns, ignoring logical
+indices. Different bounds, associated outputs or logical inequality proofs do not
+separate overlapping heads. The frontend diagnoses overlap across the selected
+build graph before bodies are checked, and the core checks it independently even
+without a use. Applying the unique candidate still requires all bounds and logical-
+index constraints. Ownership does not waive trait laws, no-blanket restrictions or
+the ban on specialization. Associated item definitions do not select an impl.
 
 r[gen.impl.no-specialization]
 There is no specialization: no implementation overrides another.
@@ -137,6 +149,13 @@ that the implementation determines. It may take logical parameters
 used to select an implementation. It may be constrained equal to an ordinary
 type, or bounded as [gen.trait.assoc-bound](#traits) allows.
 
+r[gen.assoc.discard]
+An associated type is Discard unless declared `type N: ?Discard`. The
+marker permits linear instantiations and requires generic uses to consume,
+return or lawfully transfer such values, never abandon or overwrite them.
+An unmarked associated type cannot be implemented by a linear type. This
+rule introduces neither type-parameterized associated types nor Try semantics.
+
 ## Not in the first version
 
 r[gen.no-dyn]
@@ -148,8 +167,9 @@ r[gen.compile]
 A generic function has one meaning under two strategies. A development
 build passes trait dictionaries; a release build specializes. The ABI is
 the same. Code is checked against the signatures of what it uses
-([mod.check](16-modules.md)), so a change to a function's body does not
-recheck its callers.
+([mod.check](16-modules.md)), except for explicit proof-body dependencies
+under chapter 22 (proposed by RFC 0008). Calls alone remain signature-only
+in both profiles; specialization grants no additional proof visibility.
 
 ## Standard traits
 

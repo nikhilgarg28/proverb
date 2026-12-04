@@ -1,0 +1,17 @@
+{
+  "question": "Are non-Cargo disjunctions rejected as requirement syntax?",
+  "spec": [
+    "pkg.version"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\nversion=\"1.0.0\"\n[dependencies]\ncodec={package=\"github.com/acme/codec\",version=\"^1.0.0 || ^2.0.0\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "app/scenario.txt": "Otherwise valid authorized releases 1.4.0 and 2.1.0 exist. Reject the requirement grammar itself, before resolving its candidates.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "invalid version requirement syntax"
+  }
+}

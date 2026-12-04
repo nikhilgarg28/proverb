@@ -1,0 +1,20 @@
+{
+  "question": "Can a development feature request satisfy a production body?",
+  "spec": [
+    "pkg.dev-dependencies.alias",
+    "cfg.feature-contexts"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",features=[\"base\"],default-features=false}\n[dev-dependencies]\ncodec={path=\"../codec\",features=[\"test_support\"],default-features=false}\n",
+    "app/src/lib.prvb": "fn f() { codec::test_support(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\ntest_support=[]\ndiagnostics=[]\n[cfg]\nflags=[\"trace\"]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\npub struct Value { pub n: u32 }\n#[cfg(feature=\"baseline\")]\npub fn baseline() {}\n#[cfg(feature=\"base\")]\npub fn base() {}\n#[cfg(feature=\"test_support\")]\npub fn test_support() {}\n#[cfg(feature=\"diagnostics\")]\npub fn diagnostics() {}\n",
+    "app/scenario.txt": "Select ordinary app library with test unset. Its codec alias exists, but test_support is not requested. Reject only the production call to the gated function. Running tests can activate that function, which is why the independent production graph remains necessary. Paper specification; verdict not executed.\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "test_support is not available in codec"
+  }
+}

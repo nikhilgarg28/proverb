@@ -11,3 +11,8 @@ fn unsigned_negative_zero() -> u32 { -0u32 }
 fn char_scalar(c: char) -> u32 { c as u32 }
 fn invalid_char_cast(c: char) -> u64 { c as u64 }
 fn bool_cast(c: bool) -> u32 { c as u32 }
+
+fn statement_result(b: bool) {
+    if b { 1u32 } else { 2u32 }
+    let x = 0u32;
+}

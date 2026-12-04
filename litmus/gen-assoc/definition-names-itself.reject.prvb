@@ -1,0 +1,11 @@
+//~ question: Is an associated type rejected when its definition is itself?
+//~ spec: core.check.impl.founded
+//~ rfc: 0007
+
+trait Shape { type Inner; }
+
+struct S {}
+
+impl Shape for S {
+    type Inner = S::Inner; //~ error[P0236]: the Inner of S is defined by the Inner of S
+}

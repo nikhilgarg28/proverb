@@ -1,0 +1,16 @@
+{
+  "question": "Does checking a default forbid opening another overridable default?",
+  "spec": [
+    "logic.unfold.defaults"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "trait P { logic fn p(n: Nat) -> Prop { n === n } logic fn law(n: Nat) -> @(Self::p(n)) { rewrite Self::p(n) => (n === n) using unfold!(Self::p(n)); _ } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "trait default"
+  }
+}

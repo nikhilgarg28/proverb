@@ -6,10 +6,11 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ndep = { package = \"acme.dev/dep\", version = \"^1.0.0\" }\n[overrides.\"acme.dev/dep\"]\npath = \"../fork\"\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ndep = { package = \"acme.dev/dep\", version = \"^1.0.0\" }\n[patch.\"https://github.com/acme/dep.git\"]\ndep = { package=\"acme.dev/dep\", path=\"../fork\" }\n",
     "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
     "fork/Proverb.toml": "manifest-version = 1\n[package]\nname = \"fork\"\nversion = \"1.0.0\"\nidentity = \"acme.dev/dep\"\n",
     "fork/src/lib.prvb": "pub fn value() {}\n",
-    "app/scenario.txt": "Override selection must be graph-wide and visible in provenance; root replacement source supersedes remote source selectors, but version/cfg constraints remain.\n"
+    "app/scenario.txt": "On fresh resolution, the root candidate replaces the original candidate at the same version 1.0.0 and records patch provenance. It still must declare acme.dev/dep. This migrates forced overrides to root candidate patch syntax; ordinary source/version/feature checking remains.\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"identity\": \"acme.dev/dep\",\n  \"authorized-repository\": \"https://github.com/acme/dep.git\",\n  \"default-branch\": \"main\",\n  \"branches\": {\n    \"main\": \"1111111111111111111111111111111111111111\"\n  },\n  \"tags\": {\n    \"v1.0.0\": \"1111111111111111111111111111111111111111\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"[package]\\nname=\\\"dep\\\"\\nversion=\\\"1.0.0\\\"\\nidentity=\\\"acme.dev/dep\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    }\n  }\n}"
   }
 }

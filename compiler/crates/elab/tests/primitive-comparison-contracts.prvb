@@ -1,0 +1,39 @@
+use std::logical::{False, ModelOf};
+logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
+logic fn less(a: Nat,b: Nat) -> Prop { a < b }
+logic fn before(a: bool,b: bool) -> Prop { a === false && b === true }
+fn equal(a: u32,b: u32) -> (r: bool)
+    gives(@((r === true ==> same<Nat>(a,b)) && (r === false ==> (same<Nat>(a,b) ==> False)))) {
+    rewrite same<Nat>(a,b) => (a === b) using unfold!(same<Nat>(a,b));
+    a == b
+}
+fn different(a: u32,b: u32) -> (r: bool)
+    gives(@((r === false ==> same<Nat>(a,b)) && (r === true ==> (same<Nat>(a,b) ==> False)))) {
+    rewrite same<Nat>(a,b) => (a === b) using unfold!(same<Nat>(a,b));
+    a != b
+}
+fn smaller(a: u32,b: u32) -> (r: bool)
+    gives(@((r === true ==> less(a,b)) && (r === false ==> b <= a))) {
+    rewrite less(a,b) => (a < b) using unfold!(less(a,b));
+    a < b
+}
+fn bool_equal(a: bool,b: bool) -> (r: bool)
+    gives(@((r === true ==> same<ModelOf<bool>>(a,b)) && (r === false ==> (same<ModelOf<bool>>(a,b) ==> False)))) {
+    rewrite same<ModelOf<bool>>(a,b) => (a === b) using unfold!(same<ModelOf<bool>>(a,b));
+    a == b
+}
+fn bool_smaller(a: bool,b: bool) -> (r: bool)
+    gives(@((r === true ==> before(a,b)) && (r === false ==> (before(a,b) ==> False)))) {
+    rewrite before(a,b) => (a === false && b === true) using unfold!(before(a,b));
+    a < b
+}
+logic fn weaken(a: Nat,b: Nat,h: @(a < b)) -> @(a <= b) { _ }
+logic fn reversed(a: Nat,b: Nat,h: @(a > b)) -> @(a >= b) { _ }
+fn main() -> u32 {
+    if equal(4294967295,4294967295) && !equal(0,4294967295)
+        && different(0,4294967295) && !different(42,42)
+        && smaller(0,4294967295) && !smaller(4294967295,0)
+        && bool_equal(false,false) && !bool_equal(false,true)
+        && bool_smaller(false,true) && !bool_smaller(true,false)
+        && !bool_smaller(false,false) && !bool_smaller(true,true) { 42 } else { 0 }
+}

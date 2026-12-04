@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/Proverb.toml",
-    "contains": "unknown semantic table build"
+    "contains": "build hooks are not supported"
   }
 }

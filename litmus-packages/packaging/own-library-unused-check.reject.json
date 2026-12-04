@@ -1,0 +1,23 @@
+{
+  "question": "Is the library checked even when the binary never uses its alias?",
+  "spec": [
+    "pkg.crate.own-library",
+    "pkg.check"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[lib.dependencies]\ncrypto={path=\"../crypto\"}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nargs={path=\"../args\"}\n",
+    "app/src/lib.prvb": "pub fn encode() { let x: u32 = true; }\n",
+    "app/src/bin/tool.prvb": "fn main() { args::parse(); }\n",
+    "crypto/Proverb.toml": "manifest-version=1\n[package]\nname=\"crypto\"\n",
+    "crypto/src/lib.prvb": "pub fn hash() {}\n",
+    "args/Proverb.toml": "manifest-version=1\n[package]\nname=\"args\"\n",
+    "args/src/lib.prvb": "pub fn parse() {}\n",
+    "app/scenario.txt": "Select tool. Its source never mentions codec, but the library edge exists independently of use and of the nonempty additional table. Reject the sole type error in codec. A graph mutation dropping an unused own-library edge would incorrectly accept. All other sources/manifests are valid.\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected u32"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "question": "Can a broad requirement choose an incompatible line to satisfy the whole graph?",
+  "spec": [
+    "pkg.resolve"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\none={package=\"acme.dev/common\",version=\"=1.4.0\"}\ntwo={package=\"acme.dev/common\",version=\">=1.5.0, <3.0.0\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"authorized-repository\": \"https://github.com/acme/common.git\",\n  \"tags\": {\n    \"v1.4.0\": \"1111111111111111111111111111111111111111\",\n    \"v1.5.0\": \"2222222222222222222222222222222222222222\",\n    \"v2.1.0\": \"3333333333333333333333333333333333333333\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"1.4.0\\\"\\n\",\n      \"source\": \"pub struct Token { value: u32 }\\npub fn make() -> Token { Token { value: 0u32 } }\\n\"\n    },\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"1.5.0\\\"\\n\",\n      \"source\": \"pub struct Token { value: u32 }\\npub fn make() -> Token { Token { value: 0u32 } }\\n\"\n    },\n    \"3333333333333333333333333333333333333333\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"2.1.0\\\"\\n\",\n      \"source\": \"pub struct Token { value: u32 }\\npub fn make() -> Token { Token { value: 0u32 } }\\n\"\n    }\n  }\n}",
+    "app/scenario.txt": "Offer authorized 1.4.0, 1.5.0 and 2.1.0 with matching tags/manifests. one is pinned to 1.4.0. two must choose 2.1.0: 1.5.0 alone satisfies its range but conflicts with one in line 1; 2.1.0 is eligible in line 2. Do not reject without considering the allowed alternative, and do not duplicate line 1.\n"
+  }
+}

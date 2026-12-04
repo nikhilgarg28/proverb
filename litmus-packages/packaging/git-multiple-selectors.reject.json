@@ -1,0 +1,16 @@
+{
+  "question": "Are two snapshot selectors still mutually exclusive?",
+  "spec": [
+    "pkg.git"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n[dependencies]\ncodec={package=\"acme.dev/codec\",tag=\"v1.4.2\",branch=\"main\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "at most one of branch, tag and rev is permitted"
+  }
+}

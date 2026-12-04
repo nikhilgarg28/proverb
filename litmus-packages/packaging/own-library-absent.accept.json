@@ -1,0 +1,14 @@
+{
+  "question": "Does a binary-only package avoid a fabricated library edge?",
+  "spec": [
+    "pkg.crate.own-library",
+    "pkg.target"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"only_bin\"\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\n",
+    "app/src/bin/tool.prvb": "fn main() {}\n",
+    "app/scenario.txt": "Select tool. There is no declared or inferred library, so the graph contains no own-library edge and must not search for an absent library root. The explicit empty table is irrelevant to this absence. This accepted graph observation has a forbidden missing-library diagnostic; it awaits a runner.\n"
+  }
+}

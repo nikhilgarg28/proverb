@@ -1,0 +1,11 @@
+[package]
+name = "proverb-backend-llvm"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+proverb-target = { path = "../target_config" }
+proverb-erase = { path = "../erase" }
+proverb-codegen = { path = "../codegen" }
+libloading = "0.8"
