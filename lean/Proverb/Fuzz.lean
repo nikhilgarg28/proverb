@@ -275,12 +275,12 @@ def Gen.cleanup (g : Gen) (slip : Nat) : Gen :=
 the checker must reject combinations the interpreter cannot execute. -/
 def genPrimitive (seed : Nat) : Program :=
   let g : Gen := { seed := seed * 7919 + 17 }
-  let (op, g) := g.rand 8
+  let (op, g) := g.rand 14
   let (kind, g) := g.rand 3
-  let (x, g) := g.rand 6
-  let (y, _) := g.rand 6
-  let name := pick ["add", "sub", "mul", "div", "eq", "lt", "ne", "mystery"] op
-  let numbers := [0, 1, 65535, 65536, 4294967295, 4294967296]
+  let (x, g) := g.rand 10
+  let (y, _) := g.rand 10
+  let name := pick ["add", "sub", "mul", "div", "eq", "lt", "ne", "mystery", "mod", "shl32", "shr32", "band", "bor", "bxor"] op
+  let numbers := [0, 1, 31, 32, 33, 65535, 65536, 2147483648, 4294967295, 4294967296]
   let a := if kind == 0 then Operand.bool (x % 2 == 0) else .nat (pick numbers x)
   let b := if kind == 0 then Operand.bool (y % 2 == 0) else if kind == 1 then .nat (pick numbers y) else .bool true
   let t := if name == "eq" || name == "lt" || name == "ne" || kind == 0 then Ty.bool else u32

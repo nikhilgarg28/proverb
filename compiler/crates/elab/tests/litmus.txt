@@ -114,7 +114,7 @@ ops-for/for-lend-holds.reject.prvb: 1 left out
 ops-for/for-lend.accept.prvb: 1 left out
 ops-for/for-range-fact.accept.prvb: 1 left out
 ops-int/as-narrowing-fact.reject.prvb: 1 left out
-ops-int/bool-bit-operators.accept.prvb: 1 left out
+ops-int/bool-bit-operators.accept.prvb: core accepts
 ops-int/le-load.accept.prvb: 1 left out
 ops-int/shift-by-u32.accept.prvb: 1 left out
 ops-precedence/arithmetic-groups.accept.prvb: core accepts

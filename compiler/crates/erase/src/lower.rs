@@ -307,20 +307,25 @@ impl<'a, 'p> Lower<'a, 'p> {
                     "sub" => Op::Sub,
                     "mul" => Op::Mul,
                     "div" => Op::Div,
+                    "mod" => Op::Mod,
+                    "shl32" => Op::Shl,
+                    "shr32" => Op::Shr,
+                    "band" => Op::BitAnd,
+                    "bor" => Op::BitOr,
+                    "bxor" => Op::BitXor,
                     "eq" => Op::Eq,
                     "lt" => Op::Lt,
                     "ne" => Op::Ne,
                     _ => return Err(Error::new(format!("unsupported primitive {op}"))),
                 };
+                let a = self.operand(a)?;
+                let b = self.operand(b)?;
                 let ty = if matches!(op, Op::Eq | Op::Lt | Op::Ne) {
-                    Type::Bool
+                    self.type_id(Type::Bool)?
                 } else {
-                    Type::U32
+                    self.operand_ty(a)
                 };
-                (
-                    Value::Prim(op, self.operand(a)?, self.operand(b)?),
-                    self.type_id(ty)?,
-                )
+                (Value::Prim(op, a, b), ty)
             }
             c::RVal::Call(name, args, _, _) => {
                 let id = *self

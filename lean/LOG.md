@@ -669,3 +669,15 @@ axiom is needed. The source comparison now includes returned, stored and
 composed equations, congruence, logical closures, explicit rewriting and helper
 arguments in unfold-equations.prvb. Source module authority remains separate
 from mathematical kernel validity; these checks are not a preservation proof.
+
+
+## Basic u32 integer operations
+
+The runtime model and core checker cover remainder, finite-width shifts and
+bitwise operations on u32, plus eager boolean bitwise operations. Shift counts
+need a proof of `< 32`; remainder needs a nonzero divisor. Left shift discards
+high bits. Closed-term normalization agrees with those runtime results.
+The primitive generator includes boundary counts, high bits, wrong operand
+types and out-of-range literals. New litmus cases also check stale proofs,
+wrong result types, all boolean truth tables and the strict shift bound.
+This does not introduce the draft RFC 0003 arithmetic/assurance migration.

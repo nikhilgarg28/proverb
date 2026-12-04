@@ -900,40 +900,89 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
 /// function the checker names, or at the start of the first file.
 pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileId, Diagnostic)> {
     let err = proverb_core::check_program(&elaborated.program).err()?;
-    if let Some(name) = err.strip_suffix(": division: the divisor is not known to be non-zero")
+    let obligation = [
+        (": division: the divisor is not known to be non-zero", false),
+        (": shift: the count is not known to be less than 32", true),
+    ]
+    .into_iter()
+    .find_map(|(suffix, shift)| err.strip_suffix(suffix).map(|name| (name, shift)));
+    if let Some((name, shift)) = obligation
         && let Some((_, file, node)) = elaborated.sources.iter().find(|(n, _, _)| n == name)
     {
         let source = resolved.world.file(*file);
         let decl = source.parsed.tree.node(*node);
-        let mut divisions = vec![];
+        let mut operands = vec![];
         fn collect<'a>(
             n: proverb_syntax::Node<'a>,
             text: &'a str,
-            out: &mut Vec<proverb_syntax::Node<'a>>,
+            shift: bool,
+            out: &mut Vec<(proverb_syntax::Node<'a>, bool)>,
         ) {
-            if n.kind() == proverb_syntax::Kind::BinExpr
-                && n.children().any(|c| c.is_token() && c.text(text) == "/")
-                && let Some(rhs) = n.children().filter(|c| !c.is_token()).nth(1)
-            {
-                out.push(rhs);
+            use proverb_syntax::Kind;
+            if matches!(n.kind(), Kind::BinExpr | Kind::AssignExpr) {
+                let op: String = n
+                    .children()
+                    .filter(|c| c.is_token())
+                    .map(|c| c.text(text))
+                    .collect();
+                let op = op.trim_end_matches('=');
+                let relevant = if shift {
+                    matches!(op, "<<" | ">>")
+                } else {
+                    matches!(op, "/" | "%")
+                };
+                if relevant && let Some(rhs) = n.children().filter(|c| !c.is_token()).nth(1) {
+                    out.push((rhs, op == "%"));
+                }
             }
             for child in n
                 .children()
-                .filter(|c| !c.is_token() && c.kind() != proverb_syntax::Kind::FnItem)
+                .filter(|c| !c.is_token() && c.kind() != Kind::FnItem)
             {
-                collect(child, text, out);
+                collect(child, text, shift, out);
             }
         }
         if let Some(body) = decl.child(proverb_syntax::Kind::Block) {
-            collect(body, &source.text, &mut divisions);
+            collect(body, &source.text, shift, &mut operands);
         }
-        // Do not guess which source operation failed if there is more than
-        // one. Statement-level provenance is still needed for that case.
-        if let [divisor] = divisions.as_slice() {
+        if let [(operand, remainder)] = operands.as_slice() {
             return Some((
                 *file,
-                codes::nonzero_proof(divisor.span(), divisor.text(&source.text)),
+                if shift {
+                    codes::shift_proof(operand.span(), operand.text(&source.text))
+                } else if *remainder {
+                    codes::remainder_proof(operand.span(), operand.text(&source.text))
+                } else {
+                    codes::nonzero_proof(operand.span(), operand.text(&source.text))
+                },
             ));
+        }
+        // Until statement provenance is retained, identify the function and
+        // every candidate rather than falsely blaming its first operation.
+        if !operands.is_empty() {
+            let (message, help) = if shift {
+                (
+                    "cannot prove every shift count is less than 32",
+                    "establish `count < 32` before each shift, with a contract, branch or assert",
+                )
+            } else {
+                (
+                    "cannot prove every divisor is nonzero",
+                    "establish `divisor != 0` before each division or remainder, with a contract, branch or assert",
+                )
+            };
+            let mut diagnostic = proverb_syntax::Diagnostic::new(
+                codes::PROOF_NOT_FOUND,
+                message,
+                decl.span(),
+                "a required proof is missing in this function",
+            )
+            .help(help);
+            for (operand, _) in operands {
+                diagnostic =
+                    diagnostic.also(operand.span(), "this operand requires a proof at its use");
+            }
+            return Some((*file, diagnostic));
         }
     }
     if let Some((_, file, node)) = elaborated

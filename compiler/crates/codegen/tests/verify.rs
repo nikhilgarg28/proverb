@@ -500,3 +500,38 @@ fn taking_a_trusted_function_address_requires_its_binding() {
     let prepared = Prepared::new(&p, &options).unwrap();
     assert!(prepared.called().contains(&1));
 }
+
+#[test]
+fn bitwise_results_keep_operand_types_and_shifts_require_u32() {
+    for op in [Op::Mod, Op::Shl, Op::Shr, Op::BitAnd, Op::BitOr, Op::BitXor] {
+        statement(
+            Stmt::Assign(
+                Place::Local(LocalId(0)),
+                Value::Prim(op, Operand::U32(1), Operand::Bool(true)),
+            ),
+            "type mismatch",
+        );
+        statement(
+            Stmt::Assign(
+                Place::Local(LocalId(0)),
+                Value::Prim(op, Operand::Bool(true), Operand::Bool(false)),
+            ),
+            "type mismatch",
+        );
+        let mut p = program();
+        p.functions[0].statements[0] = Stmt::Assign(
+            Place::Local(LocalId(0)),
+            Value::Prim(op, Operand::U32(1), Operand::U32(1)),
+        );
+        verify(&p, 1).unwrap();
+        p.functions[0].locals[0].ty = TypeId(1);
+        p.functions[0].statements[0] = Stmt::Assign(
+            Place::Local(LocalId(0)),
+            Value::Prim(op, Operand::Bool(true), Operand::Bool(false)),
+        );
+        assert_eq!(
+            verify(&p, 1).is_ok(),
+            matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor)
+        );
+    }
+}

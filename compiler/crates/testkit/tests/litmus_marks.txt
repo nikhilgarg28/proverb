@@ -144,7 +144,7 @@ type-numeric/optional-bound.reject.prvb:9 P0206: reported
 type-numeric/permission-field.reject.prvb:9 P0310: not yet: a struct or enum with generic parameters
 type-numeric/pointer-identity.reject.prvb:8 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 type-numeric/pointer-order.reject.prvb:6 P0200: reported
-type-numeric/remainder-assignment.reject.prvb:7 P0312: not yet: the operator `%=`
+type-numeric/remainder-assignment.reject.prvb:7 P0312: not yet: a compound operator on a type other than `u32` and `bool`
 type-numeric/remainder-min.reject.prvb:5 P0312: not yet: an operator on a type other than `u32` and `bool`
 type-numeric/rotate.reject.prvb:5 P0312: not yet: a call of a function of the standard library
 type-numeric/shift-families.reject.prvb:6 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums

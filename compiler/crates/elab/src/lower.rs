@@ -1236,8 +1236,17 @@ impl<'a> Lw<'a> {
             K::BinExpr => self.binary(e),
             K::PrefixExpr if e.child(K::Bang).is_some() => {
                 let inner = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this negation"))?;
+                let ty = self.ty_of(inner)?;
                 let c = self.operand(inner)?;
-                Ok(RVal::Use(self.not(c)))
+                match self.tys.kind(ty) {
+                    Kind::Bool => Ok(RVal::Use(self.not(c))),
+                    Kind::Int(IntTy::U32) => Ok(RVal::Prim(
+                        "bxor".into(),
+                        c,
+                        Operand::Nat(u64::from(u32::MAX)),
+                    )),
+                    _ => Err(ny(e.span(), "here", "bitwise negation outside `u32`")),
+                }
             }
             K::CallExpr => self.call(e),
             K::MethodCall => self.method_call(e),
@@ -1278,6 +1287,17 @@ impl<'a> Lw<'a> {
         }
     }
 
+    /// Read a place operand before evaluating the next operand's effects.
+    fn snapshot_scalar(&mut self, value: Operand, ty: CTy) -> Operand {
+        if matches!(value, Operand::Copy(_) | Operand::Move(_)) {
+            let saved = self.temp(ty);
+            self.emit(Stmt::Assign(Place::Loc(saved.clone()), RVal::Use(value)));
+            Operand::Move(Place::Loc(saved))
+        } else {
+            value
+        }
+    }
+
     fn binary(&mut self, e: Node<'a>) -> R<RVal> {
         let parts = exprs(e);
         let (Some(l), Some(r)) = (parts.first().copied(), parts.get(1).copied()) else {
@@ -1311,6 +1331,12 @@ impl<'a> Lw<'a> {
             ));
         }
         let a = self.operand(l)?;
+        let a = if matches!(op.as_str(), "%" | "<<" | ">>" | "&" | "|" | "^") {
+            let core = self.core_ty(ty, l.span())?;
+            self.snapshot_scalar(a, core)
+        } else {
+            a
+        };
         let b = self.operand(r)?;
         let prim = |name: &str, x: Operand, y: Operand| RVal::Prim(name.to_string(), x, y);
         Ok(match op.as_str() {
@@ -1318,13 +1344,15 @@ impl<'a> Lw<'a> {
             "-" => prim("sub", a, b),
             "*" => prim("mul", a, b),
             "/" => prim("div", a, b),
+            "%" => prim("mod", a, b),
+            "<<" => prim("shl32", a, b),
+            ">>" => prim("shr32", a, b),
+            "&" => prim("band", a, b),
+            "|" => prim("bor", a, b),
+            "^" => prim("bxor", a, b),
             "==" => prim("eq", a, b),
-            // `a != b` is `!(a == b)`: the core's `ne` gives no `bool`
-            "!=" => {
-                let t = self.temp(CTy::Bool);
-                self.emit(Stmt::Assign(Place::Loc(t.clone()), prim("eq", a, b)));
-                RVal::Use(self.not(Operand::Move(Place::Loc(t))))
-            }
+            // Preserve the inequality fact for proved division/remainder.
+            "!=" => prim("ne", a, b),
             "<" => prim("lt", a, b),
             ">" => prim("lt", b, a),
             "<=" | ">=" => {
@@ -2250,6 +2278,13 @@ impl<'a> Lw<'a> {
         let op = self.operator(e);
         let lty = self.ty_of(l)?;
         let core = self.core_ty(lty, l.span())?;
+        if op != "=" && !matches!(self.tys.kind(lty), Kind::Int(IntTy::U32) | Kind::Bool) {
+            return Err(ny(
+                e.span(),
+                "here",
+                "a compound operator on a type other than `u32` and `bool`",
+            ));
+        }
         // the new value, computed before the old one is let go
         let value = if op == "=" {
             self.operand(r)?
@@ -2260,9 +2295,20 @@ impl<'a> Lw<'a> {
                 "-" => "sub",
                 "*" => "mul",
                 "/" => "div",
+                "%" => "mod",
+                "<<" => "shl32",
+                ">>" => "shr32",
+                "&" => "band",
+                "|" => "bor",
+                "^" => "bxor",
                 _ => return Err(ny(e.span(), "here", &format!("the operator `{op}`"))),
             };
             let a = Operand::Copy(Place::Loc(x.clone()));
+            let a = if matches!(name, "mod" | "shl32" | "shr32" | "band" | "bor" | "bxor") {
+                self.snapshot_scalar(a, core.clone())
+            } else {
+                a
+            };
             let b = self.operand(r)?;
             let t = self.temp(core.clone());
             self.emit(Stmt::Assign(
@@ -2417,6 +2463,13 @@ impl<'a> Lw<'a> {
         let op = self.operator(e);
         let lty = self.ty_of(l)?;
         let core = self.core_ty(lty, l.span())?;
+        if op != "=" && !matches!(self.tys.kind(lty), Kind::Int(IntTy::U32) | Kind::Bool) {
+            return Err(ny(
+                e.span(),
+                "here",
+                "a compound operator on a type other than `u32` and `bool`",
+            ));
+        }
         let value = if op == "=" {
             self.operand(r)?
         } else {
@@ -2425,9 +2478,20 @@ impl<'a> Lw<'a> {
                 "-" => "sub",
                 "*" => "mul",
                 "/" => "div",
+                "%" => "mod",
+                "<<" => "shl32",
+                ">>" => "shr32",
+                "&" => "band",
+                "|" => "bor",
+                "^" => "bxor",
                 _ => return Err(ny(e.span(), "here", &format!("the operator `{op}`"))),
             };
             let a = Operand::Copy(place.clone());
+            let a = if matches!(name, "mod" | "shl32" | "shr32" | "band" | "bor" | "bxor") {
+                self.snapshot_scalar(a, core.clone())
+            } else {
+                a
+            };
             let b = self.operand(r)?;
             let t = self.temp(core.clone());
             self.emit(Stmt::Assign(

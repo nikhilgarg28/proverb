@@ -385,14 +385,18 @@ impl Verify<'_> {
                 let u = self.ty(Type::U32)?;
                 let a = self.operand(*a)?;
                 self.expect(self.operand(*b)?, a)?;
-                if !matches!(op, Op::Eq | Op::Lt | Op::Ne) || self.p.types[a.0] != Type::Bool {
+                if !matches!(
+                    op,
+                    Op::Eq | Op::Lt | Op::Ne | Op::BitAnd | Op::BitOr | Op::BitXor
+                ) || self.p.types[a.0] != Type::Bool
+                {
                     self.expect(a, u)?;
                 }
-                self.ty(if matches!(op, Op::Eq | Op::Lt | Op::Ne) {
-                    Type::Bool
+                if matches!(op, Op::Eq | Op::Lt | Op::Ne) {
+                    self.ty(Type::Bool)
                 } else {
-                    Type::U32
-                })
+                    Ok(a)
+                }
             }
             Value::Call(id, args) => {
                 let f = self

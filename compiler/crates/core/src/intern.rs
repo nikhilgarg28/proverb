@@ -141,6 +141,12 @@ known! {
     // set; the model writes such a term `#token:k` or `#place:p`
     STATE = 23 "#state",
     FINAL_RESULT = 24 "final result",
+    MOD = 25 "mod",
+    SHL32 = 26 "shl32",
+    SHR32 = 27 "shr32",
+    BAND = 28 "band",
+    BOR = 29 "bor",
+    BXOR = 30 "bxor",
 }
 
 /// The names of a program's declarations.
