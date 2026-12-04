@@ -1,0 +1,16 @@
+{
+  "question": "Can two applications of one trait be named explicitly?",
+  "spec": [
+    "gen.member.qualified",
+    "core.ty.assoc",
+    "core.syntax.types",
+    "gen.assoc",
+    "mod.method.clash"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "trait Family<A> { type Out; fn make() -> Out; }\nstruct S {}\nimpl Family<u32> for S { type Out = u32; fn make() -> u32 { 7 } }\nimpl Family<bool> for S { type Out = bool; fn make() -> bool { true } }\nfn f() -> <S as Family<u32>>::Out { <S as Family<u32>>::make() }\n"
+  }
+}

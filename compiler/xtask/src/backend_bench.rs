@@ -51,6 +51,8 @@ fn sample(
     let c_path = dir.join("program.c");
     let object = dir.join("program.o");
     let library = dir.join("program.so");
+    let mut llvm_verify_ms = 0.0;
+    let mut llvm_optimize_ms = 0.0;
     let (codegen_ms, object_ms, c_compile_ms, write_ms, source_bytes, target) = if backend == "c" {
         let started = Instant::now();
         let source = proverb_backend_c::emit_prepared(&prepared)?;
@@ -77,6 +79,26 @@ fn sample(
             write_ms,
             source.len(),
             "host C target".to_string(),
+        )
+    } else if backend == "llvm" {
+        let result = proverb_backend_llvm::emit_prepared(
+            &prepared,
+            &proverb_backend_llvm::NativeOptions {
+                optimize,
+                retain_ir: false,
+            },
+        )?;
+        llvm_verify_ms = result.verify_ms;
+        llvm_optimize_ms = result.optimize_ms;
+        let started = Instant::now();
+        fs::write(&object, &result.object).map_err(|e| e.to_string())?;
+        (
+            result.lower_ms,
+            result.object_ms,
+            0.0,
+            ms(started),
+            0,
+            result.target,
         )
     } else {
         let result = proverb_backend_cranelift::emit_prepared(
@@ -109,7 +131,7 @@ fn sample(
     Ok(
         json!({ "backend":backend, "profile":if optimize { "release" } else { "dev" }, "threads":threads,
         "target":target, "check_prepare_ms":check_prepare_ms, "erase_ms":erase_ms, "backend_prepare_ms":backend_prepare_ms,
-        "codegen_ms":codegen_ms, "object_ms":object_ms, "c_compile_ms":c_compile_ms, "write_ms":write_ms, "link_ms":link_ms, "total_ms":total_ms,
+        "llvm_verify_ms":llvm_verify_ms, "llvm_optimize_ms":llvm_optimize_ms, "codegen_ms":codegen_ms, "object_ms":object_ms, "c_compile_ms":c_compile_ms, "write_ms":write_ms, "link_ms":link_ms, "total_ms":total_ms,
         "source_bytes":source_bytes, "object_bytes":fs::metadata(object).map_err(|e| e.to_string())?.len(),
         "artifact_bytes":fs::metadata(library).map_err(|e| e.to_string())?.len() }),
     )
@@ -172,16 +194,16 @@ fn execute(root: &Path, args: &[String]) -> Result<()> {
     println!("test-only C bindings: {fixture_compile_ms:.2} ms once, shared by all samples");
     let mut results = Vec::new();
     println!(
-        "backend    profile run   check    erase  prepare  codegen   object  C compile     link    total (ms)"
+        "backend    profile run   check    erase  prepare  codegen  LLVM verify  LLVM opt   object  C compile     link    total (ms)"
     );
-    for backend in ["c", "cranelift"] {
+    for backend in ["c", "cranelift", "llvm"] {
         for optimize in [false, true] {
             for iteration in 0..runs {
                 let mut result = sample(&p, &dir, &cc, backend, optimize, threads)
                     .map_err(|e| format!("{e}\nartifacts: {}", dir.display()))?;
                 result["run"] = json!(iteration + 1);
                 println!(
-                    "{:<10} {:<7} {:>3} {:>7.2} {:>8.2} {:>8.2} {:>8.2} {:>8.2} {:>10.2} {:>8.2} {:>8.2}",
+                    "{:<10} {:<7} {:>3} {:>7.2} {:>8.2} {:>8.2} {:>8.2} {:>11.2} {:>9.2} {:>8.2} {:>10.2} {:>8.2} {:>8.2}",
                     backend,
                     if optimize { "release" } else { "dev" },
                     iteration + 1,
@@ -189,6 +211,8 @@ fn execute(root: &Path, args: &[String]) -> Result<()> {
                     result["erase_ms"].as_f64().unwrap(),
                     result["backend_prepare_ms"].as_f64().unwrap(),
                     result["codegen_ms"].as_f64().unwrap(),
+                    result["llvm_verify_ms"].as_f64().unwrap(),
+                    result["llvm_optimize_ms"].as_f64().unwrap(),
                     result["object_ms"].as_f64().unwrap(),
                     result["c_compile_ms"].as_f64().unwrap(),
                     result["link_ms"].as_f64().unwrap(),
@@ -210,7 +234,7 @@ fn execute(root: &Path, args: &[String]) -> Result<()> {
         let line = json!({"schema":1, "date":output(root,"date",&["-u","+%Y-%m-%dT%H:%M:%SZ"]),
             "commit":format!("{commit}{}",if dirty { "+changes" } else { "" }), "note":crate::flag(args,"--note").unwrap_or_default(),
             "machine":{"cpu":cpu,"cores":std::thread::available_parallelism().map_or(1, usize::from)},
-            "rustc":output(root,"rustc",&["--version"]), "cranelift":"0.138.0",
+            "rustc":output(root,"rustc",&["--version"]), "cranelift":"0.138.0", "llvm":"19",
             "cc":cc.to_string_lossy(), "cc_version":String::from_utf8_lossy(&cc_version.stdout).lines().next().unwrap_or("unknown"),
             "functions":functions, "units":units, "fixture_bindings_compile_ms":fixture_compile_ms, "artifact":"shared-library", "results":results});
         let mut file = fs::OpenOptions::new()

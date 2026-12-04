@@ -1,0 +1,109 @@
+error[P0235]: overlapping implementations of `Other`
+ --> app/aliases.prvb:6:1
+  |
+5 | impl AliasTag for S {}
+  | ---- the earlier implementation
+6 | impl Other for Alias {}
+  | ^^^^ this head has an instance in common with an earlier implementation
+  |
+  = bounds, associated outputs and logical indices do not distinguish implementation heads
+help: use disjoint ordinary receiver or trait type arguments, or remove the duplicate implementation
+
+error[P0235]: overlapping implementations of `Family`
+ --> app/arguments.prvb:7:1
+  |
+6 | impl<A> Family<A> for W<A> {}
+  | ---- the earlier implementation
+7 | impl Family<u32> for W<u32> {}
+  | ^^^^ this head has an instance in common with an earlier implementation
+  |
+  = bounds, associated outputs and logical indices do not distinguish implementation heads
+help: use disjoint ordinary receiver or trait type arguments, or remove the duplicate implementation
+
+error[P0235]: overlapping implementations of `Tag`
+ --> app/bounds.prvb:4:1
+  |
+3 | impl<T:A> Tag for W<T> {type Out=u32;}
+  | ---- the earlier implementation
+4 | impl<T:B> Tag for W<T> {type Out=bool;}
+  | ^^^^ this head has an instance in common with an earlier implementation
+  |
+  = bounds, associated outputs and logical indices do not distinguish implementation heads
+help: use disjoint ordinary receiver or trait type arguments, or remove the duplicate implementation
+
+error[P0235]: overlapping implementations of `Tag`
+ --> app/logical.prvb:6:1
+  |
+4 | impl<a:AllocId,b:AllocId> Tag<a,u32> for S<b> {}
+  | ---- the earlier implementation
+...
+6 | impl<k:AllocId> Tag<k,u32> for S<k> {}
+  | ^^^^ this head has an instance in common with an earlier implementation
+  |
+  = bounds, associated outputs and logical indices do not distinguish implementation heads
+help: use disjoint ordinary receiver or trait type arguments, or remove the duplicate implementation
+
+error[P0235]: overlapping implementations of `Tag`
+ --> app/main.prvb:4:1
+  |
+3 | impl<T> Tag for Wrap<T> {}
+  | ---- the earlier implementation
+4 | impl Tag for Wrap<u32> {}
+  | ^^^^ this head has an instance in common with an earlier implementation
+  |
+  = bounds, associated outputs and logical indices do not distinguish implementation heads
+help: use disjoint ordinary receiver or trait type arguments, or remove the duplicate implementation
+
+error[P0235]: overlapping implementations of `Tag`
+ --> app/repetition.prvb:5:1
+  |
+3 | impl<T> Tag for Pair<T,T> {}
+  | ---- the earlier implementation
+...
+5 | impl Tag for Pair<u32,u32> {}
+  | ^^^^ this head has an instance in common with an earlier implementation
+  |
+  = bounds, associated outputs and logical indices do not distinguish implementation heads
+help: use disjoint ordinary receiver or trait type arguments, or remove the duplicate implementation
+
+error[P0235]: overlapping implementations of `Tag`
+ --> app/structural.prvb:3:1
+  |
+2 | impl Tag for (u32,bool) {}
+  | ---- the earlier implementation
+3 | impl Tag for (u32,bool) {}
+  | ^^^^ this head has an instance in common with an earlier implementation
+  |
+  = bounds, associated outputs and logical indices do not distinguish implementation heads
+help: use disjoint ordinary receiver or trait type arguments, or remove the duplicate implementation
+
+error[P0235]: overlapping implementations of `Tag`
+ --> app/structural.prvb:5:1
+  |
+4 | impl Tag for [u32;2] {}
+  | ---- the earlier implementation
+5 | impl Tag for [u32;2] {}
+  | ^^^^ this head has an instance in common with an earlier implementation
+  |
+  = bounds, associated outputs and logical indices do not distinguish implementation heads
+help: use disjoint ordinary receiver or trait type arguments, or remove the duplicate implementation
+
+error[P0235]: overlapping implementations of `Tag`
+ --> app/structural.prvb:7:1
+  |
+6 | impl Tag for [u32] {}
+  | ---- the earlier implementation
+7 | impl Tag for [u32] {}
+  | ^^^^ this head has an instance in common with an earlier implementation
+  |
+  = bounds, associated outputs and logical indices do not distinguish implementation heads
+help: use disjoint ordinary receiver or trait type arguments, or remove the duplicate implementation
+
+error[P0203]: `W` has no method `read`
+  --> app/structural.prvb:16:37
+   |
+16 | fn no_candidate(w:&W<bool>)->u32 {w.read()}
+   |                                     ^^^^ not found
+   |
+   = the functions of `W` are `get`
+

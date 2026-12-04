@@ -1,0 +1,6 @@
+trait AliasTag {}
+use app::AliasTag as Other;
+struct S {}
+type Alias=S;
+impl AliasTag for S {}
+impl Other for Alias {}

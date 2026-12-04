@@ -1,0 +1,1144 @@
+//! Fixed and generated comparison requests. These construct candidate terms;
+//! they confer no authority on the kernel's environment.
+use super::{Definition, Request, Term, prelude};
+fn c(n: &str) -> Term {
+    cu(n, vec![])
+}
+fn cu(n: &str, levels: Vec<u32>) -> Term {
+    Term::Constant {
+        name: n.into(),
+        levels,
+    }
+}
+fn b(index: u32) -> Term {
+    Term::Bound { index }
+}
+fn s(level: u32) -> Term {
+    Term::Sort { level }
+}
+fn n(value: impl ToString) -> Term {
+    Term::Nat {
+        value: value.to_string(),
+    }
+}
+fn a(f: Term, arg: Term) -> Term {
+    Term::App {
+        r#fn: Box::new(f),
+        arg: Box::new(arg),
+    }
+}
+fn apps(f: Term, args: impl IntoIterator<Item = Term>) -> Term {
+    args.into_iter().fold(f, a)
+}
+fn lam(domain: Term, body: Term) -> Term {
+    Term::Lam {
+        domain: Box::new(domain),
+        body: Box::new(body),
+    }
+}
+fn pi(domain: Term, body: Term) -> Term {
+    Term::Pi {
+        domain: Box::new(domain),
+        body: Box::new(body),
+    }
+}
+fn eq(ty: Term, x: Term, y: Term) -> Term {
+    apps(cu("Eq", vec![1]), [ty, x, y])
+}
+fn refl(ty: Term, x: Term) -> Term {
+    apps(cu("Eq.refl", vec![1]), [ty, x])
+}
+fn r(term: Term, r#type: Term) -> Request {
+    Request {
+        definitions: vec![],
+        term,
+        r#type,
+    }
+}
+
+pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
+    let id = lam(s(0), lam(b(0), b(0)));
+    let id_ty = pi(s(0), pi(b(0), b(1)));
+    let mut out: Vec<(String, Request, bool)> = vec![];
+    let mut add = |name: &str, req: Request, accept: bool| out.push((name.into(), req, accept));
+    add(
+        "polymorphic proof identity",
+        r(id.clone(), id_ty.clone()),
+        true,
+    );
+    add(
+        "False cannot be proved by True",
+        r(c("True.intro"), c("False")),
+        false,
+    );
+    add("unbound variable", r(b(0), c("Nat")), false);
+    add(
+        "application checks its argument",
+        r(a(lam(c("Nat"), b(0)), c("True.intro")), c("Nat")),
+        false,
+    );
+    add(
+        "unused let value is checked",
+        r(
+            Term::LetE {
+                r#type: Box::new(c("Nat")),
+                value: Box::new(c("True.intro")),
+                body: Box::new(n(0)),
+            },
+            c("Nat"),
+        ),
+        false,
+    );
+
+    add("Type is not its own type", r(s(1), s(1)), false);
+    add(
+        "claim is itself a proof",
+        r(c("True.intro"), c("True.intro")),
+        false,
+    );
+    add(
+        "unknown imports confer no authority",
+        r(c("sorryAx"), c("False")),
+        false,
+    );
+    add(
+        "wrong primitive universe arity",
+        r(c("Eq.refl"), c("True")),
+        false,
+    );
+    add(
+        "dependent let",
+        r(
+            Term::LetE {
+                r#type: Box::new(s(0)),
+                value: Box::new(c("True")),
+                body: Box::new(lam(b(0), b(0))),
+            },
+            pi(c("True"), c("True")),
+        ),
+        true,
+    );
+    add(
+        "dependent let retains its definition",
+        r(
+            Term::LetE {
+                r#type: Box::new(s(0)),
+                value: Box::new(c("True")),
+                body: Box::new(Term::LetE {
+                    r#type: Box::new(b(0)),
+                    value: Box::new(c("True.intro")),
+                    body: Box::new(b(0)),
+                }),
+            },
+            c("True"),
+        ),
+        true,
+    );
+    add(
+        "dependent let cannot change its definition",
+        r(
+            Term::LetE {
+                r#type: Box::new(s(0)),
+                value: Box::new(c("False")),
+                body: Box::new(Term::LetE {
+                    r#type: Box::new(b(0)),
+                    value: Box::new(c("True.intro")),
+                    body: Box::new(b(0)),
+                }),
+            },
+            c("False"),
+        ),
+        false,
+    );
+    add(
+        "let annotation is checked",
+        r(
+            Term::LetE {
+                r#type: Box::new(c("False")),
+                value: Box::new(c("True.intro")),
+                body: Box::new(b(0)),
+            },
+            c("False"),
+        ),
+        false,
+    );
+    add(
+        "admitted ordinary definition",
+        Request {
+            definitions: vec![Definition {
+                name: "id".into(),
+                r#type: id_ty.clone(),
+                value: id,
+                opaque_body: false,
+            }],
+            ..r(apps(c("id"), [c("True"), c("True.intro")]), c("True"))
+        },
+        true,
+    );
+    for (name, value) in [
+        ("unused false law", c("True.intro")),
+        ("law cannot assume itself", c("lie")),
+    ] {
+        add(
+            name,
+            Request {
+                definitions: vec![Definition {
+                    name: "lie".into(),
+                    r#type: c("False"),
+                    value,
+                    opaque_body: false,
+                }],
+                ..r(c("True.intro"), c("True"))
+            },
+            false,
+        );
+    }
+    for opaque in [false, true] {
+        add(
+            if opaque {
+                "opaque definition does not unfold"
+            } else {
+                "transparent definition unfolds"
+            },
+            Request {
+                definitions: vec![Definition {
+                    name: "number".into(),
+                    r#type: c("Nat"),
+                    value: n(42),
+                    opaque_body: opaque,
+                }],
+                ..r(refl(c("Nat"), c("number")), eq(c("Nat"), n(42), n(42)))
+            },
+            !opaque,
+        );
+    }
+    let irrelevant = lam(
+        s(0),
+        lam(b(0), lam(b(1), apps(cu("Eq.refl", vec![0]), [b(2), b(1)]))),
+    );
+    let irrelevant_ty = pi(
+        s(0),
+        pi(b(0), pi(b(1), apps(cu("Eq", vec![0]), [b(2), b(1), b(0)]))),
+    );
+    add(
+        "proof irrelevance retains the proposition",
+        r(irrelevant, irrelevant_ty),
+        true,
+    );
+    let captured = apps(lam(c("Nat"), lam(c("Nat"), b(1))), [n(1), n(2)]);
+    add(
+        "beta substitution avoids capture",
+        r(refl(c("Nat"), captured.clone()), eq(c("Nat"), n(1), n(1))),
+        true,
+    );
+    add(
+        "capture mutation cannot prove one equals two",
+        r(refl(c("Nat"), captured), eq(c("Nat"), n(1), n(2))),
+        false,
+    );
+    let eta = lam(
+        pi(c("Nat"), c("Nat")),
+        refl(pi(c("Nat"), c("Nat")), lam(c("Nat"), a(b(1), b(0)))),
+    );
+    let eta_ty = pi(
+        pi(c("Nat"), c("Nat")),
+        eq(pi(c("Nat"), c("Nat")), b(0), b(0)),
+    );
+    add("function eta", r(eta, eta_ty), true);
+    let bool_rec = apps(
+        cu("Bool.rec", vec![1]),
+        [lam(c("Bool"), c("Nat")), n(3), n(7), c("Bool.true")],
+    );
+    add(
+        "boolean elimination computes",
+        r(refl(c("Nat"), bool_rec), eq(c("Nat"), n(7), n(7))),
+        true,
+    );
+    let nat_rec = apps(
+        cu("Nat.rec", vec![1]),
+        [
+            lam(c("Nat"), c("Nat")),
+            n(0),
+            lam(c("Nat"), lam(c("Nat"), a(c("Nat.succ"), b(0)))),
+            n(4),
+        ],
+    );
+    add(
+        "structural natural elimination computes",
+        r(refl(c("Nat"), nat_rec), eq(c("Nat"), n(4), n(4))),
+        true,
+    );
+    let add_zero = apps(c("Nat.add"), [b(0), n(0)]);
+    add(
+        "open natural addition zero equation",
+        r(
+            lam(c("Nat"), refl(c("Nat"), b(0))),
+            pi(c("Nat"), eq(c("Nat"), add_zero, b(0))),
+        ),
+        true,
+    );
+    for operation in ["Nat.add", "Nat.mul", "Nat.sub"] {
+        let recursive = apps(c(operation), [b(1), b(0)]);
+        let lhs = apps(c(operation), [b(1), a(c("Nat.succ"), b(0))]);
+        let rhs = match operation {
+            "Nat.add" => a(c("Nat.succ"), recursive),
+            "Nat.mul" => apps(c("Nat.add"), [recursive, b(1)]),
+            _ => a(c("Nat.pred"), recursive),
+        };
+        add(
+            &format!("open successor equation {operation}"),
+            r(
+                lam(c("Nat"), lam(c("Nat"), refl(c("Nat"), rhs.clone()))),
+                pi(c("Nat"), pi(c("Nat"), eq(c("Nat"), lhs, rhs))),
+            ),
+            true,
+        );
+    }
+    let recurse = |value| {
+        apps(
+            cu("Nat.rec", vec![1]),
+            [
+                lam(c("Nat"), c("Nat")),
+                n(0),
+                lam(c("Nat"), lam(c("Nat"), a(c("Nat.succ"), b(0)))),
+                value,
+            ],
+        )
+    };
+    let lhs = recurse(a(c("Nat.succ"), b(0)));
+    let rhs = a(c("Nat.succ"), recurse(b(0)));
+    add(
+        "recursor computes on an open successor",
+        r(
+            lam(c("Nat"), refl(c("Nat"), rhs.clone())),
+            pi(c("Nat"), eq(c("Nat"), lhs.clone(), rhs)),
+        ),
+        true,
+    );
+    add(
+        "recursor successor cannot lose a step",
+        r(
+            lam(c("Nat"), refl(c("Nat"), recurse(b(0)))),
+            pi(c("Nat"), eq(c("Nat"), lhs, recurse(b(0)))),
+        ),
+        false,
+    );
+    let eq_motive = lam(c("Nat"), eq(c("Nat"), b(0), b(0)));
+    let step = lam(
+        c("Nat"),
+        lam(
+            eq(c("Nat"), b(0), b(0)),
+            refl(c("Nat"), a(c("Nat.succ"), b(1))),
+        ),
+    );
+    let proof = apps(
+        cu("Nat.rec", vec![0]),
+        [eq_motive.clone(), refl(c("Nat"), n(0)), step.clone(), n(5)],
+    );
+    add(
+        "dependent natural proof motive",
+        r(proof, eq(c("Nat"), n(5), n(5))),
+        true,
+    );
+    let bad_proof = apps(
+        cu("Nat.rec", vec![0]),
+        [eq_motive, refl(c("Nat"), n(1)), step, n(5)],
+    );
+    add(
+        "dependent natural base proof mutation",
+        r(bad_proof, eq(c("Nat"), n(5), n(5))),
+        false,
+    );
+    let bool_proof = apps(
+        cu("Bool.rec", vec![0]),
+        [
+            lam(c("Bool"), eq(c("Bool"), b(0), b(0))),
+            refl(c("Bool"), c("Bool.false")),
+            refl(c("Bool"), c("Bool.true")),
+            c("Bool.true"),
+        ],
+    );
+    add(
+        "dependent boolean proof motive",
+        r(bool_proof, eq(c("Bool"), c("Bool.true"), c("Bool.true"))),
+        true,
+    );
+    for data in ["Nat", "Bool"] {
+        let value = if data == "Nat" {
+            apps(
+                cu("Nat.rec", vec![2]),
+                [
+                    lam(c("Nat"), s(1)),
+                    c("Nat"),
+                    lam(c("Nat"), lam(s(1), c("Bool"))),
+                    n(3),
+                ],
+            )
+        } else {
+            apps(
+                cu("Bool.rec", vec![2]),
+                [lam(c("Bool"), s(1)), c("Nat"), c("Bool"), c("Bool.true")],
+            )
+        };
+        let proof = apps(cu("Eq.refl", vec![2]), [s(1), value]);
+        let goal = apps(cu("Eq", vec![2]), [s(1), c("Bool"), c("Bool")]);
+        add(&format!("{data} recursor into Type"), r(proof, goal), true);
+    }
+    // h:P and k:Q do not become interchangeable merely because both are proofs.
+    let wrong_proposition = lam(s(0), lam(s(0), lam(b(1), lam(b(1), b(1)))));
+    let wrong_proposition_type = pi(s(0), pi(s(0), pi(b(1), pi(b(1), b(2)))));
+    add(
+        "proof irrelevance does not equate different propositions",
+        r(wrong_proposition, wrong_proposition_type),
+        false,
+    );
+    let one = Definition {
+        name: "one".into(),
+        r#type: c("Nat"),
+        value: n(1),
+        opaque_body: false,
+    };
+    add(
+        "duplicate declaration",
+        Request {
+            definitions: vec![one.clone(), one],
+            ..r(n(0), c("Nat"))
+        },
+        false,
+    );
+    add(
+        "fixed prelude cannot be shadowed",
+        Request {
+            definitions: vec![Definition {
+                name: "Nat".into(),
+                r#type: s(1),
+                value: c("Bool"),
+                opaque_body: false,
+            }],
+            ..r(n(0), c("Nat"))
+        },
+        false,
+    );
+    add(
+        "forward mutual laws are not assumptions",
+        Request {
+            definitions: vec![
+                Definition {
+                    name: "left".into(),
+                    r#type: c("False"),
+                    value: c("right"),
+                    opaque_body: false,
+                },
+                Definition {
+                    name: "right".into(),
+                    r#type: c("False"),
+                    value: c("left"),
+                    opaque_body: false,
+                },
+            ],
+            ..r(c("True.intro"), c("True"))
+        },
+        false,
+    );
+    let beta = lam(c("Nat"), eq(c("Nat"), b(0), b(0)));
+    let pair_ty = apps(cu("PSigma", vec![1, 0]), [c("Nat"), beta.clone()]);
+    let pair = apps(
+        cu("PSigma.mk", vec![1, 0]),
+        [c("Nat"), beta.clone(), n(42), refl(c("Nat"), n(42))],
+    );
+    let first = apps(
+        cu("PSigma.fst", vec![1, 0]),
+        [c("Nat"), beta.clone(), c("bundle")],
+    );
+    let proof = apps(
+        cu("PSigma.snd", vec![1, 0]),
+        [c("Nat"), beta.clone(), c("bundle")],
+    );
+    let definition = Definition {
+        name: "bundle".into(),
+        r#type: pair_ty.clone(),
+        value: pair,
+        opaque_body: true,
+    };
+    add(
+        "opaque dependent bundle exposes its certified law",
+        Request {
+            definitions: vec![definition.clone()],
+            ..r(proof, eq(c("Nat"), first.clone(), first.clone()))
+        },
+        true,
+    );
+    add(
+        "opaque bundle does not expose the chosen value",
+        Request {
+            definitions: vec![definition],
+            ..r(refl(c("Nat"), first), eq(c("Nat"), n(42), n(42)))
+        },
+        false,
+    );
+    let fst = apps(cu("PSigma.fst", vec![1, 0]), [c("Nat"), beta.clone(), b(0)]);
+    let snd = apps(cu("PSigma.snd", vec![1, 0]), [c("Nat"), beta.clone(), b(0)]);
+    let rebuilt = apps(cu("PSigma.mk", vec![1, 0]), [c("Nat"), beta, fst, snd]);
+    add(
+        "dependent record eta",
+        r(
+            lam(pair_ty.clone(), refl(pair_ty.clone(), rebuilt)),
+            pi(pair_ty.clone(), eq(pair_ty, b(0), b(0))),
+        ),
+        true,
+    );
+    add(
+        "order reflexivity",
+        r(
+            a(c("Nat.le.refl"), n(42)),
+            apps(c("Nat.le"), [n(42), n(42)]),
+        ),
+        true,
+    );
+    add(
+        "reflexivity does not reverse a strict order",
+        r(
+            a(c("Nat.le.refl"), n(42)),
+            apps(c("Nat.le"), [n(42), n(41)]),
+        ),
+        false,
+    );
+    let motive = lam(c("Nat"), lam(eq(c("Nat"), n(3), b(0)), c("Nat")));
+    let cast = |target, proof| {
+        apps(
+            cu("Eq.rec", vec![1, 1]),
+            [c("Nat"), n(3), motive.clone(), n(42), target, proof],
+        )
+    };
+    add(
+        "explicit equality transport computes",
+        r(
+            refl(c("Nat"), cast(n(3), refl(c("Nat"), n(3)))),
+            eq(c("Nat"), n(42), n(42)),
+        ),
+        true,
+    );
+    add(
+        "transport requires the actual endpoint equality",
+        r(cast(n(4), refl(c("Nat"), n(3))), c("Nat")),
+        false,
+    );
+    add(
+        "reflexive transport retains proof irrelevance",
+        r(
+            lam(eq(c("Nat"), n(3), n(3)), refl(c("Nat"), cast(n(3), b(0)))),
+            pi(eq(c("Nat"), n(3), n(3)), eq(c("Nat"), n(42), n(42))),
+        ),
+        true,
+    );
+    // Distinct proof variables are definitionally equal. K reduction must
+    // use that typed equality, not just identical WHNF nodes.
+    let proof_eq = apps(cu("Eq", vec![0]), [c("True"), b(1), b(0)]);
+    let proof_motive = lam(
+        c("True"),
+        lam(apps(cu("Eq", vec![0]), [c("True"), b(3), b(0)]), c("Nat")),
+    );
+    let proof_cast = apps(
+        cu("Eq.rec", vec![1, 0]),
+        [c("True"), b(2), proof_motive, n(42), b(1), b(0)],
+    );
+    add(
+        "transport across irrelevant endpoints",
+        r(
+            lam(
+                c("True"),
+                lam(c("True"), lam(proof_eq.clone(), refl(c("Nat"), proof_cast))),
+            ),
+            pi(
+                c("True"),
+                pi(c("True"), pi(proof_eq, eq(c("Nat"), n(42), n(42)))),
+            ),
+        ),
+        true,
+    );
+    let forbidden = apps(
+        c("Nat.le.rec"),
+        [
+            n(0),
+            lam(c("Nat"), lam(apps(c("Nat.le"), [n(0), b(0)]), c("Nat"))),
+            n(0),
+            lam(
+                c("Nat"),
+                lam(
+                    apps(c("Nat.le"), [n(0), b(0)]),
+                    lam(c("Nat"), a(c("Nat.succ"), b(0))),
+                ),
+            ),
+            n(0),
+            a(c("Nat.le.refl"), n(0)),
+        ],
+    );
+    add(
+        "order proof cannot eliminate into data",
+        r(forbidden, c("Nat")),
+        false,
+    );
+    let fields = vec![
+        (
+            Definition {
+                name: "source_identity".into(),
+                r#type: pi(c("Nat"), c("Nat")),
+                value: lam(c("Nat"), b(0)),
+                opaque_body: false,
+            },
+            1,
+        ),
+        (
+            Definition {
+                name: "source_law".into(),
+                r#type: pi(c("Nat"), eq(c("Nat"), a(c("source_identity"), b(0)), b(0))),
+                value: lam(c("Nat"), refl(c("Nat"), b(0))),
+                opaque_body: false,
+            },
+            0,
+        ),
+    ];
+    let sealed = super::seal::definitions("source_file".into(), &fields);
+    add(
+        "sealed file exports checked dependent law",
+        Request {
+            definitions: sealed.clone(),
+            ..r(
+                a(c("source_law"), n(42)),
+                eq(c("Nat"), a(c("source_identity"), n(42)), n(42)),
+            )
+        },
+        true,
+    );
+    add(
+        "sealed file does not export body unfolding",
+        Request {
+            definitions: sealed,
+            ..r(
+                refl(c("Nat"), n(42)),
+                eq(c("Nat"), a(c("source_identity"), n(42)), n(42)),
+            )
+        },
+        false,
+    );
+    let mut invalid = fields.clone();
+    invalid[1].0.value = lam(c("Nat"), c("True.intro"));
+    add(
+        "unused false law cannot enter sealed file",
+        Request {
+            definitions: super::seal::definitions("source_file".into(), &invalid),
+            ..r(c("True.intro"), c("True"))
+        },
+        false,
+    );
+    let mut wrong_level = fields.clone();
+    wrong_level[0].1 = 0;
+    add(
+        "sealed field universe annotations are checked",
+        Request {
+            definitions: super::seal::definitions("source_file".into(), &wrong_level),
+            ..r(c("True.intro"), c("True"))
+        },
+        false,
+    );
+    let mut circular = fields.clone();
+    circular[0].0.value = c("source_identity");
+    add(
+        "sealed file cannot assume its unfinished witness",
+        Request {
+            definitions: super::seal::definitions("source_file".into(), &circular),
+            ..r(c("True.intro"), c("True"))
+        },
+        false,
+    );
+    for (label, extra, expected) in [
+        ("law", fields.clone(), true),
+        ("false law", invalid, false),
+        ("wrong universe", wrong_level, false),
+        ("unfinished witness", circular, false),
+    ] {
+        let mut partitioned = vec![(
+            Definition {
+                name: "unrelated".into(),
+                r#type: c("True"),
+                value: c("True.intro"),
+                opaque_body: false,
+            },
+            0,
+        )];
+        partitioned.extend(extra);
+        add(
+            &format!("partitioned file {label}"),
+            Request {
+                definitions: super::seal::file("partitioned", &partitioned),
+                ..r(c("True.intro"), c("True"))
+            },
+            expected,
+        );
+    }
+    let mut value_dependency = fields.clone();
+    value_dependency.push((
+        Definition {
+            name: "alias".into(),
+            r#type: pi(c("Nat"), c("Nat")),
+            value: c("source_identity"),
+            opaque_body: false,
+        },
+        1,
+    ));
+    value_dependency.push((
+        Definition {
+            name: "alias_law".into(),
+            r#type: pi(c("Nat"), eq(c("Nat"), a(c("alias"), b(0)), b(0))),
+            value: lam(c("Nat"), refl(c("Nat"), b(0))),
+            opaque_body: false,
+        },
+        0,
+    ));
+    add(
+        "partitioning retains a body-only dependency",
+        Request {
+            definitions: super::seal::file("partitioned", &value_dependency),
+            ..r(
+                a(c("alias_law"), n(42)),
+                eq(c("Nat"), a(c("alias"), n(42)), n(42)),
+            )
+        },
+        true,
+    );
+    add(
+        "partitioned file retains opacity",
+        Request {
+            definitions: super::seal::file("partitioned", &value_dependency),
+            ..r(
+                refl(c("Nat"), n(42)),
+                eq(c("Nat"), a(c("alias"), n(42)), n(42)),
+            )
+        },
+        false,
+    );
+    // Splitting body-only opaque dependencies may reorder whole components.
+    // A type edge joins first/last; the intervening opaque value must precede
+    // that component. A second edge can instead require the conservative join.
+    for cycle in [false, true] {
+        let component_fields = vec![
+            (
+                Definition {
+                    name: "first_opaque".into(),
+                    r#type: c("Nat"),
+                    value: n(7),
+                    opaque_body: true,
+                },
+                1,
+            ),
+            (
+                Definition {
+                    name: "middle_opaque".into(),
+                    r#type: c("Nat"),
+                    value: if cycle { c("first_opaque") } else { n(8) },
+                    opaque_body: true,
+                },
+                1,
+            ),
+            (
+                Definition {
+                    name: "last_dependent".into(),
+                    r#type: eq(c("Nat"), c("first_opaque"), c("first_opaque")),
+                    value: Term::LetE {
+                        r#type: Box::new(c("Nat")),
+                        value: Box::new(c("middle_opaque")),
+                        body: Box::new(refl(c("Nat"), c("first_opaque"))),
+                    },
+                    opaque_body: true,
+                },
+                0,
+            ),
+        ];
+        let label = if cycle {
+            "component cycle"
+        } else {
+            "component order"
+        };
+        let sealed = super::seal::file("opaque_components", &component_fields);
+        add(
+            &format!("opaque {label} retains dependent signature"),
+            Request {
+                definitions: sealed.clone(),
+                ..r(
+                    c("last_dependent"),
+                    eq(c("Nat"), c("first_opaque"), c("first_opaque")),
+                )
+            },
+            true,
+        );
+        add(
+            &format!("opaque {label} hides implementation value"),
+            Request {
+                definitions: sealed,
+                ..r(refl(c("Nat"), n(7)), eq(c("Nat"), c("first_opaque"), n(7)))
+            },
+            false,
+        );
+        let mut forged = component_fields;
+        forged[2].0.value = n(0);
+        add(
+            &format!("opaque {label} checks unused dependent proof"),
+            Request {
+                definitions: super::seal::file("opaque_components", &forged),
+                ..r(c("True.intro"), c("True"))
+            },
+            false,
+        );
+    }
+    let opaque_typed_fields = vec![
+        (
+            Definition {
+                name: "LocalType".into(),
+                r#type: s(1),
+                value: c("Nat"),
+                opaque_body: false,
+            },
+            2,
+        ),
+        (
+            Definition {
+                name: "opaque_element".into(),
+                r#type: c("LocalType"),
+                value: n(42),
+                opaque_body: true,
+            },
+            1,
+        ),
+        (
+            Definition {
+                name: "converted_element".into(),
+                r#type: c("Nat"),
+                value: c("opaque_element"),
+                opaque_body: true,
+            },
+            1,
+        ),
+    ];
+    add(
+        "opaque value retains its transparent type conversion while sealing",
+        Request {
+            definitions: super::seal::file("typed_components", &opaque_typed_fields),
+            ..r(c("converted_element"), c("Nat"))
+        },
+        true,
+    );
+    add(
+        "sealed opaque value does not expose its transparent type",
+        Request {
+            definitions: super::seal::file("typed_components", &opaque_typed_fields),
+            ..r(c("opaque_element"), c("Nat"))
+        },
+        false,
+    );
+    let dependent_fields = vec![
+        (
+            Definition {
+                name: "Carrier".into(),
+                r#type: Term::Sort { level: 1 },
+                value: c("Nat"),
+                opaque_body: false,
+            },
+            2,
+        ),
+        (
+            Definition {
+                name: "element".into(),
+                r#type: c("Carrier"),
+                value: n(42),
+                opaque_body: false,
+            },
+            1,
+        ),
+        (
+            Definition {
+                name: "witness".into(),
+                r#type: eq(c("Carrier"), c("element"), c("element")),
+                value: refl(c("Carrier"), c("element")),
+                opaque_body: false,
+            },
+            0,
+        ),
+        (
+            Definition {
+                name: "last_law".into(),
+                r#type: eq(c("Carrier"), c("element"), c("element")),
+                value: c("witness"),
+                opaque_body: false,
+            },
+            0,
+        ),
+    ];
+    let chain = super::seal::definitions("dependent_chain".into(), &dependent_fields);
+    add(
+        "shared suffixes retain dependent carrier, value and proof",
+        Request {
+            definitions: chain.clone(),
+            ..r(c("last_law"), eq(c("Carrier"), c("element"), c("element")))
+        },
+        true,
+    );
+    add(
+        "shared suffixes do not unfold the opaque carrier",
+        Request {
+            definitions: chain,
+            ..r(c("element"), c("Nat"))
+        },
+        false,
+    );
+    let mut bad_chain = dependent_fields;
+    bad_chain[3].0.value = n(42);
+    add(
+        "shared suffixes still check the final proof field",
+        Request {
+            definitions: super::seal::definitions("dependent_chain".into(), &bad_chain),
+            ..r(c("True.intro"), c("True"))
+        },
+        false,
+    );
+    let huge = "340282366920938463463374607431768211456";
+    add(
+        "logical naturals are unbounded",
+        r(refl(c("Nat"), n(huge)), eq(c("Nat"), n(huge), n(huge))),
+        true,
+    );
+    for bad in ["", "-1", "2x"] {
+        add("malformed natural", r(n(bad), c("Nat")), false);
+    }
+    for primitive in [
+        "Nat",
+        "Nat.zero",
+        "Nat.succ",
+        "Nat.pred",
+        "Nat.rec",
+        "Nat.add",
+        "Nat.mul",
+        "Nat.sub",
+        "Bool",
+        "Bool.false",
+        "Bool.true",
+        "Bool.rec",
+        "True",
+        "True.intro",
+        "False",
+        "False.elim",
+        "And",
+        "And.intro",
+        "And.left",
+        "And.right",
+        "Or",
+        "Or.inl",
+        "Or.inr",
+        "Or.elim",
+        "Eq",
+        "Eq.refl",
+        "Eq.rec",
+        "Nat.le",
+        "Nat.le.refl",
+        "Nat.le.step",
+        "Nat.le.rec",
+        "PSigma",
+        "PSigma.mk",
+        "PSigma.fst",
+        "PSigma.snd",
+    ] {
+        let levels = vec![1; prelude::arity(primitive).unwrap()];
+        add(
+            &format!("primitive type {primitive}"),
+            r(
+                cu(primitive, levels.clone()),
+                prelude::signature(primitive, &levels).unwrap(),
+            ),
+            true,
+        );
+    }
+    let mut seed = 0x29f4cd7u64;
+    for i in 0..generated {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let value = seed % 1000;
+        let wrong = i % 3 == 0;
+        if i % 4 == 1 {
+            let transport = apps(
+                cu("Eq.rec", vec![1, 1]),
+                [
+                    c("Nat"),
+                    n(value),
+                    lam(c("Nat"), lam(eq(c("Nat"), n(value), b(0)), c("Nat"))),
+                    n(value + 10),
+                    n(value),
+                    refl(c("Nat"), n(value + u64::from(wrong))),
+                ],
+            );
+            out.push((
+                format!("generated equality transport {i}"),
+                r(
+                    refl(c("Nat"), transport),
+                    eq(c("Nat"), n(value + 10), n(value + 10)),
+                ),
+                !wrong,
+            ));
+            continue;
+        }
+        if i % 4 == 2 {
+            let family = lam(c("Nat"), eq(c("Nat"), b(0), b(0)));
+            let pair = apps(
+                cu("PSigma.mk", vec![1, 0]),
+                [
+                    c("Nat"),
+                    family.clone(),
+                    n(value),
+                    refl(c("Nat"), n(value + u64::from(wrong))),
+                ],
+            );
+            let proof = apps(cu("PSigma.snd", vec![1, 0]), [c("Nat"), family, pair]);
+            out.push((
+                format!("generated dependent pair {i}"),
+                r(proof, eq(c("Nat"), n(value), n(value))),
+                !wrong,
+            ));
+            continue;
+        }
+        if i % 4 == 3 {
+            let mut proof = a(c("Nat.le.refl"), n(value));
+            let distance = (seed >> 32) % 5;
+            for j in 0..distance {
+                proof = apps(c("Nat.le.step"), [n(value), n(value + j), proof]);
+            }
+            out.push((
+                format!("generated order derivation {i}"),
+                r(
+                    proof,
+                    apps(
+                        c("Nat.le"),
+                        [n(value), n(value + distance + u64::from(wrong))],
+                    ),
+                ),
+                !wrong,
+            ));
+            continue;
+        }
+        let mut computed = n(value);
+        for _ in 0..(seed >> 32) % 7 {
+            computed = a(lam(c("Nat"), b(0)), computed);
+        }
+        out.push((
+            format!("generated beta/equality {i}"),
+            r(
+                refl(c("Nat"), computed),
+                eq(c("Nat"), n(value), n(value + u64::from(wrong))),
+            ),
+            !wrong,
+        ));
+    }
+    for i in 0..generated {
+        let offset = (i % 17 + 1) as u64;
+        let definition = Definition {
+            name: "next".into(),
+            r#type: pi(c("Nat"), c("Nat")),
+            value: lam(c("Nat"), apps(c("Nat.add"), [b(0), n(offset)])),
+            opaque_body: true,
+        };
+        let mut definitions = super::unfold::definition(&definition, 1, 1, 1).unwrap();
+        let argument = (i % 31) as u64;
+        let mut term = a(c(&super::unfold::equation_name("next")), n(argument));
+        let mut ty = eq(c("Nat"), a(c("next"), n(argument)), n(argument + offset));
+        match i % 4 {
+            1 => {
+                ty = eq(
+                    c("Nat"),
+                    a(c("next"), n(argument + 1)),
+                    n(argument + offset),
+                )
+            }
+            2 => term = refl(c("Nat"), n(argument + offset)),
+            3 => {
+                let Term::LetE { value, .. } = &mut definitions[0].value else {
+                    unreachable!()
+                };
+                **value = lam(c("Nat"), n(0));
+            }
+            _ => {}
+        }
+        out.push((
+            format!("generated explicit opening {i}"),
+            Request {
+                definitions,
+                term,
+                r#type: ty,
+            },
+            i % 4 == 0,
+        ));
+    }
+    out
+}
+
+/// Arbitrary small dependent syntax, compared without a guessed expected
+/// verdict. Ill-typed terms exercise failure paths; generated binders, lets and
+/// applications must not get authority merely from well-formed JSON.
+pub fn arbitrary(count: usize) -> Vec<(String, Request)> {
+    fn next(seed: &mut u64) -> u64 {
+        *seed = seed
+            .wrapping_mul(2862933555777941757)
+            .wrapping_add(3037000493);
+        *seed
+    }
+    fn term(seed: &mut u64, depth: usize) -> Term {
+        let choice = next(seed) % if depth == 0 { 7 } else { 12 };
+        match choice {
+            0 => s((next(seed) % 3) as u32),
+            1 => b((next(seed) % 5) as u32),
+            2 => c("True"),
+            3 => c("True.intro"),
+            4 => c("False"),
+            5 => c("Nat"),
+            6 => n(next(seed) % 5),
+            7 => a(term(seed, depth - 1), term(seed, depth - 1)),
+            8 => lam(term(seed, depth - 1), term(seed, depth - 1)),
+            9 => pi(term(seed, depth - 1), term(seed, depth - 1)),
+            10 => Term::LetE {
+                r#type: Box::new(term(seed, depth - 1)),
+                value: Box::new(term(seed, depth - 1)),
+                body: Box::new(term(seed, depth - 1)),
+            },
+            _ => apps(
+                cu("Eq", vec![(next(seed) % 3) as u32]),
+                [
+                    term(seed, depth - 1),
+                    term(seed, depth - 1),
+                    term(seed, depth - 1),
+                ],
+            ),
+        }
+    }
+    let mut seed = 0xa5137cfcu64;
+    (0..count)
+        .map(|i| {
+            let value = term(&mut seed, 4);
+            let ty = if i % 2 == 0 {
+                term(&mut seed, 3)
+            } else {
+                match next(&mut seed) % 3 {
+                    0 => c("Nat"),
+                    1 => c("True"),
+                    _ => c("False"),
+                }
+            };
+            (format!("arbitrary dependent term {i}"), r(value, ty))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn explicit_proof_terms_are_checked() {
+        for (name, request, expected) in super::requests(200) {
+            let result = super::super::check(&request);
+            assert_eq!(result.is_ok(), expected, "{name}: {result:?}");
+        }
+    }
+}

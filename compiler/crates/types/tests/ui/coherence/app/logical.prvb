@@ -1,0 +1,6 @@
+use std::alloc::AllocId;
+trait Tag<k:AllocId,A> {}
+struct S<k:AllocId> {}
+impl<a:AllocId,b:AllocId> Tag<a,u32> for S<b> {}
+impl<k:AllocId> Tag<k,bool> for S<k> {}
+impl<k:AllocId> Tag<k,u32> for S<k> {}

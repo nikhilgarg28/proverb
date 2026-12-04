@@ -1,0 +1,229 @@
+{
+  "machine": "b038eec645a2",
+  "base": "1b52e46 private-certificate checkpoint",
+  "head": "concrete short associated paths and source cycle diagnostics",
+  "method": "same-host optimized binaries, identical inputs, type stage; three paired wall samples and measured-region callgrind instructions",
+  "binaries": {
+    "base": "2f0fc7c61a5874a41e75caae084fb43142996a4429f031b52b5cd1386e799f76",
+    "head": "18ac9fe6a61f98d623aceb00e418f98e662b17ad75bd910cf0fcb07711af90ec"
+  },
+  "sources": {
+    "ordinary-functions-200": "fn f0(x:u32)->u32 { x }\nfn f1(x:u32)->u32 { x }\nfn f2(x:u32)->u32 { x }\nfn f3(x:u32)->u32 { x }\nfn f4(x:u32)->u32 { x }\nfn f5(x:u32)->u32 { x }\nfn f6(x:u32)->u32 { x }\nfn f7(x:u32)->u32 { x }\nfn f8(x:u32)->u32 { x }\nfn f9(x:u32)->u32 { x }\nfn f10(x:u32)->u32 { x }\nfn f11(x:u32)->u32 { x }\nfn f12(x:u32)->u32 { x }\nfn f13(x:u32)->u32 { x }\nfn f14(x:u32)->u32 { x }\nfn f15(x:u32)->u32 { x }\nfn f16(x:u32)->u32 { x }\nfn f17(x:u32)->u32 { x }\nfn f18(x:u32)->u32 { x }\nfn f19(x:u32)->u32 { x }\nfn f20(x:u32)->u32 { x }\nfn f21(x:u32)->u32 { x }\nfn f22(x:u32)->u32 { x }\nfn f23(x:u32)->u32 { x }\nfn f24(x:u32)->u32 { x }\nfn f25(x:u32)->u32 { x }\nfn f26(x:u32)->u32 { x }\nfn f27(x:u32)->u32 { x }\nfn f28(x:u32)->u32 { x }\nfn f29(x:u32)->u32 { x }\nfn f30(x:u32)->u32 { x }\nfn f31(x:u32)->u32 { x }\nfn f32(x:u32)->u32 { x }\nfn f33(x:u32)->u32 { x }\nfn f34(x:u32)->u32 { x }\nfn f35(x:u32)->u32 { x }\nfn f36(x:u32)->u32 { x }\nfn f37(x:u32)->u32 { x }\nfn f38(x:u32)->u32 { x }\nfn f39(x:u32)->u32 { x }\nfn f40(x:u32)->u32 { x }\nfn f41(x:u32)->u32 { x }\nfn f42(x:u32)->u32 { x }\nfn f43(x:u32)->u32 { x }\nfn f44(x:u32)->u32 { x }\nfn f45(x:u32)->u32 { x }\nfn f46(x:u32)->u32 { x }\nfn f47(x:u32)->u32 { x }\nfn f48(x:u32)->u32 { x }\nfn f49(x:u32)->u32 { x }\nfn f50(x:u32)->u32 { x }\nfn f51(x:u32)->u32 { x }\nfn f52(x:u32)->u32 { x }\nfn f53(x:u32)->u32 { x }\nfn f54(x:u32)->u32 { x }\nfn f55(x:u32)->u32 { x }\nfn f56(x:u32)->u32 { x }\nfn f57(x:u32)->u32 { x }\nfn f58(x:u32)->u32 { x }\nfn f59(x:u32)->u32 { x }\nfn f60(x:u32)->u32 { x }\nfn f61(x:u32)->u32 { x }\nfn f62(x:u32)->u32 { x }\nfn f63(x:u32)->u32 { x }\nfn f64(x:u32)->u32 { x }\nfn f65(x:u32)->u32 { x }\nfn f66(x:u32)->u32 { x }\nfn f67(x:u32)->u32 { x }\nfn f68(x:u32)->u32 { x }\nfn f69(x:u32)->u32 { x }\nfn f70(x:u32)->u32 { x }\nfn f71(x:u32)->u32 { x }\nfn f72(x:u32)->u32 { x }\nfn f73(x:u32)->u32 { x }\nfn f74(x:u32)->u32 { x }\nfn f75(x:u32)->u32 { x }\nfn f76(x:u32)->u32 { x }\nfn f77(x:u32)->u32 { x }\nfn f78(x:u32)->u32 { x }\nfn f79(x:u32)->u32 { x }\nfn f80(x:u32)->u32 { x }\nfn f81(x:u32)->u32 { x }\nfn f82(x:u32)->u32 { x }\nfn f83(x:u32)->u32 { x }\nfn f84(x:u32)->u32 { x }\nfn f85(x:u32)->u32 { x }\nfn f86(x:u32)->u32 { x }\nfn f87(x:u32)->u32 { x }\nfn f88(x:u32)->u32 { x }\nfn f89(x:u32)->u32 { x }\nfn f90(x:u32)->u32 { x }\nfn f91(x:u32)->u32 { x }\nfn f92(x:u32)->u32 { x }\nfn f93(x:u32)->u32 { x }\nfn f94(x:u32)->u32 { x }\nfn f95(x:u32)->u32 { x }\nfn f96(x:u32)->u32 { x }\nfn f97(x:u32)->u32 { x }\nfn f98(x:u32)->u32 { x }\nfn f99(x:u32)->u32 { x }\nfn f100(x:u32)->u32 { x }\nfn f101(x:u32)->u32 { x }\nfn f102(x:u32)->u32 { x }\nfn f103(x:u32)->u32 { x }\nfn f104(x:u32)->u32 { x }\nfn f105(x:u32)->u32 { x }\nfn f106(x:u32)->u32 { x }\nfn f107(x:u32)->u32 { x }\nfn f108(x:u32)->u32 { x }\nfn f109(x:u32)->u32 { x }\nfn f110(x:u32)->u32 { x }\nfn f111(x:u32)->u32 { x }\nfn f112(x:u32)->u32 { x }\nfn f113(x:u32)->u32 { x }\nfn f114(x:u32)->u32 { x }\nfn f115(x:u32)->u32 { x }\nfn f116(x:u32)->u32 { x }\nfn f117(x:u32)->u32 { x }\nfn f118(x:u32)->u32 { x }\nfn f119(x:u32)->u32 { x }\nfn f120(x:u32)->u32 { x }\nfn f121(x:u32)->u32 { x }\nfn f122(x:u32)->u32 { x }\nfn f123(x:u32)->u32 { x }\nfn f124(x:u32)->u32 { x }\nfn f125(x:u32)->u32 { x }\nfn f126(x:u32)->u32 { x }\nfn f127(x:u32)->u32 { x }\nfn f128(x:u32)->u32 { x }\nfn f129(x:u32)->u32 { x }\nfn f130(x:u32)->u32 { x }\nfn f131(x:u32)->u32 { x }\nfn f132(x:u32)->u32 { x }\nfn f133(x:u32)->u32 { x }\nfn f134(x:u32)->u32 { x }\nfn f135(x:u32)->u32 { x }\nfn f136(x:u32)->u32 { x }\nfn f137(x:u32)->u32 { x }\nfn f138(x:u32)->u32 { x }\nfn f139(x:u32)->u32 { x }\nfn f140(x:u32)->u32 { x }\nfn f141(x:u32)->u32 { x }\nfn f142(x:u32)->u32 { x }\nfn f143(x:u32)->u32 { x }\nfn f144(x:u32)->u32 { x }\nfn f145(x:u32)->u32 { x }\nfn f146(x:u32)->u32 { x }\nfn f147(x:u32)->u32 { x }\nfn f148(x:u32)->u32 { x }\nfn f149(x:u32)->u32 { x }\nfn f150(x:u32)->u32 { x }\nfn f151(x:u32)->u32 { x }\nfn f152(x:u32)->u32 { x }\nfn f153(x:u32)->u32 { x }\nfn f154(x:u32)->u32 { x }\nfn f155(x:u32)->u32 { x }\nfn f156(x:u32)->u32 { x }\nfn f157(x:u32)->u32 { x }\nfn f158(x:u32)->u32 { x }\nfn f159(x:u32)->u32 { x }\nfn f160(x:u32)->u32 { x }\nfn f161(x:u32)->u32 { x }\nfn f162(x:u32)->u32 { x }\nfn f163(x:u32)->u32 { x }\nfn f164(x:u32)->u32 { x }\nfn f165(x:u32)->u32 { x }\nfn f166(x:u32)->u32 { x }\nfn f167(x:u32)->u32 { x }\nfn f168(x:u32)->u32 { x }\nfn f169(x:u32)->u32 { x }\nfn f170(x:u32)->u32 { x }\nfn f171(x:u32)->u32 { x }\nfn f172(x:u32)->u32 { x }\nfn f173(x:u32)->u32 { x }\nfn f174(x:u32)->u32 { x }\nfn f175(x:u32)->u32 { x }\nfn f176(x:u32)->u32 { x }\nfn f177(x:u32)->u32 { x }\nfn f178(x:u32)->u32 { x }\nfn f179(x:u32)->u32 { x }\nfn f180(x:u32)->u32 { x }\nfn f181(x:u32)->u32 { x }\nfn f182(x:u32)->u32 { x }\nfn f183(x:u32)->u32 { x }\nfn f184(x:u32)->u32 { x }\nfn f185(x:u32)->u32 { x }\nfn f186(x:u32)->u32 { x }\nfn f187(x:u32)->u32 { x }\nfn f188(x:u32)->u32 { x }\nfn f189(x:u32)->u32 { x }\nfn f190(x:u32)->u32 { x }\nfn f191(x:u32)->u32 { x }\nfn f192(x:u32)->u32 { x }\nfn f193(x:u32)->u32 { x }\nfn f194(x:u32)->u32 { x }\nfn f195(x:u32)->u32 { x }\nfn f196(x:u32)->u32 { x }\nfn f197(x:u32)->u32 { x }\nfn f198(x:u32)->u32 { x }\nfn f199(x:u32)->u32 { x }",
+    "qualified-associated-40": "trait Shape { type Item; }\nstruct S0 {} impl Shape for S0 { type Item=u32; } fn f0(x:<S0 as Shape>::Item)->u32 { x }\nstruct S1 {} impl Shape for S1 { type Item=u32; } fn f1(x:<S1 as Shape>::Item)->u32 { x }\nstruct S2 {} impl Shape for S2 { type Item=u32; } fn f2(x:<S2 as Shape>::Item)->u32 { x }\nstruct S3 {} impl Shape for S3 { type Item=u32; } fn f3(x:<S3 as Shape>::Item)->u32 { x }\nstruct S4 {} impl Shape for S4 { type Item=u32; } fn f4(x:<S4 as Shape>::Item)->u32 { x }\nstruct S5 {} impl Shape for S5 { type Item=u32; } fn f5(x:<S5 as Shape>::Item)->u32 { x }\nstruct S6 {} impl Shape for S6 { type Item=u32; } fn f6(x:<S6 as Shape>::Item)->u32 { x }\nstruct S7 {} impl Shape for S7 { type Item=u32; } fn f7(x:<S7 as Shape>::Item)->u32 { x }\nstruct S8 {} impl Shape for S8 { type Item=u32; } fn f8(x:<S8 as Shape>::Item)->u32 { x }\nstruct S9 {} impl Shape for S9 { type Item=u32; } fn f9(x:<S9 as Shape>::Item)->u32 { x }\nstruct S10 {} impl Shape for S10 { type Item=u32; } fn f10(x:<S10 as Shape>::Item)->u32 { x }\nstruct S11 {} impl Shape for S11 { type Item=u32; } fn f11(x:<S11 as Shape>::Item)->u32 { x }\nstruct S12 {} impl Shape for S12 { type Item=u32; } fn f12(x:<S12 as Shape>::Item)->u32 { x }\nstruct S13 {} impl Shape for S13 { type Item=u32; } fn f13(x:<S13 as Shape>::Item)->u32 { x }\nstruct S14 {} impl Shape for S14 { type Item=u32; } fn f14(x:<S14 as Shape>::Item)->u32 { x }\nstruct S15 {} impl Shape for S15 { type Item=u32; } fn f15(x:<S15 as Shape>::Item)->u32 { x }\nstruct S16 {} impl Shape for S16 { type Item=u32; } fn f16(x:<S16 as Shape>::Item)->u32 { x }\nstruct S17 {} impl Shape for S17 { type Item=u32; } fn f17(x:<S17 as Shape>::Item)->u32 { x }\nstruct S18 {} impl Shape for S18 { type Item=u32; } fn f18(x:<S18 as Shape>::Item)->u32 { x }\nstruct S19 {} impl Shape for S19 { type Item=u32; } fn f19(x:<S19 as Shape>::Item)->u32 { x }\nstruct S20 {} impl Shape for S20 { type Item=u32; } fn f20(x:<S20 as Shape>::Item)->u32 { x }\nstruct S21 {} impl Shape for S21 { type Item=u32; } fn f21(x:<S21 as Shape>::Item)->u32 { x }\nstruct S22 {} impl Shape for S22 { type Item=u32; } fn f22(x:<S22 as Shape>::Item)->u32 { x }\nstruct S23 {} impl Shape for S23 { type Item=u32; } fn f23(x:<S23 as Shape>::Item)->u32 { x }\nstruct S24 {} impl Shape for S24 { type Item=u32; } fn f24(x:<S24 as Shape>::Item)->u32 { x }\nstruct S25 {} impl Shape for S25 { type Item=u32; } fn f25(x:<S25 as Shape>::Item)->u32 { x }\nstruct S26 {} impl Shape for S26 { type Item=u32; } fn f26(x:<S26 as Shape>::Item)->u32 { x }\nstruct S27 {} impl Shape for S27 { type Item=u32; } fn f27(x:<S27 as Shape>::Item)->u32 { x }\nstruct S28 {} impl Shape for S28 { type Item=u32; } fn f28(x:<S28 as Shape>::Item)->u32 { x }\nstruct S29 {} impl Shape for S29 { type Item=u32; } fn f29(x:<S29 as Shape>::Item)->u32 { x }\nstruct S30 {} impl Shape for S30 { type Item=u32; } fn f30(x:<S30 as Shape>::Item)->u32 { x }\nstruct S31 {} impl Shape for S31 { type Item=u32; } fn f31(x:<S31 as Shape>::Item)->u32 { x }\nstruct S32 {} impl Shape for S32 { type Item=u32; } fn f32(x:<S32 as Shape>::Item)->u32 { x }\nstruct S33 {} impl Shape for S33 { type Item=u32; } fn f33(x:<S33 as Shape>::Item)->u32 { x }\nstruct S34 {} impl Shape for S34 { type Item=u32; } fn f34(x:<S34 as Shape>::Item)->u32 { x }\nstruct S35 {} impl Shape for S35 { type Item=u32; } fn f35(x:<S35 as Shape>::Item)->u32 { x }\nstruct S36 {} impl Shape for S36 { type Item=u32; } fn f36(x:<S36 as Shape>::Item)->u32 { x }\nstruct S37 {} impl Shape for S37 { type Item=u32; } fn f37(x:<S37 as Shape>::Item)->u32 { x }\nstruct S38 {} impl Shape for S38 { type Item=u32; } fn f38(x:<S38 as Shape>::Item)->u32 { x }\nstruct S39 {} impl Shape for S39 { type Item=u32; } fn f39(x:<S39 as Shape>::Item)->u32 { x }",
+    "conditional-associated-40": "trait Shape { type Item; } struct Wrap<T>{value:T} impl Shape for u32 {type Item=u32;} impl<T:Shape> Shape for Wrap<T>{type Item=T::Item;}\nfn f0(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f1(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f2(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f3(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f4(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f5(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f6(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f7(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f8(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f9(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f10(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f11(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f12(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f13(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f14(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f15(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f16(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f17(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f18(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f19(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f20(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f21(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f22(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f23(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f24(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f25(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f26(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f27(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f28(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f29(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f30(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f31(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f32(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f33(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f34(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f35(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f36(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f37(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f38(x:<Wrap<u32> as Shape>::Item)->u32 { x }\nfn f39(x:<Wrap<u32> as Shape>::Item)->u32 { x }"
+  },
+  "samples": [
+    {
+      "accepted": true,
+      "check_ms": 2.971725,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8576,
+      "workload": "ordinary-functions-200",
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.17776,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8392,
+      "workload": "ordinary-functions-200",
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.964284,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8592,
+      "workload": "ordinary-functions-200",
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.0607260000000003,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8264,
+      "workload": "ordinary-functions-200",
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.012374,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8444,
+      "workload": "ordinary-functions-200",
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.04948,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8176,
+      "workload": "ordinary-functions-200",
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 174.245214,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8700,
+      "workload": "qualified-associated-40",
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 172.725104,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8468,
+      "workload": "qualified-associated-40",
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 177.632398,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8820,
+      "workload": "qualified-associated-40",
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 178.986064,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8596,
+      "workload": "qualified-associated-40",
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 172.64114,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8644,
+      "workload": "qualified-associated-40",
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 173.262591,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8660,
+      "workload": "qualified-associated-40",
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 8.128297,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8448,
+      "workload": "conditional-associated-40",
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 9.131313,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8228,
+      "workload": "conditional-associated-40",
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 7.749874999999999,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8540,
+      "workload": "conditional-associated-40",
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 7.9040729999999995,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8100,
+      "workload": "conditional-associated-40",
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 7.701665,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8496,
+      "workload": "conditional-associated-40",
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 8.159132,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8100,
+      "workload": "conditional-associated-40",
+      "version": "head",
+      "repeat": 2
+    }
+  ],
+  "instructions": [
+    {
+      "workload": "ordinary-functions-200",
+      "version": "base",
+      "instructions": 31144351
+    },
+    {
+      "workload": "ordinary-functions-200",
+      "version": "head",
+      "instructions": 31676493
+    },
+    {
+      "workload": "qualified-associated-40",
+      "version": "base",
+      "instructions": 2265639640
+    },
+    {
+      "workload": "qualified-associated-40",
+      "version": "head",
+      "instructions": 2323283687
+    },
+    {
+      "workload": "conditional-associated-40",
+      "version": "base",
+      "instructions": 83076498
+    },
+    {
+      "workload": "conditional-associated-40",
+      "version": "head",
+      "instructions": 84914567
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+struct Stripped { value: u32, steps: u32 }
+fn strip(value: u32) -> Stripped {
+    let mut x = value;
+    let mut steps = 0u32;
+    if x / 65536 * 65536 == x { x = x / 65536; steps = steps + 16; }
+    if x / 256 * 256 == x { x = x / 256; steps = steps + 8; }
+    if x / 16 * 16 == x { x = x / 16; steps = steps + 4; }
+    if x / 4 * 4 == x { x = x / 4; steps = steps + 2; }
+    if x / 2 * 2 == x { x = x / 2; steps = steps + 1; }
+    Stripped { value: x, steps: steps }
+}
+pub extern fn bench(n: u32) -> u32 {
+    assert(n <= 100000);
+    let mut total = 0u32;
+    let mut start = 1u32;
+    while start <= n {
+        let mut x = start;
+        while x > 1 {
+            let stripped = strip(x);
+            x = stripped.value;
+            total = total + stripped.steps;
+            if x == 1 { break; }
+            x = x + x / 2 + 1;
+            total = total + 2;
+        }
+        start = start + 1;
+    }
+    total
+}

@@ -1,0 +1,1829 @@
+//! Source declaration identities and erased evidence for logical trait families.
+//! All constructed interfaces, witnesses and projections are checked terms.
+//! No source method is admitted merely because its signature is a law.
+use super::*;
+use proverb_resolve::ItemId;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Receiver {
+    Local(u32),
+    SelfType,
+    Item(ItemId),
+    Applied(ItemId, Vec<Receiver>),
+    Builtin(u16),
+}
+#[derive(Clone)]
+pub(super) struct Member {
+    pub function: FnId,
+    pub name: String,
+    pub ty: Term,
+    pub level: u32,
+}
+#[derive(Clone)]
+pub(super) struct Interface {
+    pub self_model: bool,
+    pub members: Vec<Member>,
+    pub ty: Term,
+}
+#[derive(Clone)]
+pub(super) struct Implementation {
+    pub source: usize,
+    pub trait_id: ItemId,
+    pub receiver: Receiver,
+    pub parameters: Vec<proverb_types::Generic>,
+    pub bounds: Vec<(Receiver, ItemId)>,
+    pub task: u32,
+    pub members: Vec<u32>,
+}
+#[derive(Clone)]
+pub(super) struct Task {
+    pub function: Option<FnId>,
+    /// A default body instantiated in this implementation.
+    pub default_for: Option<usize>,
+    pub witness_for: Option<usize>,
+    pub file: FileId,
+    pub name: String,
+}
+#[derive(Default)]
+pub(super) struct Traits {
+    pub interfaces: std::collections::HashMap<ItemId, Interface>,
+    pub implementations: Vec<Implementation>,
+    pub tasks: BTreeMap<u32, Task>,
+}
+fn tuple_type(members: &[Member]) -> Term {
+    let Some((head, rest)) = members.split_first() else {
+        return c("True");
+    };
+    let tail = tuple_type(rest);
+    let level = rest.iter().map(|m| m.level).max().unwrap_or(0);
+    let level = if rest.is_empty() { 0 } else { level.max(1) };
+    apps(
+        cu("PSigma", vec![head.level, level]),
+        [head.ty.clone(), lam(head.ty.clone(), tail)],
+    )
+}
+/// Terms in member signatures are scoped under the model (when present)
+/// and the preceding members. Instantiation substitutes the complete prefix
+/// simultaneously, retaining binders inside parameter/result types.
+pub(super) fn instantiate(t: &Term, arguments: &[Term], depth: u32) -> Term {
+    match t {
+        Term::Bound { index } if *index >= depth => {
+            let at = (*index - depth) as usize;
+            if at < arguments.len() {
+                shifted(&arguments[arguments.len() - 1 - at], depth, 0)
+            } else {
+                Term::Bound {
+                    index: index - arguments.len() as u32,
+                }
+            }
+        }
+        Term::App { r#fn, arg } => app(
+            instantiate(r#fn, arguments, depth),
+            instantiate(arg, arguments, depth),
+        ),
+        Term::Lam { domain, body } => lam(
+            instantiate(domain, arguments, depth),
+            instantiate(body, arguments, depth + 1),
+        ),
+        Term::Pi { domain, body } => pi(
+            instantiate(domain, arguments, depth),
+            instantiate(body, arguments, depth + 1),
+        ),
+        Term::LetE {
+            r#type,
+            value,
+            body,
+        } => Term::LetE {
+            r#type: Box::new(instantiate(r#type, arguments, depth)),
+            value: Box::new(instantiate(value, arguments, depth)),
+            body: Box::new(instantiate(body, arguments, depth + 1)),
+        },
+        _ => t.clone(),
+    }
+}
+pub(super) fn shifted(t: &Term, amount: u32, depth: u32) -> Term {
+    match t {
+        Term::Bound { index } if *index >= depth => Term::Bound {
+            index: index + amount,
+        },
+        Term::App { r#fn, arg } => app(shifted(r#fn, amount, depth), shifted(arg, amount, depth)),
+        Term::Lam { domain, body } => lam(
+            shifted(domain, amount, depth),
+            shifted(body, amount, depth + 1),
+        ),
+        Term::Pi { domain, body } => pi(
+            shifted(domain, amount, depth),
+            shifted(body, amount, depth + 1),
+        ),
+        Term::LetE {
+            r#type,
+            value,
+            body,
+        } => Term::LetE {
+            r#type: Box::new(shifted(r#type, amount, depth)),
+            value: Box::new(shifted(value, amount, depth)),
+            body: Box::new(shifted(body, amount, depth + 1)),
+        },
+        _ => t.clone(),
+    }
+}
+fn tuple_value(members: &[Member], values: &[Term]) -> Term {
+    fn closed(t: &Term, depth: u32) -> bool {
+        match t {
+            Term::Bound { index } => *index < depth,
+            Term::App { r#fn, arg } => closed(r#fn, depth) && closed(arg, depth),
+            Term::Lam { domain, body } | Term::Pi { domain, body } => {
+                closed(domain, depth) && closed(body, depth + 1)
+            }
+            Term::LetE {
+                r#type,
+                value,
+                body,
+            } => closed(r#type, depth) && closed(value, depth) && closed(body, depth + 1),
+            _ => true,
+        }
+    }
+    fn closed_value(members: &[Member], values: &[Term]) -> Term {
+        let Some((head, rest)) = members.split_first() else {
+            return c("True.intro");
+        };
+        let level = rest.iter().map(|m| m.level).max().unwrap_or(0);
+        let level = if rest.is_empty() { 0 } else { level.max(1) };
+        apps(
+            cu("PSigma.mk", vec![head.level, level]),
+            [
+                head.ty.clone(),
+                lam(head.ty.clone(), tuple_type(rest)),
+                values[0].clone(),
+                closed_value(rest, &values[1..]),
+            ],
+        )
+    }
+    // Closed fields require no let telescope or substitution. Preserve the
+    // smaller checked term for the common independent-law interface.
+    if members.iter().all(|m| closed(&m.ty, 0)) {
+        return closed_value(members, values);
+    }
+    fn build(members: &[Member], values: &[Term], depth: u32) -> Term {
+        let Some((head, rest)) = members.split_first() else {
+            return c("True.intro");
+        };
+        let level = rest.iter().map(|m| m.level).max().unwrap_or(0);
+        let level = if rest.is_empty() { 0 } else { level.max(1) };
+        let family = lam(head.ty.clone(), tuple_type(rest));
+        Term::LetE {
+            r#type: Box::new(head.ty.clone()),
+            value: Box::new(shifted(&values[0], depth, 0)),
+            body: Box::new(apps(
+                cu("PSigma.mk", vec![head.level, level]),
+                [
+                    shifted(&head.ty, 1, 0),
+                    shifted(&family, 1, 0),
+                    Term::Bound { index: 0 },
+                    build(rest, &values[1..], depth + 1),
+                ],
+            )),
+        }
+    }
+    build(members, values, 0)
+}
+pub(super) fn projection(members: &[Member], at: usize, mut value: Term) -> Term {
+    let mut preceding = vec![];
+    for (index, head) in members.iter().enumerate().take(at + 1) {
+        let rest = &members[index + 1..];
+        let level = rest.iter().map(|m| m.level).max().unwrap_or(0);
+        let level = if rest.is_empty() { 0 } else { level.max(1) };
+        let domain = instantiate(&head.ty, &preceding, 0);
+        let family = lam(
+            domain.clone(),
+            instantiate(&tuple_type(rest), &preceding, 1),
+        );
+        let first = apps(
+            cu("PSigma.fst", vec![head.level, level]),
+            [domain.clone(), family.clone(), value.clone()],
+        );
+        if index == at {
+            return first;
+        }
+        value = apps(
+            cu("PSigma.snd", vec![head.level, level]),
+            [domain, family, value],
+        );
+        preceding.push(first);
+    }
+    unreachable!("validated member position")
+}
+impl Interface {
+    pub(super) fn members_at(&self, model: Option<Term>) -> Vec<Member> {
+        self.members
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let mut m = m.clone();
+                if let Some(model) = &model {
+                    m.ty = instantiate(&m.ty, std::slice::from_ref(model), i as u32);
+                }
+                m
+            })
+            .collect()
+    }
+    pub(super) fn type_at(&self, model: Option<Term>) -> Term {
+        match model {
+            Some(model) => app(self.ty.clone(), model),
+            None => self.ty.clone(),
+        }
+    }
+}
+pub(super) fn concrete_model(receiver: &Receiver) -> Option<Term> {
+    if let Receiver::Builtin(i) = receiver {
+        return match proverb_resolve::names::BUILTIN[*i as usize].0 {
+            "u8" | "u16" | "u32" | "u64" | "usize" => Some(c("Nat")),
+            "bool" => Some(c("Bool")),
+            _ => None,
+        };
+    }
+    None
+}
+impl Receiver {
+    fn from_type(
+        checked: &Checked,
+        ty: proverb_types::Ty,
+        parameters: &[proverb_types::Generic],
+    ) -> Option<Self> {
+        use proverb_types::Kind;
+        match checked.sigs.interner.global_kind(ty) {
+            Kind::Param(i) => parameters.get(i as usize).map(|g| Self::Local(g.decl)),
+            Kind::Adt(id, args) => {
+                let args = checked
+                    .sigs
+                    .interner
+                    .global_list(args)
+                    .iter()
+                    .map(|t| Self::from_type(checked, *t, parameters))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(if args.is_empty() {
+                    Self::Item(id)
+                } else {
+                    Self::Applied(id, args)
+                })
+            }
+            Kind::Int(t) => Some(Self::Builtin(
+                proverb_resolve::names::BUILTIN
+                    .iter()
+                    .position(|(n, _, _)| *n == t.name())? as u16,
+            )),
+            Kind::Bool => Some(Self::Builtin(
+                proverb_resolve::names::BUILTIN
+                    .iter()
+                    .position(|(n, _, _)| *n == "bool")? as u16,
+            )),
+            _ => None,
+        }
+    }
+    fn matches(
+        &self,
+        actual: &Self,
+        parameters: &[proverb_types::Generic],
+        bindings: &mut BTreeMap<u32, Self>,
+    ) -> bool {
+        match self {
+            Self::Local(decl) if parameters.iter().any(|g| g.decl == *decl) => {
+                if let Some(previous) = bindings.get(decl) {
+                    previous == actual
+                } else {
+                    bindings.insert(*decl, actual.clone());
+                    true
+                }
+            }
+            Self::Applied(id, args) => {
+                matches!(actual,Self::Applied(other,values) if id==other && args.len()==values.len() && args.iter().zip(values).all(|(a,b)|a.matches(b,parameters,bindings)))
+            }
+            _ => self == actual,
+        }
+    }
+    fn substitute(&self, bindings: &BTreeMap<u32, Self>) -> Self {
+        match self {
+            Self::Local(decl) => bindings.get(decl).cloned().unwrap_or_else(|| self.clone()),
+            Self::Applied(id, args) => {
+                Self::Applied(*id, args.iter().map(|a| a.substitute(bindings)).collect())
+            }
+            _ => self.clone(),
+        }
+    }
+    fn type_in(
+        &self,
+        cx: &Context<'_>,
+        store: &mut proverb_types::ty::Types<'_>,
+        at: Node<'_>,
+    ) -> Result<proverb_types::Ty> {
+        let scope = &cx.checked.sigs.fns[cx.current.0 as usize];
+        Ok(match self {
+            Self::Local(decl) => {
+                let index = scope
+                    .generics
+                    .iter()
+                    .position(|g| g.decl == *decl)
+                    .ok_or_else(|| unsupported(at, "this logical generic class argument"))?;
+                store.mk(proverb_types::Kind::Param(index as u32))
+            }
+            Self::SelfType => scope
+                .self_ty
+                .ok_or_else(|| unsupported(at, "class evidence for this Self type"))?,
+            Self::Item(id) => {
+                let args = store.mk_list(&[]);
+                store.mk(proverb_types::Kind::Adt(*id, args))
+            }
+            Self::Applied(id, args) => {
+                let args = args
+                    .iter()
+                    .map(|r| r.type_in(cx, store, at))
+                    .collect::<Result<Vec<_>>>()?;
+                let args = store.mk_list(&args);
+                store.mk(proverb_types::Kind::Adt(*id, args))
+            }
+            Self::Builtin(i) => {
+                let name = proverb_resolve::names::BUILTIN[*i as usize].0;
+                store.mk(if name == "bool" {
+                    proverb_types::Kind::Bool
+                } else {
+                    proverb_types::Kind::Int(
+                        proverb_types::IntTy::from_name(name).ok_or_else(|| {
+                            unsupported(at, "this logical generic class argument")
+                        })?,
+                    )
+                })
+            }
+        })
+    }
+}
+fn receiver_matches(
+    checked: &Checked,
+    ty: proverb_types::Ty,
+    parameters: &[proverb_types::Generic],
+    receiver: &Receiver,
+) -> bool {
+    Receiver::from_type(checked, ty, parameters)
+        .is_some_and(|pattern| pattern.matches(receiver, parameters, &mut BTreeMap::new()))
+}
+
+impl Traits {
+    pub fn function_name(&self, id: FnId, names: &Names) -> String {
+        self.tasks
+            .get(&id.0)
+            .map(|t| t.name.clone())
+            .unwrap_or_else(|| logical_name(&names.fns[&id]))
+    }
+    pub fn new(
+        resolved: &Resolved,
+        checked: &Checked,
+        names: &Names,
+        diags: &mut Vec<(FileId, Diagnostic)>,
+    ) -> Self {
+        let mut result = Self::default();
+        let mut declarations: Vec<_> = checked.sigs.traits.iter().collect();
+        declarations.sort_by_key(|(id, _)| id.0);
+        for (&id, tr) in declarations {
+            if !names.items.contains_key(&id) {
+                continue;
+            }
+            let methods: Vec<_> = tr
+                .methods
+                .iter()
+                .copied()
+                .filter(|f| checked.sigs.fns[f.0 as usize].logic)
+                .collect();
+            if methods.is_empty() {
+                continue;
+            }
+            let file = resolved.world.file(tr.file);
+            let decl = file.parsed.tree.node(tr.node);
+            fn uses_model(resolved: &Resolved, file: FileId, n: Node<'_>) -> bool {
+                if n.kind() == K::Block {
+                    return false;
+                }
+                fn has_self(resolved: &Resolved, file: FileId, n: Node<'_>) -> bool {
+                    if n.is_token() {
+                        resolved_at(resolved, file, n.index()) == Some(Def::SelfType)
+                    } else {
+                        n.children().any(|n| has_self(resolved, file, n))
+                    }
+                }
+                if has_self(resolved,file,n) && matches!(n.kind(), K::PathExpr | K::PathType) && n.children().any(|part| {
+                    part.kind() == K::PathSeg && part.child(K::Ident).is_some_and(|name|
+                        matches!(resolved_at(resolved,file,name.index()), Some(Def::Planned(i)) if proverb_resolve::names::PLANNED[i as usize].0 == "ModelOf"))
+                }) { return true; }
+                n.children()
+                    .filter(|n| !n.is_token())
+                    .any(|n| uses_model(resolved, file, n))
+            }
+            let self_model = methods.iter().any(|fid| {
+                uses_model(
+                    resolved,
+                    tr.file,
+                    file.parsed.tree.node(checked.sigs.fns[fid.0 as usize].node),
+                )
+            });
+            result.interfaces.insert(
+                id,
+                Interface {
+                    self_model,
+                    members: vec![],
+                    ty: c("True"),
+                },
+            );
+            let interface = (|| -> Result<()> {
+                if !tr.generics.is_empty() || !tr.associated.is_empty() || !tr.bounds.is_empty() {
+                    return Err(unsupported(
+                        decl,
+                        "a logical interface depending on trait parameters or associated types",
+                    ));
+                }
+                // Signature dependencies, rather than source order, determine
+                // the dependent telescope. No member value is assumed here.
+                let mut pending = methods;
+                while !pending.is_empty() {
+                    let mut failure = None;
+                    let mut ready = None;
+                    for (at, fid) in pending.iter().copied().enumerate() {
+                        let f = &checked.sigs.fns[fid.0 as usize];
+                        let decl = file.parsed.tree.node(f.node);
+                        let member = (|| -> Result<Member> {
+                            if decl.child(K::Generics).is_some() {
+                                return Err(unsupported(
+                                    decl,
+                                    "a polymorphic logical trait member",
+                                ));
+                            }
+                            let mut cx = Context::new(
+                                resolved,
+                                checked,
+                                names,
+                                &result,
+                                fid,
+                                None,
+                                CheckedLogicEnv::new(vec![]).unwrap(),
+                            );
+                            if self_model {
+                                cx.bind_model(Receiver::SelfType);
+                            }
+                            for (m, member) in result.interfaces[&id].members.iter().enumerate() {
+                                cx.member_parameters.push((id, m, cx.parameters.len()));
+                                cx.parameters.push((u32::MAX, member.ty.clone()));
+                            }
+                            let prefix = cx.parameters.len();
+                            let (_, ty) = signature(&mut cx, decl, false)?;
+                            let ty = cx.close_from(prefix, ty, false);
+                            cx.parameters.truncate(prefix);
+                            let inferred = cx.infer(ty.clone(), decl)?;
+                            let Term::Sort { level } = inferred else {
+                                return Err(cx.mismatch(decl));
+                            };
+                            Ok(Member {
+                                function: fid,
+                                name: f.name.clone(),
+                                ty,
+                                level,
+                            })
+                        })();
+                        match member {
+                            Ok(m) => {
+                                ready = Some((at, m));
+                                break;
+                            }
+                            Err(d) => failure = Some(d),
+                        }
+                    }
+                    let Some((at, member)) = ready else {
+                        return Err(failure.unwrap());
+                    };
+                    pending.remove(at);
+                    result.interfaces.get_mut(&id).unwrap().members.push(member);
+                }
+                let interface = result.interfaces.get_mut(&id).unwrap();
+                let ty = tuple_type(&interface.members);
+                interface.ty = if self_model {
+                    lam(Term::Sort { level: 1 }, ty)
+                } else {
+                    ty
+                };
+                Ok(())
+            })();
+            if let Err(d) = interface {
+                result.interfaces.remove(&id);
+                diags.push((tr.file, *d));
+            }
+        }
+
+        for (index, f) in checked.sigs.fns.iter().enumerate() {
+            let fid = FnId(index as u32);
+            if !f.logic || !names.fns.contains_key(&fid) {
+                continue;
+            }
+            let file = resolved.world.file(f.file);
+            if f.trait_owner.is_some() && file.parsed.tree.node(f.node).child(K::Block).is_none() {
+                continue;
+            }
+            let name = if let Some(owner) = f.owner {
+                format!("$source logical implementation {} {}", owner.0, f.name)
+            } else {
+                logical_name(&names.fns[&fid])
+            };
+            result.tasks.insert(
+                fid.0,
+                Task {
+                    function: Some(fid),
+                    default_for: None,
+                    witness_for: None,
+                    file: f.file,
+                    name,
+                },
+            );
+        }
+        let mut next = checked.sigs.fns.len() as u32;
+        'implementations: for (i, imp) in checked.sigs.impls.iter().enumerate() {
+            let Some((Def::Item(tr), _)) = &imp.interface else {
+                continue;
+            };
+            for declared in &checked.sigs.traits[tr].methods {
+                let declaration = &checked.sigs.fns[declared.0 as usize];
+                if let Some(provided) = imp
+                    .methods
+                    .iter()
+                    .map(|id| &checked.sigs.fns[id.0 as usize])
+                    .find(|f| f.name == declaration.name)
+                    && provided.logic != declaration.logic
+                {
+                    diags.push((
+                        provided.file,
+                        Diagnostic::new(
+                            proverb_types::codes::MISMATCH,
+                            "the implementation must preserve whether this method is logical",
+                            provided.name_span,
+                            "does not match the trait declaration",
+                        )
+                        .help("use the same `logic fn` or `fn` declaration as the trait"),
+                    ));
+                    continue 'implementations;
+                }
+            }
+            let Some(interface) = result.interfaces.get(tr) else {
+                continue;
+            };
+            let Some(receiver) = Receiver::from_type(checked, imp.self_ty, &imp.generics) else {
+                let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
+                diags.push((
+                    imp.file,
+                    *unsupported(decl, "a logical witness for this receiver type"),
+                ));
+                continue;
+            };
+            if interface.self_model && concrete_model(&receiver).is_none() {
+                let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
+                diags.push((
+                    imp.file,
+                    *unsupported(decl, "this implementation's logical model"),
+                ));
+                continue;
+            }
+            if !imp.associated.is_empty()
+                || imp
+                    .generics
+                    .iter()
+                    .any(|g| g.kind != proverb_types::GenericKind::Type)
+            {
+                let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
+                diags.push((
+                    imp.file,
+                    *unsupported(
+                        decl,
+                        "a logical implementation with generic or associated requirements",
+                    ),
+                ));
+                continue;
+            }
+            let mut bounds = vec![];
+            for bound in &imp.bounds {
+                if !result.interfaces.contains_key(&bound.interface) {
+                    continue;
+                }
+                let Some(receiver) = Receiver::from_type(checked, bound.receiver, &imp.generics)
+                else {
+                    diags.push((
+                        imp.file,
+                        *unsupported(
+                            resolved.world.file(imp.file).parsed.tree.node(imp.node),
+                            "this logical implementation bound receiver",
+                        ),
+                    ));
+                    continue 'implementations;
+                };
+                if !bound.arguments.is_empty() {
+                    diags.push((
+                        imp.file,
+                        *unsupported(
+                            resolved.world.file(imp.file).parsed.tree.node(imp.node),
+                            "a logical implementation bound with trait arguments",
+                        ),
+                    ));
+                    continue 'implementations;
+                }
+                if result.interfaces[&bound.interface].self_model
+                    && !matches!(receiver, Receiver::Local(_))
+                    && concrete_model(&receiver).is_none()
+                {
+                    diags.push((
+                        imp.file,
+                        *unsupported(
+                            resolved.world.file(imp.file).parsed.tree.node(imp.node),
+                            "this logical implementation bound's model",
+                        ),
+                    ));
+                    continue 'implementations;
+                }
+                if !bounds.contains(&(receiver.clone(), bound.interface)) {
+                    bounds.push((receiver, bound.interface));
+                }
+            }
+            if let Some(member) = interface.members.iter().find(|m| {
+                !imp.methods
+                    .iter()
+                    .any(|id| checked.sigs.fns[id.0 as usize].name == m.name)
+                    && !result.tasks.contains_key(&m.function.0)
+            }) {
+                let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
+                diags.push((
+                    imp.file,
+                    Diagnostic::new(
+                        proverb_types::codes::MISMATCH,
+                        format!(
+                            "this implementation does not provide required logical method `{}`",
+                            member.name
+                        ),
+                        decl.span(),
+                        "a required method has no implementation",
+                    )
+                    .help(
+                        "define the method with the trait's signature and a checked logical body",
+                    ),
+                ));
+                continue;
+            }
+            let mut members = vec![];
+            for member in &interface.members {
+                if let Some(id) = imp
+                    .methods
+                    .iter()
+                    .find(|id| checked.sigs.fns[id.0 as usize].name == member.name)
+                {
+                    members.push(id.0);
+                } else {
+                    let name = format!("$source logical implementation {i} {}", member.name);
+                    result.tasks.insert(
+                        next,
+                        Task {
+                            function: Some(member.function),
+                            default_for: Some(i),
+                            witness_for: None,
+                            file: imp.file,
+                            name,
+                        },
+                    );
+                    members.push(next);
+                    next += 1;
+                }
+            }
+            let witness = next;
+            next += 1;
+            result.tasks.insert(
+                witness,
+                Task {
+                    function: None,
+                    default_for: None,
+                    witness_for: Some(i),
+                    file: imp.file,
+                    name: format!("$source logical witness {i}"),
+                },
+            );
+            result.implementations.push(Implementation {
+                source: i,
+                trait_id: *tr,
+                receiver,
+                parameters: imp.generics.clone(),
+                bounds,
+                task: witness,
+                members,
+            });
+        }
+        result
+    }
+    pub fn receiver(&self, cx: &Context<'_>, n: Node<'_>) -> Result<Receiver> {
+        if n.child(K::ValueArgs).is_some() {
+            return Err(unsupported(n, "this indexed logical witness receiver"));
+        }
+        let segments: Vec<_> = n.children().filter(|n| n.kind() == K::PathSeg).collect();
+        let last = segments
+            .last()
+            .ok_or_else(|| unsupported(n, "this logical witness receiver"))?;
+        let token = last
+            .children()
+            .find(|n| matches!(n.kind(), K::Ident | K::SelfUpper))
+            .ok_or_else(|| unsupported(n, "this logical witness receiver"))?;
+        self.receiver_segment(cx, *last, token)
+    }
+    fn receiver_segment(
+        &self,
+        cx: &Context<'_>,
+        segment: Node<'_>,
+        token: Node<'_>,
+    ) -> Result<Receiver> {
+        let root = self.receiver_token(cx, token)?;
+        let Some(generics) = segment.child(K::GenericArgs) else {
+            return Ok(root);
+        };
+        let Receiver::Item(id) = root else {
+            return Err(unsupported(
+                segment,
+                "type arguments on this logical witness receiver",
+            ));
+        };
+        let args = children(generics)
+            .into_iter()
+            .map(|n| self.receiver(cx, n))
+            .collect::<Result<Vec<_>>>()?;
+        if cx
+            .checked
+            .sigs
+            .adts
+            .get(&id)
+            .is_none_or(|d| d.generics.len() != args.len())
+        {
+            return Err(unsupported(
+                segment,
+                "a logical receiver with mismatched type arguments",
+            ));
+        }
+        Ok(Receiver::Applied(id, args))
+    }
+    pub fn receiver_token(&self, cx: &Context<'_>, token: Node<'_>) -> Result<Receiver> {
+        match resolved_at(cx.resolved, cx.file, token.index()) {
+            Some(Def::Local(l)) => Ok(Receiver::Local(l.decl)),
+            Some(Def::SelfType) => {
+                let f = &cx.checked.sigs.fns[cx.current.0 as usize];
+                if let Some(i) = cx.self_impl.or(f.owner.map(|id| id.0 as usize)) {
+                    let imp = &cx.checked.sigs.impls[i];
+                    Receiver::from_type(cx.checked, imp.self_ty, &imp.generics).ok_or_else(|| {
+                        unsupported(token, "logical evidence for this Self receiver")
+                    })
+                } else {
+                    Ok(Receiver::SelfType)
+                }
+            }
+            Some(Def::Item(id)) => Ok(Receiver::Item(id)),
+            Some(Def::Builtin(i)) => Ok(Receiver::Builtin(i)),
+            _ => Err(unsupported(token, "this logical witness receiver")),
+        }
+    }
+    pub fn bound_traits(&self, cx: &Context<'_>, receiver: &Receiver) -> Vec<ItemId> {
+        let f = &cx.checked.sigs.fns[cx.current.0 as usize];
+        match receiver {
+            Receiver::SelfType => {
+                if let Some(id) = cx.self_impl.or(f.owner.map(|i| i.0 as usize)) {
+                    return self
+                        .implementations
+                        .iter()
+                        .filter(|i| i.source == id)
+                        .map(|i| i.trait_id)
+                        .collect();
+                }
+                f.trait_owner.into_iter().collect()
+            }
+            Receiver::Local(decl) => {
+                let Some(index) = f.generics.iter().position(|g| g.decl == *decl) else {
+                    return vec![];
+                };
+                f.bounds.iter().filter(|b|self.interfaces.contains_key(&b.interface)&&b.arguments.is_empty()&&matches!(cx.checked.sigs.interner.global_kind(b.receiver),proverb_types::Kind::Param(p) if p as usize==index)).map(|b|b.interface).collect()
+            }
+            _ => cx
+                .checked
+                .sigs
+                .impls
+                .iter()
+                .filter(|i| receiver_matches(cx.checked, i.self_ty, &i.generics, receiver))
+                .filter_map(|i| match i.interface {
+                    Some((Def::Item(tr), _)) => Some(tr),
+                    _ => None,
+                })
+                .collect(),
+        }
+    }
+    fn implementation(
+        &self,
+        cx: &Context<'_>,
+        receiver: &Receiver,
+        tr: ItemId,
+    ) -> Option<&Implementation> {
+        self.implementations.iter().find(|i| {
+            i.trait_id == tr
+                && if *receiver == Receiver::SelfType {
+                    cx.self_impl.or(cx.checked.sigs.fns[cx.current.0 as usize]
+                        .owner
+                        .map(|i| i.0 as usize))
+                        == Some(i.source)
+                } else {
+                    i.receiver
+                        .matches(receiver, &i.parameters, &mut BTreeMap::new())
+                }
+        })
+    }
+    fn implementation_arguments(
+        &self,
+        cx: &Context<'_>,
+        imp: &Implementation,
+        receiver: &Receiver,
+        at: Node<'_>,
+    ) -> Result<Vec<Term>> {
+        let mut bindings = BTreeMap::new();
+        let actual = if *receiver == Receiver::SelfType {
+            &imp.receiver
+        } else {
+            receiver
+        };
+        if !imp.receiver.matches(actual, &imp.parameters, &mut bindings) {
+            return Err(unsupported(at, "this logical implementation application"));
+        }
+        let mut arguments = vec![];
+        for parameter in &imp.parameters {
+            let actual = bindings.get(&parameter.decl).ok_or_else(|| {
+                unsupported(at, "an undetermined logical implementation type parameter")
+            })?;
+            self.classes(cx, actual, parameter, at)?;
+            arguments.push(
+                cx.model(actual).ok_or_else(|| {
+                    unsupported(at, "this logical implementation argument's model")
+                })?,
+            );
+        }
+        for (receiver, tr) in &imp.bounds {
+            arguments.push(self.witness(cx, &receiver.substitute(&bindings), *tr, at)?);
+        }
+        Ok(arguments)
+    }
+    /// Scope used by every supplied logical member and by its sealed witness.
+    fn implementation_scope(&self, imp: &Implementation) -> (Vec<Term>, Vec<Term>) {
+        let mut domains = vec![Term::Sort { level: 1 }; imp.parameters.len()];
+        for (receiver, tr) in &imp.bounds {
+            let interface = &self.interfaces[tr];
+            let model = if interface.self_model {
+                match receiver {
+                    Receiver::Local(decl) => imp
+                        .parameters
+                        .iter()
+                        .position(|p| p.decl == *decl)
+                        .map(|i| Term::Bound {
+                            index: (domains.len() - 1 - i) as u32,
+                        }),
+                    _ => concrete_model(receiver),
+                }
+            } else {
+                None
+            };
+            domains.push(interface.type_at(model));
+        }
+        let arguments = (0..domains.len())
+            .map(|i| Term::Bound {
+                index: (domains.len() - 1 - i) as u32,
+            })
+            .collect();
+        (domains, arguments)
+    }
+    pub fn bind_implementation(&self, cx: &mut Context<'_>) {
+        let Some(owner) = cx.self_impl.or(cx.checked.sigs.fns[cx.current.0 as usize]
+            .owner
+            .map(|id| id.0 as usize))
+        else {
+            return;
+        };
+        let Some(imp) = self.implementations.iter().find(|i| i.source == owner) else {
+            return;
+        };
+        for parameter in &imp.parameters {
+            cx.bind_model(Receiver::Local(parameter.decl));
+        }
+        for (receiver, tr) in &imp.bounds {
+            cx.bind_witness(receiver.clone(), *tr);
+        }
+    }
+    pub fn classes(
+        &self,
+        cx: &Context<'_>,
+        receiver: &Receiver,
+        parameter: &proverb_types::Generic,
+        at: Node<'_>,
+    ) -> Result<()> {
+        if parameter.maybe_linear && !parameter.copy {
+            return Ok(());
+        }
+        let scope = &cx.checked.sigs.fns[cx.current.0 as usize];
+        let mut store = proverb_types::ty::Types::new(&cx.checked.sigs.interner);
+        let ty = receiver.type_in(cx, &mut store, at)?;
+        let (copy, discard) =
+            proverb_types::class_evidence(cx.resolved, &cx.checked.sigs, &store, scope, ty)
+                .map_err(|_| unsupported(at, "class evidence for this logical type argument"))?;
+        let missing = if parameter.copy && !copy {
+            Some("Copy")
+        } else if !parameter.maybe_linear && !discard {
+            Some("Discard")
+        } else {
+            None
+        };
+        if let Some(class) = missing {
+            return Err(Box::new(Diagnostic::new(proverb_types::codes::GENERIC_REQUIREMENT,
+                format!("`{}` does not satisfy `{class}` required by `{}`",at.text(cx.text),parameter.name),
+                at.span(),format!("this type is not known to satisfy `{class}`"))
+                .note(if class=="Discard" {"generic type parameters require Discard by default"} else {"the declaration requires Copy evidence"})
+                .help(format!("use a type satisfying `{class}`, or change the declared bound and check the generic body again"))));
+        }
+        Ok(())
+    }
+    fn direct_witness(
+        &self,
+        cx: &Context<'_>,
+        receiver: &Receiver,
+        tr: ItemId,
+        at: Node<'_>,
+    ) -> Result<Option<Term>> {
+        if let Some((_, _, position)) = cx
+            .witness_parameters
+            .iter()
+            .find(|(r, t, _)| r == receiver && *t == tr)
+        {
+            return Ok(Some(Term::Bound {
+                index: (cx.parameters.len() - 1 - position) as u32,
+            }));
+        }
+        if *receiver == Receiver::SelfType
+            && cx.checked.sigs.fns[cx.current.0 as usize].trait_owner == Some(tr)
+            && cx.self_impl.is_none()
+        {
+            let values = self.interfaces[&tr]
+                .members
+                .iter()
+                .enumerate()
+                .map(|(member, _)| {
+                    cx.member_parameters
+                        .iter()
+                        .find(|(t, m, _)| *t == tr && *m == member)
+                        .map(|(_, _, pos)| Term::Bound {
+                            index: (cx.parameters.len() - 1 - pos) as u32,
+                        })
+                        .ok_or_else(|| {
+                            unsupported(at, "a default requiring its complete logical witness")
+                        })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let interface = &self.interfaces[&tr];
+            let model = if interface.self_model {
+                Some(
+                    cx.model(receiver)
+                        .ok_or_else(|| unsupported(at, "this logical witness model"))?,
+                )
+            } else {
+                None
+            };
+            return Ok(Some(tuple_value(&interface.members_at(model), &values)));
+        }
+        Ok(None)
+    }
+    pub fn witness(
+        &self,
+        cx: &Context<'_>,
+        receiver: &Receiver,
+        tr: ItemId,
+        at: Node<'_>,
+    ) -> Result<Term> {
+        #[derive(Clone)]
+        enum Ref {
+            Outer(Term),
+            Node(usize),
+        }
+        impl Ref {
+            fn at(&self, count: usize) -> Term {
+                match self {
+                    Self::Outer(t) => shifted(t, count as u32, 0),
+                    Self::Node(i) => Term::Bound {
+                        index: (count - 1 - i) as u32,
+                    },
+                }
+            }
+        }
+        struct NodeValue {
+            ty: Term,
+            value: Term,
+        }
+        struct Builder<'a, 'c> {
+            traits: &'a Traits,
+            cx: &'a Context<'c>,
+            nodes: Vec<NodeValue>,
+            memo: Vec<(Receiver, ItemId, Ref)>,
+            active: Vec<(Receiver, ItemId)>,
+        }
+        impl Builder<'_, '_> {
+            fn resolve(&mut self, receiver: &Receiver, tr: ItemId, at: Node<'_>) -> Result<Ref> {
+                if let Some(value) = self.traits.direct_witness(self.cx, receiver, tr, at)? {
+                    return Ok(Ref::Outer(value));
+                }
+                if let Some((_, _, value)) =
+                    self.memo.iter().find(|(r, t, _)| r == receiver && *t == tr)
+                {
+                    return Ok(value.clone());
+                }
+                if self.active.contains(&(receiver.clone(), tr)) {
+                    return Err(unsupported(at, "cyclic logical witness selection"));
+                }
+                let imp = self
+                    .traits
+                    .implementation(self.cx, receiver, tr)
+                    .ok_or_else(|| {
+                        unsupported(at, "logical evidence for this trait application")
+                    })?;
+                self.active.push((receiver.clone(), tr));
+                let mut bindings = BTreeMap::new();
+                let actual = if *receiver == Receiver::SelfType {
+                    &imp.receiver
+                } else {
+                    receiver
+                };
+                if !imp.receiver.matches(actual, &imp.parameters, &mut bindings) {
+                    return Err(unsupported(at, "this logical implementation application"));
+                }
+                let mut bound_values = vec![];
+                for (bound, tr) in &imp.bounds {
+                    bound_values.push(self.resolve(&bound.substitute(&bindings), *tr, at)?);
+                }
+                let mut value = c(&self.traits.tasks[&imp.task].name);
+                for parameter in &imp.parameters {
+                    let actual = bindings.get(&parameter.decl).ok_or_else(|| {
+                        unsupported(at, "an undetermined logical implementation type parameter")
+                    })?;
+                    self.traits.classes(self.cx, actual, parameter, at)?;
+                    let model = self.cx.model(actual).ok_or_else(|| {
+                        unsupported(at, "this logical implementation argument's model")
+                    })?;
+                    value = app(value, shifted(&model, self.nodes.len() as u32, 0));
+                }
+                for bound in &bound_values {
+                    value = app(value, bound.at(self.nodes.len()));
+                }
+                self.active.pop();
+                if imp.parameters.is_empty() && bound_values.is_empty() {
+                    return Ok(Ref::Outer(value));
+                }
+                let interface = &self.traits.interfaces[&tr];
+                let model = if interface.self_model {
+                    Some(shifted(
+                        &self
+                            .cx
+                            .model(receiver)
+                            .ok_or_else(|| unsupported(at, "this logical witness model"))?,
+                        self.nodes.len() as u32,
+                        0,
+                    ))
+                } else {
+                    None
+                };
+                let result = Ref::Node(self.nodes.len());
+                self.nodes.push(NodeValue {
+                    ty: interface.type_at(model),
+                    value,
+                });
+                self.memo.push((receiver.clone(), tr, result.clone()));
+                Ok(result)
+            }
+        }
+        let mut builder = Builder {
+            traits: self,
+            cx,
+            nodes: vec![],
+            memo: vec![],
+            active: vec![],
+        };
+        let result = builder.resolve(receiver, tr, at)?.at(builder.nodes.len());
+        Ok(builder
+            .nodes
+            .into_iter()
+            .rev()
+            .fold(result, |body, node| Term::LetE {
+                r#type: Box::new(node.ty),
+                value: Box::new(node.value),
+                body: Box::new(body),
+            }))
+    }
+    pub fn method(&self, cx: &Context<'_>, path: Node<'_>) -> Result<Option<Term>> {
+        if path.child(K::ValueArgs).is_some() {
+            return Err(unsupported(path, "this indexed logical call"));
+        }
+        let (receiver, last, qualified) = if path.kind() == K::QualifiedExpr {
+            let parts: Vec<_> = path
+                .children()
+                .filter(|n| n.kind() == K::PathType)
+                .collect();
+            let [receiver, trait_path] = parts.as_slice() else {
+                return Err(unsupported(path, "this logical qualification"));
+            };
+            if path.child(K::GenericArgs).is_some()
+                || trait_path.child(K::ValueArgs).is_some()
+                || trait_path.children().any(|n| {
+                    n.kind() == K::PathSeg
+                        && (n.child(K::GenericArgs).is_some() || n.child(K::ValueArgs).is_some())
+                })
+            {
+                return Err(unsupported(path, "arguments on this logical member"));
+            }
+            let token = trait_path
+                .children()
+                .filter(|n| n.kind() == K::PathSeg)
+                .last()
+                .and_then(|n| n.child(K::Ident))
+                .ok_or_else(|| unsupported(path, "this logical qualification"))?;
+            let Some(Def::Item(tr)) = resolved_at(cx.resolved, cx.file, token.index()) else {
+                return Err(unsupported(path, "this logical qualification"));
+            };
+            (
+                self.receiver(cx, *receiver)?,
+                path.child(K::Ident)
+                    .ok_or_else(|| unsupported(path, "this logical member"))?,
+                Some(tr),
+            )
+        } else {
+            let segments: Vec<_> = path.children().filter(|n| n.kind() == K::PathSeg).collect();
+            if segments.len() != 2 {
+                return Ok(None);
+            }
+            let Some(last) = segments[1].child(K::Ident) else {
+                return Ok(None);
+            };
+            if resolved_at(cx.resolved, cx.file, last.index()) != Some(Def::Member) {
+                return Ok(None);
+            }
+            if segments[1].child(K::GenericArgs).is_some()
+                || segments.iter().any(|s| s.child(K::ValueArgs).is_some())
+            {
+                return Err(unsupported(path, "arguments on this logical member"));
+            }
+            let root = segments[0]
+                .children()
+                .find(|n| matches!(n.kind(), K::Ident | K::SelfUpper))
+                .ok_or_else(|| unsupported(path, "this logical member receiver"))?;
+            (self.receiver_segment(cx, segments[0], root)?, last, None)
+        };
+        let mut candidates: Vec<(Option<ItemId>, FnId)> = self
+            .bound_traits(cx, &receiver)
+            .into_iter()
+            .filter(|tr| qualified.is_none_or(|q| q == *tr))
+            .flat_map(|tr| {
+                cx.checked.sigs.traits[&tr]
+                    .methods
+                    .iter()
+                    .copied()
+                    .map(move |f| (Some(tr), f))
+            })
+            .filter(|(_, f)| cx.checked.sigs.fns[f.0 as usize].name == last.text(cx.text))
+            .collect();
+        // Ordinary own methods and runtime members remain candidates. Logical
+        // context and the desired result do not select among source names.
+        if qualified.is_none() {
+            for imp in &cx.checked.sigs.impls {
+                if imp.interface.is_none()
+                    && receiver_matches(cx.checked, imp.self_ty, &imp.generics, &receiver)
+                {
+                    candidates.extend(
+                        imp.methods
+                            .iter()
+                            .filter(|f| {
+                                cx.checked.sigs.fns[f.0 as usize].name == last.text(cx.text)
+                            })
+                            .map(|f| (None, *f)),
+                    );
+                }
+            }
+        }
+        if matches!(receiver, Receiver::Local(_) | Receiver::SelfType) {
+            let mut seen = vec![];
+            candidates.retain(|c| {
+                if seen.contains(c) {
+                    false
+                } else {
+                    seen.push(*c);
+                    true
+                }
+            });
+        }
+        let world = &cx.resolved.world;
+        let visible: Vec<_> = candidates
+            .iter()
+            .copied()
+            .filter(|(_, fid)| {
+                let f = &cx.checked.sigs.fns[fid.0 as usize];
+                let here = world.file(cx.file).module;
+                let there = world.file(f.visibility_file).module;
+                f.visibility_file == cx.file
+                    || match f.vis {
+                        proverb_resolve::Vis::File => false,
+                        proverb_resolve::Vis::Module => here == there,
+                        proverb_resolve::Vis::Package => {
+                            world.module(here).package == world.module(there).package
+                        }
+                        proverb_resolve::Vis::Public => true,
+                    }
+            })
+            .collect();
+        if visible.is_empty() && !candidates.is_empty() {
+            return Err(Box::new(
+                Diagnostic::new(
+                    proverb_types::codes::MEMBER_NOT_VISIBLE,
+                    format!(
+                        "the trait declaring `{}` is not visible here",
+                        last.text(cx.text)
+                    ),
+                    last.span(),
+                    "used outside its visibility",
+                )
+                .help("expose the trait at the intended visibility, or use a public operation"),
+            ));
+        }
+        let candidates = visible;
+        if candidates.len() > 1 {
+            return Err(Box::new(
+                Diagnostic::new(
+                    proverb_types::codes::METHOD_CLASH,
+                    format!(
+                        "more than one method named `{}` is available",
+                        last.text(cx.text)
+                    ),
+                    last.span(),
+                    "the receiver and declared bounds do not select one method",
+                )
+                .help("write a fully qualified call naming the intended trait application"),
+            ));
+        }
+        if let [(None, fid)] = candidates.as_slice() {
+            if !cx.checked.sigs.fns[fid.0 as usize].logic {
+                return Err(unsupported(path, "a runtime member in pure logical code"));
+            }
+            return Ok(Some(c(&self.function_name(*fid, cx.names))));
+        }
+        let [(Some(tr), fid)] = candidates.as_slice() else {
+            return Err(unsupported(
+                path,
+                "this logical member without one represented trait",
+            ));
+        };
+        let member = self
+            .interfaces
+            .get(tr)
+            .and_then(|t| t.members.iter().position(|m| m.function == *fid))
+            .ok_or_else(|| {
+                unsupported(
+                    path,
+                    "a runtime or unrepresented member in pure logical code",
+                )
+            })?;
+        let member = &member;
+        if receiver == Receiver::SelfType
+            && let Some((_, _, position)) = cx
+                .member_parameters
+                .iter()
+                .find(|(t, m, _)| t == tr && m == member)
+        {
+            return Ok(Some(Term::Bound {
+                index: (cx.parameters.len() - 1 - position) as u32,
+            }));
+        }
+        if let Some(imp) = self.implementation(cx, &receiver, *tr) {
+            return Ok(Some(apps(
+                c(&self.tasks[&imp.members[*member]].name),
+                self.implementation_arguments(cx, imp, &receiver, path)?,
+            )));
+        }
+        let value = self.witness(cx, &receiver, *tr, path)?;
+        Ok(Some(projection(
+            &self.interfaces[tr].members_at(if self.interfaces[tr].self_model {
+                Some(
+                    cx.model(&receiver)
+                        .ok_or_else(|| unsupported(path, "this logical member model"))?,
+                )
+            } else {
+                None
+            }),
+            *member,
+            value,
+        )))
+    }
+    pub fn expected_member_type(&self, id: u32) -> Option<Term> {
+        self.implementations.iter().find_map(|i| {
+            i.members.iter().position(|m| *m == id).map(|m| {
+                let interface = &self.interfaces[&i.trait_id];
+                let members = interface.members_at(if interface.self_model {
+                    concrete_model(&i.receiver)
+                } else {
+                    None
+                });
+                let (domains, arguments) = self.implementation_scope(i);
+                let preceding = i.members[..m]
+                    .iter()
+                    .map(|id| apps(c(&self.tasks[id].name), arguments.clone()))
+                    .collect::<Vec<_>>();
+                domains.into_iter().rev().fold(
+                    instantiate(&members[m].ty, &preceding, 0),
+                    |body, domain| pi(domain, body),
+                )
+            })
+        })
+    }
+
+    /// Administrative selections from one checked implementation dictionary.
+    /// These pairs name the same declaration; they never expose a source body.
+    pub fn selected_members(&self, witness: &Term) -> Vec<(Term, Term)> {
+        let mut head = witness;
+        let mut arguments = Vec::new();
+        while let Term::App { r#fn, arg } = head {
+            arguments.push((**arg).clone());
+            head = r#fn;
+        }
+        arguments.reverse();
+        let Some(implementation) = self
+            .implementations
+            .iter()
+            .find(|i| head == &c(&self.tasks[&i.task].name))
+        else {
+            return vec![];
+        };
+        let interface = &self.interfaces[&implementation.trait_id];
+        let members = interface.members_at(if interface.self_model {
+            concrete_model(&implementation.receiver)
+        } else {
+            None
+        });
+        implementation
+            .members
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                (
+                    runtime::substitute_binders(&projection(&members, index, witness.clone())),
+                    apps(c(&self.tasks[id].name), arguments.clone()),
+                )
+            })
+            .collect()
+    }
+
+    pub fn witness_definition(&self, source: usize) -> (Definition, u32) {
+        let imp = self
+            .implementations
+            .iter()
+            .find(|i| i.source == source)
+            .unwrap();
+        let interface = &self.interfaces[&imp.trait_id];
+        let model = if interface.self_model {
+            concrete_model(&imp.receiver)
+        } else {
+            None
+        };
+        let members = interface.members_at(model.clone());
+        let (domains, arguments) = self.implementation_scope(imp);
+        let values: Vec<_> = imp
+            .members
+            .iter()
+            .map(|id| apps(c(&self.tasks[id].name), arguments.clone()))
+            .collect();
+        (
+            Definition {
+                name: self.tasks[&imp.task].name.clone(),
+                r#type: domains
+                    .iter()
+                    .rev()
+                    .fold(interface.type_at(model), |body, domain| {
+                        pi(domain.clone(), body)
+                    }),
+                value: domains
+                    .iter()
+                    .rev()
+                    .fold(tuple_value(&members, &values), |body, domain| {
+                        lam(domain.clone(), body)
+                    }),
+                opaque_body: false,
+            },
+            1,
+        )
+    }
+}
+
+impl Traits {
+    pub fn task_file(&self, checked: &Checked, id: u32) -> FileId {
+        let task = &self.tasks[&id];
+        task.function
+            .map(|fid| checked.sigs.fns[fid.0 as usize].file)
+            .unwrap_or(task.file)
+    }
+    pub fn task_span(
+        &self,
+        resolved: &Resolved,
+        checked: &Checked,
+        id: u32,
+    ) -> proverb_syntax::Span {
+        let task = &self.tasks[&id];
+        if let Some(fid) = task.function {
+            checked.sigs.fns[fid.0 as usize].name_span
+        } else {
+            let imp = &checked.sigs.impls[task.witness_for.unwrap()];
+            resolved
+                .world
+                .file(imp.file)
+                .parsed
+                .tree
+                .node(imp.node)
+                .span()
+        }
+    }
+    pub fn dependencies(
+        &self,
+        resolved: &Resolved,
+        checked: &Checked,
+        names: &Names,
+        part: runtime::TaskPart,
+        typed: &BTreeSet<u32>,
+        task_names: &std::collections::HashMap<&str, u32>,
+    ) -> BTreeSet<u32> {
+        let id = part.id();
+        let include_body = !matches!(part, runtime::TaskPart::Predicate(_));
+        let task = &self.tasks[&id];
+        if let Some(i) = task.witness_for {
+            return self
+                .implementations
+                .iter()
+                .find(|d| d.source == i)
+                .unwrap()
+                .members
+                .iter()
+                .copied()
+                .collect();
+        }
+        if let Some(i) = task.default_for {
+            let imp = self.implementations.iter().find(|d| d.source == i).unwrap();
+            let fid = task.function.unwrap();
+            return std::iter::once(fid.0)
+                .chain(
+                    self.default_members(resolved, checked, fid)
+                        .iter()
+                        .map(|m| imp.members[*m]),
+                )
+                .collect();
+        }
+        let fid = task.function.unwrap();
+        let f = &checked.sigs.fns[fid.0 as usize];
+        let file = resolved.world.file(f.file);
+        let node = file.parsed.tree.node(f.node);
+        let mut cx = Context::new(
+            resolved,
+            checked,
+            names,
+            self,
+            fid,
+            task.default_for,
+            CheckedLogicEnv::new(vec![]).unwrap(),
+        );
+        if task.default_for.is_none()
+            && f.owner.is_none()
+            && let Some(tr) = f.trait_owner
+            && self.interfaces.contains_key(&tr)
+        {
+            cx.bind_default_members(tr);
+        }
+        for b in &f.bounds {
+            if self.interfaces.contains_key(&b.interface)
+                && b.arguments.is_empty()
+                && let proverb_types::Kind::Param(i) = checked.sigs.interner.global_kind(b.receiver)
+                && let Some(g) = f.generics.get(i as usize)
+            {
+                cx.bind_witness(Receiver::Local(g.decl), b.interface);
+            }
+        }
+        let mut deps = BTreeSet::new();
+        let source_end = if include_body {
+            node.span().end
+        } else {
+            node.child(K::Block)
+                .map_or(node.span().end, |body| body.span().start)
+        };
+        for u in &resolved.files[f.file.0 as usize].uses {
+            let at = file.parsed.tree.node(u.at).span();
+            if at.start < node.span().start || at.end > source_end {
+                continue;
+            }
+            if let Def::Item(i) = u.def
+                && let Some(f) = checked.sigs.fn_of_item.get(&i)
+                && (checked.sigs.fns[f.0 as usize].logic || typed.contains(&f.0))
+                && self.tasks.contains_key(&f.0)
+            {
+                deps.insert(f.0);
+            }
+        }
+        fn refs(t: &Term, names: &std::collections::HashMap<&str, u32>, out: &mut BTreeSet<u32>) {
+            match t {
+                Term::Constant { name, .. } => {
+                    if let Some(id) = names.get(name.as_str()) {
+                        out.insert(*id);
+                    }
+                }
+                Term::App { r#fn, arg } => {
+                    refs(r#fn, names, out);
+                    refs(arg, names, out);
+                }
+                Term::Lam { domain, body } | Term::Pi { domain, body } => {
+                    refs(domain, names, out);
+                    refs(body, names, out);
+                }
+                Term::LetE {
+                    r#type,
+                    value,
+                    body,
+                } => {
+                    refs(r#type, names, out);
+                    refs(value, names, out);
+                    refs(body, names, out);
+                }
+                _ => {}
+            }
+        }
+        fn walk(
+            cx: &mut Context<'_>,
+            n: Node<'_>,
+            names: &std::collections::HashMap<&str, u32>,
+            out: &mut BTreeSet<u32>,
+        ) {
+            if matches!(n.kind(), K::PathExpr | K::PathType | K::QualifiedExpr)
+                && let Ok(t) = cx.expr(n)
+            {
+                refs(&t, names, out);
+            }
+            for child in n.children().filter(|n| !n.is_token()) {
+                walk(cx, child, names, out);
+            }
+        }
+        if include_body {
+            walk(&mut cx, node, task_names, &mut deps);
+        } else {
+            for child in children(node).into_iter().filter(|n| n.kind() != K::Block) {
+                walk(&mut cx, child, task_names, &mut deps);
+            }
+        }
+        deps
+    }
+}
+
+impl Traits {
+    /// A runtime generic call can require a concrete logical witness even when
+    /// its caller's source guarantee never names the trait. Read the checked
+    /// call target, including inferred type arguments, before scheduling proofs.
+    pub fn runtime_dependencies(
+        &self,
+        program: &proverb_core::Program,
+        target: runtime::Target,
+        tasks: &std::collections::HashMap<&str, u32>,
+    ) -> BTreeSet<u32> {
+        use proverb_core::{CallTarget, RVal, Stmt};
+        let (function, scope) = target.data(program);
+        let bounds = scope.bounds;
+        let mut pending = function.body.iter().collect::<Vec<_>>();
+        let mut dependencies = BTreeSet::new();
+        while let Some(statement) = pending.pop() {
+            match statement {
+                Stmt::Block(statements) => pending.extend(statements),
+                Stmt::Ite(_, yes, no) => pending.extend([yes.as_ref(), no.as_ref()]),
+                Stmt::CaseE(_, arms) => pending.extend(arms.iter().map(|a| &a.body)),
+                Stmt::Loop(_, body) => pending.push(body),
+                Stmt::Assign(_, RVal::Instance(CallTarget::Function(name, types, indices), ..)) => {
+                    let Some(callee) = program
+                        .generics
+                        .functions
+                        .iter()
+                        .find(|g| &g.definition.name == name)
+                    else {
+                        continue;
+                    };
+                    let substitution = proverb_core::generics::substitute::Substitution {
+                        types: callee
+                            .parameters
+                            .iter()
+                            .map(|p| p.name.clone())
+                            .zip(types.iter().cloned())
+                            .collect(),
+                        indices: callee
+                            .definition
+                            .lparams
+                            .iter()
+                            .cloned()
+                            .zip(indices.iter().cloned())
+                            .collect(),
+                    };
+                    for application in callee.bounds.iter().map(|a| substitution.application(a)) {
+                        if bounds.contains(&application) {
+                            continue;
+                        }
+                        for implementation in &program.generics.impls {
+                            if implementation.application == application
+                                && let Some(Term::Constant { name, .. }) =
+                                    &implementation.logical_witness
+                                && let Some(task) = tasks.get(name.as_str())
+                            {
+                                dependencies.insert(*task);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        dependencies
+    }
+    /// The template is checked once under exactly the member evidence its
+    /// body mentions. An instance applies that checked template; it never
+    /// reopens the trait file's private helper bodies.
+    pub fn default_members(
+        &self,
+        resolved: &Resolved,
+        checked: &Checked,
+        fid: FnId,
+    ) -> BTreeSet<usize> {
+        let f = &checked.sigs.fns[fid.0 as usize];
+        let Some(tr) = f.trait_owner else {
+            return BTreeSet::new();
+        };
+        let Some(interface) = self.interfaces.get(&tr) else {
+            return BTreeSet::new();
+        };
+        let file = resolved.world.file(f.file);
+        let mut needed = BTreeSet::new();
+        struct DependencyScan<'a> {
+            resolved: &'a Resolved,
+            file: FileId,
+            owner: ItemId,
+            interface: &'a Interface,
+            text: &'a str,
+        }
+        impl DependencyScan<'_> {
+            fn has_self(&self, n: Node<'_>) -> bool {
+                if n.is_token() {
+                    resolved_at(self.resolved, self.file, n.index()) == Some(Def::SelfType)
+                } else {
+                    n.children().any(|n| self.has_self(n))
+                }
+            }
+            fn walk(&self, n: Node<'_>, needed: &mut BTreeSet<usize>) {
+                // A model type consumes no implementation witness. In
+                // particular ModelOf<Self> must not assume every law,
+                // including the default currently being checked.
+                if matches!(n.kind(), K::PathType | K::PathExpr) {
+                    let segments: Vec<_> =
+                        n.children().filter(|n| n.kind() == K::PathSeg).collect();
+                    if let [segment] = segments.as_slice()
+                        && segment.child(K::Ident).is_some_and(|name|
+                            matches!(resolved_at(self.resolved,self.file,name.index()), Some(Def::Planned(i)) if proverb_resolve::names::PLANNED[i as usize].0 == "ModelOf"))
+                    { return; }
+                }
+                if n.kind() == K::GenericArgs && self.has_self(n) {
+                    needed.extend(0..self.interface.members.len());
+                }
+                if matches!(n.kind(), K::PathExpr | K::PathType) {
+                    let segments: Vec<_> =
+                        n.children().filter(|n| n.kind() == K::PathSeg).collect();
+                    if let [root, last] = segments.as_slice()
+                        && self.has_self(*root)
+                        && let Some(name) = last.child(K::Ident)
+                        && let Some(i) = self
+                            .interface
+                            .members
+                            .iter()
+                            .position(|m| m.name == name.text(self.text))
+                    {
+                        needed.insert(i);
+                    }
+                }
+                if n.kind() == K::QualifiedExpr {
+                    let paths: Vec<_> = n.children().filter(|n| n.kind() == K::PathType).collect();
+                    if let [receiver, trait_path] = paths.as_slice()
+                        && self.has_self(*receiver)
+                        && let Some(tr) = trait_path
+                            .children()
+                            .filter(|n| n.kind() == K::PathSeg)
+                            .last()
+                            .and_then(|s| s.child(K::Ident))
+                        && resolved_at(self.resolved, self.file, tr.index())
+                            == Some(Def::Item(self.owner))
+                        && let Some(name) = n.child(K::Ident)
+                        && let Some(i) = self
+                            .interface
+                            .members
+                            .iter()
+                            .position(|m| m.name == name.text(self.text))
+                    {
+                        needed.insert(i);
+                    }
+                }
+                for child in n.children().filter(|n| !n.is_token()) {
+                    self.walk(child, needed);
+                }
+            }
+        }
+        DependencyScan {
+            resolved,
+            file: f.file,
+            owner: tr,
+            interface,
+            text: &file.text,
+        }
+        .walk(file.parsed.tree.node(f.node), &mut needed);
+        fn prefix_refs(t: &Term, depth: u32, member: usize, out: &mut BTreeSet<usize>) {
+            match t {
+                Term::Bound { index }
+                    if *index >= depth && ((*index - depth) as usize) < member =>
+                {
+                    out.insert(member - 1 - (*index - depth) as usize);
+                }
+                Term::App { r#fn, arg } => {
+                    prefix_refs(r#fn, depth, member, out);
+                    prefix_refs(arg, depth, member, out);
+                }
+                Term::Lam { domain, body } | Term::Pi { domain, body } => {
+                    prefix_refs(domain, depth, member, out);
+                    prefix_refs(body, depth + 1, member, out);
+                }
+                Term::LetE {
+                    r#type,
+                    value,
+                    body,
+                } => {
+                    prefix_refs(r#type, depth, member, out);
+                    prefix_refs(value, depth, member, out);
+                    prefix_refs(body, depth + 1, member, out);
+                }
+                _ => {}
+            }
+        }
+        loop {
+            let previous = needed.clone();
+            for i in &previous {
+                prefix_refs(&interface.members[*i].ty, 0, *i, &mut needed);
+            }
+            if needed == previous {
+                break;
+            }
+        }
+        needed
+    }
+    pub fn default_definition(
+        &self,
+        resolved: &Resolved,
+        checked: &Checked,
+        id: u32,
+        source: usize,
+    ) -> (Definition, u32) {
+        let task = &self.tasks[&id];
+        let fid = task.function.unwrap();
+        let imp = self
+            .implementations
+            .iter()
+            .find(|i| i.source == source)
+            .unwrap();
+        let interface = &self.interfaces[&imp.trait_id];
+        let member = interface
+            .members
+            .iter()
+            .find(|m| m.function == fid)
+            .unwrap();
+        let (domains, prefix) = self.implementation_scope(imp);
+        let mut arguments: Vec<Term> = if interface.self_model {
+            concrete_model(&imp.receiver).into_iter().collect()
+        } else {
+            vec![]
+        };
+        arguments.extend(
+            self.default_members(resolved, checked, fid)
+                .iter()
+                .map(|i| apps(c(&self.tasks[&imp.members[*i]].name), prefix.clone()))
+                .collect::<Vec<_>>(),
+        );
+        (
+            Definition {
+                name: task.name.clone(),
+                r#type: self.expected_member_type(id).unwrap(),
+                value: domains.into_iter().rev().fold(
+                    apps(c(&self.tasks[&fid.0].name), arguments),
+                    |body, domain| lam(domain, body),
+                ),
+                opaque_body: true,
+            },
+            member.level,
+        )
+    }
+}

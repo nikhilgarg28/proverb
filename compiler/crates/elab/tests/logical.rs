@@ -1,0 +1,1741 @@
+use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
+use proverb_resolve::{PackageSource, resolve};
+
+#[test]
+fn explicit_opening_proves_only_the_selected_application() {
+    let source = "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { rewrite identity(n) => (n) using unfold!(identity(n)); _ }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for rejected in [
+        source.replace("rewrite identity(n) => (n) using unfold!(identity(n));", ""),
+        source.replace(
+            "rewrite identity(n) => (n) using unfold!(identity(n));",
+            "rewrite identity(0) => (0) using unfold!(identity(0));",
+        ),
+    ] {
+        let (core, diagnostics) = elaborate(&rejected);
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert_eq!(
+            core.diags[0].1.code,
+            proverb_elab::codes::PROOF_NOT_FOUND,
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn opening_a_proposition_uses_checked_equality_transport() {
+    let source = "logic fn le(a: Nat, b: Nat) -> Prop { a <= b }\nlogic fn reflexive(n: Nat) -> @(le(n,n)) { rewrite le(n,n) => (n <= n) using unfold!(le(n,n)); _ }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn opening_keeps_nested_helpers_opaque() {
+    let source = "logic fn first(n: Nat) -> Nat { n }\nlogic fn second(n: Nat) -> Nat { first(n) }\nlogic fn law(n: Nat) -> @(second(n) === n) { rewrite second(n) => (first(n)) using unfold!(second(n)); rewrite first(n) => (n) using unfold!(first(n)); _ }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let reversed = source.replace(
+        "rewrite second(n) => (first(n)) using unfold!(second(n)); rewrite first(n) => (n) using unfold!(first(n));",
+        "rewrite first(n) => (n) using unfold!(first(n)); rewrite second(n) => (first(n)) using unfold!(second(n));",
+    );
+    let (core, diagnostics) = elaborate(&reversed);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+    // Ordinary rewrites run once in source order; obtaining a later equation
+    // does not re-run an earlier rewrite on the newly introduced helper.
+    let (core, diagnostics) =
+        elaborate(&source.replace("rewrite first(n) => (n) using unfold!(first(n));", ""));
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+}
+
+#[test]
+fn logical_let_values_are_known_when_opening_or_proving() {
+    for source in [
+        "logic fn law() -> @(0 === 0) { let zero: Nat = 0; let proof: @(zero === 0) = _; _ }",
+        "logic fn identity(n: Nat) -> Nat { n } logic fn law(n: Nat) -> @(identity(n) === n) { let alias = n; rewrite identity(alias) => (alias) using unfold!(identity(alias)); _ }",
+    ] {
+        let (core, diagnostics) = elaborate(source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
+fn a_known_local_function_value_still_has_no_openable_declaration() {
+    let source = "logic fn identity(n: Nat) -> Nat { n } logic fn law(n: Nat) -> @(identity(n) === n) { let f = identity; rewrite f(n) => (n) using unfold!(f(n)); _ }";
+    let (core, diagnostics) = elaborate(source);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(
+        core.diags[0].1.code,
+        proverb_elab::codes::UNFOLD_ACCESS,
+        "{diagnostics}"
+    );
+    assert!(diagnostics.contains("indirect call"), "{diagnostics}");
+}
+
+#[test]
+fn opening_scope_ends_but_a_checked_proof_can_escape() {
+    let source = "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let h: @(identity(n) === n) = { rewrite identity(n) => (n) using unfold!(identity(n)); _ }; h }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let leak = "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let unrelated: @(n === n) = { rewrite identity(n) => (n) using unfold!(identity(n)); _ }; _ }";
+    let (core, diagnostics) = elaborate(leak);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+}
+
+#[test]
+fn openings_transport_proof_parameters_and_call_arguments() {
+    let source = "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nlogic fn take(n: Nat,h: @(same(n,n))) -> @(same(n,n)) { h }\nlogic fn law(n: Nat,h: @(n === n)) -> @(same(n,n)) { rewrite same(n,n) => (n === n) using unfold!(same(n,n)); take(n,h) }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn implementation_laws_can_open_their_own_logical_operations() {
+    let source = "trait Order { logic fn le(a: Nat,b: Nat) -> Prop; logic fn refl(a: Nat) -> @(Self::le(a,a)); }\nstruct S {}\nimpl Order for S { logic fn le(a: Nat,b: Nat) -> Prop { a <= b } logic fn refl(a: Nat) -> @(Self::le(a,a)) { rewrite Self::le(a,a) => (a <= a) using unfold!(Self::le(a,a)); _ } }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn explicit_openings_apply_to_generic_runtime_entry_captures() {
+    let source = "use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b } fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(r,x))) { rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x)); x }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn opening_permission_is_directional_by_module_and_receiver() {
+    for (definition, caller, allowed) in [
+        ("example/defs.prvb", "example/law.prvb", true),
+        ("example/defs.prvb", "example/child/law.prvb", true),
+        ("example/child/defs.prvb", "example/law.prvb", false),
+        ("example/child/defs.prvb", "example/sibling/law.prvb", false),
+        ("other/defs.prvb", "example/law.prvb", false),
+    ] {
+        let path = definition.rsplit_once('/').unwrap().0.replace('/', "::");
+        let text = format!(
+            "// file: {definition}\npub logic fn identity(n: Nat) -> Nat {{ n }}\n// file: {caller}\nuse {path}::identity as alias;\nlogic fn law(n: Nat) -> @(alias(n) === n) {{ rewrite alias(n) => (n) using unfold!(alias(n)); _ }}"
+        );
+        let (core, diagnostics) = elaborate(&text);
+        if allowed {
+            assert!(diagnostics.is_empty(), "{diagnostics}");
+            proverb_core::check_program(&core.program).unwrap();
+        } else {
+            assert_eq!(core.diags.len(), 1, "{diagnostics}");
+            assert_eq!(
+                core.diags[0].1.code,
+                proverb_elab::codes::UNFOLD_ACCESS,
+                "{diagnostics}"
+            );
+        }
+    }
+    let source = "struct S {} impl S { logic fn identity(n: Nat) -> Nat { n } logic fn law(n: Nat) -> @(S::identity(n) === n) { rewrite S::identity(n) => (n) using unfold!(S::identity(n)); _ } }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let moved = source.replace("} logic fn law", "} } logic fn law");
+    let (core, diagnostics) = elaborate(moved.strip_suffix(" }").unwrap());
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(
+        core.diags[0].1.code,
+        proverb_elab::codes::UNFOLD_ACCESS,
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn runtime_call_certificates_wait_for_their_concrete_logical_witnesses() {
+    let source = include_str!("generic-concrete-certificates.prvb");
+    for source in [
+        source.to_owned(),
+        source.replace("identity<u32>(x)", "identity(x)"),
+    ] {
+        let (core, diagnostics) = elaborate(&source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
+fn direct_logical_trait_guarantees_select_the_typed_certificate_path() {
+    let source = include_str!("generic-trait-certificates.prvb");
+    for call in ["T::rel(x,r)", "<T as Relation>::rel(x,r)"] {
+        let source = source.replace("related<T>(x,r)", call);
+        let (core, diagnostics) = elaborate(&source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+        assert_eq!(
+            core.program
+                .generics
+                .functions
+                .iter()
+                .filter(|g| g.definition.typed_postcondition.is_some())
+                .count(),
+            3
+        );
+    }
+}
+
+fn elaborate(text: &str) -> (proverb_elab::Elaborated, String) {
+    let resolved = resolve(PackageSource::from_example(text));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    let diagnostics = elaborated.render(&resolved);
+    (elaborated, diagnostics)
+}
+
+#[test]
+fn source_definitions_and_exported_laws_are_checked_then_sealed() {
+    let (core, diagnostics) = elaborate(include_str!("logical-source.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    for name in [
+        "logical_identity",
+        "identity_law",
+        "keep_proof",
+        "client_law",
+        "generic_identity",
+        "generic_law",
+        "generic_client",
+        "generic_prop_client",
+        "generic_apply",
+        "apply_law",
+        "apply_client",
+    ] {
+        assert!(
+            core.program
+                .logical_definitions
+                .iter()
+                .any(|d| d.name.ends_with(name)),
+            "missing checked export {name}"
+        );
+    }
+    proverb_core::check_program(&core.program).unwrap();
+    let mut env = CheckedLogicEnv::new(core.program.logical_definitions).unwrap();
+    assert!(
+        env.check_proof(
+            Term::Nat { value: "42".into() },
+            Term::Constant {
+                name: "Nat".into(),
+                levels: vec![]
+            },
+        )
+        .is_err(),
+        "a checked value is not a proof"
+    );
+}
+
+#[test]
+fn clients_use_exported_laws_without_implicitly_opening_bodies() {
+    let text = include_str!("logical-source.prvb");
+    let (core, diagnostics) = elaborate(&text.replace("{ identity_law(n) }", "{ _ }"));
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+    assert!(
+        diagnostics.contains("logical_identity(n) === n"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn a_logical_body_cannot_choose_its_abstract_parameter_type() {
+    let (core, diagnostics) = elaborate("logic fn bad<A: Logical + Copy>(value: A) -> A { 42 }");
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_types::codes::MISMATCH);
+}
+
+#[test]
+fn higher_order_logical_parameter_domains_retain_distinct_types() {
+    let (core, diagnostics) = elaborate(
+        "logic fn bad<A: Logical + Copy, B: Logical + Copy>(f: A -> B, x: B) -> B { f(x) }",
+    );
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_types::codes::MISMATCH);
+}
+
+#[test]
+fn explicit_logical_type_arguments_preserve_the_instantiated_value_type() {
+    let (core, diagnostics) = elaborate(
+        "logic fn identity<A: Logical + Copy>(value: A) -> A { value }\nlogic fn bad(n: Nat) -> Prop { identity<Prop>(n) }",
+    );
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_types::codes::MISMATCH);
+}
+
+#[test]
+fn potentially_linear_logical_parameters_are_not_assumed_pure() {
+    let (core, diagnostics) = elaborate("logic fn identity<A: Logical>(value: A) -> A { value }");
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
+    assert!(
+        diagnostics.contains("Logical and Copy bounds"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn logical_arguments_are_not_silently_discarded_on_non_functions() {
+    for ty in ["Nat<Prop>", "A<Nat>", "A(0)"] {
+        let (core, diagnostics) = elaborate(&format!(
+            "logic fn bad<A: Logical + Copy>(n: {ty}) -> Nat {{ 42 }}"
+        ));
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
+    }
+}
+
+#[test]
+fn logical_indices_on_explicit_type_arguments_are_not_dropped() {
+    let (core, diagnostics) = elaborate(
+        "logic fn identity<A: Logical + Copy>(value: A) -> A { value }\nlogic fn bad(n: Nat) -> Nat { identity<Nat(0)>(n) }",
+    );
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
+    assert!(
+        diagnostics.contains("indexed logical call"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn proof_type_arguments_report_the_universe_gap_without_collapsing_sorts() {
+    let (core, diagnostics) = elaborate(
+        "logic fn identity<A: Logical + Copy>(value: A) -> A { value }\nlogic fn client(p: Prop, h: @p) -> @p { identity<@p>(h) }",
+    );
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
+    assert!(
+        diagnostics.contains("universe-polymorphic"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn a_runtime_type_does_not_satisfy_a_logical_type_parameter() {
+    let (core, diagnostics) = elaborate(
+        "logic fn identity<A: Logical + Copy>(value: A) -> A { value }\nlogic fn bad(value: bool) -> bool { identity<bool>(value) }",
+    );
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
+    assert!(
+        diagnostics.contains("runtime type argument"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn logical_generic_modifiers_and_defaults_are_not_dropped() {
+    for parameter in [
+        "A: Logical + !Copy",
+        "A: Logical + Copy + !Discard",
+        "A: Logical + Copy = Nat",
+    ] {
+        let (core, diagnostics) = elaborate(&format!(
+            "logic fn identity<{parameter}>(value: A) -> A {{ value }}"
+        ));
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
+    }
+}
+
+#[test]
+fn an_unused_false_law_is_rejected_at_its_hole() {
+    let (core, diagnostics) = elaborate("logic fn false_law(n: Nat) -> @(n === n + 1) { _ }");
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+    assert!(core.program.logical_definitions.is_empty());
+}
+
+#[test]
+fn declarations_are_checked_in_dependency_order() {
+    let (core, diagnostics) = elaborate(
+        "logic fn law(n: Nat) -> @(identity(n) === n) { rewrite identity(n) => (n) using unfold!(identity(n)); _ }\nlogic fn identity(n: Nat) -> Nat { n }",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn a_forged_serialized_logical_body_is_rejected_independently() {
+    let (mut core, diagnostics) = elaborate("logic fn identity(n: Nat) -> Nat { n }");
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    core.program.logical_definitions[0].value = Term::Constant {
+        name: "True.intro".into(),
+        levels: vec![],
+    };
+    assert!(proverb_core::check_program(&core.program).is_err());
+}
+
+#[test]
+fn a_hole_does_not_synthesize_a_logical_value_or_proposition() {
+    for source in [
+        "logic fn guess(n: Nat) -> Nat { _ }",
+        "logic fn guess(p: Prop) -> Prop { _ }",
+    ] {
+        let (core, diagnostics) = elaborate(source);
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert_eq!(core.diags[0].1.code, proverb_types::codes::MISMATCH);
+        assert!(
+            diagnostics.contains("a hole can only stand for a proof"),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn a_final_semicolon_does_not_return_a_logical_value_or_proof() {
+    for source in [
+        "logic fn bad(n: Nat) -> Nat { n; }",
+        "logic fn bad(n: Nat) -> @(n === n) { _; }",
+    ] {
+        let (core, diagnostics) = elaborate(source);
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert_eq!(core.diags[0].1.code, proverb_types::codes::MISMATCH);
+        assert!(
+            diagnostics.contains("semicolon discards this value"),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn logical_equivalence_is_not_unconditionally_sameness() {
+    let (core, diagnostics) = elaborate("logic fn bad(p: Prop) -> @(p == p) { _ }");
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
+    assert!(
+        diagnostics.contains("declared equivalence"),
+        "{diagnostics}"
+    );
+    let (core, diagnostics) = elaborate("logic fn good(p: Prop) -> @(p === p) { _ }");
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn logical_requirements_are_never_dropped() {
+    let (core, diagnostics) = elaborate("trait Need {} logic fn f() -> Nat where bool: Need { 1 }");
+    assert!(!core.diags.is_empty(), "{diagnostics}");
+    assert!(core.program.logical_definitions.is_empty());
+}
+
+const RUNTIME_POST: &str = "logic fn model(n: Nat) -> Nat { n }
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n }";
+
+#[test]
+fn runtime_postconditions_export_a_checked_certificate_of_the_actual_body() {
+    let (core, diagnostics) = elaborate(RUNTIME_POST);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let keep = core.program.fns.iter().find(|f| f.name == "keep").unwrap();
+    assert!(keep.typed_postcondition.is_some());
+    assert!(keep.gives_p.is_empty());
+    proverb_core::check_program(&core.program).unwrap();
+    let mut forged = core.program;
+    forged
+        .fns
+        .iter_mut()
+        .find(|f| f.name == "keep")
+        .unwrap()
+        .body = Some(proverb_core::Stmt::Ret(
+        proverb_core::Operand::Nat(7),
+        vec![],
+    ));
+    assert!(
+        proverb_core::check_program(&forged).is_err(),
+        "core must check the changed body independently"
+    );
+}
+
+#[test]
+fn an_unprovable_runtime_postcondition_does_not_fall_back_to_legacy_search() {
+    let source = RUNTIME_POST.replace(
+        "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n }",
+        "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); 7 }",
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+}
+
+#[test]
+fn a_runtime_assignment_does_not_rebind_the_entry_snapshot_in_a_contract() {
+    let source = RUNTIME_POST.replace("keep(n:", "keep(mut n:").replace(
+        "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n }",
+        "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n = 7; n }",
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+}
+
+#[test]
+fn copying_a_snapshot_then_overwriting_the_original_retains_the_old_value() {
+    let source = RUNTIME_POST.replace("keep(n:", "keep(mut n:").replace(
+        "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n }",
+        "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); let old = n; n = 7; old }",
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn a_guard_on_a_typed_contract_is_not_dropped() {
+    for guard in ["true", "false", "42"] {
+        let source = RUNTIME_POST.replace("model(n)))", &format!("model(n)) if {guard})"));
+        let (core, diagnostics) = elaborate(&source);
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
+        assert!(
+            diagnostics.contains("conditional typed contract"),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn runtime_certificates_follow_both_paths_and_their_common_continuation() {
+    let source = RUNTIME_POST
+        .replace("keep(n: u32)", "keep(n: u32, choose: bool)")
+        .replace(
+            "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n }",
+            "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); let answer = if choose { n } else { n }; answer }",
+        );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (bad, diagnostics) = elaborate(&source.replace("else { n }", "else { 7 }"));
+    assert_eq!(bad.diags.len(), 1, "{diagnostics}");
+    assert_eq!(bad.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+}
+
+#[test]
+fn a_branch_return_is_not_replaced_with_the_common_continuation() {
+    let source = RUNTIME_POST
+        .replace("keep(n: u32)", "keep(n: u32, choose: bool)")
+        .replace(
+            "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n }",
+            "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); if choose { return 7; } n }",
+        );
+    let (bad, diagnostics) = elaborate(&source);
+    assert_eq!(bad.diags.len(), 1, "{diagnostics}");
+    assert_eq!(bad.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+}
+
+#[test]
+fn a_typed_caller_uses_the_callee_contract_for_the_actual_argument() {
+    let source = format!(
+        "{RUNTIME_POST}\nfn forwarding(n: u32) -> (r: u32) gives(@(r === model(n))) {{ keep(n) }}"
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (bad, diagnostics) = elaborate(&source.replace("{ keep(n) }", "{ keep(7) }"));
+    assert_eq!(bad.diags.len(), 1, "{diagnostics}");
+    assert_eq!(bad.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+}
+
+#[test]
+fn typed_callers_are_checked_in_dependency_order_and_can_cross_files() {
+    let source = "// file: library/definitions.prvb\npub logic fn model(n: Nat) -> Nat { n }\npub fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n }\n// file: library/client.prvb\nfn forwarding(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using unfold!(model(n)); keep(n) }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn consecutive_typed_calls_preserve_each_results_distinct_capture() {
+    let source = format!(
+        "{RUNTIME_POST}\nfn twice(mut n: u32) -> (r: u32) gives(@(r === model(n))) {{ let first = keep(n); n = keep(7); first }}"
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (bad, diagnostics) = elaborate(&source.replace("keep(7); first", "keep(7); n"));
+    assert_eq!(bad.diags.len(), 1, "{diagnostics}");
+    assert_eq!(bad.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+}
+
+#[test]
+fn typed_calls_inside_branches_preserve_argument_and_continuation_captures() {
+    let source = format!(
+        "{RUNTIME_POST}\nfn choose(n: u32, b: bool) -> (r: u32) gives(@(r === model(n))) {{ let answer = if b {{ keep(n) }} else {{ keep(n) }}; answer }}"
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (bad, diagnostics) = elaborate(&source.replace("else { keep(n) }", "else { keep(7) }"));
+    assert_eq!(bad.diags.len(), 1, "{diagnostics}");
+    assert_eq!(bad.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+}
+
+#[test]
+fn a_boolean_call_result_keeps_its_capture_across_a_branch_and_overwrite() {
+    let source = "logic fn same(a: bool, b: bool) -> Prop { a === b }\nfn keep(b: bool) -> (r: bool) gives(@(same(r,b))) { rewrite same(b,b) => (b === b) using unfold!(same(b,b)); b }\nfn choose(b: bool) -> (r: bool) gives(@(same(r,b))) { let mut test = keep(b); let old = test; if test { test = false; } else { test = true; } old }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (bad, diagnostics) = elaborate(&source.replace("} old }", "} test }"));
+    assert_eq!(bad.diags.len(), 1, "{diagnostics}");
+    assert_eq!(bad.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+}
+
+const LOGICAL_TRAIT: &str = "trait Truth {
+    logic fn law(n: Nat) -> @(n === n);
+    logic fn again(n: Nat) -> @(n === n) { Self::law(n) }
+}
+struct S {}
+impl Truth for S { logic fn law(n: Nat) -> @(n === n) { _ } }
+logic fn check<T: Truth>(n: Nat) -> @(n === n) { T::again(n) }
+logic fn concrete(n: Nat) -> @(n === n) { check<S>(n) }";
+
+#[test]
+fn logical_trait_members_defaults_and_abstract_witnesses_are_checked() {
+    let (core, diagnostics) = elaborate(LOGICAL_TRAIT);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    assert!(
+        core.program
+            .generics
+            .traits
+            .iter()
+            .any(|t| t.logical_interface.is_some())
+    );
+    assert!(
+        core.program
+            .generics
+            .impls
+            .iter()
+            .any(|t| t.logical_witness.is_some())
+    );
+}
+
+#[test]
+fn a_logical_implementation_cannot_prove_itself_through_a_helper() {
+    let source = "trait Bad { logic fn bad() -> @(0 === 1); }
+logic fn helper<T: Bad>() -> @(0 === 1) { T::bad() }
+struct S {}
+impl Bad for S { logic fn bad() -> @(0 === 1) { helper<S>() } }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(
+        diagnostics.contains("logical definition depends on itself"),
+        "{diagnostics}"
+    );
+    assert!(core.program.logical_definitions.is_empty());
+}
+
+#[test]
+fn an_unused_false_logical_implementation_is_rejected() {
+    let (_, diagnostics) = elaborate(
+        "trait Bad { logic fn bad(n: Nat) -> @(n === n + 1); } struct S {} impl Bad for S { logic fn bad(n: Nat) -> @(n === n + 1) { _ } }",
+    );
+    assert!(diagnostics.contains("cannot prove"), "{diagnostics}");
+}
+
+#[test]
+fn a_default_cannot_assume_its_own_implementation() {
+    let (_, diagnostics) = elaborate(
+        "trait Bad { logic fn bad(n: Nat) -> @(n === n + 1) { Self::bad(n) } } struct S {} impl Bad for S {}",
+    );
+    assert!(
+        diagnostics.contains("logical definition depends on itself"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn a_default_must_return_the_declared_fact_even_when_unused() {
+    let (_, diagnostics) = elaborate(
+        "trait Bad { logic fn fact(n: Nat) -> @(n === n); logic fn wrong(n: Nat) -> @(n === n + 1) { Self::fact(n) } }",
+    );
+    assert!(
+        diagnostics.contains("does not have the required type"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn a_source_witness_cannot_be_forged_in_serialized_core() {
+    let (mut core, diagnostics) = elaborate(LOGICAL_TRAIT);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    core.program.generics.impls[0].logical_witness = Some(Term::Nat { value: "42".into() });
+    assert!(proverb_core::check_program(&core.program).is_err());
+}
+
+#[test]
+fn two_trait_witness_parameters_keep_their_own_positions() {
+    let source = "trait First { logic fn first(n: Nat) -> @(n === n); }
+trait Second { logic fn second(n: Nat) -> @(n <= n); }
+struct S {}
+impl First for S { logic fn first(n: Nat) -> @(n === n) { _ } }
+impl Second for S { logic fn second(n: Nat) -> @(n <= n) { _ } }
+logic fn helper<A: First, B: Second>(n: Nat) -> @(n <= n) { B::second(n) }
+logic fn call(n: Nat) -> @(n <= n) { helper<S,S>(n) }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn changing_a_logical_impl_signature_does_not_change_the_trait_contract() {
+    let (_, diagnostics) = elaborate(
+        "trait Law { logic fn law(n: Nat) -> @(n === n + 1); } struct S {} impl Law for S { logic fn law(n: Nat) -> @(n === n) { _ } }",
+    );
+    assert!(
+        diagnostics.contains("signature does not match"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn bodyless_logical_definitions_are_never_silently_admitted() {
+    let (core, diagnostics) = elaborate("logic fn assumed(n: Nat) -> @(n === n + 1);");
+    assert!(
+        diagnostics.contains("bodyless logical declaration"),
+        "{diagnostics}"
+    );
+    assert!(core.program.logical_definitions.is_empty());
+}
+
+#[test]
+fn evidence_only_type_arguments_still_require_discard() {
+    let source = "trait Truth { logic fn law(n: Nat) -> @(n === n); }
+#[derive(!Discard)] struct S {}
+impl Truth for S { logic fn law(n: Nat) -> @(n === n) { _ } }
+logic fn check<T: Truth>(n: Nat) -> @(n === n) { T::law(n) }
+logic fn concrete(n: Nat) -> @(n === n) { check<S>(n) }";
+    let (_, diagnostics) = elaborate(source);
+    assert!(
+        diagnostics.contains("does not satisfy `Discard`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn logical_member_type_indices_are_not_ignored() {
+    let source = "trait HasType { logic fn member() -> Prop; }
+logic fn wrong<T: HasType>() -> T::member(7) { _ }";
+    let (_, diagnostics) = elaborate(source);
+    assert!(
+        diagnostics.contains("indexed logical call"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn trait_logic_bodies_are_opaque_even_in_their_implementation_file() {
+    let source = "trait Value { logic fn value() -> Nat; } struct S {} impl Value for S { logic fn value() -> Nat { 7 } } logic fn leak() -> @(S::value() === 7) { _ }";
+    let (_, diagnostics) = elaborate(source);
+    assert!(diagnostics.contains("cannot prove"), "{diagnostics}");
+}
+
+#[test]
+fn default_logic_bodies_are_opaque_even_when_the_receiver_is_known() {
+    let source = "trait Value { logic fn value() -> Nat { 7 } } struct S {} impl Value for S {} logic fn leak() -> @(S::value() === 7) { _ }";
+    let (_, diagnostics) = elaborate(source);
+    assert!(diagnostics.contains("cannot prove"), "{diagnostics}");
+}
+
+#[test]
+fn defaults_reuse_their_checked_proof_across_file_opacity() {
+    let source = "// file: library/definitions.prvb
+logic fn id(n: Nat) -> Nat { n }
+logic fn refl(n: Nat) -> @(n === n) { _ }
+pub trait Truth { logic fn law(n: Nat) -> @(n === n) { rewrite id(n) => (n) using unfold!(id(n)); refl(id(n)) } }
+// file: library/client.prvb
+struct S {}
+impl Truth for S {}
+logic fn client(n: Nat) -> @(n === n) { S::law(n) }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn logical_lookup_cannot_reach_a_private_trait_through_its_public_receiver() {
+    let source = "// file: library/definitions.prvb
+trait Hidden { logic fn secret() -> Nat; }
+pub struct S {}
+impl Hidden for S { logic fn secret() -> Nat { 7 } }
+// file: library/client.prvb
+logic fn leak() -> Nat { S::secret() }";
+    let (_, diagnostics) = elaborate(source);
+    assert!(diagnostics.contains("not visible here"), "{diagnostics}");
+}
+
+#[test]
+fn runtime_and_logical_overrides_must_agree_with_the_declaration() {
+    for source in [
+        "trait Value { logic fn value() -> Nat; } struct S {} impl Value for S { fn value() -> u32 { 7 } }",
+        "trait Value { fn value() -> u32 { 7 } } struct S {} impl Value for S { logic fn value() -> Nat { 8 } }",
+    ] {
+        let (_, diagnostics) = elaborate(source);
+        assert!(
+            diagnostics.contains("preserve whether this method is logical"),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn a_logical_context_cannot_remove_runtime_candidates() {
+    let source = "trait A { logic fn value() -> Nat; } trait B { fn value() -> u32; } struct S {} impl A for S { logic fn value() -> Nat { 7 } } impl B for S { fn value() -> u32 { 8 } } logic fn leak() -> Nat { S::value() }";
+    let (_, diagnostics) = elaborate(source);
+    assert!(
+        diagnostics.contains("more than one method"),
+        "{diagnostics}"
+    );
+    let source = source.replace("S::value()", "<S as A>::value()");
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn a_logical_context_cannot_remove_ordinary_own_candidates() {
+    let source = "trait A { logic fn value() -> Nat; } struct S {} impl A for S { logic fn value() -> Nat { 7 } } impl S { fn value() -> u32 { 8 } } logic fn leak() -> Nat { S::value() }";
+    let (_, diagnostics) = elaborate(source);
+    assert!(
+        diagnostics.contains("more than one method"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn logical_trait_signatures_are_structural_not_just_provably_equivalent() {
+    let (_, diagnostics) = elaborate(
+        "trait Law { logic fn law(n: Nat) -> @(n === n); } struct S {} impl Law for S { logic fn law(n: Nat) -> @(n === n + 0) { _ } }",
+    );
+    assert!(
+        diagnostics.contains("signature does not match"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn a_default_dependency_uses_resolved_self_not_a_name_substring() {
+    for call in ["helper<Selfish>(n)", "<Selfish as Other>::law(n)"] {
+        let source = format!(
+            "trait Other {{ logic fn law(n: Nat) -> @(n === n); }} struct Selfish {{}} impl Other for Selfish {{ logic fn law(n: Nat) -> @(n === n) {{ _ }} }} logic fn helper<T: Other>(n: Nat) -> @(n === n) {{ T::law(n) }} trait Truth {{ logic fn law(n: Nat) -> @(n === n) {{ {call} }} }} struct S {{}} impl Truth for S {{}}"
+        );
+        let (core, diagnostics) = elaborate(&source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
+fn a_qualified_logical_call_does_not_drop_trait_indices() {
+    let source = LOGICAL_TRAIT.replace("check<S>(n)", "<S as Truth(7)>::law(n)");
+    let (_, diagnostics) = elaborate(&source);
+    assert!(
+        diagnostics.contains("arguments on this logical member"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn concrete_self_uses_all_visible_candidates_and_can_qualify_another_trait() {
+    let source = "trait A { logic fn value() -> Nat; logic fn choose() -> Nat; } trait B { logic fn value() -> Nat; } struct S {} impl A for S { logic fn value() -> Nat { 7 } logic fn choose() -> Nat { Self::value() } } impl B for S { logic fn value() -> Nat { 8 } }";
+    let (_, diagnostics) = elaborate(source);
+    assert!(
+        diagnostics.contains("more than one method"),
+        "{diagnostics}"
+    );
+    let source = source.replace("Self::value()", "<Self as B>::value()");
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn a_required_logical_member_without_a_default_is_reported() {
+    let (_, diagnostics) = elaborate(
+        "trait Truth { logic fn earlier_default() -> Nat { 1 } logic fn law() -> Nat; } struct S {} impl Truth for S {}",
+    );
+    assert!(
+        diagnostics.contains("does not provide required logical method"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn explicit_optional_discard_allows_evidence_for_linear_types_without_a_value() {
+    let source = "trait Truth { logic fn law(n: Nat) -> @(n === n); } #[derive(!Discard)] struct S {} impl Truth for S { logic fn law(n: Nat) -> @(n === n) { _ } } logic fn check<T: ?Discard + Truth>(n: Nat) -> @(n === n) { T::law(n) } logic fn concrete(n: Nat) -> @(n === n) { check<S>(n) }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn generic_runtime_contracts_use_abstract_models() {
+    let source = "use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b } fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(r, x))) { rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x)); x } fn main() -> u32 { identity<u32>(42) }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    assert!(
+        core.program
+            .generics
+            .functions
+            .iter()
+            .any(|f| f.definition.typed_postcondition.is_some())
+    );
+    let specialized = proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+    proverb_core::check_program(specialized.program()).unwrap();
+}
+
+#[test]
+fn generic_model_binders_survive_branches_and_multiple_parameters() {
+    let (core, diagnostics) = elaborate(include_str!("generic-proofs.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+#[test]
+fn a_generic_contract_cannot_reuse_a_certificate_for_another_input() {
+    let source = "use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b } fn wrong<T>(a: T, b: T) -> (r: T) gives(@(same<ModelOf<T>>(r, a))) { b }";
+    let (core, diagnostics) = elaborate(source);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(
+        core.diags[0].1.code,
+        proverb_elab::codes::PROOF_NOT_FOUND,
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn generic_certificates_do_not_interchange_model_parameters() {
+    let (mut core, diagnostics) = elaborate(include_str!("generic-proofs.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let second = core
+        .program
+        .generics
+        .functions
+        .iter_mut()
+        .find(|f| f.definition.name.ends_with("second"))
+        .unwrap();
+    second
+        .definition
+        .typed_postcondition
+        .as_mut()
+        .unwrap()
+        .models
+        .swap(0, 1);
+    assert!(proverb_core::check_program(&core.program).is_err());
+}
+
+const MODEL_TRAIT: &str = "use std::logical::ModelOf;
+trait ModelIdentity {
+    logic fn identity(value: ModelOf<Self>) -> ModelOf<Self>;
+    logic fn forward(value: ModelOf<Self>) -> ModelOf<Self> { Self::identity(value) }
+}
+impl ModelIdentity for u32 { logic fn identity(value: Nat) -> Nat { value } }
+impl ModelIdentity for bool { logic fn identity(value: bool) -> bool { value } }
+logic fn helper<T: ModelIdentity>(value: ModelOf<T>) -> ModelOf<T> { T::forward(value) }
+logic fn natural(value: Nat) -> Nat { helper<u32>(value) }
+logic fn boolean(value: bool) -> bool { helper<bool>(value) }";
+
+#[test]
+fn logical_trait_models_reach_source_helpers_and_defaults() {
+    let (core, diagnostics) = elaborate(MODEL_TRAIT);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    assert!(
+        core.program
+            .generics
+            .traits
+            .iter()
+            .any(|t| t.logical_models == ["Self"])
+    );
+}
+
+const DEPENDENT_TRAIT: &str = "use std::logical::ModelOf;
+trait Relation {
+    logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));
+    logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }
+}
+impl Relation for u32 {
+    logic fn rel(a: Nat, b: Nat) -> Prop { a === b }
+    logic fn keep(a: Nat, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { proof }
+}
+logic fn helper<T: Relation>(a: ModelOf<T>, proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }
+logic fn concrete(a: Nat, proof: @(u32::rel(a,a))) -> @(u32::rel(a,a)) { helper<u32>(a,proof) }";
+
+#[test]
+fn dependent_logical_signatures_are_checked_in_dependency_order() {
+    let (core, diagnostics) = elaborate(DEPENDENT_TRAIT);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn a_model_family_call_cannot_interchange_bool_and_nat() {
+    let (_, diagnostics) =
+        elaborate(&MODEL_TRAIT.replace("helper<bool>(value)", "helper<u32>(value)"));
+    assert!(
+        diagnostics.contains("does not have the required type"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn a_dependent_law_cannot_return_a_fact_about_a_different_operation() {
+    let source = DEPENDENT_TRAIT.replace("{ proof }", "{ _ }");
+    let (_, diagnostics) = elaborate(&source);
+    // Its matching premise remains enough; opacity does not hide signatures.
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let source = DEPENDENT_TRAIT.replace("proof: @(Self::rel(a,a))", "proof: @(a === a)");
+    let (_, diagnostics) = elaborate(&source);
+    assert!(
+        diagnostics.contains("does not have the required type"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn sharing_nat_models_does_not_share_logical_implementation_identity() {
+    let source = DEPENDENT_TRAIT.replace("logic fn helper<T", "impl Relation for u64 { logic fn rel(a: Nat,b: Nat) -> Prop { a === b } logic fn keep(a: Nat,proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { proof } }\nlogic fn helper<T");
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) =
+        elaborate(&source.replace("helper<u32>(a,proof)", "helper<u64>(a,proof)"));
+    assert!(
+        diagnostics.contains("does not have the required type"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn closed_and_model_dependent_evidence_keep_their_binder_order() {
+    let source = format!(
+        "{MODEL_TRAIT}\ntrait Truth {{ logic fn law() -> @(0 === 0); }} impl Truth for u32 {{ logic fn law() -> @(0 === 0) {{ _ }} }}\nlogic fn mixed<T: Truth + ModelIdentity>(value: ModelOf<T>) -> ModelOf<T> {{ T::identity(value) }}\nlogic fn mix(value: Nat) -> Nat {{ mixed<u32>(value) }}"
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn a_concrete_model_in_a_trait_does_not_require_the_receivers_model() {
+    let source = "use std::logical::ModelOf; trait Identity { logic fn identity(value: ModelOf<u32>) -> Nat; } struct S {} impl Identity for S { logic fn identity(value: Nat) -> Nat { value } } logic fn concrete(n: Nat) -> Nat { S::identity(n) }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    assert!(
+        core.program
+            .generics
+            .traits
+            .iter()
+            .all(|t| t.logical_models.is_empty())
+    );
+}
+
+#[test]
+fn interleaved_models_and_witnesses_preserve_two_receivers() {
+    let source = format!(
+        "{DEPENDENT_TRAIT}\nimpl Relation for u64 {{ logic fn rel(a: Nat,b: Nat) -> Prop {{ a === b }} logic fn keep(a: Nat,proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) {{ proof }} }}\nlogic fn pair<T: Relation,U: Relation>(a: ModelOf<T>,b: ModelOf<U>,p: @(T::rel(a,a)),q: @(U::rel(b,b))) -> @(U::rel(b,b)) {{ U::again(b,q) }}\nlogic fn call(a: Nat,b: Nat,p: @(u32::rel(a,a)),q: @(u64::rel(b,b))) -> @(u64::rel(b,b)) {{ pair<u32,u64>(a,b,p,q) }}"
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for wrong in [
+        source.replace("U::again(b,q)", "T::again(a,p)"),
+        source.replace("pair<u32,u64>(a,b,p,q)", "pair<u32,u64>(a,b,q,p)"),
+    ] {
+        let (_, diagnostics) = elaborate(&wrong);
+        assert!(
+            diagnostics.contains("does not have the required type"),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn a_generic_runtime_body_proves_its_guarantee_from_a_declared_trait_law() {
+    let source = include_str!("generic-trait-certificates.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let function = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|f| f.definition.name.ends_with("identity"))
+        .unwrap();
+    assert_eq!(
+        function
+            .definition
+            .typed_postcondition
+            .as_ref()
+            .unwrap()
+            .evidence
+            .len(),
+        1
+    );
+    let (_, diagnostics) =
+        elaborate(&source.replace("logic fn refl(a: ModelOf<Self>) -> @(Self::rel(a,a));", ""));
+    assert!(diagnostics.contains("cannot establish"), "{diagnostics}");
+}
+
+#[test]
+fn source_runtime_member_contracts_use_the_declared_predicate() {
+    let source = include_str!("generic-member-certificates.prvb");
+    for source in [
+        source.to_owned(),
+        source.replace(
+            "fn identity(x: u32) -> (r: u32) gives(@(same<Nat>(x,r))) { rewrite same<Nat>(x,x) => (x === x) using unfold!(same<Nat>(x,x)); x }",
+            "fn identity(renamed: u32) -> (r: u32) gives(@(same<Nat>(renamed,r))) { rewrite same<Nat>(renamed,renamed) => (renamed === renamed) using unfold!(same<Nat>(renamed,renamed)); renamed }",
+        ),
+    ] {
+        let (core, diagnostics) = elaborate(&source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
+fn runtime_member_contracts_preserve_their_own_logical_declarations() {
+    let source = include_str!("generic-own-operation-contracts.prvb");
+    for source in [
+        source.to_owned(),
+        include_str!("own-operation-dependent.prvb").to_owned(),
+        source
+            .replace(
+                "trait Identity {",
+                "trait Identity { logic fn refl(a: ModelOf<Self>) -> @(a === a);",
+            )
+            .replace(
+                "impl Identity for u32 {",
+                "impl Identity for u32 { logic fn refl(a: ModelOf<Self>) -> @(a === a) { _ }",
+            ),
+        source
+            .replace("fn identity(x: u32)", "fn identity(renamed: u32)")
+            .replace(
+                "gives(@(Self::same(x,r))) {",
+                "gives(@(Self::same(renamed,r))) {",
+            )
+            .replace("Self::same(x,x)", "Self::same(renamed,renamed)")
+            .replace("(x === x)", "(renamed === renamed)")
+            .replace("        x\n", "        renamed\n"),
+    ] {
+        let (core, diagnostics) = elaborate(&source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
+fn own_member_contract_matching_does_not_unfold_or_compute() {
+    let source = include_str!("generic-own-operation-contracts.prvb")
+        .split("fn forward")
+        .next()
+        .unwrap();
+    let different_helper = source
+        .replace("gives(@(Self::same(x,r))) {", "gives(@(other(x,r))) {")
+        .replace("Self::same(x,x)", "other(x,x)");
+    let different_helper =
+        format!("{different_helper}\nlogic fn other(a: Nat,b: Nat) -> Prop {{ a === b }}");
+    let arithmetic = source
+        .replace("Self::same(x,r)", "Self::same(x,r) && 1+2 === 3")
+        .replace("&& 1+2 === 3)) {", "&& 2+1 === 3)) {");
+    for rejected in [
+        different_helper,
+        arithmetic,
+        include_str!("own-operation-mismatch.prvb").to_owned(),
+    ] {
+        let (_, diagnostics) = elaborate(&rejected);
+        assert!(
+            diagnostics.contains("the guarantee does not match the trait declaration"),
+            "{diagnostics}"
+        );
+        assert!(!diagnostics.contains("P0900"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn source_member_guarantees_require_structure_not_equivalence() {
+    let source = include_str!("generic-member-certificates.prvb");
+    for guarantee in [
+        "same<Nat>(x,x)",
+        "same<Nat>(x,r) && 0 === 0",
+        "other<Nat>(x,r)",
+    ] {
+        let source = format!(
+            "{}\nlogic fn other<A: Logical + Copy>(a: A,b: A) -> Prop {{ a === b }}",
+            source.replace("same<Nat>(x,r)", guarantee).replace(
+                "rewrite same<Nat>(x,x) => (x === x) using unfold!(same<Nat>(x,x));",
+                if guarantee.starts_with("other") {
+                    "rewrite other<Nat>(x,x) => (x === x) using unfold!(other<Nat>(x,x));"
+                } else {
+                    "rewrite same<Nat>(x,x) => (x === x) using unfold!(same<Nat>(x,x));"
+                }
+            )
+        );
+        let (_, diagnostics) = elaborate(&source);
+        assert!(
+            diagnostics.contains("the guarantee does not match the trait declaration"),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn a_source_typed_trait_default_proves_the_declared_predicate() {
+    let source = include_str!("generic-member-certificates.prvb");
+    let source = source
+        .replace(
+            "gives(@(same<ModelOf<Self>>(x,r)));",
+            "gives(@(same<ModelOf<Self>>(x,r))) { rewrite same<ModelOf<Self>>(x,x) => (x === x) using unfold!(same<ModelOf<Self>>(x,x)); x }",
+        )
+        .replace(
+            "fn identity(x: u32) -> (r: u32) gives(@(same<Nat>(x,r))) { rewrite same<Nat>(x,x) => (x === x) using unfold!(same<Nat>(x,x)); x }",
+            "",
+        );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn source_member_contracts_preserve_entry_boundaries_and_operators() {
+    let prefix = "use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }";
+    for (declared, implemented) in [
+        (
+            "gives(@(same<ModelOf<Self>>(x,r)), @(same<ModelOf<Self>>(x,r)))",
+            "gives(@(same<Nat>(x,r) && same<Nat>(x,r)))",
+        ),
+        (
+            "gives(@(same<ModelOf<Self>>(x,r) && x === r))",
+            "gives(@(same<Nat>(x,r) && x == r))",
+        ),
+        ("gives(@(same<ModelOf<Self>>(x,r)))", ""),
+    ] {
+        let source = format!(
+            "{prefix} trait Identity {{ fn identity(x: Self) -> (r: Self) {declared}; }} impl Identity for u32 {{ fn identity(x: u32) -> (r: u32) {implemented} {{ x }} }}"
+        );
+        let (_, diagnostics) = elaborate(&source);
+        assert!(
+            diagnostics.contains("the guarantee does not match the trait declaration"),
+            "{diagnostics}"
+        );
+        assert!(!diagnostics.contains("P0900"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn a_runtime_trait_predicate_uses_its_declared_logical_witness() {
+    let source = "use std::logical::ModelOf; trait R { logic fn rel(a: ModelOf<Self>,b: ModelOf<Self>) -> Prop; fn id(x: Self) -> (r: Self) gives(@(Self::rel(x,r))); }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn generic_max_uses_checked_comparison_and_reflexivity() {
+    let source = include_str!("generic-max.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for rejected in [
+        source.replace("{ b } else { a }", "{ a } else { b }"),
+        source.replace("if a { b } else { true }", "if a { true } else { b }"),
+        source.replace("r === true ==> Self::le(a,b)", "r === true ==> Self::le(a,a)"),
+        source.replace("logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a));", "")
+            .replace("    logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a)) {\n        rewrite Self::le(a,a) => (a === true ==> a === true) using unfold!(Self::le(a,a));\n        _\n    }\n", ""),
+    ] {
+        assert_ne!(rejected, source);
+        let (core, diagnostics) = elaborate(&rejected);
+        assert!(core.diags.iter().any(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND), "{diagnostics}");
+        assert!(!diagnostics.contains("P0900"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn implication_and_branch_facts_produce_checked_proofs() {
+    let (core, diagnostics) = elaborate(include_str!("fact-proofs.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for source in [
+        "logic fn missing(p: Prop,q: Prop,h: @(p ==> q)) -> @q { _ }",
+        "logic fn compatible(b: bool,t: @(b === true),f: @(b === true)) -> @False { _ }",
+        "logic fn different(a: bool,b: bool,t: @(a === true),f: @(b === false)) -> @False { _ }",
+        "logic fn same_constructor(h: @(true === true)) -> @False { _ }",
+    ] {
+        let (core, diagnostics) = elaborate(&format!("use std::logical::False; {source}"));
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert_eq!(
+            core.diags[0].1.code,
+            proverb_elab::codes::PROOF_NOT_FOUND,
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn irrelevant_implications_do_not_establish_a_missing_proposition() {
+    let mut parameters = vec!["q: Prop".to_owned()];
+    parameters.extend((0..48).map(|i| format!("p{i}: Prop")));
+    parameters.extend((0..48).map(|i| format!("h{i}: @(p{i} ==> p{i})")));
+    let source = format!("logic fn missing({}) -> @q {{ _ }}", parameters.join(","));
+    let (core, diagnostics) = elaborate(&source);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(
+        core.diags[0].1.code,
+        proverb_elab::codes::PROOF_NOT_FOUND,
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn typed_receiver_contracts_capture_self_and_follow_method_dispatch() {
+    let source = include_str!("generic-max-method.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (core, diagnostics) =
+        elaborate(&source.replace("if self { b } else { true }", "if self { true } else { b }"));
+    assert!(
+        core.diags
+            .iter()
+            .any(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+        "{diagnostics}"
+    );
+    let source = include_str!("generic-member-certificates.prvb")
+        .split("fn forward")
+        .next()
+        .unwrap()
+        .replace("fn identity(x: Self)", "fn identity(self)")
+        .replace("fn identity(x: u32)", "fn identity(self)")
+        .replace("(x,r)", "(self,r)")
+        .replace("(x,x)", "(self,self)")
+        .replace("(x === x)", "(self === self)")
+        .replace("; x }", "; self }");
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (core, diagnostics) = elaborate(&source.replace("; self }", "; 0 }"));
+    assert!(
+        core.diags
+            .iter()
+            .any(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn unfolding_equations_use_ordinary_proof_values_and_equality_lemmas() {
+    let (core, diagnostics) = elaborate(include_str!("unfold-equations.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn equation_values_do_not_assert_their_propositions_or_open_calls_implicitly() {
+    for body in [
+        "let h = unfold!(relation(n)); _",
+        "unfold!(relation(n)); _",
+        "unfold!(relation(n))",
+    ] {
+        let source = format!(
+            "logic fn relation(n: Nat) -> Prop {{ n === n }} logic fn bad(n: Nat) -> @(relation(n)) {{ {body} }}"
+        );
+        let (core, diagnostics) = elaborate(&source);
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert!(
+            matches!(
+                core.diags[0].1.code,
+                proverb_elab::codes::PROOF_NOT_FOUND | proverb_types::codes::MISMATCH
+            ),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn an_equation_cannot_be_reused_for_a_different_rewrite_or_wrong_substitution() {
+    for body in [
+        "rewrite next(n) => n + 2 using unfold!(next(n)); _",
+        "rewrite next(n) => n + 1 using unfold!(next(0)); _",
+        "subst(unfold!(next(n)), |value: Nat| value === 0, prove(n === n))",
+        "trans(unfold!(next(n)), unfold!(next(n)))",
+        "rewrite n => n + 1 using unfold!(next(n)); _",
+    ] {
+        let source = format!(
+            "use std::logical::{{subst,trans}}; logic fn next(n: Nat) -> Nat {{ n + 1 }} logic fn bad(n: Nat) -> @(next(n) === n + 1) {{ {body} }}"
+        );
+        let (core, diagnostics) = elaborate(&source);
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    }
+}
+
+#[test]
+fn runtime_entry_proofs_can_bind_and_pass_unfolding_equations() {
+    let source = "logic fn model(n: Nat) -> Nat { n } fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { let h = unfold!(model(n)); rewrite model(n) => n using h; n }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn unfolding_uses_source_arity_when_the_result_is_a_function() {
+    let source = "logic fn constant(n: Nat) -> Nat -> Nat { |x: Nat| n } logic fn law(n: Nat) -> @(constant(n) === (|x: Nat| n)) { unfold!(constant(n)) }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn explicit_rewrites_compare_after_ordinary_evaluation() {
+    let source = "logic fn identity(n: Nat) -> Nat { n } logic fn law() -> @(identity(1) === 1) { rewrite identity(0 + 1) => 1 using unfold!(identity(0 + 1)); _ }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn prove_statements_retain_their_checked_fact_without_unfolding_anything_else() {
+    let source = "use std::logical::{sym,subst}; logic fn relation(n: Nat) -> Prop { n === n } logic fn law(n: Nat) -> @(relation(n)) { prove(relation(n)) by subst(sym(unfold!(relation(n))), |p: Prop| p, prove(n === n)); _ }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn rewriting_retains_compact_names_through_repeated_helper_calls() {
+    let mut sizes = Vec::new();
+    for depth in [4, 8] {
+        let mut source = "logic fn f0(n: Nat) -> Nat { n }\n".to_owned();
+        for i in 1..=depth {
+            source += &format!(
+                "logic fn f{i}(n: Nat) -> Nat {{ f{}(n) + f{}(n) }}\n",
+                i - 1,
+                i - 1
+            );
+        }
+        source += &format!(
+            "logic fn law(n: Nat) -> @(f{depth}(n) === f{}(n) + f{}(n)) {{ rewrite f{depth}(n) => f{}(n) + f{}(n) using unfold!(f{depth}(n)); _ }}",
+            depth - 1,
+            depth - 1,
+            depth - 1,
+            depth - 1
+        );
+        let (core, diagnostics) = elaborate(&source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+        sizes.push(
+            serde_json::to_vec(&core.program.logical_definitions)
+                .unwrap()
+                .len(),
+        );
+    }
+    assert!(
+        sizes[1] < 3 * sizes[0],
+        "equation certificates expanded a helper chain: {sizes:?}"
+    );
+}
+
+#[test]
+fn recursive_runtime_contracts_are_declared_before_body_certificates() {
+    let source = include_str!("generic-recursive-contracts.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for rejected in [
+        source.replace("recurse<T>(false,x,y)", "recurse<T>(false,y,x)"),
+        source.replace("else { x }", "else { y }"),
+    ] {
+        let (core, diagnostics) = elaborate(&rejected);
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert_eq!(
+            core.diags[0].1.code,
+            proverb_elab::codes::PROOF_NOT_FOUND,
+            "{diagnostics}"
+        );
+        assert!(core.program.logical_definitions.is_empty());
+    }
+}
+
+#[test]
+fn a_runtime_predicate_does_not_certify_an_unused_body() {
+    let source = include_str!("generic-recursive-contracts.prvb");
+    let rejected = source.replace("else { x }", "else { y }").replace(
+        "fn main() -> u32 { recurse<u32>(true,42,7) }",
+        "fn main() -> u32 { 42 }",
+    );
+    let (core, diagnostics) = elaborate(&rejected);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(
+        core.diags[0].1.code,
+        proverb_elab::codes::PROOF_NOT_FOUND,
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn required_mutable_contracts_report_the_source_gap() {
+    let source = "logic fn same(a: Nat,b: Nat) -> Prop { a === b } trait Mutate { fn change(&mut self,x: u32) -> (r: u32) gives(@(same(x,r))); }";
+    let (core, diagnostics) = elaborate(source);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(
+        core.diags[0].1.code,
+        proverb_elab::codes::NOT_YET,
+        "{diagnostics}"
+    );
+    assert!(
+        diagnostics.contains("typed contract with mutable parameters"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn mutual_runtime_contracts_check_both_bodies_across_files() {
+    let source = include_str!("generic-mutual-contracts.prvb");
+    let split = source
+        .replace(
+            "use std::logical::ModelOf;",
+            "// file: library/shared.prvb\nuse std::logical::ModelOf;",
+        )
+        .replace("logic fn same", "pub logic fn same")
+        .replace(
+            "fn recurse",
+            "// file: library/first.prvb\nuse std::logical::ModelOf;\npub fn recurse",
+        )
+        .replace(
+            "fn second",
+            "// file: library/second.prvb\nuse std::logical::ModelOf;\npub fn second",
+        );
+    for source in [source, split.as_str()] {
+        let (core, diagnostics) = elaborate(source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+        let (core, diagnostics) =
+            elaborate(&source.replace("recurse<T>(false,x,y)", "recurse<T>(false,y,x)"));
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert_eq!(
+            core.diags[0].1.code,
+            proverb_elab::codes::PROOF_NOT_FOUND,
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn recursive_trait_default_uses_the_declared_contract() {
+    let (core, diagnostics) = elaborate(include_str!("generic-recursive-member.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn inherited_logical_cycle_reports_the_original_declaration_file() {
+    let source = "// file: library/main.prvb\nstruct S {}\nimpl Bad for S {}\n// file: library/trait.prvb\n// declaration belongs to this file\npub trait Bad { logic fn bad(n: Nat) -> @(n === n + 1) { Self::bad(n) } }";
+    let (core, diagnostics) = elaborate(source);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert!(diagnostics.contains("trait.prvb:2:"), "{diagnostics}");
+    assert!(
+        diagnostics.contains("logical definition depends on itself"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn integer_max_uses_the_primitive_comparison_certificate() {
+    let source = include_str!("generic-max-u32.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for rejected in [
+        source.replace(
+            "using unfold!(Self::le(b,a));\n        a <= b",
+            "using unfold!(Self::le(b,a));\n        b <= a",
+        ),
+        source.replace(" { b } else { a }", " { a } else { b }"),
+    ] {
+        assert_ne!(rejected, source);
+        let (core, diagnostics) = elaborate(&rejected);
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert_eq!(
+            core.diags[0].1.code,
+            proverb_elab::codes::PROOF_NOT_FOUND,
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn primitive_comparison_contracts_preserve_results_and_order() {
+    let source = include_str!("primitive-comparison-contracts.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for rejected in [
+        source.replace("    a == b\n}", "    a != b\n}"),
+        source.replace("    a < b\n}", "    b < a\n}"),
+        source.replace("-> @(a <= b) { _ }", "-> @(b <= a) { _ }"),
+    ] {
+        assert_ne!(rejected, source);
+        let (core, diagnostics) = elaborate(&rejected);
+        assert!(!core.diags.is_empty(), "{diagnostics}");
+        assert!(
+            core.diags
+                .iter()
+                .all(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn comparison_certificates_keep_only_the_actual_captured_result() {
+    let all = include_str!("primitive-comparison-contracts.prvb");
+    let source = &all[..all.find("fn different").unwrap()];
+    for (body, accepted) in [
+        (
+            "let mut test = a == b; let old = test; test = a != b; old",
+            true,
+        ),
+        ("let mut test = a == b; test = a != b; test", false),
+    ] {
+        let text = source.replace("    a == b\n}", &format!("    {body}\n}}"));
+        assert_ne!(text, source);
+        let (core, diagnostics) = elaborate(&text);
+        if accepted {
+            assert!(diagnostics.is_empty(), "{diagnostics}");
+            proverb_core::check_program(&core.program).unwrap();
+        } else {
+            assert_eq!(core.diags.len(), 1, "{diagnostics}");
+            assert_eq!(
+                core.diags[0].1.code,
+                proverb_elab::codes::PROOF_NOT_FOUND,
+                "{diagnostics}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unrelated_strict_order_facts_do_not_establish_an_arbitrary_proposition() {
+    let mut parameters = vec!["q: Prop".to_string()];
+    for i in 0..32 {
+        parameters.push(format!("a{i}: Nat,b{i}: Nat,h{i}: @(a{i} < b{i})"));
+    }
+    let source = format!("logic fn missing({}) -> @q {{ _ }}", parameters.join(","));
+    let (core, diagnostics) = elaborate(&source);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(
+        core.diags[0].1.code,
+        proverb_elab::codes::PROOF_NOT_FOUND,
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn natural_weakening_respects_rewrites_of_the_derived_proposition() {
+    for source in [
+        "logic fn test(a:Nat,b:Nat,p:Prop,h:@(a<b),e:@((a<=b)===p))->@p { rewrite (a<=b) => p using e; _ }",
+        "logic fn test(a:Nat,b:Nat,p:Prop,q:Prop,h:@(q ==> a<b),hq:@q,e:@((a<=b)===p))->@p { rewrite (a<=b) => p using e; _ }",
+    ] {
+        let (core, diagnostics) = elaborate(source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
+fn generic_implementation_laws_use_declared_bound_evidence() {
+    let (core, diagnostics) = elaborate(include_str!("generic-implementation-laws.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for source in [
+        include_str!("generic-implementation-laws.prvb").replace("T::law(n)", "T::law(n + 1)"),
+        include_str!("generic-implementation-laws.prvb").replace(
+            "logic fn ok(n: Nat) -> Prop { T::ok(n) }",
+            "logic fn ok(n: Nat) -> Prop { T::ok(n + 1) }",
+        ),
+    ] {
+        let (core, diagnostics) = elaborate(&source);
+        assert!(
+            !core.diags.is_empty(),
+            "a false generic implementation law was admitted: {diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn generic_implementation_defaults_and_aliases_keep_the_selected_witness() {
+    let source = include_str!("generic-implementation-defaults.prvb");
+    for source in [
+        source.to_owned(),
+        format!(
+            "use example::Wrap as Alias;\n{}",
+            source.replace("Wrap<u32>", "Alias<u32>")
+        ),
+    ] {
+        let (core, diagnostics) = elaborate(&source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
+fn generic_implementation_contracts_keep_private_evidence_out_of_public_signatures() {
+    let (core, diagnostics) = elaborate(include_str!("generic-implementation-contracts.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn generic_implementation_member_contracts_preserve_both_parameter_scopes() {
+    let (core, diagnostics) =
+        elaborate(include_str!("generic-implementation-member-contracts.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn inherited_static_contract_does_not_require_an_unused_aggregate_model() {
+    let (core, diagnostics) =
+        elaborate(include_str!("generic-implementation-runtime-default.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let specialized = proverb_core::generics::specialize::Specialized::new(&core.program).unwrap();
+    proverb_core::check_program(specialized.program()).unwrap();
+}
+
+#[test]
+fn generic_implementation_cannot_change_the_contract_or_return_an_unproved_value() {
+    let source = include_str!("generic-implementation-contracts.prvb");
+    let split = source.find("impl<T: Good>").unwrap();
+    for (old, new, code) in [
+        ("Self::ok(r)", "Self::ok(x)", proverb_types::codes::MISMATCH),
+        ("Self::ok(r)", "T::ok(r)", proverb_types::codes::MISMATCH),
+        (
+            "        x\n",
+            "        0\n",
+            proverb_elab::codes::PROOF_NOT_FOUND,
+        ),
+    ] {
+        let changed = format!(
+            "{}{}",
+            &source[..split],
+            source[split..].replacen(old, new, 1)
+        );
+        let (core, diagnostics) = elaborate(&changed);
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert_eq!(core.diags[0].1.code, code, "{diagnostics}");
+    }
+}

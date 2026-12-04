@@ -1,0 +1,530 @@
+//! Release compilation of checked templates. The source is held immutably for
+//! the lifetime of this artifact. Checker preparation headers are never used
+//! as executable definitions.
+use super::calls::{self, Origin};
+use super::environment::{Environment, Evidence, Scope};
+use super::substitute::Substitution;
+use crate::syntax::*;
+use std::collections::{BTreeSet, VecDeque};
+
+type Result<T> = std::result::Result<T, String>;
+pub struct Specialized<'p> {
+    original: &'p Program,
+    program: Program,
+}
+impl<'p> Specialized<'p> {
+    pub fn original(&self) -> &'p Program {
+        self.original
+    }
+    pub fn program(&self) -> &Program {
+        &self.program
+    }
+    pub fn new(original: &'p Program) -> Result<Self> {
+        crate::check_program(original)?;
+        let program = Builder::new(original, true)?.run()?;
+        // An additional invariant check, not a source-to-core preservation
+        // proof. The original generic body was independently checked above.
+        crate::check_program(&program)?;
+        Ok(Self { original, program })
+    }
+}
+struct Builder<'p> {
+    env: Environment<'p>,
+    out: Program,
+    names: BTreeSet<String>,
+    serial: usize,
+    instances: Vec<(CallTarget, String)>,
+    shapes: Vec<(Ty, String)>,
+    pending: VecDeque<FnDecl>,
+}
+/// Shared concrete-layout interning for both compilation strategies. This is
+/// a transformation utility, not a checking token; callers must check the
+/// original program before erasing any of its obligations.
+pub struct LayoutBuilder<'p>(Builder<'p>);
+impl<'p> LayoutBuilder<'p> {
+    pub fn new(program: &'p Program) -> Result<Self> {
+        let mut builder = Builder::new(program, false)?;
+        builder.base()?;
+        Ok(Self(builder))
+    }
+    pub fn ty(&mut self, ty: &Ty) -> Result<Ty> {
+        self.0.ty(ty)
+    }
+    pub fn fresh(&mut self) -> String {
+        self.0.fresh()
+    }
+    pub fn finish(self) -> Program {
+        self.0.out
+    }
+}
+pub(super) fn indexed(t: &Ty) -> bool {
+    match t {
+        Ty::Apply(_, ts, is) => !is.is_empty() || ts.iter().any(indexed),
+        Ty::Assoc(_, s, ts, is, _, js) => {
+            !is.is_empty() || !js.is_empty() || indexed(s) || ts.iter().any(indexed)
+        }
+        Ty::Indexed(_, is) => !is.is_empty(),
+        Ty::Perm(..) | Ty::Ref(..) => true,
+        Ty::Ptr(t) | Ty::Array(t, _) | Ty::Slice(t) => indexed(t),
+        Ty::FnPtr(ps, r) => indexed(r) || ps.iter().any(|(_, t)| indexed(t)),
+        Ty::ExternFn(ps, r) => indexed(r) || ps.iter().any(indexed),
+        _ => false,
+    }
+}
+impl<'p> Builder<'p> {
+    fn new(original: &'p Program, bodies: bool) -> Result<Self> {
+        fn strings(v: serde_json::Value, names: &mut BTreeSet<String>) {
+            match v {
+                serde_json::Value::String(s) => {
+                    names.insert(s);
+                }
+                serde_json::Value::Array(xs) => {
+                    for x in xs {
+                        strings(x, names);
+                    }
+                }
+                serde_json::Value::Object(xs) => {
+                    for (k, v) in xs {
+                        names.insert(k);
+                        strings(v, names);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut names = BTreeSet::new();
+        strings(
+            serde_json::to_value(original).map_err(|e| e.to_string())?,
+            &mut names,
+        );
+        let out = Program {
+            logical_definitions: original.logical_definitions.clone(),
+            target: original.target,
+            scopes: original.scopes.clone(),
+            statics: original.statics.clone(),
+            type_exports: original.type_exports.clone(),
+            structs: original.structs.clone(),
+            enums: original.enums.clone(),
+            perms: original.perms.clone(),
+            generics: GenericDeclarations::default(),
+            fns: vec![],
+        };
+        Ok(Self {
+            env: Environment::new(original),
+            out,
+            names,
+            serial: 0,
+            instances: vec![],
+            shapes: vec![],
+            pending: if bodies {
+                original.fns.clone().into()
+            } else {
+                VecDeque::new()
+            },
+        })
+    }
+    fn fresh(&mut self) -> String {
+        loop {
+            let name = format!("$instance {}", self.serial);
+            self.serial += 1;
+            if self.names.insert(name.clone()) {
+                return name;
+            }
+        }
+    }
+    fn ty(&mut self, t: &Ty) -> Result<Ty> {
+        let t = self.env.normalize(&Scope::default(), t)?;
+        Ok(match &t {
+            Ty::Param(n) => {
+                return Err(format!(
+                    "unresolved ordinary parameter {n} in release compilation"
+                ));
+            }
+            Ty::Assoc(..) => {
+                return Err("an associated type remains abstract in release compilation".into());
+            }
+            Ty::Apply(n, arguments, indices) => {
+                if !indices.is_empty() || arguments.iter().any(indexed) {
+                    return Err("indexed specialization requires retained instance identity and shape slots".into());
+                }
+                if let Some((_, name)) = self.shapes.iter().find(|(old, _)| *old == t) {
+                    return Ok(Ty::Named(name.clone()));
+                }
+                self.env.well_formed(&Scope::default(), &t)?;
+                let classes = self.env.classes(&Scope::default(), &t)?;
+                let name = self.fresh();
+                self.shapes.push((t.clone(), name.clone()));
+                if let Some(d) = self
+                    .env
+                    .program
+                    .generics
+                    .structs
+                    .iter()
+                    .find(|d| d.definition.name == *n)
+                {
+                    let subst = Substitution {
+                        types: d
+                            .parameters
+                            .iter()
+                            .map(|p| p.name.clone())
+                            .zip(arguments.clone())
+                            .collect(),
+                        indices: Default::default(),
+                    };
+                    let mut definition = d.definition.clone();
+                    definition.name = name.clone();
+                    definition.copy = classes.copy;
+                    definition.plain = classes.plain;
+                    let index = self.out.structs.len();
+                    self.out.structs.push(definition.clone());
+                    definition.fields = d
+                        .definition
+                        .fields
+                        .iter()
+                        .map(|(n, t)| Ok((n.clone(), self.ty(&subst.ty(t))?)))
+                        .collect::<Result<_>>()?;
+                    self.out.structs[index] = definition;
+                } else if let Some(d) = self
+                    .env
+                    .program
+                    .generics
+                    .enums
+                    .iter()
+                    .find(|d| d.definition.name == *n)
+                {
+                    let subst = Substitution {
+                        types: d
+                            .parameters
+                            .iter()
+                            .map(|p| p.name.clone())
+                            .zip(arguments.clone())
+                            .collect(),
+                        indices: Default::default(),
+                    };
+                    let mut definition = d.definition.clone();
+                    definition.name = name.clone();
+                    definition.copy = classes.copy;
+                    definition.plain = classes.plain;
+                    let index = self.out.enums.len();
+                    self.out.enums.push(definition.clone());
+                    definition.variants = d
+                        .definition
+                        .variants
+                        .iter()
+                        .map(|(n, ts)| {
+                            Ok((
+                                n.clone(),
+                                ts.iter()
+                                    .map(|t| self.ty(&subst.ty(t)))
+                                    .collect::<Result<_>>()?,
+                            ))
+                        })
+                        .collect::<Result<_>>()?;
+                    self.out.enums[index] = definition;
+                } else {
+                    return Err(format!("unknown generic type {n}"));
+                }
+                Ty::Named(name)
+            }
+            Ty::Ptr(u) => Ty::Ptr(Box::new(self.ty(u)?)),
+            Ty::Array(u, n) => Ty::Array(Box::new(self.ty(u)?), *n),
+            Ty::Slice(u) => Ty::Slice(Box::new(self.ty(u)?)),
+            Ty::Ref(i, m, u) => Ty::Ref(i.clone(), *m, Box::new(self.ty(u)?)),
+            Ty::FnPtr(ps, r) => Ty::FnPtr(
+                ps.iter()
+                    .map(|(m, t)| Ok((*m, self.ty(t)?)))
+                    .collect::<Result<_>>()?,
+                Box::new(self.ty(r)?),
+            ),
+            Ty::ExternFn(ps, r) => Ty::ExternFn(
+                ps.iter().map(|t| self.ty(t)).collect::<Result<_>>()?,
+                Box::new(self.ty(r)?),
+            ),
+            _ => t,
+        })
+    }
+    fn definition(&mut self, target: &CallTarget) -> Result<(FnDecl, String)> {
+        let resolved = calls::resolve(&mut self.env, &Scope::default(), target)?;
+        if resolved.logical {
+            return Err("a logical declaration has no runtime entry".into());
+        }
+        let original = match &resolved.origin {
+            Origin::Function(n) => n.clone(),
+            Origin::Implementation {
+                implementation,
+                member,
+                ..
+            } => format!("{implementation}::{member}"),
+            Origin::AbstractMember(..) => {
+                return Err("runtime trait dispatch has no concrete implementation".into());
+            }
+        };
+        let f = match target {
+            CallTarget::Function(n, ts, is) => {
+                if !is.is_empty() || ts.iter().any(indexed) {
+                    return Err(
+                        "indexed generic entries need retained logical instance metadata".into(),
+                    );
+                }
+                let f = self
+                    .env
+                    .program
+                    .generics
+                    .functions
+                    .iter()
+                    .find(|f| f.definition.name == *n)
+                    .ok_or("unknown generic function")?;
+                Substitution {
+                    types: f
+                        .parameters
+                        .iter()
+                        .map(|p| p.name.clone())
+                        .zip(ts.clone())
+                        .collect(),
+                    indices: Default::default(),
+                }
+                .function(&f.definition)
+            }
+            CallTarget::Member(app, name, ts, is) => {
+                if !app.indices.is_empty()
+                    || !is.is_empty()
+                    || indexed(&app.receiver)
+                    || app.types.iter().chain(ts).any(indexed)
+                {
+                    return Err(
+                        "indexed trait entries need retained logical instance metadata".into(),
+                    );
+                }
+                let Evidence::Implementation(d, mut matching) =
+                    self.env.evidence(&Scope::default(), app)?
+                else {
+                    return Err("runtime trait dispatch is abstract".into());
+                };
+                if let Some(m) = d.members.iter().find(|m| m.definition.name == *name) {
+                    matching
+                        .substitution
+                        .types
+                        .extend(m.parameters.iter().map(|p| p.name.clone()).zip(ts.clone()));
+                    matching.substitution.function(&m.definition)
+                } else {
+                    let tr = self
+                        .env
+                        .program
+                        .generics
+                        .traits
+                        .iter()
+                        .find(|t| t.name == app.name)
+                        .ok_or("unknown trait")?;
+                    let m = tr
+                        .members
+                        .iter()
+                        .find(|m| m.definition.name == *name)
+                        .ok_or("unknown member")?;
+                    let mut subst = Substitution::default();
+                    subst.types.insert("Self".into(), app.receiver.clone());
+                    subst.types.extend(
+                        tr.parameters
+                            .iter()
+                            .map(|p| p.name.clone())
+                            .zip(app.types.clone()),
+                    );
+                    subst
+                        .types
+                        .extend(m.parameters.iter().map(|p| p.name.clone()).zip(ts.clone()));
+                    subst.function(&m.definition)
+                }
+            }
+        };
+        if f.body.is_none() {
+            return Err("a generic primitive needs a validated runtime intrinsic binding".into());
+        }
+        Ok((f, original))
+    }
+    fn instance(&mut self, target: &CallTarget) -> Result<String> {
+        if let Some((_, name)) = self.instances.iter().find(|(t, _)| t == target) {
+            return Ok(name.clone());
+        }
+        let (mut f, original) = self.definition(target)?;
+        let name = self.fresh();
+        self.instances.push((target.clone(), name.clone()));
+        f.name = name.clone();
+        for (enter, exit) in &self.env.program.scopes {
+            if *enter == original || *exit == original {
+                self.out.scopes.push((
+                    if *enter == original {
+                        name.clone()
+                    } else {
+                        enter.clone()
+                    },
+                    if *exit == original {
+                        name.clone()
+                    } else {
+                        exit.clone()
+                    },
+                ));
+            }
+        }
+        self.pending.push_back(f);
+        Ok(name)
+    }
+    fn operand(&mut self, o: &Operand) -> Result<Operand> {
+        Ok(match o {
+            Operand::FnInstance(t) => Operand::FnAddr(self.instance(t)?),
+            _ => o.clone(),
+        })
+    }
+    fn args(&mut self, args: &[Arg]) -> Result<Vec<Arg>> {
+        args.iter()
+            .map(|a| {
+                Ok(match a {
+                    Arg::Val(o) => Arg::Val(self.operand(o)?),
+                    _ => a.clone(),
+                })
+            })
+            .collect()
+    }
+    fn rval(&mut self, r: &RVal) -> Result<RVal> {
+        Ok(match r {
+            RVal::Instance(t, args, ls, gs) => {
+                RVal::Call(self.instance(t)?, self.args(args)?, ls.clone(), gs.clone())
+            }
+            RVal::Construct(t, fs) => {
+                let Ty::Named(n) = self.ty(t)? else {
+                    return Err("construction requires a concrete struct".into());
+                };
+                RVal::Struct(
+                    n,
+                    fs.iter()
+                        .map(|(n, o)| Ok((n.clone(), self.operand(o)?)))
+                        .collect::<Result<_>>()?,
+                )
+            }
+            RVal::Variant(t, n, os) => {
+                let Ty::Named(ty) = self.ty(t)? else {
+                    return Err("a variant requires a concrete enum".into());
+                };
+                RVal::Enum(
+                    ty,
+                    n.clone(),
+                    os.iter().map(|o| self.operand(o)).collect::<Result<_>>()?,
+                )
+            }
+            RVal::Use(o) => RVal::Use(self.operand(o)?),
+            RVal::Prim(n, a, b) => RVal::Prim(n.clone(), self.operand(a)?, self.operand(b)?),
+            RVal::Call(n, args, ls, gs) => {
+                RVal::Call(n.clone(), self.args(args)?, ls.clone(), gs.clone())
+            }
+            RVal::CallPtr(o, args) => RVal::CallPtr(self.operand(o)?, self.args(args)?),
+            RVal::Struct(n, fs) => RVal::Struct(
+                n.clone(),
+                fs.iter()
+                    .map(|(n, o)| Ok((n.clone(), self.operand(o)?)))
+                    .collect::<Result<_>>()?,
+            ),
+            RVal::Enum(n, v, os) => RVal::Enum(
+                n.clone(),
+                v.clone(),
+                os.iter().map(|o| self.operand(o)).collect::<Result<_>>()?,
+            ),
+            RVal::Array(os) => {
+                RVal::Array(os.iter().map(|o| self.operand(o)).collect::<Result<_>>()?)
+            }
+            _ => r.clone(),
+        })
+    }
+    fn statement(&mut self, s: &Stmt) -> Result<Stmt> {
+        Ok(match s {
+            Stmt::Block(ss) => Stmt::Block(
+                ss.iter()
+                    .map(|s| self.statement(s))
+                    .collect::<Result<_>>()?,
+            ),
+            Stmt::Var(n, t) => Stmt::Var(n.clone(), self.ty(t)?),
+            Stmt::Assign(p, r) => Stmt::Assign(p.clone(), self.rval(r)?),
+            Stmt::Ite(o, a, b) => Stmt::Ite(
+                self.operand(o)?,
+                Box::new(self.statement(a)?),
+                Box::new(self.statement(b)?),
+            ),
+            Stmt::CaseE(o, arms) => Stmt::CaseE(
+                self.operand(o)?,
+                arms.iter()
+                    .map(|a| {
+                        Ok(Arm {
+                            body: self.statement(&a.body)?,
+                            ..a.clone()
+                        })
+                    })
+                    .collect::<Result<_>>()?,
+            ),
+            Stmt::Loop(n, b) => Stmt::Loop(n.clone(), Box::new(self.statement(b)?)),
+            Stmt::Ret(o, gs) => Stmt::Ret(self.operand(o)?, gs.clone()),
+            Stmt::Assert(o) => Stmt::Assert(self.operand(o)?),
+            Stmt::Store(n, o, k) => Stmt::Store(n.clone(), self.operand(o)?, k.clone()),
+            Stmt::HoldCall(x, n, args, ls, gs) => Stmt::HoldCall(
+                x.clone(),
+                n.clone(),
+                self.args(args)?,
+                ls.clone(),
+                gs.clone(),
+            ),
+            _ => s.clone(),
+        })
+    }
+    fn base(&mut self) -> Result<()> {
+        for i in 0..self.env.program.structs.len() {
+            let original = &self.env.program.structs[i];
+            let fields = original
+                .fields
+                .iter()
+                .map(|(n, t)| Ok((n.clone(), self.ty(t)?)))
+                .collect::<Result<_>>()?;
+            self.out.structs[i].fields = fields;
+        }
+        for i in 0..self.env.program.enums.len() {
+            let original = &self.env.program.enums[i];
+            let variants = original
+                .variants
+                .iter()
+                .map(|(n, ts)| {
+                    Ok((
+                        n.clone(),
+                        ts.iter().map(|t| self.ty(t)).collect::<Result<_>>()?,
+                    ))
+                })
+                .collect::<Result<_>>()?;
+            self.out.enums[i].variants = variants;
+        }
+        for i in 0..self.env.program.statics.len() {
+            self.out.statics[i].ty = self.ty(&self.env.program.statics[i].ty)?;
+        }
+        self.out.type_exports = self
+            .env
+            .program
+            .type_exports
+            .iter()
+            .map(|(n, t)| Ok((n.clone(), self.ty(t)?)))
+            .collect::<Result<_>>()?;
+        Ok(())
+    }
+    fn run(mut self) -> Result<Program> {
+        self.base()?;
+        while let Some(mut f) = self.pending.pop_front() {
+            f.typed_postcondition = f
+                .typed_postcondition
+                .as_ref()
+                .map(|post| crate::typed_postcondition::discharge_evidence(self.env.program, post))
+                .transpose()?;
+            for p in f.params.iter_mut().chain(&mut f.needs) {
+                p.ty = self.ty(&p.ty)?;
+            }
+            f.ret = self.ty(&f.ret)?;
+            for (_, t) in &mut f.gives {
+                *t = self.ty(t)?;
+            }
+            f.body = f.body.as_ref().map(|s| self.statement(s)).transpose()?;
+            self.out.fns.push(f);
+        }
+        Ok(self.out)
+    }
+}

@@ -1,0 +1,314 @@
+import Proverb.Litmus
+
+namespace Proverb.TypedPostconditionLitmus
+open Litmus
+abbrev LTerm := ProofKernel.Term
+private def c (n : String) : LTerm := .constant n []
+private def nat (n : Nat) : LTerm := .nat (toString n)
+private def eq (a b : LTerm) : LTerm :=
+  [.constant "Nat" [],a,b].foldl ProofKernel.Term.app (.constant "Eq" [1])
+private def refl (a : LTerm) : LTerm :=
+  [c "Nat",a].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
+
+def identity : FnDecl := {
+  name := "identity"
+  params := [{name := "n",mode := .val,ty := u32}]
+  ret := u32
+  typedPostcondition := some {
+    condition := .lam (c "Nat") (.lam (c "Nat") (eq (.bound 0) (.bound 1)))
+    proof := .lam (c "Nat") (refl (.bound 0))}
+  body := some (.ret (mv "n") []) }
+
+private def program (f : FnDecl) : Program := {fns := [f,{
+  name := "main",ret := u32
+  body := some (blk [letv "result" u32 (.call f.name [.val (.nat 42)] [] []),.ret (mv "result") []])}]}
+
+private def branchIdentity : FnDecl :=
+  let n := c "Nat"
+  let b := c "Bool"
+  let boolEq (v : LTerm) := [b,.bound 0,v].foldl ProofKernel.Term.app (.constant "Eq" [1])
+  let branch (v : LTerm) := .pi (boolEq v) (eq (.bound 2) (.bound 2))
+  let left := branch (c "Bool.true")
+  let right := branch (c "Bool.false")
+  let proof := [left,right,
+    .lam (boolEq (c "Bool.true")) (refl (.bound 2)),
+    .lam (boolEq (c "Bool.false")) (refl (.bound 2))].foldl ProofKernel.Term.app (c "And.intro")
+  { identity with
+    params := identity.params ++ [{name := "b",mode := .val,ty := .bool}]
+    typedPostcondition := some {
+      condition := .lam n (.lam b (.lam n (eq (.bound 0) (.bound 2)))),
+      proof := .lam n (.lam b proof)},
+    body := some (.caseE (.copy (.loc "b")) (.cons "true" [] (.ret (mv "n") [])
+      (.cons "false" [] (.ret (mv "n") []) .nil)))}
+
+private def forwarding : FnDecl :=
+  let n := c "Nat"
+  { identity with
+    name := "forwarding"
+    typedPostcondition := some {
+      condition := identity.typedPostcondition.get!.condition
+      proof := .lam n (.lam n (.lam (eq (.bound 0) (.bound 1)) (.bound 0))) }
+    body := some (blk [letv "answer" u32 (.call "identity" [.val (.copy (.loc "n"))] [] []),
+      .end_ "n", .ret (mv "answer") []]) }
+
+private def genericIdentity : GenericFnDecl := {
+  parameters := [{name := "T",discard := false}]
+  definition := {
+    name := "genericIdentity", params := [{name := "x",mode := .val,ty := .param "T"}],ret := .param "T"
+    typedPostcondition := some {
+      models := [.param "T"]
+      condition := .lam (.sort 1) (.lam (.bound 0) (.lam (.bound 1)
+        ([.bound 2,.bound 0,.bound 1].foldl ProofKernel.Term.app (.constant "Eq" [1]))))
+      proof := .lam (.sort 1) (.lam (.bound 0)
+        ([.bound 1,.bound 0].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])))}
+    body := some (.ret (mv "x") [])} }
+
+private def genericForward : GenericFnDecl :=
+  let proof : LTerm := .lam (.sort 1) (.lam (.bound 0) (.lam (.bound 1)
+    (.lam ([.bound 2,.bound 0,.bound 1].foldl ProofKernel.Term.app (.constant "Eq" [1])) (.bound 0))))
+  { genericIdentity with
+    definition := { genericIdentity.definition with
+      name := "forward"
+      typedPostcondition := genericIdentity.definition.typedPostcondition.map fun p => {p with proof}
+      body := some (blk [letv "answer" (.param "T")
+        (.instance (.function "genericIdentity" [.param "T"] []) [.val (mv "x")] [] []),
+        .ret (mv "answer") []])} }
+
+private def genericProgram : Program := {genericFns := [genericIdentity],fns := [{
+  name := "main",ret := u32,body := some (blk [
+    letv "result" u32 (.instance (.function "genericIdentity" [u32] []) [.val (.nat 42)] [] []),
+    .ret (mv "result") []])}]}
+
+private def apps (f : LTerm) (xs : List LTerm) : LTerm := xs.foldl ProofKernel.Term.app f
+private def recursiveEq (m a b : LTerm) : LTerm := apps (.constant "Eq" [1]) [m,a,b]
+private def recursiveRefl (m a : LTerm) : LTerm := apps (.constant "Eq.refl" [1]) [m,a]
+private def recursiveBoolEq (b : Bool) : LTerm := recursiveEq (c "Bool") (.bound 2) (c (if b then "Bool.true" else "Bool.false"))
+private def recursiveYes : LTerm := .pi (recursiveBoolEq true) (.pi (.bound 4)
+  (.pi (recursiveEq (.bound 5) (.bound 3) (.bound 0)) (recursiveEq (.bound 6) (.bound 4) (.bound 1))))
+private def recursiveNo : LTerm := .pi (recursiveBoolEq false) (recursiveEq (.bound 4) (.bound 2) (.bound 2))
+private def recursiveCertificate : LTerm := .lam (.sort 1) (.lam (c "Bool") (.lam (.bound 1) (.lam (.bound 2)
+  (apps (c "And.intro") [recursiveYes,recursiveNo,
+    .lam (recursiveBoolEq true) (.lam (.bound 4) (.lam (recursiveEq (.bound 5) (.bound 3) (.bound 0)) (.bound 0))),
+    .lam (recursiveBoolEq false) (recursiveRefl (.bound 4) (.bound 2))]))))
+private def recursivePredicate : LTerm := .lam (.sort 1) (.lam (c "Bool") (.lam (.bound 1) (.lam (.bound 2) (.lam (.bound 3)
+  (recursiveEq (.bound 4) (.bound 2) (.bound 0))))))
+private def recursiveIdentity (swap : Bool) : GenericFnDecl := {
+  parameters := [{name := "T"}]
+  definition := {
+    name := "recurse"
+    params := [
+      {name := "again",mode := .val,ty := .bool},
+      {name := "x",mode := .val,ty := .param "T"},
+      {name := "y",mode := .val,ty := .param "T"}]
+    ret := .param "T"
+    typedPostcondition := some {models := [.param "T"],condition := recursivePredicate,proof := recursiveCertificate}
+    body := some (.caseE (.copy (.loc "again"))
+      (.cons "true" []
+        (blk [letv "answer" (.param "T")
+          (.instance (.function "recurse" [.param "T"] [])
+            [.val (.bool false),.val (mv (if swap then "y" else "x")),.val (mv (if swap then "x" else "y"))] [] []),
+          .ret (mv "answer") []])
+        (.cons "false" [] (blk [.drop (.loc "y"),.ret (mv "x") []]) .nil)))}}
+
+private def recursiveProgram (swap : Bool) : Program := {
+  genericFns := [recursiveIdentity swap]
+  fns := [{name := "main",ret := u32,body := some (blk [
+    letv "answer" u32 (.instance (.function "recurse" [u32] [])
+      [.val (.bool true),.val (.nat 42),.val (.nat 7)] [] []),
+    .ret (mv "answer") []])}]}
+
+-- The comparison contract is written separately from the symbolic pass.
+-- Its certificate returns exactly the fact produced for the actual primitive.
+private def comparisonRelation (op : String) (ty : Ty) (a b r : LTerm) : LTerm :=
+  let equality := recursiveEq (if ty == .bool then c "Bool" else c "Nat") a b
+  let positive := if op == "lt" then
+    if ty == .bool then apps (c "And") [recursiveEq (c "Bool") a (c "Bool.false"),recursiveEq (c "Bool") b (c "Bool.true")]
+    else apps (c "Nat.le") [.app (c "Nat.succ") a,b]
+    else if op == "ne" then .pi equality (c "False") else equality
+  let negative := if op == "ne" then equality
+    else if op == "lt" && ty != .bool then apps (c "Nat.le") [b,a]
+    else .pi positive (c "False")
+  -- a/b/r here are closed under the three value binders. A fresh equality
+  -- premise precedes either result, so shift their free indices by one.
+  let shift (t : LTerm) : LTerm :=
+    let rec go (depth : Nat) : LTerm → LTerm
+      | .bound i => .bound (if i < depth then i else i+1)
+      | .app f a => .app (go depth f) (go depth a)
+      | .pi d b => .pi (go depth d) (go (depth+1) b)
+      | .lam d b => .lam (go depth d) (go (depth+1) b)
+      | t => t
+    go 0 t
+  apps (c "And") [
+    .pi (recursiveEq (c "Bool") r (c "Bool.true")) (shift positive),
+    .pi (recursiveEq (c "Bool") r (c "Bool.false")) (shift negative)]
+
+private def comparisonFn (op : String) (ty : Ty) (swapped : Bool := false) : FnDecl :=
+  let model := if ty == .bool then c "Bool" else c "Nat"
+  let declared := comparisonRelation op ty (.bound (if swapped then 1 else 2)) (.bound (if swapped then 2 else 1)) (.bound 0)
+  let actual := comparisonRelation op ty (.bound 2) (.bound 1) (.bound 0)
+  {name := "compare",params := [{name := "a",ty,mode := .val},{name := "b",ty,mode := .val}],ret := .bool,
+   typedPostcondition := some {
+     condition := .lam model (.lam model (.lam (c "Bool") declared)),
+     proof := .lam model (.lam model (.lam (c "Bool") (.lam actual (.bound 0))))},
+   body := some (blk [letv "answer" .bool (.prim op (.copy (.loc "a")) (.copy (.loc "b"))),
+     .ret (.copy (.loc "answer")) []])}
+
+private def comparisonProgram (op : String) (ty : Ty) : Program :=
+  let (a,b) : Operand × Operand := if ty == .bool then (.bool false,.bool true) else (.nat 7,.nat 42)
+  {fns := [comparisonFn op ty,{name := "main",ret := .bool,body := some (blk [
+    letv "answer" .bool (.call "compare" [.val a,.val b] [] []),.ret (mv "answer") []])}]}
+
+private def comparisonTests : List Test :=
+  (["lt","eq","ne"].flatMap fun op => [u32,Ty.bool].map fun ty =>
+    {name := s!"typed {if ty == .bool then "boolean" else "integer"} {op} comparison supplies its exact relation",
+      rule := "core.check.generic",accept := true,prog := comparisonProgram op ty,
+      run := some (.returned (if op == "eq" then "false" else "true"))}) ++ [
+    {name := "typed integer comparison cannot reverse its ordered arguments",rule := "core.check.generic",accept := false,
+      prog := {fns := [comparisonFn "lt" u32 true]}},
+    {name := "typed comparison cannot keep a fact for another operand",rule := "core.check.generic",accept := false,
+      prog := {fns := [{comparisonFn "lt" u32 with body := some (blk [
+        letv "answer" .bool (.prim "lt" (.copy (.loc "a")) (.copy (.loc "a"))),.ret (mv "answer") []])}]}},
+    {name := "typed comparison facts survive later operand overwrites",rule := "core.check.generic",accept := true,
+      run := some (.returned "true"),
+      prog := {fns := [{comparisonFn "lt" u32 with body := some (blk [
+        letv "answer" .bool (.prim "lt" (.copy (.loc "a")) (.copy (.loc "b"))),
+        .drop (.loc "a"),.assign (.loc "a") (.use (.nat 0)),.ret (mv "answer") []])}] ++ (comparisonProgram "lt" u32).fns.drop 1}},
+    {name := "typed comparison uses a replacement value rather than the entry snapshot",rule := "core.check.generic",accept := false,
+      prog := {fns := [{comparisonFn "lt" u32 with body := some (blk [
+        .drop (.loc "a"),.assign (.loc "a") (.use (.nat 0)),
+        letv "answer" .bool (.prim "lt" (.copy (.loc "a")) (.copy (.loc "b"))),.ret (mv "answer") []])}]}},
+    {name := "typed comparison does not replace runtime operand type checking",rule := "core.check.generic",accept := false,
+      prog := {fns := [{comparisonFn "lt" u32 with body := some (blk [
+        letv "answer" .bool (.prim "lt" (.copy (.loc "a")) (.bool true)),.ret (mv "answer") []])}]}}
+  ]
+
+def tests : List Test := comparisonTests ++ [
+  {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
+    prog := recursiveProgram false,run := some (.returned "42")},
+  {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,
+    prog := recursiveProgram true},
+  {name := "equal logical integer models do not erase generic runtime type checking",rule := "core.check.instance",accept := false,
+    prog := {genericProgram with fns := [{name := "main",ret := u32,body := some (blk [
+      letv "answer" u32 (.instance (.function "genericIdentity" [.int 64] []) [.val (.integer 32 false 42)] [] []),
+      .ret (mv "answer") []])}]}},
+  {name := "generic typed calls retain their instantiated guarantee",rule := "core.check.generic",accept := true,
+    prog := {genericFns := [genericIdentity,genericForward],fns := [{name := "main",ret := u32,body := some (blk [
+      letv "answer" u32 (.instance (.function "forward" [u32] []) [.val (.nat 42)] [] []),.ret (mv "answer") []])}]},run := some (.returned "42")},
+  {name := "generic typed callers cannot rely on an unchecked callee",rule := "core.check.generic",accept := false,
+    prog := {genericFns := [{genericIdentity with definition := {genericIdentity.definition with
+      typedPostcondition := genericIdentity.definition.typedPostcondition.map fun p => {p with proof := .constant "True.intro" []}}},genericForward]}},
+  {name := "generic typed identity proves its result under an abstract model",rule := "core.check.generic",accept := true,
+    prog := genericProgram,run := some (.returned "42")},
+  {name := "generic typed certificate must quantify the model type",rule := "core.check.generic",accept := false,
+    prog := {genericFns := [{genericIdentity with definition := {genericIdentity.definition with
+      typedPostcondition := genericIdentity.definition.typedPostcondition.map fun p => {p with proof := .constant "True.intro" []}}}]}},
+  {name := "generic typed predicate cannot replace the abstract model with Nat",rule := "core.check.generic",accept := false,
+    prog := {genericFns := [{genericIdentity with definition := {genericIdentity.definition with
+      typedPostcondition := identity.typedPostcondition}}]}},
+  {name := "generic typed model arguments cannot name an unbound parameter",rule := "core.check.generic",accept := false,
+    prog := {genericFns := [{genericIdentity with definition := {genericIdentity.definition with
+      typedPostcondition := genericIdentity.definition.typedPostcondition.map fun p => {p with models := [.param "Missing"]}}}]}},
+  {name := "a specialized generic certificate keeps the concrete model argument",rule := "core.check.generic",accept := true,
+    prog := program (Generics.substFn [("T",u32)] [] genericIdentity.definition),run := some (.returned "42")},
+  {name := "a specialized generic certificate cannot use a Boolean model for integers",rule := "core.check.generic",accept := false,
+    prog := {fns := [{(Generics.substFn [("T",u32)] [] genericIdentity.definition) with
+      typedPostcondition := genericIdentity.definition.typedPostcondition.map fun p => {p with models := [.bool]}}]}},
+  {name := "typed postcondition uses a checked callee guarantee",rule := "core.check.call",accept := true,
+    prog := {(program forwarding) with fns := identity :: (program forwarding).fns}, run := some (.returned "42")},
+  {name := "typed postcondition cannot use an unchecked callee guarantee",rule := "core.check.call",accept := false,
+    prog := {fns := [{identity with body := some (.ret (.nat 7) [])},forwarding]}},
+  {name := "typed postcondition uses the actual call argument",rule := "core.check.call",accept := false,
+    prog := {fns := [identity,{forwarding with body := some (blk [
+      letv "answer" u32 (.call "identity" [.val (.nat 7)] [] []), .end_ "n",.ret (mv "answer") []])}]}},
+  {name := "typed postcondition follows both boolean branches",rule := "logic.theory",accept := true,
+    prog := {fns := [branchIdentity,{name := "main",ret := u32,body := some (blk [
+      letv "answer" u32 (.call "identity" [.val (.nat 42),.val (.bool false)] [] []),
+      .ret (mv "answer") []])}]},run := some (.returned "42")},
+  {name := "typed postcondition catches a changed branch",rule := "logic.theory",accept := false,
+    prog := {fns := [{branchIdentity with body := some (.caseE (.copy (.loc "b"))
+      (.cons "true" [] (.ret (mv "n") []) (.cons "false" [] (.ret (.nat 7) []) .nil)))}]}},
+  {name := "typed postcondition follows the actual scalar body",rule := "logic.theory",accept := true,
+    prog := program identity,run := some (.returned "42")},
+  {name := "typed postcondition cannot retain a proof after changing the return",rule := "logic.theory",accept := false,
+    prog := program {identity with body := some (.ret (.nat 7) [])}},
+  {name := "typed postcondition retains the entry value across reassignment",rule := "logic.capture",accept := false,
+    prog := program {identity with body := some (blk [letv "old" u32 (.use (mv "n")), .end_ "old", .assign (.loc "n") (.use (.nat 7)),.ret (mv "n") []])}},
+  {name := "typed postcondition preserves a copy of the entry value",rule := "logic.capture",accept := true,
+    prog := program {identity with body := some (blk [
+      letv "old" u32 (.use (mv "n")), .assign (.loc "n") (.use (.nat 7)),
+      .end_ "n", .ret (mv "old") []])},run := some (.returned "42")},
+  {name := "typed postcondition rejects a predicate with the wrong model type",rule := "logic.theory",accept := false,
+    prog := program {identity with typedPostcondition := some {
+      condition := .lam (c "Nat") (.lam (c "Bool") (c "True")),
+      proof := .lam (c "Nat") (c "True.intro")}}},
+  {name := "typed postcondition cannot accept a value as a certificate",rule := "logic.theory",accept := false,
+    prog := program {identity with typedPostcondition := identity.typedPostcondition.map fun p => {p with proof := nat 42}}},
+  {name := "typed postcondition requires a checked implementation body",rule := "logic.theory",accept := false,
+    prog := program {identity with body := none}},
+  {name := "typed postcondition cannot mix in legacy assumed premises",rule := "logic.theory",accept := false,
+    prog := program {identity with needsP := [Term.bool true]}},
+  {name := "a typed postcondition still prevents taking a function address",rule := "fn.pointer.from",accept := false,
+    prog := {fns := [identity, {name := "main",ret := u32,body := some (blk [
+      letv "p" (.fnPtr [(.val,u32)] u32) (.use (.fnAddr "identity")),.end_ "p",.ret (.nat 0) []])}]}}]
+
+/-- Vary the model telescope, the parameter type position, and the input whose
+identity the contract promises. Only returning that same input is valid. -/
+def generated (seed : Nat) : Program × Bool := Id.run do
+  let count := seed % 3 + 1
+  let selected := seed / 3 % count
+  let promised := seed / 11 % 2
+  let returned := seed / 23 % 2
+  let k := count - 1 - selected
+  let params : List TypeParameter := (List.range count).map fun i => {name := s!"T{i}"}
+  let runtimeType := Ty.param s!"T{selected}"
+  let close (t : LTerm) := params.foldr (fun _ body => .lam (.sort 1) body) t
+  let equal (ty a b : LTerm) := [ty,a,b].foldl ProofKernel.Term.app (.constant "Eq" [1])
+  let refl (ty a : LTerm) := [ty,a].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
+  let predicate := close (.lam (.bound k) (.lam (.bound (k+1)) (.lam (.bound (k+2))
+    (equal (.bound (k+3)) (.bound 0) (.bound (2-promised))))))
+  let proof := close (.lam (.bound k) (.lam (.bound (k+1))
+    (refl (.bound (k+2)) (.bound (1-promised)))))
+  let name := if returned == 0 then "x" else "y"
+  let other := if returned == 0 then "y" else "x"
+  let f : GenericFnDecl := {parameters := params,definition := {
+    name := "choose",params := [{name := "x",mode := .val,ty := runtimeType},{name := "y",mode := .val,ty := runtimeType}]
+    ret := runtimeType,typedPostcondition := some {
+      models := params.map (fun p => .param p.name), condition := predicate,proof}
+    body := some (blk [.drop (.loc other),.ret (mv name) []])}}
+  return ({genericFns := [f]}, promised == returned)
+
+/-- Independently plant wrong operations/arguments, changed entry captures and
+forged certificates, while retaining positive comparison/call continuations. -/
+def generatedComparison (seed : Nat) : Program × Bool := Id.run do
+  let op := ["lt","eq","ne"][seed % 3]!
+  let ty := if seed / 3 % 2 == 0 then u32 else Ty.bool
+  let choice := seed / 6 % 8
+  let original := comparisonFn op ty
+  let changed : Operand := if ty == .bool then .bool (seed % 2 == 0) else .nat (seed % 17)
+  let compare := letv "answer" .bool (.prim op (.copy (.loc "a")) (.copy (.loc "b")))
+  let overwrite := blk [.drop (.loc "a"),.assign (.loc "a") (.use changed)]
+  let body := match choice with
+    | 1 => blk [letv "answer" .bool (.prim (if op == "eq" then "ne" else "eq") (.copy (.loc "a")) (.copy (.loc "b"))),.ret (mv "answer") []]
+    | 2 => blk [letv "answer" .bool (.prim op (.copy (.loc "a")) (.copy (.loc "a"))),.ret (mv "answer") []]
+    | 3 => blk [compare,overwrite,.ret (mv "answer") []]
+    | 4 => blk [overwrite,compare,.ret (mv "answer") []]
+    | 5 => blk [compare,.ret (.bool false) []]
+    | 6 => blk [letv "answer" .bool (.call "compare" [.val (.copy (.loc "a")),.val (.copy (.loc "b"))] [] []),.ret (mv "answer") []]
+    | _ => blk [compare,.ret (mv "answer") []]
+  let f := {original with
+    name := "tested",body := some body,
+    typedPostcondition := original.typedPostcondition.map fun p =>
+      if choice == 7 then {p with proof := c "True.intro"} else p}
+  return ({fns := if choice == 6 then [original,f] else [f]}, [0,3,6].contains choice)
+
+def generatedComparisonChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let (p,accept) := generatedComparison seed
+    (checkProgram p (some env)).isOk == accept
+
+def generatedChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let (p,accept) := generated seed
+    (checkProgram p (some env)).isOk == accept
+
+end Proverb.TypedPostconditionLitmus

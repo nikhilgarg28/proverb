@@ -80,25 +80,97 @@ does not know, as the iterator's items do.
 | a type with a linear part declares `!Discard` or implements `Drop`, not both (`types.class.discard.fields`) | P0216 |
 | no type contains `&` or `&mut` (`values.modes.syntax`) | P0217 |
 | no type alias is defined in terms of itself | P0218 |
-| two own methods of a type do not share a name, and a call does not mean two methods (`mod.method.clash`) | P0219 |
+| duplicate ordinary own methods and ambiguous short method calls (`mod.method.clash`); distinct trait applications retain identity | P0219 |
 | only a place is assigned, borrowed, or named by `let x = &..` (`values.place`) | P0220 |
+| a represented closed associated-definition cycle fails size-change validation (`core.check.impl.founded`) | P0236 |
 
 A function whose declaration has a syntax error in it is not checked: its
 tree may be the parser's guess.
 
+## Structural implementation overlap
+
+P0235 checks unused as well as used implementation declarations, from
+original resolved trait/type identities (aliases preserve them). It unifies
+the receiver and ordinary trait arguments with variables scoped separately
+per implementation, retaining repeated parameters and an occurs check.
+Logical positions in declared user types and traits are omitted. Bounds and
+associated outputs do not distinguish heads. Nominal receiver roots index
+candidates once per declaration environment; generic roots compare against
+all candidates of their trait. There is no per-call scan or runtime check.
+
+The independent Lean frontend extracts heads from the resolved trees and
+uses the substitution-based `Proverb.GenericHead` reference. Rust instead
+uses a variable-binding environment. The comparison includes P0235 at both
+target widths and reports unsupported head constructs explicitly. Neither
+comparison nor these executable definitions are a proof of preservation.
+
+Supported head structure includes user nominal types, primitive types,
+tuples, fixed-length arrays, slices and parameters. Associated projections,
+permission/function-pointer types, all const-generic argument positions and undeclared
+standard types are not covered. Core declarations independently check coherence,
+instance applicability, classes and exact member contracts after elaboration.
+Frontend exact-signature diagnostics and indexed applicability are still incomplete.
+
+Known receiver shapes filter incompatible dot-method candidates. Abstract
+receivers use declared trait evidence, concrete calls expose the trait's public
+signature, and defaults retain their checked declaration. Qualified calls and
+associated paths preserve the full ordinary trait application. Short paths use
+one unambiguous declared application. Concrete parameter-free nominal and
+primitive receivers also search indexed implementation heads in the current
+module, before signatures are read, preserving imported and transparent alias
+identities. The desired output never chooses between traits. Parameterized,
+indexed and cross-module concrete short lookup remain incomplete; potentially
+matching unsupported heads are not dropped to select another candidate.
+
+Concrete associated outputs normalize through a validated private query model.
+It retains source primitive identity, includes every implementation candidate
+in the relevant component, and checks coherence, termination and declaration
+requirements before querying. Conditional `Wrap<T>` implementations can reduce
+to `T` while retaining their prerequisites. Expressions normalize before field,
+index and operator checking as well as unification. Successful queries are
+cached per body after inference variables are resolved. Unrepresented metadata
+(such as logical indices or `where` predicates) cannot be silently omitted to
+make a query succeed. Unsupported components still require later elaboration
+diagnostics; failed normalization alone is not an applicability diagnostic.
+
+Before bodies are checked, declaration fragments are extracted once and
+unsupported metadata propagates to dependent queries. Coherent represented
+components undergo size-change validation. For a rejected component, a separate
+diagnostic graph identifies closed associated-definition cycles, including
+projections in receivers or arguments that reduce to a closed application.
+P0236 names one cycle per strongly connected component, anchored on its first
+cyclic definition; an earlier acyclic implementation is not blamed. Dependent
+body mismatches are suppressed throughout the invalid trait component, which
+can also suppress independent errors on its acyclic outputs. Generic or
+class-only cycle provenance is not yet represented by this diagnostic graph.
+Some finite nested projections also exceed the core size-change analysis's
+current precision; absence of a concrete cycle diagnostic does not establish
+their admissibility. The graph does not replace core size-change validation.
+
+Generic calls retain obligations until inference and numeric defaulting finish.
+P0225 checks ordinary argument well-formedness, declared Copy/Discard classes,
+and instantiated trait bounds, with or without retained body metadata. A missing
+requirement is diagnosed only after the complete query component validates.
+Logical indices, `where` predicates and custom Drop evidence remain explicitly
+unrepresented; they require later elaboration diagnostics. Associated arguments
+of declared bounds can normalize without changing the provenance of that evidence
+or exposing the output of an abstract declared trait application.
+
+The Lean frontend independently reads CST metadata into its query model. Its
+comparisons remain differential tests, not a source-to-core preservation proof.
+
 ## Not checked yet
 
-- General generic-bound method/implementation resolution and trait
-  default-body dispatch remain unsupported. Concrete integer instance
-  methods use their declared signatures. Deferred generic conversions
+- Complete generic applicability, logical-index agreement and source
+  implementation-signature diagnostics. Deferred generic conversions
   (`truncate`, `try_from`, `narrow`) still have no checked call machinery.
 - Whether a trait's methods are callable where the call is
   (`mod.method.outside`): a method of a trait implemented in another
   module is called as if it were imported.
-- Bodies of nested functions, closures, `logic fn`s, and bodies elided as
+- Bodies of closures, `logic fn`s, and bodies elided as
   `{ .. }`; contracts, proofs and every other piece of logical code.
 - Whether a generic parameter's bounds give the operators and methods
-  used on it: on a value of a generic type, everything is accepted.
+  used on it: on a value of a generic type, bound-dependent operations remain incomplete; direct abstract field access is rejected.
 - Exhaustiveness below the top level of a pattern.
 - That a trait's implementation matches the trait.
 
@@ -184,3 +256,15 @@ keyed by declaration token rather than spelling, and passed to elaboration.
 A call of a known scalar value is rejected as P0209 without retrying an
 outer function. General closure, function-pointer and logical checking
 retains the unsupported boundaries described above.
+
+Short `T::member` and abstract `Self::member` calls use the same declared-bound
+candidates as dot calls. Member-owned type arguments remain explicit; arguments
+on an already-bound receiver are rejected. Duplicate identical bounds count
+once; argument and expected-result types never break a trait-application tie.
+
+
+Typed logical elaboration queries the same validated source declaration and
+scope engine for Copy/Discard evidence. An evidence-only generic call still
+checks its declared class bounds; omitting a runtime carrier does not waive
+Discard. Logical body typing remains in typed elaboration and core admission,
+not in this crate's runtime-body checker or its Lean frontend comparison.

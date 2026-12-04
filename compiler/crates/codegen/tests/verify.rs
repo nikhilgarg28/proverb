@@ -122,6 +122,27 @@ fn diagnoses_statement_graph_and_loop_scope() {
 }
 #[test]
 fn diagnoses_runtime_types_places_and_pointer_operations() {
+    statement(
+        Stmt::Assign(
+            Place::Local(LocalId(1)),
+            Value::PointerCast(Operand::U32(0), TypeId(4)),
+        ),
+        "layout casts require object pointer types",
+    );
+    statement(
+        Stmt::Assign(
+            Place::Local(LocalId(0)),
+            Value::PointerCast(Operand::Read(Place::Local(LocalId(1))), TypeId(0)),
+        ),
+        "layout casts require object pointer types",
+    );
+    statement(
+        Stmt::Assign(
+            Place::Local(LocalId(1)),
+            Value::PointerCast(Operand::Read(Place::Local(LocalId(1))), TypeId(999)),
+        ),
+        "layout casts require object pointer types",
+    );
     statement(Stmt::Return(Operand::Bool(true)), "type mismatch");
     statement(
         Stmt::Return(Operand::Read(Place::Local(LocalId(99)))),

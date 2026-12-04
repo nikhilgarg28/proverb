@@ -48,8 +48,13 @@ partial def term : Term → String
   | .app f a => con "App" [term f, term a]
 
 partial def ty : Ty → String
+  | .param n => con "Param" [jstr n]
+  | .apply n ts is => con "Apply" [jstr n,jarr (ts.map ty),jarr (is.map term)]
+  | .assoc n s ts is m js => con "Assoc" [jstr n,ty s,jarr (ts.map ty),
+      jarr (is.map term),jstr m,jarr (js.map term)]
   | .int b => con "Int" [toString b]
   | .sint b => con "SInt" [toString b]
+  | .targetInt b sign => con "TargetInt" [toString b,jbool sign]
   | .bool => jstr "Bool"
   | .unit => jstr "Unit"
   | .ptr t => con "Ptr" [ty t]
@@ -60,6 +65,14 @@ partial def ty : Ty → String
   | .slice t => con "Slice" [ty t]
   | .fnPtr ps r => con "FnPtr" [jarr (ps.map fun (m, t) => jarr [mode m, ty t]), ty r]
   | .externFn ps r => con "ExternFn" [jarr (ps.map ty), ty r]
+
+def application (a : TraitApplication) : String := jobj [
+  ("name",jstr a.name),("receiver",ty a.receiver),
+  ("types",jarr (a.types.map ty)),("indices",jarr (a.indices.map term))]
+
+def target : CallTarget → String
+  | .function n ts is => con "Function" [jstr n,jarr (ts.map ty),jarr (is.map term)]
+  | .member a n ts is => con "Member" [application a,jstr n,jarr (ts.map ty),jarr (is.map term)]
 
 def root : Root → String
   | .loc x => con "Loc" [jstr x]
@@ -81,9 +94,11 @@ def operand : Operand → String
   | .move p => con "Move" [place p]
   | .nat n => con "Nat" [toString n]
   | .integer w sign n => con "Integer" [toString w, jbool sign, jstr (toString n)]
+  | .targetInteger w sign n => con "TargetInteger" [toString w,jbool sign,jstr (toString n)]
   | .bool b => con "Bool" [jbool b]
   | .unit => jstr "Unit"
   | .fnAddr f => con "FnAddr" [jstr f]
+  | .fnInstance t => con "FnInstance" [target t]
 
 def arg : Arg → String
   | .val o => con "Val" [operand o]
@@ -101,6 +116,9 @@ def rval : RVal → String
   | .use o => con "Use" [operand o]
   | .prim op a b => con "Prim" [jstr op, operand a, operand b]
   | .call f args largs binds => con "Call" [jstr f, jarr (args.map arg), jarr (largs.map larg), strs binds]
+  | .instance t args largs binds => con "Instance" [target t,jarr (args.map arg),jarr (largs.map larg),strs binds]
+  | .construct t fs => con "Construct" [ty t,jarr (fs.map fun (n,o) => jarr [jstr n,operand o])]
+  | .variant t v os => con "Variant" [ty t,jstr v,jarr (os.map operand)]
   | .struct n fields => con "Struct" [jstr n, jarr (fields.map fun (f, o) => jarr [jstr f, operand o])]
   | .enum n v args => con "Enum" [jstr n, jstr v, jarr (args.map operand)]
   | .array os => con "Array" [jarr (os.map operand)]
@@ -126,6 +144,7 @@ partial def stmt : Stmt → String
   | .ret o gives => con "Ret" [operand o, strs gives]
   | .abort => jstr "Abort"
   | .end_ x => con "End" [jstr x]
+  | .drop p => con "Drop" [place p]
   | .let_ h p => con "Let" [jstr h, term p]
   | .hold x m p => con "Hold" [jstr x, mode m, place p]
   | .holdCall x f args largs binds => con "HoldCall" [jstr x, jstr f, jarr (args.map arg), jarr (largs.map larg), strs binds]
@@ -161,7 +180,67 @@ def fnDecl (f : FnDecl) : String := jobj ([
   ("body", jopt (f.body.map stmt))] ++
   (if f.lresults.isEmpty then [] else [("lresults", strs f.lresults)]) ++
   (if f.retMode == .val then [] else [("ret_mode", mode f.retMode)]) ++
+  (f.typedPostcondition.toList.map fun p => ("typed_postcondition", jobj ([
+    ("condition",(Lean.toJson p.condition).compress),
+    ("proof",(Lean.toJson p.proof).compress)] ++
+    (if p.models.isEmpty then [] else [("models",jarr (p.models.map ty))]) ++
+    (if p.evidence.isEmpty then [] else [("evidence",jarr (p.evidence.map application))]) ++
+    (p.proofArguments.toList.map fun a => ("proof_arguments",jobj [
+      ("models",jarr (a.models.map ty)),("evidence",jarr (a.evidence.map application))]))))) ++
   (if f.linkage == .internal then [] else [("linkage", linkage f.linkage)]))
+
+def typeParameter (a : TypeParameter) : String := jobj [
+  ("name",jstr a.name),("copy",jbool a.copy),("discard",jbool a.discard)]
+
+def genericFn (f : GenericFnDecl) : String := jobj [
+  ("parameters",jarr (f.parameters.map typeParameter)),
+  ("bounds",jarr (f.bounds.map application)),
+  ("equalities",jarr (f.equalities.map fun (a,b) => jarr [ty a,ty b])),
+  ("definition",fnDecl f.definition),("logical",jbool f.logical)]
+
+def structDecl (d : StructDecl) : String := jobj [
+  ("name",jstr d.name),("linkage",linkage d.linkage),
+  ("fields",jarr (d.fields.map fun (n,t) => jarr [jstr n,ty t])),
+  ("copy",jbool d.copy),("plain",jbool d.plain),("linear",jbool d.linear),
+  ("invariants",jarr (d.invariants.map term))]
+
+def enumDecl (d : EnumDecl) : String := jobj [
+  ("name",jstr d.name),("linkage",linkage d.linkage),
+  ("variants",jarr (d.variants.map fun (n,ts) => jarr [jstr n,jarr (ts.map ty)])),
+  ("copy",jbool d.copy),("plain",jbool d.plain)]
+
+def genericStruct (d : GenericStructDecl) : String := jobj [
+  ("parameters",jarr (d.parameters.map typeParameter)),("indices",strs d.indices),
+  ("bounds",jarr (d.bounds.map application)),("definition",structDecl d.definition)]
+
+def genericEnum (d : GenericEnumDecl) : String := jobj [
+  ("parameters",jarr (d.parameters.map typeParameter)),("indices",strs d.indices),
+  ("bounds",jarr (d.bounds.map application)),("linear",jbool d.linear),("definition",enumDecl d.definition)]
+
+def traitDecl (d : TraitDecl) : String := jobj (
+  (if d.logicalModels.isEmpty then [] else [("logical_models",strs d.logicalModels)]) ++
+  (d.logicalInterface.toList.map fun t => ("logical_interface", (Lean.toJson t).compress)) ++ [
+  ("name",jstr d.name),("parameters",jarr (d.parameters.map typeParameter)),
+  ("indices",strs d.indices),("bounds",jarr (d.bounds.map application)),
+  ("members",jarr (d.members.map genericFn)),
+  ("associated",jarr (d.associated.map fun a => jobj [
+    ("name",jstr a.name),("indices",strs a.indices),("copy",jbool a.copy),
+    ("discard",jbool a.discard),("bounds",jarr (a.bounds.map application))]))])
+
+def implDecl (d : ImplDecl) : String := jobj (
+  (d.logicalWitness.toList.map fun t => ("logical_witness", (Lean.toJson t).compress)) ++ [
+  ("name",jstr d.name),("parameters",jarr (d.parameters.map typeParameter)),
+  ("indices",strs d.indices),("application",application d.application),
+  ("bounds",jarr (d.bounds.map application)),
+  ("equalities",jarr (d.equalities.map fun (a,b) => jarr [ty a,ty b])),
+  ("members",jarr (d.members.map genericFn)),
+  ("associated",jarr (d.associated.map fun a => jobj [
+    ("name",jstr a.name),("indices",strs a.indices),("value",ty a.value)]))])
+
+def generics (p : Program) : String := jobj [
+  ("functions",jarr (p.genericFns.map genericFn)),("structs",jarr (p.genericStructs.map genericStruct)),
+  ("enums",jarr (p.genericEnums.map genericEnum)),("traits",jarr (p.traits.map traitDecl)),
+  ("impls",jarr (p.impls.map implDecl))]
 
 def program (p : Program) : String := jobj ([
   ("structs", jarr (p.structs.map fun d => jobj ([
@@ -176,6 +255,10 @@ def program (p : Program) : String := jobj ([
     (if d.linkage == .internal then [] else [("linkage", linkage d.linkage)])))),
   ("perms", jarr (p.perms.map fun (k, l) => jarr [jstr k, jbool l])),
   ("fns", jarr (p.fns.map fnDecl))] ++
+  (if p.logicalDefinitions.isEmpty then [] else
+    [("logical_definitions", (Lean.toJson p.logicalDefinitions).compress)]) ++
+  (if p.genericFns.isEmpty && p.genericStructs.isEmpty && p.genericEnums.isEmpty &&
+      p.traits.isEmpty && p.impls.isEmpty then [] else [("generics",generics p)]) ++
   (if p.typeExports.isEmpty then [] else
     [("type_exports", jarr (p.typeExports.map fun (n, t) => jarr [jstr n, ty t]))]) ++
   (if p.scopes.isEmpty then [] else
@@ -204,8 +287,8 @@ def slug (s : String) : String :=
     | [] => []
   String.ofList (((squeeze cs).dropWhile (· == '-')).reverse.dropWhile (· == '-')).reverse
 
-def fixture (t : Litmus.Test) : String :=
-  let (v, e) := verdict (checkProgram t.prog)
+def fixture (t : Litmus.Test) (kernelEnvironment : Option Lean.Environment := none) : String :=
+  let (v, e) := verdict (checkProgram t.prog kernelEnvironment)
   jobj [
     ("name", jstr t.name),
     ("rule", jstr t.rule),
@@ -291,11 +374,14 @@ end Export
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["litmus", dir] =>
+      Lean.initSearchPath (← Lean.findSysroot)
+      let env ← Lean.importModules #[{module := `Init}] {}
       IO.FS.createDirAll dir
-      for t in Litmus.tests do
+      let tests := Litmus.tests ++ GenericLitmus.tests ++ TypedPostconditionLitmus.tests ++ LogicalWitnessLitmus.tests ++ LogicalEvidenceLitmus.tests ++ MemberCertificateLitmus.tests
+      for t in tests do
         let kind := if t.accept then "accept" else "reject"
-        IO.FS.writeFile s!"{dir}/{Export.slug t.name}.{kind}.json" (Export.fixture t ++ "\n")
-      IO.println s!"wrote {Litmus.tests.length} programs to {dir}"
+        IO.FS.writeFile s!"{dir}/{Export.slug t.name}.{kind}.json" (Export.fixture t (some env) ++ "\n")
+      IO.println s!"wrote {tests.length} programs to {dir}"
       pure 0
   | ["fuzz", n, file] =>
       let some count := n.toNat? | do IO.eprintln "fuzz: the count is not a number"; pure 1
@@ -303,6 +389,96 @@ def main (args : List String) : IO UInt32 := do
       for seed in [0:count] do
         h.putStrLn (Export.fuzzLine seed)
       IO.println s!"wrote {count} random programs to {file}"
+      pure 0
+  | ["witness", n, file] =>
+      let some count := n.toNat? | do IO.eprintln "witness: the count is not a number"; pure 1
+      Lean.initSearchPath (← Lean.findSysroot)
+      let env ← Lean.importModules #[{module := `Init}] {}
+      let h ← IO.FS.Handle.mk file .write
+      for seed in [0:count] do
+        let (p,expected) := LogicalWitnessLitmus.generated seed
+        let (v,e) := Export.verdict (checkProgram p (some env))
+        if (v == "accept") != expected then
+          IO.eprintln s!"witness seed {seed} disagrees with its planted expectation"
+          return 1
+        h.putStrLn (Export.jobj [("seed",toString seed),("verdict",Export.jstr v),
+          ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
+      IO.println s!"wrote {count} generated logical witnesses to {file}"
+      pure 0
+  | ["generic-witness", n, file] =>
+      let some count := n.toNat? | do IO.eprintln "generic-witness: the count is not a number"; pure 1
+      Lean.initSearchPath (← Lean.findSysroot)
+      let env ← Lean.importModules #[{module := `Init}] {}
+      let h ← IO.FS.Handle.mk file .write
+      for seed in [0:count] do
+        let (p,expected) := LogicalWitnessLitmus.generatedGeneric seed
+        let (v,e) := Export.verdict (checkProgram p (some env))
+        if (v == "accept") != expected then
+          IO.eprintln s!"generic-witness seed {seed} disagrees with its planted expectation"
+          return 1
+        h.putStrLn (Export.jobj [("seed",toString seed),("verdict",Export.jstr v),
+          ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
+      IO.println s!"wrote {count} generated generic logical witnesses to {file}"
+      pure 0
+  | ["certificate", n, file] =>
+      let some count := n.toNat? | do IO.eprintln "certificate: the count is not a number"; pure 1
+      Lean.initSearchPath (← Lean.findSysroot)
+      let env ← Lean.importModules #[{module := `Init}] {}
+      let h ← IO.FS.Handle.mk file .write
+      for seed in [0:count] do
+        let (p,expected) := TypedPostconditionLitmus.generated seed
+        let (v,e) := Export.verdict (checkProgram p (some env))
+        if (v == "accept") != expected then
+          IO.eprintln s!"certificate seed {seed} disagrees with its planted expectation"
+          return 1
+        h.putStrLn (Export.jobj [("seed",toString seed),("verdict",Export.jstr v),
+          ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
+      IO.println s!"wrote {count} generated generic certificates to {file}"
+      pure 0
+  | ["comparison-certificate", n, file] =>
+      let some count := n.toNat? | do IO.eprintln "comparison-certificate: the count is not a number"; pure 1
+      Lean.initSearchPath (← Lean.findSysroot)
+      let env ← Lean.importModules #[{module := `Init}] {}
+      let h ← IO.FS.Handle.mk file .write
+      for seed in [0:count] do
+        let (p,expected) := TypedPostconditionLitmus.generatedComparison seed
+        let (v,e) := Export.verdict (checkProgram p (some env))
+        if (v == "accept") != expected then
+          IO.eprintln s!"comparison-certificate seed {seed} disagrees with its planted expectation"
+          return 1
+        h.putStrLn (Export.jobj [("seed",toString seed),("verdict",Export.jstr v),
+          ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
+      IO.println s!"wrote {count} generated comparison certificates to {file}"
+      pure 0
+  | ["evidence", n, file] =>
+      let some count := n.toNat? | do IO.eprintln "evidence: the count is not a number"; pure 1
+      Lean.initSearchPath (← Lean.findSysroot)
+      let env ← Lean.importModules #[{module := `Init}] {}
+      let h ← IO.FS.Handle.mk file .write
+      for seed in [0:count] do
+        let (p,expected) := LogicalEvidenceLitmus.generated seed
+        let (v,e) := Export.verdict (checkProgram p (some env))
+        if (v == "accept") != expected then
+          IO.eprintln s!"evidence seed {seed} disagrees with its planted expectation"
+          return 1
+        h.putStrLn (Export.jobj [("seed",toString seed),("verdict",Export.jstr v),
+          ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
+      IO.println s!"wrote {count} generated logical-evidence certificates to {file}"
+      pure 0
+  | ["member-certificate", n, file] =>
+      let some count := n.toNat? | do IO.eprintln "member-certificate: the count is not a number"; pure 1
+      Lean.initSearchPath (← Lean.findSysroot)
+      let env ← Lean.importModules #[{module := `Init}] {}
+      let h ← IO.FS.Handle.mk file .write
+      for seed in [0:count] do
+        let (p,expected) := MemberCertificateLitmus.generated seed
+        let (v,e) := Export.verdict (checkProgram p (some env))
+        if (v == "accept") != expected then
+          IO.eprintln s!"member-certificate seed {seed} disagrees with its planted expectation"
+          return 1
+        h.putStrLn (Export.jobj [("seed",toString seed),("verdict",Export.jstr v),
+          ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
+      IO.println s!"wrote {count} generated member certificates to {file}"
       pure 0
   | ["search", n, file] =>
       let some count := n.toNat? | do IO.eprintln "search: the count is not a number"; pure 1
@@ -312,5 +488,5 @@ def main (args : List String) : IO UInt32 := do
       IO.println s!"wrote {count} random questions to {file}"
       pure 0
   | _ =>
-      IO.eprintln "usage: export litmus <dir> | export fuzz <n> <file> | export search <n> <file>"
+      IO.eprintln "usage: export litmus <dir> | export fuzz <n> <file> | export witness <n> <file> | export certificate <n> <file> | export evidence <n> <file> | export search <n> <file>"
       pure 1

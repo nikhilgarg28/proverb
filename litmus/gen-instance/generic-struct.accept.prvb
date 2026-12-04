@@ -1,0 +1,16 @@
+//~ question: Does a generic struct, and a function over it, take the types it is used at?
+//~ spec: core.check.instance
+//~ rfc: 0007
+
+struct Two<T> { a: T, b: T }
+
+fn swap<T>(p: Two<T>) -> Two<T> {
+    let Two { a, b } = p;
+    Two { a: b, b: a }
+}
+
+fn main() -> u32 {
+    let s = swap(Two { a: 1u32, b: 2u32 });
+    s.a
+}
+

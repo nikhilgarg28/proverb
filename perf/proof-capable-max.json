@@ -1,0 +1,87 @@
+{
+  "machine": "b038eec645a2",
+  "binary_sha256": "8ce1883a54b8dccbe2b45f9296d08bc74c42f4050664c53a13e70c01b72f26e8",
+  "method": "head-only source elaboration; the baseline lacks implication/proved-max support, so no before/after speedup is claimed; each measure excludes earlier stages",
+  "sources": {
+    "generic-max": "use std::logical::ModelOf;\ntrait Order {\n    logic fn le(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n    logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a));\n    fn compare(a: &Self, b: &Self) -> (r: bool)\n        gives(@((r === true ==> Self::le(a,b)) && (r === false ==> Self::le(b,a))));\n}\nimpl Order for bool {\n    logic fn le(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop {\n        a === true ==> b === true\n    }\n    logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a)) {\n        rewrite Self::le(a,a) => (a === true ==> a === true) using unfold!(Self::le(a,a));\n        _\n    }\n    fn compare(a: &bool, b: &bool) -> (r: bool)\n        gives(@((r === true ==> Self::le(a,b)) && (r === false ==> Self::le(b,a)))) {\n        rewrite Self::le(a,b) => (a === true ==> b === true) using unfold!(Self::le(a,b));\n        rewrite Self::le(b,a) => (b === true ==> a === true) using unfold!(Self::le(b,a));\n        if a { b } else { true }\n    }\n}\nfn max<T: Copy + Order>(a: T,b: T) -> (r: T) gives(@(T::le(a,r) && T::le(b,r))) {\n    if <T as Order>::compare(&a,&b) { b } else { a }\n}\nfn main() -> u32 {\n    if !max<bool>(false,false) && max<bool>(false,true)\n        && max<bool>(true,false) && max<bool>(true,true) { 42 } else { 0 }\n}\n",
+    "generic-max-method": "use std::logical::ModelOf;\ntrait Order {\n    logic fn le(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n    logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a));\n    fn compare(&self, b: &Self) -> (r: bool)\n        gives(@((r === true ==> Self::le(self,b)) && (r === false ==> Self::le(b,self))));\n}\nimpl Order for bool {\n    logic fn le(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop {\n        a === true ==> b === true\n    }\n    logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a)) {\n        rewrite Self::le(a,a) => (a === true ==> a === true) using unfold!(Self::le(a,a));\n        _\n    }\n    fn compare(&self, b: &bool) -> (r: bool)\n        gives(@((r === true ==> Self::le(self,b)) && (r === false ==> Self::le(b,self)))) {\n        rewrite Self::le(self,b) => (self === true ==> b === true) using unfold!(Self::le(self,b));\n        rewrite Self::le(b,self) => (b === true ==> self === true) using unfold!(Self::le(b,self));\n        if self { b } else { true }\n    }\n}\nfn max<T: Copy + Order>(a: T,b: T) -> (r: T) gives(@(T::le(a,r) && T::le(b,r))) {\n    if a.compare(&b) { b } else { a }\n}\nfn main() -> u32 {\n    if !max<bool>(false,false) && max<bool>(false,true)\n        && max<bool>(true,false) && max<bool>(true,true) { 42 } else { 0 }\n}\n"
+  },
+  "samples": [
+    {
+      "source": "generic-max",
+      "repeat": 0,
+      "result": {
+        "accepted": true,
+        "check_ms": 61.152172,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 10820
+      }
+    },
+    {
+      "source": "generic-max",
+      "repeat": 1,
+      "result": {
+        "accepted": true,
+        "check_ms": 63.984297,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 10820
+      }
+    },
+    {
+      "source": "generic-max",
+      "repeat": 2,
+      "result": {
+        "accepted": true,
+        "check_ms": 62.345439,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 10780
+      }
+    },
+    {
+      "source": "generic-max-method",
+      "repeat": 0,
+      "result": {
+        "accepted": true,
+        "check_ms": 63.760296,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 10880
+      }
+    },
+    {
+      "source": "generic-max-method",
+      "repeat": 1,
+      "result": {
+        "accepted": true,
+        "check_ms": 60.678149,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 11120
+      }
+    },
+    {
+      "source": "generic-max-method",
+      "repeat": 2,
+      "result": {
+        "accepted": true,
+        "check_ms": 62.559216,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 10868
+      }
+    }
+  ],
+  "instructions": [
+    {
+      "source": "generic-max",
+      "instructions": 624741613
+    },
+    {
+      "source": "generic-max-method",
+      "instructions": 624376218
+    }
+  ]
+}

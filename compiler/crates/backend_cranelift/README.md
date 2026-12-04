@@ -55,7 +55,7 @@ host, the 1,000-function development workload had median full backend times
 of 1,725.56 ms through C and 161.66 ms through Cranelift (three samples).
 Those are compilation measurements for that synthetic workload, not claims
 about generated-program speed. One-time test binding compilation is reported
-separately. The release default can continue to use C for optimization quality.
+separately. The release default is LLVM at O3; C and Cranelift remain explicit options.
 
 `emit_executable_prepared` accepts the sealed entry selected from checked
 original core and adds a public host `main`; the Proverb definition remains

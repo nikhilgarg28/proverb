@@ -1,0 +1,7 @@
+//~ question: Is a value of an unbounded parameter used by value at most once?
+//~ spec: types.param.copy
+//~ rfc: 0007
+
+fn twice<T>(x: T) -> (T, T) {
+    (x, x) //~ error[P0310]: x was moved by its first use; T is not Copy
+}

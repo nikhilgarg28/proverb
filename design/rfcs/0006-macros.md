@@ -605,6 +605,7 @@ Not in the rules: anything the decision table marks open.
 | Ownership and permissions | Generated code is checked like written code. An argument placed twice is evaluated twice. `Mode` exposes `&` and `&mut` on parameters and entries |
 | Erasure and runtime behavior | None at run time: a macro leaves only the code it generates |
 | Modules, compilation and caching | Collecting declarations can demand the checking of a macro's ordinary code. A package's signature includes the checked form of the macros it exports, and each trait's derive macro. "A body change rechecks nothing else" ([performance.md](../performance.md)) gains an exception: a macro's ordinary code, and the functions it calls, are dependencies of every use |
+| Built-in `!` forms | RFC 0008 (proposed) adds `unfold!(call)` as a built-in expression. The `name!(..)` form is shared: a built-in name is resolved before macros and cannot be declared as a macro |
 | C interoperability | None proposed |
 | Diagnostics | Errors in templates go to the macro's author; errors at a use name the user's field or argument. `proverb expand` shows generated code |
 | Trust model and Lean model | Unchanged. Every generated instance becomes ordinary core and is checked by the core checker (M4), so nothing about macros is trusted. The Lean model does not see macros |

@@ -1,0 +1,43 @@
+trait Marker {}
+impl Marker for bool {}
+impl Marker for usize {}
+struct Wrap<T> { value: T }
+impl<T: Marker> Marker for Wrap<T> {}
+struct MoveOnly {}
+#[derive(!Discard)] struct Linear {}
+trait Family { type Out: Copy; }
+impl Family for bool { type Out = u32; }
+fn requires_marker<T: Marker>(value: &T) {}
+fn requires_copy<T: Copy>(value: &T) {}
+fn requires_discard<T>(value: &T) {}
+fn accepts_linear<T: ?Discard>(value: &T) {}
+fn missing_marker(value: &u64) { requires_marker(&value); }
+fn missing_conditional(value: &Wrap<u32>) { requires_marker(&value); }
+fn missing_copy(value: &MoveOnly) { requires_copy(&value); }
+fn missing_discard(value: &Linear) { requires_discard(&value); }
+fn missing_abstract_copy<T>(value: &T) { requires_copy(&value); }
+fn missing_abstract_discard<T: ?Discard>(value: &T) { requires_discard(&value); }
+fn has_marker<T: Marker>(value: &T) { requires_marker(&value); }
+fn has_copy<T: Copy>(value: &T) { requires_copy(&value); }
+fn has_discard<T>(value: &T) { requires_discard(&value); }
+fn has_associated_copy<T: Family>(value: &T::Out) { requires_copy(&value); }
+fn concrete_associated(value: &<bool as Family>::Out) { requires_copy(&value); }
+fn has_conditional(value: &Wrap<bool>) { requires_marker(&value); }
+fn linear_is_permitted(value: &Linear) { accepts_linear(&value); }
+fn abstract_linear_is_permitted<T: ?Discard>(value: &T) { accepts_linear(&value); }
+fn identity<T>(value: T) -> T { value }
+fn later_inference() -> u32 { let value = identity(42); value }
+struct NeedsMarker<T: Marker> { value: T }
+fn invalid_type_argument(value: &NeedsMarker<u32>) { accepts_linear(&value); }
+trait Select { fn choose<T: Marker>(&self, value: &T); }
+fn missing_method_bound<S: Select>(s: &S, value: &u32) { s.choose(&value); }
+fn valid_method_bound<S: Select, T: Marker>(s: &S, value: &T) { s.choose(&value); }
+fn independent_errors(value: &u32) { requires_marker(&value); requires_marker(&value); }
+fn takes_marker<T: Marker>(value: T) {}
+fn invalid_literal() { takes_marker<u8>(256); }
+trait Read<A> {}
+fn needs_read<T: Read<u32>>(value: &T) {}
+fn normalized_bound<T: Read<<bool as Family>::Out>>(value: &T) { needs_read(&value); }
+fn wrong_bound<T: Read<bool>>(value: &T) { needs_read(&value); }
+trait Factory { type Out: Read<<bool as Family>::Out>; }
+fn normalized_associated_bound<T: Factory>(value: &T::Out) { needs_read(&value); }

@@ -1,0 +1,6 @@
+trait Read { fn into_u32(self) -> u32; }
+trait Output { type Out: Read; }
+trait NoRead { type Out; }
+fn read<T: Output>(value: <T as Output>::Out) -> u32 { value.into_u32() }
+fn wrong<T: Output>(value: <T as Output>::Out) -> bool { value.into_u32() }
+fn missing<T: NoRead>(value: <T as NoRead>::Out) -> u32 { value.into_u32() }

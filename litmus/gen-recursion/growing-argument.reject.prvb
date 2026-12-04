@@ -1,0 +1,13 @@
+//~ question: Is a generic function rejected when it calls itself at a type built around its own parameter?
+//~ spec: gen.recursion
+//~ rfc: 0007
+
+struct Wrap<T> { v: T }
+
+fn deep<T>(again: bool, x: T) -> u32 {
+    if again {
+        deep(again, Wrap { v: x }) //~ error[P0237]: deep<T> needs deep<Wrap<T>>, which needs deep<Wrap<Wrap<T>>>, without end
+    } else {
+        0
+    }
+}

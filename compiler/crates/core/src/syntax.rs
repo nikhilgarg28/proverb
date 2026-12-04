@@ -27,8 +27,14 @@ pub enum Term {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Ty {
+    /// Bound ordinary parameter; never a forgeable empty struct.
+    Param(String),
+    Apply(String, Vec<Ty>, Vec<Term>),
+    Assoc(String, Box<Ty>, Vec<Ty>, Vec<Term>, String, Vec<Term>),
     Int(u32),
     SInt(u32),
+    /// Resolved usize/isize: fixed width and retained source identity.
+    TargetInt(u32, bool),
     Bool,
     Unit,
     Ptr(Box<Ty>),
@@ -110,7 +116,9 @@ pub enum Operand {
     Nat(u64),
     /// Width, signedness, canonical decimal mathematical value.
     Integer(u32, bool, String),
+    TargetInteger(u32, bool, String),
     FnAddr(String),
+    FnInstance(CallTarget),
     Bool(bool),
     Unit,
 }
@@ -136,6 +144,9 @@ pub enum RVal {
     Prim(String, Operand, Operand),
     /// function, arguments, permission arguments, names for the permissions given
     Call(String, Vec<Arg>, Vec<LArg>, Vec<String>),
+    Instance(CallTarget, Vec<Arg>, Vec<LArg>, Vec<String>),
+    Construct(Ty, Vec<(String, Operand)>),
+    Variant(Ty, String, Vec<Operand>),
     Struct(String, Vec<(String, Operand)>),
     Enum(String, String, Vec<Operand>),
     Array(Vec<Operand>),
@@ -172,6 +183,7 @@ pub enum Stmt {
     Ret(Operand, Vec<String>),
     Abort,
     End(String),
+    Drop(Place),
     Prove(Term),
     Assert(Operand),
     /// reference, lent local, token, exclusive
@@ -231,7 +243,35 @@ impl Linkage {
     }
 }
 
-/// A function. `body: None` is a trusted primitive.
+/// Private arguments for a body certificate, independent of its public predicate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProofArguments {
+    pub models: Vec<Ty>,
+    pub evidence: Vec<TraitApplication>,
+}
+
+/// A typed predicate and certificate for a runtime function body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypedPostcondition {
+    /// Runtime types whose models instantiate the closed predicate/certificate.
+    /// Retained and substituted with declaration identity through specialization.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<Ty>,
+    /// Full trait applications supplying checked logical witnesses. Model type
+    /// equality never substitutes for declaration/application identity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<TraitApplication>,
+    /// Closed predicate over entry parameter models and then the result model.
+    pub condition: crate::proof_kernel::Term,
+    /// Proof of the obligation derived independently from the actual body.
+    pub proof: crate::proof_kernel::Term,
+    /// None reuses the predicate arguments. Every instantiated proof is still
+    /// checked against the obligation derived from the actual runtime body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof_arguments: Option<ProofArguments>,
+}
+
+/// A function. `body: None` is a trusted primitive, never a typed certificate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FnDecl {
     pub name: String,
@@ -244,6 +284,8 @@ pub struct FnDecl {
     pub ret: Ty,
     pub gives: Vec<(String, Ty)>,
     pub gives_p: Vec<Term>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed_postcondition: Option<TypedPostcondition>,
     pub body: Option<Stmt>,
     #[serde(default)]
     pub lresults: Vec<String>,
@@ -261,7 +303,161 @@ pub struct StaticDecl {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypeParameter {
+    pub name: String,
+    #[serde(default)]
+    pub copy: bool,
+    #[serde(default = "default_discard")]
+    pub discard: bool,
+}
+fn default_discard() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TraitApplication {
+    pub name: String,
+    pub receiver: Ty,
+    #[serde(default)]
+    pub types: Vec<Ty>,
+    #[serde(default)]
+    pub indices: Vec<Term>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CallTarget {
+    Function(String, Vec<Ty>, Vec<Term>),
+    Member(Box<TraitApplication>, String, Vec<Ty>, Vec<Term>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GenericFnDecl {
+    #[serde(default)]
+    pub parameters: Vec<TypeParameter>,
+    #[serde(default)]
+    pub bounds: Vec<TraitApplication>,
+    #[serde(default)]
+    pub equalities: Vec<(Ty, Ty)>,
+    pub definition: FnDecl,
+    #[serde(default)]
+    pub logical: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GenericStructDecl {
+    pub parameters: Vec<TypeParameter>,
+    #[serde(default)]
+    pub indices: Vec<String>,
+    #[serde(default)]
+    pub bounds: Vec<TraitApplication>,
+    pub definition: StructDecl,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GenericEnumDecl {
+    pub parameters: Vec<TypeParameter>,
+    #[serde(default)]
+    pub indices: Vec<String>,
+    #[serde(default)]
+    pub bounds: Vec<TraitApplication>,
+    #[serde(default)]
+    pub linear: bool,
+    pub definition: EnumDecl,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssociatedDecl {
+    pub name: String,
+    #[serde(default)]
+    pub indices: Vec<String>,
+    #[serde(default)]
+    pub copy: bool,
+    #[serde(default = "default_discard")]
+    pub discard: bool,
+    #[serde(default)]
+    pub bounds: Vec<TraitApplication>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TraitDecl {
+    pub name: String,
+    /// Checked logical interface; erased before runtime dictionary construction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logical_interface: Option<crate::proof_kernel::Term>,
+    /// Model telescope: Self or names of this trait's ordinary parameters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logical_models: Vec<String>,
+    #[serde(default)]
+    pub parameters: Vec<TypeParameter>,
+    #[serde(default)]
+    pub indices: Vec<String>,
+    #[serde(default)]
+    pub bounds: Vec<TraitApplication>,
+    #[serde(default)]
+    pub associated: Vec<AssociatedDecl>,
+    #[serde(default)]
+    pub members: Vec<GenericFnDecl>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssociatedDefinition {
+    pub name: String,
+    #[serde(default)]
+    pub indices: Vec<String>,
+    pub value: Ty,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImplDecl {
+    pub name: String,
+    /// Ordinary kernel-checked value implementing the logical interface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logical_witness: Option<crate::proof_kernel::Term>,
+    #[serde(default)]
+    pub parameters: Vec<TypeParameter>,
+    #[serde(default)]
+    pub indices: Vec<String>,
+    pub application: TraitApplication,
+    #[serde(default)]
+    pub bounds: Vec<TraitApplication>,
+    #[serde(default)]
+    pub equalities: Vec<(Ty, Ty)>,
+    #[serde(default)]
+    pub associated: Vec<AssociatedDefinition>,
+    #[serde(default)]
+    pub members: Vec<GenericFnDecl>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GenericDeclarations {
+    #[serde(default)]
+    pub functions: Vec<GenericFnDecl>,
+    #[serde(default)]
+    pub structs: Vec<GenericStructDecl>,
+    #[serde(default)]
+    pub enums: Vec<GenericEnumDecl>,
+    #[serde(default)]
+    pub traits: Vec<TraitDecl>,
+    #[serde(default)]
+    pub impls: Vec<ImplDecl>,
+}
+impl GenericDeclarations {
+    pub fn is_empty(&self) -> bool {
+        self.functions.is_empty()
+            && self.structs.is_empty()
+            && self.enums.is_empty()
+            && self.traits.is_empty()
+            && self.impls.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Program {
+    /// Typed pure logical definitions, admitted before runtime core checking.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logical_definitions: Vec<crate::proof_kernel::Definition>,
+    #[serde(default, skip_serializing_if = "GenericDeclarations::is_empty")]
+    pub generics: GenericDeclarations,
     /// Assumptions of source checking; omitted only by target-independent core fixtures.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<proverb_target::Target>,

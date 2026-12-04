@@ -8,7 +8,8 @@ only the current rules; the history lives here.
 ### Macros are no longer ruled out ([RFC 0006](design/rfcs/0006-macros.md), a draft)
 
 The owner asked for the statements that the language has no macros to be
-removed while a design for them is tested. No rule for macros is added.
+removed while a design for them is tested. Proposed rules for macros
+are chapter 19, not yet accepted.
 
 - `gen.derive` said a derive "is not a macro and runs no code when the
   program is compiled". The sentence is removed.
@@ -21,8 +22,46 @@ removed while a design for them is tested. No rule for macros is added.
 - The design records for derivation, printing, the compiler, the standard
   library and compile time no longer state the absence of macros as a
   premise. Their designs are unchanged.
+- `gen.derive` and `gen.derive.impl` are revised as proposed: `derive impl`
+  is retired in favor of a derive macro (`derive X using m;`).
+  `types.class.derive.compiler` says no derive macro, not no `derive impl`,
+  gives a class.
+
+### Explicit logical equations (RFC 0008, proposed)
+
+- Generalize explicit body access to inherent and trait implementations sharing
+  a canonical receiver constructor in the defining module or its descendants;
+  free helpers use module ancestry without the receiver restriction.
+- Make `unfold!(call)` a built-in expression returning an ordinary checked `===`
+  proof for one instantiated body layer. Replace the proposed scoped opening
+  statement; equation production alone has no comparison effect. Existing
+  equality lemmas and `rewrite ... using` provide folding and substitution.
+- Retain opaque defaults, separate source visibility, exact captures, checked
+  dependencies and erasure. No new trust or general macro mechanism is added.
+  The owner authorized implementation in #59 assuming #65 will be accepted.
 
 ## 2026-12-02
+
+### Generic core decisions (RFC 0007)
+
+- Reconcile PR #44 with G1-G11 and G7a: checked contracts, laws, logical
+  members and defaults, development dictionaries and release specialization.
+- Require exact trait/implementation source signatures; retain declared
+  contracts on concrete calls. Remove the draft's contract-adapter policy.
+- Specify declared Copy/Discard evidence, independent structural coherence
+  ignoring logical indices, full associated identity and Rust-style qualifiers.
+- Retain index equalities before erasure, one-pointer function addresses and
+  validated intrinsic bindings. Add no new trust or runtime ownership tracking.
+- Require finite generic instantiation and terminating combined bound/type
+  normalization. G8 uses size-change analysis, admitting receiver descent
+  with compensating growth elsewhere; unknown projection sizes require a
+  justified bound or rejection. The draft's fixed-argument rejection is withdrawn.
+- Const generics and derive generation remain later build follow-ups. New
+  litmus is paper coverage; this design change does not implement generics.
+
+- Correct the default-body example to require a static proof, and select
+  each trait application in a separately bounded helper in the associated-output
+  mismatch example. Their rejection outcomes and error codes are unchanged.
 
 ### Rust's spellings ([RFC 0004](design/rfcs/0004-rust-spellings.md))
 

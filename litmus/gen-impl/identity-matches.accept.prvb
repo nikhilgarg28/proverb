@@ -1,0 +1,15 @@
+//~ question: Does an implementation for its own identity meet a bound that asks for that identity?
+//~ spec: core.check.impl, gen.trait.logical
+//~ rfc: 0007
+
+use std::alloc::{AllocId};
+
+struct Owned<a: AllocId> { v: u32 }
+
+trait Tagged<by: AllocId> { fn tag(&self) -> u32; }
+
+impl<a: AllocId> Tagged<a> for Owned<a> { fn tag(&self) -> u32 { self.v } }
+
+fn ask<a: AllocId, T: Tagged<a>>(t: &T, of: &Owned<a>) -> u32 { t.tag() }
+
+fn same<a: AllocId>(x: &Owned<a>) -> u32 { ask(&x, &x) }

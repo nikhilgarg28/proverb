@@ -31,6 +31,7 @@ pub(crate) struct Types<'a> {
     pub sigs: &'a Sigs,
     pub names: &'a Names,
     pub local: Option<&'a proverb_types::ty::Interner>,
+    pub parameters: &'a [proverb_types::Generic],
 }
 
 impl Types<'_> {
@@ -45,6 +46,17 @@ impl Types<'_> {
         }
     }
 
+    fn list(&self, l: proverb_types::List) -> Vec<Ty> {
+        match self.local {
+            Some(local) => View {
+                global: &self.sigs.interner,
+                local,
+            }
+            .list(l)
+            .to_vec(),
+            None => self.sigs.interner.global_list(l).to_vec(),
+        }
+    }
     fn list_empty(&self, l: proverb_types::List) -> bool {
         match self.local {
             Some(local) => View {
@@ -60,6 +72,9 @@ impl Types<'_> {
     /// The core's type for a type, if the slice covers it.
     pub fn core_ty(&self, t: Ty) -> Option<CTy> {
         match self.kind(t) {
+            Kind::Int(t @ (IntTy::Usize | IntTy::Isize)) => {
+                Some(CTy::TargetInt(t.bits(self.sigs.target), t.signed()))
+            }
             Kind::Int(t) => Some(if t.signed() {
                 CTy::SInt(t.bits(self.sigs.target))
             } else {
@@ -68,19 +83,84 @@ impl Types<'_> {
             Kind::Bool => Some(CTy::Bool),
             Kind::Tuple(l) if self.list_empty(l) => Some(CTy::Unit),
             Kind::Never => Some(CTy::Unit),
-            Kind::Adt(id, l) if self.list_empty(l) => {
-                self.names.items.get(&id).map(|n| CTy::Named(n.clone()))
+            Kind::Param(i) => self
+                .parameters
+                .get(i as usize)
+                .map(|p| CTy::Param(p.name.clone())),
+            Kind::Associated(id, token, l) => {
+                let associated = self
+                    .sigs
+                    .traits
+                    .get(&id)?
+                    .associated
+                    .iter()
+                    .find(|a| a.token == token)?;
+                if associated.indexed {
+                    return None;
+                }
+                let parts = self.list(l);
+                Some(CTy::Assoc(
+                    self.names.items.get(&id)?.clone(),
+                    Box::new(self.core_ty(*parts.first()?)?),
+                    parts[1..]
+                        .iter()
+                        .map(|t| self.core_ty(*t))
+                        .collect::<Option<_>>()?,
+                    vec![],
+                    associated.name.clone(),
+                    vec![],
+                ))
+            }
+            Kind::Adt(id, l) => {
+                let name = self.names.items.get(&id)?.clone();
+                if self.sigs.adts[&id].generics.is_empty() {
+                    Some(CTy::Named(name))
+                } else {
+                    Some(CTy::Apply(
+                        name,
+                        self.list(l)
+                            .into_iter()
+                            .map(|t| self.core_ty(t))
+                            .collect::<Option<_>>()?,
+                        vec![],
+                    ))
+                }
             }
             _ => None,
         }
     }
 
+    pub fn application(
+        &self,
+        b: &proverb_types::items::TraitApplication,
+    ) -> Option<proverb_core::TraitApplication> {
+        Some(proverb_core::TraitApplication {
+            name: self.names.items.get(&b.interface)?.clone(),
+            receiver: self.core_ty(b.receiver)?,
+            types: b
+                .arguments
+                .iter()
+                .map(|t| self.core_ty(*t))
+                .collect::<Option<_>>()?,
+            indices: vec![],
+        })
+    }
     /// Whether a value of the type is used by value any number of times.
     fn copy(&self, t: Ty) -> bool {
         match self.kind(t) {
             Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Never => true,
             Kind::Tuple(l) => self.list_empty(l),
-            Kind::Adt(id, _) => self.sigs.adts.get(&id).is_some_and(|a| a.copy),
+            Kind::Param(i) => self.parameters.get(i as usize).is_some_and(|p| p.copy),
+            Kind::Associated(id, token, _) => self
+                .sigs
+                .traits
+                .get(&id)
+                .and_then(|tr| tr.associated.iter().find(|a| a.token == token))
+                .is_some_and(|a| a.copy),
+            Kind::Adt(id, l) => {
+                self.sigs.adts.get(&id).is_some_and(|a| a.copy)
+                    && self.list(l).into_iter().all(|t| self.copy(t))
+            }
             _ => false,
         }
     }
@@ -137,6 +217,9 @@ struct Lw<'a> {
     flows: Vec<(Opened, Vec<Opened>)>,
     /// the name in the source of each core name, for messages
     shown: HashMap<String, String>,
+    /// Prefix openings are checked by typed contract elaboration against entry
+    /// captures. Other positions fail closed until their captures are retained.
+    logical_rewrites: FastSet<u32>,
 }
 
 /// An alias, `let x = &p;` or `let x = &mut p;` (`values.alias`): in the
@@ -329,9 +412,35 @@ pub(crate) fn function(
         sigs: &checked.sigs,
         names,
         local: Some(&body.local),
+        parameters: &f.generics,
     };
-    if !f.generics.is_empty() {
-        return Err(ny(f.name_span, "a generic function", "a generic function"));
+    if f.generics
+        .iter()
+        .any(|p| p.kind != proverb_types::GenericKind::Type)
+    {
+        return Err(ny(
+            f.name_span,
+            "a generic function",
+            "a function with const or logical generic parameters",
+        ));
+    }
+    if let Some(span) = crate::pending_bounds(resolved, f.file, decl, true) {
+        return Err(ny(
+            span,
+            "this bound",
+            "a generic declaration with trait or associated-type requirements",
+        ));
+    }
+    if let Some(owner) = f.owner {
+        let owner = &checked.sigs.impls[owner.0 as usize];
+        let decl = resolved.world.file(owner.file).parsed.tree.node(owner.node);
+        if let Some(span) = crate::pending_bounds(resolved, owner.file, decl, true) {
+            return Err(ny(
+                span,
+                "this bound",
+                "a generic implementation with trait or associated-type requirements",
+            ));
+        }
     }
     let mut lw = Lw {
         resolved,
@@ -354,6 +463,17 @@ pub(crate) fn function(
         aliases: Vec::new(),
         flows: Vec::new(),
         shown: HashMap::default(),
+        logical_rewrites: if crate::logic::typed_postcondition(resolved, checked, id) {
+            decl.child(K::Block)
+                .into_iter()
+                .flat_map(|b| b.children())
+                .filter(|n| !n.is_token())
+                .take_while(|n| crate::logic::entry_proof_statement(*n))
+                .map(|n| n.index())
+                .collect()
+        } else {
+            FastSet::default()
+        },
     };
     let mut params = Vec::new();
     let core_mode = |m: Mode| match m {
@@ -361,8 +481,7 @@ pub(crate) fn function(
         Mode::Shr => proverb_core::Mode::Shr,
         Mode::Mut => proverb_core::Mode::Mut,
     };
-    if let (Some((mode, tok)), Some(owner)) = (f.receiver, f.owner) {
-        let ty = checked.sigs.impls[owner.0 as usize].self_ty;
+    if let (Some((mode, tok)), Some(ty)) = (f.receiver, f.self_ty) {
         let span = tree.node(tok).span();
         let ty = lw.core_ty(ty, span)?;
         let name = lw.declare(tok, "self");
@@ -407,24 +526,30 @@ pub(crate) fn function(
     if let Some(n) = decl.child(K::Needs) {
         lw.contract(n, &mut needs_p)?;
     }
-    if let Some(g) = decl.child(K::Gives) {
+    if let Some(g) = decl.child(K::Gives)
+        && !crate::logic::typed_postcondition(resolved, checked, id)
+    {
         lw.contract(g, &mut gives_p)?;
     }
-    let block = decl
-        .child(K::Block)
-        .ok_or_else(|| ny(f.name_span, "no body", "a function with no body"))?;
-    let unit = matches!(ret, CTy::Unit);
-    let value = lw.block_value(block)?;
-    if let Some(v) = value {
-        let v = if unit { Operand::Unit } else { v };
-        lw.returning(block_end(block))?;
-        lw.emit(Stmt::Ret(v, Vec::new()));
+    let block = decl.child(K::Block);
+    if block.is_none() && f.trait_owner.is_none() {
+        return Err(ny(f.name_span, "no body", "a function with no body"));
+    }
+    if let Some(block) = block {
+        let unit = matches!(ret, CTy::Unit);
+        let value = lw.block_value(block)?;
+        if let Some(v) = value {
+            let v = if unit { Operand::Unit } else { v };
+            lw.returning(block_end(block))?;
+            lw.emit(Stmt::Ret(v, Vec::new()));
+        }
     }
     let stmts = lw.blocks.pop().unwrap_or_default();
     let _ = id;
     Ok(FnDecl {
         lresults: Vec::new(),
         ret_mode: proverb_core::Mode::Val,
+        typed_postcondition: None,
         linkage: crate::linkage(decl, f.vis, &f.name),
         name: names.fns[&id].clone(),
         params,
@@ -434,7 +559,7 @@ pub(crate) fn function(
         ret,
         gives: Vec::new(),
         gives_p,
-        body: Some(Stmt::Block(stmts)),
+        body: block.map(|_| Stmt::Block(stmts)),
     })
 }
 
@@ -876,14 +1001,12 @@ impl<'a> Lw<'a> {
         }
         // a whole alias moved out holds nothing to read until it is given
         // a value again
-        if !self.aliases.is_empty()
-            && let Some(from) = self.opened.get(root(&p)).and_then(|m| m.get(WHOLE))
-        {
+        if let Some(from) = self.opened.get(root(&p)).and_then(|m| m.get(WHOLE)) {
             let x = self.source_name(root(&p));
             return Err(Box::new(crate::codes::used_moved(&x, at, *from)));
         }
         match &p {
-            Place::Loc(x) if !copy && self.alias_of(x).is_some() => {
+            Place::Loc(x) if !copy && (self.alias_of(x).is_some() || self.borrowed.contains(x)) => {
                 self.whole(x, at)?;
                 self.opened.insert(
                     x.clone(),
@@ -1002,7 +1125,12 @@ impl<'a> Lw<'a> {
             };
             let n = i128::from_str_radix(digits, radix)
                 .map_err(|_| ny(e.span(), "here", "this integer literal"))?;
-            return Ok(Operand::Integer(
+            let constructor = if matches!(t, IntTy::Usize | IntTy::Isize) {
+                Operand::TargetInteger
+            } else {
+                Operand::Integer
+            };
+            return Ok(constructor(
                 t.bits(self.checked.sigs.target),
                 t.signed(),
                 (-n).to_string(),
@@ -1061,7 +1189,12 @@ impl<'a> Lw<'a> {
                 if t == IntTy::U32 {
                     Ok(Operand::Nat(n))
                 } else {
-                    Ok(Operand::Integer(
+                    let constructor = if matches!(t, IntTy::Usize | IntTy::Isize) {
+                        Operand::TargetInteger
+                    } else {
+                        Operand::Integer
+                    };
+                    Ok(constructor(
                         t.bits(self.checked.sigs.target),
                         t.signed(),
                         n.to_string(),
@@ -1084,11 +1217,7 @@ impl<'a> Lw<'a> {
             K::MatchExpr => self.match_expr(e, Some(dst)),
             K::Block => {
                 self.open();
-                let v = self.block_value(e)?;
-                let ended = v.is_none();
-                if let Some(v) = v {
-                    self.emit(Stmt::Assign(dst, RVal::Use(v)));
-                }
+                let ended = self.block_into(e, dst)?;
                 let b = self.close(ended);
                 self.emit(b);
                 Ok(())
@@ -1255,6 +1384,12 @@ impl<'a> Lw<'a> {
     }
 
     fn fn_called(&self, call: Node<'_>) -> Option<(FnId, &'a FnSig)> {
+        if let Some(selected) = self.body.calls.get(&call.index()) {
+            return Some((
+                selected.function,
+                &self.checked.sigs.fns[selected.function.0 as usize],
+            ));
+        }
         let callee = first_expr(call)?;
         if callee.kind() != K::PathExpr {
             return None;
@@ -1314,6 +1449,20 @@ impl<'a> Lw<'a> {
 
     fn call(&mut self, e: Node<'a>) -> R<RVal> {
         let callee = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this call"))?;
+        let path_segments: Vec<_> = callee
+            .children()
+            .filter(|n| n.kind() == K::PathSeg)
+            .collect();
+        if path_segments.iter().enumerate().any(|(i, n)| {
+            n.child(K::GenericArgs).is_some()
+                && (i + 1 != path_segments.len() || !self.body.calls.contains_key(&e.index()))
+        }) {
+            return Err(ny(
+                callee.span(),
+                "explicit type arguments",
+                "a call whose explicit generic arguments have not been retained by type checking",
+            ));
+        }
         // `assert(c)`, of `std::ops`
         if callee.kind() == K::PathExpr
             && let Some(last) = segments(callee).last().copied()
@@ -1348,7 +1497,15 @@ impl<'a> Lw<'a> {
             for a in args {
                 ops.push(self.operand(a)?);
             }
-            return Ok(RVal::Enum(enum_name, variant, ops));
+            return if self.checked.sigs.adts[&id].generics.is_empty() {
+                Ok(RVal::Enum(enum_name, variant, ops))
+            } else {
+                Ok(RVal::Variant(
+                    self.core_ty(self.ty_of(e)?, e.span())?,
+                    variant,
+                    ops,
+                ))
+            };
         }
         let (fid, f) = self.fn_called(e).ok_or_else(|| {
             ny(
@@ -1360,11 +1517,109 @@ impl<'a> Lw<'a> {
         self.not_std(fid, callee.span())?;
         let modes = Self::modes_of(f);
         let args = self.args(e, &modes)?;
+        if !f.generics.is_empty()
+            || f.trait_owner.is_some()
+            || f.owner
+                .is_some_and(|i| self.checked.sigs.impls[i.0 as usize].interface.is_some())
+        {
+            let call = self.body.calls.get(&e.index()).ok_or_else(|| {
+                ny(
+                    e.span(),
+                    "called here",
+                    "a generic call without retained type arguments",
+                )
+            })?;
+            return Ok(RVal::Instance(
+                self.call_target(call, e.span())?,
+                args,
+                vec![],
+                vec![],
+            ));
+        }
         Ok(RVal::Call(
             self.tys.names.fns[&fid].clone(),
             args,
             Vec::new(),
             Vec::new(),
+        ))
+    }
+
+    fn call_target(&self, call: &proverb_types::BodyCall, at: Span) -> R<proverb_core::CallTarget> {
+        use proverb_core::{CallTarget, TraitApplication};
+        let f = &self.checked.sigs.fns[call.function.0 as usize];
+        let types = call
+            .arguments
+            .iter()
+            .map(|t| self.core_ty(*t, at))
+            .collect::<R<Vec<_>>>()?;
+        if let Some(id) = f.trait_owner {
+            let tr = &self.checked.sigs.traits[&id];
+            let outer = 1 + tr.generics.len();
+            if types.len() < outer {
+                return Err(ny(at, "here", "a trait call with incomplete arguments"));
+            }
+            return Ok(CallTarget::Member(
+                Box::new(TraitApplication {
+                    name: self.tys.names.items[&id].clone(),
+                    receiver: types[0].clone(),
+                    types: types[1..outer].to_vec(),
+                    indices: vec![],
+                }),
+                f.name.clone(),
+                types[outer..].to_vec(),
+                vec![],
+            ));
+        }
+        if let Some(id) = f.owner {
+            let d = &self.checked.sigs.impls[id.0 as usize];
+            if let Some((Def::Item(tr), _)) = &d.interface {
+                let lw = Types {
+                    sigs: self.tys.sigs,
+                    names: self.tys.names,
+                    local: None,
+                    parameters: &f.generics,
+                };
+                let subst = proverb_core::generics::substitute::Substitution {
+                    types: f
+                        .generics
+                        .iter()
+                        .map(|g| g.name.clone())
+                        .zip(types.clone())
+                        .collect(),
+                    ..Default::default()
+                };
+                let receiver = lw
+                    .core_ty(d.self_ty)
+                    .ok_or_else(|| ny(at, "here", "this implementation receiver"))?;
+                let args = d
+                    .interface_args
+                    .as_ref()
+                    .ok_or_else(|| ny(at, "here", "logical trait arguments"))?;
+                let args = args
+                    .iter()
+                    .map(|t| {
+                        lw.core_ty(*t)
+                            .map(|t| subst.ty(&t))
+                            .ok_or_else(|| ny(at, "here", "this trait argument"))
+                    })
+                    .collect::<R<Vec<_>>>()?;
+                return Ok(CallTarget::Member(
+                    Box::new(TraitApplication {
+                        name: self.tys.names.items[tr].clone(),
+                        receiver: subst.ty(&receiver),
+                        types: args,
+                        indices: vec![],
+                    }),
+                    f.name.clone(),
+                    types[d.generics.len()..].to_vec(),
+                    vec![],
+                ));
+            }
+        }
+        Ok(CallTarget::Function(
+            self.tys.names.fns[&call.function].clone(),
+            types,
+            vec![],
         ))
     }
 
@@ -1375,29 +1630,17 @@ impl<'a> Lw<'a> {
             .skip_while(|c| c.kind() != K::Dot)
             .find(|c| c.kind() == K::Ident)
             .ok_or_else(|| ny(e.span(), "here", "this call"))?;
-        let rty = self.ty_of(recv)?;
-        let Kind::Adt(adt, _) = self.tys.kind(rty) else {
-            return Err(ny(
-                name_tok.span(),
-                "here",
-                "a method of a type other than the program's structs and enums",
-            ));
-        };
         let sigs = &self.checked.sigs;
-        let name = name_tok.text(self.text);
-        let found = sigs
-            .impls_of
-            .get(&adt)
-            .into_iter()
-            .flatten()
-            .flat_map(|i| sigs.impls[i.0 as usize].methods.iter())
-            .find(|f| sigs.fns[f.0 as usize].name == name)
-            .copied()
+        let found = self
+            .body
+            .calls
+            .get(&e.index())
+            .map(|c| c.function)
             .ok_or_else(|| {
                 ny(
                     name_tok.span(),
                     "here",
-                    "a method the program does not declare",
+                    "a method without retained checked declaration identity",
                 )
             })?;
         self.not_std(found, name_tok.span())?;
@@ -1409,6 +1652,25 @@ impl<'a> Lw<'a> {
         let rest: Vec<Node<'a>> = e.child(K::Args).map(exprs).unwrap_or_default();
         for (a, p) in rest.into_iter().zip(&f.params) {
             args.push(self.arg(a, p.mode)?);
+        }
+        if !f.generics.is_empty()
+            || f.trait_owner.is_some()
+            || f.owner
+                .is_some_and(|i| self.checked.sigs.impls[i.0 as usize].interface.is_some())
+        {
+            let call = self.body.calls.get(&e.index()).ok_or_else(|| {
+                ny(
+                    e.span(),
+                    "called here",
+                    "a generic method without retained type arguments",
+                )
+            })?;
+            return Ok(RVal::Instance(
+                self.call_target(call, e.span())?,
+                args,
+                vec![],
+                vec![],
+            ));
         }
         Ok(RVal::Call(
             self.tys.names.fns[&found].clone(),
@@ -1465,7 +1727,11 @@ impl<'a> Lw<'a> {
             .filter(|f| !f.logical)
             .filter_map(|f| given.remove(&f.name).map(|v| (f.name.clone(), v)))
             .collect();
-        Ok(RVal::Struct(name, fields))
+        if adt.generics.is_empty() {
+            Ok(RVal::Struct(name, fields))
+        } else {
+            Ok(RVal::Construct(self.core_ty(ty, e.span())?, fields))
+        }
     }
 
     fn unit_variant(&mut self, e: Node<'a>) -> R<RVal> {
@@ -1485,7 +1751,15 @@ impl<'a> Lw<'a> {
                 let variant = self.checked.sigs.adts[&id].variants[v as usize]
                     .name
                     .clone();
-                Ok(RVal::Enum(enum_name, variant, Vec::new()))
+                if self.checked.sigs.adts[&id].generics.is_empty() {
+                    Ok(RVal::Enum(enum_name, variant, Vec::new()))
+                } else {
+                    Ok(RVal::Variant(
+                        self.core_ty(self.ty_of(e)?, e.span())?,
+                        variant,
+                        Vec::new(),
+                    ))
+                }
             }
             _ => Err(ny(
                 e.span(),
@@ -1496,6 +1770,51 @@ impl<'a> Lw<'a> {
     }
 
     // ---- statements --------------------------------------------------------
+
+    /// A value block computes its tail directly into the destination. This
+    /// retains terminal control flow instead of inserting an extra result
+    /// transfer after a join. Alias cleanup still follows value extraction.
+    fn block_into(&mut self, block: Node<'a>, dst: Place) -> R<bool> {
+        let stmts: Vec<_> = block.children().filter(|c| !c.is_token()).collect();
+        let tail = stmts
+            .last()
+            .copied()
+            .filter(|s| s.kind() == K::ExprStmt && s.child(K::Semi).is_none());
+        for s in &stmts {
+            if tail.is_some_and(|t| t.index() == s.index()) {
+                break;
+            }
+            if !self.statement(*s)? {
+                return Ok(true);
+            }
+        }
+        match tail.and_then(first_expr) {
+            Some(e) => {
+                let ty = self.ty_of(e)?;
+                if matches!(self.tys.kind(ty), Kind::Never) {
+                    self.effect(e)?;
+                    return Ok(true);
+                }
+                let depth = self.scopes.len();
+                if self.aliases.iter().any(|a| a.depth >= depth) {
+                    let value = self.operand(e)?;
+                    let value = self.unalias(value, ty, depth, e.span())?;
+                    self.release(depth, block_end(block), true)?;
+                    self.aliases.retain(|a| a.depth < depth);
+                    self.emit(Stmt::Assign(dst, RVal::Use(value)));
+                } else {
+                    self.compute_into(e, dst)?;
+                }
+            }
+            None => {
+                let depth = self.scopes.len();
+                self.release(depth, block_end(block), true)?;
+                self.aliases.retain(|a| a.depth < depth);
+                self.emit(Stmt::Assign(dst, RVal::Use(Operand::Unit)));
+            }
+        }
+        Ok(false)
+    }
 
     /// The statements of a block, and its value: `None` when every path
     /// leaves it by `return`, `break` or `continue`.
@@ -1541,6 +1860,7 @@ impl<'a> Lw<'a> {
     /// A statement; whether control can reach the end of it.
     fn statement(&mut self, s: Node<'a>) -> R<bool> {
         match s.kind() {
+            _ if self.logical_rewrites.contains(&s.index()) => Ok(true),
             K::FnItem => Ok(true),
             K::LetStmt => {
                 self.let_stmt(s)?;
@@ -1970,14 +2290,12 @@ impl<'a> Lw<'a> {
                 )));
             }
             self.deferred.insert(decl, Given::Yes(e.span()));
-        } else if !self.aliases.is_empty()
-            && self
-                .opened
-                .get(&x)
-                .is_some_and(|m| m.len() == 1 && m.contains_key(WHOLE))
+        } else if self
+            .opened
+            .get(&x)
+            .is_some_and(|m| m.len() == 1 && m.contains_key(WHOLE))
         {
-            // an alias moved out as a whole holds a value again
-            // (`values.alias.fixed`)
+            // A mutable parameter or alias moved out as a whole is restored.
             self.opened.remove(&x);
         } else {
             // the old value is dropped, a use of the place as a whole

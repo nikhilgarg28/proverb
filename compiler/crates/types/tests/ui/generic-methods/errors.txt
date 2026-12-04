@@ -1,0 +1,173 @@
+error[P0200]: expected `<T as Family<bool>>::Out`, found `<T as Family<u32>>::Out`
+ --> app/associated.prvb:4:117
+  |
+4 | fn different_arguments<T: Family<u32> + Family<bool>>(value: <T as Family<u32>>::Out) -> <T as Family<bool>>::Out { value }
+  |                                                                                          ------------------------ the function returns `<T as Family<bool>>::Out`
+  |                                                                                                                     ^^^^^ this is `<T as Family<u32>>::Out`
+
+error[P0200]: expected `<U as Family<u32>>::Out`, found `<T as Family<u32>>::Out`
+ --> app/associated.prvb:5:117
+  |
+5 | fn different_receivers<T: Family<u32>, U: Family<u32>>(value: <T as Family<u32>>::Out) -> <U as Family<u32>>::Out { value }
+  |                                                                                           ----------------------- the function returns `<U as Family<u32>>::Out`
+  |                                                                                                                     ^^^^^ this is `<T as Family<u32>>::Out`
+
+error[P0200]: expected `bool`, found `u32`
+ --> app/associated_methods.prvb:5:58
+  |
+5 | fn wrong<T: Output>(value: <T as Output>::Out) -> bool { value.into_u32() }
+  |                                                   ---- the function returns `bool`
+  |                                                          ^^^^^^^^^^^^^^^^ this is `u32`
+
+error[P0203]: no declared bound of `<T as NoRead>::Out` supplies the method `into_u32`
+ --> app/associated_methods.prvb:6:65
+  |
+6 | fn missing<T: NoRead>(value: <T as NoRead>::Out) -> u32 { value.into_u32() }
+  |                                                                 ^^^^^^^^ method is unavailable
+  |
+  = generic bodies use only their declared trait evidence
+help: add the trait bound that declares this method
+
+error[P0200]: expected `<U as ShortFamily<u32>>::Out`, found `<T as ShortFamily<u32>>::Out`
+ --> app/associated_short.prvb:7:79
+  |
+7 | fn wrong<T: ShortFamily<u32>, U: ShortFamily<u32>>(value: T::Out) -> U::Out { value }
+  |                                                                      ------ the function returns `<U as ShortFamily<u32>>::Out`
+  |                                                                               ^^^^^ this is `<T as ShortFamily<u32>>::Out`
+
+error[P0219]: more than one declared trait application supplies the associated type `Out`
+ --> app/associated_short.prvb:9:65
+  |
+9 | fn ambiguous<T: ShortFamily<u32> + ShortFamily<bool>>(value: T::Out) { }
+  |                                                                 ^^^ ambiguous associated type
+help: write a qualified type naming the receiver and complete trait application
+
+error[P0203]: no declared trait application supplies the associated type `Out`
+  --> app/associated_short.prvb:11:25
+   |
+11 | fn missing<T>(value: T::Out) { }
+   |                         ^^^ associated type is unavailable
+help: declare the trait bound that supplies this associated type
+
+error[P0238]: a general blanket implementation is not permitted
+ --> app/blanket.prvb:2:1
+  |
+2 | impl<T> Marker for T { }
+  | ^^^^ the receiver is an unconstrained type parameter
+  |
+  = bounds do not make a general blanket implementation legal
+help: implement the trait for an explicit receiver type, such as `Wrapper<T>`
+
+error[P0201]: `Copy` takes no type or logical arguments
+ --> app/class_arguments.prvb:1:31
+  |
+1 | trait BadCopy { type Out: Copy<u32>; }
+  |                               ^^^^^ arguments supplied to a compiler-known class
+help: write `Copy` without arguments
+
+error[P0201]: `Discard` takes no type or logical arguments
+ --> app/class_arguments.prvb:2:38
+  |
+2 | trait BadDiscard { type Out: ?Discard<u32>; }
+  |                                      ^^^^^ arguments supplied to a compiler-known class
+help: write `Discard` without arguments
+
+error[P0201]: `Copy` takes no type or logical arguments
+ --> app/class_arguments.prvb:3:19
+  |
+3 | fn generic<T: Copy<u32>>(value: T) -> T { value }
+  |                   ^^^^^ arguments supplied to a compiler-known class
+help: write `Copy` without arguments
+
+error[P0201]: `Copy` takes no type or logical arguments
+ --> app/class_arguments.prvb:4:19
+  |
+4 | struct Bad<T: Copy<u32>> { value: T }
+  |                   ^^^^^ arguments supplied to a compiler-known class
+help: write `Copy` without arguments
+
+error[P0201]: `Copy` takes no type or logical arguments
+ --> app/class_arguments.prvb:5:38
+  |
+5 | trait BadLogicalCopy { type Out: Copy(7); }
+  |                                      ^^^ arguments supplied to a compiler-known class
+help: write `Copy` without arguments
+
+error[P0201]: `Discard` takes no type or logical arguments
+ --> app/class_arguments.prvb:6:45
+  |
+6 | trait BadLogicalDiscard { type Out: ?Discard(7); }
+  |                                             ^^^ arguments supplied to a compiler-known class
+help: write `Discard` without arguments
+
+error[P0201]: `Copy` takes no type or logical arguments
+ --> app/class_arguments.prvb:7:25
+  |
+7 | fn logical_class<T: Copy(7)>(value: T) -> T { value }
+  |                         ^^^ arguments supplied to a compiler-known class
+help: write `Copy` without arguments
+
+error[P0200]: expected `bool`, found `u32`
+ --> app/concrete.prvb:6:39
+  |
+6 | fn wrong_result(x: &Number) -> bool { x.get() }
+  |                                ---- the function returns `bool`
+  |                                       ^^^^^^^ this is `u32`
+
+error[P0219]: `Ambiguous` has 2 methods named `get`
+  --> app/concrete.prvb:10:33
+   |
+ 1 | trait Value { fn get(&self) -> u32 { 42 } }
+   |                  --- from the implementation of `Value`
+ 2 | trait Other { fn get(&self) -> bool { true } }
+   |                  --- from the implementation of `Other`
+...
+10 | fn ambiguous(x: &Ambiguous) { x.get(); }
+   |                                 ^^^ which one is meant is not known
+help: write a fully qualified call naming the receiver type and the intended trait application
+
+error[P0200]: expected `u32`, found `bool`
+  --> app/concrete.prvb:15:50
+   |
+11 | trait Factory<A> { fn keep(&self, value: A) -> A { value } }
+   |                                          - the parameter `value` is `u32`
+...
+15 | fn wrong_argument(x: &Wrap<u32>) -> u32 { x.keep(true) }
+   |                                                  ^^^^ this is `bool`
+
+error[P0200]: expected `bool`, found `u32`
+ --> app/main.prvb:3:44
+  |
+3 | fn wrong_result<T: Value>(x: &T) -> bool { x.get() }
+  |                                     ---- the function returns `bool`
+  |                                            ^^^^^^^ this is `u32`
+
+error[P0203]: no declared bound of `T` supplies the method `get`
+ --> app/main.prvb:4:39
+  |
+4 | fn missing_bound<T>(x: &T) -> u32 { x.get() }
+  |                                       ^^^ method is unavailable
+  |
+  = generic bodies use only their declared trait evidence
+help: add the trait bound that declares this method
+
+error[P0203]: the qualified method `keep` has no unique declared trait evidence
+ --> app/qualified.prvb:8:51
+  |
+8 | fn missing<T>(n: &T) -> u32 { <T as Family<u32>>::keep(&n, 42) }
+  |                                                   ^^^^ method is unavailable
+help: declare the required trait bound or provide its unique implementation
+
+error[P0200]: expected `bool`, found `u32`
+ --> app/qualified.prvb:9:39
+  |
+9 | fn wrong_result(n: &Number) -> bool { <Number as Family<u32>>::keep(&n, 42) }
+  |                                ---- the function returns `bool`
+  |                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this is `u32`
+
+error[P0201]: this trait takes 1 type arguments, and 0 are given
+  --> app/qualified.prvb:10:48
+   |
+10 | fn wrong_count(n: &Number) -> u32 { <Number as Family>::keep(&n, 42) }
+   |                                                ^^^^^^ wrong number of trait arguments
+

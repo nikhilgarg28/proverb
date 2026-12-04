@@ -1,0 +1,22 @@
+use std::logical::ModelOf;
+trait ModelIdentity {
+    logic fn identity(value: ModelOf<Self>) -> ModelOf<Self>;
+    logic fn forward(value: ModelOf<Self>) -> ModelOf<Self> { Self::identity(value) }
+}
+impl ModelIdentity for u32 { logic fn identity(value: Nat) -> Nat { value } }
+impl ModelIdentity for bool { logic fn identity(value: bool) -> bool { value } }
+logic fn model_helper<T: ModelIdentity>(value: ModelOf<T>) -> ModelOf<T> { T::forward(value) }
+logic fn natural(value: Nat) -> Nat { model_helper<u32>(value) }
+logic fn boolean(value: bool) -> bool { model_helper<bool>(value) }
+trait Relation {
+    logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));
+    logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }
+}
+impl Relation for u32 {
+    logic fn rel(a: Nat, b: Nat) -> Prop { a === b }
+    logic fn keep(a: Nat, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { proof }
+}
+logic fn helper<T: Relation>(a: ModelOf<T>, proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }
+logic fn concrete(a: Nat, proof: @(u32::rel(a,a))) -> @(u32::rel(a,a)) { helper<u32>(a,proof) }
+fn main() -> u32 { 42 }

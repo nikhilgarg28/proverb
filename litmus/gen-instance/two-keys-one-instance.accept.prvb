@@ -1,0 +1,22 @@
+//~ question: Is a reference type a type argument, with uses at two different lifetime keys served alike?
+//~ spec: elab.generic.identity, elab.specialize, core.check.instance
+//~ rfc: 0007
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn id<T>(x: T) -> T { x }
+
+fn first<j: Lifetime, k: Lifetime>(a: Ref<j, u32>, b: Ref<k, u32>) -> Ref<j, u32> {
+    let _b = id(b);
+    id(a)
+}
+
+fn main() -> u32 {
+    let x = 4u32;
+    let y = 5u32;
+    using a = x.lend();
+    using b = y.lend();
+    let r = first(a, b);
+    *r
+}
+

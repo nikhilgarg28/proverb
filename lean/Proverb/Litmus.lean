@@ -1253,8 +1253,8 @@ def _root_.Proverb.Outcome.isStuck : Outcome → Bool
   | .stuck _ => true
   | _ => false
 
-def runTest (t : Test) : Report :=
-  { test := t, verdict := checkProgram t.prog, outcome := runMain t.prog }
+def runTest (t : Test) (kernelEnvironment : Option Lean.Environment := none) : Report :=
+  { test := t, verdict := checkProgram t.prog kernelEnvironment, outcome := runMain t.prog }
 
 /-- A test passes when the checker gives the required verdict and, if the
 program is accepted, running it is not stuck and gives the expected result. -/

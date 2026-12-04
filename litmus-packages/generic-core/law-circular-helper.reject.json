@@ -1,0 +1,17 @@
+{
+  "question": "Is a logical law forbidden from proving itself through a generic helper?",
+  "spec": [
+    "core.check.generic-logic",
+    "core.check.trait"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "trait Bad { logic fn bad() -> @(False); }\nlogic fn helper<T: Bad>() -> @(False) { T::bad() }\nstruct S {}\nimpl Bad for S { logic fn bad() -> @(False) { helper<S>() } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "logical definition depends on itself"
+  }
+}

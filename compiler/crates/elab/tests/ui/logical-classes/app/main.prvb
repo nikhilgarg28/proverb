@@ -1,0 +1,5 @@
+trait Truth { logic fn law(n: Nat) -> @(n === n); }
+#[derive(!Discard)] struct S {}
+impl Truth for S { logic fn law(n: Nat) -> @(n === n) { _ } }
+logic fn check<T: Truth>(n: Nat) -> @(n === n) { T::law(n) }
+logic fn concrete(n: Nat) -> @(n === n) { check<S>(n) }

@@ -1,0 +1,8 @@
+pub struct HiddenOnly {}
+pub struct VisibleChoice {}
+trait Hidden { type Out; }
+impl Hidden for HiddenOnly { type Out = u32; }
+impl Hidden for VisibleChoice { type Out = bool; }
+
+pub trait Visible { type Out; }
+impl Visible for VisibleChoice { type Out = u32; }

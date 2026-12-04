@@ -65,3 +65,18 @@ identity. Logical signed division/remainder use explicit checked definitions
 corresponding to Lean `Int.tdiv`/`Int.tmod`, not ambient notation or a new
 axiom. Differential tests are evidence, not a preservation proof. These
 obligations are not claimed discharged by the specification PR.
+
+## Generic reconciliation obligations
+
+RFC 0007 adds no trusted operation or axiom. Generic bodies, laws, logical
+members and defaults are checked under declared evidence; indirect dispatch
+must not let a law justify itself. Independent frontend/core coherence and
+termination checks remain implementation obligations. Intrinsic metadata
+validates the binding to an already authorized primitive and its contract;
+it is not a global admission table for explicitly trusted assumptions.
+Dictionary lowering and specialization are post-check transformations in
+the existing trusted compiler/erasure preservation boundary; this record
+does not claim them proved or production-rechecked. Both strategies must preserve
+contracts, logical equalities, declaration identity and runtime layouts.
+Proof erasure and agreement on differential tests do not prove preservation.
+These obligations remain open in core-generics-reconciliation.md.

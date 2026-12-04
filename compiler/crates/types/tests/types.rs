@@ -321,3 +321,32 @@ fn name_binding_litmus_frontend_verdicts() {
         }
     }
 }
+
+#[test]
+fn generic_call_requirements_are_checked_with_and_without_body_retention() {
+    let source = include_str!("ui/generic-requirements/app/main.prvb");
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    for checked in [check(&resolved, 1), check_with_locals(&resolved, 8)] {
+        let diagnostics: Vec<_> = checked.files.iter().flat_map(|f| &f.diags).collect();
+        assert_eq!(diagnostics.len(), 12, "{}", checked.render(&resolved));
+        assert_eq!(
+            diagnostics
+                .iter()
+                .filter(|d| d.code == codes::GENERIC_REQUIREMENT)
+                .count(),
+            11
+        );
+        assert_eq!(
+            diagnostics
+                .iter()
+                .filter(|d| d.code == codes::LITERAL_RANGE)
+                .count(),
+            1
+        );
+        let shown = checked.render(&resolved);
+        for name in ["u64", "Wrap<u32>", "MoveOnly", "Linear", "NeedsMarker<u32>"] {
+            assert!(shown.contains(name), "{shown}");
+        }
+    }
+}

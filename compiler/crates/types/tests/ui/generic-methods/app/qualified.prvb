@@ -1,0 +1,10 @@
+trait Family<A> { fn keep(&self, value: A) -> A { value } }
+struct Number { }
+impl Family<u32> for Number { }
+impl Family<bool> for Number { }
+fn first(n: &Number) -> u32 { <Number as Family<u32>>::keep(&n, 42) }
+fn second(n: &Number) -> bool { <Number as Family<bool>>::keep(&n, true) }
+fn generic<T: Family<u32> + Family<bool>>(n: &T) -> u32 { <T as Family<u32>>::keep(&n, 42) }
+fn missing<T>(n: &T) -> u32 { <T as Family<u32>>::keep(&n, 42) }
+fn wrong_result(n: &Number) -> bool { <Number as Family<u32>>::keep(&n, 42) }
+fn wrong_count(n: &Number) -> u32 { <Number as Family>::keep(&n, 42) }

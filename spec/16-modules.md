@@ -240,10 +240,14 @@ callable in a file that imports the module declaring the trait, or
 where that trait is in the prelude.
 
 r[mod.method.clash]
-Two own methods of a type with one name are an error at the later
-implementation. A call that could mean an own method or an outside method,
-or either of two outside methods, is an error at the call. Either is
-resolved by writing `Trait::method(x, ..)`.
+Duplicate ordinary own methods are rejected at the later declaration.
+Members of distinct trait applications retain that application identity,
+including when implemented in the type's own module. A short call is
+rejected when receiver information, visible declarations and declared
+bounds leave multiple candidates. A qualified call such as
+`<S as Family<u32>>::make()` selects a trait application subject to the
+ordinary visibility, coherence and bound checks. It does not repair
+duplicate ordinary methods or overlapping implementations.
 
 ## Dependencies
 
@@ -253,15 +257,17 @@ not: if package `a` uses package `b`, then `b` does not use `a`, directly or
 through others.
 
 r[mod.check]
-Every item is checked against the declarations of the items it uses and
-never against their bodies, in the same file or elsewhere. A change to a
-body rechecks nothing else.
+An item is checked against declarations, except for explicitly opened logical
+bodies authorized under chapter 22. A body change invalidates proofs depending
+on that opening; ordinary calls to unchanged signatures do not cause rechecking.
+This is a proposed revision under RFC 0008.
 
 r[mod.declaration.complete]
-Everything about an item that other code can depend on is in its
-declaration: its types, contract, class, visibility, and for a type its
-fields, layout and model. Nothing is inferred from a body and made
-visible outside it.
+An item's exported guarantees come from its declaration: types, contract,
+class, visibility and, for a type, fields, layout and model. A proof may
+add a local body dependency through an authorized explicit opening under
+chapter 22; this does not add an inferred guarantee to the item's public
+signature. This is a proposed revision under RFC 0008.
 
 r[mod.signature]
 A package has a signature: the declarations of its `pub` items, with the

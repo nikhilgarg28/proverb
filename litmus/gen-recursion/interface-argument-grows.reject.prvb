@@ -1,0 +1,17 @@
+//~ question: Is growth seen when it passes through a trait's own type argument on a bound?
+//~ spec: gen.recursion
+//~ rfc: 0007
+
+struct Wrap<T> { v: T }
+
+trait Step<A> { fn step(&self, x: A) -> u32; }
+
+struct Runner {}
+
+impl<T> Step<T> for Runner {
+    fn step(&self, x: T) -> u32 {
+        again(Wrap { v: x }, &self) //~ error[P0237]: step at T needs again<Wrap<T>, Runner>, which needs step at Wrap<T>, without end
+    }
+}
+
+fn again<T, S: Step<T>>(x: T, s: &S) -> u32 { s.step(x) }

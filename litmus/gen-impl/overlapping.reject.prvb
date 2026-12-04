@@ -1,0 +1,10 @@
+//~ question: Are two implementations of one trait rejected when some type is an instance of both?
+//~ spec: core.check.impl, gen.impl.coherence
+//~ rfc: 0007
+
+struct Wrap<T> { v: T }
+
+trait Tag { fn tag(&self) -> u32; }
+
+impl<T> Tag for Wrap<T> { fn tag(&self) -> u32 { 0 } }
+impl Tag for Wrap<u32> { fn tag(&self) -> u32 { 1 } } //~ error[P0235]: Wrap<u32> already has an implementation of Tag

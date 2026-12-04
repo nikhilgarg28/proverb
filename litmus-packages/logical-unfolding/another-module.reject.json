@@ -1,0 +1,19 @@
+{
+  "question": "Does a parent implementation lack reciprocal permission to open a child-defined body?",
+  "spec": [
+    "logic.unfold.context",
+    "logic.unfold.lookup",
+    "logic.unfold.diagnostic"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/a/main.prvb": "pub struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\n",
+    "app/main.prvb": "use app::a::S;\nimpl S { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using unfold!(S::p(n)); _ } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "different implementation context"
+  }
+}

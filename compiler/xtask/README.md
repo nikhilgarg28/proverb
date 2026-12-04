@@ -26,3 +26,37 @@ once, not once per program. Skip entries retain signature comparison by
 default; an optional `include_root` flag reports a signature that is itself
 unsupported. All omissions are counted. This comparison is not a proof of
 source-to-core preservation.
+
+Reference comparison retains diagnostic multiplicity: two independent errors
+with the same code on one line must appear twice in each result. A set of code
+and line pairs would hide a checker that silently drops the second error.
+
+`diff-proof --fuzz N` checks the same typed proof request in the independent Rust
+kernel and Lean's actual kernel, after `cd lean && lake build proof-kernel`.
+It includes N generated derivations/mutations and N arbitrary dependent terms,
+plus boundary cases. Input/output remain under `compiler/target/proof-kernel`
+for diagnosis. Missing executables, truncated output and any disagreement fail;
+no unsupported subset is silently dropped. The current vocabulary and remaining
+source/core integration are documented in `crates/core/PROOF_KERNEL.md`.
+
+`diff-unfolding` compares the frontend's module/receiver body-access policy with
+`Reference.Unfolding`, after `cd lean && lake build reference`. It exhausts the
+caller/owner combinations of a resolved module forest and distinct constructor
+identities. Ordinary source name visibility, body typing and call elaboration
+are separate checks; this policy comparison does not prove their preservation.
+`diff-proof` also covers generated explicit-equation mutations and the actual
+source certificates for required, default and supplied runtime trait members.
+
+`diff-core` also compares the independent `comparison-certificate` generator.
+It plants incorrect operands, operations, overwrite timing, returned results and
+proofs in typed primitive comparison certificates; the existing four generators
+remain separate. Lean exports the cases and both checkers must agree.
+
+The separate `generic-witness` generator covers generic implementation evidence,
+including dependent model/bound telescopes, merged actual arguments, declaration
+arity, missing bounds, false witnesses and cycles. Actual-kernel source requests
+include both supplied and inherited generic implementation laws.
+
+The core proof-case exporter and proof-kernel reference run from `lean/`,
+where Elan can find the pinned `lean-toolchain`. Neither command requires a
+global/default Elan toolchain; output paths remain rooted in the repository.

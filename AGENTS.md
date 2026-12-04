@@ -175,7 +175,7 @@ cargo xtask rfcs                  # numbered RFCs and their decision status
 cargo xtask std                   # rewrite std/prim's integer files from int.template; check fails if they are stale
 cargo xtask pr-check --base origin/main
 cargo xtask diff-core             # the core checker against the Lean checker (needs `lake build export`)
-cargo xtask diff-run --fuzz 200    # C (sanitized) and Cranelift against Lean (needs exporter and a C compiler)
+cargo xtask diff-run --fuzz 200    # C (sanitized), Cranelift and LLVM against Lean (needs exporter, CC, LLVM 19)
 cargo xtask check-core <file>     # the core checker on one serialized program
 cargo xtask lean-compare resolve  # name resolution against its Lean reference (needs `lake build reference`); --only <text>, --verbose
 cargo xtask lean-compare types    # type checking against its Lean reference, likewise
@@ -183,7 +183,7 @@ cargo run -p proverb-driver -- parse <file>..   # `proverb parse`: syntax errors
 cargo run -p proverb-driver -- resolve <dir>..  # `proverb resolve`: name errors in packages; --names prints what each name refers to
 cargo run -p proverb-driver -- check <dir>..    # check source through core/IR; --executable also validates main
 cargo run -p proverb-driver -- typecheck <dir>.. # name/type-only check; --types prints local types
-cargo run -p proverb-driver -- build <dir> --timings # dev executable; --profile release, --backend c|cranelift
+cargo run -p proverb-driver -- build <dir> --timings # dev executable; --profile release, --backend c|cranelift|llvm
 cargo run -p proverb-driver -- run <dir>        # build and execute; forward process status
 cargo run -p proverb-driver -- elab <dir>..     # `proverb elab`: translate packages to the core and check it; --core prints the core
 cargo run -p proverb-driver -- typecheck --std ../std   # the standard library on disk, alone; with <dir>.. it replaces the built-in one

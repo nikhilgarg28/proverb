@@ -1,0 +1,117 @@
+error[P0225]: `u64` does not satisfy `Marker` required by `requires_marker`
+  --> app/main.prvb:14:34
+   |
+10 | fn requires_marker<T: Marker>(value: &T) {}
+   |    --------------- the signature requires `u64: Marker`
+...
+14 | fn missing_marker(value: &u64) { requires_marker(&value); }
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^^ missing `u64: Marker`
+help: provide an applicable implementation, or declare the required bound on the caller's type parameter
+
+error[P0225]: `Wrap<u32>` does not satisfy `Marker` required by `requires_marker`
+  --> app/main.prvb:15:45
+   |
+10 | fn requires_marker<T: Marker>(value: &T) {}
+   |    --------------- the signature requires `Wrap<u32>: Marker`
+...
+15 | fn missing_conditional(value: &Wrap<u32>) { requires_marker(&value); }
+   |                                             ^^^^^^^^^^^^^^^^^^^^^^^ missing `Wrap<u32>: Marker`
+help: provide an applicable implementation, or declare the required bound on the caller's type parameter
+
+error[P0225]: `MoveOnly` does not satisfy `Copy` required by `requires_copy`
+  --> app/main.prvb:16:37
+   |
+11 | fn requires_copy<T: Copy>(value: &T) {}
+   |                  - `T` requires `Copy`
+...
+16 | fn missing_copy(value: &MoveOnly) { requires_copy(&value); }
+   |                                     ^^^^^^^^^^^^^^^^^^^^^ `MoveOnly` is not known to satisfy `Copy`
+help: use a type with `Copy` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `Linear` does not satisfy `Discard` required by `requires_discard`
+  --> app/main.prvb:17:38
+   |
+12 | fn requires_discard<T>(value: &T) {}
+   |                     - `T` requires `Discard` by default
+...
+17 | fn missing_discard(value: &Linear) { requires_discard(&value); }
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^ `Linear` is not known to satisfy `Discard`
+help: use a type with `Discard` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `T` does not satisfy `Copy` required by `requires_copy`
+  --> app/main.prvb:18:42
+   |
+11 | fn requires_copy<T: Copy>(value: &T) {}
+   |                  - `T` requires `Copy`
+...
+18 | fn missing_abstract_copy<T>(value: &T) { requires_copy(&value); }
+   |                                          ^^^^^^^^^^^^^^^^^^^^^ `T` is not known to satisfy `Copy`
+help: use a type with `Copy` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `T` does not satisfy `Discard` required by `requires_discard`
+  --> app/main.prvb:19:55
+   |
+12 | fn requires_discard<T>(value: &T) {}
+   |                     - `T` requires `Discard` by default
+...
+19 | fn missing_abstract_discard<T: ?Discard>(value: &T) { requires_discard(&value); }
+   |                                                       ^^^^^^^^^^^^^^^^^^^^^^^^ `T` is not known to satisfy `Discard`
+help: use a type with `Discard` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `NeedsMarker<u32>` is not a valid type argument for `accepts_linear`
+  --> app/main.prvb:31:54
+   |
+13 | fn accepts_linear<T: ?Discard>(value: &T) {}
+   |                   - supplied for `T`
+...
+31 | fn invalid_type_argument(value: &NeedsMarker<u32>) { accepts_linear(&value); }
+   |                                                      ^^^^^^^^^^^^^^^^^^^^^^ this type's own requirements are not satisfied
+help: satisfy the bounds of the type and its associated projections
+
+error[P0225]: `u32` does not satisfy `Marker` required by `choose`
+  --> app/main.prvb:33:58
+   |
+32 | trait Select { fn choose<T: Marker>(&self, value: &T); }
+   |                   ------ the signature requires `u32: Marker`
+33 | fn missing_method_bound<S: Select>(s: &S, value: &u32) { s.choose(&value); }
+   |                                                          ^^^^^^^^^^^^^^^^ missing `u32: Marker`
+help: provide an applicable implementation, or declare the required bound on the caller's type parameter
+
+error[P0225]: `u32` does not satisfy `Marker` required by `requires_marker`
+  --> app/main.prvb:35:38
+   |
+10 | fn requires_marker<T: Marker>(value: &T) {}
+   |    --------------- the signature requires `u32: Marker`
+...
+35 | fn independent_errors(value: &u32) { requires_marker(&value); requires_marker(&value); }
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^ missing `u32: Marker`
+help: provide an applicable implementation, or declare the required bound on the caller's type parameter
+
+error[P0225]: `u32` does not satisfy `Marker` required by `requires_marker`
+  --> app/main.prvb:35:63
+   |
+10 | fn requires_marker<T: Marker>(value: &T) {}
+   |    --------------- the signature requires `u32: Marker`
+...
+35 | fn independent_errors(value: &u32) { requires_marker(&value); requires_marker(&value); }
+   |                                                               ^^^^^^^^^^^^^^^^^^^^^^^ missing `u32: Marker`
+help: provide an applicable implementation, or declare the required bound on the caller's type parameter
+
+error[P0207]: `256` is not a value of `u8`
+  --> app/main.prvb:37:41
+   |
+37 | fn invalid_literal() { takes_marker<u8>(256); }
+   |                                         ^^^ out of the range of `u8`
+   |
+   = the values of `u8` are 0 to 255
+
+error[P0225]: `T` does not satisfy `Read<u32>` required by `needs_read`
+  --> app/main.prvb:41:44
+   |
+39 | fn needs_read<T: Read<u32>>(value: &T) {}
+   |    ---------- the signature requires `T: Read<u32>`
+...
+41 | fn wrong_bound<T: Read<bool>>(value: &T) { needs_read(&value); }
+   |                                            ^^^^^^^^^^^^^^^^^^ missing `T: Read<u32>`
+help: provide an applicable implementation, or declare the required bound on the caller's type parameter
+

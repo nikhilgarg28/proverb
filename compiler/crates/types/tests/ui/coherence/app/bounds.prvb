@@ -1,0 +1,4 @@
+trait A {} trait B {} trait Tag {type Out;}
+struct W<T>{x:T}
+impl<T:A> Tag for W<T> {type Out=u32;}
+impl<T:B> Tag for W<T> {type Out=bool;}

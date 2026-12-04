@@ -49,7 +49,7 @@ fn text(out: &Output) -> String {
 }
 fn backends() -> Vec<&'static str> {
     if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
-        vec!["c", "cranelift"]
+        vec!["c", "cranelift", "llvm"]
     } else {
         vec!["c"]
     }
@@ -106,7 +106,7 @@ fn build_run_statuses_profiles_and_stage_timings() {
                 let compile = stages.iter().find(|s| s["stage"] == "c-compile").unwrap()["ms"]
                     .as_f64()
                     .unwrap();
-                assert_eq!(compile == 0.0, backend == "cranelift");
+                assert_eq!(compile == 0.0, backend != "c");
                 assert!(
                     stages
                         .iter()
@@ -503,4 +503,107 @@ fn selected_target_reaches_source_checks_and_emitted_artifacts() {
     let retarget = w.run(&["check", "missing.json", "--core", "--pointer-width", "32"]);
     assert!(!retarget.status.success());
     assert!(text(&retarget).contains("already carries target assumptions"));
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn release_defaults_to_llvm_and_ir_emission_needs_no_c_toolchain() {
+    let w = Workspace::new();
+    w.write("main.prvb", "pub extern fn answer() -> u32 { 40 + 2 }");
+    success(
+        w.command(&[
+            "b",
+            "main.prvb",
+            "--profile=release",
+            "--emit=obj",
+            "--timings-json=time.json",
+        ])
+        .env("CC", "/no/such/compiler")
+        .output()
+        .unwrap(),
+    );
+    let t: Value = serde_json::from_slice(&fs::read(w.0.join("time.json")).unwrap()).unwrap();
+    assert_eq!(t["backend"], "llvm");
+    for name in [
+        "codegen-llvm",
+        "llvm-verify",
+        "llvm-optimize",
+        "llvm-object",
+    ] {
+        assert!(
+            t["stages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["stage"] == name)
+        );
+    }
+    for profile in ["dev", "release"] {
+        success(
+            w.command(&[
+                "b",
+                "main.prvb",
+                "--profile",
+                profile,
+                "--emit=llvm-ir",
+                "-o",
+                "code.ll",
+            ])
+            .env("CC", "/no/such/compiler")
+            .output()
+            .unwrap(),
+        );
+        let ir = fs::read_to_string(w.0.join("code.ll")).unwrap();
+        assert!(ir.contains("define") && ir.contains("@answer("));
+        assert!(!ir.contains("@main("));
+    }
+    assert_eq!(
+        w.run(&["b", "main.prvb", "--emit=llvm-ir", "--backend=c"])
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn missing_llvm_is_diagnosed_without_replacing_the_previous_artifact() {
+    let w = Workspace::new();
+    w.write("main.prvb", "fn main() {}");
+    w.write("app", "previous");
+    let out = w
+        .command(&[
+            "build",
+            "main.prvb",
+            "--backend=llvm",
+            "-o",
+            "app",
+            "--json",
+        ])
+        .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-19.so")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(d["code"], "P0901");
+    assert!(
+        d["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("cannot load LLVM 19")
+    );
+    assert!(
+        d["message"]
+            .as_str()
+            .unwrap()
+            .contains("install libLLVM 19 or set PROVERB_LLVM_LIBRARY")
+    );
+    assert_eq!(fs::read_to_string(w.0.join("app")).unwrap(), "previous");
+    // Other backends do not load LLVM at compiler startup.
+    success(
+        w.command(&["b", "main.prvb", "--backend=cranelift", "--emit=obj"])
+            .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-19.so")
+            .output()
+            .unwrap(),
+    );
 }

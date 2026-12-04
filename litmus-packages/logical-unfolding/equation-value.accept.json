@@ -1,0 +1,13 @@
+{
+  "question": "Can unfolding directly return an ordinary equality proof?",
+  "spec": [
+    "logic.unfold.application",
+    "logic.unfold.scope"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "logic fn next(n: Nat) -> Nat { n + 1 }\nlogic fn law(n: Nat) -> @(next(n) === n + 1) { unfold!(next(n)) }\n"
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "generics": {
+    "functions": [],
+    "structs": [],
+    "enums": [],
+    "traits": [
+      {
+        "name": "Truth",
+        "parameters": [],
+        "indices": [],
+        "bounds": [],
+        "associated": [],
+        "members": []
+      }
+    ],
+    "impls": [
+      {
+        "name": "impl 0:54",
+        "parameters": [],
+        "indices": [],
+        "application": {
+          "name": "Truth",
+          "receiver": {
+            "Named": "S"
+          },
+          "types": [],
+          "indices": []
+        },
+        "bounds": [],
+        "equalities": [],
+        "associated": [],
+        "members": []
+      }
+    ]
+  },
+  "target": {
+    "pointer_width": "W64",
+    "endian": "Little"
+  },
+  "structs": [
+    {
+      "name": "S",
+      "fields": [],
+      "copy": false,
+      "plain": false,
+      "linear": true,
+      "invariants": []
+    }
+  ],
+  "enums": [],
+  "perms": [],
+  "fns": [],
+  "scopes": [],
+  "statics": []
+}

@@ -1,0 +1,331 @@
+//! Compare explicit proof terms with Lean's actual kernel, including every
+//! Rust-accepted term. No core-search verdict substitutes for a certificate.
+use proverb_core::proof_kernel::{Request, Term, check, corpus};
+use std::fs::{self, File};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+pub fn compare(root: &Path, generated: usize) -> bool {
+    let executable = root.join("lean/.lake/build/bin/proof-kernel");
+    if !executable.is_file() {
+        eprintln!(
+            "error: build the Lean kernel reference first: cd lean && lake build proof-kernel"
+        );
+        return false;
+    }
+    let dir = root.join("compiler/target/proof-kernel");
+    if let Err(e) = fs::create_dir_all(&dir) {
+        eprintln!("error: {e}");
+        return false;
+    }
+    let mut cases = corpus::requests(generated)
+        .into_iter()
+        .map(|(n, r, e)| (n, r, Some(e)))
+        .chain(
+            corpus::arbitrary(generated)
+                .into_iter()
+                .map(|(n, r)| (n, r, None)),
+        )
+        .collect::<Vec<_>>();
+    let Some(source) = source_requests(root) else {
+        return false;
+    };
+    cases.extend(source.into_iter().map(|(n, r, e)| (n, r, Some(e))));
+    let input = dir.join("requests.jsonl");
+    let output = dir.join("lean.jsonl");
+    let text = cases
+        .iter()
+        .map(|(_, r, _)| serde_json::to_string(r).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    if let Err(e) = fs::write(&input, text) {
+        eprintln!("error: {e}");
+        return false;
+    }
+    let result = Command::new(&executable)
+        .current_dir(root.join("lean"))
+        .stdin(Stdio::from(File::open(&input).unwrap()))
+        .stdout(Stdio::from(File::create(&output).unwrap()))
+        .stderr(Stdio::piped())
+        .output();
+    let result = match result {
+        Ok(r) if r.status.success() => r,
+        Ok(r) => {
+            eprintln!(
+                "Lean kernel reference failed: {}",
+                String::from_utf8_lossy(&r.stderr)
+            );
+            return false;
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            return false;
+        }
+    };
+    if !result.stderr.is_empty() {
+        eprint!("{}", String::from_utf8_lossy(&result.stderr));
+    }
+    let answers = fs::read_to_string(&output).unwrap();
+    let answers = answers.lines().collect::<Vec<_>>();
+    if answers.len() != cases.len() {
+        eprintln!(
+            "error: {} kernel answers for {} requests",
+            answers.len(),
+            cases.len()
+        );
+        return false;
+    }
+    let mut disagreements = 0;
+    let mut accepted = 0;
+    for (i, ((name, request, expected), answer)) in cases.iter().zip(answers).enumerate() {
+        let rust = check(request);
+        let lean = serde_json::from_str::<serde_json::Value>(answer)
+            .ok()
+            .and_then(|j| j.get("accept").and_then(|a| a.as_bool()));
+        accepted += usize::from(rust.is_ok());
+        if lean != Some(rust.is_ok()) || expected.is_some_and(|e| rust.is_ok() != e) {
+            disagreements += 1;
+            eprintln!(
+                "kernel case {} {name}: expected {expected:?}, Rust {rust:?}, Lean {answer}",
+                i + 1
+            );
+        }
+    }
+    println!(
+        "proof kernel: {} terms, {accepted} Rust-accepted terms rechecked by Lean, {disagreements} disagreements",
+        cases.len()
+    );
+    disagreements == 0
+}
+
+/// Recheck the exact logical environment emitted from source, including opaque
+/// file boundaries. This checks core certificates, not source preservation.
+fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
+    let mut cases = Vec::new();
+    for fixture in [
+        "logical-source.prvb",
+        "generic-proofs.prvb",
+        "generic-logical-models.prvb",
+        "generic-trait-certificates.prvb",
+        "generic-concrete-certificates.prvb",
+        "generic-member-certificates.prvb",
+        "generic-own-operation-contracts.prvb",
+        "own-operation-dependent.prvb",
+        "generic-max.prvb",
+        "generic-max-u32.prvb",
+        "generic-implementation-laws.prvb",
+        "generic-implementation-contracts.prvb",
+        "generic-implementation-member-contracts.prvb",
+        "generic-implementation-runtime-default.prvb",
+        "generic-implementation-defaults.prvb",
+        "primitive-comparison-contracts.prvb",
+        "generic-recursive-contracts.prvb",
+        "generic-recursive-member.prvb",
+        "generic-mutual-contracts.prvb",
+        "generic-max-method.prvb",
+        "fact-proofs.prvb",
+        "logical-unfolding.prvb",
+        "unfold-equations.prvb",
+        "generic-unfold-equations.prvb",
+    ] {
+        let text =
+            fs::read_to_string(root.join("compiler/crates/elab/tests").join(fixture)).ok()?;
+        cases.extend(source_requests_for(&text)?);
+    }
+    Some(cases)
+}
+fn source_requests_for(text: &str) -> Option<Vec<(String, Request, bool)>> {
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    if resolved.errors() + checked.errors() != 0 {
+        eprintln!("{}{}", resolved.render(), checked.render(&resolved));
+        return None;
+    }
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    if !elaborated.diags.is_empty() {
+        eprintln!("{}", elaborated.render(&resolved));
+        return None;
+    }
+    if elaborated.program.logical_definitions.is_empty()
+        || proverb_core::check_program(&elaborated.program).is_err()
+    {
+        eprintln!("source proof fixture produced no checked logical definitions");
+        return None;
+    }
+    let request = Request {
+        definitions: elaborated.program.logical_definitions.clone(),
+        term: Term::Constant {
+            name: "True.intro".into(),
+            levels: vec![],
+        },
+        r#type: Term::Constant {
+            name: "True".into(),
+            levels: vec![],
+        },
+    };
+    let mut forged = request.clone();
+    forged.definitions[0].value = Term::Constant {
+        name: "True.intro".into(),
+        levels: vec![],
+    };
+    let mut cases = vec![
+        (
+            "source file definitions and dependent exports".into(),
+            request,
+            true,
+        ),
+        ("forged source file body".into(), forged, false),
+    ];
+    for implementation in &elaborated.program.generics.impls {
+        let Some(witness) = &implementation.logical_witness else {
+            continue;
+        };
+        let trait_decl = elaborated
+            .program
+            .generics
+            .traits
+            .iter()
+            .find(|t| t.name == implementation.application.name)?;
+        let interface = trait_decl.logical_interface.as_ref()?;
+        let family_type =
+            trait_decl
+                .logical_models
+                .iter()
+                .fold(Term::Sort { level: 1 }, |body, _| Term::Pi {
+                    domain: Box::new(Term::Sort { level: 1 }),
+                    body: Box::new(body),
+                });
+        let witness_type =
+            proverb_core::logical_witness::implementation_type(&elaborated.program, implementation)
+                .ok()?;
+        let request = |term, r#type| Request {
+            definitions: elaborated.program.logical_definitions.clone(),
+            term,
+            r#type,
+        };
+        cases.push((
+            format!("source {} logical interface", implementation.name),
+            request(interface.clone(), family_type),
+            true,
+        ));
+        cases.push((
+            format!("source {} logical witness", implementation.name),
+            request(witness.clone(), witness_type.clone()),
+            true,
+        ));
+        cases.push((
+            format!("source {} forged logical witness", implementation.name),
+            request(Term::Nat { value: "42".into() }, witness_type),
+            false,
+        ));
+    }
+    let mut targets: Vec<_> = elaborated
+        .program
+        .fns
+        .iter()
+        .map(|f| (f, proverb_core::generics::environment::Scope::default()))
+        .chain(elaborated.program.generics.functions.iter().map(|g| {
+            (
+                &g.definition,
+                proverb_core::generics::environment::Scope {
+                    parameters: g.parameters.clone(),
+                    bounds: g.bounds.clone(),
+                    ..Default::default()
+                },
+            )
+        }))
+        .collect();
+    for declaration in &elaborated.program.generics.traits {
+        let scope = proverb_core::generics::declarations::trait_scope(declaration);
+        targets.extend(declaration.members.iter().map(|m| {
+            (
+                &m.definition,
+                proverb_core::generics::calls::member_scope(&scope, m),
+            )
+        }));
+    }
+    for implementation in &elaborated.program.generics.impls {
+        let scope = proverb_core::generics::declarations::impl_scope(implementation);
+        targets.extend(implementation.members.iter().map(|m| {
+            (
+                &m.definition,
+                proverb_core::generics::calls::member_scope(&scope, m),
+            )
+        }));
+    }
+    for (f, scope) in targets {
+        let (parameters, bounds) = (scope.parameters.as_slice(), scope.bounds.as_slice());
+        let Some(post) = &f.typed_postcondition else {
+            continue;
+        };
+        if f.body.is_none() {
+            let (term, r#type) = proverb_core::typed_postcondition::declaration_terms_in(
+                &elaborated.program,
+                f,
+                parameters,
+                bounds,
+            )
+            .ok()?;
+            cases.push((
+                format!("source {} required member predicate", f.name),
+                Request {
+                    definitions: elaborated.program.logical_definitions.clone(),
+                    term,
+                    r#type,
+                },
+                true,
+            ));
+            continue;
+        }
+        let (signature, goal) = proverb_core::typed_postcondition::obligation_in(
+            &elaborated.program,
+            f,
+            post,
+            parameters,
+            bounds,
+        )
+        .ok()?;
+        let request = |term, r#type| Request {
+            definitions: elaborated.program.logical_definitions.clone(),
+            term,
+            r#type,
+        };
+        let (condition, proof) = proverb_core::typed_postcondition::instantiated_terms_in(
+            &elaborated.program,
+            parameters,
+            bounds,
+            post,
+        )
+        .ok()?;
+        cases.push((
+            format!("source {} predicate", f.name),
+            request(condition, signature),
+            true,
+        ));
+        cases.push((
+            format!("source {} actual-body certificate", f.name),
+            request(proof.clone(), goal),
+            true,
+        ));
+        let mut changed = f.clone();
+        changed.body = Some(proverb_core::Stmt::Ret(
+            proverb_core::Operand::Nat(7),
+            vec![],
+        ));
+        let (_, changed_goal) = proverb_core::typed_postcondition::obligation_in(
+            &elaborated.program,
+            &changed,
+            post,
+            parameters,
+            bounds,
+        )
+        .ok()?;
+        cases.push((
+            format!("source {} changed-body stale certificate", f.name),
+            request(proof, changed_goal),
+            false,
+        ));
+    }
+    Some(cases)
+}

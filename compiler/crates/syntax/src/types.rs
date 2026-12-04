@@ -6,6 +6,23 @@ use crate::kind::Kind::*;
 use crate::parser::{Closed, P};
 
 impl P<'_> {
+    /// The explicitly selected trait application in a type or value path.
+    pub(crate) fn qualified_path(&mut self) {
+        let open = self.tok(0);
+        self.bump();
+        self.ty();
+        self.expect(As, "`as` and a trait");
+        self.ty();
+        if !self.eat(Gt) {
+            self.unclosed(open, "the qualified path");
+        }
+        self.expect(ColonColon, "`::` and a member name");
+        self.expect(Ident, "a member name");
+        if self.at(Lt) {
+            self.generic_args();
+        }
+    }
+
     pub(crate) fn at_type_start(&self) -> bool {
         self.at_any(&[
             Ident, SelfUpper, Amp, At, LBracket, LParen, Fn, Extern, Pipe, Lt,
@@ -99,21 +116,7 @@ impl P<'_> {
                 ClosureType
             }
             Lt => {
-                // `<T as I>::Name`
-                let open = self.tok(0);
-                self.bump();
-                self.ty();
-                self.expect(As, "`as` and a trait");
-                self.ty();
-                if !self.eat(Gt) {
-                    self.unclosed(open, "the qualified type");
-                }
-                while self.eat(ColonColon) {
-                    self.expect(Ident, "a name");
-                    if self.at(Lt) {
-                        self.generic_args();
-                    }
-                }
+                self.qualified_path();
                 QualifiedType
             }
             Ident | SelfUpper => {

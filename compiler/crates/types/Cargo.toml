@@ -6,6 +6,7 @@ publish.workspace = true
 description = "Type checking of runtime code"
 
 [dependencies]
+proverb-core = { path = "../core" }
 proverb-target = { path = "../target_config" }
 proverb-syntax = { path = "../syntax" }
 proverb-resolve = { path = "../resolve" }

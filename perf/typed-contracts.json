@@ -1,0 +1,229 @@
+{
+  "machine": "b038eec645a2",
+  "base": "1d891bc4a3c3eebea48b480cb5e3191bec9806e9",
+  "head": "950a0e5 plus typed scalar contracts, calls and branches",
+  "method": "same host, release, one thread, best of up to five in-process checks, stopping after one elapsed second; preceding stages excluded; RSS is whole process",
+  "corpus": "/workspace/proverb-generic-e2e-perf-base/compiler/target/bench/package",
+  "frozen_corpus": [
+    {
+      "revision": "main",
+      "stage": "types",
+      "accepted": true,
+      "check_ms": 308.778783,
+      "errors": 14600,
+      "parse_ms": 0.0,
+      "rss_kb": 423356
+    },
+    {
+      "revision": "main",
+      "stage": "elab",
+      "accepted": true,
+      "check_ms": 360.900629,
+      "errors": 77000,
+      "parse_ms": 0.0,
+      "rss_kb": 701320
+    },
+    {
+      "revision": "typed-contracts",
+      "stage": "types",
+      "accepted": true,
+      "check_ms": 403.656435,
+      "errors": 14600,
+      "parse_ms": 0.0,
+      "rss_kb": 435932
+    },
+    {
+      "revision": "typed-contracts",
+      "stage": "elab",
+      "accepted": true,
+      "check_ms": 444.88543200000004,
+      "errors": 72200,
+      "parse_ms": 0.0,
+      "rss_kb": 761040
+    }
+  ],
+  "new_feature": [
+    {
+      "functions": 10,
+      "source": "logic fn model(n: Nat) -> Nat { n }\nfn identity_0(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_1(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_2(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_3(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_4(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_5(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_6(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_7(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_8(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_9(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\n",
+      "sha256": "f0b4659b0633d7fc94ad667a3cc2561ef679be464e18fd2b9352f9d9d8a75822",
+      "accepted": true,
+      "check_ms": 2.052541,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 10388
+    },
+    {
+      "functions": 20,
+      "source": "logic fn model(n: Nat) -> Nat { n }\nfn identity_0(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_1(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_2(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_3(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_4(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_5(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_6(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_7(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_8(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_9(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_10(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_11(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_12(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_13(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_14(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_15(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_16(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_17(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_18(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_19(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\n",
+      "sha256": "8949afe147fbc5e234a5659e29ded1045b98b50974cf05ec1383358887865a20",
+      "accepted": true,
+      "check_ms": 9.483972999999999,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 20216
+    },
+    {
+      "functions": 40,
+      "source": "logic fn model(n: Nat) -> Nat { n }\nfn identity_0(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_1(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_2(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_3(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_4(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_5(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_6(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_7(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_8(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_9(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_10(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_11(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_12(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_13(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_14(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_15(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_16(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_17(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_18(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_19(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_20(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_21(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_22(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_23(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_24(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_25(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_26(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_27(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_28(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_29(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_30(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_31(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_32(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_33(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_34(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_35(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_36(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_37(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_38(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_39(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\n",
+      "sha256": "628d4f2d687aa1b7a628885cbea87bc1f5abfb76f151aa160fb52b4634dc62b2",
+      "accepted": true,
+      "check_ms": 78.295917,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88724
+    },
+    {
+      "functions": 80,
+      "source": "logic fn model(n: Nat) -> Nat { n }\nfn identity_0(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_1(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_2(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_3(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_4(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_5(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_6(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_7(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_8(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_9(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_10(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_11(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_12(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_13(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_14(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_15(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_16(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_17(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_18(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_19(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_20(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_21(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_22(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_23(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_24(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_25(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_26(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_27(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_28(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_29(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_30(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_31(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_32(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_33(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_34(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_35(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_36(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_37(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_38(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_39(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_40(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_41(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_42(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_43(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_44(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_45(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_46(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_47(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_48(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_49(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_50(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_51(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_52(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_53(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_54(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_55(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_56(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_57(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_58(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_59(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_60(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_61(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_62(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_63(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_64(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_65(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_66(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_67(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_68(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_69(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_70(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_71(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_72(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_73(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_74(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_75(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_76(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_77(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_78(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_79(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\n",
+      "sha256": "e111536f4c7e24d03fc47ddea6f37497f0cd770561decae810c6e7a47dd08be9",
+      "accepted": true,
+      "check_ms": 248.250619,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 593956
+    }
+  ],
+  "after_suffix_sharing": [
+    {
+      "functions": 10,
+      "accepted": true,
+      "check_ms": 1.2612089999999998,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 9204
+    },
+    {
+      "functions": 20,
+      "accepted": true,
+      "check_ms": 3.059643,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 11424
+    },
+    {
+      "functions": 40,
+      "accepted": true,
+      "check_ms": 10.640886,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 19816
+    },
+    {
+      "functions": 80,
+      "accepted": true,
+      "check_ms": 28.77809,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 50984
+    }
+  ],
+  "frozen_corpus_after_suffix_sharing": [
+    {
+      "revision": "main",
+      "stage": "types",
+      "accepted": true,
+      "check_ms": 331.216491,
+      "errors": 14600,
+      "parse_ms": 0.0,
+      "rss_kb": 422988
+    },
+    {
+      "revision": "main",
+      "stage": "elab",
+      "accepted": true,
+      "check_ms": 336.27243699999997,
+      "errors": 77000,
+      "parse_ms": 0.0,
+      "rss_kb": 701372
+    },
+    {
+      "revision": "typed-contracts",
+      "stage": "types",
+      "accepted": true,
+      "check_ms": 336.250425,
+      "errors": 14600,
+      "parse_ms": 0.0,
+      "rss_kb": 441668
+    },
+    {
+      "revision": "typed-contracts",
+      "stage": "elab",
+      "accepted": true,
+      "check_ms": 451.600935,
+      "errors": 72200,
+      "parse_ms": 0.0,
+      "rss_kb": 761004
+    }
+  ],
+  "after_runtime_declaration_index": {
+    "accepted": true,
+    "check_ms": 1211.186316,
+    "errors": 72200,
+    "parse_ms": 0.0,
+    "rss_kb": 760904
+  },
+  "indexed_binary_repeats": [
+    {
+      "strategy": "indexed (identical binary repeated)",
+      "accepted": true,
+      "check_ms": 1254.229675,
+      "errors": 72200,
+      "parse_ms": 0.0,
+      "rss_kb": 761380
+    },
+    {
+      "strategy": "indexed (identical binary repeated)",
+      "accepted": true,
+      "check_ms": 1167.4644210000001,
+      "errors": 72200,
+      "parse_ms": 0.0,
+      "rss_kb": 761120
+    },
+    {
+      "strategy": "indexed (identical binary repeated)",
+      "accepted": true,
+      "check_ms": 1123.0506520000001,
+      "errors": 72200,
+      "parse_ms": 0.0,
+      "rss_kb": 761488
+    },
+    {
+      "strategy": "indexed (identical binary repeated)",
+      "accepted": true,
+      "check_ms": 495.331963,
+      "errors": 72200,
+      "parse_ms": 0.0,
+      "rss_kb": 761072
+    }
+  ],
+  "indexed_binary_repeat_note": "The first attempted scan build aborted before writing source, so both binary paths in these repeats held the same indexed executable. These are variability samples, not a strategy comparison.",
+  "runtime_lookup_actual_comparison": [
+    {
+      "strategy": "scan",
+      "accepted": true,
+      "check_ms": 1298.3432930000001,
+      "errors": 72200,
+      "parse_ms": 0.0,
+      "rss_kb": 761088
+    },
+    {
+      "strategy": "indexed",
+      "accepted": true,
+      "check_ms": 459.10758699999997,
+      "errors": 72200,
+      "parse_ms": 0.0,
+      "rss_kb": 761500
+    },
+    {
+      "strategy": "scan",
+      "accepted": true,
+      "check_ms": 1120.455955,
+      "errors": 72200,
+      "parse_ms": 0.0,
+      "rss_kb": 761020
+    }
+  ],
+  "retained_lookup": "scan; the timing spread does not justify the extra whole-program index",
+  "limitations": "The existing bench-one harness can stop after a single slow first iteration. Repeated identical-binary corpus samples span 0.495-1.254 seconds. Preserve all samples; do not interpret the lookup experiment or a selected wall time as a stable speedup."
+}

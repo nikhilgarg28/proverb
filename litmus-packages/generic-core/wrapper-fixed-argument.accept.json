@@ -1,0 +1,12 @@
+{
+  "question": "May bound resolution shrink the receiver while leaving a trait argument unchanged?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "trait ConvertTo<Dst> { fn convert(self) -> Dst; }\nstruct Wrap<T> { value: T }\nimpl<T: ConvertTo<u32>> ConvertTo<u32> for Wrap<T> {\n    fn convert(self) -> u32 { self.value.convert() }\n}\nstruct Leaf {}\nimpl ConvertTo<u32> for Leaf { fn convert(self) -> u32 { 7 } }\nfn f() -> u32 { Wrap { value: Wrap { value: Leaf {} } }.convert() }\n"
+  }
+}

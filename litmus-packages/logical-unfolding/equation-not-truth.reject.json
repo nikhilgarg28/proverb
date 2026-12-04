@@ -1,0 +1,16 @@
+{
+  "question": "Does unfolding a false proposition return its equation rather than a proof of that proposition?",
+  "spec": [
+    "logic.unfold.application"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "logic fn p() -> Prop { False }\nlogic fn lie() -> @(p()) { unfold!(p()) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "type does not match"
+  }
+}

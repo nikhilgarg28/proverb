@@ -1,0 +1,15 @@
+{
+  "question": "Can a child inherent implementation open its receiver's ancestor body?",
+  "spec": [
+    "logic.unfold.context",
+    "logic.unfold.lookup",
+    "logic.unfold.dependencies"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/owner/main.prvb": "pub struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\n",
+    "app/owner/child/main.prvb": "use app::owner::S;\nimpl S { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using unfold!(S::p(n)); _ } }\n"
+  }
+}

@@ -1,0 +1,739 @@
+//! Mutable locals use entry-block storage; SSA temporaries hold scalars or
+//! aggregate addresses. Structured exits become explicit terminators. LLVM may
+//! promote eligible storage without weakening the checked runtime operations.
+use crate::abi::{Abi, Pass, scalar};
+use proverb_codegen::{
+    Binding, Prepared, Result,
+    native_layout::{Layout, align},
+};
+use proverb_erase::*;
+use std::collections::HashMap;
+#[derive(Clone)]
+struct Val {
+    ty: TypeId,
+    v: String,
+}
+struct Lower<'a> {
+    p: &'a Program,
+    type_ids: &'a HashMap<&'a Type, TypeId>,
+    layouts: &'a [Layout],
+    f: &'a Function,
+    abi: Abi,
+    allocas: String,
+    body: String,
+    next: usize,
+    locals: Vec<String>,
+    loops: HashMap<usize, (String, String)>,
+}
+impl Lower<'_> {
+    fn id(&mut self) -> String {
+        let n = self.next;
+        self.next += 1;
+        format!("v{n}")
+    }
+    fn ins(&mut self, s: impl AsRef<str>) {
+        self.body.push_str("  ");
+        self.body.push_str(s.as_ref());
+        self.body.push('\n');
+    }
+    fn expr(&mut self, s: impl AsRef<str>) -> String {
+        let n = format!("%{}", self.id());
+        self.ins(format!("{n} = {}", s.as_ref()));
+        n
+    }
+    fn label(&mut self, b: &str) {
+        self.body.push_str(&format!("{b}:\n"));
+    }
+    fn jump(&mut self, b: &str) {
+        self.ins(format!("br label %{b}"));
+    }
+    fn type_id(&self, t: Type) -> TypeId {
+        self.type_ids[&t]
+    }
+    fn stack(&mut self, t: TypeId) -> String {
+        let size = self.layouts[t.0].size;
+        if size == 0 {
+            return "null".into();
+        }
+        let n = format!("%{}", self.id());
+        // Hoist every temporary into the entry block, including loop-body
+        // temporaries. Repeated execution must not grow the native stack.
+        self.allocas.push_str(&format!(
+            "  {n} = alloca [{} x i8], align 8\n",
+            align(size, 8).unwrap()
+        ));
+        n
+    }
+    fn offset(&mut self, p: &str, n: u32) -> String {
+        if n == 0 {
+            p.into()
+        } else {
+            self.expr(format!("getelementptr i8, ptr {p}, i64 {n}"))
+        }
+    }
+    fn load(&mut self, p: &str, t: TypeId) -> Val {
+        Val {
+            ty: t,
+            v: if let Some(s) = scalar(self.p, t) {
+                self.expr(format!("load {s}, ptr {p}, align 1"))
+            } else {
+                p.into()
+            },
+        }
+    }
+    fn store(&mut self, p: &str, v: &Val) {
+        let size = self.layouts[v.ty.0].size;
+        if size == 0 {
+            return;
+        }
+        if let Some(s) = scalar(self.p, v.ty) {
+            self.ins(format!("store {s} {}, ptr {p}, align 1", v.v));
+        } else {
+            self.ins(format!(
+                "call void @llvm.memmove.p0.p0.i64(ptr {p}, ptr {}, i64 {size}, i1 false)",
+                v.v
+            ));
+        }
+    }
+    fn zero(&mut self, p: &str, size: u32) {
+        if size > 0 {
+            self.ins(format!(
+                "call void @llvm.memset.p0.i64(ptr {p}, i8 0, i64 {size}, i1 false)"
+            ));
+        }
+    }
+    fn abort(&mut self, message: usize) {
+        let err = self.expr("load ptr, ptr @stderr");
+        self.ins(format!(
+            "call i32 @fputs(ptr @pv_message{message}, ptr {err})"
+        ));
+        self.ins("call void @abort()");
+        self.ins("unreachable");
+    }
+    fn require(&mut self, condition: &str, message: usize) {
+        let yes = self.id();
+        let no = self.id();
+        self.ins(format!("br i1 {condition}, label %{yes}, label %{no}"));
+        self.label(&no);
+        self.abort(message);
+        self.label(&yes);
+    }
+    fn index(&mut self, i: Index) -> String {
+        match i {
+            Index::Literal(n) => n.to_string(),
+            Index::Local(l) => {
+                let v = self.load(&self.locals[l.0].clone(), self.f.locals[l.0].ty);
+                self.expr(format!("zext i32 {} to i64", v.v))
+            }
+        }
+    }
+    fn element(&mut self, base: &str, t: TypeId, i: Index) -> (String, TypeId) {
+        let (base, t) = match self.p.types[t.0] {
+            Type::Array(t, _) => (base.into(), t),
+            Type::Slice(t) => (self.expr(format!("load ptr, ptr {base}, align 1")), t),
+            _ => unreachable!(),
+        };
+        let stride = self.layouts[t.0].size;
+        if stride == 0 {
+            return ("null".into(), t);
+        }
+        let ix = self.index(i);
+        let offset = self.expr(format!("mul i64 {ix}, {stride}"));
+        (
+            self.expr(format!("getelementptr i8, ptr {base}, i64 {offset}")),
+            t,
+        )
+    }
+    fn place(&mut self, p: Place) -> (String, TypeId) {
+        match p {
+            Place::Static(i) => (format!("@pv_s{i}"), self.p.statics[i].ty),
+            Place::StaticElement(i, x) => {
+                self.element(&format!("@pv_s{i}"), self.p.statics[i].ty, x)
+            }
+            Place::Local(l) => (self.locals[l.0].clone(), self.f.locals[l.0].ty),
+            Place::Deref(l) => {
+                let v = self.load(&self.locals[l.0].clone(), self.f.locals[l.0].ty);
+                let Type::Pointer(t) = self.p.types[v.ty.0] else {
+                    unreachable!()
+                };
+                (v.v, t)
+            }
+            Place::Field(l, i) => {
+                let t = self.f.locals[l.0].ty;
+                let Type::Struct(s) = self.p.types[t.0] else {
+                    unreachable!()
+                };
+                (
+                    self.offset(&self.locals[l.0].clone(), self.layouts[t.0].fields[i]),
+                    self.p.structs[s].fields[i].ty,
+                )
+            }
+            Place::Element(l, i) => {
+                self.element(&self.locals[l.0].clone(), self.f.locals[l.0].ty, i)
+            }
+        }
+    }
+    fn operand(&mut self, o: Operand) -> Val {
+        match o {
+            Operand::Read(p) => {
+                let (p, t) = self.place(p);
+                self.load(&p, t)
+            }
+            Operand::U32(n) => Val {
+                ty: self.type_id(Type::U32),
+                v: n.to_string(),
+            },
+            Operand::Integer {
+                bits,
+                signed,
+                value,
+            } => Val {
+                ty: self.type_id(if bits == 32 && !signed {
+                    Type::U32
+                } else {
+                    Type::Integer { bits, signed }
+                }),
+                v: value.to_string(),
+            },
+            Operand::Bool(b) => Val {
+                ty: self.type_id(Type::Bool),
+                v: u8::from(b).to_string(),
+            },
+            Operand::Unit => Val {
+                ty: self.type_id(Type::Unit),
+                v: "null".into(),
+            },
+            Operand::Function(id) => {
+                let f = &self.p.functions[id];
+                Val {
+                    ty: self.type_id(Type::FnPtr(
+                        f.params
+                            .iter()
+                            .map(|a| (a.mode, f.locals[a.local.0].ty))
+                            .collect(),
+                        f.result,
+                    )),
+                    v: format!("@pv_f{id}"),
+                }
+            }
+        }
+    }
+    fn args(&mut self, args: &[Arg]) -> Vec<Val> {
+        args.iter()
+            .map(|a| match a {
+                Arg::Value(o) => self.operand(*o),
+                Arg::Shared(p) | Arg::Mutable(p) => {
+                    let (v, ty) = self.place(*p);
+                    Val { ty, v }
+                }
+            })
+            .collect()
+    }
+    fn chunks(&mut self, v: &Val, n: usize) -> Vec<String> {
+        let tmp = self.stack(v.ty);
+        self.zero(&tmp, align(self.layouts[v.ty.0].size, 8).unwrap());
+        self.store(&tmp, v);
+        (0..n)
+            .map(|i| {
+                let p = self.offset(&tmp, i as u32 * 8);
+                self.expr(format!("load i64, ptr {p}, align 8"))
+            })
+            .collect()
+    }
+    fn call(&mut self, name: &str, abi: &Abi, result: TypeId, values: &[Val]) -> Val {
+        let out = matches!(abi.result, Pass::Pointer).then(|| self.stack(result));
+        let mut args = out.iter().cloned().collect::<Vec<_>>();
+        for (v, pass) in values.iter().zip(&abi.args) {
+            match pass {
+                Pass::Void => (),
+                Pass::Scalar(_) | Pass::Pointer => args.push(v.v.clone()),
+                Pass::Stack(_) => {
+                    // A field may be only four-byte aligned. The SysV byval
+                    // pointer promises an eight-byte-aligned copy, not extra
+                    // alignment on the source field.
+                    let ptr = self.stack(v.ty);
+                    self.store(&ptr, v);
+                    args.push(ptr);
+                }
+                Pass::Chunks(n) => args.extend(self.chunks(v, *n)),
+            }
+        }
+        let args = abi
+            .params()
+            .iter()
+            .zip(args)
+            .map(|(t, v)| format!("{t} {v}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let call = format!("call {} {name}({args})", abi.ret());
+        let v = if abi.ret() == "void" {
+            self.ins(call);
+            out.unwrap_or_else(|| "null".into())
+        } else {
+            let returned = self.expr(call);
+            if let Pass::Chunks(n) = abi.result {
+                let ptr = self.stack(result);
+                for i in 0..n {
+                    let chunk = if n == 1 {
+                        returned.clone()
+                    } else {
+                        self.expr(format!("extractvalue {{ i64, i64 }} {returned}, {i}"))
+                    };
+                    let dest = self.offset(&ptr, i as u32 * 8);
+                    self.ins(format!("store i64 {chunk}, ptr {dest}, align 8"));
+                }
+                ptr
+            } else {
+                returned
+            }
+        };
+        Val { ty: result, v }
+    }
+    fn return_(&mut self, v: Val) {
+        match self.abi.result.clone() {
+            Pass::Void => self.ins("ret void"),
+            Pass::Pointer => {
+                self.store("%a0", &v);
+                self.ins("ret void");
+            }
+            Pass::Scalar(t) => self.ins(format!("ret {t} {}", v.v)),
+            Pass::Chunks(n) => {
+                let chunks = self.chunks(&v, n);
+                if n == 1 {
+                    self.ins(format!("ret i64 {}", chunks[0]));
+                } else {
+                    let a = self.expr(format!(
+                        "insertvalue {{ i64, i64 }} zeroinitializer, i64 {}, 0",
+                        chunks[0]
+                    ));
+                    let b = self.expr(format!(
+                        "insertvalue {{ i64, i64 }} {a}, i64 {}, 1",
+                        chunks[1]
+                    ));
+                    self.ins(format!("ret {{ i64, i64 }} {b}"));
+                }
+            }
+            Pass::Stack(_) => unreachable!(),
+        }
+    }
+    fn value(&mut self, v: &Value, expected: TypeId) -> Val {
+        match v {
+            Value::Use(o) => self.operand(*o),
+            Value::PointerCast(o, t) => Val {
+                ty: *t,
+                v: self.operand(*o).v,
+            },
+            Value::Address(p) => {
+                let (v, t) = self.place(*p);
+                Val {
+                    ty: self.type_id(Type::Pointer(t)),
+                    v,
+                }
+            }
+            Value::Load(l) => {
+                let p = self.load(&self.locals[l.0].clone(), self.f.locals[l.0].ty);
+                let Type::Pointer(t) = self.p.types[p.ty.0] else {
+                    unreachable!()
+                };
+                self.load(&p.v, t)
+            }
+            Value::Call(id, args) => {
+                let values = self.args(args);
+                let abi = Abi::function(self.p, self.layouts, *id, false);
+                self.call(
+                    &format!("@pv_f{id}"),
+                    &abi,
+                    self.p.functions[*id].result,
+                    &values,
+                )
+            }
+            Value::CallPtr(o, args) => {
+                let p = self.operand(*o);
+                let Type::FnPtr(ps, t) = &self.p.types[p.ty.0] else {
+                    unreachable!()
+                };
+                let t = *t;
+                let abi = Abi::new(self.p, self.layouts, ps, t, false);
+                let args = self.args(args);
+                self.call(&p.v, &abi, t, &args)
+            }
+            Value::Prim(op, a, b) => {
+                let a = self.operand(*a);
+                let b = self.operand(*b);
+                let v = match op {
+                    Op::Add | Op::Sub | Op::Mul => {
+                        let op = match op {
+                            Op::Add => "uadd",
+                            Op::Sub => "usub",
+                            _ => "umul",
+                        };
+                        let pair = self.expr(format!(
+                            "call {{ i32, i1 }} @llvm.{op}.with.overflow.i32(i32 {}, i32 {})",
+                            a.v, b.v
+                        ));
+                        let overflow = self.expr(format!("extractvalue {{ i32, i1 }} {pair}, 1"));
+                        let fits = self.expr(format!("xor i1 {overflow}, true"));
+                        self.require(
+                            &fits,
+                            match op {
+                                "uadd" => 0,
+                                "usub" => 1,
+                                _ => 2,
+                            },
+                        );
+                        self.expr(format!("extractvalue {{ i32, i1 }} {pair}, 0"))
+                    }
+                    Op::Div => {
+                        // Core proves nonzero; retain a guard against LLVM poison.
+                        let valid = self.expr(format!("icmp ne i32 {}, 0", b.v));
+                        self.require(&valid, 8);
+                        self.expr(format!("udiv i32 {}, {}", a.v, b.v))
+                    }
+                    Op::Eq | Op::Lt | Op::Ne => {
+                        let op = match op {
+                            Op::Eq => "eq",
+                            Op::Lt => "ult",
+                            _ => "ne",
+                        };
+                        let bit = self.expr(format!(
+                            "icmp {op} {} {}, {}",
+                            scalar(self.p, a.ty).unwrap(),
+                            a.v,
+                            b.v
+                        ));
+                        self.expr(format!("zext i1 {bit} to i8"))
+                    }
+                };
+                Val { ty: expected, v }
+            }
+            Value::Struct(_, os) | Value::Enum(_, _, os) | Value::Array(os) => {
+                let ptr = self.stack(expected);
+                self.zero(&ptr, self.layouts[expected.0].size);
+                if let Value::Enum(_, tag, _) = v {
+                    self.ins(format!("store i32 {tag}, ptr {ptr}, align 4"));
+                }
+                for (i, o) in os.iter().enumerate() {
+                    let x = self.operand(*o);
+                    let offset = match v {
+                        Value::Struct(..) => self.layouts[expected.0].fields[i],
+                        Value::Enum(_, tag, _) => self.layouts[expected.0].variants[*tag][i],
+                        _ => self.layouts[x.ty.0].size * i as u32,
+                    };
+                    let dest = self.offset(&ptr, offset);
+                    self.store(&dest, &x);
+                }
+                Val {
+                    ty: expected,
+                    v: ptr,
+                }
+            }
+            Value::Range(l, lo, hi) => {
+                let (base, _) = self.element(&self.locals[l.0].clone(), self.f.locals[l.0].ty, *lo);
+                let a = self.index(*lo);
+                let b = self.index(*hi);
+                let n = self.expr(format!("sub i64 {b}, {a}"));
+                let n = self.expr(format!("trunc i64 {n} to i32"));
+                let ptr = self.stack(expected);
+                self.ins(format!("store ptr {base}, ptr {ptr}, align 8"));
+                let len = self.offset(&ptr, 8);
+                self.ins(format!("store i32 {n}, ptr {len}, align 4"));
+                Val {
+                    ty: expected,
+                    v: ptr,
+                }
+            }
+            Value::Len(l) => {
+                let v = match self.p.types[self.f.locals[l.0].ty.0] {
+                    Type::Array(_, n) => n.to_string(),
+                    Type::Slice(_) => {
+                        let p = self.offset(&self.locals[l.0].clone(), 8);
+                        self.expr(format!("load i32, ptr {p}, align 4"))
+                    }
+                    _ => unreachable!(),
+                };
+                Val { ty: expected, v }
+            }
+        }
+    }
+    /// Whether control can reach the statement after this subtree.
+    fn stmt(&mut self, id: StmtId) -> bool {
+        match self.f.statements[id.0].clone() {
+            Stmt::Block(ss) => {
+                for s in ss {
+                    if !self.stmt(s) {
+                        return false;
+                    }
+                }
+            }
+            Stmt::Assign(p, v) => {
+                let (_, t) = self.place(p);
+                let v = self.value(&v, t);
+                let (ptr, _) = self.place(p);
+                self.store(&ptr, &v);
+            }
+            Stmt::If(o, a, b) => {
+                let o = self.operand(o);
+                let bit = self.expr(format!("icmp ne i8 {}, 0", o.v));
+                let yes = self.id();
+                let no = self.id();
+                let join = self.id();
+                self.ins(format!("br i1 {bit}, label %{yes}, label %{no}"));
+                self.label(&yes);
+                let yf = self.stmt(a);
+                if yf {
+                    self.jump(&join);
+                }
+                self.label(&no);
+                let nf = self.stmt(b);
+                if nf {
+                    self.jump(&join);
+                }
+                if !yf && !nf {
+                    return false;
+                }
+                self.label(&join);
+            }
+            Stmt::Case(o, arms) => {
+                let o = self.operand(o);
+                let saved = self.stack(o.ty);
+                self.store(&saved, &o);
+                let tag = self.expr(format!("load i32, ptr {saved}, align 4"));
+                let join = self.id();
+                let invalid = self.id();
+                let blocks = arms.iter().map(|_| self.id()).collect::<Vec<_>>();
+                let cases = arms
+                    .iter()
+                    .zip(&blocks)
+                    .map(|(a, b)| format!("i32 {}, label %{b}", a.variant))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                self.ins(format!("switch i32 {tag}, label %{invalid} [ {cases} ]"));
+                self.label(&invalid);
+                self.abort(6);
+                let mut falls = false;
+                for (a, b) in arms.iter().zip(&blocks) {
+                    self.label(b);
+                    for (i, l) in a.binds.iter().enumerate() {
+                        let p = self.offset(&saved, self.layouts[o.ty.0].variants[a.variant][i]);
+                        let v = self.load(&p, self.f.locals[l.0].ty);
+                        self.store(&self.locals[l.0].clone(), &v);
+                    }
+                    if self.stmt(a.body) {
+                        falls = true;
+                        self.jump(&join);
+                    }
+                }
+                if !falls {
+                    return false;
+                }
+                self.label(&join);
+            }
+            Stmt::Loop(id, body) => {
+                let head = self.id();
+                let exit = self.id();
+                self.loops.insert(id, (head.clone(), exit.clone()));
+                self.jump(&head);
+                self.label(&head);
+                if self.stmt(body) {
+                    self.jump(&head);
+                }
+                self.loops.remove(&id);
+                if !self
+                    .f
+                    .statements
+                    .iter()
+                    .any(|s| matches!(s,Stmt::Break(l) if *l==id))
+                {
+                    return false;
+                }
+                self.label(&exit);
+            }
+            Stmt::Break(l) => {
+                self.jump(&self.loops[&l].1.clone());
+                return false;
+            }
+            Stmt::Continue(l) => {
+                self.jump(&self.loops[&l].0.clone());
+                return false;
+            }
+            Stmt::Return(o) => {
+                let v = self.operand(o);
+                self.return_(v);
+                return false;
+            }
+            Stmt::Abort => {
+                self.abort(4);
+                return false;
+            }
+            Stmt::End(_) => (),
+            Stmt::Assert(o) => {
+                let o = self.operand(o);
+                let bit = self.expr(format!("icmp ne i8 {}, 0", o.v));
+                self.require(&bit, 3);
+            }
+            Stmt::Store(l, o) => {
+                let p = self.load(&self.locals[l.0].clone(), self.f.locals[l.0].ty);
+                let v = self.operand(o);
+                self.store(&p.v, &v);
+            }
+        }
+        true
+    }
+    fn arguments(&mut self) -> Vec<Val> {
+        self.f
+            .params
+            .iter()
+            .map(|a| {
+                let ty = self.f.locals[a.local.0].ty;
+                if a.mode == Mode::Value {
+                    self.load(&self.locals[a.local.0].clone(), ty)
+                } else {
+                    Val {
+                        ty,
+                        v: self.locals[a.local.0].clone(),
+                    }
+                }
+            })
+            .collect()
+    }
+    fn setup(&mut self) {
+        for l in &self.f.locals {
+            let ptr = self.stack(l.ty);
+            self.locals.push(ptr);
+        }
+        let mut next = usize::from(matches!(self.abi.result, Pass::Pointer));
+        for (a, pass) in self.f.params.iter().zip(self.abi.args.clone()) {
+            if matches!(pass, Pass::Void) {
+                continue;
+            }
+            let ptr = self.locals[a.local.0].clone();
+            let ty = self.f.locals[a.local.0].ty;
+            if a.mode != Mode::Value {
+                self.locals[a.local.0] = format!("%a{next}");
+                next += 1;
+                continue;
+            }
+            match pass {
+                Pass::Scalar(_) | Pass::Pointer | Pass::Stack(_) => {
+                    self.store(
+                        &ptr,
+                        &Val {
+                            ty,
+                            v: format!("%a{next}"),
+                        },
+                    );
+                    next += 1;
+                }
+                Pass::Chunks(n) => {
+                    for i in 0..n {
+                        let p = self.offset(&ptr, i as u32 * 8);
+                        self.ins(format!("store i64 %a{}, ptr {p}, align 8", next + i));
+                    }
+                    next += n;
+                }
+                Pass::Void => unreachable!(),
+            }
+        }
+    }
+    fn finish(self, name: &str, linkage: &str) -> String {
+        let params = self
+            .abi
+            .params()
+            .iter()
+            .enumerate()
+            .map(|(i, t)| format!("{t} %a{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "define {linkage} {} {name}({params}) \"frame-pointer\"=\"all\" {{\nentry:\n{}{}\n}}\n",
+            self.abi.ret(),
+            self.allocas,
+            self.body
+        )
+    }
+}
+pub(crate) fn function(
+    prepared: &Prepared<'_>,
+    layouts: &[Layout],
+    type_ids: &HashMap<&Type, TypeId>,
+    id: usize,
+) -> Result<String> {
+    let p = prepared.program();
+    let f = &p.functions[id];
+    if f.body.is_none() && !prepared.called().contains(&id) {
+        return Ok(String::new());
+    }
+    let make = |foreign| Lower {
+        p,
+        type_ids,
+        layouts,
+        f,
+        abi: Abi::function(p, layouts, id, foreign),
+        allocas: String::new(),
+        body: String::new(),
+        next: 0,
+        locals: vec![],
+        loops: HashMap::new(),
+    };
+    let mut l = make(false);
+    l.setup();
+    if let Some(body) = f.body {
+        if l.stmt(body) {
+            l.abort(7);
+        }
+    } else {
+        let args = l.arguments();
+        let v = match &prepared.options().bindings[&f.name] {
+            Binding::AllocU32 => {
+                let ptr = l.expr("call ptr @malloc(i64 4)");
+                let ok = l.expr(format!("icmp ne ptr {ptr}, null"));
+                l.require(&ok, 5);
+                Val {
+                    ty: f.result,
+                    v: ptr,
+                }
+            }
+            Binding::InitU32 => {
+                l.store(&args[0].v, &args[1]);
+                Val {
+                    ty: f.result,
+                    v: "null".into(),
+                }
+            }
+            Binding::ReadU32 | Binding::TakeU32 => l.load(&args[0].v, f.result),
+            Binding::FreeU32 => {
+                l.ins(format!("call void @free(ptr {})", args[0].v));
+                Val {
+                    ty: f.result,
+                    v: "null".into(),
+                }
+            }
+            Binding::External(s) => l.call(
+                &format!("@{s}"),
+                &Abi::function(p, layouts, id, true),
+                f.result,
+                &args,
+            ),
+        };
+        l.return_(v);
+    }
+    let mut text = l.finish(&format!("@pv_f{id}"), "internal");
+    if f.body.is_some() && !f.linkage.is_internal() {
+        let mut l = make(true);
+        l.setup();
+        let args = l.arguments();
+        let v = l.call(
+            &format!("@pv_f{id}"),
+            &Abi::function(p, layouts, id, false),
+            f.result,
+            &args,
+        );
+        l.return_(v);
+        let (name, linkage) = match &f.linkage {
+            Linkage::Export(n) => (format!("@{n}"), ""),
+            _ => (format!("@pv_c{id}"), "internal"),
+        };
+        text.push_str(&l.finish(&name, linkage));
+    }
+    Ok(text)
+}

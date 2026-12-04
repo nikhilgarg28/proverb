@@ -1,0 +1,35 @@
+error[P0236]: the associated type `<A as Shape>::Inner` depends on itself
+ --> app/main.prvb:4:33
+  |
+4 | impl Shape for A { type Inner = B::Inner; }
+  |                                 ^^^^^^^^ this definition returns to the same associated type
+5 | impl Shape for B { type Inner = A::Inner; }
+  |                                 -------- `<B as Shape>::Inner` requires `<A as Shape>::Inner`
+  |
+  = dependency path: <A as Shape>::Inner -> <B as Shape>::Inner -> <A as Shape>::Inner
+help: change one of these definitions so that resolving it does not return to the same associated type
+
+error[P0219]: more than one declared trait application supplies the associated type `Out`
+  --> app/main.prvb:13:25
+   |
+13 | fn ambiguous(x: Choice::Out) -> u32 { x }
+   |                         ^^^ ambiguous associated type
+help: write a qualified type naming the receiver and complete trait application
+
+error[P0203]: no declared trait application supplies the associated type `Out`
+  --> app/main.prvb:20:31
+   |
+20 | fn unavailable(x: HiddenOnly::Out) -> u32 { x }
+   |                               ^^^ associated type is unavailable
+help: ensure a visible trait supplies this associated type for the receiver
+
+error[P0236]: the associated type `<NA as Nested>::Out` depends on itself
+ --> app/nested.prvb:4:33
+  |
+4 | impl Nested for NA { type Out = <NB::Out as Nested>::Out; }
+  |                                 ^^^^^^^^^^^^^^^^^^^^^^^^ this definition returns to the same associated type
+  |
+  = dependency path: <NA as Nested>::Out -> <NA as Nested>::Out
+  = normalization also uses `<NB as Nested>::Out`, defined as `NA`
+help: change one of these definitions so that resolving it does not return to the same associated type
+

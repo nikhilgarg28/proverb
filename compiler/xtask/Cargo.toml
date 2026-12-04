@@ -18,3 +18,4 @@ proverb-erase = { path = "../crates/erase" }
 proverb-backend-c = { path = "../crates/backend_c" }
 proverb-testkit = { path = "../crates/testkit" }
 serde_json = "1"
+proverb-backend-llvm = { path = "../crates/backend_llvm" }

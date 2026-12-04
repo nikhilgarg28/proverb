@@ -1,0 +1,248 @@
+import Proverb.GenericDeclarations
+import Proverb.LogicalWitness
+
+/-! Typed obligations for scalar bodies, Boolean branches and typed direct calls.
+The checker derives the proposition from the actual runtime body. Neither a
+frontend-provided goal nor the legacy boolean search supplies a premise.
+Unsupported bodies fail closed; this pass does not replace ownership checking.
+-/
+namespace Proverb.TypedPostcondition
+abbrev LTerm := ProofKernel.Term
+abbrev Locals := List (String × Option LTerm)
+abbrev Types := List (String × Ty)
+
+private def c (n : String) : LTerm := .constant n []
+abbrev Models := List (String × LTerm)
+private def modelType (models : Models) : Ty → Except String LTerm
+  | .param name => match models.lookup name with
+    | some t => .ok t
+    | none => .error "typed postcondition: unbound model parameter"
+  | .int _ | .targetInt _ false => .ok (c "Nat")
+  | .bool => .ok (c "Bool")
+  | _ => .error "typed postcondition: this runtime model type is not represented"
+
+private def value (locals : Locals) : Operand → Except String LTerm
+  | .copy (.loc x) | .move (.loc x) =>
+    match locals.lookup x with
+    | some (some t) => .ok t
+    | _ => .error s!"typed postcondition: {x} has no model value"
+  | .nat n => .ok (.nat (toString n))
+  | .integer _ false n | .targetInteger _ false n =>
+    if n < 0 then .error "typed postcondition: negative unsigned literal"
+    else .ok (.nat (toString n.toNat))
+  | .bool b => .ok (c (if b then "Bool.true" else "Bool.false"))
+  | _ => .error "typed postcondition: this operand is not represented"
+
+private def shift (n : Nat) (t : LTerm) : LTerm :=
+  let rec go (depth : Nat) : LTerm → LTerm
+    | .bound i => .bound (if i < depth then i else i+n)
+    | .app f a => .app (go depth f) (go depth a)
+    | .lam d b => .lam (go depth d) (go (depth+1) b)
+    | .pi d b => .pi (go depth d) (go (depth+1) b)
+    | .letE d v b => .letE (go depth d) (go depth v) (go (depth+1) b)
+    | t => t
+  go 0 t
+private def shiftModels (n : Nat) (models : Models) : Models :=
+  models.map fun (x,t) => (x,shift n t)
+private def applyModels (models : Models) (arguments : List Ty) (term : LTerm) : Except String LTerm := do
+  return (← arguments.mapM (modelType models)).foldl ProofKernel.Term.app term
+abbrev Evidence := List (TraitApplication × LTerm)
+private def shiftEvidence (n : Nat) (evidence : Evidence) : Evidence :=
+  evidence.map fun (a,t) => (a,shift n t)
+
+
+private def applyEvidence (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence)
+    (post : Proverb.TypedPostcondition) (term : LTerm) : Except String LTerm := do
+  let term ← applyModels models post.models term
+  return (← post.evidence.mapM (LogicalWitness.selected p context models evidence)).foldl ProofKernel.Term.app term
+
+private abbrev Scope := LogicalWitness.Scope
+private def scope := LogicalWitness.scope
+
+private def shiftLocals (locals : Locals) : Locals :=
+  locals.map fun (x,v) => (x,v.map (shift 1))
+private def eqBool (a b : LTerm) : LTerm :=
+  [c "Bool",a,b].foldl ProofKernel.Term.app (.constant "Eq" [1])
+
+private def operandType (types : Types) : Operand → Except String Ty
+  | .copy (.loc x) | .move (.loc x) =>
+    match types.lookup x with
+    | some t => .ok t
+    | none => .error s!"typed postcondition: undeclared operand {x}"
+  | .nat _ => .ok (.int 32)
+  | .integer w signed _ => .ok (if signed then .sint w else .int w)
+  | .targetInteger w signed _ => .ok (.targetInt w signed)
+  | .bool _ => .ok .bool
+  | _ => .error "typed postcondition: this comparison operand is not represented"
+
+private def eqAt (t a b : LTerm) : LTerm :=
+  [t,a,b].foldl ProofKernel.Term.app (.constant "Eq" [1])
+private def andP (a b : LTerm) : LTerm := .app (.app (c "And") a) b
+private def le (a b : LTerm) : LTerm := .app (.app (c "Nat.le") a) b
+private def implies (a b : LTerm) : LTerm := .pi a (shift 1 b)
+
+/-- Facts of the actual primitive result, never a user-provided proposition.
+Unsigned order uses its mathematical Nat values; Boolean order is false < true. -/
+private def comparisonFacts (op : String) (ty : Ty) (a b result : LTerm) : Except String LTerm := do
+  let model ← match ty with
+    | .int 32 => pure (c "Nat")
+    | .bool => pure (c "Bool")
+    | _ => throw "typed postcondition: this primitive comparison type is not represented"
+  let equal := eqAt model a b
+  let positive ← match op with
+    | "eq" => pure equal
+    | "ne" => pure (implies equal (c "False"))
+    | "lt" => pure (if ty == .bool then andP (eqBool a (c "Bool.false")) (eqBool b (c "Bool.true"))
+      else le (.app (c "Nat.succ") a) b)
+    | _ => throw "typed postcondition: this primitive is not represented"
+  let negative := if op == "ne" then equal
+    else if op == "lt" && ty != .bool then le b a
+    else implies positive (c "False")
+  return andP (implies (eqBool result (c "Bool.true")) positive)
+    (implies (eqBool result (c "Bool.false")) negative)
+
+private def callee (p : Program) : RVal → Except String (FnDecl × List Arg)
+  | .call name args [] [] => do
+    let some f := p.fns.find? (·.name == name) | throw "typed postcondition: unknown callee"
+    return (f,args)
+  | .instance (.function name types []) args [] [] => do
+    let some f := p.genericFns.find? (·.definition.name == name) | throw "typed postcondition: unknown generic callee"
+    unless f.parameters.length == types.length do throw "typed postcondition: wrong type argument count"
+    return (Generics.substFn ((f.parameters.map (·.name)).zip types) [] {f.definition with body := none},args)
+  | .instance (.member application name types []) args [] [] => do
+    let some tr := p.traits.find? (·.name == application.name)
+      | throw "typed postcondition: unknown trait"
+    unless application.types.length == tr.parameters.length && application.indices.isEmpty && tr.indices.isEmpty do
+      throw "typed postcondition: this trait application is not represented"
+    let some declared := tr.members.find? (·.definition.name == name)
+      | throw "typed postcondition: unknown trait member"
+    let member := Generics.memberAt tr application declared
+    unless member.parameters.length == types.length && member.definition.lparams.isEmpty do
+      throw "typed postcondition: wrong member argument count"
+    return (Generics.substFn ((member.parameters.map (·.name)).zip types) [] {member.definition with body := none},args)
+  | _ => .error "typed postcondition: this call is not represented"
+
+/-- Symbolically follow both sides of a boolean branch, carrying the remaining
+statements into each side. The only new premise is the branch's actual test. -/
+private partial def body (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence) (types : Types) (locals : Locals) (inputs : List LTerm) (post : LTerm) :
+    List Stmt → Except String LTerm
+  | [] => .error "typed postcondition: the body does not return a value"
+  | .skip :: rest => body p context models evidence types locals inputs post rest
+  | .seq a b :: rest => body p context models evidence types locals inputs post (a::b::rest)
+  | .var x t :: rest => do
+    let _ ← modelType models t
+    if (locals.lookup x).isSome then throw s!"typed postcondition: duplicate local {x}"
+    body p context models evidence ((x,t)::types) ((x,none)::locals) inputs post rest
+  | .assign (.loc x) (.use o) :: rest => do
+    if (locals.lookup x).isNone then throw s!"typed postcondition: undeclared local {x}"
+    let v ← value locals o
+    body p context models evidence types ((x,some v)::locals.filter (fun p => p.1 != x)) inputs post rest
+  | .assign (.loc x) (.prim op a b) :: rest => do
+    unless types.lookup x == some .bool do throw "typed postcondition: comparison destination must be bool"
+    let ty ← operandType types a
+    unless ty == (← operandType types b) do throw "typed postcondition: comparison operand types differ"
+    let left ← value locals a
+    let right ← value locals b
+    let result := ProofKernel.Term.bound 0
+    let facts ← comparisonFacts op ty (shift 1 left) (shift 1 right) result
+    let next := (x,some result)::(shiftLocals locals).filter (fun p => p.1 != x)
+    let goal ← body p context (shiftModels 2 models) (shiftEvidence 2 evidence) types (shiftLocals next)
+      (inputs.map (shift 2)) (shift 2 post) rest
+    return .pi (c "Bool") (.pi facts goal)
+  | .assign (.loc x) call :: rest => do
+    if (locals.lookup x).isNone then throw s!"typed postcondition: undeclared local {x}"
+    let (callee,args) ← callee p call
+    let some contract := callee.typedPostcondition
+      | throw "typed postcondition: the callee has no typed guarantee"
+    unless callee.params.length == args.length do throw "typed postcondition: wrong call arity"
+    let arguments ← args.mapM fun a => match a with
+      | .val o => value locals o
+      | .shr (.loc x) => value locals (.copy (.loc x))
+      | _ => throw "typed postcondition: mutable or projected call argument"
+    let resultType ← modelType models callee.ret
+    let result := ProofKernel.Term.bound 0
+    let condition ← applyEvidence p context models evidence contract contract.condition
+    let guarantee := (arguments.map (shift 1) ++ [result]).foldl ProofKernel.Term.app (shift 1 condition)
+    let next := (x,some result)::(shiftLocals locals).filter (fun p => p.1 != x)
+    let goal ← body p context (shiftModels 2 models) (shiftEvidence 2 evidence) types (shiftLocals next) (inputs.map (shift 2)) (shift 2 post) rest
+    return .pi resultType (.pi guarantee goal)
+  | .drop (.loc x) :: rest => do
+    if (locals.lookup x).isNone then throw "typed postcondition: undeclared disposed local"
+    body p context models evidence types ((x,none)::locals.filter (fun p => p.1 != x)) inputs post rest
+  | .end_ x :: rest => body p context models evidence (types.filter (fun p => p.1 != x)) (locals.filter (fun p => p.1 != x)) inputs post rest
+  | .ret o [] :: _ => return (inputs ++ [← value locals o]).foldl ProofKernel.Term.app post
+  | .caseE o arms :: rest => do
+    let (yes,no) ← match arms with
+      | .cons "true" [] a (.cons "false" [] b .nil) => pure (a,b)
+      | .cons "false" [] b (.cons "true" [] a .nil) => pure (a,b)
+      | _ => throw "typed postcondition: only complete boolean branches are represented"
+    let test ← value locals o
+    let branch (b : Bool) (code : Stmt) := do
+      let premise := eqBool test (c (if b then "Bool.true" else "Bool.false"))
+      let goal ← body p context (shiftModels 1 models) (shiftEvidence 1 evidence) types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) (code::rest)
+      pure (ProofKernel.Term.pi premise goal)
+    return .app (.app (c "And") (← branch true yes)) (← branch false no)
+  | _ => .error "typed postcondition: this runtime statement is not represented"
+
+private def contractScope (p : Program) (f : FnDecl) (parameters : List TypeParameter)
+    (bounds : List TraitApplication) : Except String (Scope × List LTerm × LTerm) := do
+  unless f.lparams.isEmpty && f.lresults.isEmpty && f.needs.isEmpty && f.needsP.isEmpty &&
+      f.gives.isEmpty && f.givesP.isEmpty && f.retMode == .val &&
+      f.params.all (fun p => p.mode != .mut) do
+    throw "typed postcondition: resources, mutable parameters or mixed contracts are not represented"
+  unless (f.params.map (·.name)).eraseDups.length == f.params.length do
+    throw "typed postcondition: duplicate parameter"
+  let scope ← scope p parameters bounds
+  let domains ← f.params.zipIdx.mapM fun (p,i) => modelType (shiftModels i scope.models) p.ty
+  let resultType ← modelType (shiftModels f.params.length scope.models) f.ret
+  return (scope,domains,resultType)
+
+/-- Check a required trait predicate as a signature, without assuming a proof
+of an absent body. Implementations and defaults must prove it independently. -/
+def checkDeclaration (env : Lean.Environment) (p : Program) (f : FnDecl)
+    (parameters : List TypeParameter) (bounds : List TraitApplication) : Except String Unit := do
+  let some post := f.typedPostcondition | return ()
+  let (scope,domains,resultType) ← contractScope p f parameters bounds
+  let type := scope.domains.foldr ProofKernel.Term.pi
+    (domains.foldr ProofKernel.Term.pi (.pi resultType (.sort 0)))
+  let condition ← applyEvidence p {parameters,bounds} scope.models scope.evidence post post.condition
+  let term := scope.domains.foldr ProofKernel.Term.lam condition
+  ProofKernel.check env {definitions := p.logicalDefinitions,term,type}
+
+/-- The predicate's required type and the certificate's exact obligation.
+Input names are replaced by stable entry values before any assignment. -/
+def obligation (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostcondition)
+    (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
+    (program : Program := {}) (bounds : List TraitApplication := []) : Except String (LTerm × LTerm) := do
+  let p := {program with fns := functions,genericFns}
+  let (scope,domains,resultType) ← contractScope p f parameters bounds
+  let boundModels := shiftModels f.params.length scope.models
+  let boundEvidence := shiftEvidence f.params.length scope.evidence
+  let some code := f.body | throw "typed postcondition: a checked body is required"
+  let values := f.params.zipIdx |>.map fun (p,i) => (p.name,some (ProofKernel.Term.bound (f.params.length - 1 - i)))
+  let inputs := values.map (fun (_,v) => v.getD (c "False"))
+  let condition ← applyEvidence p {parameters,bounds} boundModels boundEvidence post post.condition
+  let goal ← body p {parameters,bounds} boundModels boundEvidence (f.params.map fun p => (p.name,p.ty)) values inputs condition [code]
+  let close (t : LTerm) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi t)
+  pure (close (.pi resultType (.sort 0)),close goal)
+
+def check (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (functions : List FnDecl) (f : FnDecl) (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
+    (program : Program := {}) (bounds : List TraitApplication := []) : Except String Unit := do
+  let some post := f.typedPostcondition | pure ()
+  let (conditionType,goal) ← obligation functions f post parameters genericFns program bounds
+  let p := {program with fns := functions,genericFns}
+  let scope ← scope p parameters bounds
+  let close (t : LTerm) := scope.domains.foldr ProofKernel.Term.lam t
+  let condition ← applyEvidence p {parameters,bounds} scope.models scope.evidence post post.condition
+  let proofPost := match post.proofArguments with
+    | none => post
+    | some a => {post with models := a.models, evidence := a.evidence}
+  let proof ← applyEvidence p {parameters,bounds} scope.models scope.evidence proofPost post.proof
+  ProofKernel.check env {definitions,term := close condition,type := conditionType}
+  -- The closed obligation must itself be a proposition, independently of the
+  -- certificate. This is stronger than accepting an arbitrary typed value.
+  ProofKernel.check env {definitions,term := goal,type := .sort 0}
+  ProofKernel.check env {definitions,term := close proof,type := goal}
+
+end Proverb.TypedPostcondition

@@ -1,0 +1,672 @@
+use proverb_core::generics::specialize::Specialized;
+use proverb_testkit::{fixtures, run_program};
+
+#[test]
+fn generic_core_matches_lean_in_both_profiles_and_backends() {
+    let mut count = 0;
+    for (_, fixture) in fixtures() {
+        if !matches!(
+            fixture.name.as_str(),
+            "generic identity preserves its checked contract"
+                | "generic enum branches retain their payload and fallback"
+                | "a checked default supplies its promised generic result"
+                | "generic struct fields substitute their ordinary parameter"
+                | "generic trait call dispatches through declared evidence"
+                | "function and implementation member retain distinct declaration identities"
+                | "a concrete generic function address uses one callable entry"
+                | "associated output bounds dispatch from abstract to concrete evidence"
+                | "normalized declared bounds retain their dictionary evidence"
+                | "a generic trait member call supplies its checked typed guarantee"
+                | "a typed trait default proves its guarantee under abstract Self"
+                | "member certificate binders retain Self trait and renamed method parameters"
+                | "a required member has no body certificate to assume"
+                | "private generic certificate retains the exact public trait predicate"
+                | "private generic certificate uses its model dependent bound"
+                | "recursive generic runtime contract uses its declared guarantee"
+                | "typed comparison facts survive later operand overwrites"
+                | "a generic logical witness passes its checked bound"
+                | "generic witness models and dependent bounds retain their order"
+                | "distinct witness bounds retain slots when their instances coincide"
+                | "duplicate declared witness bounds share one slot"
+        ) && !fixture.name.ends_with("dispatch retains source identity")
+            && !fixture
+                .name
+                .ends_with("comparison supplies its exact relation")
+        {
+            continue;
+        }
+        let compiled = Specialized::new(&fixture.program).unwrap();
+        assert!(compiled.program().generics.is_empty());
+        assert_eq!(
+            run_program(compiled.program(), true, true).unwrap(),
+            fixture.lean.outcome,
+            "{}: C",
+            fixture.name
+        );
+        assert_eq!(
+            run_native(compiled.program(), true).unwrap(),
+            fixture.lean.outcome,
+            "{}: Cranelift",
+            fixture.name
+        );
+        assert_eq!(
+            run_program(&fixture.program, false, true).unwrap(),
+            fixture.lean.outcome,
+            "{}: dictionary C",
+            fixture.name
+        );
+        assert_eq!(
+            run_native(&fixture.program, false).unwrap(),
+            fixture.lean.outcome,
+            "{}: dictionary Cranelift",
+            fixture.name
+        );
+        count += 1;
+    }
+    assert_eq!(
+        count, 31,
+        "every selected generic behavioral case must execute"
+    );
+}
+
+#[test]
+fn generic_source_reaches_execution_in_both_profiles_and_backends() {
+    use proverb_resolve::{PackageSource, resolve};
+    let source = PackageSource {
+        name: "generic_execution".into(),
+        standard: false,
+        shown_under: "generic_execution".into(),
+        files: vec![(
+            "main.prvb".into(),
+            r#"
+        trait Family<A> { fn same(&self, value: A) -> (r: A) gives(@(r === value)) { value } }
+        impl Family<u32> for Number { }
+        impl Family<bool> for Number { }
+        fn select<T: Family<u32> + Family<bool>>(n: &T, value: u32) -> u32 {
+            <T as Family<u32>>::same(&n, value)
+        }
+        trait Value { fn get(&self) -> (r: u32) gives(@(r === 42)); }
+        trait Keeper {
+            fn keep<U: ?Discard>(&self, value: U) -> U { value }
+        }
+        struct Number { value: u32 }
+        impl Keeper for Number { }
+        impl Keeper for u32 { }
+        impl Keeper for bool { }
+        impl Keeper for () { }
+        fn keep_with<T: Keeper, U: ?Discard>(owner: &T, value: U) -> U { owner.keep<U>(value) }
+        impl Value for Number { fn get(&self) -> (answer: u32) gives(@(answer === 42)) { 42 } }
+        fn read_value<T: Value>(x: &T) -> (r: u32) gives(@(r === 42)) { x.get() }
+        struct Wrap<T: ?Discard> { value: T }
+        fn unwrap<T: ?Discard>(value: Wrap<T>) -> T { value.value }
+        impl<T: ?Discard> Wrap<T> {
+            fn choose<U: ?Discard>(&self, x: U) -> U { x }
+        }
+        fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(r === x)) { x }
+        fn forward<T: ?Discard>(x: T) -> T { identity<T>(x) }
+        fn pick<T>(first: bool, x: T, y: T) -> T { if first { x } else { if first { x } else { y } } }
+        fn copied<T: Copy>(x: T) -> T { x }
+        enum Choice<T> { Empty, Value(T) }
+        fn choose<T>(x: Choice<T>, fallback: T) -> T {
+            match x { Choice::Empty => { loop { break; } fallback }, Choice::Value(value) => { loop { break; } value } }
+        }
+        fn ignore<T>(x: Choice<T>) { match x { Choice::Empty => (), Choice::Value(_) => () } }
+        fn consume<T>(x: T) { }
+        fn through_loop<T>(x: T, extra: T) -> T { loop { break; } loop { consume(extra); break; } x }
+
+        fn main() -> u32 {
+            let holder = Wrap { value: true };
+            let number = Number { value: 42 };
+            let fetched = <Number as Family<u32>>::same(&number, select(&number, number.keep<u32>(keep_with(&number, read_value(&number)))));
+            <Number as Family<bool>>::same(&number, true);
+            let unit = (); let yes = true; let scalar = 42u32;
+            let fetched = unit.keep<u32>(yes.keep<u32>(scalar.keep<u32>(fetched)));
+            let direct = number.get();
+            assert(direct == 42);
+            ignore(Choice::Value(true));
+            let fallback: Choice<u32> = Choice::Empty;
+            let n = through_loop(choose(fallback, choose(Choice::Value(holder.choose<u32>(fetched)), 7)), 8);
+            copied(pick(false, 7, forward(identity<u32>(unwrap(Wrap { value: n })))))
+        }
+    "#
+            .into(),
+        )],
+    };
+    let resolved = resolve(vec![source]);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+    let compiled = Specialized::new(&elaborated.program).unwrap();
+    assert_eq!(
+        run_program(compiled.program(), true, true).unwrap(),
+        "returns 42"
+    );
+    assert_eq!(run_native(compiled.program(), true).unwrap(), "returns 42");
+    assert_eq!(
+        run_program(&elaborated.program, false, true).unwrap(),
+        "returns 42"
+    );
+    assert_eq!(
+        run_native(&elaborated.program, false).unwrap(),
+        "returns 42"
+    );
+}
+
+#[test]
+fn dictionary_bodies_are_shared_across_layouts_and_preserve_borrow_aliases() {
+    use proverb_resolve::{PackageSource, resolve};
+    let source = PackageSource {
+        name: "generic_layouts".into(),
+        standard: false,
+        shown_under: "generic_layouts".into(),
+        files: vec![(
+            "main.prvb".into(),
+            r#"
+        #[derive(Copy)]
+        struct Pair { left: u32, right: u32 }
+        fn identity<T: ?Discard>(x: T) -> T { x }
+        fn duplicate<T: Copy>(x: &T) -> T { x }
+        fn replace<T: ?Discard>(x: &mut T, value: T) -> T { let old = x; x = value; old }
+        fn calculate<T: ?Discard>(x: T, n: u32) -> T {
+            let a = n + 1;
+            let b = a * 2;
+            assert(b != 0);
+            x
+        }
+        fn main() -> u32 {
+            identity(());
+            let enabled = calculate(identity(true), 3);
+            let scalar = identity(7);
+            let mut pair = calculate(identity(Pair { left: scalar, right: 41 }), 4);
+            pair = duplicate(&pair);
+            let previous = replace(&mut pair, Pair { left: 0, right: 42 });
+            if enabled { pair.right } else { previous.right }
+        }
+    "#
+            .into(),
+        )],
+    };
+    let resolved = resolve(vec![source]);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+    let checked = proverb_erase::Checked::new(&elaborated.program).unwrap();
+    let runtime = proverb_erase::erase(&checked, 1).unwrap();
+    assert_eq!(
+        runtime
+            .functions
+            .iter()
+            .filter(|f| f.name.ends_with("shared body"))
+            .count(),
+        4,
+        "one shared body per declaration across all instances"
+    );
+    assert_eq!(
+        runtime
+            .functions
+            .iter()
+            .filter(|f| f.name.ends_with("dictionary entry"))
+            .count(),
+        4,
+        "copy/move callbacks are shared by layout across declarations and use sites; scalar arithmetic adds no per-instance helper"
+    );
+    let arithmetic = runtime
+        .functions
+        .iter()
+        .flat_map(|f| &f.statements)
+        .filter(|s| {
+            matches!(
+                s,
+                proverb_erase::Stmt::Assign(
+                    _,
+                    proverb_erase::Value::Prim(
+                        proverb_erase::Op::Add | proverb_erase::Op::Mul,
+                        _,
+                        _
+                    )
+                )
+            )
+        })
+        .count();
+    assert_eq!(
+        arithmetic, 2,
+        "calculate's add and multiply are each compiled once across its two layouts"
+    );
+    assert_eq!(
+        run_program(&elaborated.program, false, true).unwrap(),
+        "returns 42"
+    );
+    assert_eq!(
+        run_native(&elaborated.program, false).unwrap(),
+        "returns 42"
+    );
+    let compiled = Specialized::new(&elaborated.program).unwrap();
+    assert_eq!(
+        run_program(compiled.program(), true, true).unwrap(),
+        "returns 42"
+    );
+    assert_eq!(run_native(compiled.program(), true).unwrap(), "returns 42");
+}
+
+#[test]
+fn associated_output_dispatch_executes_in_both_profiles_and_backends() {
+    use proverb_resolve::{PackageSource, resolve};
+    let source = PackageSource::from_example(
+        r#"
+        trait Read { fn into_u32(self) -> u32; }
+        impl Read for u32 { fn into_u32(self) -> u32 { self } }
+        trait Factory { type Out: Read; fn make() -> <Self as Factory>::Out; }
+        struct Number { }
+        impl Factory for Number { type Out = u32; fn make() -> u32 { 42 } }
+        fn create<T: Factory>() -> u32 {
+            let value = <T as Factory>::make();
+            value.into_u32()
+        }
+        fn main() -> u32 { create<Number>() }
+    "#,
+    );
+    let resolved = resolve(source);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+    for release in [false, true] {
+        let specialized = if release {
+            Some(Specialized::new(&elaborated.program).unwrap())
+        } else {
+            None
+        };
+        let program = specialized
+            .as_ref()
+            .map_or(&elaborated.program, |s| s.program());
+        let c = run_program(program, release, true).unwrap();
+        let native = run_native(program, release).unwrap();
+        assert_eq!(c, "returns 42");
+        assert_eq!(c, native);
+    }
+}
+
+#[test]
+fn conditional_associated_outputs_normalize_from_source_to_execution() {
+    use proverb_resolve::{PackageSource, resolve};
+    let source = PackageSource {
+        name: "associated_execution".into(),
+        standard: false,
+        shown_under: "associated_execution".into(),
+        files: vec![(
+            "main.prvb".into(),
+            r#"
+            trait Source { type Item; fn get(&self) -> Self::Item; }
+            struct Const { }
+            impl Source for Const { type Item = u32; fn get(&self) -> Self::Item { 42 } }
+            struct Wrap<T> { value: T }
+            impl<T: Source> Source for Wrap<T> {
+                type Item = T::Item;
+                fn get(&self) -> Self::Item { self.value.get() }
+            }
+            fn read<T: Source>(value: &T) -> T::Item { value.get() }
+            fn main() -> u32 { let value = Wrap { value: Wrap { value: Const { } } }; read(&value) }
+        "#
+            .into(),
+        )],
+    };
+    let resolved = resolve(vec![source]);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+    let compiled = Specialized::new(&elaborated.program).unwrap();
+    for (profile, program, release) in [
+        ("release", compiled.program(), true),
+        ("dev", &elaborated.program, false),
+    ] {
+        assert_eq!(
+            run_program(program, release, true).unwrap(),
+            "returns 42",
+            "{profile} C"
+        );
+        assert_eq!(
+            run_native(program, release).unwrap(),
+            "returns 42",
+            "{profile} Cranelift"
+        );
+    }
+}
+
+#[test]
+fn pointer_sized_and_fixed_width_instances_dispatch_independently() {
+    use proverb_resolve::{PackageSource, resolve};
+    for width in [
+        proverb_target::PointerWidth::W32,
+        proverb_target::PointerWidth::W64,
+    ] {
+        let fixed = format!("u{}", width.bits());
+        let signed = format!("i{}", width.bits());
+        let source = PackageSource {
+            name: "primitive_identity".into(),
+            standard: false,
+            shown_under: "primitive_identity".into(),
+            files: vec![(
+                "main.prvb".into(),
+                format!(
+                    r#"
+                trait Flag {{ fn value(&self) -> u32; }}
+                impl Flag for usize {{ fn value(&self) -> u32 {{ 42 }} }}
+                impl Flag for {fixed} {{ fn value(&self) -> u32 {{ 7 }} }}
+                impl Flag for isize {{ fn value(&self) -> u32 {{ 42 }} }}
+                impl Flag for {signed} {{ fn value(&self) -> u32 {{ 7 }} }}
+                fn read<T: Flag>(x: &T) -> u32 {{ x.value() }}
+                fn main() -> u32 {{
+                    let x = 1usize; let y = 1{fixed}; let z = -1isize; let w = -1{signed};
+                    assert(read(&y) == 7); assert(read(&z) == 42); assert(read(&w) == 7); read(&x)
+                }}
+            "#
+                ),
+            )],
+        };
+        let resolved = resolve(vec![source]);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let target = proverb_target::Target {
+            pointer_width: width,
+            ..proverb_target::Target::host()
+        };
+        let checked = proverb_types::check_for_target(&resolved, 1, true, target);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let core = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(core.diags.is_empty(), "{}", core.render(&resolved));
+        let compiled = Specialized::new(&core.program).unwrap();
+        for (profile, program, release) in [
+            ("dev", &core.program, false),
+            ("release", compiled.program(), true),
+        ] {
+            let checked = proverb_erase::Checked::new(program).unwrap();
+            let ir = proverb_erase::erase(&checked, 1).unwrap();
+            let c = proverb_backend_c::emit(&ir, &Default::default()).unwrap();
+            assert!(c.contains(&format!("CHAR_BIT == {}", width.bits())));
+            assert!(c.contains(&format!("uint{}_t", width.bits())));
+            // Native execution is only available for the host target. The
+            // other target is checked through IR and C emission, with its
+            // architecture guard retained, rather than silently retargeted.
+            if target != proverb_target::Target::host() {
+                continue;
+            }
+            assert_eq!(
+                run_program(program, release, true).unwrap(),
+                "returns 42",
+                "{fixed} {profile} C"
+            );
+            assert_eq!(
+                run_native(program, release).unwrap(),
+                "returns 42",
+                "{fixed} {profile} Cranelift"
+            );
+        }
+    }
+}
+
+#[test]
+fn normalized_declared_bounds_retain_evidence_through_execution() {
+    use proverb_resolve::{PackageSource, resolve};
+    let source = r#"
+        trait Family { type Out; }
+        impl Family for bool { type Out = u32; }
+        trait Read<A> { fn read(&self) -> u32; }
+        impl Read<u32> for bool { fn read(&self) -> u32 { 42 } }
+        fn need<T: Read<u32>>(value: &T) -> u32 { value.read() }
+        fn forward<T: Read<<bool as Family>::Out>>(value: &T) -> u32 { need(&value) }
+        trait Factory { type Out: Read<<bool as Family>::Out>; fn make() -> Self::Out; }
+        impl Factory for () { type Out = bool; fn make() -> Self::Out { true } }
+        fn make_and_read<F: Factory>() -> u32 { let value = <F as Factory>::make(); need(&value) }
+        fn short_make_and_read<F: Factory>() -> u32 { let value = F::make(); need(&value) }
+        fn main() -> u32 { let value = true; let answer = forward(&value); assert(answer == 42); assert(make_and_read<()>() == 42); short_make_and_read<()>() }
+    "#;
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+    let compiled = Specialized::new(&elaborated.program).unwrap();
+    for (program, release) in [(compiled.program(), true), (&elaborated.program, false)] {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
+}
+
+#[test]
+fn self_member_calls_keep_the_implementation_receiver() {
+    use proverb_resolve::{PackageSource, resolve};
+    let source = r#"
+        trait Make<A> { fn make(value: A) -> A { value } }
+        struct Wrap<T> { value: T }
+        impl<T> Make<T> for Wrap<T> { }
+        impl<T> Wrap<T> {
+            fn twice(value: T) -> T { Self::make(value) }
+            fn own(value: T) -> T { value }
+            fn again(value: T) -> T { Self::own(value) }
+        }
+        trait Constant { fn value() -> u32; fn from_self() -> u32; }
+        impl Constant for u32 { fn value() -> u32 { 42 } fn from_self() -> u32 { Self::value() } }
+        fn main() -> u32 {
+            let x = Wrap::twice(42u32);
+            let y = Wrap::again(x);
+            assert(y == 42);
+            u32::from_self()
+        }
+    "#;
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+    let specialized = Specialized::new(&elaborated.program).unwrap();
+    for (program, release) in [(specialized.program(), true), (&elaborated.program, false)] {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
+}
+
+#[test]
+fn checked_logical_files_erase_in_both_profiles_and_backends() {
+    let source = include_str!("../../elab/tests/logical-source.prvb");
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+    assert!(!elaborated.program.logical_definitions.is_empty());
+    for release in [false, true] {
+        assert_eq!(
+            run_program(&elaborated.program, release, true).unwrap(),
+            "returns 42"
+        );
+        assert_eq!(
+            run_native(&elaborated.program, release).unwrap(),
+            "returns 42"
+        );
+    }
+}
+
+#[test]
+fn abstract_model_certificates_execute_in_both_profiles_and_backends() {
+    let source = include_str!("../../elab/tests/generic-proofs.prvb");
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+    for release in [false, true] {
+        assert_eq!(
+            run_program(&elaborated.program, release, true).unwrap(),
+            "returns 42"
+        );
+        assert_eq!(
+            run_native(&elaborated.program, release).unwrap(),
+            "returns 42"
+        );
+    }
+}
+
+#[test]
+fn model_dependent_trait_evidence_erases_in_both_profiles_and_backends() {
+    for source in [
+        include_str!("../../elab/tests/generic-logical-models.prvb"),
+        include_str!("../../elab/tests/generic-concrete-certificates.prvb"),
+        include_str!("../../elab/tests/generic-member-certificates.prvb"),
+        include_str!("../../elab/tests/generic-own-operation-contracts.prvb"),
+        include_str!("../../elab/tests/generic-max.prvb"),
+        include_str!("../../elab/tests/generic-max-u32.prvb"),
+        include_str!("../../elab/tests/generic-implementation-laws.prvb"),
+        include_str!("../../elab/tests/generic-implementation-contracts.prvb"),
+        include_str!("../../elab/tests/generic-implementation-member-contracts.prvb"),
+        include_str!("../../elab/tests/generic-implementation-runtime-default.prvb"),
+        include_str!("../../elab/tests/generic-implementation-defaults.prvb"),
+        include_str!("../../elab/tests/primitive-comparison-contracts.prvb"),
+        include_str!("../../elab/tests/generic-recursive-contracts.prvb"),
+        include_str!("../../elab/tests/generic-recursive-member.prvb"),
+        include_str!("../../elab/tests/generic-mutual-contracts.prvb"),
+        include_str!("../../elab/tests/generic-max-method.prvb"),
+        include_str!("../../elab/tests/generic-unfold-equations.prvb"),
+    ] {
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(
+            elaborated.diags.is_empty(),
+            "{}",
+            elaborated.render(&resolved)
+        );
+        assert!(!elaborated.program.logical_definitions.is_empty());
+        for release in [false, true] {
+            assert_eq!(
+                run_program(&elaborated.program, release, true).unwrap(),
+                "returns 42"
+            );
+            assert_eq!(
+                run_native(&elaborated.program, release).unwrap(),
+                "returns 42"
+            );
+        }
+    }
+}
+
+#[test]
+fn runtime_certificates_use_trait_laws_in_both_profiles_and_backends() {
+    let mut count = 0;
+    for (_, fixture) in fixtures() {
+        if !matches!(
+            fixture.name.as_str(),
+            "a generic runtime certificate uses its declared logical trait law"
+                | "a generic call uses its actual logical witness and callee guarantee"
+                | "a concrete runtime certificate selects a checked logical witness"
+                | "a concrete-looking logical bound stays abstract in a generic body"
+                | "two logical witnesses with the same Nat model retain separate binders"
+                | "a typed call after a branch retains its logical evidence binder"
+        ) {
+            continue;
+        }
+        let specialized = Specialized::new(&fixture.program).unwrap();
+        assert!(specialized.program().generics.is_empty());
+        assert!(specialized.program().fns.iter().all(|f| {
+            f.typed_postcondition
+                .as_ref()
+                .is_none_or(|p| p.evidence.is_empty())
+        }));
+        for (program, release) in [(&fixture.program, false), (specialized.program(), true)] {
+            assert_eq!(
+                run_program(program, release, true).unwrap(),
+                fixture.lean.outcome,
+                "{}: C",
+                fixture.name
+            );
+            assert_eq!(
+                run_native(program, release).unwrap(),
+                fixture.lean.outcome,
+                "{}: Cranelift",
+                fixture.name
+            );
+        }
+        count += 1;
+    }
+    assert_eq!(count, 6);
+}
+
+#[test]
+fn concrete_short_associated_source_executes_in_both_profiles_and_backends() {
+    let source = include_str!("../../elab/tests/generic-short-associated.prvb");
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+    for release in [false, true] {
+        assert_eq!(
+            run_program(&elaborated.program, release, true).unwrap(),
+            "returns 42"
+        );
+        assert_eq!(
+            run_native(&elaborated.program, release).unwrap(),
+            "returns 42"
+        );
+    }
+}
+
+// Every generic test compares both LLVM optimization pipelines, independently
+// of whether the input used specialization or shared dictionary bodies.
+fn run_native(p: &proverb_core::Program, optimized: bool) -> proverb_testkit::Result<String> {
+    let cranelift = proverb_testkit::run_cranelift(p, optimized)?;
+    for optimize in [false, true] {
+        let llvm = proverb_testkit::run_llvm(p, optimize)?;
+        assert_eq!(llvm, cranelift, "LLVM optimize={optimize}");
+    }
+    Ok(cranelift)
+}
