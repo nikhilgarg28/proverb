@@ -1975,3 +1975,8 @@ fn using_blocks_keep_their_effects_and_return_values() {
 fn block_conditions_are_distinct_from_their_branches() {
     assert_source_returns_42(include_str!("../../elab/tests/block-conditions.prvb"));
 }
+
+#[test]
+fn comparisons_and_guarded_matches_run_while_record_fields_are_held() {
+    assert_source_returns_42(include_str!("../../elab/tests/open-record-comparison.prvb"));
+}

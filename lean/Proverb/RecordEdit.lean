@@ -34,10 +34,10 @@ def beginEdit (p : Program) (models : Models) (parent : String) (ty : Ty) (curre
     tail := (marker shape.origin).1
   }
 
-/-- Crossing a branch hypothesis shifts every stored term into the new context.
+/-- Crossing hypotheses shifts every stored term into the new context.
 Slot ownership, field names and reader identities are unchanged. -/
-def OpenRecord.enterBranch (r : OpenRecord) : OpenRecord :=
-  let lift := RuntimeModel.shift 1
+def OpenRecord.underBinders (count : Nat) (r : OpenRecord) : OpenRecord :=
+  let lift := RuntimeModel.shift count
   { r with
     original := lift r.original
     domains := r.domains.map lift
@@ -79,7 +79,7 @@ private def fieldOperand (r : OpenRecord) (o : Operand) (x field : String) :
     | _ => pure r
   return (v,next)
 
-def branchOperand (edit : Option OpenRecord) (o : Operand) (outside : Operand → Except String LTerm) :
+def observeOperand (edit : Option OpenRecord) (o : Operand) (outside : Operand → Except String LTerm) :
     Except String (LTerm × Option OpenRecord) := do
   match edit,o with
   | some r,.move (.field x field) | some r,.copy (.field x field) =>
@@ -126,10 +126,15 @@ private def step (r : OpenRecord) (s : Stmt) (declared : String → Bool)
   | .release alias =>
     if (r.readers.lookup alias).isSome then
       return (some {r with readers := r.readers.filter (·.1 != alias)},[.forget alias])
-    let some (field,_) := r.fields.find? (fun (_,s) => s == .held alias)
+    let some ((field,_),i) := r.fields.zipIdx.find? (fun ((_,s),_) => s == .held alias)
       | throw "release does not match an open field hold"
     let latest ← outside (.copy (.loc alias))
-    return (some (r.write field (.written latest)),[.forget alias])
+    let slot ← match latest with
+      | .app .. => do
+        let entry ← r.value i .original
+        pure (if entry == latest then .original else .written latest)
+      | _ => pure (.written latest)
+    return (some (r.write field slot),[.forget alias])
   | .end_ x =>
     unless x != r.parent && declared x && (r.readers.lookup x).isNone &&
       !(r.fields.any (·.2 == .held x)) do throw "cannot end a parent or field hold inside an open edit"
@@ -161,6 +166,10 @@ def transition (p : Program) (models : Models) (types : List (String × Ty))
     (outside : Operand → Except String LTerm) :
     Option (Except String (Option OpenRecord × List Change)) :=
   match edit,s with
+  | some r,.assign (.loc x) (.prim ..) =>
+    if x == r.parent || (r.readers.lookup x).isSome then
+      some (.error "comparison destination is unavailable in an open edit")
+    else none
   | some _,.caseE operand _ =>
     match typeOf operand with
     | .ok .bool => none

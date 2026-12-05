@@ -557,7 +557,7 @@ impl Derivation<'_> {
         inputs: &[Term],
         code: &[&Stmt],
         mut trace: Option<&mut plan::Trace>,
-        edit: Option<Box<record_edit::OpenRecord>>,
+        mut edit: Option<Box<record_edit::OpenRecord>>,
     ) -> Result<Term> {
         let Some((statement, rest)) = code.split_first() else {
             return Err("typed postcondition: the body does not return a value".into());
@@ -574,7 +574,11 @@ impl Derivation<'_> {
         }
         let boolean_case = edit.is_some()
             && matches!(statement, Stmt::CaseE(test, _) if self.operand_type(locals, test) == Ok(Ty::Bool));
-        if !matches!(statement, Stmt::Block(_) | Stmt::Ite(..)) && !boolean_case {
+        if !matches!(
+            statement,
+            Stmt::Block(_) | Stmt::Ite(..) | Stmt::Assign(Place::Loc(_), crate::RVal::Prim(..))
+        ) && !boolean_case
+        {
             if let Some(record) = edit {
                 let next = record.step(self, locals, statement)?;
                 return self.body_with_edit::<TRACE>(locals, inputs, rest, trace, next);
@@ -650,6 +654,9 @@ impl Derivation<'_> {
                 if locals.get(name).is_none_or(|local| local.ty != Ty::Bool) {
                     return Err("typed postcondition: comparison destination must be bool".into());
                 }
+                if edit.as_ref().is_some_and(|r| !r.writable_local(name)) {
+                    return Err("comparison destination is unavailable in an open edit".into());
+                }
                 let ty = self.operand_type(locals, left)?;
                 if ty != self.operand_type(locals, right)? {
                     return Err("typed postcondition: comparison operand types differ".into());
@@ -657,8 +664,8 @@ impl Derivation<'_> {
                 let facts = comparison_facts(
                     op,
                     &ty,
-                    shift(&self.value(locals, left)?, 0)?,
-                    shift(&self.value(locals, right)?, 0)?,
+                    shift(&self.observed_value(locals, left, edit.as_deref_mut())?, 0)?,
+                    shift(&self.observed_value(locals, right, edit.as_deref_mut())?, 0)?,
                     Term::Bound { index: 0 },
                 )?;
                 let mut next = shifted(locals)?;
@@ -672,11 +679,12 @@ impl Derivation<'_> {
                     trace.intro(c("Bool"), control::Origin::ComparisonResult(name.clone()));
                     trace.intro(facts.clone(), control::Origin::ComparisonFacts);
                 }
-                let goal = self.shifted()?.shifted()?.body::<TRACE>(
+                let goal = self.shifted()?.shifted()?.body_with_edit::<TRACE>(
                     &mut shifted(&next)?,
                     &inputs,
                     rest,
                     trace,
+                    edit.as_ref().map(|r| r.under_binders(2)).transpose()?,
                 )?;
                 return Ok(pi(c("Bool"), pi(facts, goal)));
             }
@@ -940,6 +948,19 @@ impl Derivation<'_> {
             .reduce(|rest, goal| app(app(c("And"), goal), rest))
             .unwrap_or_else(|| c("True")))
     }
+    fn observed_value(
+        &self,
+        locals: &Locals,
+        operand: &Operand,
+        edit: Option<&mut record_edit::OpenRecord>,
+    ) -> Result<Term> {
+        if let Some(record) = edit
+            && let Some(current) = record.field_operand(operand)?
+        {
+            return Ok(current);
+        }
+        self.value(locals, operand)
+    }
     fn branches<const TRACE: bool>(
         &self,
         locals: &Locals,
@@ -950,14 +971,7 @@ impl Derivation<'_> {
         mut trace: Option<&mut plan::Trace>,
     ) -> Result<Term> {
         let [yes, no] = branches;
-        let field = match &mut edit {
-            Some(record) => record.field_operand(test)?,
-            None => None,
-        };
-        let test = match field {
-            Some(current) => current,
-            None => self.value(locals, test)?,
-        };
+        let test = self.observed_value(locals, test, edit.as_deref_mut())?;
         let mut branch_traces = Vec::new();
         let mut branch = |truth, (arm_index, statement)| -> Result<Term> {
             let premise = [
@@ -991,9 +1005,7 @@ impl Derivation<'_> {
                 &inputs,
                 &code,
                 child.as_mut(),
-                edit.as_deref()
-                    .map(record_edit::OpenRecord::enter_branch)
-                    .transpose()?,
+                edit.as_deref().map(|r| r.under_binders(1)).transpose()?,
             )?;
             if let Some(child) = child {
                 branch_traces.push(child);

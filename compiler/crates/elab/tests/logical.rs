@@ -5834,3 +5834,19 @@ fn a_branch_inside_an_open_record_retains_its_own_field_models() {
         assert!(diagnostics.contains("error[P0312]"), "{diagnostics}");
     }
 }
+
+#[test]
+fn field_comparisons_use_the_current_sibling_and_check_each_match_write() {
+    let source = include_str!("open-record-comparison.prvb");
+    let (elab, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&elab.program).unwrap();
+    for stale in [
+        source.replace("other = n;", "other = 7u32;"),
+        source.replace("p.second == 7u32 {", "p.keep == 7u32 {"),
+        source.replace("item => { item = 42u32; }", "item => { item = 11u32; }"),
+    ] {
+        let (_, diagnostics) = elaborate(&stale);
+        assert!(diagnostics.contains("error[P0312]"), "{diagnostics}");
+    }
+}

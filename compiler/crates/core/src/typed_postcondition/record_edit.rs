@@ -50,7 +50,8 @@ impl OpenRecord {
         }))
     }
 
-    pub(super) fn enter_branch(&self) -> Result<Box<Self>> {
+    pub(super) fn under_binders(&self, count: u32) -> Result<Box<Self>> {
+        let lift = |term: &Term| crate::runtime_model::shift(term, count, 0);
         let slots = self
             .slots
             .iter()
@@ -59,23 +60,23 @@ impl OpenRecord {
                     Slot::Original => Slot::Original,
                     Slot::Vacant => Slot::Vacant,
                     Slot::Held(alias) => Slot::Held(alias.clone()),
-                    Slot::Written(value) => Slot::Written(shift(value, 0)?),
+                    Slot::Written(value) => Slot::Written(lift(value)?),
                 };
                 Ok((name.clone(), lifted))
             })
             .collect::<Result<_>>()?;
         Ok(Box::new(Self {
             parent: self.parent.clone(),
-            original: shift(&self.original, 0)?,
-            domains: self
-                .domains
-                .iter()
-                .map(|term| shift(term, 0))
-                .collect::<Result<_>>()?,
-            tail: shift(&self.tail, 0)?,
+            original: lift(&self.original)?,
+            domains: self.domains.iter().map(lift).collect::<Result<_>>()?,
+            tail: lift(&self.tail)?,
             readers: self.readers.clone(),
             slots,
         }))
+    }
+
+    pub(super) fn writable_local(&self, name: &str) -> bool {
+        name != self.parent && !self.readers.contains_key(name)
     }
 
     fn index(&self, parent: &str, name: &str) -> Result<usize> {
@@ -203,16 +204,25 @@ impl OpenRecord {
                     locals.remove(alias);
                     return Ok(Some(self));
                 }
-                let (_, slot) = self
+                let i = self
                     .slots
-                    .iter_mut()
-                    .find(|(_, slot)| matches!(slot, Slot::Held(name) if name == alias))
+                    .iter()
+                    .position(|(_, slot)| matches!(slot, Slot::Held(name) if name == alias))
                     .ok_or("release does not match an open field hold")?;
                 let latest = locals
                     .remove(alias)
                     .and_then(|view| view.value)
                     .ok_or("released field has no current value")?;
-                *slot = Slot::Written(latest);
+                // An unchanged projection restores the original slot. Retaining
+                // that identity lets paths agree after a failed guard releases
+                // a borrow without writing through it.
+                self.slots[i].1 = if matches!(latest, Term::App { .. })
+                    && project(&self.domains, &self.tail, self.original.clone(), i)? == latest
+                {
+                    Slot::Original
+                } else {
+                    Slot::Written(latest)
+                };
             }
             Stmt::End(x) => {
                 if x == &self.parent

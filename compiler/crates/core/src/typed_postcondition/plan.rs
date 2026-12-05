@@ -232,6 +232,17 @@ impl Trace {
         }
         Ok(())
     }
+    fn observed_operand(&mut self, operand: &Operand, open: Option<&str>) -> Result<()> {
+        match operand {
+            // The open record owns individual slot liveness.
+            Operand::Move(Place::Field(parent, _)) | Operand::Copy(Place::Field(parent, _))
+                if open == Some(parent.as_str()) =>
+            {
+                Ok(())
+            }
+            other => self.operand(other),
+        }
+    }
     fn consume(&mut self, statement: &Stmt, open: Option<&str>, locals: &Locals) -> Result<()> {
         match statement {
             Stmt::Unpack(name) => {
@@ -243,14 +254,7 @@ impl Trace {
                 self.unavailable.remove(name);
             }
             Stmt::Assign(place, crate::RVal::Use(operand)) if open.is_some() => {
-                // Open fields have independent initialized slots. The symbolic
-                // edit checks those reads; ordinary operands use normal liveness.
-                if !matches!(
-                    operand,
-                    Operand::Copy(Place::Field(_, _)) | Operand::Move(Place::Field(_, _))
-                ) {
-                    self.operand(operand)?;
-                }
+                self.observed_operand(operand, open)?;
                 if let Place::Loc(name) = place {
                     self.readable.insert(name.clone());
                     self.unavailable.remove(name);
@@ -301,8 +305,8 @@ impl Trace {
                         }
                     }
                     crate::RVal::Prim(_, a, b) => {
-                        self.operand(a)?;
-                        self.operand(b)?;
+                        self.observed_operand(a, open)?;
+                        self.observed_operand(b, open)?;
                     }
                     crate::RVal::Call(_, args, ..) | crate::RVal::Instance(_, args, ..) => {
                         for arg in args {
@@ -319,10 +323,8 @@ impl Trace {
                 self.readable.insert(name.clone());
                 self.unavailable.remove(name);
             }
-            Stmt::Ite(Operand::Copy(Place::Field(..)) | Operand::Move(Place::Field(..)), ..)
-            | Stmt::CaseE(Operand::Copy(Place::Field(..)) | Operand::Move(Place::Field(..)), _)
-                if open.is_some() => {} // The edit tracks availability of this individual field.
-            Stmt::Ret(o, _) | Stmt::Ite(o, ..) | Stmt::CaseE(o, _) => self.operand(o)?,
+            Stmt::Ite(o, ..) | Stmt::CaseE(o, _) => self.observed_operand(o, open)?,
+            Stmt::Ret(o, _) => self.operand(o)?,
             Stmt::CasePlace(_, place, _) => self.operand(&Operand::Copy(place.clone()))?,
             _ => {}
         }
