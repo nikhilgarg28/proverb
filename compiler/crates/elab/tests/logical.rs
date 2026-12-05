@@ -2325,6 +2325,43 @@ fn runtime_postconditions_export_a_checked_certificate_of_the_actual_body() {
 }
 
 #[test]
+fn a_trust_marker_on_a_body_preserves_its_typed_contract_obligations() {
+    let source = include_str!("loop-call-requirement.prvb")
+        .replace("fn checked(", r#"trusted "hardware wrapper" fn checked("#);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let checked = core
+        .program
+        .fns
+        .iter()
+        .find(|f| f.name == "checked")
+        .unwrap();
+    assert!(
+        checked
+            .typed_postcondition
+            .as_ref()
+            .unwrap()
+            .requirement
+            .is_some()
+    );
+    proverb_core::check_program(&core.program).unwrap();
+
+    for invalid in [
+        source.replace("key(42))) { n }", "key(42))) { 0 }"),
+        source.replace("relay(42, true)", "checked(0)"),
+    ] {
+        let (rejected, diagnostics) = elaborate(&invalid);
+        assert!(
+            rejected
+                .diags
+                .iter()
+                .any(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
 fn an_unprovable_runtime_postcondition_does_not_fall_back_to_legacy_search() {
     let source = RUNTIME_POST.replace(
         "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n }",
