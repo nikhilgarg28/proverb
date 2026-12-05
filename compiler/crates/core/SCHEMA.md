@@ -175,6 +175,14 @@ requires a body and cannot mix with legacy/resource contracts or member
 metadata. Omission retains the existing legacy path. No certificate field has runtime
 storage or changes the function-pointer eligibility rule.
 
+An optional `requirement` is a closed predicate of the entry parameter models.
+The certificate may assume it at entry. Each direct caller must prove the
+predicate at its actual arguments before it can use the result guarantee.
+This initial implementation admits closed groups of checked internal ordinary
+functions with direct calls and loop-free certificates. Source translation,
+generic requirements, mutable finals and additional calling conventions remain
+open. Executable entry points cannot require a proof from the host.
+
 Ordinary generic certificates quantify abstract model types. `models` applies
 the closed predicate/certificate to the corresponding models and is substituted
 with ordinary type arguments during specialization. Each body obligation is

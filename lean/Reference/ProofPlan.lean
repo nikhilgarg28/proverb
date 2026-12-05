@@ -172,12 +172,13 @@ private def proofArguments (j : Json) : Except String ProofArguments := do
   fields j ["models","evidence"]
   return {models := ← items ty j "models",evidence := ← items application j "evidence"}
 private def postcondition (j : Json) : Except String Proverb.TypedPostcondition := do
-  fields j ["models","evidence","condition","proof","proof_arguments"]
+  fields j ["models","evidence","condition","proof","proof_arguments","requirement"]
   return {
     models := ← items ty j "models"
     evidence := ← items application j "evidence"
     condition := ← fromJson? (← j.getObjVal? "condition")
     proof := ← fromJson? (← j.getObjVal? "proof")
+    requirement := ← optional fromJson? (field j "requirement")
     proofArguments := ← optional proofArguments (field j "proof_arguments")}
 private def function (j : Json) : Except String FnDecl := do
   fields j ["name","linkage","params","lparams","needs","needs_p","ret","gives","gives_p","typed_postcondition","body","lresults","ret_mode"]

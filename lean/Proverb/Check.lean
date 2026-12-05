@@ -1502,8 +1502,17 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
     let some env := kernelEnvironment | err "runtime model metadata requires the proof kernel environment"
     RuntimeModel.validate env prog
 
+  let genericDecls := prog.genericFns ++ prog.traits.flatMap (·.members) ++ prog.impls.flatMap (·.members)
+  if genericDecls.any (fun g => (g.definition.typedPostcondition.bind (·.requirement)).isSome) then
+    err "typed requirements: generic requirements are not represented yet"
+  let requirements := TypedPostcondition.declaredRequirements prog.fns
+  unless requirements.isEmpty do
+    let some env := kernelEnvironment | err "typed requirements need the proof kernel environment"
+    if prog.fns.any (fun f => f.body.any containsTypedLoop) then
+      err "typed requirements: loop calls need a requirement-aware certificate"
+    TypedPostcondition.checkOrdinaryRequirements env prog requirements
   for f in prog.fns do
-    if f.typedPostcondition.isSome then
+    if requirements.isEmpty && f.typedPostcondition.isSome then
       let some env := kernelEnvironment | err "typed postconditions require the proof kernel environment"
       checkTypedBody env prog f [] []
   for f in prog.genericFns do

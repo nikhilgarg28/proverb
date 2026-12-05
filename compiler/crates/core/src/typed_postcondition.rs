@@ -633,6 +633,15 @@ impl Derivation<'_> {
                     return Ok(pi(result_type, goal));
                 }
                 let contract = contract.unwrap();
+                let required = contract
+                    .requirement
+                    .as_ref()
+                    .map(|predicate| arguments.iter().cloned().fold(predicate.clone(), app));
+                if TRACE && required.is_some() {
+                    return Err(
+                        "typed requirements: call proof planning is not represented yet".into(),
+                    );
+                }
                 let arguments = arguments
                     .iter()
                     .map(|t| shift(t, 0))
@@ -674,7 +683,11 @@ impl Derivation<'_> {
                     rest,
                     trace,
                 )?;
-                return Ok(pi(result_type, pi(guarantee, goal)));
+                let continuation = pi(result_type, pi(guarantee, goal));
+                return Ok(match required {
+                    Some(premise) => conjunction(premise, continuation),
+                    None => continuation,
+                });
             }
             Stmt::Drop(Place::Loc(name)) => {
                 locals
@@ -1176,6 +1189,13 @@ fn obligation_scoped(
         evidence,
         declarations,
     };
+    let entry_premise = post
+        .requirement
+        .as_ref()
+        .map(|pred| inputs.iter().cloned().fold(pred.clone(), app));
+    if trace.is_some() && entry_premise.is_some() {
+        return Err("typed requirements: entry proof planning is not represented yet".into());
+    }
     let goal = if let Some(trace) = trace.as_mut() {
         trace.start(scope.domains.iter().chain(&domains).cloned().collect());
         let code = match code {
@@ -1187,6 +1207,11 @@ fn obligation_scoped(
         loops::body(&derivation, function, locals, inputs, code)?
     } else {
         derivation.body::<false>(&mut locals, &inputs, &[code], None)?
+    };
+    let goal = if let Some(premise) = entry_premise {
+        implies(premise, goal)?
+    } else {
+        goal
     };
     let close = |term| {
         scope.close(
@@ -1210,10 +1235,70 @@ pub(crate) fn check(
     let Some(post) = &function.typed_postcondition else {
         return Ok(());
     };
+    if let Some(requirement) = &post.requirement {
+        let (_, domains, _, _) = contract_scope(program.into(), function, parameters, bounds)?;
+        let signature = domains
+            .into_iter()
+            .rev()
+            .fold(Term::Sort { level: 0 }, |body, domain| pi(domain, body));
+        environment.check(requirement.clone(), signature)?;
+    }
     let (signature, goal) = obligation_in(program, function, post, parameters, bounds)?;
     let (condition, proof) = instantiated_terms_in(program, parameters, bounds, post)?;
     environment.check(condition, signature)?;
     environment.check_proof(proof, goal)?;
+    Ok(())
+}
+
+/// The direct-call model checks every caller in the group. Keep other
+/// invocation paths unavailable until they can discharge the same obligation.
+pub(crate) fn check_requirement_coverage(program: &crate::Program) -> Result<()> {
+    let has_requirement = |f: &FnDecl| {
+        f.typed_postcondition
+            .as_ref()
+            .is_some_and(|p| p.requirement.is_some())
+    };
+    let generic = &program.generics;
+    if generic
+        .functions
+        .iter()
+        .chain(generic.traits.iter().flat_map(|t| &t.members))
+        .chain(generic.impls.iter().flat_map(|i| &i.members))
+        .any(|g| has_requirement(&g.definition))
+    {
+        return Err("typed requirements: generic requirements are not represented yet".into());
+    }
+    if !program.fns.iter().any(has_requirement) {
+        return Ok(());
+    }
+    if !generic.functions.is_empty()
+        || !generic.traits.is_empty()
+        || !generic.impls.is_empty()
+        || !program.scopes.is_empty()
+    {
+        return Err(
+            "typed requirements: this direct-call group includes another calling convention".into(),
+        );
+    }
+    for f in &program.fns {
+        if !f.linkage.is_internal()
+            || f.body.is_none()
+            || f.typed_postcondition.is_none()
+            || f.trusted.is_some()
+            || f.intrinsic.is_some()
+            || f.resource_step
+        {
+            return Err(format!(
+                "{}: typed requirements need checked internal callers",
+                f.name
+            ));
+        }
+        if f.body.as_ref().is_some_and(loops::contains_loop) {
+            return Err(
+                "typed requirements: loop calls need a requirement-aware certificate".into(),
+            );
+        }
+    }
     Ok(())
 }
 
@@ -1229,6 +1314,7 @@ pub(crate) fn discharge_evidence(
     }
     let (condition, proof) = instantiated_terms_in(program, &[], &[], post)?;
     Ok(TypedPostcondition {
+        requirement: post.requirement.clone(),
         models: vec![],
         evidence: vec![],
         proof_arguments: None,

@@ -2417,6 +2417,7 @@ fn postcondition(
         let condition = cx.close(proposition, true);
         cx.parameters.pop();
         TypedPostcondition {
+            requirement: None,
             proof_arguments: None,
             evidence,
             models: generic.iter().map(|p| Ty::Param(p.name.clone())).collect(),

@@ -325,10 +325,13 @@ private def obligationWithRequirements (functions : List FnDecl) (f : FnDecl) (p
   let close (t : LTerm) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi t)
   pure (close (.pi resultType (.sort 0)),close goal)
 
+def declaredRequirements (functions : List FnDecl) : List (String × LTerm) :=
+  functions.filterMap fun f => (f.typedPostcondition.bind (·.requirement)).map (f.name, ·)
+
 def obligation (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostcondition)
     (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
     (program : Program := {}) (bounds : List TraitApplication := []) : Except String (LTerm × LTerm) :=
-  obligationWithRequirements functions f post parameters genericFns program bounds []
+  obligationWithRequirements functions f post parameters genericFns program bounds (declaredRequirements functions)
 
 private def checkWithRequirements (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (functions : List FnDecl) (f : FnDecl) (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
@@ -352,12 +355,12 @@ private def checkWithRequirements (env : Lean.Environment) (definitions : List P
 def check (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (functions : List FnDecl) (f : FnDecl) (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
     (program : Program := {}) (bounds : List TraitApplication := []) : Except String Unit :=
-  checkWithRequirements env definitions functions f parameters genericFns program bounds []
+  checkWithRequirements env definitions functions f parameters genericFns program bounds (declaredRequirements functions)
 
 /-- Model-first entry point for the contract layer of a closed group of direct,
 internal functions. Every body receives a certificate check, including callers
 with no requirement of their own. The ordinary ownership checker is separate.
-The wire format does not expose this table while other call paths lack checks. -/
+The program checker builds the requirement table from the actual declarations. -/
 def checkOrdinaryRequirements (env : Lean.Environment) (p : Program)
     (requirements : List (String × LTerm)) : Except String Unit := do
   unless p.genericFns.isEmpty && p.traits.isEmpty && p.impls.isEmpty && p.scopes.isEmpty do
@@ -629,6 +632,8 @@ def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedP
     (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
     (program : Program := {}) (bounds : List TraitApplication := [])
     (control : Bool := false) : Except String ObligationPlan := do
+  unless (declaredRequirements functions).isEmpty && post.requirement.isNone do
+    throw "typed requirements: source proof planning is not represented yet"
   let p := {program with fns := functions,genericFns}
   let (scope,domains,_) ← contractScope p f parameters bounds
   let names := parameters.map (fun p => BinderOrigin.model p.name) ++

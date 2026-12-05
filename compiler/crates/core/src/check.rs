@@ -3430,6 +3430,7 @@ pub(crate) fn check_program_with_sources(
     threads: usize,
     sources: &[crate::source_fact_scope::ScopedFunction],
 ) -> Chk<()> {
+    crate::typed_postcondition::check_requirement_coverage(prog)?;
     let mut source_ids = std::collections::BTreeSet::new();
     for source in sources {
         if !source_ids.insert(source.declaration) {
