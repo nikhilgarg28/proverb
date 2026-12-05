@@ -2244,6 +2244,9 @@ impl<'w> R<'w> {
             }
             Kind::MatchArm => {
                 let scope = self.locals.len();
+                if let Some(proof) = n.child(Kind::Ident) {
+                    self.bind_group(scope, proof, LocalKind::Held);
+                }
                 for c in n.children() {
                     if is_pattern(c.kind()) {
                         self.pattern(c, scope);

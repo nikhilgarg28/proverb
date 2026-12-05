@@ -232,7 +232,8 @@ impl Markers {
                                             .push(Code::Located(id, Box::new(group(code))));
                                     }
                                     ProofEvent::Return => {}
-                                    ProofEvent::Statement(_)
+                                    ProofEvent::MatchNames(_)
+                                    | ProofEvent::Statement(_)
                                     | ProofEvent::Export { .. }
                                     | ProofEvent::Fork(_)
                                     | ProofEvent::Arm(..)
