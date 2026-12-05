@@ -549,6 +549,11 @@ fn a_failed_guard_keeps_outer_writes_and_discards_mutations_to_its_binding() {
 }
 
 #[test]
+fn a_nested_linear_match_preserves_the_whole_value_on_its_fallback() {
+    assert_source_returns_42(include_str!("../../elab/tests/nested-linear-match.prvb"));
+}
+
+#[test]
 fn nested_constructor_tests_preserve_guard_order() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/nested-constructor-match.prvb"

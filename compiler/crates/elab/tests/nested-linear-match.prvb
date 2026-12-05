@@ -1,0 +1,32 @@
+#[derive(!Discard)]
+struct Ticket { seat: u32 }
+enum Reading<T: ?Discard> { Ready(T), Later(T) }
+enum Envelope<T: ?Discard> { Item(Reading<T>) }
+
+fn finish<T: ?Discard>(r: Reading<T>) -> T {
+    match r { Reading::Ready(t) => t, Reading::Later(t) => t }
+}
+
+fn open<T: ?Discard>(e: Envelope<T>) -> T {
+    match { e } {
+        Envelope::Item(Reading::Ready(t)) => t,
+        Envelope::Item(rest) => finish(rest),
+    }
+}
+
+fn shadowed(x: Envelope<u32>, first: bool) -> u32 {
+    match { x } {
+        Envelope::Item(Reading::Ready(_)) if first => 1,
+        Envelope::Item(Reading::Ready(_)) => 2,
+        Envelope::Item(Reading::Ready(unused)) => unused,
+        Envelope::Item(rest) => finish(rest),
+    }
+}
+
+fn main() -> u32 {
+    let Ticket { seat } = open(Envelope::Item(Reading::Ready(Ticket { seat: 42 })));
+    let Ticket { seat: other } = open(Envelope::Item(Reading::Later(Ticket { seat: 7 })));
+    if other == 7 && shadowed(Envelope::Item(Reading::Ready(9)), false) == 2 &&
+       shadowed(Envelope::Item(Reading::Ready(9)), true) == 1 &&
+       shadowed(Envelope::Item(Reading::Later(7)), false) == 7 { seat } else { 0 }
+}

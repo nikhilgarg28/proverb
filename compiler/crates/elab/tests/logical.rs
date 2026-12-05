@@ -5408,7 +5408,7 @@ fn a_nested_arm_equation_refines_only_the_captured_payload_and_version() {
 }
 
 #[test]
-fn a_nested_value_binding_needs_the_actual_payload_and_copy_evidence() {
+fn a_nested_value_binding_checks_the_actual_payload_and_guarded_copy_evidence() {
     let source = include_str!("nested-constructor-match.prvb");
     let (_, diagnostic) = elaborate(&source.replace(
         "prove(x === Message::Packet(i, Reading::Value(b))) by hit",
@@ -5419,8 +5419,18 @@ fn a_nested_value_binding_needs_the_actual_payload_and_copy_evidence() {
     let start = source.find("enum Container<T>").unwrap();
     let end = source.find("fn main()").unwrap();
     let inner = "enum Reading { Value(u32), Missing }";
-    let (_, diagnostic) = elaborate(&format!("{inner}\n{}", &source[start..end]));
-    assert!(diagnostic.contains("nested non-Copy enum"), "{diagnostic}");
+    let guarded = source[start..end].replace(
+        "Container::Item(Reading::Value(n)) => n,",
+        "Container::Item(Reading::Value(n)) if n == 0 => n, Container::Item(Reading::Value(m)) => m,",
+    );
+    let (_, diagnostic) = elaborate(&format!("{inner}\n{guarded}"));
+    assert!(
+        diagnostic.contains("nested non-Copy enum payload across a guard"),
+        "{diagnostic}"
+    );
+    let (program, diagnostic) = elaborate(&format!("#[derive(Copy)] {inner}\n{guarded}"));
+    assert!(diagnostic.is_empty(), "{diagnostic}");
+    proverb_core::check_program(&program.program).unwrap();
 }
 
 #[test]
@@ -5443,4 +5453,17 @@ fn guarded_payloads_retain_their_match_time_identity() {
             "{diagnostics}"
         );
     }
+}
+
+#[test]
+fn a_nested_linear_match_transfers_its_payload_exactly_once() {
+    let source = include_str!("nested-linear-match.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (bad, diagnostics) =
+        elaborate(&source.replace("Ready(t)) => t,", "Ready(t)) => { let other = t; t },"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&bad.program).unwrap_err();
+    assert!(error.to_string().contains("not whole"), "{error}");
 }

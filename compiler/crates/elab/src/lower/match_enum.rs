@@ -14,6 +14,7 @@ struct VariantPath<'a> {
 #[derive(Clone)]
 struct TagBranches<'a> {
     field: usize,
+    move_contents: bool,
     owner: ItemId,
     paths: Vec<VariantPath<'a>>,
     names: Vec<(String, u32)>,
@@ -45,6 +46,7 @@ impl<'a> VariantPath<'a> {
             };
             self.inner = Some(Box::new(TagBranches {
                 field,
+                move_contents: false,
                 owner,
                 paths: vec![prefix; count],
                 names: vec![],
@@ -89,7 +91,8 @@ fn arm_pattern(arm: Node<'_>) -> Option<Node<'_>> {
 pub(super) enum Subject {
     Value(Operand),
     Borrow(Mode, Place),
-    MoveBound(Place, Ty, Span),
+    /// Only source places need the additional source alias and ownership checks.
+    MoveBound(Place, Option<(Ty, Span)>),
 }
 
 fn tag_pattern(pat: Node<'_>) -> bool {
@@ -223,11 +226,7 @@ impl<'a> Lw<'a> {
         if !self.tys.copy_with(field_ty, &|i| {
             args.get(i as usize).is_some_and(|&ty| self.tys.copy(ty))
         }) {
-            return Err(ny(
-                pat.span(),
-                "here",
-                "binding the contents of a nested non-Copy enum",
-            ));
+            inner.move_contents = true;
         }
         let slots = &mut inner.paths[tag].binds;
         if slots.is_empty() {
@@ -291,7 +290,7 @@ impl<'a> Lw<'a> {
             };
             let mut reached = false;
             let indices = selected.map_or(0..paths.len(), |index| index..index + 1);
-            for idx in indices {
+            'variant: for idx in indices {
                 let path = &mut paths[idx];
                 if !path.open() {
                     continue;
@@ -336,8 +335,12 @@ impl<'a> Lw<'a> {
                                 self.checked.sigs.adts[&owner].variants.len(),
                                 pat.span(),
                             )?;
+                            let inner = path.inner.as_mut().expect("nested tag split");
+                            if !inner.paths[index].open() {
+                                continue 'variant;
+                            }
                             self.nested_bindings(
-                                path.inner.as_mut().expect("nested tag split"),
+                                inner,
                                 index,
                                 pat,
                                 guard,
@@ -425,7 +428,7 @@ impl<'a> Lw<'a> {
         let mut cases = Vec::new();
         for (variant, path) in adt.variants.iter().zip(paths) {
             self.open();
-            if let Subject::MoveBound(place, ty, at) = &subject
+            if let Subject::MoveBound(place, Some((ty, at))) = &subject
                 && !path.binds.is_empty()
             {
                 self.place_operand(place.clone(), *ty, *at)?;
@@ -437,13 +440,34 @@ impl<'a> Lw<'a> {
             let ended = if let Some(inner) = path.inner {
                 let TagBranches {
                     field,
+                    move_contents,
                     owner,
                     mut paths,
                     names,
                 } = *inner;
                 let slot = &path.binds[field];
                 let place = Place::Loc(slot.clone());
-                let subject = if paths.iter().any(|path| !path.binds.is_empty()) {
+                let subject = if move_contents {
+                    // Moving the field before a fallible guard would also consume
+                    // it on the path to a later arm. Commit the move only on a
+                    // tag whose unique remaining candidate is unconditional.
+                    for path in &paths {
+                        if !path.binds.is_empty()
+                            && !matches!(
+                                path.candidates.as_slice(),
+                                [Candidate { guard: None, .. }]
+                            )
+                        {
+                            let guard = path.candidates.iter().find_map(|arm| arm.guard);
+                            return Err(ny(
+                                guard.map_or(expr.span(), |g| g.span()),
+                                "here",
+                                "moving a nested non-Copy enum payload across a guard",
+                            ));
+                        }
+                    }
+                    Subject::MoveBound(place, None)
+                } else if paths.iter().any(|path| !path.binds.is_empty()) {
                     for (path, variant) in paths
                         .iter_mut()
                         .zip(&self.checked.sigs.adts[&owner].variants)
