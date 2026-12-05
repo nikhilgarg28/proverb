@@ -389,3 +389,9 @@ signature and a use after the signature all reject during resolution.
 The Lean resolver now tracks the same order independently for callback
 types, closure patterns and quantifiers. Calling and lowering typed
 callbacks and validating their captures remain open.
+
+Scalar literal patterns are checked against the scrutinee type in both
+frontends, including nested scalar patterns. A signed minimum is a single
+literal. Unsigned negation rejects even for a zero pattern. An integer outside
+the scrutinee's range rejects before lowering. This type check does not
+establish exhaustiveness or imply that every nested pattern lowers.

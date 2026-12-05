@@ -1,0 +1,42 @@
+error[P0206]: `-` is not defined for the unsigned type `u8`
+ --> app/main.prvb:5:45
+  |
+5 | fn negative_zero(n: u8) -> bool { match n { -0 => true, _ => false } }
+  |                                             ^ negation of an unsigned value
+help: use a signed type, or subtract from a larger value
+
+error[P0206]: `-` is not defined for the unsigned type `u32`
+ --> app/main.prvb:6:50
+  |
+6 | fn negative_unsigned(n: u32) -> bool { match n { -1u32 => true, _ => false } }
+  |                                                  ^ negation of an unsigned value
+help: use a signed type, or subtract from a larger value
+
+error[P0207]: `-129` is not a value of `i8`
+ --> app/main.prvb:7:45
+  |
+7 | fn below_minimum(n: i8) -> bool { match n { -129 => true, _ => false } }
+  |                                             ^^^^ out of the range of `i8`
+  |
+  = the values of `i8` are -128 to 127
+
+error[P0207]: `256` is not a value of `u8`
+ --> app/main.prvb:8:45
+  |
+8 | fn above_maximum(n: u8) -> bool { match n { 256 => true, _ => false } }
+  |                                             ^^^ out of the range of `u8`
+  |
+  = the values of `u8` are 0 to 255
+
+error[P0200]: expected `u32`, found `bool`
+ --> app/main.prvb:9:43
+  |
+9 | fn wrong_bool(n: u32) -> bool { match n { false => true, _ => false } }
+  |                                           ^^^^^ this is `bool`
+
+error[P0200]: expected `u32`, found `char`
+  --> app/main.prvb:10:43
+   |
+10 | fn wrong_char(n: u32) -> bool { match n { 'x' => true, _ => false } }
+   |                                           ^^^ this is `char`
+

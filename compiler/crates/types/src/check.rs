@@ -2084,9 +2084,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// An integer literal; `negated`: the span of `-` and it, when it is
-    /// negated.
-    fn int_lit(&mut self, tok: Node<'r>, negated: Option<Span>) -> Ty {
+    /// An integer literal, with the operator and whole-literal spans when negated.
+    fn int_lit(&mut self, tok: Node<'r>, negated: Option<(Span, Span)>) -> Ty {
         let text = tok.text(self.text);
         // a character byte, `b'x'`, is a `u8`
         if text.starts_with("b'") {
@@ -2098,8 +2097,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(Suffix::Float(w)) => self.mk(Kind::Float(w)),
             None => self.fresh(VarKind::Int),
         };
+        if let Some((minus, _)) = negated {
+            self.negations.push((minus, ty));
+        }
         self.literals.push((
-            negated.unwrap_or(tok.span()),
+            negated.map_or(tok.span(), |(_, literal)| literal),
             ty,
             parsed.and_then(|(value, _)| value),
             negated.is_some(),
@@ -4083,9 +4085,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if e.kind() == K::Lit
                     && let Some(tok) = e.child(K::Int)
                 {
-                    let t = self.int_lit(tok, Some(n.span()));
-                    self.negations.push((span, t));
-                    return t;
+                    return self.int_lit(tok, Some((span, n.span())));
                 }
                 let t = self.check(e, None);
                 if !self.numeric(t, false) {
@@ -4628,11 +4628,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
             K::LitPat => {
-                let negated = p.child(K::Minus).is_some();
+                let negated = p.child(K::Minus).map(|minus| (minus.span(), p.span()));
                 let t = match p.children().find(|c| c.kind() != K::Minus) {
-                    Some(tok) if tok.kind() == K::Int => {
-                        self.int_lit(tok, negated.then(|| p.span()))
-                    }
+                    Some(tok) if tok.kind() == K::Int => self.int_lit(tok, negated),
                     Some(tok) => self.lit_token(tok),
                     None => self.unknown(),
                 };
