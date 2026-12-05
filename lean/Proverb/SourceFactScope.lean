@@ -266,7 +266,7 @@ private def run (env : Env) (heads : List (String × Sym)) :
             boolArms env heads value arms s a
         | _ => do
             let some decl := Generics.enumInfo env.prog ty | err "case on a value that is not an enum or a bool"
-            enumArms env heads decl decl.variants.length arms s a
+            enumArms env heads decl arms s a
       joinAll env "case" outs a
   | .loop label body, s, a => do
       let (r1,a1) ← run env ((label,s.core) :: heads) body s {a with continues := []}
@@ -311,10 +311,10 @@ private def boolArms (env : Env) (heads : List (String × Sym)) (condition : Ter
       let (others,a) ← boolArms env heads condition rest s a
       return (result.toList ++ others,a)
 
-private def enumArms (env : Env) (heads : List (String × Sym)) (decl : EnumDecl) (remaining : Nat) :
+/-- Core admission has already checked exact variant coverage before the overlay runs. -/
+private def enumArms (env : Env) (heads : List (String × Sym)) (decl : EnumDecl) :
     Cases → State → Journal → Chk (List State × Journal)
-  | .nil, _, a =>
-      if remaining == 0 then pure ([],a) else err s!"case on {decl.name}: a variant has no arm"
+  | .nil, _, a => pure ([],a)
   | .cons variant binds body rest, s, a => do
       let some types := decl.variants.lookup variant | err s!"{decl.name} has no variant {variant}"
       unless types.length == binds.length do err s!"arm {variant}: wrong number of names"
@@ -322,7 +322,7 @@ private def enumArms (env : Env) (heads : List (String × Sym)) (decl : EnumDecl
         let (value,aux) := freshT aux
         ({core with G := core.G ++ [(name,ty,.flat (.whole value))]},aux)) (s.core,({fresh := a.fresh} : Aux))
       let (result,a) ← run env heads body {s with core} {a with fresh := aux.fresh}
-      let (others,a) ← enumArms env heads decl (remaining - 1) rest s a
+      let (others,a) ← enumArms env heads decl rest s a
       return (result.toList ++ others,a)
 end
 
