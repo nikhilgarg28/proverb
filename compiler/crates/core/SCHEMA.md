@@ -192,7 +192,10 @@ the selected call and discharged again before release specialization removes the
 generic declarations. Unrelated declarations need no certificate. A function
 implementing a typed requirement needs a checked internal body. In a loop, the caller
 proves the requirement using values at that invocation, before introducing the result
-or guarantee. The body may use a requirement on the original entry values. Scope hooks,
+or guarantee. The body may use a requirement on the original entry values. At a
+loop backedge, a call taking a whole local by mutable reference counts as a write
+to that local. At a return inside the loop, the certificate must establish the
+postcondition using the latest mutable formal values. Scope hooks,
 owned and mutable permission contracts, mutable projections and
 accessor restoration still need certificates.
 Executable entry points cannot require a proof from the host.

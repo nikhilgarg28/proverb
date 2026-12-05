@@ -389,84 +389,30 @@ impl Engine<'_> {
                     .introduce(&bs[binders.len()..])
                 }
                 Stmt::Assign(Place::Loc(name), call) => {
-                    let (callee, args) = d.callee(call)?;
-                    contract_shape(&callee)?;
-                    if args.len() != callee.params.len()
-                        || state.locals.get(name).is_none_or(|l| l.ty != callee.ret)
-                    {
-                        return Err("proof loop trace: call signature mismatch".into());
-                    }
-                    let mut values = vec![];
-                    for (arg, parameter) in args.iter().zip(&callee.params) {
-                        let operand = match (arg, parameter.mode) {
-                            (crate::Arg::Val(o), Mode::Val) => o.clone(),
-                            (crate::Arg::Shr(Place::Loc(name)), Mode::Shr) => {
-                                Operand::Copy(Place::Loc(name.clone()))
-                            }
-                            _ => {
-                                return Err("proof loop trace: call mode is not represented".into());
-                            }
-                        };
-                        let ty = if operand == Operand::Unit {
-                            Ty::Unit
-                        } else {
-                            d.operand_type(&state.locals, &operand)?
-                        };
-                        if ty != parameter.ty {
-                            return Err("proof loop trace: call argument type mismatch".into());
-                        }
-                        values.push(state.consume(d, &operand)?);
-                    }
-                    let domain = d.declarations.model(&d.models, &callee.ret)?;
-                    let mut next = state.shifted(1)?;
-                    next.locals.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
-                    let mut domains = vec![domain.clone()];
+                    let transition = state.call(d, name, call)?;
+                    let count = transition.binders.len();
                     let mut bs = binders.to_vec();
-                    bs.push(Binder {
-                        path: path.clone(),
-                        origin: Origin::CallResult(name.clone()),
-                        domain,
-                    });
-                    if let Some(post) = &callee.typed_postcondition {
-                        let predicate =
-                            d.declarations
-                                .apply(&d.models, &d.evidence, post, &post.condition)?;
-                        let fact = applied(
-                            shift(&predicate, 0)?,
-                            values
-                                .iter()
-                                .map(|v| shift(v, 0))
-                                .collect::<Result<Vec<_>>>()?
-                                .into_iter()
-                                .chain([Term::Bound { index: 0 }]),
-                        );
-                        domains.push(fact.clone());
-                        bs.push(Binder {
-                            path: path.clone(),
-                            origin: Origin::CallGuarantee,
-                            domain: fact,
-                        });
-                        next = next.shifted(1)?;
-                    }
-                    let n = domains.len();
+                    bs.extend(
+                        transition
+                            .binders
+                            .into_iter()
+                            .map(|(origin, domain)| Binder {
+                                path: path.clone(),
+                                origin,
+                                domain,
+                            }),
+                    );
                     let continuation = self
                         .analyze(
-                            &shift_derivation(d, n)?,
-                            next,
-                            shifted_inputs(n)?,
-                            &shift_frames(frames, n)?,
+                            &shift_derivation(d, count)?,
+                            state,
+                            shifted_inputs(count)?,
+                            &shift_frames(frames, count)?,
                             &bs,
                             &after,
                         )?
                         .introduce(&bs[binders.len()..]);
-                    let required = match &callee.typed_postcondition {
-                        Some(post) => {
-                            d.declarations
-                                .requirement(&d.models, &d.evidence, post, &values)?
-                        }
-                        None => None,
-                    };
-                    match required {
+                    match transition.requirement {
                         Some(premise) => Report::together(Report::terminal(premise), continuation),
                         None => continuation,
                     }
@@ -499,10 +445,7 @@ impl Engine<'_> {
                     if &ty != self.result_type {
                         return Err("proof loop trace: return type mismatch".into());
                     }
-                    Report::terminal(app(
-                        applied(d.post.clone(), inputs),
-                        d.value(&state.locals, o)?,
-                    ))
+                    Report::terminal(d.return_goal(&state.locals, &inputs, o)?)
                 }
                 Stmt::Ite(test, yes, no) => self.branch(
                     d,
@@ -896,9 +839,6 @@ pub fn derive(
         {
             return Err("proof loop trace: duplicate parameter".into());
         }
-    }
-    if function.params.iter().any(|p| p.mode == Mode::Mut) {
-        return Err("typed loop: mutable final models are not represented".into());
     }
     let mut d = Derivation {
         function_params: &function.params,
