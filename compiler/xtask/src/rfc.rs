@@ -289,6 +289,7 @@ fn packages(root: &Path, report: &mut Report) -> Vec<Example> {
             );
             continue;
         };
+        let explicit_modules = files.keys().any(|file| file.ends_with("/Proverb.toml"));
         let unparsed = value.get("unparsed").and_then(|v| v.as_object());
         if value.get("unparsed").is_some() && unparsed.is_none_or(|o| o.is_empty()) {
             report.error(&path, "unparsed must map source paths to nonempty reasons");
@@ -334,7 +335,7 @@ fn packages(root: &Path, report: &mut Report) -> Vec<Example> {
                 } else {
                     SyntaxExpectation::Parses
                 };
-                if let Err(message) = observe_syntax(text, expectation) {
+                if let Err(message) = observe_syntax(text, explicit_modules, expectation) {
                     report.error(&path, format!("{file}: {message}"));
                 }
             }
@@ -397,6 +398,12 @@ pub fn package_note(root: &Path, path: &str) -> &'static str {
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
     if value.as_ref().and_then(|v| v.get("unparsed")).is_some() {
         "paper RFC case; pending syntax, verdict not executed"
+    } else if value
+        .as_ref()
+        .and_then(|v| v["files"].as_object())
+        .is_some_and(|files| files.keys().any(|file| file.ends_with("/Proverb.toml")))
+    {
+        "manifest package case; this command checks syntax only"
     } else {
         "paper package case; verdict not executed"
     }

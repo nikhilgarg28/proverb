@@ -6,12 +6,12 @@
   "rfc": "0008",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/owner/main.prvb": "pub struct S {}\nimpl S { logic fn p(n: Nat) -> Prop { n === n } }\n",
-    "app/main.prvb": "use app::owner::S;\nlogic fn caller(n: Nat) -> Prop { S::p(n) }\n"
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "mod owner;\nuse crate::owner::S;\nlogic fn caller(n: Nat) -> Prop { S::p(n) }\n",
+    "app/src/owner.prvb": "pub struct S {}\nimpl S { logic fn p(n: Nat) -> Prop { n === n } }\n"
   },
   "error": {
-    "path": "app/main.prvb",
-    "contains": "private"
+    "path": "app/src/lib.prvb",
+    "contains": "is not visible here"
   }
 }

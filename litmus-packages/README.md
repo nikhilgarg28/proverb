@@ -67,3 +67,13 @@ implementation status are separate; acceptance does not claim syntax support.
 `pr-check` reports deletion or changes to the files, entry, syntax status or error of
 an existing accept/reject case as expectation changes. Question wording,
 citations and JSON formatting may change without changing its meaning.
+
+Eighteen manifest-backed cases in `logical-unfolding`, `rust-spellings` and
+`type-numeric` also run in the compiler's `organization` integration suite.
+The suite uses their explicit `Proverb.toml` and module roots. It checks the
+diagnostic reason and file for rejections and stops at type checking for the
+opaque logical-index example. Legacy cases with multiple files in the same
+implicit module retain their historical layout. The child trait implementation
+case also retains its original fixture pending support for its qualified logical
+call. The replay suite covers the equivalent current visibility boundaries
+for fields, inherent methods, private helpers and public signatures.

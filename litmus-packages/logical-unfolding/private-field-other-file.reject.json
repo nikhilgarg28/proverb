@@ -6,12 +6,12 @@
   "rfc": "0008",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/owner/main.prvb": "pub struct S { value: u32 }\n",
-    "app/main.prvb": "use app::owner::S;\nimpl S { fn read(&self) -> u32 { self.value } }\n"
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "mod owner;\nuse crate::owner::S;\nimpl S { fn read(&self) -> u32 { self.value } }\n",
+    "app/src/owner.prvb": "pub struct S { value: u32 }\n"
   },
   "error": {
-    "path": "app/main.prvb",
+    "path": "app/src/lib.prvb",
     "contains": "private"
   }
 }
