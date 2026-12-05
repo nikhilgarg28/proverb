@@ -707,3 +707,12 @@ Both Core checkers reject a saved accessor call with its permission removed.
 The Lean reader now decodes direct and generic accessor holds. Returning
 the projected payload as a first-class reference with the original lifetime
 still requires a checked Project operation.
+
+The Lean library model now checks Project against the interpreter's storage.
+A selection begins at the original address and carries evidence for each
+field, active constructor, element or bounded range. The returned view has
+the original key and the selected value's capture. If the parent agrees
+with storage, reading the projected address yields that exact value.
+The lifetime ledger's death evidence rules out a live read of the
+projection. This model does not yet admit a source selector or create a
+first-class projected reference in generated code.

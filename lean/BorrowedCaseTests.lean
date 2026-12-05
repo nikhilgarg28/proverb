@@ -1,6 +1,66 @@
 import Proverb.Litmus
+import Proverb.SharedProjection
 
 open Proverb Proverb.Litmus
+
+namespace ProjectTests
+open SharedProjection
+
+private def packet : Val := .struct [("slot", .enum "Full" [.arr [.int 7, .int 42]]),
+  ("other", .enum "Full" [.arr [.int 42, .int 7]])]
+private def items : Path := .payload (.field .here "slot") "Full" 0
+private def selected : Path := .elem (.range items 1 2) 0
+private def view : View 5 := ⟨.root 0 (.loc "p"), packet, rfl⟩
+
+private theorem itemsSelected : Selects packet items (.arr [.int 7, .int 42]) :=
+  .payload (.field .here rfl) rfl
+
+private theorem valueSelected : Selects packet selected (.int 42) :=
+  .elem (.range itemsSelected (by decide) (by decide)) rfl
+
+-- A selector through both a variant and a bounded range keeps the key.
+private def projected : View 5 := view.project selected valueSelected rfl
+
+private def state : MState := ({} : MState).bind "p" (.own packet)
+
+example : readAddress state projected.address = .ok (.int 42) :=
+  valueSelected.read (st := state) (root := view.address) (by rfl)
+
+-- A different sibling, an inactive tag, reading past the selected extent,
+-- and a reversed range cannot supply the witness for this projection.
+private theorem impossibleSelection (path : Path) (value : Val)
+    (different : readAddress state (path.address view.address) ≠ .ok value) :
+    ¬ Selects packet path value := fun selection =>
+  different (selection.read (st := state) (root := view.address) (by rfl))
+
+example : ¬ Selects packet selected (.int 7) :=
+  impossibleSelection _ _ (by
+    intro h
+    change (Except.ok (ε := Fail) (Val.int 42)) = .ok (.int 7) at h
+    injection h with same
+    injection same with numbers
+    omega)
+example : ¬ Selects packet (.payload (.field .here "slot") "Empty" 0) (.arr []) :=
+  impossibleSelection _ _ (by intro h; contradiction)
+example : ¬ Selects packet (.elem (.range items 1 2) 1) (.int 42) :=
+  impossibleSelection _ _ (by intro h; contradiction)
+example : ¬ Selects packet (.range items 2 1) (.arr []) :=
+  impossibleSelection _ _ (by intro h; contradiction)
+
+private def worldAt (k : Nat) : Resource.World LifetimeResource.Piece :=
+  { ledger := fun i => if i = k then [.live] else [], issued := [k] }
+
+example : projected.Readable (worldAt 5) state :=
+  view.project_readable ⟨⟨[], by rfl⟩, by rfl⟩ valueSelected rfl
+
+-- A live contribution elsewhere cannot authorize reading this projection.
+example : ¬ projected.Readable (worldAt 6) state := by
+  rintro ⟨⟨rest, live⟩, _⟩
+  have member := live.mem_iff.mpr (List.mem_cons_self (a := LifetimeResource.Piece.live) (l := rest))
+  change LifetimeResource.Piece.live ∈ ([] : List LifetimeResource.Piece) at member
+  cases member
+
+end ProjectTests
 
 private def dispatch (mode : Mode) (yes no : Stmt) (binds : List String := []) : Stmt :=
   .casePlace (.borrow mode) (.loc "r") (.cons "Ok" [] yes (.cons "Err" binds no .nil))
