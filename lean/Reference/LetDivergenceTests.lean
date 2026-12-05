@@ -13,6 +13,18 @@ def branch (yes no : Tree) : Tree :=
 def terminal := branch (returns 1) (returns 2)
 
 #eval do
+  let empty := node "NeverType" [tok "Bang" "!"]
+  check "a never-returning declaration rejects a unit body"
+    [fnTree (some empty) []] ["P0200"]
+  check "a never-returning declaration rejects a value"
+    [fnTree (some empty) [stmt (lit "1u32")]] ["P0200"]
+  check "a loop without exits can supply the empty result"
+    [fnTree (some empty) [stmt (node "LoopExpr" [block []])]] []
+  check "a diverging first branch does not demand a diverging sibling"
+    [fnTree (some (ty "u32"))
+      [letTree "x" (branch (returns 1) (block [stmt (lit "2u32")])), stmt (lit "3u32")]] []
+  check "a cast cannot produce the empty type from an integer"
+    [fnTree (some empty) [stmt (node "CastExpr" [lit "1u32", tok "As" "as", empty])]] ["P0206"]
   for annotation in [none, some (ty "bool")] do
     check "both initializer paths return"
       [fnTree (some (ty "u32")) [letTree "x" terminal annotation]] []

@@ -1,0 +1,9 @@
+fn spin() -> ! { loop {} }
+fn forward() -> ! { spin() }
+fn empty(x: !) -> u32 { match x {} }
+fn borrowed(x: &!) -> bool { match &x {} }
+fn generic<T>(x: !) -> T { x }
+fn choose(answer: bool) -> u32 {
+    if answer { 42 } else { forward() }
+}
+fn main() -> u32 { choose(true) }

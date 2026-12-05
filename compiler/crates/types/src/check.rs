@@ -279,7 +279,7 @@ fn is_expr(k: K) -> bool {
                 | K::ClosureParam
         )
         && !is_pattern(k)
-        && !is_type(k)
+        && !crate::items::is_type_node(k)
 }
 
 fn is_pattern(k: K) -> bool {
@@ -295,22 +295,6 @@ fn is_pattern(k: K) -> bool {
             | K::StructPat
             | K::RestPat
             | K::WitnessPat
-    )
-}
-
-fn is_type(k: K) -> bool {
-    matches!(
-        k,
-        K::PathType
-            | K::RefType
-            | K::ProofType
-            | K::ArrayType
-            | K::SliceType
-            | K::TupleType
-            | K::FnType
-            | K::ClosureType
-            | K::ArrowType
-            | K::QualifiedType
     )
 }
 
@@ -581,7 +565,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 true
             }
             (Kind::Unknown | Kind::Error, _) | (_, Kind::Unknown | Kind::Error) => true,
-            (Kind::Never, _) | (_, Kind::Never) => true,
             (Kind::Var(i), Kind::Var(j)) => {
                 let (vi, vj) = (self.vars[i as usize].kind, self.vars[j as usize].kind);
                 let kind = match (vi, vj) {
@@ -846,6 +829,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn expect(&mut self, n: Node<'r>, found: Ty, exp: Option<&Exp<'r>>) {
         if let Some(exp) = exp
+            && self.shallow(found) != self.common.never
             && !self.unify(found, exp.ty)
         {
             self.mismatch(n, exp, found);
@@ -1434,7 +1418,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn let_stmt(&mut self, s: Node<'r>) -> Ty {
         let pat = s.children().find(|c| is_pattern(c.kind()));
-        let annot = s.children().find(|c| is_type(c.kind()));
+        let annot = s.children().find(|c| crate::items::is_type_node(c.kind()));
         let init = s
             .children()
             .skip_while(|c| c.kind() != K::Eq)
@@ -4084,7 +4068,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn cast(&mut self, n: Node<'r>) -> Ty {
         let e = first_expr(n);
-        let target = n.children().find(|c| is_type(c.kind()));
+        let target = n.children().find(|c| crate::items::is_type_node(c.kind()));
         let to = match target {
             Some(t) => self.lower(t),
             None => self.unknown(),
@@ -4092,10 +4076,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(e) = e else { return to };
         let from = self.check(e, None);
         let ok = |s: &Self, t: Ty| {
-            matches!(
-                s.kind(t),
-                Kind::Int(_) | Kind::Unknown | Kind::Error | Kind::Never
-            ) || matches!(s.kind(t), Kind::Var(i) if s.vars[i as usize].kind == VarKind::Int)
+            matches!(s.kind(t), Kind::Int(_) | Kind::Unknown | Kind::Error)
+                || matches!(s.kind(t), Kind::Var(i) if s.vars[i as usize].kind == VarKind::Int)
         };
         let char_to_u32 = self.kind(from) == Kind::Char && self.kind(to) == Kind::Int(IntTy::U32);
         if !char_to_u32 && (!ok(self, from) || !ok(self, to)) {
@@ -4454,6 +4436,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 None => {
                     self.result = at_result;
                     let a = self.block(then, None, false);
+                    self.result = at_result;
+                    if self.kind(a) == Kind::Never {
+                        return self.check(e, None);
+                    }
                     let tail = then
                         .children()
                         .filter(|c| c.kind() == K::ExprStmt)
@@ -4461,11 +4447,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .map_or(then.span(), |s| s.span());
                     let bexp = Exp {
                         ty: a,
-                        why: (!matches!(self.kind(a), Kind::Never))
-                            .then(|| self.why(tail, Reason::FirstBranch))
-                            .flatten(),
+                        why: self.why(tail, Reason::FirstBranch),
                     };
-                    self.result = at_result;
                     let b = self.check(e, Some(&bexp));
                     self.join(a, b)
                 }

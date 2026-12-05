@@ -88,3 +88,12 @@ lowering pending [the fieldless constructor decision](nullary-enum-pattern-consu
 The resolver validates the written reason on a checked source body too.
 Empty and whitespace-only strings reject after escape decoding. This also
 applies when the body has no assumption sites.
+
+The written empty type `!` now reaches both frontend type checkers and Core.
+A non-returning expression can supply an expected result. A returning value
+cannot supply `!`, and an empty component does not make two aggregate types
+interchangeable. The elaborator uses an internal enum with zero constructors.
+A call producing that type ends its path with an empty case. The executable
+fixture also contains empty matches on an owned and a shared empty place.
+The library function eliminating a proof of `False` still needs its proof
+argument carried into a checked Core elimination.
