@@ -229,3 +229,9 @@ their declared ordinary bounds, including named ancestors. A comparison trait
 alias keeps its std declaration identity. A same-named trait from a user
 module supplies no built-in operator. The Lean reference now compares these
 verdicts; executing the selected standard comparison still requires lowering.
+
+Calls that pass bare type parameters and require only Copy or Discard now check
+those classes from the caller's parameter declarations. Resolving unrelated
+trait implementations previously hid missing class evidence in this path.
+The operator fixtures check both rejection cases and the successful call
+through an inferred type argument. Both frontends now compare that function.

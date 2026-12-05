@@ -136,7 +136,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             seen: vec![],
         }
     }
-    fn function_scope(&mut self, scope: &FnSig) -> Result<Scope> {
+    fn function_scope(&mut self, scope: &FnSig, bounds: &[TraitApplication]) -> Result<Scope> {
         if self
             .reader
             .tree(scope.file)
@@ -150,7 +150,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         self.generic_bounds(scope.file, &scope.generics)?;
         Ok(Scope {
             parameters: parameters(&scope.generics, trait_scope)?,
-            bounds: self.bounds(&scope.bounds, trait_scope)?,
+            bounds: self.bounds(bounds, trait_scope)?,
             ..Scope::default()
         })
     }
@@ -765,7 +765,7 @@ pub(crate) fn normalize(
     let trait_scope = scope.trait_owner.is_some();
     let mut b = Builder::new(reader, sigs, &*store);
     let input = b.encode(t, trait_scope)?;
-    let context = b.function_scope(scope)?;
+    let context = b.function_scope(scope, &scope.bounds)?;
     b.finish()?;
     let result = Environment::new(&b.program).normalize(&context, &input)?;
     decode(store, sigs, &result, trait_scope)
@@ -896,7 +896,7 @@ pub(crate) fn inherited_bound(
     goal: &TraitApplication,
 ) -> Result<bool> {
     let mut builder = Builder::new(reader, sigs, store);
-    let context = builder.function_scope(scope)?;
+    let context = builder.function_scope(scope, &scope.bounds)?;
     let goal = builder.application(goal, scope.trait_owner.is_some())?;
     builder.finish()?;
     Ok(Environment::new(&builder.program).bound_evidence(&context, &goal))
@@ -932,7 +932,20 @@ pub(crate) fn call_requirements(
     }
     b.generic_bounds(callee.file, &callee.generics)?;
     let trait_scope = scope.trait_owner.is_some();
-    let context = b.function_scope(scope)?;
+    // Well-formedness and classes of a bare parameter depend only on the
+    // parameter declaration. A class-only call needs no implementation graph.
+    let parameter_classes_only = required.is_empty()
+        && !actual.is_empty()
+        && callee.generics.iter().all(|p| p.kind == GenericKind::Type)
+        && actual
+            .iter()
+            .all(|t| matches!(store.kind(*t), Kind::Param(_)));
+    let bounds = if parameter_classes_only {
+        &[][..]
+    } else {
+        &scope.bounds
+    };
+    let context = b.function_scope(scope, bounds)?;
     let args = actual
         .iter()
         .zip(&callee.generics)
@@ -1048,7 +1061,7 @@ fn query_class_evidence(
     let reader = Reader { resolved };
     let mut b = Builder::new(&reader, sigs, store);
     let input = b.encode(ty, scope.trait_owner.is_some())?;
-    let context = b.function_scope(scope)?;
+    let context = b.function_scope(scope, &scope.bounds)?;
     b.finish()?;
     let mut env = Environment::new(&b.program);
     env.well_formed(&context, &input)?;
