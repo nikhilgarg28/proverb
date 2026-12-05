@@ -84,3 +84,7 @@ the move. Mixed guarded patterns, nested matches within patterns, and
 borrowed payload aliases remain open.
 Mixed matches with a named fieldless constructor retain their existing
 lowering pending [the fieldless constructor decision](nullary-enum-pattern-consumption.md).
+
+The resolver validates the written reason on a checked source body too.
+Empty and whitespace-only strings reject after escape decoding. This also
+applies when the body has no assumption sites.

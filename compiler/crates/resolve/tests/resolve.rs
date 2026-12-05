@@ -290,3 +290,34 @@ fn caller() { sample(7); let h = assume!(_); }
         resolved.render()
     );
 }
+
+#[test]
+fn a_checked_body_requires_a_nonempty_trust_reason() {
+    for (reason, accepted) in [
+        (r#""""#, false),
+        (r#"" \n\t""#, false),
+        (r#"r"  ""#, false),
+        (r#"" sensor calibration ""#, true),
+        (r#"r"\t""#, true),
+    ] {
+        let source = format!("trusted {reason} fn sample() {{}}");
+        let resolved = resolve(PackageSource::from_example(&source));
+        if accepted {
+            assert_eq!(resolved.errors(), 0, "{source}: {}", resolved.render());
+        } else {
+            assert_eq!(resolved.errors(), 1, "{source}: {}", resolved.render());
+            let diagnostic = resolved
+                .files
+                .iter()
+                .flat_map(|file| &file.diags)
+                .next()
+                .unwrap();
+            assert_eq!(diagnostic.code, codes::TRUSTED_DECLARATION);
+            assert!(
+                resolved
+                    .render()
+                    .contains("a trusted declaration needs a nonempty reason")
+            );
+        }
+    }
+}
