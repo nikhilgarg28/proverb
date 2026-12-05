@@ -4553,7 +4553,7 @@ impl<'a> Lw<'a> {
             let place = self.borrowed_argument_place(scrut, Mode::Shr)?;
             return self.ordered_enum_match(
                 e,
-                match_enum::Subject::MoveBound(place, sty, scrut.span()),
+                match_enum::Subject::MoveBound(place, Some((sty, scrut.span()))),
                 (id, arguments),
                 dst,
                 returning,

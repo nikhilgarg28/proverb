@@ -455,3 +455,10 @@ A guard that uses a non-Copy payload inspects it under a shared Core hold.
 The hold ends before the selected body and on early return. Changing or
 moving the payload during the guard remains unsupported. Taking a shared
 borrow in the guard and consuming the original payload in a later arm works.
+
+A nested pattern on an owned value can transfer non-Copy contents when its
+tag selects one unconditional candidate. Core moves the captured inner enum
+only on tags with payload bindings. A fallback that binds the whole inner
+enum retains it. The generic execution fixture transfers a !Discard ticket
+by each path. A competing guard on the moving tag still needs a later move
+point; the current elaborator rejects that case.
