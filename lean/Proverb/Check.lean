@@ -894,10 +894,11 @@ def discardable (prog : Program) (ty : Ty) (c : Content) (consumed : Bool := fal
 /-- The content term of each whole local, for a proposition written with
 local names. -/
 def localTerms (s : Sym) : List (String × Term) :=
-  ((s.L.filter (fun (k,_) => !(s.holds.any (fun h => h.permissions.contains (k,.mut))))).map fun (k,_) => (k,permTerm s k)) ++ s.G.filterMap fun (x, _, c) =>
-    match c.norm with
-    | .flat (.whole t) => some (x, t)
-    | _ => none
+  ((s.L.filter (fun (k,_) => !(s.holds.any (fun h => h.permissions.contains (k,.mut))))).map fun (k,_) => (k,permTerm s k)) ++
+    (s.G.filterMap fun (x, _, c) =>
+      match c.norm with
+      | .flat (.whole t) => some (x, t)
+      | _ => none) ++ scopedLogical s
 
 /-- core.check.return. -/
 def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk Unit := do
@@ -1362,6 +1363,8 @@ private def checkTrust (f : FnDecl) : Chk Unit := do
 private def aliveContribution (key : Term) : Ty :=
   .perm "Token" (.app (.const "std::lifetime::exclusive contribution") key)
 
+def deadLifetime (key : Term) : Term := .app (.const "std::lifetime::Dead") key
+
 private def referencePointee (prog : Program) (ty : Ty) (mutable : Bool := false) : Option (Term × Ty) := do
   let key ← match ty with
     | .apply _ [_] [k] | .indexed _ [k] => some k
@@ -1440,7 +1443,8 @@ private def checkIntrinsic (prog : Program) (f : FnDecl) (scope : Generics.Scope
       let .perm _ (.app _ key) := token.ty | err invalid
       pure (pairedIntrinsic prog f.name false true &&
         param.mode == .shr && token.mode == .val && token.ty == aliveContribution key &&
-        f.ret == .unit && f.gives.isEmpty && f.lresults.isEmpty && f.givesP.isEmpty)
+        f.ret == .unit && f.gives.isEmpty && f.lresults.isEmpty &&
+        (f.givesP.isEmpty || f.givesP == [deadLifetime key]))
     | .beginSharedLifetime => do
       let [key] := f.lresults | err invalid
       let [(_,token)] := f.gives | err invalid
@@ -1454,7 +1458,8 @@ private def checkIntrinsic (prog : Program) (f : FnDecl) (scope : Generics.Scope
       let .perm _ (.app _ key) := token.ty | err invalid
       pure (pairedIntrinsic prog f.name false &&
         param.mode == .shr && token.mode == .val && token.ty == aliveContribution key &&
-        f.ret == .unit && f.gives.isEmpty && f.lresults.isEmpty && f.givesP.isEmpty)
+        f.ret == .unit && f.gives.isEmpty && f.lresults.isEmpty &&
+        (f.givesP.isEmpty || f.givesP == [deadLifetime key]))
   if !valid then err invalid
 
 /-- Runtime operations cannot be hidden in a body erased at its call. -/

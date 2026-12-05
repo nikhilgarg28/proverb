@@ -2055,8 +2055,8 @@ impl<'a, 'p> Cx<'a, 'p> {
     }
 
     /// The term for a name in a proposition written in the body: a
-    /// permission's value (unless an accessor hold keeps it by `&mut`), else
-    /// the content of a whole local.
+    /// permission's value (unless an accessor hold keeps it by `&mut`), the
+    /// content of a whole local, or a logical key introduced by a scope.
     fn local_term(&mut self, s: &Sym, x: Name) -> Option<TermId> {
         if s.perm(x).is_some()
             && !s
@@ -2066,10 +2066,12 @@ impl<'a, 'p> Cx<'a, 'p> {
         {
             return Some(self.perm_term(s, x));
         }
-        s.g.iter().find_map(|l| match l.c {
-            Content::Flat(FC::Whole(t)) if l.name == x => Some(t),
-            _ => None,
-        })
+        s.g.iter()
+            .find_map(|l| match l.c {
+                Content::Flat(FC::Whole(t)) if l.name == x => Some(t),
+                _ => None,
+            })
+            .or_else(|| s.logical(x))
     }
 
     /// core.check.return.

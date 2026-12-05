@@ -15,6 +15,14 @@ pub fn alive(key: Term) -> Ty {
     )
 }
 
+/// The fact established when End consumes the contribution for this key.
+pub fn dead_lifetime(key: Term) -> Term {
+    Term::App(
+        Box::new(Term::Const("std::lifetime::Dead".into())),
+        Box::new(key),
+    )
+}
+
 /// The symbolic image of the held value carried by a shared reference.
 pub fn shared_referent(reference: Term) -> Term {
     Term::App(
@@ -240,7 +248,8 @@ pub(crate) fn check(program: &Program, f: &FnDecl, scope: &Scope) -> Result<(), 
                 && f.ret == Ty::Unit
                 && f.gives.is_empty()
                 && f.lresults.is_empty()
-                && f.gives_p.is_empty()
+                && (f.gives_p.is_empty()
+                    || f.gives_p.as_slice() == [dead_lifetime(key.as_ref().clone())])
         }
     };
     if !valid {

@@ -112,8 +112,18 @@ fn a_mutable_lending_scope_excludes_the_owner_and_forgets_the_old_value() {
             x
         }
     "#;
-    let (_, diagnostics) = elaborate(source);
+    let (lowered, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
+    let end = lowered
+        .program
+        .generics
+        .functions
+        .iter()
+        .map(|function| &function.definition)
+        .find(|function| function.intrinsic == Some(proverb_core::Intrinsic::EndMutableLifetime))
+        .unwrap();
+    let key = proverb_core::Term::Var(end.lparams[0].clone());
+    assert_eq!(end.gives_p, [proverb_core::intrinsics::dead_lifetime(key)]);
 
     let conflicting = source.replace("view = 42u32;", "let read = x; view = read;");
     let (_, diagnostics) = elaborate(&conflicting);
