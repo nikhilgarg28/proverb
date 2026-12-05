@@ -357,8 +357,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let t ← expr head none
     let _ ← unify t .unknown
     if let some p := pat then pattern p .unknown .val
-    if let some body := values[1]? then let _ ← expr body none
-    return .unknown
+    let some body := values[1]? | return .error
+    exprR body exp res
   | "ForExpr" => forExpr n exp
   | "BreakExpr" =>
     match (← get).loops with

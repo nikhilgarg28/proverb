@@ -1724,12 +1724,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.result = result;
                 self.check(exprs(n)[0], exp)
             }
-            K::UsingExpr if self.lending(n).is_some() => {
-                let Some(block) = n.child(K::Block) else {
+            K::UsingExpr => {
+                let mut values = n.children().filter(|child| is_expr(child.kind()));
+                let (Some(head), Some(body)) = (values.next(), values.next()) else {
                     return self.error_ty();
                 };
+                if self.lending(n).is_none() {
+                    let ty = self.check(head, None);
+                    self.absorb(ty);
+                    if let Some(pattern) = n.children().find(|c| is_pattern(c.kind())) {
+                        let entered = self.unknown();
+                        self.pattern(pattern, entered, Mode::Val);
+                    }
+                }
                 self.result = result;
-                self.block(block, exp, false)
+                self.block(body, exp, false)
             }
             K::IfExpr => self.if_expr(n, exp, result),
             K::MatchExpr => self.match_expr(n, exp, result),
@@ -1984,21 +1993,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .help("pass the value itself, or name the place with `let`"),
                 );
                 self.error_ty()
-            }
-            K::UsingExpr => {
-                let mut expressions = n.children().filter(|c| is_expr(c.kind()));
-                if let Some(head) = expressions.next() {
-                    let t = self.check(head, None);
-                    self.absorb(t);
-                }
-                for p in n.children().filter(|c| is_pattern(c.kind())) {
-                    let u = self.unknown();
-                    self.pattern(p, u, Mode::Val);
-                }
-                if let Some(body) = expressions.next() {
-                    self.block(body, None, false);
-                }
-                self.unknown()
             }
             K::WithPerms | K::WitnessExpr | K::TryExpr => {
                 // the runtime part is the first expression; the rest is logic

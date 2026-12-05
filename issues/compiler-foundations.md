@@ -365,3 +365,10 @@ expression statement, including its optional semicolon. A final using can
 return the block value. A non-final one runs its body and cleanup, including
 on an early return. A semicolon must dispose of the result lawfully. The
 execution fixture exercises the existing shared lifetime implementation.
+
+The result of a braced using now comes from its body even while its general
+Scope pattern type is unknown. Both frontends use the surrounding expected
+type for a tail literal and accept divergence inside the body. They reject
+a Boolean tail where an integer is required and a normally returning Boolean
+in a non-tail scope without a semicolon. Checking the body's result does
+not establish that the head implements Scope.
