@@ -134,15 +134,28 @@ private def comparisonFacts (op : String) (ty : Ty) (a b result : LTerm) : Excep
   return andP (implies (eqBool result (c "Bool.true")) positive)
     (implies (eqBool result (c "Bool.false")) negative)
 
+/-- The ordinary Core checker resolves borrowed permissions and checks their
+    modes and indices. Borrowing them introduces no formula in the typed VC. -/
+def representedSignature (f : FnDecl) : Bool :=
+  f.lresults.isEmpty && f.needs.all (·.mode == .shr) &&
+  f.needsP.isEmpty && f.gives.isEmpty && f.givesP.isEmpty && f.retMode == .val
+
+private def borrowedArguments (args : List LArg) : Bool :=
+  args.all fun arg => match arg with | .shr _ => true | _ => false
+
 private def callee (p : Program) : RVal → Except String (FnDecl × List Arg)
-  | .call name args [] [] => do
+  | .call name args loans [] => do
+    unless borrowedArguments loans do throw "typed postcondition: this permission transfer is not represented"
     let some f := p.fns.find? (·.name == name) | throw "typed postcondition: unknown callee"
     return (f,args)
-  | .instance (.function name types []) args [] [] => do
+  | .instance (.function name types indices) args loans [] => do
+    unless borrowedArguments loans do throw "typed postcondition: this permission transfer is not represented"
     let some f := p.genericFns.find? (·.definition.name == name) | throw "typed postcondition: unknown generic callee"
-    unless f.parameters.length == types.length do throw "typed postcondition: wrong type argument count"
-    return (Generics.substFn ((f.parameters.map (·.name)).zip types) [] {f.definition with body := none},args)
-  | .instance (.member application name types []) args [] [] => do
+    unless f.parameters.length == types.length && f.definition.lparams.length == indices.length do
+      throw "typed postcondition: wrong generic argument count"
+    return (Generics.substFn ((f.parameters.map (·.name)).zip types) (f.definition.lparams.zip indices) {f.definition with body := none},args)
+  | .instance (.member application name types []) args loans [] => do
+    unless borrowedArguments loans do throw "typed postcondition: this permission transfer is not represented"
     let some tr := p.traits.find? (·.name == application.name)
       | throw "typed postcondition: unknown trait"
     unless application.types.length == tr.parameters.length && application.indices.isEmpty && tr.indices.isEmpty do
@@ -259,9 +272,7 @@ private partial def body (finalNames : List String) (p : Program) (context : Gen
   | .assign (.loc x) call :: rest => do
     if (locals.lookup x).isNone then throw s!"typed postcondition: undeclared local {x}"
     let (callee,args) ← callee p call
-    unless callee.lparams.isEmpty && callee.lresults.isEmpty && callee.needs.isEmpty &&
-        callee.needsP.isEmpty && callee.gives.isEmpty && callee.givesP.isEmpty &&
-        callee.retMode == .val do
+    unless representedSignature callee do
       throw "typed postcondition: this call signature is not represented"
     let outputs ← callOutputs p models callee args x
     let arguments ← args.mapM fun a => do value locals (← entryOperand a) p models types
@@ -314,8 +325,7 @@ private partial def body (finalNames : List String) (p : Program) (context : Gen
 
 private def contractScope (p : Program) (f : FnDecl) (parameters : List TypeParameter)
     (bounds : List TraitApplication) : Except String (Scope × List LTerm × LTerm) := do
-  unless f.lparams.isEmpty && f.lresults.isEmpty && f.needs.isEmpty && f.needsP.isEmpty &&
-      f.gives.isEmpty && f.givesP.isEmpty && f.retMode == .val do
+  unless representedSignature f do
     throw "typed postcondition: resources or mixed contracts are not represented"
   unless (f.params.map (·.name)).eraseDups.length == f.params.length do
     throw "typed postcondition: duplicate parameter"
@@ -559,9 +569,7 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
       | .assign (.loc x) call => do
         if (s.locals.find? (·.name == x)).isNone then throw "proof-site plan: undeclared destination"
         let (callee,args) ← callee p call
-        unless callee.lparams.isEmpty && callee.lresults.isEmpty && callee.needs.isEmpty &&
-            callee.needsP.isEmpty && callee.gives.isEmpty && callee.givesP.isEmpty &&
-            callee.retMode == .val do
+        unless representedSignature callee do
           throw "proof-site plan: this call signature is not represented"
         let outputs ← callOutputs p s.models callee args x
         let operands ← args.mapM entryOperand

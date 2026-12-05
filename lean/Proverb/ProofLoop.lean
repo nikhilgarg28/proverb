@@ -409,8 +409,7 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
     return .pi (c "Bool") (.pi fact goal)
   | .assign (.loc name) call :: rest => do
     let (callee,args) ← TypedPostcondition.runtimeCallee program call
-    unless callee.lparams.isEmpty && callee.lresults.isEmpty && callee.needs.isEmpty && callee.needsP.isEmpty &&
-        callee.gives.isEmpty && callee.givesP.isEmpty && callee.retMode == .val &&
+    unless TypedPostcondition.representedSignature callee &&
         callee.params.all (·.mode != .mut) && args.length == callee.params.length do
       throw "proof loop: this call signature is not represented"
     unless state.types.lookup name == some callee.ret do throw "proof loop: call result has the wrong destination type"

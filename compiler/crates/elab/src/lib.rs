@@ -746,7 +746,7 @@ fn run(
                     .tree
                     .node(f.node)
                     .child(SyntaxKind::Needs)
-                    .is_some()
+                    .is_some_and(logic::needs_proof)
         })
         .collect();
     if requirements.iter().any(|&needed| needed) {
