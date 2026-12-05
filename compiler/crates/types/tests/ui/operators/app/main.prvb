@@ -33,3 +33,7 @@ fn namesake<T: PartialEq>(a: T, b: T) -> bool { a == b }
 fn identity<T>(a: T) -> T { a }
 fn inferred<T: CanCompare>(a: T, b: T) -> bool { identity(a) == b }
 fn components<T>(a: (T, bool), b: (T, bool)) -> bool { a == b }
+fn copy_arg<T: Copy>(a: T) -> T { a }
+fn missing_copy<T: CanCompare>(a: T) -> T { copy_arg(a) }
+fn missing_discard<T: CanCompare + ?Discard>(a: T) -> T { identity(a) }
+fn has_copy<T: CanCompare + Copy>(a: T) -> T { copy_arg(a) }

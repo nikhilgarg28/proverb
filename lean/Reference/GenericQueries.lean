@@ -447,15 +447,16 @@ def declarationCycles (w : World) : DeclarationCycles := Id.run do
 
 /-- Validate the complete reachable query component before any recursive query. -/
 def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array TraitApplication)
-    (required : Array TraitApplication := #[]) :
+    (required : Array TraitApplication := #[]) (parameterClassesOnly := false) :
     Except String (Proverb.Program × Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication) := do
   let traitScope := scope.traitContext.any (fun a => a.receiver == .param 0 &&
     scope.generics[0]?.any (·.name == "Self"))
+  if parameterClassesOnly then discard <| (genericBounds w scope traitScope).run {}
   let run : Build (Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication) := do
     let args ← types.mapM (encode traitScope)
-    let requirements ← declared.toList.mapM (application traitScope)
+    let requirements ← if parameterClassesOnly then pure [] else declared.toList.mapM (application traitScope)
     let goals ← required.toList.mapM (application traitScope)
-    discard <| genericBounds w scope traitScope
+    unless parameterClassesOnly do discard <| genericBounds w scope traitScope
     let ps ← parameters w scope.file scope.generics
     let ps := ps.zipIdx.map fun (p,i) => {p with name := parameter traitScope i,discard := if traitScope && i == 0 then false else p.discard}
     finish w
@@ -588,7 +589,11 @@ Only a completely validated component can return a negative requirement verdict.
 def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (arguments : List (Ty × Bool × Bool)) (required : Array TraitApplication) :
     Except String (Option RequirementFailure) := do
-  let (program,s,types,goals) ← build w (arguments.map (·.1)) scope declared required
+  let inputs := arguments.map (·.1)
+  -- A bare parameter's Copy and Discard evidence resides in its declaration.
+  -- No concrete instance is consulted by wellFormed or classes for this query.
+  let parameterClassesOnly := required.isEmpty && !inputs.isEmpty && inputs.all (fun | .param _ => true | _ => false)
+  let (program,s,types,goals) ← build w inputs scope declared required parameterClassesOnly
   for ((t,(_,copy,discard)),i) in (types.zip arguments).zipIdx do
     if !(Proverb.Generics.wellFormed program s t).isOk then return some (.typeArgument i)
     if copy || discard then

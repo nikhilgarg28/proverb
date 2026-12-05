@@ -124,3 +124,22 @@ error[P0206]: `==` is not defined for `(T, bool)`
    |
    = equality is defined on primitive types, and on types that implement `PartialEq`
 
+error[P0225]: `T` does not satisfy `Copy` required by `copy_arg`
+  --> app/main.prvb:37:45
+   |
+36 | fn copy_arg<T: Copy>(a: T) -> T { a }
+   |             - `T` requires `Copy`
+37 | fn missing_copy<T: CanCompare>(a: T) -> T { copy_arg(a) }
+   |                                             ^^^^^^^^^^^ `T` is not known to satisfy `Copy`
+help: use a type with `Copy` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `T` does not satisfy `Discard` required by `identity`
+  --> app/main.prvb:38:59
+   |
+33 | fn identity<T>(a: T) -> T { a }
+   |             - `T` requires `Discard` by default
+...
+38 | fn missing_discard<T: CanCompare + ?Discard>(a: T) -> T { identity(a) }
+   |                                                           ^^^^^^^^^^^ `T` is not known to satisfy `Discard`
+help: use a type with `Discard` evidence, or change the function's declared requirements and check its body again
+
