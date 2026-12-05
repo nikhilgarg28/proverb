@@ -179,6 +179,7 @@ fn checked_lending_builds_report_the_three_admitted_assumptions() {
         success(w.run(&[
             "build",
             ".",
+            "--loose",
             "--profile",
             profile,
             "--backend",
@@ -204,7 +205,7 @@ fn checked_lending_builds_report_the_three_admitted_assumptions() {
             Some(42)
         );
     }
-    let collision = w.run(&["check", ".", "--trust-report", "main.prvb"]);
+    let collision = w.run(&["check", ".", "--loose", "--trust-report", "main.prvb"]);
     assert_eq!(collision.status.code(), Some(1));
     assert!(text(&collision).contains("would overwrite an input"));
     assert_eq!(fs::read_to_string(w.0.join("main.prvb")).unwrap(), source);
@@ -2201,6 +2202,11 @@ fn focused_tests_reuse_the_launcher_and_can_run_from_a_cached_suite() {
         "{}",
         text(&from_suite)
     );
+    w.write("src/lib.prvb", source(23));
+    let edited = w.run(&["test", "--timings", "b", "--", "--exact"]);
+    assert!(!edited.status.success());
+    assert_eq!(edited.stdout, b"test b ... FAILED (error code 23)\n");
+    assert_reuse(&edited, "test-link", 0, 1);
     let release = success(w.run(&["test", "--profile", "release", "a", "--", "--exact"]));
     assert_eq!(release.stdout, first.stdout);
 }

@@ -187,6 +187,60 @@ pub fn object_context(native: &NativeOptions) -> Result<String> {
     Ok(identity)
 }
 
+/// Emit a pointer table and its length for a separate native launcher.
+/// Function signatures are checked in the program that defines the entries.
+pub fn emit_address_table(
+    native: &NativeOptions,
+    table: &str,
+    count: &str,
+    entries: &[&str],
+) -> Result<Vec<u8>> {
+    let isa = native_isa(native)?;
+    let width = isa.pointer_bytes() as usize;
+    let mut module = ObjectModule::new(
+        ObjectBuilder::new(
+            isa,
+            "proverb-table",
+            cranelift_module::default_libcall_names(),
+        )
+        .map_err(|e| e.to_string())?,
+    );
+    let mut data = DataDescription::new();
+    let size = width
+        .checked_mul(entries.len())
+        .filter(|&size| u32::try_from(size).is_ok())
+        .ok_or("native address table is too large")?;
+    data.define(vec![0; size].into_boxed_slice());
+    data.set_align(width as u64);
+    for (index, name) in entries.iter().enumerate() {
+        let entry = module
+            .declare_function(name, NativeLinkage::Import, &module.make_signature())
+            .map_err(|e| e.to_string())?;
+        let entry = module.declare_func_in_data(entry, &mut data);
+        data.write_function_addr((index * width) as u32, entry);
+    }
+    let table = module
+        .declare_data(table, NativeLinkage::Hidden, false, false)
+        .map_err(|e| e.to_string())?;
+    module
+        .define_data(table, &data)
+        .map_err(|e| e.to_string())?;
+    let count = module
+        .declare_data(count, NativeLinkage::Hidden, false, false)
+        .map_err(|e| e.to_string())?;
+    data.clear();
+    data.define(
+        (entries.len() as u64).to_le_bytes()[..width]
+            .to_vec()
+            .into_boxed_slice(),
+    );
+    data.set_align(width as u64);
+    module
+        .define_data(count, &data)
+        .map_err(|e| e.to_string())?;
+    module.finish().emit().map_err(|e| e.to_string())
+}
+
 fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::TargetIsa>> {
     let mut flags = settings::builder();
     for (name, value) in [
