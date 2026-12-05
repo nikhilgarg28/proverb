@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nfn double(e: Expr<i64>) -> Expr<i64> { `$e + $e` }\n\nmacro fn twice(e: Expr) -> Expr<i64> { double(e) }\n\nfn f() -> i64 { twice!(3) }\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn double(e: Expr<i64>) -> Expr<i64> { `$e + $e` }\n\nmacro fn twice(e: Expr) -> Expr<i64> { double(e) }\n\nfn f() -> i64 { twice!(3) }\n"
   },
   "error": {
     "path": "app/main.prvb",

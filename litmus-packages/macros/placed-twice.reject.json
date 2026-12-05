@@ -10,6 +10,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "t was moved"
+    "contains": "use of a place that is not whole: t"
   }
 }

@@ -1,4 +1,4 @@
-# 29 fails, 23 not yet, 69 passes, 7 unparsed
+# 27 fails, 23 not yet, 71 passes, 7 unparsed
 passes    argument-names-template-local.reject
 not yet   argument-returns.accept
 passes    argument-type.reject
@@ -7,7 +7,7 @@ fails     array-operations.accept
 unparsed  assign-name.reject
 passes    assignment-in-braces.accept
 passes    assignment-needs-braces.reject
-fails     assume-index.reject
+passes    assume-index.reject
 passes    attribute-twice.reject
 passes    attribute-unknown-type.reject
 fails     attribute-value.accept
@@ -82,7 +82,7 @@ fails     options.accept
 fails     order-of-items.accept
 fails     param-mode.accept
 not yet   pattern-argument.accept
-fails     placed-twice.reject
+passes    placed-twice.reject
 passes    plain-fn-in-template.accept
 passes    positional-options.reject
 passes    prop-argument.accept
