@@ -4250,3 +4250,19 @@ fn implicit_call_proofs_follow_source_scope() {
         }
     }
 }
+
+#[test]
+fn a_generic_body_must_prove_an_ordinary_callees_requirement() {
+    let reader = include_str!("typed-call-requirement.prvb")
+        .split("fn main")
+        .next()
+        .unwrap();
+    let good = format!(
+        "{reader} fn relay<T>(unused:T)->u32 {{ read(7) }} fn main()->u32 {{ relay<bool>(true) }}"
+    );
+    let (core, diagnostics) = elaborate(&good);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) = elaborate(&good.replace("read(7)", "read(8)"));
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
