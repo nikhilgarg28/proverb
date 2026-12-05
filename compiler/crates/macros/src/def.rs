@@ -206,6 +206,9 @@ struct Reader<'a> {
     before_body: Option<usize>,
     /// the subject parameter, of a macro used on an item
     subject: Option<Subject>,
+    /// read as ordinary code even when its body is templates alone: a
+    /// macro another macro's code calls
+    force: bool,
 }
 
 pub fn read(node: Node, text: &str, names: &Names) -> Read {
@@ -225,6 +228,7 @@ pub fn read(node: Node, text: &str, names: &Names) -> Read {
         diags: Vec::new(),
         before_body: None,
         subject: None,
+        force: false,
     };
     let def = r.macro_fn(node, name_span);
     if (def.is_none() || !r.diags.is_empty())
@@ -253,6 +257,35 @@ pub fn read(node: Node, text: &str, names: &Names) -> Read {
         },
         diags: r.diags,
     }
+}
+
+/// A macro read as ordinary code, though its body is templates alone: one
+/// that another macro's code calls as a function (`macro.fn`).
+pub fn read_code(node: Node, text: &str, names: &Names) -> Option<CodeMacro> {
+    let name_span = node
+        .children()
+        .skip_while(|c| c.kind() != Kind::Fn)
+        .find(|c| c.kind() == Kind::Ident)?
+        .span();
+    let mut r = Reader {
+        text,
+        name: name_span_text(node, text),
+        generics: HashSet::new(),
+        names,
+        diags: Vec::new(),
+        before_body: None,
+        subject: None,
+        force: true,
+    };
+    r.macro_fn(node, name_span)?;
+    r.code_macro(node, name_span)
+}
+
+fn name_span_text(node: Node, text: &str) -> String {
+    node.children()
+        .skip_while(|c| c.kind() != Kind::Fn)
+        .find(|c| c.kind() == Kind::Ident)
+        .map_or(String::new(), |t| t.text(text).to_string())
 }
 
 fn not_yet(span: Span, name: &str, what: &str) -> Diagnostic {
@@ -420,7 +453,7 @@ impl Reader<'_> {
         // what reading it as a template alone found is not yet its error
         let after = &self.diags[before..];
         if before > 0
-            || !after.iter().any(|d| d.code == codes::NOT_YET)
+            || !(self.force || after.iter().any(|d| d.code == codes::NOT_YET))
             || after
                 .iter()
                 .any(|d| d.code != codes::NOT_YET && d.code != codes::BAD_TEMPLATE)
@@ -1121,6 +1154,7 @@ pub fn code_template(
         diags: Vec::new(),
         before_body: None,
         subject: None,
+        force: false,
     };
     let mut known: HashMap<String, Option<Category>> = params
         .iter()

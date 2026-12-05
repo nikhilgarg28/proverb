@@ -278,3 +278,13 @@ Package cases: 69 pass, 23 not yet, 29 fail, 7 await syntax. The cases still fai
 - `size-*`: `Type::size`.
 
 Those `ConstArray::map`/`filter` and `Attrs::get(..).map` need wait on closures and `Option`, which elaboration does not translate yet.
+
+### 2026-12-04, macros calling macros; two cases changed
+
+The owner: templates are written only in a `macro fn`, and a helper with templates is a `macro fn` too.
+- **Calling a macro from macro code.** A macro that another macro's code calls as a function is now read as ordinary code too, even when its body is templates alone, so the code package declares it. `assume-index` now calls a `macro fn` helper, and gets "expected `Expr<i64>`, found `Expr`".
+- **`Expr<Any>` in messages.** Macro code's messages write it `Expr`.
+- **`placed-twice`.** By the owner's decision, it now expects the core's wording of its ownership error ("use of a place that is not whole: t").
+- **New ui case:** `macro-helper`.
+
+Package cases: 71 pass, 23 not yet, 27 fail, 7 await syntax.

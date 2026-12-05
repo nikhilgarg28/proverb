@@ -220,6 +220,58 @@ pub fn expand_package_with(
             ));
         }
     }
+    // a macro another macro's code calls as a function is ordinary code
+    // too, though its body is templates alone (`macro.fn`)
+    let mut tried: std::collections::HashSet<String> = Default::default();
+    loop {
+        let mut called: std::collections::HashSet<String> = Default::default();
+        for (d, file, _) in macros.values() {
+            let Def::Code(m) = d else {
+                continue;
+            };
+            let text = &files[*file].text[m.span.start as usize..m.span.end as usize];
+            let mut word = String::new();
+            for c in text.chars() {
+                if c.is_alphanumeric() || c == '_' {
+                    word.push(c);
+                    continue;
+                }
+                if c == '(' && !word.is_empty() {
+                    called.insert(word.clone());
+                }
+                word.clear();
+            }
+        }
+        let convert: Vec<String> = macros
+            .iter()
+            .filter(|(n, (d, _, _))| {
+                matches!(d, Def::Runs(_)) && called.contains(*n) && !tried.contains(*n)
+            })
+            .map(|(n, _)| n.clone())
+            .collect();
+        if convert.is_empty() {
+            break;
+        }
+        for n in convert {
+            tried.insert(n.clone());
+            let (_, file, at) = macros[&n];
+            let f = &files[file];
+            let Some(item) = f.parsed.tree.root().children().find(|c| {
+                c.kind() == Kind::MacroFnItem
+                    && c.span().start <= at.start
+                    && at.end <= c.span().end
+            }) else {
+                continue;
+            };
+            let module = names::module_path(package, f.path);
+            let names = names::of_file(&module, &declared[&module], f.parsed, f.text);
+            if let Some(cm) = def::read_code(item, f.text, &names)
+                && let Some(entry) = macros.get_mut(&n)
+            {
+                entry.0 = Def::Code(Box::new(cm));
+            }
+        }
+    }
     // the attributes of parts (`macro.attr`): of a declared type, one of a
     // type on a part, and no macro on a field or a variant
     for (i, f) in files.iter().enumerate() {
@@ -2962,7 +3014,16 @@ fn impl_generics(text: &str) -> Option<String> {
 
 /// A diagnostic of macro code as the rule of macro values it breaks says
 /// it, where it breaks one: a type is not compared (`macro.stage`).
-fn macro_code_rule(d: Diagnostic) -> Diagnostic {
+fn macro_code_rule(mut d: Diagnostic) -> Diagnostic {
+    // a value indexed by `Any` is written without its index: `Expr` is
+    // `Expr<Any>` (`macro.value.any`)
+    let any = format!("<{GENERATED}Any>");
+    let clean = |t: &str| t.replace(&any, "").replace("<>", "");
+    d.message = clean(&d.message);
+    d.primary.text = clean(&d.primary.text);
+    for l in &mut d.secondary {
+        l.text = clean(&l.text);
+    }
     // code is read only by its source and type (`macro.value.code`)
     if d.code.to_string() == "P0203"
         && let Some(rest) = d.message.strip_prefix('`')
