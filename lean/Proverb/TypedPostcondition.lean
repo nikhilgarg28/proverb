@@ -172,31 +172,31 @@ def predicateInScope (program : Program) (context : Generics.Scope) (models : Mo
 
 /-- Symbolically follow both sides of a boolean branch, carrying the remaining
 statements into each side. The only new premise is the branch's actual test. -/
-private partial def body (requirements : List (String × LTerm)) (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence) (types : Types) (locals : Locals) (inputs : List LTerm) (post : LTerm) :
+private partial def body (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence) (types : Types) (locals : Locals) (inputs : List LTerm) (post : LTerm) :
     List Stmt → Except String LTerm
   | [] => .error "typed postcondition: the body does not return a value"
-  | .skip :: rest => body requirements p context models evidence types locals inputs post rest
-  | .seq a b :: rest => body requirements p context models evidence types locals inputs post (a::b::rest)
+  | .skip :: rest => body p context models evidence types locals inputs post rest
+  | .seq a b :: rest => body p context models evidence types locals inputs post (a::b::rest)
   | .var x t :: rest => do
     let _ ← modelType p models t
     if (locals.lookup x).isSome then throw s!"typed postcondition: duplicate local {x}"
-    body requirements p context models evidence ((x,t)::types) ((x,none)::locals) inputs post rest
+    body p context models evidence ((x,t)::types) ((x,none)::locals) inputs post rest
   | .assign (.loc x) (.use o) :: rest => do
     if (locals.lookup x).isNone then throw s!"typed postcondition: undeclared local {x}"
     let v ← value locals o p models types
-    body requirements p context models evidence types ((x,some v)::locals.filter (fun p => p.1 != x)) inputs post rest
+    body p context models evidence types ((x,some v)::locals.filter (fun p => p.1 != x)) inputs post rest
   | .assign (.loc x) (.construct ty fields) :: rest => do
     if (locals.lookup x).isNone then throw "typed postcondition: undeclared constructor destination"
     let v ← runtimeConstruct p models types locals ty fields
-    body requirements p context models evidence types ((x,some v)::locals.filter (fun p => p.1 != x)) inputs post rest
+    body p context models evidence types ((x,some v)::locals.filter (fun p => p.1 != x)) inputs post rest
   | .assign (.loc x) (.struct name fields) :: rest =>
-    body requirements p context models evidence types locals inputs post (.assign (.loc x) (.construct (.named name) fields)::rest)
+    body p context models evidence types locals inputs post (.assign (.loc x) (.construct (.named name) fields)::rest)
   | .assign (.loc x) (.variant ty name arguments) :: rest => do
     if (locals.lookup x).isNone then throw "typed postcondition: undeclared enum destination"
     let v ← runtimeVariant p models types locals ty name arguments
-    body requirements p context models evidence types ((x,some v)::locals.filter (fun p => p.1 != x)) inputs post rest
+    body p context models evidence types ((x,some v)::locals.filter (fun p => p.1 != x)) inputs post rest
   | .assign (.loc x) (.enum ty name arguments) :: rest =>
-    body requirements p context models evidence types locals inputs post (.assign (.loc x) (.variant (.named ty) name arguments)::rest)
+    body p context models evidence types locals inputs post (.assign (.loc x) (.variant (.named ty) name arguments)::rest)
   | .assign (.loc x) (.prim op a b) :: rest => do
     unless types.lookup x == some .bool do throw "typed postcondition: comparison destination must be bool"
     let ty ← operandType types a p models
@@ -206,7 +206,7 @@ private partial def body (requirements : List (String × LTerm)) (p : Program) (
     let result := ProofKernel.Term.bound 0
     let facts ← comparisonFacts op ty (shift 1 left) (shift 1 right) result
     let next := (x,some result)::(shiftLocals locals).filter (fun p => p.1 != x)
-    let goal ← body requirements p context (shiftModels 2 models) (shiftEvidence 2 evidence) types (shiftLocals next)
+    let goal ← body p context (shiftModels 2 models) (shiftEvidence 2 evidence) types (shiftLocals next)
       (inputs.map (shift 2)) (shift 2 post) rest
     return .pi (c "Bool") (.pi facts goal)
   | .assign (.loc x) call :: rest => do
@@ -221,12 +221,8 @@ private partial def body (requirements : List (String × LTerm)) (p : Program) (
       | .val o => value locals o p models types
       | .shr (.loc x) => value locals (.copy (.loc x)) p models types
       | _ => throw "typed postcondition: mutable or projected call argument"
-    -- Only ordinary declarations can occur in this table. In particular a
-    -- generic member that happens to share a spelling cannot gain a premise.
-    let required := match call with
-      | .call name .. => (requirements.lookup name).map fun predicate =>
-        arguments.foldl ProofKernel.Term.app predicate
-      | _ => none
+    let required := (callee.typedPostcondition.bind (·.requirement)).map fun predicate =>
+      arguments.foldl ProofKernel.Term.app predicate
     let discharge (continuation : LTerm) := required.elim continuation (andP · continuation)
     let resultType ← modelType p models callee.ret
     let result := ProofKernel.Term.bound 0
@@ -234,17 +230,17 @@ private partial def body (requirements : List (String × LTerm)) (p : Program) (
     let some contract := callee.typedPostcondition | do
       -- An ordinary signature supplies a result of its type, not a fact
       -- about that result or a permission to inspect its implementation.
-      let goal ← body requirements p context (shiftModels 1 models) (shiftEvidence 1 evidence) types next
+      let goal ← body p context (shiftModels 1 models) (shiftEvidence 1 evidence) types next
         (inputs.map (shift 1)) (shift 1 post) rest
       return discharge (.pi resultType goal)
     let condition ← applyEvidence p context models evidence contract contract.condition
     let guarantee := (arguments.map (shift 1) ++ [result]).foldl ProofKernel.Term.app (shift 1 condition)
-    let goal ← body requirements p context (shiftModels 2 models) (shiftEvidence 2 evidence) types (shiftLocals next) (inputs.map (shift 2)) (shift 2 post) rest
+    let goal ← body p context (shiftModels 2 models) (shiftEvidence 2 evidence) types (shiftLocals next) (inputs.map (shift 2)) (shift 2 post) rest
     return discharge (.pi resultType (.pi guarantee goal))
   | .drop (.loc x) :: rest => do
     if (locals.lookup x).isNone then throw "typed postcondition: undeclared disposed local"
-    body requirements p context models evidence types ((x,none)::locals.filter (fun p => p.1 != x)) inputs post rest
-  | .end_ x :: rest => body requirements p context models evidence (types.filter (fun p => p.1 != x)) (locals.filter (fun p => p.1 != x)) inputs post rest
+    body p context models evidence types ((x,none)::locals.filter (fun p => p.1 != x)) inputs post rest
+  | .end_ x :: rest => body p context models evidence (types.filter (fun p => p.1 != x)) (locals.filter (fun p => p.1 != x)) inputs post rest
   | .ret o [] :: _ => return (inputs ++ [← value locals o p models types]).foldl ProofKernel.Term.app post
   | .caseE o arms :: rest => do
     let ty ← operandType types o p models
@@ -257,7 +253,7 @@ private partial def body (requirements : List (String × LTerm)) (p : Program) (
         let nextTypes := branch.names.zip branch.types ++ types
         let nextLocals := (branch.names.zip (branch.values.map some)) ++
           locals.map (fun (name,value) => (name,value.map (shift count)))
-        let goal ← body requirements p context (shiftModels count models) (shiftEvidence count evidence)
+        let goal ← body p context (shiftModels count models) (shiftEvidence count evidence)
           nextTypes nextLocals (inputs.map (shift count)) (shift count post)
           (branch.body :: rest)
         pure (branch.domains.foldr ProofKernel.Term.pi (.pi branch.equation goal))
@@ -270,7 +266,7 @@ private partial def body (requirements : List (String × LTerm)) (p : Program) (
     let test ← value locals o p models types
     let branch (b : Bool) (code : Stmt) := do
       let premise := eqBool test (c (if b then "Bool.true" else "Bool.false"))
-      let goal ← body requirements p context (shiftModels 1 models) (shiftEvidence 1 evidence) types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) (code::rest)
+      let goal ← body p context (shiftModels 1 models) (shiftEvidence 1 evidence) types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) (code::rest)
       pure (ProofKernel.Term.pi premise goal)
     return .app (.app (c "And") (← branch true yes)) (← branch false no)
   | _ => .error "typed postcondition: this runtime statement is not represented"
@@ -306,10 +302,9 @@ def checkDeclaration (env : Lean.Environment) (p : Program) (f : FnDecl)
 
 /-- The predicate's required type and the certificate's exact obligation.
 Input names are replaced by stable entry values before any assignment. -/
-private def obligationWithRequirements (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostcondition)
+def obligation (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostcondition)
     (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
-    (program : Program := {}) (bounds : List TraitApplication := [])
-    (ordinaryRequirements : List (String × LTerm) := []) : Except String (LTerm × LTerm) := do
+    (program : Program := {}) (bounds : List TraitApplication := []) : Except String (LTerm × LTerm) := do
   let p := {program with fns := functions,genericFns}
   let (scope,domains,resultType) ← contractScope p f parameters bounds
   let boundModels := shiftModels f.params.length scope.models
@@ -318,28 +313,20 @@ private def obligationWithRequirements (functions : List FnDecl) (f : FnDecl) (p
   let values := f.params.zipIdx |>.map fun (p,i) => (p.name,some (ProofKernel.Term.bound (f.params.length - 1 - i)))
   let inputs := values.map (fun (_,v) => v.getD (c "False"))
   let condition ← applyEvidence p {parameters,bounds} boundModels boundEvidence post post.condition
-  let goal ← body ordinaryRequirements p {parameters,bounds} boundModels boundEvidence (f.params.map fun p => (p.name,p.ty)) values inputs condition [code]
-  let goal := match ordinaryRequirements.lookup f.name with
+  let goal ← body p {parameters,bounds} boundModels boundEvidence (f.params.map fun p => (p.name,p.ty)) values inputs condition [code]
+  let goal := match post.requirement with
     | some predicate => implies (inputs.foldl ProofKernel.Term.app predicate) goal
     | none => goal
   let close (t : LTerm) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi t)
   pure (close (.pi resultType (.sort 0)),close goal)
 
-def declaredRequirements (functions : List FnDecl) : List (String × LTerm) :=
-  functions.filterMap fun f => (f.typedPostcondition.bind (·.requirement)).map (f.name, ·)
-
-def obligation (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostcondition)
-    (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
-    (program : Program := {}) (bounds : List TraitApplication := []) : Except String (LTerm × LTerm) :=
-  obligationWithRequirements functions f post parameters genericFns program bounds (declaredRequirements functions)
-
-private def checkWithRequirements (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+def check (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (functions : List FnDecl) (f : FnDecl) (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
-    (program : Program) (bounds : List TraitApplication) (requirements : List (String × LTerm)) : Except String Unit := do
+    (program : Program := {}) (bounds : List TraitApplication := []) : Except String Unit := do
   let some post := f.typedPostcondition | pure ()
-  let (conditionType,goal) ← obligationWithRequirements functions f post parameters genericFns program bounds requirements
+  let (conditionType,goal) ← obligation functions f post parameters genericFns program bounds
   let p := {program with fns := functions,genericFns}
-  if let some predicate := requirements.lookup f.name then
+  if let some predicate := post.requirement then
     let (_,domains,_) ← contractScope p f parameters bounds
     let signature := domains.foldr ProofKernel.Term.pi (.sort 0)
     ProofKernel.check env {definitions, term := predicate, type := signature}
@@ -356,29 +343,6 @@ private def checkWithRequirements (env : Lean.Environment) (definitions : List P
   ProofKernel.check env {definitions,term := goal,type := .sort 0}
   ProofKernel.check env {definitions,term := close proof,type := goal}
 
-def check (env : Lean.Environment) (definitions : List ProofKernel.Definition)
-    (functions : List FnDecl) (f : FnDecl) (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
-    (program : Program := {}) (bounds : List TraitApplication := []) : Except String Unit :=
-  checkWithRequirements env definitions functions f parameters genericFns program bounds (declaredRequirements functions)
-
-/-- Model-first entry point for the contract layer of a closed group of direct,
-internal functions. Every body receives a certificate check, including callers
-with no requirement of their own. The ordinary ownership checker is separate.
-The program checker builds the requirement table from the actual declarations. -/
-def checkOrdinaryRequirements (env : Lean.Environment) (p : Program)
-    (requirements : List (String × LTerm)) : Except String Unit := do
-  unless p.genericFns.isEmpty && p.traits.isEmpty && p.impls.isEmpty && p.scopes.isEmpty do
-    throw "typed requirements: this direct-call group includes another calling convention"
-  let names := p.fns.map (·.name)
-  let declared := requirements.map (·.1)
-  unless names.eraseDups.length == names.length && declared.eraseDups.length == declared.length &&
-      declared.all names.contains do
-    throw "typed requirements: missing or duplicate declaration"
-  for f in p.fns do
-    unless f.typedPostcondition.isSome && f.linkage == .internal && f.body.isSome &&
-        f.trusted.isNone && f.intrinsic.isNone && !f.resourceStep do
-      throw "typed requirements: every function in the group needs a checked internal body"
-    checkWithRequirements env p.logicalDefinitions p.fns f [] [] p [] requirements
 
 /-- Compiler-only addresses within the original sequence tree. They are not
 part of serialized core and do not grant a source name any scope or access. -/
