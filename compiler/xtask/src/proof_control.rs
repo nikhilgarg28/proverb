@@ -563,7 +563,7 @@ fn rust(request: &Value) -> Result<Value, String> {
     };
     let points=source_points.iter().enumerate().map(|(index,p)|{
         let s=&p.state;
-        let locals=s.locals.iter().map(|(n,c)|json!({"name":n,"type":c.ty,"value":c.value,"readable":c.readable})).collect::<Vec<_>>();
+        let locals=s.locals.iter().map(|(n,c)|json!({"name":n,"type":c.ty,"value":c.value,"readable":c.readable,"exclusive_parent":c.exclusive_parent.as_deref()})).collect::<Vec<_>>();
         let models=s.models.iter().map(|(n,t)|json!([n,t])).collect::<Vec<_>>();
         let facts=p.source.facts.iter().map(|f|{
             let origin=match &f.origin{FactOrigin::Runtime{origin,..}=>json!({"kind":"runtime","category":match origin {control::Origin::EntryRequirement=>"requirement",control::Origin::CallGuarantee=>"call",control::Origin::ComparisonFacts=>"comparison",control::Origin::BranchGuard(_)=>"guard",control::Origin::EnumGuard(_)=>"enumGuard",_=>"invalid"}}),FactOrigin::JoinValue(site,name)=>json!({"kind":"joinValue","site":site,"name":name}),FactOrigin::Named(id)=>json!({"kind":"named","id":id}),FactOrigin::Anonymous(id)=>json!({"kind":"anonymous","id":id})};

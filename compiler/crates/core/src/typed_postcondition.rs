@@ -17,8 +17,24 @@ mod record_edit;
 type Result<T> = std::result::Result<T, String>;
 type Models = HashMap<String, Term>;
 #[derive(Clone)]
+enum LocalOrigin {
+    Binding,
+    SharedPayload,
+    Exclusive(std::sync::Arc<str>),
+}
+
+impl LocalOrigin {
+    fn exclusive_parent(&self) -> Option<std::sync::Arc<str>> {
+        match self {
+            Self::Exclusive(parent) => Some(parent.clone()),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone)]
 struct Local {
-    shared_payload: bool,
+    origin: LocalOrigin,
     ty: Ty,
     value: Option<Term>,
 }
@@ -241,7 +257,7 @@ fn shifted(locals: &Locals) -> Result<Locals> {
             Ok((
                 n.clone(),
                 Local {
-                    shared_payload: local.shared_payload,
+                    origin: local.origin.clone(),
                     ty: local.ty.clone(),
                     value: local.value.as_ref().map(|t| shift(t, 0)).transpose()?,
                 },
@@ -587,7 +603,7 @@ impl Derivation<'_> {
                 locals.insert(
                     name.clone(),
                     Local {
-                        shared_payload: false,
+                        origin: LocalOrigin::Binding,
                         ty: ty.clone(),
                         value: None,
                     },
@@ -671,12 +687,42 @@ impl Derivation<'_> {
                     .ok_or("typed postcondition: undeclared disposed local")?
                     .value = None;
             }
-            Stmt::End(name) | Stmt::Release(name) => {
-                if matches!(statement, Stmt::Release(_))
-                    && !locals.get(name).is_some_and(|l| l.shared_payload)
-                {
-                    return Err("typed release requires a selected shared payload".into());
+            Stmt::Hold(alias, crate::Mode::Mut, Place::Loc(parent)) => {
+                if locals.contains_key(alias) {
+                    return Err("typed hold shadows an existing place".into());
                 }
+                let source = locals.get_mut(parent).ok_or("typed hold: unknown parent")?;
+                let held = Local {
+                    origin: LocalOrigin::Exclusive(parent.as_str().into()),
+                    ty: source.ty.clone(),
+                    value: Some(
+                        source
+                            .value
+                            .take()
+                            .ok_or("typed hold: unavailable parent")?,
+                    ),
+                };
+                locals.insert(alias.clone(), held);
+            }
+            Stmt::Release(name) => {
+                let alias = locals
+                    .remove(name)
+                    .ok_or("typed release requires an active hold")?;
+                match alias.origin {
+                    LocalOrigin::Binding => {
+                        return Err("typed release requires an active hold".into());
+                    }
+                    LocalOrigin::SharedPayload => {}
+                    LocalOrigin::Exclusive(parent) => {
+                        let value = alias.value.ok_or("typed release: unavailable held value")?;
+                        locals
+                            .get_mut(parent.as_ref())
+                            .ok_or("typed release: missing parent")?
+                            .value = Some(value);
+                    }
+                }
+            }
+            Stmt::End(name) => {
                 locals.remove(name);
             }
             Stmt::EliminateFalse => {
@@ -814,10 +860,14 @@ impl Derivation<'_> {
                     locals.insert(
                         name.clone(),
                         Local {
-                            shared_payload: matches!(
+                            origin: if matches!(
                                 subject,
                                 enum_branches::Subject::Place(crate::CaseAccess::ShareBound, _)
-                            ),
+                            ) {
+                                LocalOrigin::SharedPayload
+                            } else {
+                                LocalOrigin::Binding
+                            },
                             ty: ty.clone(),
                             value: Some(Term::Bound { index: 0 }),
                         },
@@ -1232,7 +1282,7 @@ fn obligation_scoped(
             .insert(
                 p.name.clone(),
                 Local {
-                    shared_payload: false,
+                    origin: LocalOrigin::Binding,
                     ty: p.ty.clone(),
                     value: Some(term.clone()),
                 },

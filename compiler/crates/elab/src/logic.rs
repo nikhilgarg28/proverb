@@ -817,6 +817,19 @@ impl<'a> Context<'a> {
                         n.span(),
                         *at,
                     ))),
+                    sequence::RuntimeValue::HeldBy(alias) => {
+                        let name = token.text(self.text);
+                        let held = &self.text[alias.start as usize..alias.end as usize];
+                        Err(Box::new(codes::overlaps_alias(
+                            name,
+                            held,
+                            name,
+                            proverb_types::Mode::Mut,
+                            false,
+                            n.span(),
+                            *alias,
+                        )))
+                    }
                     sequence::RuntimeValue::Uninitialized => Err(Box::new(codes::not_assigned(
                         token.text(self.text),
                         n.span(),

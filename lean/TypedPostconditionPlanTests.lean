@@ -29,6 +29,21 @@ def main : IO Unit := do
   let env ← Lean.importModules #[{module := `Init}] {}
   let identity := TypedPostconditionLitmus.identity
   let post := identity.typedPostcondition.get!
+  let writes := [Stmt.hold "outer" .mut (.loc "n"), .hold "inner" .mut (.loc "outer"),
+    .drop (.loc "inner"), .assign (.loc "inner") (.use (.nat 42)),
+    .release "inner", .release "outer", .ret (.copy (.loc "n")) []]
+  let loan := {identity with body := some (blk writes)}
+  let loanPlan ← checked (obligationPlan [loan] loan post)
+  let loanGoal ← checked (obligation [loan] loan post)
+  assertThat "exclusive writeback agrees with the source-site plan" (loanPlan.plan.erase == loanGoal.2)
+  let inside ← pointAt loanPlan (path 1 writes.length) .after
+  assertThat "only the innermost holder can read the current value"
+    ((inside.capture "inner").toOption == some (.bound 0) && !(inside.capture "outer").isOk && !(inside.capture "n").isOk)
+  let restored ← pointAt loanPlan (path 5 writes.length) .after
+  assertThat "releasing both holds restores the last written value and retires the aliases"
+    ((restored.capture "n").toOption == some (.nat "42") && !(restored.capture "outer").isOk && !(restored.capture "inner").isOk)
+  assertThat "the old identity guarantee fails after writing 42"
+    (!(ProofKernel.check env {term := post.proof, type := loanGoal.2}).isOk)
   let code := [
     Stmt.var "saved" (.int 32),.assign (.loc "saved") (.use (.copy (.loc "n"))),
     .var "answer" (.int 32),.assign (.loc "answer") (.call "identity" [.val (.move (.loc "n"))] [] []),

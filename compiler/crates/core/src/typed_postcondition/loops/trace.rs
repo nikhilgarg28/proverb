@@ -209,6 +209,7 @@ impl Engine<'_> {
                             ty: local.ty.clone(),
                             value: local.value.clone(),
                             readable: local.value.is_some(),
+                            exclusive_parent: local.origin.exclusive_parent(),
                             unavailable_at: None,
                         },
                     )
@@ -298,7 +299,7 @@ impl Engine<'_> {
                         .insert(
                             name.clone(),
                             Local {
-                                shared_payload: false,
+                                origin: LocalOrigin::Binding,
                                 ty: ty.clone(),
                                 value: None,
                             },
@@ -431,7 +432,10 @@ impl Engine<'_> {
                 }
                 Stmt::End(name) | Stmt::Release(name) => {
                     if matches!(code, Stmt::Release(_))
-                        && !state.locals.get(name).is_some_and(|l| l.shared_payload)
+                        && !state
+                            .locals
+                            .get(name)
+                            .is_some_and(|l| matches!(l.origin, LocalOrigin::SharedPayload))
                     {
                         return Err("typed release requires a selected shared payload".into());
                     }
@@ -852,7 +856,7 @@ pub fn derive(
             .insert(
                 parameter.name.clone(),
                 Local {
-                    shared_payload: false,
+                    origin: LocalOrigin::Binding,
                     ty: parameter.ty.clone(),
                     value: Some(value.clone()),
                 },

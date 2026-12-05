@@ -198,6 +198,7 @@ impl Trace {
                             ty: local.ty.clone(),
                             value: local.value.clone(),
                             readable: view.readable.contains(name),
+                            exclusive_parent: local.origin.exclusive_parent(),
                             unavailable_at: view.unavailable.get(name).copied(),
                         },
                     )

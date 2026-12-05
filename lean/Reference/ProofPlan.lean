@@ -381,7 +381,8 @@ private def writeApplication (a : TraitApplication) : Json := Json.mkObj [
 private def writePoint (index : Nat) (s : PointState) : Json := Json.mkObj [
   ("boundary",toJson index),("domains",toJson (s.telescope.map (·.domain))),
   ("locals",toJson ((s.locals.mergeSort (fun a b => a.name ≤ b.name)).map fun l => Json.mkObj [
-    ("name",Json.str l.name),("type",writeTy l.ty),("value",toJson l.value),("readable",.bool (s.readable.contains l.name))])),
+    ("name",Json.str l.name),("type",writeTy l.ty),("value",toJson l.value),("readable",.bool (s.readable.contains l.name)),
+    ("exclusive_parent",toJson (s.exclusiveParents.lookup l.name))])),
   ("models",toJson (s.models.map fun (n,t) => toJson [Json.str n,toJson t])),
   ("evidence",toJson (s.evidence.map fun (a,t) => toJson [writeApplication a,toJson t])),
   ("entry_inputs",toJson (s.entryInputs.map fun (n,t) => toJson [Json.str n,toJson t]))]

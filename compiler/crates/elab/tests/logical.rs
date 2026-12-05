@@ -5524,6 +5524,29 @@ fn restoring_an_owned_local_requires_the_previous_linear_value_to_be_consumed() 
 }
 
 #[test]
+fn an_exclusive_reborrow_restores_its_last_value_to_typed_contracts() {
+    let source = include_str!("exclusive-writeback.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let change = core
+        .program
+        .fns
+        .iter()
+        .find(|f| f.name == "change")
+        .unwrap();
+    assert!(change.typed_postcondition.is_some());
+    proverb_core::check_program(&core.program).unwrap();
+
+    let (_, stale) = elaborate(&source.replace("key(r) === key(42)", "key(r) === key(n)"));
+    assert!(stale.contains("error[P0312]"), "{stale}");
+    let (_, held) = elaborate(&source.replace("inner = 42u32;", "inner = 42u32; prove(n === n);"));
+    assert!(
+        held.contains("error[P0307]: `n` is used while `outer`, an alias of `n`, lasts"),
+        "{held}"
+    );
+}
+
+#[test]
 fn inspecting_nested_tags_by_mutable_borrow_requires_exclusive_access_in_core() {
     let source = "
 enum Light { On, Off }
@@ -5555,7 +5578,7 @@ fn inspecting_nested_tags_keeps_the_owner_and_the_captured_equation() {
 enum Signal { On, Off }
 #[derive(!Discard)]
 enum Envelope { Packet(Signal) }
-fn confirm(x: Envelope) -> Envelope {
+fn confirm(mut x: Envelope) -> Envelope {
     match x {
         h: Envelope::Packet(Signal::On) => { prove(x === Envelope::Packet(Signal::On)) by h; },
         _ => {},
@@ -5563,7 +5586,7 @@ fn confirm(x: Envelope) -> Envelope {
     x
 }
 "#;
-    for subject in ["x", "&x"] {
+    for subject in ["x", "&x", "&mut x"] {
         let source = source.replace("match x", &format!("match {subject}"));
         let (good, diagnostics) = elaborate(&source);
         assert!(diagnostics.is_empty(), "{diagnostics}");

@@ -8,6 +8,7 @@ use proverb_syntax::Span;
 pub(super) enum RuntimeValue {
     Available(Term, usize),
     Moved(Span),
+    HeldBy(Span),
     Uninitialized,
 }
 

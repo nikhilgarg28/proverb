@@ -32,6 +32,7 @@ fn shared_heads_check_every_capture_and_actual_premise() {
         ty: Ty::Int(32),
         value: Some(num(n)),
         readable: true,
+        exclusive_parent: None,
         unavailable_at: None,
     };
     let outer = SourcePoint {

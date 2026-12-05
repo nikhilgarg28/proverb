@@ -10,6 +10,8 @@ pub struct Capture {
     pub readable: bool,
     /// The statement that consumed/ended the current value, when there was one.
     pub unavailable_at: Option<usize>,
+    /// The whole place restored when this exclusive alias is released.
+    pub exclusive_parent: Option<std::sync::Arc<str>>,
 }
 
 #[derive(Clone, Debug)]
@@ -183,6 +185,7 @@ impl Trace {
                             ty: local.ty.clone(),
                             value: local.value.clone(),
                             readable: self.readable.contains(name),
+                            exclusive_parent: local.origin.exclusive_parent(),
                             unavailable_at: self.unavailable.get(name).copied(),
                         },
                     )
@@ -201,7 +204,7 @@ impl Trace {
                     .collect(),
             });
         }
-        self.consume(statement, open)?;
+        self.consume(statement, open, locals)?;
         self.next += 1;
         Ok(())
     }
@@ -229,7 +232,7 @@ impl Trace {
         }
         Ok(())
     }
-    fn consume(&mut self, statement: &Stmt, open: Option<&str>) -> Result<()> {
+    fn consume(&mut self, statement: &Stmt, open: Option<&str>, locals: &Locals) -> Result<()> {
         match statement {
             Stmt::Unpack(name) => {
                 self.read(name)?;
@@ -253,10 +256,27 @@ impl Trace {
                     self.unavailable.remove(name);
                 }
             }
-            Stmt::Var(name, _)
-            | Stmt::End(name)
-            | Stmt::Release(name)
-            | Stmt::Drop(Place::Loc(name)) => self.remove(name),
+            Stmt::Hold(alias, crate::Mode::Mut, Place::Loc(parent)) => {
+                self.read(parent)?;
+                self.remove(parent);
+                self.readable.insert(alias.clone());
+                self.unavailable.remove(alias);
+            }
+            Stmt::Release(name) => {
+                if let Some(Local {
+                    origin: LocalOrigin::Exclusive(parent),
+                    ..
+                }) = locals.get(name)
+                {
+                    self.read(name)?;
+                    self.readable.insert(parent.to_string());
+                    self.unavailable.remove(parent.as_ref());
+                }
+                self.remove(name);
+            }
+            Stmt::Var(name, _) | Stmt::End(name) | Stmt::Drop(Place::Loc(name)) => {
+                self.remove(name)
+            }
             Stmt::Assign(Place::Loc(name), value) => {
                 match value {
                     crate::RVal::Use(o) => self.operand(o)?,

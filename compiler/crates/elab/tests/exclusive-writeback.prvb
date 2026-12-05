@@ -1,0 +1,11 @@
+logic fn key(n: Nat) -> Nat { n }
+
+fn change(mut n: u32) -> (r: u32) gives(@(key(r) === key(42))) {
+    {
+        let outer = &mut n;
+        let inner = &mut outer;
+        inner = 42u32;
+    }
+    n
+}
+fn main() -> u32 { change(7) }
