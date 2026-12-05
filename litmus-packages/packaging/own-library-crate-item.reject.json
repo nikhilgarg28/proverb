@@ -19,8 +19,5 @@
   "error": {
     "path": "app/src/bin/tool.prvb",
     "contains": "crate_helper is private"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0006 pub(crate) visibility syntax awaits parser implementation"
   }
 }

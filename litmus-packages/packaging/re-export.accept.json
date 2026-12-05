@@ -11,8 +11,5 @@
     "app/src/lib.prvb": "pub use dep::Token;\n",
     "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\nversion = \"1.0.0\"\n",
     "dep/src/lib.prvb": "pub struct Token { value: u32 }\npub fn make() -> Token { Token { value: 0u32 } }\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0006 module/re-export grammar awaits implementation; paper case."
   }
 }

@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "[package]\nname=\"app\"\n",
     "app/src/lib.prvb": "#[cfg_attr(true, cfg(false))]\nfn absent() { missing(); }\nfn value() -> bool { cfg!(all()) }\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC cfg or test syntax awaits implementation."
   }
 }

@@ -8,8 +8,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "mod a { pub(in self) fn one() {} mod b { pub(in super) fn two() {} mod c { pub(in super::super) fn three() {} } } }\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0006 syntax awaits implementation; paper source."
   }
 }

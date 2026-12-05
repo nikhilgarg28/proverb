@@ -19,10 +19,5 @@
     "app/src/nested/file.prvb": "fn f() {}\n",
     "app/src/other/inside.prvb": "fn f() {}\n",
     "app/scenario.txt": "a selects chosen.prvb despite both default candidates existing. Its child is src/child.prvb. b directly selects sibling relative to src; b::inner::leaf uses src/b/inner. Inline renamed selects src/other. Logical names and privacy follow declarations, not paths.\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0006 module/import/attribute syntax awaits implementation; paper source.",
-    "app/src/chosen.prvb": "RFC 0006 module/import/attribute syntax awaits implementation; paper source.",
-    "app/src/b.prvb": "RFC 0006 module/import/attribute syntax awaits implementation; paper source."
   }
 }

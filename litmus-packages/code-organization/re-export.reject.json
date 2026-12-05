@@ -12,8 +12,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "cannot re-export crate-restricted item publicly"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
   }
 }

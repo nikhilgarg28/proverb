@@ -8,8 +8,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "mod detail { pub struct S {} }\npub use crate::detail::S;\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
   }
 }
