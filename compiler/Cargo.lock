@@ -604,11 +604,13 @@ dependencies = [
 name = "proverb-elab"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "proverb-core",
  "proverb-resolve",
  "proverb-syntax",
  "proverb-target",
  "proverb-types",
+ "serde",
  "serde_json",
 ]
 
@@ -638,6 +640,7 @@ dependencies = [
  "proverb-std",
  "proverb-syntax",
  "proverb-target",
+ "serde",
 ]
 
 [[package]]
@@ -650,6 +653,9 @@ dependencies = [
 [[package]]
 name = "proverb-syntax"
 version = "0.0.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "proverb-target"
@@ -679,10 +685,14 @@ dependencies = [
 name = "proverb-types"
 version = "0.0.0"
 dependencies = [
+ "blake3",
+ "postcard",
  "proverb-core",
  "proverb-resolve",
  "proverb-syntax",
  "proverb-target",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

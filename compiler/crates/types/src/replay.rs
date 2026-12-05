@@ -1,0 +1,476 @@
+//! Revisions for local source artifacts. Resolution runs against the current
+//! selected graph before replay, so changed and newly missing bindings are
+//! observable even when the function's text is identical.
+
+use crate::check::{Body, BodyCall, BodyLocal, FnResult};
+use crate::ty::{FastMap, Interner, Ty, Types, View, import_type};
+use crate::{FnId, FnSig, Sigs};
+use blake3::Hasher;
+use proverb_resolve::{Def, ItemId, ItemKind, Resolved, Use};
+use proverb_syntax::{Kind, Node, Span};
+use serde::{Deserialize, Serialize};
+
+pub type Revision = [u8; 32];
+
+/// Storage belongs to the build driver. A missing or invalid entry is a miss.
+pub trait SourceCache: Sync {
+    fn read(
+        &self,
+        stage: &'static str,
+        module: usize,
+        slot: usize,
+        revision: Revision,
+    ) -> Option<Vec<u8>>;
+    fn write(
+        &self,
+        stage: &'static str,
+        module: usize,
+        slot: usize,
+        revision: Revision,
+        bytes: Vec<u8>,
+    );
+}
+
+#[derive(Default)]
+pub struct Reuse {
+    pub reused: usize,
+    pub recomputed: usize,
+}
+
+impl Reuse {
+    pub(crate) fn record(&mut self, hit: bool) {
+        self.reused += usize::from(hit);
+        self.recomputed += usize::from(!hit);
+    }
+}
+
+pub(crate) struct Revisions {
+    bodies: Revision,
+    layout: Revision,
+    standard: Vec<bool>,
+    modules: Vec<(Revision, Vec<ItemId>)>,
+    function_headers: Vec<Option<Revision>>,
+}
+
+fn write(hash: &mut Hasher, value: &impl Serialize) {
+    serde_json::to_writer(&mut *hash, value).expect("source revision data is serializable");
+    hash.update(b"\0");
+}
+
+fn finish(hash: Hasher) -> Revision {
+    *hash.finalize().as_bytes()
+}
+
+fn bytes(hash: &mut Hasher, data: &[u8]) {
+    hash.update(&(data.len() as u64).to_le_bytes());
+    hash.update(data);
+}
+
+fn uses_in(uses: &[Use], start: u32, end: u32) -> &[Use] {
+    let from = uses.partition_point(|name| name.at < start);
+    let to = uses.partition_point(|name| name.at < end);
+    &uses[from..to]
+}
+
+fn binding(hash: &mut Hasher, name: &Use, anchor: u32) {
+    write(hash, &(name.at as i64 - anchor as i64));
+    if let Def::Local(local) = name.def {
+        write(
+            hash,
+            &(
+                "local",
+                local.decl as i64 - anchor as i64,
+                local.kind,
+                local.type_namespace,
+            ),
+        );
+    } else {
+        write(hash, &name.def);
+    }
+}
+
+/// Visit only the declarations of a selected tree. A function's body is
+/// independent, and any nested function declarations are indexed separately
+/// by resolution. A signature shard uses the original anchors because it
+/// retains syntax references for later diagnostics and declaration queries.
+fn project(
+    node: Node<'_>,
+    text: &str,
+    uses: &[Use],
+    anchor: u32,
+    semantic: &mut Hasher,
+    anchored: &mut Hasher,
+    dependencies: &mut Vec<ItemId>,
+) {
+    let anchor = if node.kind() == Kind::FnItem {
+        node.index()
+    } else {
+        anchor
+    };
+    semantic.update(&[0, node.kind() as u8]);
+    anchored.update(&node.index().to_le_bytes());
+    anchored.update(&node.span().start.to_le_bytes());
+    anchored.update(&node.span().end.to_le_bytes());
+    if node.is_token() {
+        bytes(semantic, node.text(text).as_bytes());
+        for name in uses_in(uses, node.index(), node.end_index()) {
+            binding(semantic, name, anchor);
+            binding(anchored, name, 0);
+            if let Def::Item(item) = name.def {
+                dependencies.push(item);
+            }
+        }
+    } else {
+        for child in node
+            .children()
+            .filter(|child| !(node.kind() == Kind::FnItem && child.kind() == Kind::Block))
+        {
+            project(child, text, uses, anchor, semantic, anchored, dependencies);
+        }
+        semantic.update(&[1]);
+    }
+}
+
+impl Revisions {
+    pub(crate) fn new(resolved: &Resolved, target: proverb_target::Target) -> Self {
+        let world = &resolved.world;
+        let mut layout = Hasher::new();
+        write(&mut layout, &target);
+        for module in &world.modules {
+            write(&mut layout, &(module.package, &module.path, &module.files));
+        }
+        let mut function_headers = vec![None; world.items.len()];
+        let mut items = vec![FastMap::default(); world.files.len()];
+        for (i, item) in world.items.iter().enumerate() {
+            write(
+                &mut layout,
+                &(&item.name, item.kind, item.vis, item.module, item.file),
+            );
+            if item.kind == ItemKind::Fn {
+                items[item.file.0 as usize].insert(item.node, i);
+            }
+        }
+        let mut modules = Vec::with_capacity(world.files.len());
+        let mut shared_headers = Vec::new();
+        let mut standard = Vec::with_capacity(world.files.len());
+        for file in &world.files {
+            write(&mut layout, &(&file.path, file.module));
+            let std = world.in_std(file.module);
+            if std {
+                layout.update(blake3::hash(file.text.as_bytes()).as_bytes());
+            }
+            standard.push(std);
+        }
+        let layout = finish(layout);
+        let mut environment = Hasher::new();
+        environment.update(&layout);
+        for (index, file) in world.files.iter().enumerate() {
+            if standard[index] {
+                // Embedded std is fixed by the compiler and target cache
+                // context. Its numeric declaration identities are in layout.
+                modules.push(([0; 32], vec![]));
+                continue;
+            }
+            let names = &resolved.files[index];
+            let mut anchored = Hasher::new();
+            let mut module_dependencies = Vec::new();
+            for decl in file.parsed.tree.root().children() {
+                if decl.kind() == Kind::TraitItem
+                    && let Some(members) = decl.child(Kind::ItemList)
+                {
+                    // Interned associated types identify the member by this
+                    // token. Unlike other declaration anchors, that token
+                    // can occur inside an artifact owned by a different module.
+                    for member in members
+                        .children()
+                        .filter(|member| member.kind() == Kind::TypeItem)
+                    {
+                        write(
+                            &mut environment,
+                            &member.child(Kind::Ident).map(|name| name.index()),
+                        );
+                    }
+                }
+                let mut header = Hasher::new();
+                let mut dependencies = Vec::new();
+                project(
+                    decl,
+                    &file.text,
+                    &names.uses,
+                    decl.index(),
+                    &mut header,
+                    &mut anchored,
+                    &mut dependencies,
+                );
+                let key = finish(header);
+                anchored.update(&key);
+                if decl.kind() == Kind::FnItem
+                    && decl.child(Kind::Logic).is_none()
+                    && let Some(id) = items[index].get(&decl.index())
+                {
+                    function_headers[*id] = Some(key);
+                } else if decl.kind() != Kind::UseItem {
+                    environment.update(&key);
+                    shared_headers.extend(dependencies.iter().copied());
+                }
+                module_dependencies.extend(dependencies);
+            }
+            for &index in &names.local_functions {
+                let decl = file.parsed.tree.node(index);
+                let mut header = Hasher::new();
+                project(
+                    decl,
+                    &file.text,
+                    &names.uses,
+                    index,
+                    &mut header,
+                    &mut anchored,
+                    &mut shared_headers,
+                );
+                let key = finish(header);
+                environment.update(&key);
+                anchored.update(&key);
+            }
+            modules.push((finish(anchored), module_dependencies));
+        }
+        // Alias expansion, layout and method selection can consult these
+        // shared declarations indirectly. Include their referenced headers.
+        for id in shared_headers {
+            if let Some(header) = function_headers[id.0 as usize] {
+                environment.update(&header);
+            }
+        }
+        Self {
+            bodies: finish(environment),
+            layout,
+            standard,
+            modules,
+            function_headers,
+        }
+    }
+
+    pub(crate) fn signature_shard(&self, start: usize, end: usize) -> Revision {
+        let mut hash = Hasher::new();
+        hash.update(if self.standard[start..end].iter().all(|std| *std) {
+            &self.layout
+        } else {
+            &self.bodies
+        });
+        write(&mut hash, &(start, end));
+        for (module, dependencies) in &self.modules[start..end] {
+            hash.update(module);
+            for id in dependencies {
+                if let Some(header) = self.function_headers[id.0 as usize] {
+                    hash.update(&header);
+                }
+            }
+        }
+        finish(hash)
+    }
+
+    pub(crate) fn body(&self, resolved: &Resolved, signature: &FnSig, id: FnId) -> Revision {
+        let file = resolved.world.file(signature.file);
+        if self.standard[signature.file.0 as usize] {
+            let mut hash = Hasher::new();
+            hash.update(&self.layout);
+            write(&mut hash, &(signature.file, signature.node, id));
+            return finish(hash);
+        }
+        let decl = file.parsed.tree.node(signature.node);
+        let root = decl.span().start;
+        let mut hash = Hasher::new();
+        hash.update(&self.bodies);
+        hash.update(&signature.file.0.to_le_bytes());
+        hash.update(&id.0.to_le_bytes());
+        bytes(&mut hash, decl.text(&file.text).as_bytes());
+        // The tree may contain synthesized/selected cfg forms. Hash relative
+        // shape and spans as used by cached node references.
+        let mut shape = Vec::with_capacity((decl.end_index() - decl.index()) as usize * 13);
+        for index in decl.index()..decl.end_index() {
+            let node = file.parsed.tree.node(index);
+            shape.push(node.kind() as u8);
+            shape.extend_from_slice(&(node.end_index() - index).to_le_bytes());
+            shape.extend_from_slice(&node.span().start.wrapping_sub(root).to_le_bytes());
+            shape.extend_from_slice(&node.span().end.wrapping_sub(root).to_le_bytes());
+        }
+        bytes(&mut hash, &shape);
+        let used = &resolved.files[signature.file.0 as usize].uses;
+        for name in uses_in(used, decl.index(), decl.end_index()) {
+            binding(&mut hash, name, decl.index());
+            if let Def::Item(item) = name.def
+                && let Some(revision) = self.function_headers[item.0 as usize]
+            {
+                hash.update(&revision);
+            }
+        }
+        // Named bindings already come from fresh resolution. Method lookup
+        // additionally observes traits brought into range by glob, anonymous
+        // and block imports, including imports with no written method name.
+        resolved.trait_imports(signature.file, decl.span(), |scope, traits| {
+            let mut traits: Vec<_> = traits.iter().map(|id| id.0).collect();
+            traits.sort_unstable();
+            let relative = scope.map(|span| {
+                (
+                    span.start as i64 - root as i64,
+                    span.end as i64 - root as i64,
+                )
+            });
+            write(&mut hash, &(relative, traits));
+        });
+        finish(hash)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct CheckedBody {
+    arena: Interner,
+    exprs: Vec<(u32, Ty)>,
+    locals: Vec<(u32, BodyLocal)>,
+    calls: Vec<(u32, FnId, Vec<Ty>)>,
+    summaries: Vec<(Span, String, String)>,
+}
+
+pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Option<Vec<u8>> {
+    if !checked.diags.is_empty() {
+        return None;
+    }
+    let body = checked.body.as_ref()?;
+    let from = View {
+        global: &sigs.interner,
+        local: &body.local,
+    };
+    let mut arena = Interner::default();
+    let mut memo = FastMap::default();
+    let node = |index: u32| {
+        (decl.index()..decl.end_index())
+            .contains(&index)
+            .then(|| index - decl.index())
+    };
+    let mut ty = |ty| import_type(&mut arena, from, ty, &mut memo);
+    let exprs = body
+        .exprs
+        .iter()
+        .map(|(&index, &value)| Some((node(index)?, ty(value))))
+        .collect::<Option<_>>()?;
+    let locals = body
+        .locals
+        .iter()
+        .map(|(&index, value)| {
+            Some((
+                node(index)?,
+                BodyLocal {
+                    ty: ty(value.ty),
+                    ..*value
+                },
+            ))
+        })
+        .collect::<Option<_>>()?;
+    let calls = body
+        .calls
+        .iter()
+        .map(|(&index, call)| {
+            Some((
+                node(index)?,
+                call.function,
+                call.arguments.iter().copied().map(&mut ty).collect(),
+            ))
+        })
+        .collect::<Option<_>>()?;
+    let start = decl.span().start;
+    let summaries = checked
+        .locals
+        .iter()
+        .map(|(span, name, ty)| {
+            Some((
+                Span::new(span.start.checked_sub(start)?, span.end.checked_sub(start)?),
+                name.clone(),
+                ty.clone(),
+            ))
+        })
+        .collect::<Option<_>>()?;
+    postcard::to_allocvec(&CheckedBody {
+        arena,
+        exprs,
+        locals,
+        calls,
+        summaries,
+    })
+    .ok()
+}
+
+pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<FnResult> {
+    let CheckedBody {
+        arena,
+        exprs,
+        locals,
+        calls,
+        summaries,
+    } = postcard::from_bytes(wire).ok()?;
+    if !arena.standalone() {
+        return None;
+    }
+    let from = View {
+        global: &arena,
+        local: &arena,
+    };
+    let mut into = Types::new(&sigs.interner);
+    let mut memo = FastMap::default();
+    let node = |relative| {
+        decl.index()
+            .checked_add(relative)
+            .filter(|&index| index < decl.end_index())
+    };
+    let mut ty = |value| {
+        arena
+            .contains(value)
+            .then(|| import_type(&mut into, from, value, &mut memo))
+    };
+    let exprs = exprs
+        .into_iter()
+        .map(|(index, value)| Some((node(index)?, ty(value)?)))
+        .collect::<Option<_>>()?;
+    let locals = locals
+        .into_iter()
+        .map(|(index, value)| {
+            Some((
+                node(index)?,
+                BodyLocal {
+                    ty: ty(value.ty)?,
+                    ..value
+                },
+            ))
+        })
+        .collect::<Option<_>>()?;
+    let calls = calls
+        .into_iter()
+        .map(|(index, function, arguments)| {
+            sigs.fns.get(function.0 as usize)?;
+            let arguments = arguments.into_iter().map(&mut ty).collect::<Option<_>>()?;
+            Some((
+                node(index)?,
+                BodyCall {
+                    function,
+                    arguments,
+                },
+            ))
+        })
+        .collect::<Option<_>>()?;
+    let start = decl.span().start;
+    let summaries = summaries
+        .into_iter()
+        .map(|(span, name, ty)| {
+            let span = Span::new(start.checked_add(span.start)?, start.checked_add(span.end)?);
+            (span.end <= decl.span().end).then_some((span, name, ty))
+        })
+        .collect::<Option<_>>()?;
+    Some(FnResult {
+        body: Some(Body {
+            local: into.into_local(),
+            exprs,
+            locals,
+            calls,
+        }),
+        locals: summaries,
+        diags: vec![],
+    })
+}

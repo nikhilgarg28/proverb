@@ -205,7 +205,7 @@ pub struct BodyCall {
     pub arguments: Vec<Ty>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct BodyLocal {
     pub ty: Ty,
     /// owned, or held by `&` or `&mut`

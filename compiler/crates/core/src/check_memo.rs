@@ -43,6 +43,7 @@ impl CheckMemo {
         program: &'p Program,
         abstract_types: &[TypeParameter],
         discard_types: &[(String, bool)],
+        sources: &BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
     ) -> CheckPlan<'p> {
         let mut environment = blake3::Hasher::new();
         environment.update(&self.context);
@@ -92,6 +93,11 @@ impl CheckMemo {
             let mut item = environment.clone();
             item.update(&signature);
             encode(&mut item, &f.body);
+            // Successful checking of the erased body alone says nothing
+            // about the additional lexical restrictions of a source overlay.
+            if let Some((_, scope)) = sources.get(&index) {
+                encode(&mut item, scope);
+            }
             let key = *item.finalize().as_bytes();
             plan.items.push(key);
             if self.current.get(&key).is_some_and(|r| plan.agrees(r)) {

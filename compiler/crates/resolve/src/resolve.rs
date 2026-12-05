@@ -16,7 +16,7 @@ use crate::{File, FileNames};
 use proverb_syntax::{Diagnostic, Kind, Node, Source, Span};
 use std::collections::HashSet;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum LocalKind {
     Let,
     Param,
@@ -50,7 +50,7 @@ impl LocalKind {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Local {
     /// the token that declares it, in the same file
     pub decl: u32,
@@ -59,7 +59,7 @@ pub struct Local {
 }
 
 /// What a name refers to.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Def {
     Item(ItemId),
     /// a variant of an enum or union, or a constructor of a proposition

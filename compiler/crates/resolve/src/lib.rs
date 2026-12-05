@@ -261,6 +261,25 @@ pub fn resolve(sources: Vec<PackageSource>) -> Resolved {
 }
 
 impl Resolved {
+    /// Explicit trait imports that can affect method lookup inside
+    /// `within`. Module imports have no local span.
+    pub fn trait_imports(
+        &self,
+        file: FileId,
+        within: Span,
+        mut visit: impl FnMut(Option<Span>, &HashSet<ItemId>),
+    ) {
+        let module = self.world.file(file).module;
+        if let Some(traits) = self.world.imports.method_traits.get(&module) {
+            visit(None, traits);
+        }
+        for (block, traits) in &self.files[file.0 as usize].block_traits {
+            if block.start <= within.end && within.start <= block.end {
+                visit(Some(*block), traits);
+            }
+        }
+    }
+
     pub fn trait_in_scope(&self, file: FileId, at: Span, trait_id: ItemId) -> bool {
         let world = &self.world;
         let module = world.file(file).module;

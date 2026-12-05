@@ -35,7 +35,7 @@ pub(crate) use proof_sites::Markers as SourceMarkers;
 
 /// Erased source statements are checked at the boundary where runtime lowering
 /// encountered them. This map is private compiler data, not core evidence.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ProofEvent {
     Statement(u32),
     Export {
@@ -66,7 +66,7 @@ pub(crate) enum ProofEvent {
     Locate(u32),
     EndLocation(u32),
 }
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ProofSites {
     pub events: Vec<(
         proverb_core::typed_postcondition::control::Boundary,
@@ -76,6 +76,7 @@ pub(crate) struct ProofSites {
     pub origins: Vec<(std::ops::Range<usize>, Span)>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct LoweredFunction {
     pub definition: FnDecl,
     pub literals: Vec<proverb_core::StaticDecl>,

@@ -1724,11 +1724,15 @@ pub(crate) fn elaborate(
     resolved: &Resolved,
     checked: &Checked,
     names: &Names,
-    proof_sites: &crate::HashMap<FnId, crate::lower::ProofSites>,
-    typed_contracts: &[Option<bool>],
+    sites_and_contracts: (
+        &crate::HashMap<FnId, crate::lower::ProofSites>,
+        &[Option<bool>],
+    ),
     program: &mut proverb_core::Program,
     diags: &mut Vec<(FileId, Diagnostic)>,
+    mut cache: Option<&mut crate::replay::ProofCache<'_>>,
 ) -> BTreeSet<u32> {
+    let (proof_sites, typed_contracts) = sites_and_contracts;
     let previous_errors = diags.len();
     let previous_definitions = program.logical_definitions.len();
     let mut traits = Traits::new(resolved, checked, names, program, diags);
@@ -1832,6 +1836,11 @@ pub(crate) fn elaborate(
         dependencies.remove(invalid);
     }
     let mut source_predicates = BTreeMap::new();
+    if let Some(cache) = cache.as_deref_mut() {
+        for definition in &program.logical_definitions {
+            cache.observe(definition);
+        }
+    }
     let mut environment = CheckedLogicEnv::new(program.logical_definitions.clone());
     while !dependencies.is_empty() {
         let ready = dependencies
@@ -1893,6 +1902,9 @@ pub(crate) fn elaborate(
                 Ok(definitions) => {
                     environment = definitions.into_iter().try_fold(cx.environment, |env, d| {
                         let env = env.with_definition(d.clone())?;
+                        if let Some(cache) = cache.as_deref_mut() {
+                            cache.observe(&d);
+                        }
                         program.logical_definitions.push(d);
                         Ok(env)
                     });
@@ -1911,7 +1923,55 @@ pub(crate) fn elaborate(
             }
             continue;
         }
-        let (lowered, mut next, source_arity) = if let Some(source) = task.witness_for {
+        let cached = task.function.and_then(|function| {
+            let cache = cache.as_deref()?;
+            let revision = checked
+                .revisions
+                .get(function.0 as usize)
+                .copied()
+                .flatten()?;
+            let stage = match part {
+                Body(_) => "logical-body",
+                Predicate(_) => "logical-predicate",
+                Certificate(_) => "logical-certificate",
+            };
+            let runtime = runtime_targets.get(&id).map(|target| {
+                let (mut core, scope) = target.data(program);
+                if matches!(part, Predicate(_)) {
+                    core.body = None;
+                }
+                (
+                    core,
+                    scope.parameters,
+                    scope.bounds,
+                    scope.equalities,
+                    scope.rewrites,
+                )
+            });
+            let key = cache.key(revision, &(&task.name, runtime, source_predicates.get(&id)));
+            Some((stage, key))
+        });
+        let previous = cached.and_then(|(stage, key)| {
+            cache
+                .as_deref_mut()?
+                .read(stage, task.file.0 as usize, id as usize, key)
+        });
+        let hit = previous.is_some();
+        let (lowered, mut next, source_arity) = if let Some(previous) = previous {
+            if let Some(target) = runtime_targets.get(&id) {
+                if matches!(part, Predicate(_))
+                    && let Some(predicate) = previous.predicate
+                {
+                    source_predicates.insert(id, predicate);
+                }
+                target.set_postcondition(program, previous.postcondition);
+            }
+            (
+                Ok((previous.definition, previous.level)),
+                admitted,
+                previous.arity,
+            )
+        } else if let Some(source) = task.witness_for {
             (Ok(traits.witness_definition(source)), admitted, None)
         } else if let Some(source) = task.default_for {
             (
@@ -1994,6 +2054,23 @@ pub(crate) fn elaborate(
         });
         match lowered {
             Ok(d) => {
+                let snapshot = cached.filter(|_| !hit).map(|(stage, key)| {
+                    (
+                        stage,
+                        key,
+                        crate::replay::ProofSnapshot {
+                            definition: d.0.clone(),
+                            level: d.1,
+                            arity: source_arity,
+                            predicate: matches!(part, Predicate(_))
+                                .then(|| source_predicates.get(&id).cloned())
+                                .flatten(),
+                            postcondition: runtime_targets
+                                .get(&id)
+                                .and_then(|target| target.postcondition(program)),
+                        },
+                    )
+                });
                 let definitions = if let Some(arity) = source_arity {
                     unfold::result_level(&mut next, &d.0, arity)
                         .and_then(|level| unfold::definition(&d.0, d.1, level, arity))
@@ -2003,10 +2080,19 @@ pub(crate) fn elaborate(
                 environment = definitions.and_then(|definitions| {
                     for definition in definitions {
                         next = next.with_definition(definition.clone())?;
+                        if let Some(cache) = cache.as_deref_mut() {
+                            cache.observe(&definition);
+                        }
                         program.logical_definitions.push(definition);
                     }
                     Ok(next)
                 });
+                if environment.is_ok()
+                    && let Some((stage, key, snapshot)) = snapshot
+                    && let Some(cache) = cache.as_deref()
+                {
+                    cache.write(stage, task.file.0 as usize, id as usize, key, &snapshot);
+                }
             }
             Err(d) => {
                 environment = Ok(next);

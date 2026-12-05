@@ -13,6 +13,7 @@ mod coherence;
 mod foreign;
 pub mod items;
 mod queries;
+pub mod replay;
 pub mod ty;
 
 pub use check::{Body, BodyCall, BodyLocal, Lending};
@@ -42,18 +43,34 @@ pub struct Checked {
     /// one per function of `sigs`: the types found in its body, if they
     /// were kept and it has a body that was checked
     pub bodies: Vec<Option<Body>>,
+    /// Present for bodies checked with source artifact reuse.
+    pub revisions: Vec<Option<replay::Revision>>,
 }
 
 /// Check the bodies of every function of the packages on `threads` threads
 /// (0: as many as the machine has).
 pub fn check(resolved: &Resolved, threads: usize) -> Checked {
-    run(resolved, threads, false, proverb_target::Target::host())
+    run(
+        resolved,
+        threads,
+        false,
+        proverb_target::Target::host(),
+        None,
+    )
+    .0
 }
 
 /// `check`, keeping the type found for each expression and local: for
 /// `Checked::dump` and for elaboration.
 pub fn check_with_locals(resolved: &Resolved, threads: usize) -> Checked {
-    run(resolved, threads, true, proverb_target::Target::host())
+    run(
+        resolved,
+        threads,
+        true,
+        proverb_target::Target::host(),
+        None,
+    )
+    .0
 }
 
 /// Check with explicit target assumptions; the result retains them for elaboration.
@@ -63,7 +80,24 @@ pub fn check_for_target(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target)
+    run(resolved, threads, locals, target, None).0
+}
+
+/// Reuse clean declaration shards and body checks. Diagnostics are always
+/// computed for dirty items using their current source locations.
+pub fn check_with_cache(
+    resolved: &Resolved,
+    threads: usize,
+    target: proverb_target::Target,
+    cache: &dyn replay::SourceCache,
+) -> (Checked, SourceReuse) {
+    run(resolved, threads, true, target, Some(cache))
+}
+
+#[derive(Default)]
+pub struct SourceReuse {
+    pub signatures: replay::Reuse,
+    pub bodies: replay::Reuse,
 }
 
 fn run(
@@ -71,8 +105,15 @@ fn run(
     threads: usize,
     locals: bool,
     target: proverb_target::Target,
-) -> Checked {
-    let mut sigs = items::collect(resolved, threads);
+    cache: Option<&dyn replay::SourceCache>,
+) -> (Checked, SourceReuse) {
+    let revisions = cache.map(|_| replay::Revisions::new(resolved, target));
+    let incremental = cache.zip(revisions.as_ref());
+    let (mut sigs, signatures) = if incremental.is_some() {
+        items::collect_with_cache(resolved, threads, incremental)
+    } else {
+        (items::collect(resolved, threads), replay::Reuse::default())
+    };
     sigs.target = target;
     let reader = Reader { resolved };
     let (cycle_errors, rejected) = associated::cycles(&reader, &sigs);
@@ -101,7 +142,31 @@ fn run(
         locals,
     };
     let results = in_parallel(sigs.fns.len(), threads, |i| {
-        check::check_fn(&cx, FnId(i as u32))
+        let id = FnId(i as u32);
+        let Some((cache, revisions)) = incremental else {
+            return (check::check_fn(&cx, id), None);
+        };
+        let signature = &sigs.fns[i];
+        let file = resolved.world.file(signature.file);
+        let decl = file.parsed.tree.node(signature.node);
+        if decl.child(proverb_syntax::Kind::Block).is_none() {
+            return (check::check_fn(&cx, id), None);
+        }
+        let key = revisions.body(resolved, signature, id);
+        if signature.logic {
+            return (check::check_fn(&cx, id), Some((key, None)));
+        }
+        if let Some(wire) = cache.read("typed-body", signature.file.0 as usize, i, key)
+            && let Some(body) = replay::decode_body(&sigs, decl, &wire)
+        {
+            return (body, Some((key, Some(true))));
+        }
+        let body = check::check_fn(&cx, id);
+        let counted = body.body.is_some() || !body.diags.is_empty();
+        if let Some(wire) = replay::encode_body(&sigs, decl, &body) {
+            cache.write("typed-body", signature.file.0 as usize, i, key, wire);
+        }
+        (body, counted.then_some((key, Some(false))))
     });
     let mut files: Vec<FileTypes> = resolved
         .world
@@ -121,7 +186,19 @@ fn run(
         files[file.0 as usize].diags.push(d);
     }
     let mut bodies = Vec::with_capacity(results.len());
-    for (f, r) in sigs.fns.iter().zip(results) {
+    let mut body_reuse = replay::Reuse::default();
+    let mut revisions = if incremental.is_some() {
+        Vec::with_capacity(results.len())
+    } else {
+        vec![]
+    };
+    for (f, (r, status)) in sigs.fns.iter().zip(results) {
+        if let Some((_, Some(hit))) = status {
+            body_reuse.record(hit);
+        }
+        if incremental.is_some() {
+            revisions.push(status.map(|(key, _)| key));
+        }
         for (file, d) in r.diags {
             files[file.0 as usize].diags.push(d);
         }
@@ -134,11 +211,18 @@ fn run(
         f.diags.dedup();
         f.locals.sort_by_key(|(s, _, _)| s.start);
     }
-    Checked {
-        files,
-        sigs,
-        bodies,
-    }
+    (
+        Checked {
+            files,
+            sigs,
+            bodies,
+            revisions,
+        },
+        SourceReuse {
+            signatures,
+            bodies: body_reuse,
+        },
+    )
 }
 
 impl Checked {
