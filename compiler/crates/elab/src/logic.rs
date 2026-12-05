@@ -1035,6 +1035,16 @@ impl<'a> Context<'a> {
             _ => Err(unsupported(n, "this logical type")),
         }
     }
+    fn biconditional_operand(&mut self, term: Term, at: Node<'_>) -> Result<Term> {
+        if self.check(term.clone(), Term::Sort { level: 0 }) {
+            Ok(term)
+        } else if self.check(term.clone(), c("Bool")) {
+            Ok(apps(cu("Eq", vec![1]), [c("Bool"), term, c("Bool.true")]))
+        } else {
+            Err(self.mismatch(at))
+        }
+    }
+
     fn expr(&mut self, n: Node<'_>) -> Result<Term> {
         match n.kind() {
             K::PathExpr | K::PathType => self.path(n),
@@ -1176,6 +1186,13 @@ impl<'a> Context<'a> {
                         Ok(apps(cu("Eq", vec![level]), [ty, a, b]))
                     }
                     "&&" | "||" => Ok(apps(c(if op == "&&" { "And" } else { "Or" }), [a, b])),
+                    "<==>" => {
+                        let left = self.biconditional_operand(a, es[0])?;
+                        let right = self.biconditional_operand(b, es[1])?;
+                        let forward = pi(left.clone(), traits::shifted(&right, 1, 0));
+                        let backward = pi(right, traits::shifted(&left, 1, 0));
+                        Ok(apps(c("And"), [forward, backward]))
+                    }
                     "==>" => {
                         if !self.check(a.clone(), Term::Sort { level: 0 })
                             || !self.check(b.clone(), Term::Sort { level: 0 })
@@ -1716,33 +1733,34 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
             proverb_types::Kind::Adt(..) | proverb_types::Kind::Param(_)
         )
     };
-    let model_equality = |clause| {
-        (f.params.iter().any(|p| requires_model(p.ty))
+    let typed_relation = |clause| {
+        let has_model = f.params.iter().any(|p| requires_model(p.ty))
             || requires_model(f.ret)
-            || f.self_ty.is_some_and(requires_model))
-            && any_descendant(clause, &mut |n| {
-                n.kind() == K::BinExpr
-                    && n.children()
-                        .any(|t| t.is_token() && t.text(&file.text) == "===")
-                    && !shared_model_eq(n)
-                    && children(n)
-                        .into_iter()
-                        .filter_map(|n| capture_ty(n, false))
-                        .any(requires_model)
-            })
+            || f.self_ty.is_some_and(requires_model);
+        any_descendant(clause, &mut |n| {
+            n.kind() == K::BinExpr
+                && ((n.child(K::Lt).is_some() && n.child(K::Implies).is_some())
+                    || (has_model
+                        && n.child(K::EqEqEq).is_some()
+                        && !shared_model_eq(n)
+                        && children(n)
+                            .into_iter()
+                            .filter_map(|n| capture_ty(n, false))
+                            .any(requires_model)))
+        })
     };
     if decl.child(K::Needs).is_some_and(|needs| {
         children(needs)
             .iter()
             .filter(|item| item.child(K::ProofType).is_some())
-            .any(|item| logical_use(*item) || model_equality(*item))
+            .any(|item| logical_use(*item) || typed_relation(*item))
     }) {
         return true;
     }
     let Some(gives) = decl.child(K::Gives) else {
         return false;
     };
-    if model_equality(gives) || typed_capture(gives, resolved, f.file, &shared_model_eq) {
+    if typed_relation(gives) || typed_capture(gives, resolved, f.file, &shared_model_eq) {
         return true;
     }
     let span = gives.span();
@@ -2416,7 +2434,7 @@ fn function(cx: &mut Context<'_>, decl: Node<'_>, name: String) -> Result<(Defin
     ))
 }
 
-pub(super) fn needs_proof(clause: Node<'_>) -> bool {
+pub(super) fn has_proof_item(clause: Node<'_>) -> bool {
     clause
         .children()
         .any(|item| item.child(K::ProofType).is_some())
@@ -2555,7 +2573,7 @@ fn postcondition(
         }
         if let Some(needs) = decl.child(K::Needs) {
             let proposition = contract_proposition(cx, needs)?;
-            if needs_proof(needs) {
+            if has_proof_item(needs) {
                 requirements.push(proposition);
             }
         }

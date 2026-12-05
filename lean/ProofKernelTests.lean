@@ -34,11 +34,25 @@ private def naturalWeaken : Term := .lam (c "Nat") (.lam (c "Nat") (.lam (le (su
   .lam (c "Nat") (.lam (le (succ (.bound 3)) (.bound 0)) (.lam (le (.bound 4) (.bound 1))
     (a (c "Nat.le.step") [.bound 5,.bound 2,.bound 0]))),
   .bound 1,.bound 0])))
+-- Surface biconditionals use two implications. A Bool operand denotes its
+-- equality to true, the same proposition that a successful guard establishes.
+example (p q : Prop) : ((p → q) ∧ (q → p)) ↔ (p ↔ q) :=
+  ⟨fun h => ⟨h.1, h.2⟩, fun h => ⟨h.mp, h.mpr⟩⟩
+
 def main : IO Unit := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{module := `Init}] {}
+  let held := a (cu "Eq" [1]) [c "Bool", c "Bool.true", c "Bool.true"]
+  let forward := Term.pi held (c "True")
+  let backward := Term.pi (c "True") held
+  let forwardProof := Term.lam held (c "True.intro")
+  let backwardProof := Term.lam (c "True") (a (cu "Eq.refl" [1]) [c "Bool", c "Bool.true"])
+  let iffType := a (c "And") [forward, backward]
   let cases : List (String × Request × Bool) := [
     ("unit has its genuine singleton type", {term := cu "PUnit.unit" [1],type := cu "PUnit" [1]},true),
+    ("a biconditional supplies both implications", {
+      term := a (c "And.intro") [forward, backward, forwardProof, backwardProof], type := iffType}, true),
+    ("one direction alone cannot certify a biconditional", {term := forwardProof, type := iffType}, false),
     ("unit is not a natural number", {term := cu "PUnit.unit" [1],type := c "Nat"},false),
     ("a natural number is not unit", {term := n 0,type := cu "PUnit" [1]},false),
     ("unit is not the True proof", {term := c "True.intro",type := cu "PUnit" [1]},false),

@@ -2503,6 +2503,43 @@ fn a_final_semicolon_does_not_return_a_logical_value_or_proof() {
 }
 
 #[test]
+fn biconditional_checks_both_directions_and_boolean_results() {
+    let (out, diagnostics) = elaborate(include_str!("biconditional-contract.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    assert!(
+        out.program
+            .fns
+            .iter()
+            .any(|f| f.typed_postcondition.is_some())
+    );
+    proverb_core::check_program(&out.program).unwrap();
+
+    let unproved = proverb_elab::codes::PROOF_NOT_FOUND;
+    for (bad, code) in [
+        (
+            "logic fn one_way(p: Prop, q: Prop, h: @(p ==> q)) -> @(p <==> q) { _ }",
+            unproved,
+        ),
+        (
+            "logic fn wrong(n: Nat) -> @(n <==> n) { _ }",
+            proverb_types::codes::MISMATCH,
+        ),
+        (
+            "fn only(flag: bool) -> u32 needs(@(flag <==> true)) { 42 } fn bad() -> u32 { only(false) }",
+            unproved,
+        ),
+        (
+            "fn wrong(flag: bool) -> (r: bool) gives(@(r <==> flag)) { true }",
+            unproved,
+        ),
+    ] {
+        let (out, diagnostics) = elaborate(bad);
+        assert_eq!(out.diags.len(), 1, "{bad}: {diagnostics}");
+        assert_eq!(out.diags[0].1.code, code, "{bad}: {diagnostics}");
+    }
+}
+
+#[test]
 fn logical_equivalence_is_not_unconditionally_sameness() {
     let (core, diagnostics) = elaborate("logic fn bad(p: Prop) -> @(p == p) { _ }");
     assert_eq!(core.diags.len(), 1, "{diagnostics}");

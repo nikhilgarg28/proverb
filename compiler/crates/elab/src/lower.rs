@@ -2423,7 +2423,7 @@ impl<'a> Lw<'a> {
                     arguments: proofs,
                     written_requirement: decl
                         .child(K::Needs)
-                        .is_some_and(crate::logic::needs_proof),
+                        .is_some_and(crate::logic::has_proof_item),
                 },
             ));
         }

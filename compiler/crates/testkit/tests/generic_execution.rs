@@ -513,6 +513,11 @@ fn assert_source_returns_42(source: &str) {
 }
 
 #[test]
+fn biconditional_contracts_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/biconditional-contract.prvb"));
+}
+
+#[test]
 fn inherited_static_and_receiver_calls_execute_in_both_profiles() {
     assert_source_returns_42(include_str!(
         "../../types/tests/ui/inherited-qualifier/app/main.prvb"

@@ -1,0 +1,9 @@
+logic fn identity(p: Prop) -> @(p <==> p) { _ }
+logic fn forward(p: Prop, q: Prop, h: @(p <==> q), hp: @(p)) -> @(q) { _ }
+logic fn backward(p: Prop, q: Prop, h: @(p <==> q), hq: @(q)) -> @(p) { _ }
+
+fn mirror(flag: bool) -> (r: bool) gives(@(r <==> (flag === true))) { flag }
+fn client() -> (r: bool) gives(@(r === true)) { mirror(true) }
+fn caller() -> (r: bool) gives(@(r === true)) { client() }
+fn only(flag: bool) -> u32 needs(@(flag <==> true)) { 42 }
+fn main() -> u32 { let b = caller(); only(b) }

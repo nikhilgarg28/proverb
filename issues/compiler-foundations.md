@@ -235,3 +235,11 @@ those classes from the caller's parameter declarations. Resolving unrelated
 trait implementations previously hid missing class evidence in this path.
 The operator fixtures check both rejection cases and the successful call
 through an inferred type argument. Both frontends now compare that function.
+
+Logical expressions and typed contracts now elaborate P <==> Q as a pair of
+implications. A Boolean operand means that its captured value equals true.
+A caller can use either implication, including in its own typed guarantee.
+An unmet biconditional at a call rejects. Both Core checkers reject a saved
+definition with only one direction. Standard PartialEq still needs the
+declared equivalence of ModelOf<Self> and support for Model's associated
+result type; logical equivalence of an arbitrary model is not sameness.
