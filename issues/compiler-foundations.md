@@ -716,3 +716,13 @@ with storage, reading the projected address yields that exact value.
 The lifetime ledger's death evidence rules out a live read of the
 projection. This model does not yet admit a source selector or create a
 first-class projected reference in generated code.
+
+A shared field and a bounded element can now occur in either order in a
+source projection. For example, a generic client can match
+`&r.deref().rows[i]` and read the active enum payload, or read a field of
+`r.deref().rows[i]`. Development dictionary dispatch uses the saved element
+address. Both termination checkers follow a known array's element when
+checking its ownership class. A table of finite generic entries now checks;
+an array of entries containing the table itself by value still rejects.
+Removing the index bound also rejects. These reads occur within the
+original hold. Returning a first-class same-key reference remains open.

@@ -555,6 +555,10 @@ fn nested_field_reborrows_update_the_original_storage_across_a_call() {
 
 #[test]
 fn generic_accessor_projections_dispatch_on_the_original_enum() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/borrowed-array-projection.prvb"
+    ));
+    assert_source_returns_42(include_str!("../../elab/tests/borrowed-array-row.prvb"));
     let nested = include_str!("../../elab/tests/shared-nested-projection.prvb");
     assert_source_returns_42(nested);
     let direct = nested

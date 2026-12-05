@@ -46,6 +46,9 @@ private def normalizationQueries (t : Ty) : List Query :=
   (projections t).map fun (a,m) => ⟨.normalize a.name m,a.receiver :: a.types⟩
 private def classQuery (t : Ty) : Query :=
   match t with
+  -- For a written array, the class query always continues at its element.
+  -- Keep that known structure when composing dependencies through aggregates.
+  | .array element _ => classQuery element
   | .assoc n s ts _ m _ => ⟨.associatedClasses n m,s :: ts⟩
   | _ => ⟨.classes,[t]⟩
 
@@ -237,6 +240,18 @@ private def classCycle (recursive : Bool) : Program := {
 -- keeps a strict thread through the common parameter despite the wrappers.
 #guard !(checkResolutionTermination (classCycle true)).isOk
 #guard (checkResolutionTermination (classCycle false)).isOk
+private def arrayField (recursive : Bool) : Program :=
+  let param := Ty.param "T"
+  let table := Ty.apply "Table" [param] []
+  let entry := Ty.apply "Entry" [if recursive then table else param] []
+  {genericStructs := [{parameters := [{name := "T"}], definition := {
+    name := "Table", fields := [("rows", .array (.array entry 2) 3)]}}],
+   genericEnums := [{parameters := [{name := "T"}], definition := {
+    name := "Entry", variants := [("Occupied",[param]), ("Missing",[])]}}]}
+
+#guard (checkResolutionTermination (arrayField false)).isOk
+#guard !(checkResolutionTermination (arrayField true)).isOk
+
 private def classRequirementCycle : Program :=
   let p := classCycle true
   {p with impls := p.impls.map fun d =>

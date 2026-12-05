@@ -5913,3 +5913,42 @@ fn borrowing_a_nested_enum_through_a_reference_requires_its_capability() {
         "{diagnostics}"
     );
 }
+
+#[test]
+fn selecting_a_generic_enum_from_a_shared_array_checks_bounds_and_class_descent() {
+    let source = include_str!("borrowed-array-projection.prvb");
+    let (mut lowered, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let program = &mut lowered.program;
+    proverb_core::check_program(program).unwrap();
+
+    let table = program
+        .generics
+        .structs
+        .iter_mut()
+        .find(|s| s.definition.name == "Table")
+        .unwrap();
+    let (_, rows) = &mut table.definition.fields[0];
+    let proverb_core::Ty::Array(entry, _) = rows else {
+        panic!("expected array field")
+    };
+    let proverb_core::Ty::Apply(_, arguments, _) = entry.as_mut() else {
+        panic!("expected enum element")
+    };
+    // Table<T> would now contain an Entry<Table<T>> by value.
+    arguments[0] = proverb_core::Ty::Apply(
+        "Table".into(),
+        vec![proverb_core::Ty::Param("T".into())],
+        vec![],
+    );
+    let error = proverb_core::generics::termination::check(program).unwrap_err();
+    assert!(
+        error.contains("cycle without size-change descent"),
+        "{error}"
+    );
+
+    let (unchecked, diagnostics) = elaborate(&source.replace("i < 2usize", "true"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&unchecked.program).unwrap_err();
+    assert!(error.to_string().contains("bound"), "{error}");
+}

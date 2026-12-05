@@ -46,6 +46,12 @@ fn evidence(a: &TraitApplication) -> Query {
     }
 }
 fn class(t: &Ty) -> Query {
+    // Class checking an array delegates unconditionally to the element.
+    // Contract those known steps before comparing recursive query heads.
+    let mut t = t;
+    while let Ty::Array(element, _) = t {
+        t = element;
+    }
     match t {
         Ty::Assoc(n, s, ts, _, m, _) => Query {
             operation: Operation::AssociatedClasses(n.clone(), m.clone()),
