@@ -536,3 +536,10 @@ A trusted C header function must be a runtime declaration. The independent
 Lean resolver now rejects a bodyless logical declaration at its trust marker,
 as the compiler already did. The same fixture accepts a bodyless runtime
 import and rejects an assumption in an imported contract.
+
+The resolver checks C header provenance even inside a source block. A
+function written inside the import cannot own an assumption, including a
+marked function nested inside a purported imported body. A later assumption
+in the enclosing source body still belongs to its own declaration. Rust and
+Lean agree on these owners and diagnostics. A trusted block-local runtime
+import still needs a module-scope binding.

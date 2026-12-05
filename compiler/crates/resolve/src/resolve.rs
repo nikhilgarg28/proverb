@@ -206,6 +206,7 @@ struct Missing<'w> {
 enum DeclarationSite {
     ModuleOrMember,
     Header,
+    BlockHeader,
     Block,
 }
 
@@ -231,7 +232,7 @@ struct R<'w> {
     signature: Option<(Vis, String)>,
     signature_owner: Option<Owner>,
     foreign_signature: Option<Owner>,
-    c_import: Option<u32>,
+    in_header: bool,
     trusted_c_imports: Vec<u32>,
     foreign_methods: Vec<u32>,
     implementation_header: bool,
@@ -497,7 +498,7 @@ impl<'w> R<'w> {
             signature: None,
             signature_owner: None,
             foreign_signature: None,
-            c_import: None,
+            in_header: false,
             trusted_c_imports: Vec::new(),
             foreign_methods: Vec::new(),
             implementation_header: false,
@@ -1805,17 +1806,27 @@ impl<'w> R<'w> {
 
     // ---- declarations --------------------------------------------------
 
+    fn header(&mut self, header: Node<'w>, site: DeclarationSite) {
+        let Some(list) = header.child(Kind::ItemList) else {
+            return;
+        };
+        let outer = std::mem::replace(&mut self.in_header, true);
+        for item in list.children() {
+            if item.kind() == Kind::ForeignBlock {
+                self.header(item, site);
+            } else if site == DeclarationSite::Header {
+                self.top(item, site);
+            } else if ItemKind::of(item.kind()).is_some() || item.kind() == Kind::ImplItem {
+                self.declaration(item, site);
+            }
+        }
+        self.in_header = outer;
+    }
+
     /// A declaration at the top of a file or of a C import.
     fn top(&mut self, n: Node<'w>, site: DeclarationSite) {
         if n.kind() == Kind::ForeignBlock {
-            if let Some(list) = n.child(Kind::ItemList) {
-                let prior = self.c_import;
-                for item in list.children() {
-                    self.c_import = Some(item.index());
-                    self.top(item, DeclarationSite::Header);
-                }
-                self.c_import = prior;
-            }
+            self.header(n, DeclarationSite::Header);
             return;
         }
         if ItemKind::of(n.kind()).is_none() && n.kind() != Kind::ImplItem {
@@ -1884,8 +1895,9 @@ impl<'w> R<'w> {
             );
         }
         let name = name_of(n).map_or("", |i| self.text(i));
-        self.signature =
-            (site != DeclarationSite::Block && vis > Vis::File).then(|| (vis, format!("`{name}`")));
+        self.signature = (!matches!(site, DeclarationSite::Block | DeclarationSite::BlockHeader)
+            && vis > Vis::File)
+            .then(|| (vis, format!("`{name}`")));
         match n.kind() {
             Kind::FnItem => {
                 if self.in_block {
@@ -1946,12 +1958,15 @@ impl<'w> R<'w> {
         if let Some(note) = n.child(Kind::TrustedNote) {
             let in_std = self.w.in_std(self.f.module);
             let has_body = n.child(Kind::Block).is_some();
-            let in_c_import = self.c_import == Some(n.index()) && site == DeclarationSite::Header;
+            let in_c_import =
+                matches!(site, DeclarationSite::Header | DeclarationSite::BlockHeader);
             let err = if in_c_import && n.child(Kind::Logic).is_some() {
                 Some("a trusted C import must declare a runtime function")
-            } else if site != DeclarationSite::Header && !in_std && !has_body {
+            } else if site == DeclarationSite::BlockHeader && !in_std && !has_body {
+                Some("move this trusted C import to module scope so its binding can be checked")
+            } else if !in_c_import && !in_std && !has_body {
                 Some("a trusted declaration outside a C import is allowed only in `std`")
-            } else if (site == DeclarationSite::Header || in_std) && has_body {
+            } else if (self.in_header || in_std) && has_body {
                 Some("a trusted declaration ends in `;` and cannot have a body")
             } else if !note
                 .child(Kind::Str)
@@ -1971,7 +1986,7 @@ impl<'w> R<'w> {
                 ));
             } else if has_body && !self.quiet {
                 body_owner = Some((n.index(), note.index()));
-            } else if in_c_import && self.organized {
+            } else if site == DeclarationSite::Header && self.organized {
                 self.trusted_c_imports.push(n.index());
             }
         }
@@ -2585,6 +2600,7 @@ impl<'w> R<'w> {
                 self.children(n);
             }
             Kind::Block => self.block(n),
+            Kind::ForeignBlock => self.header(n, DeclarationSite::BlockHeader),
             k if ItemKind::of(k).is_some() || k == Kind::ImplItem => {
                 // a declaration inside a block
                 self.declaration(n, DeclarationSite::Block);

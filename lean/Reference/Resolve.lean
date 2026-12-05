@@ -410,6 +410,7 @@ structure Ctx where
   fi : Nat
   f : SFile
   prelude : List (String × Def)
+  inHeader : Bool := false
   deriving Inhabited
 
 structure St where
@@ -689,6 +690,10 @@ partial def pattern (n : Nat) (kind : String) : M (Array (String × Nat × Strin
     return out
   | _ => sub
 
+inductive DeclarationOrigin where
+  | source | header | localHeader
+  deriving BEq, Inhabited
+
 mutual
 
 /-- A path written as `PathSeg` nodes, in an expression or a type. -/
@@ -779,15 +784,19 @@ partial def contract (n : Nat) (kind : String) : M Unit := do
       if let some tok := f.child item "Ident" then declare (f.text tok) (.loc tok kind)
     else visit item
 
-partial def function (n : Nat) (imported : Bool) : M Unit := do
+partial def function (n : Nat) (origin : DeclarationOrigin) : M Unit := do
   let c ← read
   let f := c.f
   let mut owner := none
   let note := f.child n "TrustedNote"
   let standard := c.w.pkgs[c.w.files[c.fi]!.pkg]!.standard
   if let some t := note then
-    let badBody := if standard || imported then f.has n "Block" else !f.has n "Block"
-    if (imported && f.has n "Logic") || badBody ||
+    let hasBody := f.has n "Block"
+    let invalid := match origin with
+      | .source => if hasBody then standard || c.inHeader else !standard
+      | .header => hasBody || f.has n "Logic"
+      | .localHeader => hasBody || f.has n "Logic" || !standard
+    if invalid ||
         !((f.child t "Str").any fun tok => validTrustReason (f.text tok)) then
       trustError t
     else if f.has n "Block" then owner := some (n,t)
@@ -844,7 +853,7 @@ partial def itemList (n : Nat) : M Unit := do
         typeLocal tok (f.kind c == "TypeItem")
   for c in f.nodes l do visit c
 
-partial def item (n : Nat) (imported : Bool := false) : M Unit := do
+partial def item (n : Nat) (origin : DeclarationOrigin := .source) : M Unit := do
   let f := (← read).f
   let old := (← get).signature
   let surroundingBody := (← get).trustedBody
@@ -852,15 +861,15 @@ partial def item (n : Nat) (imported : Bool := false) : M Unit := do
   let vis := inherited.getD (visOf f n)
   modify fun s => { s with signature := if vis == .file then none else some vis, memberVis := none, trustedBody := none }
   if inherited.isSome && f.has n "Vis" then report "P0112" ((f.child n "Vis").get!)
-  itemContents n vis imported
+  withReader (fun c => {c with inHeader := c.inHeader || origin != .source}) (itemContents n vis origin)
   modify fun s => { s with signature := old, memberVis := inherited, trustedBody := surroundingBody }
 
-partial def itemContents (n : Nat) (vis : Vis) (imported : Bool) : M Unit := do
+partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M Unit := do
   let c ← read
   let f := c.f
   let skip := ["Generics", "Vis", "Attr"]
   match f.kind n with
-  | "FnItem" => function n imported
+  | "FnItem" => function n origin
   | "StructItem" =>
     push
     generics n
@@ -945,7 +954,11 @@ partial def itemContents (n : Nat) (vis : Vis) (imported : Bool) : M Unit := do
     for x in f.children n do
       if f.kind x == "Eq" then modify fun s => { s with signature := none }
       else if !f.isToken x then visit x
-  | "ForeignBlock" => unsupported "a block-local C header import"
+  | "ForeignBlock" =>
+    if let some list := f.child n "ItemList" then
+      for decl in fileDecls f list do
+        if itemKinds.contains (f.kind decl) || f.kind decl == "ImplItem" then
+          item decl .localHeader
   | "UseItem" => pure ()
   | _ =>
     push
@@ -1235,7 +1248,7 @@ def resolveFile (w : World) (pre : List (String × Def)) (fi : Nat) : FileResult
       if f.kind c == "ForeignBlock" then
         if let some l := f.child c "ItemList" then
           for d in fileDecls f l do
-            if itemKinds.contains (f.kind d) || f.kind d == "ImplItem" then item d true
+            if itemKinds.contains (f.kind d) || f.kind d == "ImplItem" then item d .header
       else visit c
     let s ← get
     for (_, tok) in s.missing do report "P0100" tok
