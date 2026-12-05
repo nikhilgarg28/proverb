@@ -643,9 +643,11 @@ impl Context<'_> {
         let mut bindings = vec![];
         for pat in children(ctor) {
             bindings.push(match pat.kind() {
-                K::IdentPat if pat.child(K::Mut).is_none() => {
-                    pat.child(K::Ident).map(|n| n.index())
-                }
+                K::IdentPat if pat.child(K::Mut).is_none() => Some(
+                    crate::pattern_binding(self.resolved, self.file, pat)
+                        .ok_or_else(|| unsupported(pat, "a nested proof witness pattern"))?
+                        .index(),
+                ),
                 K::WildPat => None,
                 _ => {
                     return Err(unsupported(

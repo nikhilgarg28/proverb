@@ -98,9 +98,8 @@ impl Context<'_> {
             for binding in children(*pattern) {
                 match binding.kind() {
                     K::IdentPat => names.push(Some(
-                        binding
-                            .child(K::Ident)
-                            .ok_or_else(|| unsupported(binding, "this logical payload binding"))?
+                        crate::pattern_binding(self.resolved, self.file, binding)
+                            .ok_or_else(|| unsupported(binding, "a nested logical match pattern"))?
                             .index(),
                     )),
                     K::WildPat => names.push(None),

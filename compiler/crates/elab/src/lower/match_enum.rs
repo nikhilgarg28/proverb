@@ -131,12 +131,15 @@ impl<'a> Lw<'a> {
                     for (pat, slot) in fields.into_iter().zip(&path.binds) {
                         match pat.kind() {
                             K::WildPat => {}
-                            K::IdentPat
-                                if pat.child(K::Ident).is_some_and(|t| {
-                                    !matches!(self.def(t), Some(Def::Variant(..) | Def::Item(_)))
-                                }) =>
-                            {
-                                let name = pat.child(K::Ident).unwrap();
+                            K::IdentPat => {
+                                let name = crate::pattern_binding(self.resolved, self.file, pat)
+                                    .ok_or_else(|| {
+                                        ny(
+                                            pat.span(),
+                                            "here",
+                                            "a nested constant or constructor pattern",
+                                        )
+                                    })?;
                                 self.names.insert(name.index(), slot.clone());
                                 self.shown.insert(slot.clone(), name.text(self.text).into());
                             }

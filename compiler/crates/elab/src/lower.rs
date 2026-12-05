@@ -4229,8 +4229,9 @@ impl<'a> Lw<'a> {
                 .ok_or_else(|| ny(fp.span(), "here", "this field pattern"))?;
             // `f`, or `f: y`
             let name_tok = match fp.child(K::IdentPat) {
-                Some(p) if p.child(K::Ident).is_some() && p.children().count() == 1 => {
-                    p.child(K::Ident).unwrap_or(field)
+                Some(p) if p.children().count() == 1 => {
+                    crate::pattern_binding(self.resolved, self.file, p)
+                        .ok_or_else(|| ny(p.span(), "here", "a refutable field pattern"))?
                 }
                 Some(_) => return Err(ny(fp.span(), "here", "a nested pattern")),
                 None if fp.children().any(|c| !c.is_token()) => {
@@ -4594,9 +4595,14 @@ impl<'a> Lw<'a> {
             }) {
                 match sub.kind() {
                     K::IdentPat => {
-                        let tok = sub
-                            .child(K::Ident)
-                            .ok_or_else(|| ny(sub.span(), "here", "this pattern"))?;
+                        let tok = crate::pattern_binding(self.resolved, self.file, sub)
+                            .ok_or_else(|| {
+                                ny(
+                                    sub.span(),
+                                    "here",
+                                    "a nested constant or constructor pattern",
+                                )
+                            })?;
                         let x = self.declare(tok.index(), tok.text(self.text));
                         self.scopes.last_mut().expect("open").push(x.clone());
                         binds.push(x);
