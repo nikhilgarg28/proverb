@@ -198,8 +198,20 @@ def run : IO Unit := do
   checkExpr "cast-directed target literal" "usize" (castTo (lit "4294967296") "usize") ["P0207"] 32
   checkExpr "cast-directed wide target literal" "usize" (castTo (lit "4294967296") "usize") [] 64
   assertThat "source identities remain nominal" (!(evalBody (unify (.int "usize") (.int "u64"))))
-  let genericState := ((hasEq (.param 0) { w := build #[], fi := 0, sig := default, sc := default }).run {}).2
-  assertThat "generic comparison-bound gap explicitly reported" genericState.unsupported.isSome
+  for standard in [true, false] do
+    let (w, _) := comparisonWorld "PartialEq" "Same" standard
+    let traitFile := w.files[0]!
+    let key := keyOf traitFile (traitFile.src.nodes 0)[0]!
+    let requirement : TraitApplication := {key, receiver := .param 0}
+    for bounds in [#[], #[requirement]] do
+      let sig := { (default : FnSig) with bounds }
+      for (receiver, allowed) in [(Ty.param 0, standard && !bounds.isEmpty), (.param 1, false)] do
+        let (eq, eqState) := ((hasEq receiver {w, fi := 1, sig, sc := default}).run {})
+        let (ord, ordState) := ((hasOrd receiver {w, fi := 1, sig, sc := default}).run {})
+        assertThat "generic comparison queries must return a verdict"
+          (eqState.unsupported.isNone && ordState.unsupported.isNone)
+        assertThat "only matching standard equality evidence allows equality" (eq == allowed)
+        assertThat "equality evidence does not establish ordering" (!ord)
   for t in [Ty.bool, .ptr (.adt "NoEq" []), .array .bool (some 0), .slice .bool,
       .tuple (List.replicate 24 (.ptr (.adt "NoEq" [])))] do
     assertThat s!"equality on {t.text}" (evalBody (hasEq t))
