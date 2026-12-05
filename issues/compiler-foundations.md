@@ -152,3 +152,7 @@ their enclosing module. Their trust reason applies to the external contract
 and supplies no lexical authority for a source proof assumption. Rust and
 Lean compare those bindings and diagnostics. Executable C import binding
 and its downstream trust report remain separate from this name check.
+
+Only a valid source trust marker identifies an assumption's owner. An
+explicitly marked local function owns its own sites. Returning from that
+function restores the outer owner. An invalid reason grants no ownership.

@@ -1677,8 +1677,8 @@ impl<'w> R<'w> {
     }
 
     fn function(&mut self, n: Node<'w>, site: DeclarationSite) {
-        let trust_marker = n.child(Kind::TrustedNote);
-        if let Some(note) = trust_marker {
+        let mut body_owner = None;
+        if let Some(note) = n.child(Kind::TrustedNote) {
             let in_std = self.w.in_std(self.f.module);
             let has_body = n.child(Kind::Block).is_some();
             let err = if site != DeclarationSite::Header && !in_std && !has_body {
@@ -1701,6 +1701,8 @@ impl<'w> R<'w> {
                     note.span(),
                     "trusted declaration",
                 ));
+            } else if has_body {
+                body_owner = Some(note.span());
             }
         }
         let mut results: Vec<Node<'w>> = Vec::new();
@@ -1735,9 +1737,7 @@ impl<'w> R<'w> {
                     self.leave(scope);
                 }
                 Kind::Block => {
-                    self.trusted_body = trust_marker
-                        .filter(|_| site != DeclarationSite::Header)
-                        .map(|note| note.span());
+                    self.trusted_body = body_owner;
                     self.signature = None;
                     if to_come(c) && !self.w.in_std(self.f.module) {
                         self.error(
