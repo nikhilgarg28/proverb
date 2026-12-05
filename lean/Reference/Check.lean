@@ -681,14 +681,29 @@ partial def implements (key : String) (names : List String) : B Bool := do
   let w := (← read).w
   return ((w.comparisonIfaces[key]?).getD #[]).any (names.contains ·)
 
+private partial def availableMethodBounds (actual : Ty) : B (Array TraitApplication) := do
+  let w := (← read).w
+  let actual ← zonk actual
+  let mut available := (← read).sig.bounds
+  if let .assoc owner member arguments := actual then
+    let declared := (w.associatedBounds[(owner,member)]?).getD #[]
+    available := available ++ declared.map fun b => {b with
+      receiver := b.receiver.subst arguments.toArray
+      arguments := b.arguments.map (·.subst arguments.toArray)}
+  let .ok bounds := Queries.methodBounds w (← read).sc available | return #[]
+  return bounds.filter (·.receiver == actual)
+
+private partial def abstractComparison (actual : Ty) (names : List String) : B Bool := do
+  let w := (← read).w
+  return (← availableMethodBounds actual).any fun b =>
+    (comparisonTraitName w (.item b.key)).any names.contains
+
 /-- Equality availability (T1/T4); aggregate bounds apply even when empty.
 This does not prove relation laws or implement generic instance selection. -/
 partial def hasEq (t : Ty) : B Bool := do
   match ← shallow t with
   | .int _ | .float _ | .bool | .char | .str | .ptr _ => return true
-  | .param _ | .assoc .. =>
-    unsupported "generic comparison-bound availability is not checked"
-    return true
+  | t@(.param _) | t@(.assoc ..) => abstractComparison t ["PartialEq","Eq"]
   | .unknown | .error | .var _ | .never => return true
   | .tuple ts => ts.allM hasEq
   | .array t _ | .slice t => hasEq t
@@ -700,9 +715,7 @@ partial def hasEq (t : Ty) : B Bool := do
 partial def hasOrd (t : Ty) : B Bool := do
   match ← shallow t with
   | .int _ | .float _ | .char | .bool | .ptr _ => return true
-  | .param _ | .assoc .. =>
-    unsupported "generic comparison-bound availability is not checked"
-    return true
+  | t@(.param _) | t@(.assoc ..) => abstractComparison t ["PartialOrd","Ord"]
   | .unknown | .error | .var _ | .never => return true
   | .tuple ts => ts.allM hasOrd
   | .array t _ | .slice t => hasOrd t
@@ -888,17 +901,9 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
 for one application is one candidate; desired result types do not select it. -/
 partial def boundMembers (actual : Ty) (name : String) : B (Array (Nat × TraitApplication)) := do
   let w := (← read).w
-  let actual ← zonk actual
-  let mut available := (← read).sig.bounds
-  if let .assoc owner member arguments := actual then
-    let declared := (w.associatedBounds[(owner,member)]?).getD #[]
-    available := available ++ declared.map fun b => {b with
-      receiver := b.receiver.subst arguments.toArray
-      arguments := b.arguments.map (·.subst arguments.toArray)}
-  let .ok bounds := Queries.methodBounds w (← read).sc available | return #[]
+  let bounds ← availableMethodBounds actual
   let mut candidates := #[]
   for bound in bounds do
-    if bound.receiver != actual then continue
     for i in (w.traitMembers[bound.key]?).getD #[] do
       if w.fns[i]!.name == name && !candidates.contains (i,bound) then
         candidates := candidates.push (i,bound)

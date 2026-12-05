@@ -223,3 +223,9 @@ definitional equality. The hole form requires a contextual proposition. The
 result still requires a proof of P. Introducing P at an authorized source
 site, replaying that authority on imported Core and recording its trust
 dependency remain separate admission work under RFC 0011.
+
+The frontend checks comparisons on type parameters and associated types against
+their declared ordinary bounds, including named ancestors. A comparison trait
+alias keeps its std declaration identity. A same-named trait from a user
+module supplies no built-in operator. The Lean reference now compares these
+verdicts; executing the selected standard comparison still requires lowering.
