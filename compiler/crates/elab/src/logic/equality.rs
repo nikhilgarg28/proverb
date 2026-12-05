@@ -259,6 +259,17 @@ impl Context<'_> {
             return Err(unsupported(expression, "this proof"));
         };
         let ty = self.expr(*proposition)?;
+        if args.get(1).is_some_and(|w| w.kind() == K::ComputeProof) {
+            let source = one(*proposition)?;
+            return self.compute_proof(&ty).ok_or_else(|| {
+                Box::new(Diagnostic::new(
+                    codes::PROOF_NOT_FOUND,
+                    format!("cannot prove {} by compute", source.text(self.text)),
+                    source.span(),
+                    "computation does not establish this proposition",
+                ))
+            });
+        }
         if !self.check(ty.clone(), Term::Sort { level: 0 }) {
             return Err(self.mismatch(*proposition));
         }

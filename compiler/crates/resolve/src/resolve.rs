@@ -2572,7 +2572,12 @@ impl<'w> R<'w> {
     fn walk(&mut self, n: Node<'w>) {
         match n.kind() {
             k if k.is_token() => {}
-            Kind::Error | Kind::Attr | Kind::Vis | Kind::UseItem | Kind::TrustedNote => {}
+            Kind::Error
+            | Kind::Attr
+            | Kind::Vis
+            | Kind::UseItem
+            | Kind::TrustedNote
+            | Kind::ComputeProof => {}
             Kind::AssumeExpr => {
                 let diagnostic = if let Some((declaration, marker)) = self.trusted_body {
                     self.owned_assumptions.push(crate::AssumptionSite {

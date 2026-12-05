@@ -1,0 +1,15 @@
+logic fn identity(n: Nat) -> Nat { n }
+logic fn compute(n: Nat) -> @(n === n) { _ }
+logic fn checked(n: Nat) -> @(n === n) { prove!(n === n) by compute(n) }
+logic fn check_sum(n: Nat) -> @(n === n && (1 === 2 || 2 <= 3)) {
+    prove!(n === n && (1 === 2 || 2 <= 3)) by compute
+}
+logic fn check_open(n: Nat) -> @(identity(n) === n) {
+    rewrite identity(n) => n using unfold!(identity(n));
+    prove!(identity(n) === n) by compute
+}
+logic fn supplied(p: Prop, compute: @p) -> @p { prove!(p) by (compute) }
+fn main() -> u32 {
+    prove!(2 + 5 === 7) by compute;
+    42u32
+}

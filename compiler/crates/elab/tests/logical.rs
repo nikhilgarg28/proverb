@@ -5864,8 +5864,8 @@ fn implications_in_scalar_contracts_and_local_proofs_reach_the_kernel() {
         source.replace("require(selected, true)", "require(6u32, true)"),
         source.replace("require(selected, true)", "require(selected, false)"),
         source.replace(
-            "prove((n === 7) ==> (n === 7))",
-            "prove((n === 8) ==> (n === 7))",
+            "prove!((n === 7) ==> (n === 7))",
+            "prove!((n === 8) ==> (n === 7))",
         ),
     ] {
         let (elab, diagnostics) = elaborate(&invalid);
@@ -5875,5 +5875,27 @@ fn implications_in_scalar_contracts_and_local_proofs_reach_the_kernel() {
                 .any(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
             "{diagnostics}"
         );
+    }
+}
+
+#[test]
+fn explicit_computation_uses_conversion_and_the_opened_definitions_only() {
+    let source = include_str!("../../resolve/tests/ui/proof-procedure/app/main.prvb");
+    let (elab, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&elab.program).unwrap();
+    for invalid in [
+        source.replace("rewrite identity(n) => n using unfold!(identity(n));", ""),
+        source.replace("by (compute)", "by compute"),
+        source.replace("2 + 5 === 7", "2 + 5 === 8"),
+    ] {
+        let (elab, diagnostics) = elaborate(&invalid);
+        assert!(
+            elab.diags
+                .iter()
+                .any(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+            "{diagnostics}"
+        );
+        assert!(diagnostics.contains("by compute"), "{diagnostics}");
     }
 }

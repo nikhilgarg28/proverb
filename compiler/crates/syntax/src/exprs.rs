@@ -550,6 +550,7 @@ impl P<'_> {
             }
             Prove => {
                 self.bump();
+                self.eat(Bang);
                 if self.at(LParen) {
                     self.paren_expr();
                 } else {
@@ -557,7 +558,16 @@ impl P<'_> {
                 }
                 if self.at_word(0, "by") {
                     self.bump();
-                    self.expr();
+                    let start = self.pos;
+                    let compute = self.at_word(0, "compute");
+                    let witness = self.expr_bp(0);
+                    if compute
+                        && self.pos == start + 1
+                        && let Some(witness) = witness
+                    {
+                        let procedure = self.open_before(witness);
+                        self.close(procedure, ComputeProof);
+                    }
                 }
                 ProveExpr
             }
@@ -723,8 +733,13 @@ impl P<'_> {
                 self.try_generic_args(&[LParen, ColonColon]);
             }
             self.close(seg, PathSeg);
-            if !(self.at(ColonColon) && matches!(self.nth(1), Ident | SelfUpper | Lt)) {
+            if !self.at(ColonColon) {
                 break;
+            }
+            match self.nth(1) {
+                Ident | SelfUpper | Lt => {}
+                Prove if self.nth(2) == Bang => {}
+                _ => break,
             }
             self.bump();
             if self.at(Lt) {
@@ -735,9 +750,13 @@ impl P<'_> {
                 }
             }
             if self.nth(1) == Bang
-                && matches!(self.text_of(0), "assume" | "snap" | "final" | "model")
+                && matches!(
+                    self.text_of(0),
+                    "assume" | "prove" | "snap" | "final" | "model"
+                )
             {
                 let message = match self.text_of(0) {
+                    "prove" => "the proof expression `prove!` cannot be qualified",
                     "snap" => "the snapshot expression `snap!` cannot be qualified",
                     "model" => "the model expression `model!` cannot be qualified",
                     "final" => "the final-value expression `final!` cannot be qualified",

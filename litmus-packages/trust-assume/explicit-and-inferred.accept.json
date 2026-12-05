@@ -15,8 +15,5 @@
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/main.prvb": "logic fn calibrated(n: Nat) -> Prop { n === 12 }\ntrusted \"the board fixes the reading to its calibration value\"\nfn report(n: u32) -> (r: u32) gives(@(calibrated(r))) {\n    let explicit = assume!(calibrated(n));\n    let inferred: @(calibrated(n)) = assume!(_);\n    prove!(calibrated(n)) by inferred;\n    n\n}\nfn main() -> u32 { report(12) }\n"
-  },
-  "unparsed": {
-    "app/src/main.prvb": "The parser on main does not recognize the RFC 0011 assumption expression."
   }
 }
