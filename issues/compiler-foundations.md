@@ -215,3 +215,11 @@ one candidate. Reaching Raw<u32> and Raw<bool> gives two, even with a known
 result type. Both frontends check termination of the reachable trait headers
 before expanding applications. The source execution fixture passes a borrowed
 receiver through the inherited dictionary in development and release builds.
+
+For a proposed assumption site, the Lean and Rust proof models now check the
+continuation as an ordinary conditional proof P → goal over the site's local
+telescope. The explicit proposition and contextual proof type must agree up to
+definitional equality. The hole form requires a contextual proposition. The
+result still requires a proof of P. Introducing P at an authorized source
+site, replaying that authority on imported Core and recording its trust
+dependency remain separate admission work under RFC 0011.
