@@ -269,6 +269,75 @@ fn shared_accessors_borrow_generic_records_and_slices_in_both_profiles() {
 }
 
 #[test]
+fn shared_reference_reads_export_the_captured_value_model() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime, Ref};
+
+        fn read<k: Lifetime, T: Copy>(r: Ref<k, T>) -> (value: T)
+            needs(&Alive(k))
+            gives(@(value === r))
+        { r.get() }
+
+        fn main() -> u32 {
+            let n = 42u32;
+            let other = 7u32;
+            using r = n.lend();
+            using unrelated = other.lend();
+            let copy = r;
+            using wrapped = copy.lend();
+            let value = read(copy);
+            let view = &r.deref();
+            prove(value === view);
+            prove(model(wrapped) === model(n));
+            prove(model(value) === model(r));
+            value
+        }
+    "#;
+    let compile = |text| {
+        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let lowered = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(lowered.diags.is_empty(), "{}", lowered.render(&resolved));
+        (resolved, lowered)
+    };
+    let (resolved, lowered) = compile(source);
+    assert!(proverb_elab::check_core(&resolved, &lowered).is_none());
+    let profiles = ExecutionProfiles::new(&lowered.program);
+    for (program, release) in profiles.cases() {
+        let checked = proverb_erase::Checked::new(program).unwrap();
+        let runtime = proverb_erase::erase(&checked, 1).unwrap();
+        assert!(
+            !serde_json::to_string(&runtime)
+                .unwrap()
+                .contains("$held referent")
+        );
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
+
+    let wrong = source
+        .replace("prove(value === view);", "")
+        .replace("prove(model(wrapped) === model(n));", "")
+        .replace(
+            "model(value) === model(r)",
+            "model(value) === model(unrelated)",
+        );
+    let (resolved, lowered) = compile(&wrong);
+    let (file, diagnostic) = proverb_elab::check_core(&resolved, &lowered).unwrap();
+    let found = resolved.world.file(file);
+    let rendered = proverb_syntax::render_text(
+        &proverb_syntax::Source::new(&found.path, &found.text),
+        &diagnostic,
+    );
+    assert!(
+        rendered.contains("P0312") && rendered.contains("model(unrelated)"),
+        "{rendered}"
+    );
+}
+
+#[test]
 fn generic_range_capture_precedes_scope_entry() {
     let (_, fixture) = fixtures()
         .into_iter()

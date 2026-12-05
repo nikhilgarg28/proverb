@@ -3461,7 +3461,8 @@ impl<'a> Lw<'a> {
                 match names.as_slice() {
                     [one] => match self.def(*one) {
                         Some(Def::Local(l)) if l.kind == LocalKind::Result => {
-                            Ok(Term::Var("result".to_string()))
+                            let source = &self.checked.sigs.fns[self.current.0 as usize];
+                            Ok(self.reference_model(source.ret, Term::Var("result".into())))
                         }
                         Some(Def::Local(l)) if l.kind != LocalKind::Generic => {
                             let x = self.name_of(l.decl, e.span())?;
@@ -3479,7 +3480,30 @@ impl<'a> Lw<'a> {
                                 ));
                             }
                             self.whole(&x, e.span())?;
-                            Ok(Term::Var(x))
+                            let declaration = &self.checked.sigs.fns[self.current.0 as usize];
+                            let ty = self
+                                .body
+                                .locals
+                                .get(&l.decl)
+                                .map(|local| local.ty)
+                                .or_else(|| {
+                                    declaration
+                                        .params
+                                        .iter()
+                                        .find(|p| p.decl == l.decl)
+                                        .map(|p| p.ty)
+                                })
+                                .or_else(|| {
+                                    declaration
+                                        .receiver
+                                        .filter(|(_, token)| *token == l.decl)
+                                        .and(declaration.self_ty)
+                                });
+                            let term = Term::Var(x);
+                            Ok(match ty {
+                                Some(ty) => self.reference_model(ty, term),
+                                None => term,
+                            })
                         }
                         _ => Err(ny(e.span(), "here", "this name in a proposition")),
                     },
@@ -3620,6 +3644,17 @@ impl<'a> Lw<'a> {
             }
             _ => Err(ny(e.span(), "here", "this part of a proposition")),
         }
+    }
+
+    fn reference_model(&self, mut ty: Ty, mut term: Term) -> Term {
+        while let Kind::Adt(item, arguments) = self.tys.kind(ty)
+            && self.resolved.world.is_std_item(item, "lifetime", "Ref")
+            && let [_, referent] = self.tys.list(arguments).as_slice()
+        {
+            term = proverb_core::intrinsics::shared_referent(term);
+            ty = *referent;
+        }
+        term
     }
 
     fn assign(&mut self, e: Node<'a>) -> R<()> {

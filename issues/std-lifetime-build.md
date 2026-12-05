@@ -164,3 +164,20 @@ reference while keeping its key. The specified tuple split still needs
 runtime tuple and general scope support. The Lean frontend comparison
 still omits lifetime indexing and using; the independent Core model
 covers the admitted scope, capability and accessor rules.
+
+### 2026-12-05, captured shared-reference models
+
+RFC 0010 records the owner decision. The std lending binding relates the
+model to the exact place held at entry. `get` and `deref` expose the same
+model after taking the matching shared capability. The public `get` body
+checks against the admitted private read declaration. Core validates the
+exact propositions these executable bindings may promise. Older raw Core
+signatures can omit the propositions.
+
+The source proof search can use the resulting equations in bare `prove`
+statements and shared model equality contracts. Tests include a generic
+helper, copies, a nested shared reference and a wrong referent. The
+separate typed proof-certificate path for named proof values and rewrites
+inside lending scopes still needs a model of the new scope operations.
+Independent Lean Core checks cover the obligations. The Lean frontend
+comparison still excludes the relevant scope and permission forms.
