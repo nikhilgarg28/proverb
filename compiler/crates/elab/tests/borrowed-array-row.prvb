@@ -1,0 +1,15 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+struct Row<T: ?Discard> { value: T }
+struct Grid<T: ?Discard> { rows: [Row<T>; 2] }
+
+fn at<k: Lifetime, T: Copy>(r: Ref<k, Grid<T>>, i: usize, otherwise: &T) -> T
+    needs(&Alive(k))
+{
+    if i < 2usize { r.deref().rows[i].value } else { otherwise }
+}
+fn main() -> u32 {
+    let g = Grid { rows: [Row { value: 7u32 }, Row { value: 42u32 }] };
+    using r = g.lend();
+    let fallback = 0u32;
+    at(r, 1usize, &fallback)
+}

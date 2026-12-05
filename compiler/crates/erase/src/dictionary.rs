@@ -1160,13 +1160,8 @@ impl Plan {
                     let read = |o: &c::Operand| -> Result<c::Operand> {
                         Ok(match o {
                             c::Operand::Bool(_) => o.clone(),
-                            c::Operand::Copy(c::Place::Loc(n))
-                            | c::Operand::Move(c::Place::Loc(n)) => {
-                                c::Operand::Copy(c::Place::Loc(rename(n)?))
-                            }
-                            c::Operand::Copy(c::Place::Field(n, k))
-                            | c::Operand::Move(c::Place::Field(n, k)) => {
-                                c::Operand::Copy(c::Place::Field(rename(n)?, k.clone()))
+                            c::Operand::Copy(p) | c::Operand::Move(p) => {
+                                c::Operand::Copy(callback_place(p, &rename)?)
                             }
                             _ => return Err(err("unsupported enum operand")),
                         })

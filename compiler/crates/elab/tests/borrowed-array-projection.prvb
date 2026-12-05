@@ -1,0 +1,24 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+
+enum Entry<T: ?Discard> { Missing, Occupied(T) }
+struct Table<T: ?Discard> { rows: [Entry<T>; 2] }
+
+fn lookup<k: Lifetime, T: Copy>(r: Ref<k, Table<T>>, i: usize, fallback: &T) -> T
+    needs(&Alive(k))
+{
+    if i < 2usize {
+        match &r.deref().rows[i] {
+            Entry::Occupied(value) => value,
+            Entry::Missing => fallback,
+        }
+    } else { fallback }
+}
+
+fn main() -> u32 {
+    let t = Table { rows: [Entry::Occupied(5u32), Entry::Occupied(42u32)] };
+    using r = t.lend();
+    let missing = 7u32;
+    if lookup(r, 0usize, &missing) == 5u32 && lookup(r, 2usize, &missing) == 7u32 {
+        lookup(r, 1usize, &missing)
+    } else { 0u32 }
+}

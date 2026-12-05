@@ -1873,31 +1873,43 @@ impl<'a> Lw<'a> {
                     .skip_while(|c| c.kind() != K::Dot)
                     .find(|c| c.kind() == K::Ident)
                     .ok_or_else(|| ny(e.span(), "here", "a field of a tuple"))?;
-                match self.place(base)? {
-                    Place::Loc(x) => Ok(Place::Field(x, field.text(self.text).to_string())),
-                    parent @ Place::Field(..) if self.held_by_shared(&parent).is_some() => {
-                        // Core fields start at a local. Reborrow the intermediate
-                        // field from its already-shared root without copying it.
-                        self.check_use(&parent, Use::Read, base.span())?;
-                        let alias = self.fresh_name();
-                        self.emit_place_hold(
-                            alias.clone(),
-                            parent,
-                            Mode::Shr,
-                            base.text(self.text),
-                            base,
-                            base.span(),
-                        );
-                        Ok(Place::Field(alias, field.text(self.text).to_owned()))
-                    }
-                    _ => Err(ny(e.span(), "a field of a field", "a field of a field")),
-                }
+                let root = self.projection_root(base, || {
+                    ny(e.span(), "a field of a field", "a field of a field")
+                })?;
+                Ok(Place::Field(root, field.text(self.text).to_owned()))
             }
             _ => Err(ny(
                 e.span(),
                 "not a place",
                 "a borrow of a value that is not a place",
             )),
+        }
+    }
+
+    /// Core field and element projections start at a local. Reborrow an
+    /// intermediate part of an already shared place at its original address.
+    fn projection_root(
+        &mut self,
+        base: Node<'a>,
+        unsupported: impl FnOnce() -> Box<Diagnostic>,
+    ) -> R<String> {
+        let place = self.place(base)?;
+        match place {
+            Place::Loc(root) => Ok(root),
+            Place::Field(..) | Place::Elem(..) if self.held_by_shared(&place).is_some() => {
+                self.check_use(&place, Use::Read, base.span())?;
+                let alias = self.fresh_name();
+                self.emit_place_hold(
+                    alias.clone(),
+                    place,
+                    Mode::Shr,
+                    base.text(self.text),
+                    base,
+                    base.span(),
+                );
+                Ok(alias)
+            }
+            _ => Err(unsupported()),
         }
     }
 
@@ -1929,13 +1941,9 @@ impl<'a> Lw<'a> {
         ) {
             return Err(ny(base.span(), "here", "indexing through an accessor"));
         }
-        let Place::Loc(name) = self.place(*base)? else {
-            return Err(ny(
-                base.span(),
-                "here",
-                "indexing a place other than a local",
-            ));
-        };
+        let name = self.projection_root(*base, || {
+            ny(base.span(), "here", "indexing a place other than a local")
+        })?;
         if index.kind() != K::RangeExpr {
             return Ok(Place::Elem(Root::Loc(name), self.index_value(*index)?));
         }
