@@ -59,6 +59,7 @@ private def stmtQueries : Stmt → List Query
   | .var _ t => typeQueries t
   | .assign _ r => rvalQueries r
   | .caseE o arms => operandQueries o ++ armQueries arms
+  | .casePlace _ _ arms => armQueries arms
   | .loop _ b => stmtQueries b
   | .ret o _ => operandQueries o
   | .holdCall _ n args _ _ => ⟨.function n,[]⟩ :: args.flatMap argQueries
