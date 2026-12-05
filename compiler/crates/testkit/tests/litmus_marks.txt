@@ -142,7 +142,7 @@ type-numeric/nested-accessor.reject.prvb:13 P0307: stopped: P0217 on line 7
 type-numeric/no-saturating-right.reject.prvb:5 P0203: reported
 type-numeric/no-saturating-shift.reject.prvb:5 P0203: reported
 type-numeric/optional-bound.reject.prvb:9 P0206: reported
-type-numeric/permission-field.reject.prvb:9 P0310: not yet: proof or permission fields in a source struct
+type-numeric/permission-field.reject.prvb:9 P0310: not yet: an Alive field outside a runtime struct declared `!Discard`
 type-numeric/pointer-identity.reject.prvb:8 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 type-numeric/pointer-order.reject.prvb:6 P0200: reported
 type-numeric/remainder-assignment.reject.prvb:7 P0312: reported

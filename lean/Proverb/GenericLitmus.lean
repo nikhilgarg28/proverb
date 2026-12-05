@@ -628,6 +628,42 @@ private def indexedPermission (matching : Bool) : Program := {
   | .error e => e.startsWith "exchange: pack box: field own holds"
   | .ok _ => false
 
+private def permissionFieldRoundTrip (borrowed : Bool) : Program := Id.run do
+  let key := tv "k"
+  let owned := Ty.perm "Token" (Term.app (.const "std::lifetime::exclusive contribution") key)
+  let holder := Ty.apply "Envelope" [] [key]
+  let build : FnDecl := {
+    name := "build", lparams := ["k"], ret := holder,
+    needs := [{name := "permission", mode := .val, ty := owned}], body := some (blk [
+      .var "envelope" holder, .unpack "envelope",
+      .assign (.field "envelope" "data") (.use (.nat 42)),
+      .put (.field "envelope" "permission") "permission",
+      .pack "envelope", .ret (mv "envelope") []]) }
+  let extract : FnDecl := {
+    name := "extract", ret := u32, lparams := ["k"],
+    params := [{name := "envelope", mode := if borrowed then .shr else .val, ty := holder}],
+    gives := [("permission", owned)], body := some (blk [
+      .destruct "envelope", .take "permission" (.field "envelope" "permission"),
+      letv "data" u32 (.use (.copy (.field "envelope" "data"))),
+      .end_ "envelope", .ret (mv "data") ["permission"]]) }
+  let closed := Ty.perm "Token" (Term.app (.const "std::lifetime::exclusive contribution") (.const "envelope key"))
+  let mint : FnDecl := {
+    name := "mintEnvelope", resourceStep := true, trusted := some "fixture supplies one permission",
+    gives := [("permission", closed)] }
+  let redeem : FnDecl := {
+    name := "redeemEnvelope", resourceStep := true, trusted := some "fixture consumes one permission",
+    needs := [{ name := "permission", mode := .val, ty := closed }] }
+  let main : FnDecl := {
+    name := "main", ret := u32, body := some (if borrowed then .ret (.nat 42) [] else blk [
+      .step "mintEnvelope" [] ["input"],
+      letv "box" (.apply "Envelope" [] [.const "envelope key"]) (.call "build" [] [.own "input"] []),
+      letv "data" u32 (.call "extract" [.val (mv "box")] [] ["output"]),
+      .step "redeemEnvelope" [.own "output"] [], .ret (mv "data") []]) }
+  let shape : GenericStructDecl := {
+    indices := ["k"], definition := {
+      name := "Envelope", linear := true, fields := [("data", u32), ("permission", owned)] } }
+  return {perms := [("Token", true)], genericStructs := [shape], fns := [build, extract, mint, redeem, main]}
+
 private def resourceStepProgram (ordinary : Bool) (hasEffect : Bool) : Program :=
   let base := sharedLifetime false
   let permit := Ty.perm "Token" (.app (.const "std::lifetime::exclusive contribution") (tv "key"))
@@ -843,6 +879,10 @@ def tests : List Test := ([32,64].flatMap fun width => [
     accept := false, prog := permissionTransfer .wrongIndex },
   { name := "an erased resource step cannot abandon a returned linear permission", rule := "core.check.return",
     accept := false, prog := permissionTransfer .leaveOwned },
+  { name := "an owned permission crosses a call in an aggregate field", rule := "perm.fields",
+    accept := true, prog := permissionFieldRoundTrip false, run := some (.returned "42") },
+  { name := "a shared aggregate cannot be consumed to extract its permission", rule := "core.check.take",
+    accept := false, prog := permissionFieldRoundTrip true },
   { name := "a scoped mutable reference writes through to its exclusive parent", rule := "life.lend.final",
     accept := true, prog := mutableLifetime .write, run := some (.returned "42") },
   { name := "mutable lending requires an exclusive parent hold", rule := "core.check.enter",

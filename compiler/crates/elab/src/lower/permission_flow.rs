@@ -1,5 +1,5 @@
 //! Lower the ownership context of source resource steps to Core's `L`.
-use super::{Generic, K, Lw, Names, Node, R, RVal, exprs, first_expr, ny};
+use super::{Generic, K, Lw, Names, Node, Place, R, RVal, exprs, first_expr, ny};
 use proverb_core::{LArg, Mode, Operand, Param, Stmt, Ty};
 use proverb_syntax::{Diagnostic, Span};
 use proverb_types::FnId;
@@ -95,10 +95,21 @@ impl<'a> Lw<'a> {
     }
 
     pub(super) fn emit_return(&mut self, value: Operand, at: Span) -> R<()> {
-        let mut returned = Vec::new();
+        self.emit_return_with(value, at, Vec::new())
+    }
+
+    pub(super) fn return_permission(&mut self, value: Node<'a>) -> R<()> {
+        let expected = self.tys.names.lifetime_gives[&self.current][0].ty.clone();
+        let name = self.owned_permission(value, &expected)?;
+        self.release(0, value.span(), false)?;
+        self.returning(value.span())?;
+        self.emit_return_with(Operand::Unit, value.span(), vec![name])
+    }
+
+    fn emit_return_with(&mut self, value: Operand, at: Span, mut returned: Vec<String>) -> R<()> {
         if self.tracks_permissions {
             if let Some(gives) = self.tys.names.lifetime_gives.get(&self.current) {
-                for param in gives {
+                for param in gives.iter().skip(returned.len()) {
                     let Some(permission) = newest(&self.resource_permissions, |held| {
                         held.ty == param.ty && held.mode == Mode::Val
                     }) else {
@@ -140,14 +151,23 @@ impl<'a> Lw<'a> {
         Ok(())
     }
 
-    fn remove_resource_permission(&mut self, name: &str) {
+    pub(super) fn remove_resource_permission(&mut self, name: &str) {
         self.resource_permissions.retain(|param| param.name != name);
+    }
+
+    pub(super) fn record_permission(&mut self, name: String, ty: Ty) {
+        self.resource_permissions.push(Param {
+            name,
+            ty,
+            mode: Mode::Val,
+        });
     }
 
     pub(super) fn contract_call(
         &mut self,
         expression: Node<'a>,
         binds: Option<Node<'a>>,
+        ordinary_result: Option<String>,
     ) -> R<RVal> {
         let (call, arguments) = if expression.kind() == K::WithPerms {
             (
@@ -170,7 +190,21 @@ impl<'a> Lw<'a> {
                 "permission arguments or bindings without a directly named call",
             ));
         }
-        self.call(call, arguments, binds)
+        self.call(call, arguments, binds, ordinary_result)
+    }
+
+    pub(super) fn bind_permission_call(
+        &mut self,
+        value: Node<'a>,
+        binds: Option<Node<'a>>,
+        name: String,
+    ) -> R<()> {
+        let result = self.contract_call(value, binds, Some(name))?;
+        if result != RVal::Use(Operand::Unit) {
+            let unit = self.temp(Ty::Unit);
+            self.emit(Stmt::Assign(Place::Loc(unit), result));
+        }
+        Ok(())
     }
 
     pub(super) fn resource_call(
@@ -179,8 +213,10 @@ impl<'a> Lw<'a> {
         call: Node<'a>,
         arguments: Option<Node<'a>>,
         binds: Option<Node<'a>>,
+        ordinary_result: Option<String>,
     ) -> R<()> {
-        let (passed, outputs) = self.call_permissions(id, call, arguments, binds)?;
+        let (passed, outputs) =
+            self.call_permissions(id, call, arguments, binds, ordinary_result)?;
         self.emit(Stmt::Step(self.tys.names.fns[&id].clone(), passed, outputs));
         Ok(())
     }
@@ -191,10 +227,27 @@ impl<'a> Lw<'a> {
         call: Node<'a>,
         arguments: Option<Node<'a>>,
         binds: Option<Node<'a>>,
+        ordinary_result: Option<String>,
     ) -> R<(Vec<LArg>, Vec<String>)> {
         let names = self.tys.names;
+        let ordinary = names
+            .ordinary_permissions
+            .get(&id)
+            .copied()
+            .unwrap_or_default();
+        if ordinary.output != ordinary_result.is_some() {
+            return Err(ny(
+                call.span(),
+                "this result",
+                "a permission result without a consuming binding",
+            ));
+        }
         if !self.tracks_permissions {
-            if transfers(names, id) || arguments.is_some() || binds.is_some() {
+            if transfers(names, id)
+                || ordinary.inputs != 0
+                || arguments.is_some()
+                || binds.is_some()
+            {
                 return Err(ny(
                     call.span(),
                     "this call",
@@ -226,8 +279,8 @@ impl<'a> Lw<'a> {
                 .tree
                 .node(target.node);
             for (written, clause, covered) in [
-                (arguments, K::Needs, needs.len()),
-                (binds, K::Gives, gives.len()),
+                (arguments, K::Needs, needs.len() - ordinary.inputs),
+                (binds, K::Gives, gives.len() - usize::from(ordinary.output)),
             ] {
                 let total = source
                     .child(clause)
@@ -247,10 +300,22 @@ impl<'a> Lw<'a> {
             }
         }
         let substitution = self.lifetime_substitution(id, call, needs)?;
+        let ordinary_arguments = if ordinary.inputs == 0 {
+            Vec::new()
+        } else {
+            call.child(K::Args).map(exprs).unwrap_or_default()
+        };
+        if ordinary_arguments.len() != ordinary.inputs {
+            return Err(ny(
+                call.span(),
+                "these arguments",
+                "a mixed data and permission argument list",
+            ));
+        }
         let explicit = arguments.map(exprs);
         if explicit
             .as_ref()
-            .is_some_and(|args| args.len() != needs.len())
+            .is_some_and(|args| args.len() != needs.len() - ordinary.inputs)
         {
             return Err(ny(
                 call.span(),
@@ -261,7 +326,12 @@ impl<'a> Lw<'a> {
         let mut passed = Vec::<LArg>::with_capacity(needs.len());
         for (index, need) in needs.iter().enumerate() {
             let expected = substitution.ty(&need.ty);
-            let supplied = explicit.as_ref().map(|args| args[index]);
+            let supplied = ordinary_arguments.get(index).copied().or_else(|| {
+                explicit
+                    .as_ref()?
+                    .get(index.checked_sub(ordinary.inputs)?)
+                    .copied()
+            });
             let selected =
                 self.resource_argument(need.mode, &expected, supplied, &passed, call.span())?;
             passed.push(argument(need.mode, selected));
@@ -271,7 +341,7 @@ impl<'a> Lw<'a> {
             .flat_map(|n| n.children())
             .filter(|n| matches!(n.kind(), K::Ident | K::Underscore))
             .collect();
-        if binds.is_some() && named.len() != gives.len() {
+        if binds.is_some() && named.len() != gives.len() - usize::from(ordinary.output) {
             return Err(ny(
                 call.span(),
                 "these results",
@@ -280,7 +350,15 @@ impl<'a> Lw<'a> {
         }
         let mut outputs = Vec::with_capacity(gives.len());
         for (index, result) in gives.iter().enumerate() {
-            let name = if let Some(bind) = named.get(index).filter(|b| b.kind() == K::Ident) {
+            let name = if index == 0
+                && let Some(name) = &ordinary_result
+            {
+                name.clone()
+            } else if let Some(bind) = index
+                .checked_sub(usize::from(ordinary.output))
+                .and_then(|at| named.get(at))
+                .filter(|b| b.kind() == K::Ident)
+            {
                 self.declare(bind.index(), bind.text(self.text))
             } else {
                 format!("$alive {}", self.fresh_name())
@@ -303,6 +381,11 @@ impl<'a> Lw<'a> {
         passed: &[LArg],
         at: Span,
     ) -> R<String> {
+        if mode == Mode::Val
+            && let Some(field) = explicit.filter(|n| n.kind() == K::FieldExpr)
+        {
+            return self.owned_permission(field, expected);
+        }
         let explicit_name = explicit
             .map(|node| {
                 let (place, written) = if node.kind() == K::RefExpr {

@@ -297,3 +297,20 @@ This supports the contract channel for `Alive`. The ordinary argument,
 field and result channel, control-flow joins for transferred permissions,
 resource-token operations, first-class End evidence, executable owned
 reclaim and general `Fungible` evidence remain open.
+
+### 2026-12-04, ordinary Alive values and permission fields
+
+The canonical `Alive(k)` permission now retains its key in source types.
+A runtime struct declared `!Discard` can hold it. Construction uses Core
+`put` and `pack`; destructuring and moving a field use `take`. A vacant
+permission field can be refilled. The permission survives aggregate
+arguments and results. Release specialization retains the field's index
+for its Core recheck, and both profiles omit the field from runtime storage.
+
+Free functions and erased resource steps can also take direct `Alive`
+arguments and return an owned `Alive` result. These positions use the same
+Core permission transfers as contracts while remaining ordinary positions
+in source. This slice supports straight-line code, separate permission
+argument lists and direct result bindings. Mixed data and permission
+arguments, other resource-defined permissions, standalone End proofs,
+owned lending and reclaim, and generic resource witnesses remain open.
