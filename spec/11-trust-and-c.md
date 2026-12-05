@@ -9,12 +9,38 @@ the compiler; the `Static` fact of literals and constants
 `release` of a `static mut` ([static.mut](03-values-and-places.md)); the
 memory primitives ([mem.trusted](09-memory.md)); the lifetime rules
 ([life.rules](10-lifetimes.md)) if the program uses that library; and the
-trusted C declarations the program imports.
+trusted C declarations the program imports. Under RFC 0011 it also includes
+the propositions explicitly assumed by admitted trusted bodies.
 
 r[trust.no-assume]
-There is no `assume`, and no way to assert an unproved fact in Proverb code.
-Outside `std`, the only place a programmer states something unchecked is
-the declaration of an imported C function.
+Ordinary Proverb bodies cannot introduce an unchecked proposition. RFC 0011
+proposes the following exception inside an explicitly trusted function.
+
+r[trust.assume.local]
+In a function with a written body and an explicit `trusted "reason"` marker,
+`assume!(P)` is an expression of type `@(P)` when `P : Prop`.
+`assume!(_)` uses the expected proof type at the expression and is an error
+if it does not determine the proposition. The innermost enclosing function
+declaration must itself have the marker. The use must be in its body.
+Headers and contracts are outside it. A closure or nested function has its
+own body and cannot inherit the marker. Macro expansion checks authority
+at the expanded use site. The resulting ordinary
+proof captures the values in scope at this point and erases. The marker
+alone introduces no proof of a guarantee and changes no ownership,
+resource, initialization, totality or call-checking rule.
+
+r[trust.assume.report]
+Core admission checks each assumption against its enclosing trusted body,
+the proposition at that program point and the proof that uses it. Every
+admitted site contributes its declaration and package identity, written
+reason, proposition and source location to the compiler's trust report,
+including sites in unused checked bodies. Recover ownership and the reason
+from the admitted unit and declaration, and the proposition from its checked
+site. A build must reject inconsistent or missing provenance when reading a
+cached certificate. Keep the record through caching,
+specialization and erasure. A consumer can apply its dependency policy to
+the reported origin. Calling a trusted function exposes its checked public
+contract and confers no authority to introduce assumptions in the caller.
 
 ## Importing C
 
