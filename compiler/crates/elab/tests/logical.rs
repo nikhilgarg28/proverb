@@ -508,6 +508,51 @@ fn standard_aggregate_selection_follows_field_types_and_constructor_owners() {
 }
 
 #[test]
+fn reachable_standard_inherent_methods_check_their_own_callees() {
+    let app = "use std::boards::Sample;
+        fn main() -> u32 { Sample { value: 42 }.reading() }";
+    let library = "pub struct Sample { pub value: u32 }
+        impl Sample {
+            pub fn reading(self) -> u32 { self.raw() }
+            fn raw(self) -> u32 { self.value }
+            pub fn unused(self) -> (r: u32) gives(@(r === 0)) { 42 }
+        }";
+    let run = |library: &str| {
+        let mut packages = proverb_resolve::with_std(PackageSource::from_example(app));
+        packages
+            .iter_mut()
+            .find(|p| p.standard)
+            .unwrap()
+            .files
+            .push(("boards/samples.prvb".into(), library.into()));
+        let resolved = resolve(packages);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let elab = proverb_elab::elaborate(&resolved, &checked, 1);
+        let diagnostics = elab.render(&resolved);
+        (elab, diagnostics)
+    };
+    let (elab, diagnostics) = run(library);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&elab.program).unwrap();
+    assert!(
+        !elab
+            .program
+            .fns
+            .iter()
+            .any(|f| f.name.ends_with("::unused"))
+    );
+    let (wrong, diagnostics) = run(&library.replace("self.raw()", "self.unused()"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&wrong.program).unwrap_err();
+    assert_eq!(
+        error,
+        "std::boards::Sample::unused: at return, cannot prove (eq 42 0)"
+    );
+}
+
+#[test]
 fn declared_propositions_construct_and_match_checked_proofs() {
     let source = include_str!("generic-proposition-proofs.prvb");
     let (core, diagnostics) = elaborate(source);

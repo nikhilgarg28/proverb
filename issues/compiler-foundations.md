@@ -171,3 +171,10 @@ prepared type for its fields, enum payloads and local variables in Rust Core.
 A source fixture reads both kinds of payload in a generic function and
 dispatches on the shipped `std::cmp::Ordering`. Selecting std trait
 implementations and their supertrait evidence is still open.
+
+A call to an inherent std method now selects the actual method identified
+by type checking. Its body can call another inherent method, including a
+private helper in the same module. Uncalled methods remain outside the
+selected program. The source regression makes an invalid method reachable
+through a public wrapper and checks that its own false guarantee is diagnosed.
+Trait implementations and supertrait evidence still require separate work.
