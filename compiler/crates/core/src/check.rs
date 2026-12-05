@@ -107,6 +107,8 @@ struct Hold {
     mode: Mode,
     /// the places the hold keeps, each with the mode it keeps it by
     keeps: Vec<(IPlace, Mode)>,
+    /// Symbolic values of index locals at acquisition.
+    indices: Vec<(Name, TermId)>,
     permissions: Vec<(Name, Mode)>,
     /// for a hold of a path: the path, which a hold of mode `&mut` writes
     /// back at its release
@@ -660,6 +662,39 @@ impl<'a, 'p> Cx<'a, 'p> {
         }
     }
 
+    fn capture_indices(&mut self, s: &Sym, keeps: &[(IPlace, Mode)]) -> Chk<Vec<(Name, TermId)>> {
+        let mut indices = Vec::new();
+        for &(place, _) in keeps {
+            if let IPlace::Part(id) = place {
+                let part = self.lists.part(id);
+                for ix in std::iter::once(part.lo).chain(part.hi) {
+                    if let IIx::Loc(name) = ix
+                        && !indices.iter().any(|(n, _)| *n == name)
+                    {
+                        indices.push((name, self.ix_term(s, ix)?));
+                    }
+                }
+            }
+        }
+        Ok(indices)
+    }
+
+    fn place_index(
+        &mut self,
+        s: &Sym,
+        ix: IIx,
+        captured: Option<&[(Name, TermId)]>,
+    ) -> Chk<TermId> {
+        match (ix, captured) {
+            (IIx::Loc(x), Some(indices)) => indices
+                .iter()
+                .find(|(n, _)| *n == x)
+                .map(|(_, value)| *value)
+                .ok_or_else(|| format!("index {} missing from captured hold", self.n(x))),
+            _ => self.ix_term(s, ix),
+        }
+    }
+
     /// The length of an array or slice whose content is `t`.
     fn len_term(&mut self, ty: TyId, t: TermId) -> Chk<TermId> {
         match self.st.ty_node(ty) {
@@ -821,7 +856,13 @@ impl<'a, 'p> Cx<'a, 'p> {
     /// core.check.call.part: after a part of a place is passed by `&mut`, or
     /// released from a hold of mode `&mut`, its content is `v`. A field of a
     /// whole struct, an element and a range update the whole's term.
-    fn update_part(&mut self, s: &mut Sym, p: IPlace, v: TermId) -> Chk<()> {
+    fn update_part(
+        &mut self,
+        s: &mut Sym,
+        p: IPlace,
+        v: TermId,
+        captured: Option<&[(Name, TermId)]>,
+    ) -> Chk<()> {
         match p {
             IPlace::Loc(x) => {
                 let local = self.local(s, x)?;
@@ -868,7 +909,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     return Err(format!("{} is never changed", self.place(p)));
                 };
                 let (_, t) = self.whole_root(s, part.root)?;
-                let lo = self.ix_term(s, part.lo)?;
+                let lo = self.place_index(s, part.lo, captured)?;
                 let t = match part.hi {
                     None => {
                         let u = self.st.konst(UPDATE);
@@ -877,7 +918,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                         self.st.app(u, v)
                     }
                     Some(hi) => {
-                        let hi = self.ix_term(s, hi)?;
+                        let hi = self.place_index(s, hi, captured)?;
                         let u = self.st.konst(SPLICE);
                         let u = self.st.app(u, t);
                         let u = self.st.app(u, lo);
@@ -894,7 +935,13 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     /// core.check.apart: whether two places may share storage, given what is
     /// known.
-    fn overlaps(&mut self, s: &Sym, p: IPlace, q: IPlace) -> bool {
+    fn overlaps(
+        &mut self,
+        s: &Sym,
+        p: IPlace,
+        q: IPlace,
+        captured: Option<&[(Name, TermId)]>,
+    ) -> bool {
         if self.lists.root(p) != self.lists.root(q) {
             return false;
         }
@@ -902,16 +949,20 @@ impl<'a, 'p> Cx<'a, 'p> {
             (IPlace::Field(_, f), IPlace::Field(_, g)) => f == g,
             (IPlace::Part(a), IPlace::Part(b)) => {
                 let (a, b) = (self.lists.part(a), self.lists.part(b));
-                match (a.hi, b.hi) {
-                    (None, None) => !self.proved2(s, NE, a.lo, b.lo),
+                let a_lo = self.ix_term(s, a.lo).ok();
+                let b_lo = self.place_index(s, b.lo, captured).ok();
+                let a_hi = a.hi.map(|hi| self.ix_term(s, hi).ok());
+                let b_hi = b.hi.map(|hi| self.place_index(s, hi, captured).ok());
+                match (a_hi, b_hi) {
+                    (None, None) => !self.proved2(s, NE, a_lo, b_lo),
                     (None, Some(hi)) => {
-                        !(self.proved2(s, LT, a.lo, b.lo) || self.proved2(s, LE, hi, a.lo))
+                        !(self.proved2(s, LT, a_lo, b_lo) || self.proved2(s, LE, hi, a_lo))
                     }
                     (Some(hi), None) => {
-                        !(self.proved2(s, LT, b.lo, a.lo) || self.proved2(s, LE, hi, b.lo))
+                        !(self.proved2(s, LT, b_lo, a_lo) || self.proved2(s, LE, hi, b_lo))
                     }
                     (Some(h1), Some(h2)) => {
-                        !(self.proved2(s, LE, h1, b.lo) || self.proved2(s, LE, h2, a.lo))
+                        !(self.proved2(s, LE, h1, b_lo) || self.proved2(s, LE, h2, a_lo))
                     }
                 }
             }
@@ -920,9 +971,9 @@ impl<'a, 'p> Cx<'a, 'p> {
     }
 
     /// Whether `op i j` is proved of two indices; not if either is not one.
-    fn proved2(&mut self, s: &Sym, op: Name, i: IIx, j: IIx) -> bool {
-        match (self.ix_term(s, i), self.ix_term(s, j)) {
-            (Ok(a), Ok(b)) => {
+    fn proved2(&mut self, s: &Sym, op: Name, i: Option<TermId>, j: Option<TermId>) -> bool {
+        match (i, j) {
+            (Some(a), Some(b)) => {
                 let goal = self.st.mk2(op, a, b);
                 self.provable(&s.facts, goal)
             }
@@ -961,7 +1012,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 ));
             }
             for &(p, m) in &h.keeps {
-                if self.overlaps(s, q, p) {
+                if self.overlaps(s, q, p, Some(&h.indices)) {
                     if m == Mode::Mut {
                         return Err(format!(
                             "{} is held by &mut while {} lasts, and is used only through {}",
@@ -1181,7 +1232,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 match self.read_fc(s, p)? {
                     FC::Whole(t) => {
                         let v = self.fresh()?;
-                        self.update_part(s, p, v)?;
+                        self.update_part(s, p, v, None)?;
                         self.m.push((name, t));
                         self.m.push((fin, v));
                         self.muts.push(p);
@@ -1250,7 +1301,7 @@ impl<'a, 'p> Cx<'a, 'p> {
         for &p in &muts {
             let mut n = 0;
             for &q in &all {
-                if self.overlaps(s, p, q) {
+                if self.overlaps(s, p, q, None) {
                     n += 1;
                 }
             }
@@ -2990,7 +3041,9 @@ impl<'a, 'p> Cx<'a, 'p> {
                     ty,
                     c: Content::Flat(FC::Whole(t)),
                 });
+                let indices = self.capture_indices(s, &[(p, m)])?;
                 s.holds.push(Hold {
+                    indices,
                     name: x,
                     mode: m,
                     keeps: vec![(p, m)],
@@ -3014,10 +3067,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 // core.check.accessor
                 let args = lists.args(*args);
                 let largs = lists.largs(*largs);
-                let (r, ty, finals) =
-                    self.check_call(s, *f, args, largs, lists.names(*binds), CallKind::Accessor)?;
-                let mode = self.sig_of(*f)?.ret_mode;
-                let keeps = args
+                let keeps: Vec<_> = args
                     .iter()
                     .filter_map(|a| match a {
                         IArg::Shr(p) => Some((*p, Mode::Shr)),
@@ -3025,6 +3075,10 @@ impl<'a, 'p> Cx<'a, 'p> {
                         IArg::Val(_) => None,
                     })
                     .collect();
+                let indices = self.capture_indices(s, &keeps)?;
+                let (r, ty, finals) =
+                    self.check_call(s, *f, args, largs, lists.names(*binds), CallKind::Accessor)?;
+                let mode = self.sig_of(*f)?.ret_mode;
                 let permissions = largs
                     .iter()
                     .filter(|(_, m)| *m != Mode::Val)
@@ -3039,6 +3093,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     c: Content::Flat(FC::Whole(r)),
                 });
                 s.holds.push(Hold {
+                    indices,
                     name: *x,
                     mode,
                     keeps,
@@ -3106,7 +3161,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     && let Some(t) = content
                 {
                     match h.path {
-                        Some(p) => self.update_part(s, p, t)?,
+                        Some(p) => self.update_part(s, p, t, Some(&h.indices))?,
                         None => {
                             for f in h.finals {
                                 let fact =
@@ -3204,7 +3259,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     // Only the reference can reach the referent now. Its
                     // prior value says nothing about the restored place.
                     let unknown = self.fresh()?;
-                    self.update_part(s, IPlace::Loc(parent), unknown)?;
+                    self.update_part(s, IPlace::Loc(parent), unknown, None)?;
                 }
                 s.g.push(Local {
                     name: v,

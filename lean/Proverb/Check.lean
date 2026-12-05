@@ -53,6 +53,8 @@ structure Hold where
   mode : Mode
   /-- the places the hold keeps, each with the mode it keeps it by -/
   keeps : List (Place × Mode)
+  /-- Index values at acquisition, even if their source locals later change. -/
+  indices : List (String × Term) := []
   permissions : List (String × Mode) := []
   /-- for a hold of a path: the path, which a hold of mode `&mut` writes
   back at its release -/
@@ -214,6 +216,25 @@ def ixTerm (s : Sym) : Ix → Chk Term
       | .flat (.whole t) => pure t
       | _ => err s!"the index {y} is not whole"
 
+def captureIndices (s : Sym) (places : List (Place × Mode)) : Chk (List (String × Term)) := do
+  let mut captured := []
+  for (p, _) in places do
+    let indices := match p with
+      | .elem _ i => [i]
+      | .range _ lo hi => [lo, hi]
+      | _ => []
+    for i in indices do
+      if let .loc name := i then
+        unless (captured.lookup name).isSome do
+          captured := (name, ← ixTerm s i) :: captured
+  return captured
+
+def heldIndex (captured : List (String × Term)) : Ix → Chk Term
+  | .lit n => pure (.nat n)
+  | .loc x => match captured.lookup x with
+    | some t => pure t
+    | none => err s!"index {x} missing from captured hold"
+
 /-- The length of an array or slice whose content is `t`. -/
 def lenTerm : Ty → Term → Chk Term
   | .array _ n, _ => pure (.nat n)
@@ -310,7 +331,8 @@ def Ty.mentions (x : String) : Ty → Bool
 /-- core.check.call.part: after a part `p` of a place is passed by `&mut`
 (or released from a hold of mode `&mut`), its content is `v`. A field of a
 whole struct, an element and a range update the whole's term. -/
-def updatePart (prog : Program) (s : Sym) (p : Place) (v : Term) : Chk Sym :=
+def updatePart (prog : Program) (s : Sym) (p : Place) (v : Term)
+    (index : Ix → Chk Term := ixTerm s) : Chk Sym :=
   match p with
   | .loc x => do
       let (ty, content) ← getLocal s x
@@ -332,30 +354,32 @@ def updatePart (prog : Program) (s : Sym) (p : Place) (v : Term) : Chk Sym :=
       | _ => setFC prog s p (.whole v)
   | .elem (.loc x) i => do
       let (_, t) ← wholeRoot prog s (.loc x)
-      let it ← ixTerm s i
+      let it ← index i
       pure (setLocal s x (.flat (.whole (Term.app (Term.app (Term.app (.const "update") t) it) v))))
   | .range (.loc x) lo hi => do
       let (_, t) ← wholeRoot prog s (.loc x)
-      let l ← ixTerm s lo
-      let h ← ixTerm s hi
+      let l ← index lo
+      let h ← index hi
       pure (setLocal s x (.flat (.whole
         (Term.app (Term.app (Term.app (Term.app (.const "splice") t) l) h) v))))
   | _ => err s!"{repr p} is never changed"
 
 /-- core.check.apart: whether two places may share storage, given what is
 known. -/
-def overlaps (s : Sym) (p q : Place) : Bool :=
+def overlaps (s : Sym) (p q : Place) (rightIndex : Ix → Chk Term := ixTerm s) : Bool :=
   if p.root != q.root then false else
   let ix (i : Ix) : Option Term := (ixTerm s i).toOption
+  let held (i : Ix) := (rightIndex i).toOption
   let prov (t : Term) := Term.provable s.facts t
   let lt (a b : Option Term) := match a, b with | some x, some y => prov (Term.mk2 "lt" x y) | _, _ => false
   let le (a b : Option Term) := match a, b with | some x, some y => prov (Term.mk2 "le" x y) | _, _ => false
   match p, q with
   | .field _ f, .field _ g => f == g
   | .elem _ i, .elem _ j =>
-      !(match ix i, ix j with | some x, some y => prov (Term.mk2 "ne" x y) | _, _ => false)
-  | .elem _ i, .range _ lo hi | .range _ lo hi, .elem _ i => !(lt (ix i) (ix lo) || le (ix hi) (ix i))
-  | .range _ l1 h1, .range _ l2 h2 => !(le (ix h1) (ix l2) || le (ix h2) (ix l1))
+      !(match ix i, held j with | some x, some y => prov (Term.mk2 "ne" x y) | _, _ => false)
+  | .elem _ i, .range _ lo hi => !(lt (ix i) (held lo) || le (held hi) (ix i))
+  | .range _ lo hi, .elem _ i => !(lt (held i) (ix lo) || le (ix hi) (held i))
+  | .range _ l1 h1, .range _ l2 h2 => !(le (ix h1) (held l2) || le (held h2) (ix l1))
   | _, _ => true
 
 /-- core.check.hold: a use of `q` against a hold in force. A read is
@@ -365,7 +389,7 @@ def holdCheck (s : Sym) (q : Place) (reading : Bool) (exitAnchor : Option String
     if h.mutableLoan && q.root == h.name && exitAnchor != some h.name then
       err s!"{h.name} may only be used by the exit of its mutable lending scope"
     for (p, m) in h.keeps do
-      if overlaps s q p then
+      if overlaps s q p (heldIndex h.indices) then
         if m == .mut then
           err s!"{repr q} is held by &mut while {h.name} lasts, and is used only through {h.name}"
         else if !reading then
@@ -1004,7 +1028,7 @@ private def checkAccessor (env : Env) (s : Sym) (a : Aux) (x : String) (d : FnDe
   let permissions := largs.filterMap fun a => match a with
     | .shr k => some (k, Mode.shr) | .mut k => some (k, Mode.mut) | _ => none
   let s2 ← declareLocal s1 x ty (.flat (.whole r))
-  pure (some { s2 with holds := s2.holds ++ [{ name := x, mode := d.retMode, keeps := keeps, permissions := permissions, finals := finals }] }, a1)
+  pure (some { s2 with holds := s2.holds ++ [{ name := x, mode := d.retMode, keeps := keeps, indices := ← captureIndices s keeps, permissions := permissions, finals := finals }] }, a1)
 
 private def checkEnter (env : Env) (s : Sym) (a : Aux) (v x : String)
     (fn : FnDecl) (finish : String) (names : List String) : Chk (Option Sym × Aux) := do
@@ -1270,7 +1294,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       match ← readFC env.prog s p with
       | .whole t => do
           let s1 ← declareLocal s x ty (.flat (.whole t))
-          pure (some { s1 with holds := s1.holds ++ [{ name := x, mode := m, keeps := [(p, m)], path := some p }] }, a)
+          pure (some { s1 with holds := s1.holds ++ [{ name := x, mode := m, keeps := [(p, m)], indices := ← captureIndices s [(p,m)], path := some p }] }, a)
       | _ => err s!"hold {x}: {repr p} is not whole"
   | .holdCall x f args largs binds, s, a => do
       let some d := env.prog.fn? f | err s!"unknown function {f}"
@@ -1301,7 +1325,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let s1 := { s with G := s.G.filter (·.1 != x), holds := s.holds.filter (·.name != x) }
       let some t := (if h.mode == .mut then content else none) | pure (some s1, a)
       if let some p := h.path then
-        let s2 ← updatePart env.prog s1 p t
+        let s2 ← updatePart env.prog s1 p t (heldIndex h.indices)
         pure (some s2, a)
       else
         pure (some { s1 with facts := s1.facts ++ h.finals.map (·.substMany [("final result", t)]) }, a)
