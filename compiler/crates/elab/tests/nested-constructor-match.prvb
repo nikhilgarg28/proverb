@@ -1,0 +1,40 @@
+#[derive(Copy)] enum Reading { Value(u32), Missing }
+#[derive(Copy)] enum Message { Packet(u32, Reading), Empty }
+
+fn choose(input: Message, flag: bool) -> u32 {
+    let mut seen = false;
+    let value = match input {
+        Message::Packet(_, _) if { seen = flag; false } => 0u32,
+        Message::Packet(n, Reading::Value(_)) if { seen = !seen; false } => n,
+        Message::Packet(n, Reading::Missing) if seen => n,
+        Message::Packet(_, Reading::Value(_)) if seen => 21u32,
+        Message::Packet(_, _) => 7u32,
+        Message::Empty => 1u32,
+    };
+    value
+}
+
+enum Envelope { Payload(Option<u32>) }
+fn prelude(x: Envelope) -> u32 {
+    match { x } { Envelope::Payload(None) => 7, Envelope::Payload(_) => 42 }
+}
+
+fn full(x: Message, flag: bool) -> u32 {
+    match x {
+        Message::Packet(_, Reading::Missing) if flag => 7,
+        Message::Packet(n, Reading::Missing) => { prove(flag === false); n },
+        Message::Packet(n, Reading::Value(_)) => n,
+        Message::Empty => 0,
+    }
+}
+
+fn main() -> u32 {
+    if choose(Message::Packet(42, Reading::Missing), true) == 42 &&
+       choose(Message::Packet(42, Reading::Value(0)), true) == 7 &&
+       choose(Message::Packet(42, Reading::Value(0)), false) == 21 &&
+       choose(Message::Packet(42, Reading::Missing), false) == 7 &&
+       choose(Message::Empty, true) == 1 &&
+       full(Message::Packet(42, Reading::Missing), false) == 42 &&
+       full(Message::Packet(42, Reading::Value(1)), true) == 42 &&
+       prelude(Envelope::Payload(None)) == 7 { prelude(Envelope::Payload(Some(1u32))) } else { 0 }
+}

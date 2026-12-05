@@ -4501,7 +4501,15 @@ impl<'a> Lw<'a> {
                 returning,
             );
         }
-        if arms().any(|arm| arm.child(K::If).is_some()) {
+        let nested = arms().any(|arm| self.nested_tag_arm(arm));
+        if nested && place && !self.tys.copy(sty) {
+            return Err(ny(
+                scrut.span(),
+                "here",
+                "inspecting nested constructors in a non-Copy place",
+            ));
+        }
+        if nested || arms().any(|arm| arm.child(K::If).is_some()) {
             let value = self.operand(scrut)?;
             return self.ordered_enum_match(
                 e,

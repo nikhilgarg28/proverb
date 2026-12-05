@@ -542,6 +542,13 @@ fn standard_aggregates_keep_generic_field_types_across_both_profiles() {
 }
 
 #[test]
+fn nested_constructor_tests_preserve_guard_order() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/nested-constructor-match.prvb"
+    ));
+}
+
+#[test]
 fn divergence_and_erased_proof_inputs_execute_in_both_profiles_and_all_backends() {
     for source in [
         include_str!("../../elab/tests/generic-diverging-initializers.prvb"),

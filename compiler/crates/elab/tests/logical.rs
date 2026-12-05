@@ -5374,7 +5374,6 @@ fn a_nested_constructor_cannot_be_elaborated_as_a_fresh_binding() {
             match h { One::Intro(None) @ fact => _ }
         }";
     for (source, explanation) in [
-        (runtime, "nested constant or constructor pattern"),
         (logical, "nested logical match pattern"),
         (proposition, "nested proof witness pattern"),
     ] {
@@ -5382,6 +5381,9 @@ fn a_nested_constructor_cannot_be_elaborated_as_a_fresh_binding() {
         assert!(diagnostics.contains(explanation), "{diagnostics}");
     }
 
+    let (program, diagnostics) = elaborate(runtime);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&program.program).unwrap();
     // A parameter can shadow the prelude constructor. The nested spelling then binds.
     let shadowed = runtime.replace("read(x:", "read(None: bool, x:").replace(
         "read(Envelope::Payload(Some",

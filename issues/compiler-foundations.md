@@ -411,3 +411,13 @@ payload against a nested absent constructor could take the absent arm.
 Unsupported nested tests reject before Core emission. A local that shadows
 the constructor still binds normally. Executing general nested patterns and
 providing their refined arm evidence remain open.
+
+An owned enum value or a Copy enum place can now test the constructor of
+one payload field in each outer variant. Tests support both qualified tags
+and resolved bare constructors. The emitted inner case borrows the extracted
+field to inspect its tag. Guards run only for matching rows, once per
+candidate in source order. Both frontends recognize exhaustive unguarded
+coverage of that field, including a generic field instantiated with an enum.
+Tags in different fields or rows requiring a guard do not establish coverage.
+Borrowed payload projection, binding the contents of an inner constructor,
+and composing its equation for a named arm remain open.

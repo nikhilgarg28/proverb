@@ -4934,31 +4934,67 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// The variant a pattern takes, if it takes one with sub-patterns that
-    /// match every value.
-    fn covered_variant(&self, p: Node<'_>, subject: Kind) -> Option<usize> {
-        let p = if p.kind() == K::WitnessPat {
-            p.children().find(|c| is_pattern(c.kind()))?
-        } else {
-            p
+    fn variant_index(&self, pattern: Node<'_>, subject: Kind) -> Option<usize> {
+        if !matches!(pattern.kind(), K::TupleStructPat | K::PathPat | K::IdentPat) {
+            return None;
+        }
+        let name = pattern.children().filter(|c| c.kind() == K::Ident).last()?;
+        let Def::Variant(owner, index) = self.cx.reader.def(self.file, name.index())? else {
+            return None;
         };
-        match p.kind() {
-            K::TupleStructPat | K::PathPat | K::IdentPat => {
-                let subs_ok = p
-                    .children()
-                    .filter(|c| is_pattern(c.kind()))
-                    .all(|c| self.irrefutable(c));
-                if !subs_ok {
-                    return None;
-                }
-                let name = p.children().filter(|c| c.kind() == K::Ident).last()?;
-                let Def::Variant(owner, index) = self.cx.reader.def(self.file, name.index())?
-                else {
-                    return None;
-                };
-                matches!(subject, Kind::Adt(id, _) if id == owner).then_some(index as usize)
+        matches!(subject, Kind::Adt(id, _) if id == owner).then_some(index as usize)
+    }
+
+    /// Collect complete inner tags only when every sibling field in the row
+    /// is irrefutable. Coverage for two distinct fields cannot be pooled.
+    fn cover_payloads(&mut self, subject: Kind, rows: &[Node<'_>], covered: &mut [bool]) {
+        let Kind::Adt(owner, arguments) = subject else {
+            return;
+        };
+        let mut tags = FastMap::default();
+        for &row in rows {
+            let Some(outer) = self.variant_index(row, subject) else {
+                continue;
+            };
+            if covered[outer] {
+                continue;
             }
-            _ => None,
+            let mut constrained = row
+                .children()
+                .filter(|p| is_pattern(p.kind()))
+                .enumerate()
+                .filter(|(_, p)| !self.irrefutable(*p));
+            let Some((field, pat)) = constrained.next() else {
+                continue;
+            };
+            if constrained.next().is_some()
+                || !pat
+                    .children()
+                    .filter(|p| is_pattern(p.kind()))
+                    .all(|p| self.irrefutable(p))
+            {
+                continue;
+            }
+            let Some(&field_ty) = self.cx.sigs.adts[&owner].variants[outer].payload.get(field)
+            else {
+                continue;
+            };
+            let args = self.tys.list(arguments).to_vec();
+            let field_ty = self.tys.subst(field_ty, &args);
+            let kind = self.kind(field_ty);
+            let Some(tag) = self.variant_index(pat, kind) else {
+                continue;
+            };
+            let Kind::Adt(inner, _) = kind else { continue };
+            let adt = &self.cx.sigs.adts[&inner];
+            if adt.kind != AdtKind::Enum {
+                continue;
+            }
+            let seen = tags
+                .entry((outer, field))
+                .or_insert_with(|| vec![false; adt.variants.len()]);
+            seen[tag] = true;
+            covered[outer] = seen.iter().all(|b| *b);
         }
     }
 
@@ -4967,6 +5003,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .iter()
             .filter(|a| a.child(K::If).is_none())
             .filter_map(|a| a.children().find(|c| is_pattern(c.kind())))
+            .filter_map(|p| {
+                if p.kind() == K::WitnessPat {
+                    p.children().find(|c| is_pattern(c.kind()))
+                } else {
+                    Some(p)
+                }
+            })
             .collect();
         if unguarded.iter().any(|p| self.irrefutable(*p)) {
             return;
@@ -5005,12 +5048,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     K::False => Some(1),
                     _ => None,
                 })
+            } else if p
+                .children()
+                .filter(|child| is_pattern(child.kind()))
+                .all(|child| self.irrefutable(child))
+            {
+                self.variant_index(p, subject)
             } else {
-                self.covered_variant(p, subject)
+                None
             };
             if let Some(index) = index {
                 covered[index] = true;
             }
+        }
+        if covered.contains(&false) {
+            self.cover_payloads(subject, &unguarded, &mut covered);
         }
         let missing: Vec<String> = variants
             .into_iter()
