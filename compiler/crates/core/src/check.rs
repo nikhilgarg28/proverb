@@ -1354,6 +1354,9 @@ impl<'a, 'p> Cx<'a, 'p> {
         kind: CallKind,
     ) -> Chk<(TermId, TyId, Vec<TermId>)> {
         let callee = self.sig_of(f)?;
+        if callee.requires_certificate && !self.sig.checks_requirements {
+            return Err("call requires a checked typed requirement certificate".into());
+        }
         if callee.resource_step != (kind == CallKind::ResourceStep) {
             return Err("an erased resource step must call a resource-step declaration".into());
         }

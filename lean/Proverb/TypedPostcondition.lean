@@ -339,6 +339,10 @@ private def checkWithRequirements (env : Lean.Environment) (definitions : List P
   let some post := f.typedPostcondition | pure ()
   let (conditionType,goal) ← obligationWithRequirements functions f post parameters genericFns program bounds requirements
   let p := {program with fns := functions,genericFns}
+  if let some predicate := requirements.lookup f.name then
+    let (_,domains,_) ← contractScope p f parameters bounds
+    let signature := domains.foldr ProofKernel.Term.pi (.sort 0)
+    ProofKernel.check env {definitions, term := predicate, type := signature}
   let scope ← scope p parameters bounds
   let close (t : LTerm) := scope.domains.foldr ProofKernel.Term.lam t
   let condition ← applyEvidence p {parameters,bounds} scope.models scope.evidence post post.condition
@@ -374,10 +378,6 @@ def checkOrdinaryRequirements (env : Lean.Environment) (p : Program)
     unless f.typedPostcondition.isSome && f.linkage == .internal && f.body.isSome &&
         f.trusted.isNone && f.intrinsic.isNone && !f.resourceStep do
       throw "typed requirements: every function in the group needs a checked internal body"
-    if let some predicate := requirements.lookup f.name then
-      let (_,domains,_) ← contractScope p f [] []
-      let signature := domains.foldr ProofKernel.Term.pi (.sort 0)
-      ProofKernel.check env {definitions := p.logicalDefinitions, term := predicate, type := signature}
     checkWithRequirements env p.logicalDefinitions p.fns f [] [] p [] requirements
 
 /-- Compiler-only addresses within the original sequence tree. They are not
