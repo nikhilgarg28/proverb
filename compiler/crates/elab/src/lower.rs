@@ -44,9 +44,19 @@ pub(crate) enum PatternNames {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CallWitnesses {
+    pub arguments: Vec<u32>,
+    pub written_requirement: bool,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ProofEvent {
     MatchNames(PatternNames),
     Statement(u32),
+    CallProofs {
+        call: Box<RVal>,
+        proofs: CallWitnesses,
+    },
     Export {
         statement: u32,
         value: u32,
@@ -392,6 +402,7 @@ struct Lw<'a> {
     /// Root-block proof statements selected for checked certificate generation.
     logical_rewrites: FastSet<u32>,
     proof_markers: proof_sites::Markers,
+    pending_call_proofs: Option<(u32, CallWitnesses)>,
     proof_scopes: Vec<u32>,
     proof_loops: Vec<u32>,
     proof_root: Option<u32>,
@@ -724,6 +735,7 @@ pub(crate) fn function(
         proof_root: decl.child(K::Block).map(|n| n.index()),
         typed_proofs: typed_contract,
         proof_markers: proof_sites::Markers::default(),
+        pending_call_proofs: None,
         proof_origins: Vec::new(),
         discard_evidence: HashMap::default(),
     };
@@ -837,6 +849,13 @@ pub(crate) fn function(
             lw.emit(Stmt::Ret(v, Vec::new()));
         }
     }
+    if lw.pending_call_proofs.is_some() {
+        return Err(ny(
+            decl.span(),
+            "here",
+            "an explicit proof without its runtime call",
+        ));
+    }
     let stmts = lw.blocks.pop().unwrap_or_default();
     if let Some(node) = lw
         .logical_rewrites
@@ -858,7 +877,11 @@ pub(crate) fn function(
         let mut events = Vec::new();
         let stripped_body = Stmt::Block(stripped.code);
         for site in stripped.sites {
-            let boundary = proof_sites::boundary(&stripped_body, site.path)
+            let call = match &site.event {
+                ProofEvent::CallProofs { call, .. } => Some(call.as_ref()),
+                _ => None,
+            };
+            let boundary = proof_sites::boundary(&stripped_body, site.path, call)
                 .map_err(|message| Box::new(crate::codes::core_rejected(decl.span(), &message)))?;
             if let ProofEvent::MatchNames(names) = site.event {
                 match_names.insert(boundary.path, names);
@@ -1984,7 +2007,7 @@ impl<'a> Lw<'a> {
             }
             _ => {
                 let r = self.rval(e)?;
-                self.emit(Stmt::Assign(dst, r));
+                self.emit_assignment(e, dst, r)?;
                 Ok(())
             }
         }
@@ -2333,7 +2356,8 @@ impl<'a> Lw<'a> {
 
     fn args(&mut self, call: Node<'a>, f: &FnSig) -> R<Vec<Arg>> {
         let written = call.child(K::Args).map(exprs).unwrap_or_default();
-        if written.len() != f.params.len() && crate::has_proof_inputs(f) {
+        let has_proofs = crate::has_proof_inputs(f);
+        if has_proofs && written.len() != f.params.len() {
             return Err(ny(call.span(), "called here", "this proof argument list"));
         }
         let mut formals = f
@@ -2342,21 +2366,81 @@ impl<'a> Lw<'a> {
             .map(|(mode, _)| (*mode, None))
             .chain(f.params.iter().map(|p| (p.mode, p.proof_type)));
         let mut runtime = Vec::with_capacity(written.len());
+        let mut proofs = Vec::new();
+        let mut explicit = false;
+        let mut needs_earlier_context = false;
         for argument in written {
             let (mode, proof) = formals.next().unwrap_or((Mode::Val, None));
-            if proof.is_some() && crate::has_proof_inputs(f) {
+            if has_proofs && proof.is_some() {
+                proofs.push(argument.index());
                 if argument.kind() != K::Hole {
-                    return Err(ny(
-                        argument.span(),
-                        "this proof argument",
-                        "an explicit witness at a runtime call",
-                    ));
+                    explicit = true;
+                    // Entry witnesses retain exactly their original propositions
+                    // even if evaluating a later argument overwrites a place.
+                    let param = self.local_of(argument).and_then(|decl| {
+                        self.checked.sigs.fns[self.current.0 as usize]
+                            .params
+                            .iter()
+                            .find(|p| p.decl == decl)
+                    });
+                    needs_earlier_context |=
+                        !param.is_some_and(|p| !p.mutable && p.proof_type.is_some());
                 }
             } else {
+                let before = self.blocks.last().unwrap().len();
                 runtime.push(self.arg(argument, mode)?);
+                if needs_earlier_context && self.blocks.last().unwrap().len() != before {
+                    return Err(ny(
+                        argument.span(),
+                        "this later argument",
+                        "a runtime computation after an explicit proof argument",
+                    ));
+                }
             }
         }
+        if explicit {
+            if !self.typed_proofs || self.pending_call_proofs.is_some() {
+                return Err(ny(
+                    call.span(),
+                    "called here",
+                    "a call witness without its typed proof site",
+                ));
+            }
+            let decl = self.resolved.world.file(f.file).parsed.tree.node(f.node);
+            self.pending_call_proofs = Some((
+                call.index(),
+                CallWitnesses {
+                    arguments: proofs,
+                    written_requirement: decl
+                        .child(K::Needs)
+                        .is_some_and(crate::logic::needs_proof),
+                },
+            ));
+        }
         Ok(runtime)
+    }
+
+    /// Attach witnesses after evaluating arguments and immediately before the
+    /// checked call, including calls emitted solely for their effects.
+    fn emit_assignment(&mut self, source: Node<'a>, dst: Place, value: RVal) -> R<()> {
+        if let Some((call, proofs)) = self.pending_call_proofs.take() {
+            if call != source.index() || !matches!(value, RVal::Call(..) | RVal::Instance(..)) {
+                return Err(ny(
+                    source.span(),
+                    "here",
+                    "a witness attached to a different call",
+                ));
+            }
+            self.proof_event(
+                ProofEvent::CallProofs {
+                    call: Box::new(value.clone()),
+                    proofs,
+                },
+                source.span(),
+            )?;
+        }
+        self.emit(Stmt::Assign(dst, value));
+        Ok(())
     }
 
     fn arg(&mut self, a: Node<'a>, mode: Mode) -> R<Arg> {
@@ -3494,7 +3578,7 @@ impl<'a> Lw<'a> {
                 let core = self.core_ty(ty, e.span())?;
                 let t = self.temp(core);
                 let result = Place::Loc(t);
-                self.emit(Stmt::Assign(result.clone(), r));
+                self.emit_assignment(e, result.clone(), r)?;
                 if self.tys.kind(ty) == Kind::Never {
                     self.emit(Stmt::CaseE(Operand::Move(result), vec![]));
                 }
