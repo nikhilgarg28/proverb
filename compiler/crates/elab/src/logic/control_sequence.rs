@@ -394,6 +394,23 @@ impl Replay<'_, '_> {
             cx.runtime_values.insert(*token, value);
         }
     }
+    fn forget_call_arguments(&self, view: &mut SourceContext, arguments: &[u32]) {
+        if !self.sites.captures.is_empty() {
+            view.facts
+                .retain(|f| !matches!(f.origin, FactOrigin::Named(id) if arguments.contains(&id)));
+        }
+    }
+
+    fn capture_argument(&self, cx: &mut Context<'_>, node: u32) -> Result<(Term, Term)> {
+        let source = cx.resolved.world.file(cx.file).parsed.tree.node(node);
+        let value = cx.expr(source)?;
+        let ty = cx.infer(value.clone(), source)?;
+        if !cx.check(ty.clone(), Term::Sort { level: 0 }) {
+            return Err(cx.mismatch(source));
+        }
+        Ok((ty, value))
+    }
+
     /// The direct call's Core transition has already substituted the actual
     /// argument models into its premise. Split exactly the conjunctions
     /// introduced by the declaration, preserving conjunction-valued inputs.
@@ -403,6 +420,7 @@ impl Replay<'_, '_> {
         goal: &Term,
         arguments: &[u32],
         needs: bool,
+        view: &SourceContext,
     ) -> Result<Term> {
         let mut left = runtime::substitute_binders(goal);
         let mut pairs = vec![];
@@ -436,7 +454,22 @@ impl Replay<'_, '_> {
         let mut witness = |argument: Option<u32>, goal: &Term| {
             if let Some(node) = argument {
                 let source = cx.resolved.world.file(cx.file).parsed.tree.node(node);
-                cx.logical_value(source, goal, source)
+                if self.sites.captures.contains(&node) {
+                    let fact = view
+                        .facts
+                        .iter()
+                        .find(|f| f.origin == FactOrigin::Named(node))
+                        .ok_or_else(|| {
+                            unsupported(
+                                source,
+                                "a proof argument missing from its evaluation scope",
+                            )
+                        })?;
+                    cx.convert(fact.proof.clone(), goal)
+                        .ok_or_else(|| cx.mismatch(source))
+                } else {
+                    cx.logical_value(source, goal, source)
+                }
             } else {
                 cx.proof(goal)
                     .ok_or_else(|| unsupported(self.block, "an unproved written call requirement"))
@@ -601,6 +634,27 @@ impl Replay<'_, '_> {
                                     "arithmetic proof code in a typed proof plan",
                                 ));
                             }
+                            ProofEvent::CaptureArgument(node) => {
+                                if let Some(hole) = shared {
+                                    frames.push(Frame::SharedCheck(hole));
+                                } else {
+                                    self.visible(cx, &view);
+                                    let (ty, proof) = self.capture_argument(cx, *node)?;
+                                    view.event(
+                                        &mut cx.environment,
+                                        state,
+                                        &EventKind::BoundProof {
+                                            id: *node,
+                                            ty: ty.clone(),
+                                            proof: proof.clone(),
+                                        },
+                                    )
+                                    .map_err(|e| {
+                                        Box::new(codes::core_rejected(self.block.span(), &e))
+                                    })?;
+                                    frames.push(Frame::Check(ty, proof));
+                                }
+                            }
                             ProofEvent::CallProofs { proofs, .. } => {
                                 if pending_call.replace((proofs, shared)).is_some() {
                                     return Err(unsupported(
@@ -666,8 +720,10 @@ impl Replay<'_, '_> {
                                 goal,
                                 &proofs.arguments,
                                 proofs.written_requirement,
+                                &view,
                             )?)
                         };
+                        self.forget_call_arguments(&mut view, &proofs.arguments);
                         Certificate {
                             goal: goal.clone(),
                             proof,
@@ -955,7 +1011,9 @@ impl Replay<'_, '_> {
             .facts
             .iter()
             .filter_map(|f| match f.origin {
-                FactOrigin::Named(token) => Some((token, f.proof.clone(), depth)),
+                FactOrigin::Named(token) if !self.sites.captures.contains(&token) => {
+                    Some((token, f.proof.clone(), depth))
+                }
                 _ => None,
             })
             .collect();
@@ -1203,7 +1261,12 @@ impl Replay<'_, '_> {
                     | ProofEvent::LoopHead(_)
                     | ProofEvent::LoopExit(_)
             ) {
-                exports::restore_joined(cx, &mut scopes, &current.joined.point)?;
+                exports::restore_joined(
+                    cx,
+                    &mut scopes,
+                    &current.joined.point,
+                    &self.sites.captures,
+                )?;
             }
             self.runtime(cx, &current.joined.point.state);
             self.visible(cx, &current.joined.point.source);
@@ -1251,7 +1314,8 @@ impl Replay<'_, '_> {
                     cx.local_values.truncate(values);
                     cx.rewrites.truncate(rewrites);
                 }
-                ProofEvent::Statement(_)
+                ProofEvent::CaptureArgument(_)
+                | ProofEvent::Statement(_)
                 | ProofEvent::Export { .. }
                 | ProofEvent::CallProofs { .. }
                 | ProofEvent::Return => {
@@ -1259,6 +1323,7 @@ impl Replay<'_, '_> {
                     cx.join_rewrites = equations;
                     cx.join_conditions = Some((depth, conditions));
                     let checked = match sites[0].event {
+                        ProofEvent::CaptureArgument(node) => self.capture_argument(cx, *node),
                         ProofEvent::Statement(node)
                         | ProofEvent::Export {
                             statement: node, ..
@@ -1311,6 +1376,7 @@ impl Replay<'_, '_> {
                                     &goal,
                                     &proofs.arguments,
                                     proofs.written_requirement,
+                                    &current.joined.point.source,
                                 )
                                 .map(|proof| (goal, proof))
                             } else {
@@ -1328,6 +1394,18 @@ impl Replay<'_, '_> {
                     cx.join_rewrites.clear();
                     cx.join_conditions = None;
                     let (goal, proof) = checked?;
+                    if let ProofEvent::CaptureArgument(node) = event {
+                        current
+                            .event(
+                                &mut cx.environment,
+                                &EventKind::BoundProof {
+                                    id: *node,
+                                    ty: goal.clone(),
+                                    proof: proof.clone(),
+                                },
+                            )
+                            .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
+                    }
                     if let ProofEvent::Statement(node)
                     | ProofEvent::Export {
                         statement: node, ..
@@ -1415,6 +1493,9 @@ impl Replay<'_, '_> {
                         "legacy arithmetic code at a typed proof join",
                     ));
                 }
+            }
+            if let ProofEvent::CallProofs { proofs, .. } = event {
+                self.forget_call_arguments(&mut current.joined.point.source, &proofs.arguments);
             }
             flow = (!matches!(event, ProofEvent::Return)).then_some(current);
         }

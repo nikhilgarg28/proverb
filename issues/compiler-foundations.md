@@ -123,3 +123,11 @@ profiles. An immutable entry witness keeps its original proposition across
 later argument evaluation. For other expressions, retaining their proof
 across an intervening runtime computation still requires capturing the
 witness at its source evaluation point. These calls currently reject.
+
+When evaluating a later runtime argument emits code, an earlier explicit
+proof expression with an inferable proposition is now checked at its own
+source position. Its checked value crosses branches as private evidence
+for that argument. A later mutation cannot retarget the witness or discharge
+an earlier obligation. Other arguments and subsequent code cannot use the
+capture as an unnamed fact. A constructor requiring an expected proposition
+at an earlier evaluation site still needs contextual inference.
