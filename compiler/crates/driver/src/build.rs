@@ -166,22 +166,44 @@ fn build(loaded: &Loaded, options: &Options, timings: &mut Timings) -> Result<Op
     })?;
     if let Some(path) = &options.trust_report {
         let program = &loaded.program;
-        let assumptions: Vec<_> = program
+        let admitted = |f: &proverb_core::FnDecl| {
+            f.body.is_none() && (f.trusted.is_some() || f.linkage == proverb_core::Linkage::C)
+        };
+        let mut assumptions: Vec<_> = program
             .fns
             .iter()
-            .chain(program.generics.functions.iter().map(|f| &f.definition))
-            .chain(
-                program
-                    .generics
-                    .impls
-                    .iter()
-                    .flat_map(|i| &i.members)
-                    .map(|f| &f.definition),
-            )
-            .filter(|f| {
-                f.body.is_none() && (f.trusted.is_some() || f.linkage == proverb_core::Linkage::C)
-            })
+            .filter(|f| admitted(f))
+            .map(|f| serde_json::json!(f))
             .collect();
+        let generic = |f: &proverb_core::GenericFnDecl| {
+            let mut entry = serde_json::json!(f.definition);
+            entry["type_parameters"] = serde_json::json!(f.parameters);
+            entry["bounds"] = serde_json::json!(f.bounds);
+            entry["equalities"] = serde_json::json!(f.equalities);
+            entry
+        };
+        assumptions.extend(
+            program
+                .generics
+                .functions
+                .iter()
+                .filter(|f| admitted(&f.definition))
+                .map(generic),
+        );
+        assumptions.extend(program.generics.impls.iter().flat_map(|owner| {
+            owner
+                .members
+                .iter()
+                .filter(|f| admitted(&f.definition))
+                .map(|f| {
+                    let mut entry = generic(f);
+                    entry["implementation"] = serde_json::json!(owner.name);
+                    entry["implementation_parameters"] = serde_json::json!(owner.parameters);
+                    entry["implementation_bounds"] = serde_json::json!(owner.bounds);
+                    entry["trait_application"] = serde_json::json!(owner.application);
+                    entry
+                })
+        }));
         let report = serde_json::json!({ "assumptions": assumptions });
         timings.measure("write-trust-report", || save_report(&report, path))?;
     }

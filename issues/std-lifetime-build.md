@@ -131,3 +131,18 @@ model for the new lending and permission forms. The existing
 case stays as written; its unsupported type cannot produce a checked Core
 reference. Indexed aggregate definitions that trigger the conservative
 class termination check also remain outside the runnable slice.
+
+### 2026-12-04, read-only accessors through shared references
+
+The std `Ref::deref` declaration yields a shared place under
+`&Alive(k)`. Its held alias keeps the capability borrowed through release.
+Core rejects consuming the capability while the alias is in force.
+The Lean model independently checks and runs a field read from a non-Copy
+referent and rejects the wrong cleanup order. The source can use a named
+alias or a direct field projection. Generic source exercises both records
+and slices through the dictionary and specialization paths. Runtime
+projections address the referent in place, without copying its storage.
+
+The named alias can borrow an ordinary type or a slice. Projection that
+returns another first-class `Ref`, tuple lending, arbitrary user-defined
+`Scope` implementations, and referent model equality remain open.

@@ -743,6 +743,7 @@ inductive Stmt where
   | hold (x : String) (m : Mode) (p : Place)
   /-- `hold x = f(args; largs) -> (binds)` (core.check.accessor) -/
   | holdCall (x : String) (f : String) (args : List Arg) (largs : List LArg) (binds : List String)
+  | holdCallInstance (x : String) (f : CallTarget) (args : List Arg) (largs : List LArg) (binds : List String)
   /-- `release x` (core.check.release) -/
   | release (x : String)
   /-- `enter v := f(&x) -> (binds)` (core.check.enter): declares `v` -/
@@ -833,7 +834,7 @@ parameters `lparams`; `gives` and `givesP` may also mention `result` and,
 for a parameter `x` taken by `&mut`, `final x`. `body = none` is a trusted
 primitive. -/
 inductive Intrinsic where
-  | readSharedRef | beginSharedLifetime | endSharedLifetime
+  | readSharedRef | borrowSharedRef | beginSharedLifetime | endSharedLifetime
   deriving BEq, Repr
 
 structure FnDecl where

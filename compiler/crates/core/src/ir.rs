@@ -660,7 +660,7 @@ impl<'p> Lower<'_, 'p> {
                 x: self.name(x),
                 binds: self.names(binds),
             },
-            Stmt::EnterInstance(..) => IStmt::UnpreparedInstance,
+            Stmt::EnterInstance(..) | Stmt::HoldCallInstance(..) => IStmt::UnpreparedInstance,
         }
     }
 }

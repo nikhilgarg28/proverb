@@ -343,6 +343,7 @@ def callIntrinsic (binding : Intrinsic) (args : List Arg) (st : MState) : Run Va
     let (fi,q) ← argPlace st p
     pure (.ref fi q)
   | .endSharedLifetime, [.shr _] => pure .unit
+  | .borrowSharedRef, [.val o] => evalOperand st o
   | .readSharedRef, [.val o] => do
     let .ref fi p ← evalOperand st o | stuck "shared reference read has no reference"
     readPlaceAt st fi p
@@ -427,11 +428,19 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
     | .holdCall x f args _ _ => do
         match prog.fn? f with
         | some d =>
-            if d.body.isNone then do
+            if d.intrinsic == some .borrowSharedRef then do
+              let .ref fi q ← callIntrinsic .borrowSharedRef args st
+                | stuck "shared accessor did not return a place"
+              pure (.next, st.bind x (.ref fi q))
+            else if d.body.isNone then do
               let (fi, q) ← accessTrusted f args st
               pure (.next, st.bind x (.ref fi q))
             else stuck s!"{f}: an accessor with a body is outside this model"
         | none => stuck s!"call of unknown function {f}"
+    | .holdCallInstance x target args _ _ => do
+        let (.ref fi q, st') ← callInstance prog n target args st
+          | stuck "shared accessor did not return a place"
+        pure (.next, st'.bind x (.ref fi q))
     | .release x => pure (.next, st.unbind x)
     | .enter v f x _ =>
         let args := [.shr (.loc x)]

@@ -262,6 +262,7 @@ pub enum Stmt {
     Let(String, Term),
     Hold(String, Mode, Place),
     HoldCall(String, String, Vec<Arg>, Vec<LArg>, Vec<String>),
+    HoldCallInstance(String, CallTarget, Vec<Arg>, Vec<LArg>, Vec<String>),
     Release(String),
     Enter(String, String, String, Vec<String>),
     /// Value, checked enter and exit instances, held place, and result names.
@@ -400,6 +401,7 @@ pub struct FnDecl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Intrinsic {
     ReadSharedRef,
+    BorrowSharedRef,
     BeginSharedLifetime,
     EndSharedLifetime,
 }

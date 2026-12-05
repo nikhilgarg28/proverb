@@ -460,6 +460,39 @@ private def genericSharedLifetime (wrongKey : Bool) : Program :=
         .release "held_x",
         .ret (mv "answer") []]) }] }
 
+private def sharedAccessor (releaseFirst : Bool) : Program :=
+  let prog := genericSharedLifetime false
+  let scalar := Ty.param "T"
+  let key := tv "k"
+  let borrowed := Ty.perm "Token" (.app (.const "std::lifetime::exclusive contribution") key)
+  let accessor : GenericFnDecl := {
+    parameters := [{name := "T", discard := false}]
+    definition := {
+      name := "borrow_ref", trusted := some "Read yields a shared place", intrinsic := some .borrowSharedRef
+      lparams := ["k"], params := [{name := "r",mode := .val,ty := .apply "LibraryRef" [scalar] [key]}]
+      needs := [{name := "alive",mode := .shr,ty := borrowed}], retMode := .shr, ret := scalar } }
+  let cell := Ty.named "Cell"
+  let start := CallTarget.function "scope_begin" [cell] []
+  let finish := CallTarget.function "scope_finish" [cell] [tv "key"]
+  let read := CallTarget.function "borrow_ref" [cell] [tv "key"]
+  { prog with
+    structs := [{name := "Cell", plain := true, fields := [("value",u32)]}]
+    genericFns := prog.genericFns ++ [accessor]
+    fns := [{
+      name := "main", ret := u32
+      body := some (blk [
+        letv "cell" cell (.struct "Cell" [("value",.nat 42)]),
+        .hold "loan" .shr (.loc "cell"),
+        .enterInstance "r" start finish "loan" ["key","alive"],
+        .holdCallInstance "view" read [.val (cp "r")] [.shr "alive"] [],
+        letv "answer" u32 (.use (.copy (.field "view" "value"))),
+        if releaseFirst then .release "view" else .skip,
+        .end_ "r",
+        letv "closed" .unit (.instance finish [.shr (.loc "loan")] [.own "alive"] []),
+        if releaseFirst then .skip else .release "view",
+        .release "loan",
+        .ret (mv "answer") []]) }] }
+
 private def indexedPermission (matching : Bool) : Program := {
   perms := [("Own", true)]
   genericStructs := [{
@@ -620,6 +653,10 @@ def tests : List Test := ([32,64].flatMap fun width => [
     accept := true,prog := genericSharedLifetime false,run := some (.returned "42")},
   {name := "generic lending cannot borrow a sibling scope token",rule := "life.alive-explicit",
     accept := false,prog := genericSharedLifetime true},
+  { name := "a shared accessor reads a field of a non-Copy referent", rule := "life.alive-explicit",
+    accept := true, prog := sharedAccessor true, run := some (.returned "42") },
+  { name := "an accessor keeps the lifetime capability borrowed", rule := "core.check.hold", accept := false,
+    prog := sharedAccessor false },
   {name := "packing an indexed permission field rejects a different key",rule := "core.check.pack",
     accept := false,prog := indexedPermission false},
   {name := "generic trait call dispatches through declared evidence",rule := "core.check.trait",accept := true,

@@ -162,13 +162,22 @@ impl Lower<'_> {
                 };
                 (v.v, t)
             }
-            Place::Field(l, i) => {
-                let t = self.f.locals[l.0].ty;
+            Place::DerefElement(l, i) => {
+                let (base, element) = self.place(Place::Deref(l));
+                self.element(&base, element, i)
+            }
+            Place::Field(l, i) | Place::DerefField(l, i) => {
+                let root = if matches!(p, Place::DerefField(..)) {
+                    Place::Deref(l)
+                } else {
+                    Place::Local(l)
+                };
+                let (base, t) = self.place(root);
                 let Type::Struct(s) = self.p.types[t.0] else {
                     unreachable!()
                 };
                 (
-                    self.offset(&self.locals[l.0].clone(), self.layouts[t.0].fields[i]),
+                    self.offset(&base, self.layouts[t.0].fields[i]),
                     self.p.structs[s].fields[i].ty,
                 )
             }

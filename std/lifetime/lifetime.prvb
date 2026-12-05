@@ -22,6 +22,11 @@ impl<k: Lifetime, T: Copy> Ref<k, T> {
     pub fn get(self) -> T needs(&Alive(k)) { read(self) }
 }
 
+impl<k: Lifetime, T: ?Discard> Ref<k, T> {
+    pub trusted "Read gives a shared place while the lifetime is alive"
+    fn deref(self) -> &T needs(&Alive(k));
+}
+
 // Compiler-selected runtime bindings for the shared, held lending rule.
 trusted "Lend held borrows the place and supplies a fresh lifetime"
 fn begin_shared<T: ?Discard>(place: &T) -> (key: Lifetime, reference: Ref<key, T>)

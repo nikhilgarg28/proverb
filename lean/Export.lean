@@ -166,6 +166,7 @@ partial def stmt : Stmt → String
   | .let_ h p => con "Let" [jstr h, term p]
   | .hold x m p => con "Hold" [jstr x, mode m, place p]
   | .holdCall x f args largs binds => con "HoldCall" [jstr x, jstr f, jarr (args.map arg), jarr (largs.map larg), strs binds]
+  | .holdCallInstance x f args largs binds => con "HoldCallInstance" [jstr x, target f, jarr (args.map arg), jarr (largs.map larg), strs binds]
   | .release x => con "Release" [jstr x]
   | .enter v f x binds => con "Enter" [jstr v, jstr f, jstr x, strs binds]
   | .enterInstance v enter exit x binds =>
@@ -190,6 +191,7 @@ def linkage : Linkage → String
 
 def intrinsic : Intrinsic → String
   | .readSharedRef => jstr "ReadSharedRef"
+  | .borrowSharedRef => jstr "BorrowSharedRef"
   | .beginSharedLifetime => jstr "BeginSharedLifetime"
   | .endSharedLifetime => jstr "EndSharedLifetime"
 

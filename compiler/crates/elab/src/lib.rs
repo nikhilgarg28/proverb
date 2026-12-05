@@ -256,20 +256,32 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         }
         let id = FnId(i as u32);
         use proverb_core::Intrinsic;
-        let intrinsic = item_of_fn.get(&id).and_then(|item| {
-            [
-                ("read", Intrinsic::ReadSharedRef),
-                ("begin_shared", Intrinsic::BeginSharedLifetime),
-                ("end_shared", Intrinsic::EndSharedLifetime),
-            ]
-            .into_iter()
-            .find_map(|(name, binding)| {
-                resolved
-                    .world
-                    .is_std_item(*item, "lifetime", name)
-                    .then_some(binding)
+        let intrinsic = item_of_fn
+            .get(&id)
+            .and_then(|item| {
+                [
+                    ("read", Intrinsic::ReadSharedRef),
+                    ("begin_shared", Intrinsic::BeginSharedLifetime),
+                    ("end_shared", Intrinsic::EndSharedLifetime),
+                ]
+                .into_iter()
+                .find_map(|(name, binding)| {
+                    resolved
+                        .world
+                        .is_std_item(*item, "lifetime", name)
+                        .then_some(binding)
+                })
             })
-        });
+            .or_else(|| {
+                let owner = sigs.impls.get(f.owner?.0 as usize)?;
+                let Kind::Adt(reference, _) = sigs.interner.global_kind(owner.self_ty) else {
+                    return None;
+                };
+                (f.name == "deref"
+                    && owner.interface.is_none()
+                    && resolved.world.is_std_item(reference, "lifetime", "Ref"))
+                .then_some(Intrinsic::BorrowSharedRef)
+            });
         if let Some(binding) = intrinsic {
             names.lifetime_bindings.insert(id, binding);
         }

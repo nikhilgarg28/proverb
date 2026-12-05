@@ -752,7 +752,8 @@ pub(crate) fn function(
     }
     let ret_span = f.ret_span.unwrap_or(f.name_span);
     let ret = lw.core_ty(f.ret, ret_span)?;
-    if f.ret_mode != Mode::Val {
+    let intrinsic = names.lifetime_bindings.get(&id).copied();
+    if f.ret_mode != Mode::Val && intrinsic != Some(proverb_core::Intrinsic::BorrowSharedRef) {
         return Err(ny(
             ret_span,
             "returned by a mode",
@@ -778,7 +779,6 @@ pub(crate) fn function(
         .flatten()
         .and_then(|note| note.child(K::Str))
         .and_then(|reason| proverb_syntax::lex::string_value(reason.text(&file.text)));
-    let intrinsic = names.lifetime_bindings.get(&id).copied();
     if trusted.is_some() != intrinsic.is_some() {
         return Err(ny(
             f.name_span,
@@ -842,7 +842,11 @@ pub(crate) fn function(
         trusted,
         intrinsic,
         lresults: crate::logical_parameters(&f.logical_results),
-        ret_mode: proverb_core::Mode::Val,
+        ret_mode: if f.ret_mode == Mode::Shr {
+            proverb_core::Mode::Shr
+        } else {
+            proverb_core::Mode::Val
+        },
         typed_postcondition: None,
         linkage: crate::linkage(decl, f.vis, &f.name),
         name: names.fns[&id].clone(),
@@ -1186,6 +1190,17 @@ impl<'a> Lw<'a> {
             return Err(ny(pat.span(), "here", "an alias with a pattern"));
         }
         let inner = first_expr(init).ok_or_else(|| ny(init.span(), "here", "this alias"))?;
+        if self.shared_accessor(inner).is_some() {
+            if init.child(K::Mut).is_some() {
+                return Err(ny(
+                    init.span(),
+                    "a shared reference",
+                    "an exclusive borrow through a shared reference",
+                ));
+            }
+            let core = self.declare(name_tok.index(), name_tok.text(self.text));
+            return self.hold_shared_accessor(inner, core, name_tok.text(self.text).to_owned());
+        }
         if !self.is_place(inner) {
             return Err(ny(
                 inner.span(),
@@ -1259,6 +1274,44 @@ impl<'a> Lw<'a> {
             name: name_tok.text(self.text).to_string(),
             shown,
             at: init.span(),
+            lifetime: None,
+        });
+        Ok(())
+    }
+
+    fn shared_accessor(&self, expression: Node<'a>) -> Option<&proverb_types::BodyCall> {
+        let call = self.body.calls.get(&expression.index())?;
+        (expression.kind() == K::MethodCall
+            && self.tys.names.lifetime_bindings.get(&call.function)
+                == Some(&proverb_core::Intrinsic::BorrowSharedRef))
+        .then_some(call)
+    }
+
+    fn hold_shared_accessor(&mut self, expression: Node<'a>, core: String, name: String) -> R<()> {
+        let call = self
+            .shared_accessor(expression)
+            .ok_or_else(|| ny(expression.span(), "here", "this shared reference accessor"))?;
+        let receiver =
+            first_expr(expression).ok_or_else(|| ny(expression.span(), "here", "this accessor"))?;
+        let borrowed = self.lifetime_arguments(call.function, expression)?;
+        let target = self.call_target(call, expression.span())?;
+        let args = vec![Arg::Val(self.operand(receiver)?)];
+        self.emit(Stmt::HoldCallInstance(
+            core.clone(),
+            target,
+            args,
+            borrowed,
+            vec![],
+        ));
+        let external = self.fresh_name();
+        self.aliases.push(Alias {
+            core,
+            place: Place::Loc(external),
+            mode: Mode::Shr,
+            depth: self.scopes.len(),
+            name,
+            shown: expression.text(self.text).to_owned(),
+            at: expression.span(),
             lifetime: None,
         });
         Ok(())
@@ -1576,6 +1629,11 @@ impl<'a> Lw<'a> {
                 )),
             },
             K::Lit if e.child(K::Str).is_some() => self.text_place(e.child(K::Str).unwrap()),
+            K::MethodCall if self.shared_accessor(e).is_some() => {
+                let temporary = self.fresh_name();
+                self.hold_shared_accessor(e, temporary.clone(), e.text(self.text).to_owned())?;
+                Ok(Place::Loc(temporary))
+            }
             K::IndexExpr => self.index_place(e),
             K::FieldExpr => {
                 let base = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this field"))?;
@@ -1667,6 +1725,7 @@ impl<'a> Lw<'a> {
         match e.kind() {
             K::ParenExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
             K::PathExpr => self.local_of(e).is_some(),
+            K::MethodCall => self.shared_accessor(e).is_some(),
             K::FieldExpr | K::IndexExpr => first_expr(e).is_some_and(|b| self.is_place(b)),
             K::Lit => e.child(K::Str).is_some_and(|t| {
                 let text = t.text(self.text);
@@ -1872,6 +1931,7 @@ impl<'a> Lw<'a> {
                     self.operand(value)?,
                 ))
             }
+            K::MethodCall if self.shared_accessor(e).is_some() => Ok(RVal::Use(self.operand(e)?)),
             K::MethodCall => self.method_call(e),
             K::StructExpr => self.struct_expr(e),
             K::PathExpr if !self.is_place(e) => self.unit_variant(e),

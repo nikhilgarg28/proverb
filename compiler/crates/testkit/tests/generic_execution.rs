@@ -179,6 +179,74 @@ fn shared_lending_executes_from_source_in_every_profile_and_backend() {
 }
 
 #[test]
+fn shared_accessors_borrow_generic_records_and_slices_in_both_profiles() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime, Ref};
+
+        struct Packet<T> { ready: bool, payload: T }
+
+        fn load<k: Lifetime, T: Copy>(r: Ref<k, Packet<T>>) -> T
+            needs(&Alive(k))
+        {
+            let view = &r.deref();
+            if view.ready { view.payload } else { r.deref().payload }
+        }
+
+        fn head<k: Lifetime>(r: Ref<k, [u32]>) -> u32
+            needs(&Alive(k))
+        {
+            let slice = &r.deref();
+            if slice.len() > 0 { slice[0] } else { 0 }
+        }
+
+        fn selected<T: Copy>(values: &[T], index: usize) -> T
+            needs(@(index < values.len()))
+        {
+            using r = values[index].lend();
+            r.get()
+        }
+
+        fn through_slice(values: &[u32]) -> u32 {
+            using r = values.lend();
+            head(r)
+        }
+
+        fn main() -> u32 {
+            let packet = Packet { ready: true, payload: 42u32 };
+            using r = packet.lend();
+            using wrapped = r.lend();
+            let through_two_lifetimes = wrapped.deref();
+            let values = [load(through_two_lifetimes), 7u32];
+            let chosen = selected(&values[0..2], 0);
+            let one = [chosen];
+            through_slice(&one[0..1])
+        }
+    "#;
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let lowered = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(lowered.diags.is_empty(), "{}", lowered.render(&resolved));
+    let profiles = ExecutionProfiles::new(&lowered.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
+
+    let bad = source.replace("let view = &r.deref()", "let view = &mut r.deref()");
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&bad));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let rendered = checked.render(&resolved);
+    assert!(
+        rendered.contains("P0210")
+            && rendered.contains("a shared accessor yields a read-only place"),
+        "{rendered}"
+    );
+}
+
+#[test]
 fn reachable_standard_functions_compile_from_source_in_both_profiles() {
     use proverb_resolve::{PackageSource, resolve};
     let mut sources =

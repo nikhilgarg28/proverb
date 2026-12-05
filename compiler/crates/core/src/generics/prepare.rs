@@ -398,6 +398,13 @@ impl Builder<'_> {
                 ls.clone(),
                 gs.clone(),
             ),
+            Stmt::HoldCallInstance(name, target, args, needs, gives) => Stmt::HoldCall(
+                name.clone(),
+                self.call(scope, rename, target)?,
+                self.args(scope, rename, args)?,
+                needs.clone(),
+                gives.clone(),
+            ),
             Stmt::EnterInstance(value, enter, exit, place, binds) => {
                 calls::check_scope_pair(self.env.program, enter, exit)?;
                 let begin = self.call(scope, rename, enter)?;

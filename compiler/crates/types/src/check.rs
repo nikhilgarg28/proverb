@@ -1572,6 +1572,32 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ));
             return;
         }
+        let mut base = place;
+        while matches!(
+            base.kind(),
+            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::WithPerms
+        ) && let Some(inner) = first_expr(base)
+        {
+            base = inner;
+        }
+        if matches!(base.kind(), K::MethodCall | K::CallExpr)
+            && let Some((_, selected, _)) = self
+                .calls
+                .iter()
+                .rev()
+                .find(|(node, _, _)| *node == base.index())
+            && self.cx.sigs.fns[selected.0 as usize].ret_mode == Mode::Shr
+        {
+            self.report(Diagnostic::new(
+                codes::NOT_MUTABLE,
+                format!(
+                    "a shared accessor yields a read-only place, so this place cannot be {doing}"
+                ),
+                e.span(),
+                "the accessor returns by `&`",
+            ));
+            return;
+        }
         let Some((decl, local)) = self.root(e) else {
             return;
         };

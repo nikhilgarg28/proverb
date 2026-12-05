@@ -73,6 +73,10 @@ private def sameLeaf : Stmt → Stmt → Bool
   | .hold x m p, .hold y n q => x == y && m == n && p == q
   | .holdCall x f as ls bs, .holdCall y g as' ls' bs' =>
       x == y && f == g && as == as' && ls == ls' && bs == bs'
+  | .holdCallInstance x f as ls bs, .holdCallInstance y g as' ls' bs' =>
+      x == y && f == g && as == as' && ls == ls' && bs == bs'
+  | .enterInstance v f e x bs, .enterInstance w g h y cs =>
+      v == w && f == g && e == h && x == y && bs == cs
   | .enter v f x bs, .enter w g y cs => v == w && f == g && x == y && bs == cs
   | _, _ => false
 
@@ -188,7 +192,7 @@ private def leaveJournal (scope : Nat) (journal : Journal) : Chk Journal := do
 
 private def leafOrigin (scope : Nat) : Stmt → Origin
   | .assign _ (.call ..) | .assign _ (.instance ..) | .step .. | .let_ ..
-  | .holdCall .. | .release .. | .enter .. => .anonymous scope
+  | .holdCall .. | .holdCallInstance .. | .release .. | .enter .. => .anonymous scope
   | _ => .ambient
 
 /-- Leaf checking may only append facts. Existing facts retain their original

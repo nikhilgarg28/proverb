@@ -593,6 +593,13 @@ impl<'p> Builder<'p> {
                 ls.clone(),
                 gs.clone(),
             ),
+            Stmt::HoldCallInstance(name, target, args, needs, gives) => Stmt::HoldCall(
+                name.clone(),
+                self.instance(target)?,
+                self.args(args)?,
+                needs.clone(),
+                gives.clone(),
+            ),
             Stmt::EnterInstance(value, enter, exit, place, binds) => {
                 calls::check_scope_pair(self.env.program, enter, exit)?;
                 let (mut begin, original) = self.definition(enter)?;

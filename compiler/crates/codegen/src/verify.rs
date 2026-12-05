@@ -261,9 +261,15 @@ impl Verify<'_> {
             Place::StaticElement(i, ix) => self.element(self.static_ty(i)?, ix),
             Place::Deref(l) => self.pointee(l),
             Place::Element(l, ix) => self.element(self.local(l)?, ix),
+            Place::DerefElement(l, ix) => self.element(self.pointee(l)?, ix),
             Place::Local(l) => self.local(l),
-            Place::Field(l, field) => {
-                let Type::Struct(s) = self.p.types[self.local(l)?.0] else {
+            Place::Field(l, field) | Place::DerefField(l, field) => {
+                let owner = if matches!(p, Place::DerefField(..)) {
+                    self.pointee(l)?
+                } else {
+                    self.local(l)?
+                };
+                let Type::Struct(s) = self.p.types[owner.0] else {
                     return Err("field projection on a non-struct".into());
                 };
                 self.p.structs[s]
