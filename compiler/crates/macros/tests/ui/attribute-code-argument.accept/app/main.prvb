@@ -1,0 +1,12 @@
+// An attribute's argument of code is placed as a use's argument is
+// (`macro.use.attribute`).
+use macros::{Struct, Impl, Expr};
+
+macro fn starting<S>(s: Struct<S>, at: Expr<u32>) -> Impl<S> {
+    `impl S { fn start() -> u32 { $at } }`
+}
+
+#[starting(1u32 + 2u32)]
+struct P { x: u32 }
+
+fn f() -> u32 { P::start() }

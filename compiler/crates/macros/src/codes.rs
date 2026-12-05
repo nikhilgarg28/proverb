@@ -31,6 +31,9 @@ pub const NOT_READY: Code = Code(416);
 pub const ATTR: Code = Code(417);
 /// A type declared or used as `Literal` that is not one.
 pub const LITERAL: Code = Code(418);
+/// Macro code that does with a macro value what its rules forbid, found
+/// where the macro is declared.
+pub const MACRO_CODE: Code = Code(419);
 
 /// Every code of this crate's range that it reports.
 pub const ALL: &[Code] = &[
@@ -52,6 +55,7 @@ pub const ALL: &[Code] = &[
     NOT_READY,
     ATTR,
     LITERAL,
+    MACRO_CODE,
     // INELIGIBLE needs a static or a `trusted` function in the macro's
     // code, which elaboration does not translate yet: no case reaches it
 ];

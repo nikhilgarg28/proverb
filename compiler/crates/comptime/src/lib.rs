@@ -226,6 +226,10 @@ impl Runner for Comptime {
             texts: self.texts.clone(),
             shapes: self.shapes.clone(),
             package: self.package.clone(),
+            subject: args.iter().find_map(|a| match a {
+                Arg::Decl(d) => Some(d.name.clone()),
+                _ => None,
+            }),
             ..Values::default()
         };
         let vals: Vec<Val> = args.iter().map(|a| host.arg(a)).collect();
@@ -348,6 +352,10 @@ struct Values {
     package: Option<std::rc::Rc<CodePackage>>,
     /// what the run required (`macro.require`)
     requires: Vec<Requirement>,
+    /// the name of the declaration the macro is used on, if any
+    subject: Option<String>,
+    /// how many variants were bound, for fresh names
+    binds: usize,
     shapes: std::rc::Rc<Shapes>,
 }
 
@@ -371,6 +379,8 @@ enum Entry {
     /// the type of an expression: the use's argument of this index, or
     /// `None` for code the macro made, whose type cannot be named yet
     TypeOf(Option<usize>),
+    /// the source of code a macro made, which has none written
+    Unwritten,
 }
 
 const HANDLE: &str = "\u{A78F}h";
@@ -379,6 +389,7 @@ const HANDLE: &str = "\u{A78F}h";
 const MISUSE: &str = "\u{A78F}misuse ";
 const ANY: &str = "\u{A78F}Any";
 const STR: &str = "\u{A78F}Str";
+const OF: &str = "\u{A78F}of";
 
 impl Values {
     fn push(&mut self, e: Entry) -> Val {
@@ -391,21 +402,28 @@ impl Values {
         self.push(Entry::Code(c))
     }
 
-    /// An `Expr`: its code, by a handle, and its type.
-    fn expr(&mut self, c: Code, ty: Val) -> Val {
+    /// An `Expr`: its code, by a handle, its type and its source.
+    fn expr(&mut self, c: Code, ty: Val, source: Val) -> Val {
         let Val::Struct(mut fs) = self.handle(c) else {
             unreachable!("a handle is a struct")
         };
         fs.push(("ty".into(), ty));
+        fs.push(("source".into(), source));
         Val::Struct(fs)
+    }
+
+    /// The source of code a macro made, which is not written anywhere.
+    fn unwritten(&mut self) -> Val {
+        self.push(Entry::Unwritten)
     }
 
     fn arg(&mut self, a: &Arg) -> Val {
         match a {
             Arg::Code(i) => self.handle(Code::Arg(*i)),
-            Arg::Expr(i) => {
+            Arg::Expr(i, source) => {
                 let ty = self.push(Entry::TypeOf(Some(*i)));
-                self.expr(Code::Arg(*i), ty)
+                let source = self.push(Entry::Name(source.clone()));
+                self.expr(Code::Arg(*i), ty, source)
             }
             Arg::Int(n) => Val::Int(Int::parse(n).unwrap_or(Int::S(0))),
             Arg::Bool(b) => Val::Bool(*b),
@@ -430,12 +448,31 @@ impl Values {
             return self.function(d, sig);
         }
         let name = self.push(Entry::Name(d.name.clone()));
-        let ty = self.push(Entry::Text(d.name.clone()));
+        // a generic item's type is applied to its parameters
+        let ty = if d.generics.is_empty() {
+            d.name.clone()
+        } else {
+            let ps: Vec<&str> = d.generics.iter().map(|(g, _)| g.as_str()).collect();
+            format!("{}<{}>", d.name, ps.join(", "))
+        };
+        let ty = self.push(Entry::Text(ty));
+        let generics = self.generics(d);
         let attrs = self.attrs(&d.attrs);
         let parts: Vec<Val> = d
             .parts
             .iter()
-            .map(|p| self.part(p, d.kind == "Enum"))
+            .map(|p| {
+                let v = self.part(p, d.kind == "Enum");
+                // a variant knows its enum, to be bound (`Variant::bind`)
+                match v {
+                    Val::Struct(mut fs) if d.kind == "Enum" => {
+                        let of = self.push(Entry::Name(d.name.clone()));
+                        fs.push((OF.into(), of));
+                        Val::Struct(fs)
+                    }
+                    v => v,
+                }
+            })
             .collect();
         let parts = self.push(Entry::Array(parts));
         let list = if d.kind == "Enum" {
@@ -448,8 +485,19 @@ impl Values {
             ("ty".into(), ty),
             (list.into(), parts),
             ("attrs".into(), attrs),
+            ("generics".into(), generics),
             (HANDLE.into(), Val::Int(Int::S(i128::from(u64::MAX)))),
         ])
+    }
+
+    /// An item's type parameters, each a type.
+    fn generics(&mut self, d: &Decl) -> Val {
+        let gs: Vec<Val> = d
+            .generics
+            .iter()
+            .map(|(g, at)| self.push(Entry::Type(g.clone(), Some(*at))))
+            .collect();
+        self.push(Entry::Array(gs))
     }
 
     /// The declaration value of a template that declares an item: read
@@ -498,10 +546,12 @@ impl Values {
             sig.args.clone(),
         ));
         let body = self.handle(Code::Body);
+        let generics = self.generics(d);
         Val::Struct(vec![
             ("name".into(), name),
             ("params".into(), params),
             ("attrs".into(), attrs),
+            ("generics".into(), generics),
             ("sig".into(), s),
             ("body".into(), body),
             (HANDLE.into(), Val::Int(Int::S(i128::from(u64::MAX)))),
@@ -593,13 +643,47 @@ fn category(ty: &Ty) -> Option<Category> {
         "Type" => Category::Type,
         "Prop" => Category::Prop,
         "Var" | "Stmts" | "Items" | "Fields" | "Inits" | "Variants" | "Arms" | "Elems"
-        | "Params" | "Args" | "Impl" | "TraitImpl" | "Struct" | "Enum" | "Fn" | "Trait"
-        | "Static" | "Decl" => Category::Item,
+        | "Generics" | "Params" | "Args" | "Impl" | "TraitImpl" | "Struct" | "Enum" | "Fn"
+        | "Trait" | "Static" | "Decl" => Category::Item,
         _ => return None,
     })
 }
 
 impl Values {
+    /// The type an implementation a template made is for, when the
+    /// template says it plainly: `impl T {` or `impl X for T {`, `T` written
+    /// or placed.
+    fn implemented(&self, c: &Code) -> Option<String> {
+        let Code::Template { id, holes, .. } = c else {
+            return None;
+        };
+        let pieces = &self.package.as_ref()?.templates.get(*id)?.pieces;
+        // the text of the head, splices placed as their text
+        let mut head = String::new();
+        for (k, p) in pieces.iter().enumerate() {
+            if k > 0 {
+                match holes.get(k - 1)? {
+                    Hole::Lit(t) | Hole::Name(t) => head.push_str(t),
+                    _ => return None,
+                }
+            }
+            match p.find('{') {
+                Some(b) => {
+                    head.push_str(&p[..b]);
+                    break;
+                }
+                None => head.push_str(p),
+            }
+        }
+        let head = head.trim().strip_prefix("impl")?.trim();
+        if head.starts_with('<') {
+            return None;
+        }
+        let ty = head.rsplit(" for ").next()?.trim();
+        let name = ty.split('<').next()?.trim();
+        crate::is_name(name).then(|| name.to_string())
+    }
+
     /// A value of a `Literal` type as the literal that builds it.
     fn literal(&self, ty: &Ty, v: &Val) -> Option<String> {
         if let Some(t) = literal(ty, v) {
@@ -800,6 +884,48 @@ impl Host for Values {
                     "{MISUSE}the type of code a macro made cannot be named yet"
                 ));
             }
+            // whether the value may be placed where the splice is
+            if let Some(pieces) = self
+                .package
+                .as_ref()
+                .and_then(|p| p.templates.get(id))
+                .map(|t| t.pieces.clone())
+            {
+                let kind = value_kind(ty).unwrap_or("");
+                let name = match self.entry(v) {
+                    Some(Entry::Name(n)) => Some(n.clone()),
+                    _ => None,
+                };
+                if let Some(why) =
+                    proverb_macros::place::misplaced(&pieces, k, kind, name.as_deref())
+                {
+                    return Err(format!("{MISUSE}{why}"));
+                }
+                // a variable declared as a parameter has the parameter's type
+                if let (Some(Code::Var(x)), proverb_macros::place::Position::Binder(Some(decl))) =
+                    (self.code(v), proverb_macros::place::position(&pieces, k))
+                    && let Some(t) = var_type(ty)
+                {
+                    let decl = decl
+                        .trim_start_matches("&mut ")
+                        .trim_start_matches('&')
+                        .trim();
+                    let decl = match (&self.subject, decl) {
+                        (Some(s), "Self") => s.clone(),
+                        _ => decl.to_string(),
+                    };
+                    if !decl.contains(GENERATED) && decl != t {
+                        let n = self
+                            .package
+                            .as_ref()
+                            .and_then(|p| p.vars.get(x).cloned())
+                            .unwrap_or_default();
+                        return Err(format!(
+                            "{MISUSE}`{n}` has type `{t}` and is declared as `{decl}`"
+                        ));
+                    }
+                }
+            }
             holes.push(if let Some(c) = self.code(v) {
                 Hole::Code(c)
             } else if let Some(Entry::Name(n)) = self.entry(v) {
@@ -826,10 +952,53 @@ impl Host for Values {
         }
         if category == Category::Expr {
             let ty = self.push(Entry::TypeOf(None));
-            return Ok(self.expr(made, ty));
+            let source = self.unwritten();
+            return Ok(self.expr(made, ty, source));
         }
         Ok(self.handle(made))
     }
+}
+
+fn is_name(t: &str) -> bool {
+    !t.is_empty() && t.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// The last name of a value's type, through a reference: `Type`,
+/// `Fields`, `Expr` ..
+fn value_kind(ty: &Ty) -> Option<&str> {
+    match ty {
+        Ty::Ref(_, _, t) => value_kind(t),
+        Ty::Apply(n, ..) | Ty::Named(n) => Some(last(n)),
+        _ => None,
+    }
+}
+
+/// The type a `Var<T>` declares, as written, when it is one this compiler
+/// can name: not a type parameter or `Any`.
+fn var_type(ty: &Ty) -> Option<String> {
+    match ty {
+        Ty::Ref(_, _, t) => var_type(t),
+        Ty::Apply(n, args, _) if last(n) == "Var" => match args.as_slice() {
+            [t] => type_text(t),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A type as a program writes it, for the types a message names.
+fn type_text(t: &Ty) -> Option<String> {
+    Some(match t {
+        Ty::Int(w) => format!("u{w}"),
+        Ty::SInt(w) => format!("i{w}"),
+        Ty::TargetInt(_, signed) => (if *signed { "isize" } else { "usize" }).into(),
+        Ty::Bool => "bool".into(),
+        Ty::Char => "char".into(),
+        Ty::Unit => "()".into(),
+        Ty::Float(w) => format!("f{w}"),
+        Ty::Named(n) if last(n) != ANY && !last(n).starts_with(GENERATED) => last(n).into(),
+        _ => return None,
+    })
 }
 
 /// The methods of the `macros` declarations the host supplies, by the
@@ -843,6 +1012,9 @@ const METHODS: &[&str] = &[
     "Enum::add_impl",
     "Sig::named",
     "Sig::args",
+    "Variant::bind",
+    "ConstArray::new",
+    "ConstArray::concat",
 ];
 
 fn method(f: &str) -> Option<&'static str> {
@@ -861,6 +1033,22 @@ impl Values {
                     .get(1)
                     .and_then(|i| self.code(i))
                     .ok_or("attaching what is not code")?;
+                // an implementation attached to a declaration is for it
+                // (`macro.value.generated`)
+                let decl = match &args[0] {
+                    Val::Struct(fs) => fs
+                        .iter()
+                        .find(|(f, _)| f == "name")
+                        .and_then(|(_, n)| self.text(n)),
+                    _ => None,
+                };
+                if let (Some(decl), Some(of)) = (decl, self.implemented(&i))
+                    && of != decl
+                {
+                    return Err(format!(
+                        "{MISUSE}add_impl takes an implementation for `{decl}`, not one for `{of}`"
+                    ));
+                }
                 let h = match &args[0] {
                     Val::Struct(fs) => match fs.iter().find(|(f, _)| f == HANDLE) {
                         Some((_, Val::Int(Int::S(h)))) => *h as usize,
@@ -876,6 +1064,67 @@ impl Values {
                     _ => Err("`add_impl` on a declaration the macro did not generate".into()),
                 }
             }
+            // a pattern for the variant, binding each field to a fresh
+            // variable, and the variables as expressions (`macro.value.decl`)
+            ("Variant::bind", _) => {
+                let Some(Val::Struct(fs)) = args.first() else {
+                    return Err("binding what is not a variant".into());
+                };
+                let field = |f: &str| fs.iter().find(|(n, _)| n == f).map(|(_, v)| v.clone());
+                let name = field("name")
+                    .and_then(|v| self.text(&v))
+                    .ok_or("a variant with no name")?;
+                let of = field(OF)
+                    .and_then(|v| self.text(&v))
+                    .ok_or("a variant of no enum")?;
+                let parts: Vec<String> = match field("fields").and_then(|v| match self.entry(&v) {
+                    Some(Entry::Array(xs)) => Some(xs.clone()),
+                    _ => None,
+                }) {
+                    Some(xs) => xs
+                        .iter()
+                        .map(|x| match x {
+                            Val::Struct(gs) => gs
+                                .iter()
+                                .find(|(n, _)| n == "name")
+                                .and_then(|(_, v)| self.text(v))
+                                .unwrap_or_default(),
+                            _ => String::new(),
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                self.binds += 1;
+                let b = self.binds;
+                let vars: Vec<String> = (0..parts.len())
+                    .map(|k| format!("b{k}{GENERATED}{b}"))
+                    .collect();
+                let positional = parts.iter().all(|p| p.chars().all(|c| c.is_ascii_digit()));
+                let pat = if parts.is_empty() {
+                    format!("{of}::{name}")
+                } else if positional {
+                    format!("{of}::{name}({})", vars.join(", "))
+                } else {
+                    let fs: Vec<String> = parts
+                        .iter()
+                        .zip(&vars)
+                        .map(|(p, v)| format!("{p}: {v}"))
+                        .collect();
+                    format!("{of}::{name} {{ {} }}", fs.join(", "))
+                };
+                let pat = self.handle(Code::Named(pat));
+                let mut exprs = Vec::new();
+                for v in vars {
+                    let ty = self.push(Entry::TypeOf(None));
+                    let source = self.push(Entry::Name(v.clone()));
+                    exprs.push(self.expr(Code::Named(v), ty, source));
+                }
+                let fields = self.push(Entry::Array(exprs));
+                Ok(Val::Struct(vec![
+                    ("pat".into(), pat),
+                    ("fields".into(), fields),
+                ]))
+            }
             ("Sig::named", Some(Entry::Sig(_, rest, args_))) => {
                 let (rest, args_) = (rest.clone(), args_.clone());
                 let name = args
@@ -887,6 +1136,15 @@ impl Values {
             ("Sig::args", Some(Entry::Sig(_, _, a))) => {
                 let a = a.clone();
                 Ok(self.handle(Code::Named(a)))
+            }
+            ("ConstArray::new", _) => Ok(self.push(Entry::Array(Vec::new()))),
+            ("ConstArray::concat", Some(Entry::Array(xs))) => {
+                let mut all = xs.clone();
+                match args.get(1).and_then(|b| self.entry(b)) {
+                    Some(Entry::Array(ys)) => all.extend(ys.iter().cloned()),
+                    _ => return Err("concatenating what is not an array".into()),
+                }
+                Ok(self.push(Entry::Array(all)))
             }
             ("ConstArray::len", Some(Entry::Array(vs))) => Ok(Val::Int(Int::S(vs.len() as i128))),
             ("ConstArray::is_empty", Some(Entry::Array(vs))) => Ok(Val::Bool(vs.is_empty())),

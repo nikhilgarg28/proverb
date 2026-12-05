@@ -1,0 +1,90 @@
+== expanded app/main.prvb
+// A value placed where it does not fit, found when the macro runs (P0412):
+// a type where an expression is expected, a fragment in a sequence of
+// another kind, a name that is not an identifier, a variable declared with
+// a type other than its own, and an implementation attached to another
+// declaration (`macro.template.splice`, `macro.value.var`,
+// `macro.value.generated`).
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+struct A { x: u32 }
+
+struct B { x: u32 }
+
+struct C { x: u32 }
+
+struct D { x: u32 }
+
+struct E { x: u32 }
+== reported
+error[P0412]: `as_value`: a Type cannot be placed where an expression is expected: here, among statements
+  --> app/main.prvb:34:1
+   |
+ 9 | macro fn as_value<S>(s: Struct<S>) -> Impl<S> { `impl S { fn f() -> u32 { $(s.ty) } }` }
+   |          -------- the macro
+...
+34 | #[as_value]
+   | ^^^^^^^^^^^ evaluated for this use
+
+error[P0412]: `misfit`: `Fields` cannot be placed where statements are expected
+  --> app/main.prvb:36:1
+   |
+11 | macro fn misfit<S>(s: Struct<S>) -> Impl<S> {
+   |          ------ the macro
+...
+36 | #[misfit]
+   | ^^^^^^^^^ evaluated for this use
+
+error[P0412]: `dashed`: `get-x` is not an identifier, so it cannot name a declaration or a variable
+  --> app/main.prvb:38:1
+   |
+17 | macro fn dashed<S>(s: Struct<S>) -> Impl<S> {
+   |          ------ the macro
+...
+38 | #[dashed]
+   | ^^^^^^^^^ evaluated for this use
+
+error[P0412]: `retyped`: `other` has type `u32` and is declared as `D`
+  --> app/main.prvb:40:1
+   |
+23 | macro fn retyped<S>(s: Struct<S>) -> Impl<S> {
+   |          ------- the macro
+...
+40 | #[retyped]
+   | ^^^^^^^^^^ evaluated for this use
+
+error[P0412]: `elsewhere`: add_impl takes an implementation for `EView`, not one for `E`
+  --> app/main.prvb:42:1
+   |
+28 | macro fn elsewhere<S>(s: Struct<S>) -> Struct {
+   |          --------- the macro
+...
+42 | #[elsewhere]
+   | ^^^^^^^^^^^^ evaluated for this use
+

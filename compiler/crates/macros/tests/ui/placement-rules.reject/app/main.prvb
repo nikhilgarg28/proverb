@@ -1,0 +1,43 @@
+// A value placed where it does not fit, found when the macro runs (P0412):
+// a type where an expression is expected, a fragment in a sequence of
+// another kind, a name that is not an identifier, a variable declared with
+// a type other than its own, and an implementation attached to another
+// declaration (`macro.template.splice`, `macro.value.var`,
+// `macro.value.generated`).
+use macros::{Struct, Impl, Fields, Items, Var};
+
+macro fn as_value<S>(s: Struct<S>) -> Impl<S> { `impl S { fn f() -> u32 { $(s.ty) } }` }
+
+macro fn misfit<S>(s: Struct<S>) -> Impl<S> {
+    let mut fs: Fields = ``;
+    for f in s.fields { fs += `$(f.name): u32,`; }
+    `impl S { fn odd() { $fs } }`
+}
+
+macro fn dashed<S>(s: Struct<S>) -> Impl<S> {
+    let mut fs: Items = ``;
+    for f in s.fields { fs += `fn $("get-" + f.name)(&self) {}`; }
+    `impl S { $fs }`
+}
+
+macro fn retyped<S>(s: Struct<S>) -> Impl<S> {
+    let other: Var<u32> = Var::new("other");
+    `impl S { fn odd(&self, $other: &Self) -> bool { true } }`
+}
+
+macro fn elsewhere<S>(s: Struct<S>) -> Struct {
+    let mut b: Struct = `struct $(s.name + "View") {}`;
+    b.add_impl(`impl S { fn view() {} }`);
+    b
+}
+
+#[as_value]
+struct A { x: u32 }
+#[misfit]
+struct B { x: u32 }
+#[dashed]
+struct C { x: u32 }
+#[retyped]
+struct D { x: u32 }
+#[elsewhere]
+struct E { x: u32 }
