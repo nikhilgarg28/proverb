@@ -687,6 +687,17 @@ impl Derivation<'_> {
                     .ok_or("typed postcondition: undeclared disposed local")?
                     .value = None;
             }
+            Stmt::Hold(alias, crate::Mode::Shr, field @ Place::Field(..)) => {
+                let projection = Operand::Copy(field.clone());
+                let view = Local {
+                    origin: LocalOrigin::SharedHold,
+                    ty: self.operand_type(locals, &projection)?,
+                    value: Some(self.value(locals, &projection)?),
+                };
+                if locals.insert(alias.clone(), view).is_some() {
+                    return Err("typed hold shadows an existing place".into());
+                }
+            }
             Stmt::Hold(alias, mode @ (crate::Mode::Mut | crate::Mode::Shr), Place::Loc(parent)) => {
                 if locals.contains_key(alias) {
                     return Err("typed hold shadows an existing place".into());

@@ -20,6 +20,16 @@ def main : IO Unit := do
   let .ok (shape,fields) := RuntimeModel.structModel p [] (.named "Pair")
     | throw (IO.userError "missing Pair shape")
   let (tail,marker) := RuntimeModel.marker shape.origin
+  let .ok wanted := RuntimeModel.project fields tail (.bound 1) 0 | throw (IO.userError "missing field")
+  let .ok actualField := RuntimeModel.project fields tail (.bound 0) 0 | throw (IO.userError "missing field")
+  let readField : FnDecl := {
+    name := "readField", params := [{name := "x", ty := .named "Pair", mode := .shr}], ret := .int 32
+    body := some (blk [.hold "view" .shr (.field "x" "n"), .var "v" (.int 32),
+      .assign (.loc "v") (.use (.copy (.loc "view"))), .release "view", .ret (.move (.loc "v")) []])
+    typedPostcondition := some {
+      condition := .lam model (.lam (c "Nat") (apps (.constant "Eq" [1]) [c "Nat",.bound 0,wanted]))
+      proof := .lam model (apps (.constant "Eq.refl" [1]) [c "Nat",actualField])}}
+  require "a shared hold reads its declared field projection" (checkProgram {p with fns := [readField]} (some env)).isOk
   let constructor (n : ProofKernel.Term) := RuntimeModel.productValue fields tail [n,c "Bool.true"] marker
   let .ok predicted := constructor (.bound 1) | throw (IO.userError "missing predicted constructor")
   let .ok actual := constructor (.bound 0) | throw (IO.userError "missing actual constructor")

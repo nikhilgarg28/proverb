@@ -241,6 +241,10 @@ def callGuarantee (p : Program) (context : Generics.Scope) (models : Models)
   let captured := arguments.foldl ProofKernel.Term.app condition
   return (List.range count).reverse.foldl (fun pred i => .app pred (.bound i)) (shift count captured)
 
+private def holdParent : Mode → Place → Except String String
+  | .mut, .loc n | .shr, .loc n | .shr, .field n _ => pure n
+  | _, _ => throw "typed hold requires a whole local or a shared field of a whole record"
+
 private structure HoldModels where
   shared : List String := []
   /-- Each exclusive whole-place alias restores its immediate parent. -/
@@ -323,11 +327,11 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
   | .drop (.loc x) :: rest => do
     if (locals.lookup x).isNone then throw "typed postcondition: undeclared disposed local"
     body holds finalNames p context models evidence types ((x,none)::locals.filter (fun p => p.1 != x)) inputs post rest
-  | .hold alias mode (.loc parent) :: rest => do
-    if mode == .val then throw "typed hold requires a borrow mode"
+  | .hold alias mode place :: rest => do
+    let parent ← holdParent mode place
     if (types.lookup alias).isSome then throw "typed hold shadows an existing place"
-    let ty ← operandType types (.copy (.loc parent)) p models
-    let current ← value locals (.copy (.loc parent)) p models types
+    let ty ← operandType types (.copy place) p models
+    let current ← value locals (.copy place) p models types
     let (active, remaining) := if mode == .mut then
       ({holds with parents := (alias,parent)::holds.parents}, (parent,none)::locals.filter (fun b => b.1 != parent))
       else ({holds with shared := alias::holds.shared}, locals)
@@ -671,11 +675,12 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
       | .drop (.loc x) => do
         if (s.locals.find? (·.name == x)).isNone then throw "proof-site plan: undeclared disposed local"
         after (s.assign x none) post
-      | .hold alias mode (.loc parent) => do
-        if mode == .val then throw "proof-site plan: invalid hold mode"
+      | .hold alias mode place => do
+        let parent ← holdParent mode place
         if (s.types.lookup alias).isSome then throw "proof-site plan: duplicate hold"
-        let current ← s.capture parent
-        let ty ← operandType s.types (.copy (.loc parent)) p s.models
+        unless s.readable.contains parent do throw "proof-site plan: the hold parent is unavailable"
+        let current ← value s.symbols (.copy place) p s.models s.types
+        let ty ← operandType s.types (.copy place) p s.models
         let next := if mode == .mut then
           {s.assign parent none with exclusiveParents := (alias,parent)::s.exclusiveParents}
           else {s with sharedHolds := alias::s.sharedHolds}
