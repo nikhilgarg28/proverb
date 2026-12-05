@@ -5797,3 +5797,24 @@ fn releasing_one_shared_field_reader_keeps_the_other_active() {
     let (_, stale) = elaborate(&source.replace("let field = &p.first;", "let field = &p.second;"));
     assert!(stale.contains("error[P0312]"), "{stale}");
 }
+
+#[test]
+fn proofs_in_a_shared_scalar_return_arm_need_to_hold_on_every_path() {
+    let source = include_str!("common-match-return.prvb");
+    let (elab, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&elab.program).unwrap();
+    let (_, conditional) = elaborate(&source.replace(
+        "value = 42u32; prove(value === 42);",
+        "prove(value === 9); value = 42u32;",
+    ));
+    assert!(conditional.contains("error[P0312]"), "{conditional}");
+    let leaking = source
+        .replace("{ b = false; false }", "{ b = true; false }")
+        .replace(
+            "value = true; prove(value === true);",
+            "prove(value === true); value = true;",
+        );
+    let (_, guard_only) = elaborate(&leaking);
+    assert!(guard_only.contains("error[P0312]"), "{guard_only}");
+}

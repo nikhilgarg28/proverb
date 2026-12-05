@@ -193,6 +193,11 @@ disjoint sibling. Packing requires every field to be available. Typed element
 models, branches within an open edit and ordered binds through temporary
 accessors remain open.
 
+In a returning scalar match, several dispatch paths can reach the same
+remaining source arms. The elaborator emits that suffix once, after those
+paths meet. A selected earlier arm returns directly. A skipped guard
+preserves its effects and the shared arm proves its statements at the join.
+
 An explicit shared or mutable scrutinee with nested tag-only patterns follows
 the same rule. A mutable scrutinee acquires an exclusive hold before the
 field reads. Its hold ends before the guard. For a whole-local exclusive hold, typed proof checking makes the parent

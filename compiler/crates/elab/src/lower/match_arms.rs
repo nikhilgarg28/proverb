@@ -37,6 +37,63 @@ struct LiteralCase<'a> {
     proof_names: Vec<u32>,
 }
 
+#[derive(Clone, Copy)]
+enum ArmExit {
+    Assign,
+    Return,
+    /// A successful arm returns. If all guards fail, resume at the common tail.
+    ReturnOrContinue,
+}
+
+impl ArmExit {
+    fn from_returning(returning: bool) -> Self {
+        if returning {
+            Self::Return
+        } else {
+            Self::Assign
+        }
+    }
+}
+
+fn common_suffix(a: &[Candidate<'_>], b: &[Candidate<'_>]) -> usize {
+    a.iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take_while(|(x, y)| x.body.index() == y.body.index())
+        .count()
+}
+
+/// Extract a suffix that multiple literal paths and the default path would
+/// otherwise lower separately. A path ending in its own unconditional arm
+/// returns before reaching the suffix.
+fn take_common_return_tail<'a>(
+    cases: &mut [LiteralCase<'a>],
+    fallback: &mut Vec<Candidate<'a>>,
+) -> Vec<Candidate<'a>> {
+    let Some(last) = fallback.last().filter(|last| last.guard.is_none()) else {
+        return Vec::new();
+    };
+    let last_body = last.body.index();
+    let reaches_tail = |case: &LiteralCase<'a>| {
+        case.branch
+            .last()
+            .is_some_and(|arm| arm.body.index() == last_body)
+    };
+    let common = cases
+        .iter()
+        .filter(|case| reaches_tail(case))
+        .map(|case| common_suffix(&case.branch, fallback))
+        .min()
+        .unwrap_or(0);
+    if common == 0 {
+        return Vec::new();
+    }
+    for case in cases.iter_mut().filter(|case| reaches_tail(case)) {
+        case.branch.truncate(case.branch.len() - common);
+    }
+    fallback.split_off(fallback.len() - common)
+}
+
 impl<'a> Lw<'a> {
     /// Literal and wildcard patterns introduce no payload aliases. Check
     /// the requested source borrow before reading the Copy discriminant.
@@ -291,12 +348,24 @@ impl<'a> Lw<'a> {
             self.emit(body);
             return Ok(());
         }
+        let common = if returning && yes.last().is_some_and(|arm| arm.guard.is_none()) {
+            common_suffix(yes, no)
+        } else {
+            0
+        };
+        let (yes, tail) = yes.split_at(yes.len() - common);
+        let no = &no[..no.len() - common];
+        let exit = if tail.is_empty() {
+            ArmExit::from_returning(returning)
+        } else {
+            ArmExit::ReturnOrContinue
+        };
         let before = self.deferred.clone();
         let opened = self.opened.clone();
-        let (yes, yes_ended) = self.guarded_candidates(yes, dst.clone(), returning, expr.span())?;
+        let (yes, yes_ended) = self.candidates_with_exit(yes, dst.clone(), exit, expr.span())?;
         let yes_state = std::mem::replace(&mut self.deferred, before);
         let yes_open = std::mem::replace(&mut self.opened, opened);
-        let (no, no_ended) = self.guarded_candidates(no, dst, returning, expr.span())?;
+        let (no, no_ended) = self.candidates_with_exit(no, dst, exit, expr.span())?;
         self.join_match_paths(yes_state, yes_open, yes_ended, no_ended, expr.span())?;
         if !names.is_empty() {
             self.proof_event(
@@ -304,7 +373,8 @@ impl<'a> Lw<'a> {
                 expr.span(),
             )?;
         }
-        self.emit_conditional(test, yes, no, !yes_ended || !no_ended, expr.span())
+        self.emit_conditional(test, yes, no, !yes_ended || !no_ended, expr.span())?;
+        self.emit_return_tail(tail, expr.span())
     }
 
     pub(super) fn scalar_match(
@@ -398,9 +468,26 @@ impl<'a> Lw<'a> {
         self.scalar_bindings(bindings, scrutinee, &input, &saved)?;
         self.emit(Stmt::Assign(Place::Loc(saved.clone()), RVal::Use(input)));
         self.settle();
-        let (body, _) =
-            self.scalar_cases(&saved, &cases, &fallback, dst, returning, expr.span())?;
+        let shared = if returning {
+            take_common_return_tail(&mut cases, &mut fallback)
+        } else {
+            Vec::new()
+        };
+        let exit = if shared.is_empty() {
+            ArmExit::from_returning(returning)
+        } else {
+            ArmExit::ReturnOrContinue
+        };
+        let (body, _) = self.scalar_cases(&saved, &cases, &fallback, dst, exit, expr.span())?;
         self.emit(body);
+        self.emit_return_tail(&shared, expr.span())
+    }
+
+    fn emit_return_tail(&mut self, shared: &[Candidate<'a>], at: Span) -> R<()> {
+        if !shared.is_empty() {
+            let (tail, _) = self.guarded_candidates(shared, None, true, at)?;
+            self.emit(tail);
+        }
         Ok(())
     }
 
@@ -410,11 +497,11 @@ impl<'a> Lw<'a> {
         cases: &[LiteralCase<'a>],
         fallback: &[Candidate<'a>],
         dst: Option<Place>,
-        returning: bool,
+        exit: ArmExit,
         at: Span,
     ) -> R<(Stmt, bool)> {
         let Some((case, rest)) = cases.split_first() else {
-            return self.guarded_candidates(fallback, dst, returning, at);
+            return self.candidates_with_exit(fallback, dst, exit, at);
         };
         self.open();
         let test = Place::Loc(self.temp(CTy::Bool));
@@ -428,10 +515,10 @@ impl<'a> Lw<'a> {
         ));
         let before = self.deferred.clone();
         let opened = self.opened.clone();
-        let (yes, yes_ended) = self.guarded_candidates(&case.branch, dst.clone(), returning, at)?;
+        let (yes, yes_ended) = self.candidates_with_exit(&case.branch, dst.clone(), exit, at)?;
         let yes_state = std::mem::replace(&mut self.deferred, before);
         let yes_open = std::mem::replace(&mut self.opened, opened);
-        let (no, no_ended) = self.scalar_cases(saved, rest, fallback, dst, returning, at)?;
+        let (no, no_ended) = self.scalar_cases(saved, rest, fallback, dst, exit, at)?;
         self.join_match_paths(yes_state, yes_open, yes_ended, no_ended, at)?;
         let ended = yes_ended && no_ended;
         if !case.proof_names.is_empty() {
@@ -458,7 +545,21 @@ impl<'a> Lw<'a> {
         returning: bool,
         at: Span,
     ) -> R<(Stmt, bool)> {
+        self.candidates_with_exit(arms, dst, ArmExit::from_returning(returning), at)
+    }
+
+    fn candidates_with_exit(
+        &mut self,
+        arms: &[Candidate<'a>],
+        dst: Option<Place>,
+        exit: ArmExit,
+        at: Span,
+    ) -> R<(Stmt, bool)> {
+        let returning = !matches!(exit, ArmExit::Assign);
         let Some((arm, rest)) = arms.split_first() else {
+            if matches!(exit, ArmExit::ReturnOrContinue) {
+                return Ok((Stmt::Skip, false));
+            }
             return Err(ny(at, "no fallback arm", "a non-exhaustive match"));
         };
         self.open();
@@ -541,11 +642,11 @@ impl<'a> Lw<'a> {
                 self.open();
                 self.release_arm_borrow(index, guard.span())?;
                 self.aliases.remove(index);
-                let (next, ended) = self.guarded_candidates(rest, dst, returning, at)?;
+                let (next, ended) = self.candidates_with_exit(rest, dst, exit, at)?;
                 self.emit(next);
                 (self.close(ended), ended)
             } else {
-                self.guarded_candidates(rest, dst, returning, at)?
+                self.candidates_with_exit(rest, dst, exit, at)?
             };
             self.join_match_paths(yes_state, yes_open, yes_ended, no_ended, at)?;
             self.emit_conditional(test, yes, no, !yes_ended || !no_ended, guard.span())?;
