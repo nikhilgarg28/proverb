@@ -211,6 +211,30 @@ fn checked_lending_builds_report_the_three_admitted_assumptions() {
 }
 
 #[test]
+fn warm_lending_build_preserves_borrows_after_a_callee_body_edit() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"lender\"\n");
+    w.write(
+        "src/main.prvb",
+        "mod seed; fn main() -> u32 { let n = seed::value(); using r = n.lend(); r.get() }",
+    );
+    let args = ["run", "--backend", "c", "--timings"];
+    w.write("src/seed.prvb", "pub fn value() -> u32 { 42u32 }");
+    let first = w.run(&args);
+    assert_eq!(first.status.code(), Some(42), "{}", text(&first));
+    w.write("src/seed.prvb", "pub fn value() -> u32 { 43u32 }");
+    let edited = w.run(&args);
+    assert_eq!(edited.status.code(), Some(43), "{}", text(&edited));
+    assert_eq!(
+        reuse_counts(&edited, "typed-body").1,
+        1,
+        "{}",
+        text(&edited)
+    );
+}
+
+#[test]
 fn build_run_statuses_profiles_and_stage_timings() {
     let w = Workspace::new();
     for backend in backends() {
