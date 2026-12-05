@@ -551,6 +551,7 @@ def runMain (prog : Program) (fuel : Nat := 100000) : Outcome :=
   match prog.fn? "main" with
   | none => .stuck "no main"
   | some d =>
+      if (d.typedPostcondition.bind (·.requirement)).isSome then .stuck "main has a logical requirement" else
       match d.body with
       | none => .stuck "main has no body"
       | some body =>

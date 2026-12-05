@@ -4,6 +4,7 @@ import Proverb.Dyn
 import Proverb.Litmus
 import Proverb.GenericLitmus
 import Proverb.TypedPostconditionLitmus
+import Proverb.TypedRequirementLitmus
 import Proverb.Ledger
 import Proverb.LifetimeResource
 import Proverb.AuthSet

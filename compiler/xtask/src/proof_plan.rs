@@ -63,6 +63,7 @@ pub(super) fn post(ty: &Ty, same: bool) -> TypedPostcondition {
         constant("True")
     };
     TypedPostcondition {
+        requirement: None,
         models: vec![],
         evidence: vec![],
         proof_arguments: None,

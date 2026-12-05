@@ -827,6 +827,8 @@ structure TypedPostcondition where
   proof : ProofKernel.Term
   /-- None reuses the predicate arguments; some uses this private proof scope. -/
   proofArguments : Option ProofArguments := none
+  /-- Closed predicate over entry parameter models, checked at every call. -/
+  requirement : Option ProofKernel.Term := none
   deriving Repr, Inhabited
 
 /-- A function. `needs` and `gives` list permissions; `needsP` and `givesP`

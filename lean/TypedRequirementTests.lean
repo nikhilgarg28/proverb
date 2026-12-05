@@ -1,29 +1,6 @@
-import Proverb.TypedPostcondition
+import Proverb.TypedRequirementLitmus
 
-open Proverb
-private abbrev T := ProofKernel.Term
-private def c (s : String) : T := .constant s []
-private def n : T := c "Nat"
-private def seven : T := .nat "7"
-private def eq7 (x : T) : T := [n,x,seven].foldl ProofKernel.Term.app (.constant "Eq" [1])
-private def pre : T := .lam n (eq7 (.bound 0))
-private def reader : FnDecl := {
-  name := "read", params := [{name := "x",mode := .val,ty := .int 32}], ret := .int 32,
-  body := some (.ret (.copy (.loc "x")) []),
-  typedPostcondition := some {
-    condition := .lam n (.lam n (eq7 (.bound 0)))
-    proof := .lam n (.lam (eq7 (.bound 0)) (.bound 0))} }
-private def caller (argument : Nat) : FnDecl :=
-  let remaining := ProofKernel.Term.pi n (.pi (eq7 (.bound 0)) (eq7 (.bound 1)))
-  let first := [n,seven].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
-  let rest := ProofKernel.Term.lam n (.lam (eq7 (.bound 0)) (.bound 0))
-  {name := "main", ret := .int 32,
-   body := some (.seq (.var "r" (.int 32)) (.seq
-     (.assign (.loc "r") (.call "read" [.val (.nat argument)] [] []))
-     (.ret (.copy (.loc "r")) []))),
-   typedPostcondition := some {
-     condition := pre
-     proof := [eq7 seven,remaining,first,rest].foldl ProofKernel.Term.app (c "And.intro")}}
+open Proverb Proverb.TypedRequirementLitmus
 def main : IO Unit := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{module := `Init}] {}

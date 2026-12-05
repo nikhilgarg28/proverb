@@ -35,6 +35,9 @@ impl<'a, 'p> EntrySource<'a, 'p> {
             || !f.lparams.is_empty()
             || !f.needs.is_empty()
             || !f.needs_p.is_empty()
+            || f.typed_postcondition
+                .as_ref()
+                .is_some_and(|p| p.requirement.is_some())
             || !f.gives.is_empty()
         {
             return Err("executable main must have no arguments, logical requirements, or permission results".into());

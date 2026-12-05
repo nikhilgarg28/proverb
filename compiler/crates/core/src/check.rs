@@ -3460,6 +3460,7 @@ fn check_program_impl(
     sources: &[crate::source_fact_scope::ScopedFunction],
     mut memo: Option<&mut crate::check_memo::CheckMemo>,
 ) -> Chk<()> {
+    crate::typed_postcondition::check_requirement_coverage(prog)?;
     let mut source_ids = std::collections::BTreeSet::new();
     for source in sources {
         if !source_ids.insert(source.declaration) {
