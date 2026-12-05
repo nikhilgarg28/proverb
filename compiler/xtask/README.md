@@ -80,7 +80,11 @@ independent `source-fact-scope` checking. Cases include scoped call/assert/prove
 facts, surviving actual control guards, joins, labeled loop transfers, duplicate
 outer facts, malformed overlays, and generic functions/trait/impl members.
 Generic preparation preserves declaration identity and exact structural overlays;
-logical definitions and typed certificates reject this legacy scope entry.
+the selected function must support arithmetic source scopes. For the explicit-model
+fixture, the ordinary caller now carries a typed requirement certificate. The
+comparison checks that Core admits the original and rejects a forged certificate.
+The arithmetic overlay also rejects the valid typed caller, whose source evidence
+belongs to the typed checker.
 Both comparisons count unsupported constructs as rejections. Neither establishes
 source-map preservation, and unsupported shared-decoder forms remain outside the
 compared fragment.
