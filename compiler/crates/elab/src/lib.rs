@@ -265,7 +265,10 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             .insert(**id, item_name(resolved, &modules, **id));
     }
     for (&id, tr) in &sigs.traits {
-        if !in_std(tr.file) || source_std.logical_traits.contains(&id) {
+        if !in_std(tr.file)
+            || source_std.traits.contains(&id)
+            || source_std.logical_traits.contains(&id)
+        {
             names.items.insert(id, item_name(resolved, &modules, id));
         }
     }
@@ -800,7 +803,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     let mut traits: Vec<_> = sigs.traits.iter().collect();
     traits.sort_by_key(|(id, _)| id.0);
     'traits: for (&id, tr) in traits {
-        if in_std(tr.file) {
+        if in_std(tr.file) && !source_std.traits.contains(&id) {
             continue;
         }
         let decl = resolved.world.file(tr.file).parsed.tree.node(tr.node);

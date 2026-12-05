@@ -553,6 +553,47 @@ fn reachable_standard_inherent_methods_check_their_own_callees() {
 }
 
 #[test]
+fn std_trait_member_contracts_apply_to_package_implementations() {
+    let library = "pub trait Reading {
+        fn read(n: u32) -> (r: u32) gives(@(r === n));
+    }";
+    let app = "use std::boards::Reading as Measure;
+        struct Device {}
+        impl Measure for Device {
+            fn read(n: u32) -> (r: u32) gives(@(r === n)) { n }
+        }
+        fn relay<T: Measure>(value: u32) -> u32 { <T as Measure>::read(value) }
+        fn main() -> u32 { relay<Device>(42) }";
+    let run = |app: &str| {
+        let mut packages = proverb_resolve::with_std(PackageSource::from_example(app));
+        packages
+            .iter_mut()
+            .find(|p| p.standard)
+            .unwrap()
+            .files
+            .push(("boards/samples.prvb".into(), library.into()));
+        let resolved = resolve(packages);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let elab = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(elab.diags.is_empty(), "{}", elab.render(&resolved));
+        elab.program
+    };
+    let core = run(app);
+    proverb_core::check_program(&core).unwrap();
+    let trait_decl = core
+        .generics
+        .traits
+        .iter()
+        .find(|tr| tr.name == "std::boards::Reading")
+        .unwrap();
+    assert_eq!(trait_decl.members.len(), 1);
+    let error = proverb_core::check_program(&run(&app.replace("{ n }", "{ 0 }"))).unwrap_err();
+    assert!(error.contains("cannot prove"), "{error}");
+}
+
+#[test]
 fn declared_propositions_construct_and_match_checked_proofs() {
     let source = include_str!("generic-proposition-proofs.prvb");
     let (core, diagnostics) = elaborate(source);
