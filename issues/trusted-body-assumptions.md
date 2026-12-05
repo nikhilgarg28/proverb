@@ -28,3 +28,18 @@ For a build with the dependency path `app → sensors → board_hal`, suppose on
 The suggested manifest spelling `[trust]` with `allow_assumptions_from = ["board_hal"]` is illustrative. The owner requested examples before choosing a policy.
 
 The owner assigned dependency-edge trust approval and version rules to the build driver. The compiler work here covers lexical authority for `assume!`, checking the proposition and the executable body, and emitting each assumption's proposition, reason and source location for the driver.
+
+
+### 2026-12-05, compiler and build-driver ownership
+
+The compiler owns both source forms, the first-class erased proof and its
+lexical authority. Lowering must preserve an identifiable assumption site in
+the trusted body's Core certificate. Both checkers must verify that the site
+belongs to this function, that its type is a proposition, and that its proof
+cannot be used outside the site's scope except through ordinary proof
+abstraction or a checked contract. An imported Core program must undergo the
+same checks. There is no globally usable constant of type `(p : Prop) → p`.
+
+The compiler also supplies the assumption's proposition, owning declaration,
+source location and declared trust reason. The build driver applies the
+consumer's dependency authorization policy to that information.
