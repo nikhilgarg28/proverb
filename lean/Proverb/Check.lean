@@ -560,7 +560,7 @@ def scopedLogical (s : Sym) : List (String × Term) := s.holds.flatMap fun h => 
 private def containsTypedLoop : Stmt → Bool
   | .loop .. => true
   | .seq a b => containsTypedLoop a || containsTypedLoop b
-  | .caseE _ arms => containsTypedLoopArms arms
+  | .caseE _ arms | .casePlace _ _ arms => containsTypedLoopArms arms
   | _ => false
 where
   containsTypedLoopArms : Arms → Bool
@@ -1166,9 +1166,19 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       | _ =>
           match Generics.enumInfo env.prog ty with
           | some d =>
-              let (outs, a1) ← checkArms env heads d [] arms s0 a
+              let (outs, a1) ← checkArms env heads d .val [] arms s0 a
               joinAll env "case" outs a1
           | none => err "case on a value that is not an enum or a bool"
+  | .casePlace mode p arms, s, a => do
+      if mode == .val then err "a borrowed case requires & or &mut"
+      if mode == .mut && (p.isStatic || env.modeOf s p.root == some .shr) then
+        err "a mutable case requires an exclusively accessible place"
+      holdCheck s p (mode == .shr)
+      let .whole _ ← readFC env.prog s p | err "a borrowed case requires a whole place"
+      let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
+      let some d := Generics.enumInfo env.prog ty | err "a borrowed case requires an enum"
+      let (outs, a1) ← checkArms env heads d mode [] arms s a
+      joinAll env "case" outs a1
   | .loop l body, s, a => do
       -- First pass: find the locals the body changes.
       let (r1, a1) ← checkStmt env ((l, s) :: heads) body s { a with conts := [] }
@@ -1284,13 +1294,14 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       checkEnter env s a v x {call.signature with lparams := []} finish binds
 
 /-- Each declared variant must occur exactly once among the arms of a `case`. -/
-def checkArms (env : Env) (heads : List (String × Sym)) (d : EnumDecl) (seen : List String) :
+def checkArms (env : Env) (heads : List (String × Sym)) (d : EnumDecl) (mode : Mode) (seen : List String) :
     Arms → Sym → Aux → Chk (List Sym × Aux)
   | .nil, _, a => if seen.length == d.variants.length then pure ([], a) else err s!"case on {d.name}: a variant has no arm"
   | .cons v binds body rest, s, a => do
       let some tys := d.variants.lookup v | err s!"{d.name} has no variant {v}"
       if seen.contains v then err s!"case on {d.name}: duplicate arm {v}" else
-      if tys.length != binds.length then err s!"arm {v}: wrong number of names" else
+      if mode != .val && !binds.isEmpty then err s!"borrowed case arm {v}: payload aliases are not represented" else
+      if mode == .val && tys.length != binds.length then err s!"arm {v}: wrong number of names" else
       let rec bind : List String → List Ty → Sym → Aux → Sym × Aux
         | x :: xs, t :: ts, s, a =>
             let (tv, a') := freshT a
@@ -1298,7 +1309,7 @@ def checkArms (env : Env) (heads : List (String × Sym)) (d : EnumDecl) (seen : 
         | _, _, s, a => (s, a)
       let (s1, a1) := bind binds tys s a
       let (r, a2) ← checkStmt env heads body s1 a1
-      let (others, a3) ← checkArms env heads d (v :: seen) rest s a2
+      let (others, a3) ← checkArms env heads d mode (v :: seen) rest s a2
       pure (r.toList ++ others, a3)
 
 /-- The arms of a branch on a bool whose value is `c`. -/

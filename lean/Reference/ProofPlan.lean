@@ -142,6 +142,12 @@ private def rval (j : Json) : Except String RVal := do
   | (name,_) => throw s!"unsupported: runtime operation {name}"
 
 private partial def statement (j : Json) : Except String Stmt := do
+  let cases (value : Json) : Except String Arms := do
+    let arms ← (← value.getArr?).toList.mapM fun arm => do
+      fields arm ["variant","binds","body"]
+      return (← (← arm.getObjVal? "variant").getStr?,← items Json.getStr? arm "binds",
+        ← statement (← arm.getObjVal? "body"))
+    return arms.foldr (fun (name,binds,body) rest => .cons name binds body rest) .nil
   match ← tag j with
   | ("Skip",_) => return .skip
   | ("Abort",_) => return .abort
@@ -158,13 +164,8 @@ private partial def statement (j : Json) : Except String Stmt := do
     let a ← args v 3
     return .caseE (← operand a[0]!) (.cons "true" [] (← statement a[1]!)
       (.cons "false" [] (← statement a[2]!) .nil))
-  | ("CaseE",v) =>
-    let a ← args v 2
-    let arms ← (← a[1]!.getArr?).toList.mapM fun arm => do
-      fields arm ["variant","binds","body"]
-      return (← (← arm.getObjVal? "variant").getStr?,← items Json.getStr? arm "binds",
-        ← statement (← arm.getObjVal? "body"))
-    return .caseE (← operand a[0]!) (arms.foldr (fun (name,binds,body) rest => .cons name binds body rest) .nil)
+  | ("CaseE",v) => let a ← args v 2; return .caseE (← operand a[0]!) (← cases a[1]!)
+  | ("CasePlace",v) => let a ← args v 3; return .casePlace (← mode a[0]!) (← place a[1]!) (← cases a[2]!)
   | ("Loop",v) => let a ← args v 2; return .loop (← a[0]!.getStr?) (← statement a[1]!)
   | ("Brk",v) => return .brk (← v.getStr?)
   | ("Cont",v) => return .cont (← v.getStr?)
