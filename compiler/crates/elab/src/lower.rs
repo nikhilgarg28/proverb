@@ -41,6 +41,10 @@ pub(crate) use proof_sites::Markers as SourceMarkers;
 pub(crate) enum PatternNames {
     Cases(Vec<(String, u32)>),
     ScalarEquality(Vec<u32>),
+    NestedCases {
+        payload: String,
+        names: Vec<(String, u32)>,
+    },
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -4686,7 +4690,7 @@ impl<'a> Lw<'a> {
             e,
             |arms| Stmt::CaseE(o, arms),
             arms,
-            names_by_variant,
+            (!names_by_variant.is_empty()).then_some(PatternNames::Cases(names_by_variant)),
             continuing,
         )
     }
@@ -4696,7 +4700,7 @@ impl<'a> Lw<'a> {
         e: Node<'a>,
         make_case: impl FnOnce(Vec<Arm>) -> Stmt,
         mut arms: Vec<Arm>,
-        names_by_variant: Vec<(String, u32)>,
+        names: Option<PatternNames>,
         continuing: bool,
     ) -> R<()> {
         if self.typed_proofs {
@@ -4715,11 +4719,8 @@ impl<'a> Lw<'a> {
                     .map_err(|m| Box::new(crate::codes::core_rejected(e.span(), &m)))?;
                 arm.body = Stmt::Block(vec![marker, std::mem::replace(&mut arm.body, Stmt::Skip)]);
             }
-            if !names_by_variant.is_empty() {
-                self.proof_event(
-                    ProofEvent::MatchNames(PatternNames::Cases(names_by_variant)),
-                    e.span(),
-                )?;
+            if let Some(names) = names {
+                self.proof_event(ProofEvent::MatchNames(names), e.span())?;
             }
             self.emit(make_case(arms));
             if continuing {

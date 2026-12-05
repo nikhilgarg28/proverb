@@ -188,6 +188,40 @@ pub(super) fn proof_by_join_cases(
     );
     cx.check(proof.clone(), goal.clone()).then_some(proof)
 }
+/// Transport the outer constructor equation along the equation from the
+/// nested case. The captured field is a distinct telescope variable, so
+/// rewriting it cannot change a sibling with the same runtime value.
+fn nested_equation(state: &PointState, inner: usize, payload: &str) -> Option<Term> {
+    use proverb_core::typed_postcondition::control::Origin;
+    let binders = &state.binders;
+    let position = |i: usize| (binders.len() - 1 - i) as u32;
+    let domain = |i: usize| traits::shifted(&binders[i].domain, position(i) + 1, 0);
+    let variable = |i: usize| Term::Bound { index: position(i) };
+    let field = binders[..inner].iter().rposition(
+        |b| matches!(&b.origin, Origin::EnumPayload { name: Some(n), .. } if n == payload),
+    )?;
+    let outer = (field + 1..inner).find(|&i| {
+        binders[i].path == binders[field].path && matches!(binders[i].origin, Origin::EnumGuard(_))
+    })?;
+    let equation = domain(inner);
+    let (head, args) = spine(&equation);
+    let [model, left, right] = args.as_slice() else {
+        return None;
+    };
+    if *head != cu("Eq", vec![1]) || *left != variable(field) {
+        return None;
+    }
+    let rewrite = opening::Rewrite {
+        left: left.clone(),
+        right: right.clone(),
+        ty: model.clone(),
+        equation: variable(inner),
+        level: 1,
+        parameters: binders.len(),
+    };
+    Some(rewrite.rewrite(&domain(outer), variable(outer), 0))
+}
+
 impl Replay<'_, '_> {
     fn unwind(
         &self,
@@ -231,7 +265,7 @@ impl Replay<'_, '_> {
                 .get(&binder.path)
                 .and_then(|names| match names {
                     PatternNames::Cases(names) => Some(names),
-                    PatternNames::ScalarEquality(_) => None,
+                    PatternNames::ScalarEquality(_) | PatternNames::NestedCases { .. } => None,
                 })
                 .into_iter()
                 .flatten()
@@ -316,6 +350,18 @@ impl Replay<'_, '_> {
         if !self.sites.match_names.is_empty() {
             for (index, binder) in state.binders.iter().enumerate() {
                 use proverb_core::typed_postcondition::control::Origin;
+                if let Origin::EnumGuard(tag) = &binder.origin
+                    && let Some(PatternNames::NestedCases { payload, names }) =
+                        self.sites.match_names.get(&binder.path)
+                    && let Some(proof) = nested_equation(state, index, payload)
+                {
+                    for (_, name) in names.iter().filter(|(variant, _)| variant == tag) {
+                        cx.runtime_values.insert(
+                            *name,
+                            sequence::RuntimeValue::Available(proof.clone(), cx.parameters.len()),
+                        );
+                    }
+                }
                 if binder.origin == Origin::BranchGuard(true)
                     && let Some(PatternNames::ScalarEquality(names)) =
                         self.sites.match_names.get(&binder.path)

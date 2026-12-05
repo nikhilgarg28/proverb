@@ -162,7 +162,7 @@ impl Rewrite {
             proof,
         )
     }
-    fn rewrite(&self, ty: &Term, value: Term, sort: u32) -> Term {
+    pub(super) fn rewrite(&self, ty: &Term, value: Term, sort: u32) -> Term {
         let motive = lam(
             self.ty.clone(),
             lam(
