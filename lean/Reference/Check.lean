@@ -595,12 +595,34 @@ partial def withLoop (id : Option Nat) (k : B Unit) : B (Bool × Unit) := do
   modify fun s => { s with loops := s.loops.tail, broke := s.broke.tail }
   return (broke, ())
 
+/-- Select the declared standard trait before asking the ordinary evidence
+and normalization query for its associated value. -/
+private partial def iterationProjection (receiver : Ty) (protocol member : String) : B (Except String (Option Ty)) := do
+  let cx ← read
+  for f in cx.w.files do
+    unless f.standard && f.src.dirs == ["iter"] do continue
+    for decl in f.src.nodes 0 do
+      if f.src.kind decl == "TraitItem" && (f.src.child decl "Ident").map f.src.text == some protocol then
+        return Queries.protocolMember cx.w cx.sc cx.sig.bounds (keyOf f decl) member receiver
+  return .error "missing standard iteration protocol"
+
+private partial def iterationItem (head : Nat) (receiver : Ty) : B Ty := do
+  let receiver ← zonk receiver
+  let .ok direct ← iterationProjection receiver "Iterator" "Item" | return .unknown
+  if let some item := direct then return item
+  let .ok owned ← iterationProjection receiver "Consume" "IntoIter" | return .unknown
+  if let some iter := owned then
+    let .ok result ← iterationProjection iter "Iterator" "Item" | return .unknown
+    if let some item := result then return item
+  report "P0225" head
+  return .error
+
 partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
   let parts := f.nodes n
   let pat := parts.find? (fun c => isPatternKind (f.kind c))
-  let head := parts.find? (fun c => some c != pat && f.kind c != "Block")
-  let body := parts.find? (fun c => f.kind c == "Block")
+  let body := parts.back?.filter (fun c => f.kind c == "Block")
+  let head := parts.find? (fun c => some c != pat && some c != body)
   let elem ← match head with
     | some h =>
       if f.kind h == "RefExpr" then
@@ -614,8 +636,7 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
         record h .unknown
         pure v
       else
-        let _ ← expr h none
-        pure .unknown
+        iterationItem h (← expr h none)
     | none => pure .unknown
   if let some p := pat then pattern p elem .val
   if let some b := body then loopBody b none

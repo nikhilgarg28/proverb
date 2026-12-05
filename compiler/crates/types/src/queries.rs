@@ -771,6 +771,81 @@ pub(crate) fn normalize(
     decode(store, sigs, &result, trait_scope)
 }
 
+/// Only missing evidence permits trying the owning iteration protocol. The
+/// conversion and its iterator reuse the same checked declaration environment.
+pub(crate) fn iteration_item(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut impl Store,
+    scope: &FnSig,
+    receiver: Ty,
+) -> Result<Option<Ty>> {
+    let world = &reader.resolved.world;
+    let standard_trait = |name: &str| -> Result<ItemId> {
+        let id = world
+            .std_module("iter")
+            .and_then(|m| world.module(m).names.get(name))
+            .and_then(|ids| ids.iter().find(|id| sigs.traits.contains_key(id)))
+            .copied()
+            .ok_or("missing standard iteration protocol")?;
+        if sigs.invalid_associated_traits.contains(&id) {
+            return Err("invalid iteration protocol".into());
+        }
+        Ok(id)
+    };
+    fn project(
+        env: &mut Environment<'_>,
+        scope: &Scope,
+        id: ItemId,
+        receiver: core::Ty,
+        member: &str,
+    ) -> Result<Option<core::Ty>> {
+        let goal = core::TraitApplication {
+            name: trait_name(id),
+            receiver,
+            types: vec![],
+            indices: vec![],
+        };
+        if env.evidence(scope, &goal).is_err() {
+            return Ok(None);
+        }
+        let member = core::Ty::Assoc(
+            goal.name,
+            Box::new(goal.receiver),
+            vec![],
+            vec![],
+            member.into(),
+            vec![],
+        );
+        env.normalize(scope, &member).map(Some)
+    }
+    let trait_scope = scope.trait_owner.is_some();
+    let iterator = standard_trait("Iterator")?;
+    let mut builder = Builder::new(reader, sigs, &*store);
+    let receiver = builder.encode(receiver, trait_scope)?;
+    let context = builder.function_scope(scope, &scope.bounds)?;
+    builder.require(Dependency::Trait(iterator));
+    builder.finish()?;
+    let mut env = Environment::new(&builder.program);
+    let item = if let Some(item) = project(&mut env, &context, iterator, receiver.clone(), "Item")?
+    {
+        item
+    } else {
+        let consume = standard_trait("Consume")?;
+        builder.require(Dependency::Trait(consume));
+        builder.finish()?;
+        let mut env = Environment::new(&builder.program);
+        let Some(iter) = project(&mut env, &context, consume, receiver, "IntoIter")? else {
+            return Ok(None);
+        };
+        let Some(item) = project(&mut env, &context, iterator, iter, "Item")? else {
+            return Ok(None);
+        };
+        item
+    };
+    decode(store, sigs, &item, trait_scope).map(Some)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RequirementFailure {
     TypeArgument(usize),

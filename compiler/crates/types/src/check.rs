@@ -1878,43 +1878,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.unit()
             }
             K::ForExpr => {
-                // over a range, the variable is an integer of the type of
-                // the range's ends (`ops.for`); over anything else, what it
-                // is is the iterator's, which this stage does not know
-                let mut elem = None;
-                for e in exprs(n).into_iter().filter(|e| e.kind() != K::Block) {
-                    if e.kind() == K::RangeExpr {
-                        let v = self.fresh(VarKind::Int);
-                        let exp = Exp {
-                            ty: v,
-                            why: self.why(
-                                e.span(),
-                                Reason::Said("the ends of a range are integers of one type"),
-                            ),
-                        };
-                        for end in exprs(e) {
-                            self.check(end, Some(&exp));
-                        }
-                        if self.cx.locals {
-                            let u = self.unknown();
-                            self.exprs.push((e.index(), u));
-                        }
-                        elem = Some(v);
-                        continue;
-                    }
-                    let inner = if e.kind() == K::RefExpr {
-                        first_expr(e)
-                    } else {
-                        Some(e)
-                    };
-                    if let Some(i) = inner {
-                        let t = self.check(i, None);
-                        self.absorb(t);
-                    }
-                }
+                let elem = first_expr(n).and_then(|head| self.for_item(head));
                 for p in n.children().filter(|c| is_pattern(c.kind())) {
-                    let u = elem.unwrap_or_else(|| self.unknown());
-                    self.pattern(p, u, Mode::Val);
+                    let ty = elem.unwrap_or_else(|| self.unknown());
+                    self.pattern(p, ty, Mode::Val);
                 }
                 self.loop_body(n, LoopKind::For, None);
                 self.unit()
@@ -2068,7 +2035,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             value: exp.cloned(),
             breaks: false,
         });
-        if let Some(b) = n.child(K::Block) {
+        if let Some(b) = n.children().filter(|c| c.kind() == K::Block).last() {
             let unit = self.unit();
             let exp = Exp {
                 ty: unit,
@@ -3419,6 +3386,58 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ));
         }
         Method::Fn(fid, owner)
+    }
+
+    fn for_item(&mut self, head: Node<'r>) -> Option<Ty> {
+        if head.kind() == K::RangeExpr {
+            let item = self.fresh(VarKind::Int);
+            let exp = Exp {
+                ty: item,
+                why: self.why(
+                    head.span(),
+                    Reason::Said("the ends of a range are integers of one type"),
+                ),
+            };
+            for end in exprs(head) {
+                self.check(end, Some(&exp));
+            }
+            if self.cx.locals {
+                let u = self.unknown();
+                self.exprs.push((head.index(), u));
+            }
+            return Some(item);
+        }
+        if head.kind() == K::RefExpr {
+            // A borrowed head uses the iterator returned by the lending protocol.
+            let value = self.check(first_expr(head)?, None);
+            self.absorb(value);
+            return None;
+        }
+        let receiver = self.check(head, None);
+        self.absorb(receiver);
+        let receiver = self.zonk(receiver);
+        if let Some(item) = crate::queries::iteration_item(
+            &self.cx.reader,
+            self.cx.sigs,
+            &mut self.tys,
+            self.f,
+            receiver,
+        )
+        .ok()?
+        {
+            return Some(item);
+        }
+        let shown = self.show(receiver);
+        self.report(
+            Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                format!("cannot iterate over `{shown}`"),
+                head.span(),
+                "this loop needs an iterator or a value that converts into one",
+            )
+            .help("implement `std::iter::Iterator` or `std::iter::Consume` for the loop head"),
+        );
+        Some(self.error_ty())
     }
 
     fn available_method_bounds(&mut self, receiver: Ty) -> Vec<TraitApplication> {

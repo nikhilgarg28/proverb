@@ -310,3 +310,19 @@ elaborator consults the parameter's source declaration. A runtime u32 whose
 model is Nat still needs range evidence to construct its snapshot, and a
 captured proof retains its original proposition. This covers named formals;
 aggregate captures and general erased local bindings remain open.
+
+For an owned loop head, Rust and Lean now select the standard iteration
+trait by declaration identity. An Iterator supplies Item directly. Otherwise
+a Consume implementation supplies IntoIter and its Iterator supplies Item.
+The evidence check precedes projection. The loop body receives that type,
+including an abstract associated type in generic code. A same-named trait
+or an implementation with unmet bounds cannot authorize the loop. When
+both protocols apply the direct iterator wins. A block used as the head
+and the subsequent loop body are checked at their own positions.
+
+The owning protocol is still declared as Consume. A client can import it as
+IntoIterator. Borrowed heads and source queries outside the represented
+generic fragment still lack complete frontend checks. The equivalent explicit
+next call currently reaches P0300 for the shared permission Self::Needs.
+Checked permission lookup for that associated type and executable loop
+lowering remain open.
