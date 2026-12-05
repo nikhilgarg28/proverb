@@ -1,0 +1,15 @@
+logic fn key(n: Nat) -> Nat { n }
+
+trait Read {
+    fn read(n: u32) -> (r: u32)
+        needs(@(key(n) === key(42))) gives(@(key(r) === key(42)));
+}
+impl Read for u32 {
+    fn read(value: u32) -> (out: u32)
+        needs(@(key(value) === key(42))) gives(@(key(out) === key(42))) { value }
+}
+fn relay<T: Read>(n: u32) -> (r: u32)
+    needs(@(key(n) === key(42))) gives(@(key(r) === key(42))) {
+    <T as Read>::read(n)
+}
+fn main() -> u32 { relay<u32>(42) }

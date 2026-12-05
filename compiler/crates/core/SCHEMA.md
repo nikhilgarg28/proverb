@@ -184,12 +184,14 @@ storage or changes the function-pointer eligibility rule.
 An optional `requirement` is a closed predicate of the entry parameter models.
 The certificate may assume it at entry. Each direct caller must prove the
 predicate at its actual arguments before it can use the result guarantee.
-Ordinary functions and free generic functions can declare this predicate. It
+Ordinary functions, free generic functions and trait members can declare this predicate.
+The trait signature is checked even without a body or implementation. Calls through
+a bound, a default or a selected implementation use that same requirement. It
 shares the guarantee's model and evidence arguments, which are instantiated at
 the selected call and discharged again before release specialization removes the
 generic declarations. Unrelated declarations need no certificate. A function
-with a typed requirement needs a checked internal loop-free body. Scope hooks,
-trait member requirements, owned and mutable permission contracts, mutable projections and
+implementing a typed requirement needs a checked internal loop-free body. Scope hooks,
+owned and mutable permission contracts, mutable projections and
 accessor restoration still need certificates.
 Executable entry points cannot require a proof from the host.
 

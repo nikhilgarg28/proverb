@@ -215,14 +215,29 @@ pub(super) fn check_source_structure(
     };
     let actual = node(id);
     let expected = node(declared);
-    let shape = |node: Node<'_>| {
-        node.child(K::Gives).map(|n| {
+    let shape = |node: Node<'_>, clause| {
+        node.child(clause).map(|n| {
             let mut result = Vec::new();
             source_structure(n, &mut result);
             result
         })
     };
-    if shape(actual) != shape(expected) {
+    if shape(actual, K::Needs) != shape(expected, K::Needs) {
+        return Err(Box::new(
+            Diagnostic::new(
+                proverb_types::codes::MISMATCH,
+                "the requirement does not match the trait declaration",
+                actual.child(K::Needs).unwrap_or(actual).span(),
+                "a different declared requirement",
+            )
+            .also(
+                expected.child(K::Needs).unwrap_or(expected).span(),
+                "the trait declares this requirement",
+            )
+            .help("use the declared requirement after substituting types and renaming parameters"),
+        ));
+    }
+    if shape(actual, K::Gives) != shape(expected, K::Gives) {
         return Err(Box::new(Diagnostic::new(proverb_types::codes::MISMATCH,
             "the guarantee does not match the trait declaration",
             actual.child(K::Gives).unwrap_or(actual).span(),
@@ -306,6 +321,7 @@ pub(super) fn canonicalize(
     function: &mut proverb_core::FnDecl,
     at: Node<'_>,
 ) -> Result<()> {
+    let gives = at.child(K::Gives).unwrap_or(at);
     let Target::Implementation(owner, method) = target else {
         return Ok(());
     };
@@ -339,7 +355,7 @@ pub(super) fn canonicalize(
     expected.definition = rename.function(&expected.definition);
     let mismatch = || {
         Box::new(Diagnostic::new(proverb_types::codes::MISMATCH,
-        "the guarantee does not match the trait declaration", at.span(),
+        "the guarantee does not match the trait declaration", gives.span(),
         "a different declared guarantee")
         .note("substituting Self and renaming parameters must retain the declared contract's structure")
         .help("use the trait's declared guarantee; expose stronger guarantees through a separate ordinary method"))
@@ -360,12 +376,13 @@ pub(super) fn canonicalize(
         &context.bounds,
     )
     .map_err(|_| unsupported(at, "this implementation's proof scope"))?;
-    let instantiate = |post: &proverb_core::TypedPostcondition| {
-        let mut predicate = proverb_core::typed_postcondition::instantiated_condition_in(
+    let instantiate = |post: &proverb_core::TypedPostcondition, term: &Term| {
+        let mut predicate = proverb_core::typed_postcondition::instantiated_predicate_in(
             program,
             &context.parameters,
             &context.bounds,
             post,
+            term,
         )
         .map_err(|_| unsupported(at, "this instantiated trait predicate"))?;
         for _ in &scope.domains {
@@ -376,8 +393,6 @@ pub(super) fn canonicalize(
         }
         Ok(predicate)
     };
-    let predicate = instantiate(&expected)?;
-    let actual_predicate = instantiate(actual)?;
     // Resolve only compiler-built dictionary projections to their selected
     // source declarations. General definitional equality would also compute
     // arithmetic (for example 1+2 versus 2+1), weakening exact source contracts.
@@ -426,9 +441,29 @@ pub(super) fn canonicalize(
             term => term,
         }
     }
-    if selected(substitute_binders(&predicate), &selections, 0)
-        != selected(substitute_binders(&actual_predicate), &selections, 0)
-    {
+    let same = |declared: &Term, supplied: &Term| -> Result<bool> {
+        let lhs = instantiate(&expected, declared)?;
+        let rhs = instantiate(actual, supplied)?;
+        Ok(selected(substitute_binders(&lhs), &selections, 0)
+            == selected(substitute_binders(&rhs), &selections, 0))
+    };
+    let same_requirement = match (&expected.requirement, &actual.requirement) {
+        (Some(e), Some(a)) => same(e, a)?,
+        (None, None) => true,
+        _ => false,
+    };
+    if !same_requirement {
+        return Err(Box::new(
+            Diagnostic::new(
+                proverb_types::codes::MISMATCH,
+                "the requirement does not match the trait declaration",
+                at.child(K::Needs).unwrap_or(at).span(),
+                "a different declared requirement",
+            )
+            .help("use the trait's requirement with its types and parameters substituted"),
+        ));
+    }
+    if !same(&expected.condition, &actual.condition)? {
         return Err(mismatch());
     }
     // Keep the declaration's public predicate unchanged. The private proof
