@@ -171,6 +171,10 @@ A value match on an enum place can inspect its tag without consuming the
 place. A nested pattern such as `Packet(Ready(_))` can borrow the field to
 read its tag and release the temporary holds before the guard. A guard can
 then replace the parent. The later candidates still test the original tags.
+An explicit shared or mutable scrutinee with nested tag-only patterns follows
+the same rule. A mutable scrutinee acquires an exclusive hold before the
+field reads. Its hold ends before the guard. The typed certificate planner
+still lacks a representation for this outer exclusive hold.
 A binding arm can consume its payload under `values.match.move`. A guarded
 move with a fallback that requires the same whole constructor still rejects.
 

@@ -68,6 +68,19 @@ fn inspect(mut e: Envelope<Ticket>) -> u32 {
     }
 }
 
+fn inspect_borrowed(mut e: Envelope<Ticket>) -> u32 {
+    let chosen = match &e {
+        Envelope::Item(Reading::Ready(_)) if replace(&mut e) => false,
+        Envelope::Item(Reading::Ready(_)) => true,
+        _ => false,
+    };
+    match &mut e {
+        Envelope::Item(Reading::Later(_)) if replace(&mut e) => consume(e),
+        Envelope::Item(Reading::Later(_)) if chosen => consume(e),
+        _ => { let old = consume(e); 0 },
+    }
+}
+
 fn restore(mut e: Envelope<Ticket>) -> u32 {
     e = e;
     match e {
@@ -90,8 +103,10 @@ fn main() -> u32 {
     let Ticket { seat: direct } = unpack(Delivery::Direct(Ticket { seat: 32 }));
     let inspected = inspect(Envelope::Item(Reading::Ready(Ticket { seat: 9 })));
     let skipped = inspect(Envelope::Item(Reading::Later(Ticket { seat: 9 })));
+    let borrowed = inspect_borrowed(Envelope::Item(Reading::Ready(Ticket { seat: 9 })));
+    let other_borrow = inspect_borrowed(Envelope::Item(Reading::Later(Ticket { seat: 9 })));
     let restored = restore(Envelope::Item(Reading::Ready(Ticket { seat: 39 })));
-    if restored == 39 && inspected == 42 && skipped == 0 && boxed == 31 && direct == 32 && failed == 7 && passed == 10 && later == 11 && other == 7 && shadowed(Envelope::Item(Reading::Ready(9)), false) == 2 &&
+    if borrowed == 42 && other_borrow == 0 && restored == 39 && inspected == 42 && skipped == 0 && boxed == 31 && direct == 32 && failed == 7 && passed == 10 && later == 11 && other == 7 && shadowed(Envelope::Item(Reading::Ready(9)), false) == 2 &&
        shadowed(Envelope::Item(Reading::Ready(9)), true) == 1 &&
        shadowed(Envelope::Item(Reading::Later(7)), false) == 7 { seat } else { 0 }
 }

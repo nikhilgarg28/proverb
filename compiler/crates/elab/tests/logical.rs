@@ -5524,6 +5524,28 @@ fn restoring_an_owned_local_requires_the_previous_linear_value_to_be_consumed() 
 }
 
 #[test]
+fn inspecting_nested_tags_by_mutable_borrow_requires_exclusive_access_in_core() {
+    let source = "
+enum Light { On, Off }
+enum Device { Signal(Light) }
+fn observe(x: &mut Device) -> u32 {
+    match &mut x { Device::Signal(Light::On) => 42, _ => 0 }
+}";
+    let (mut core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let observer = core
+        .program
+        .fns
+        .iter_mut()
+        .find(|f| f.name == "observe")
+        .unwrap();
+    observer.params[0].mode = proverb_core::Mode::Shr;
+    let err = proverb_core::check_program(&core.program).unwrap_err();
+    assert!(err.to_string().contains("&mut of a place held by &"), "{err}");
+}
+
+#[test]
 fn inspecting_nested_tags_keeps_the_owner_and_the_captured_equation() {
     let source = r#"
 #[derive(Copy)]
@@ -5538,11 +5560,14 @@ fn confirm(x: Envelope) -> Envelope {
     x
 }
 "#;
-    let (good, diagnostics) = elaborate(source);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    proverb_core::check_program(&good.program).unwrap();
-    let (_, diagnostics) = elaborate(&source.replace("On)) by h", "Off)) by h"));
-    assert!(diagnostics.contains("error[P0200]"), "{diagnostics}");
+    for subject in ["x", "&x"] {
+        let source = source.replace("match x", &format!("match {subject}"));
+        let (good, diagnostics) = elaborate(&source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&good.program).unwrap();
+        let (_, diagnostics) = elaborate(&source.replace("On)) by h", "Off)) by h"));
+        assert!(diagnostics.contains("error[P0200]"), "{diagnostics}");
+    }
 }
 
 #[test]
