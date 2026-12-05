@@ -379,7 +379,7 @@ fn derive(
             .get(name)
             .cloned()
             .ok_or_else(|| "runtime model: missing abstract model".into()),
-        Ty::Int(_) | Ty::TargetInt(_, false) => Ok(c("Nat", &[])),
+        Ty::Int(_) | Ty::TargetInt(_, false) | Ty::Char => Ok(c("Nat", &[])),
         Ty::SInt(_) | Ty::TargetInt(_, true) => Ok(c("Int", &[])),
         Ty::Bool => Ok(c("Bool", &[])),
         Ty::Unit => Ok(c("PUnit", &[1])),

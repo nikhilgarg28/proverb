@@ -31,6 +31,8 @@ private def value (locals : Locals) (operand : Operand) (p : Program := {}) (mod
     let some index := shape.fields.findIdx? (·.1 == field) | throw "typed postcondition: unknown field"
     RuntimeModel.project fields (RuntimeModel.marker shape.origin).1 parent index
   | .nat n => .ok (.nat (toString n))
+  | .char n => if n.isValidChar then .ok (.nat (toString n))
+               else .error "typed postcondition: invalid Unicode scalar value"
   | .integer _ false n | .targetInteger _ false n =>
     if n < 0 then .error "typed postcondition: negative unsigned literal"
     else .ok (.nat (toString n.toNat))
@@ -45,6 +47,10 @@ private def value (locals : Locals) (operand : Operand) (p : Program := {}) (mod
 /-- Models read from actual runtime operand syntax and declared field layouts. -/
 def runtimeValue (p : Program) (models : Models) (types : Types) (locals : Locals) (operand : Operand) : Except String LTerm :=
   value locals operand p models types
+
+#guard (runtimeValue {} [] [] [] (.char 0x1F642)).toOption == some (.nat "128578")
+#guard !(runtimeValue {} [] [] [] (.char 0xD800)).isOk
+#guard !(runtimeValue {} [] [] [] (.char 0x110000)).isOk
 
 def runtimeConstruct (p : Program) (models : Models) (types : Types) (locals : Locals)
     (ty : Ty) (values : List (String × Operand)) : Except String LTerm := do
@@ -104,6 +110,7 @@ private def operandType (types : Types) (operand : Operand) (p : Program := {}) 
     let some fieldTy := shape.fields.lookup field | throw "typed postcondition: unknown field"
     pure fieldTy
   | .nat _ => .ok (.int 32)
+  | .char _ => .ok .char
   | .integer w signed _ => .ok (if signed then .sint w else .int w)
   | .targetInteger w signed _ => .ok (.targetInt w signed)
   | .bool _ => .ok .bool
@@ -119,7 +126,7 @@ private def implies (a b : LTerm) : LTerm := .pi a (shift 1 b)
 Unsigned order uses its mathematical Nat values; Boolean order is false < true. -/
 private def comparisonFacts (op : String) (ty : Ty) (a b result : LTerm) : Except String LTerm := do
   let model ← match ty with
-    | .int _ | .targetInt _ false => pure (c "Nat")
+    | .int _ | .targetInt _ false | .char => pure (c "Nat")
     | .sint _ | .targetInt _ true =>
       if op == "eq" || op == "ne" then pure (c "Int")
       else throw "typed postcondition: signed order is not represented"

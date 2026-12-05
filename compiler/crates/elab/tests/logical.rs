@@ -5015,6 +5015,22 @@ fn integer_pattern_proofs_use_the_matched_value_and_the_observed_outcome() {
 }
 
 #[test]
+fn character_match_proofs_keep_the_scalar_observed_at_dispatch() {
+    let source = include_str!("character-match-proofs.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    for incorrect in [
+        source.replace("128578) by face", "128579) by face"),
+        source.replace("c = '!';", "c = '!'; prove(model!(c) === 128578) by face;"),
+    ] {
+        let (_, diagnostics) = elaborate(&incorrect);
+        assert!(diagnostics.contains("P0200"), "{diagnostics}");
+    }
+}
+
+#[test]
 fn borrowed_scalar_matches_preserve_the_place_and_check_the_requested_access() {
     let source = include_str!("borrowed-scalar-match.prvb");
     let (core, diagnostics) = elaborate(source);

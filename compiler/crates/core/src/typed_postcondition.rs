@@ -164,6 +164,12 @@ fn value_in(
                 index,
             )
         }
+        Operand::Char(n) => {
+            char::from_u32(*n).ok_or("typed postcondition: invalid Unicode scalar value")?;
+            Ok(Term::Nat {
+                value: n.to_string(),
+            })
+        }
         Operand::Nat(n) => Ok(Term::Nat {
             value: n.to_string(),
         }),
@@ -248,6 +254,7 @@ fn operand_type(locals: &Locals, operand: &Operand) -> Result<Ty> {
             .map(|local| local.ty.clone())
             .ok_or("typed postcondition: undeclared comparison operand".into()),
         Operand::Nat(_) => Ok(Ty::Int(32)),
+        Operand::Char(_) => Ok(Ty::Char),
         Operand::Integer(width, signed, _) => Ok(if *signed {
             Ty::SInt(*width)
         } else {
@@ -280,7 +287,7 @@ fn less_equal(left: Term, right: Term) -> Term {
 /// Result and relation binders are erased; they are not runtime proof objects.
 fn comparison_facts(op: &str, ty: &Ty, left: Term, right: Term, result: Term) -> Result<Term> {
     let model = match ty {
-        Ty::Int(_) | Ty::TargetInt(_, false) => c("Nat"),
+        Ty::Int(_) | Ty::TargetInt(_, false) | Ty::Char => c("Nat"),
         Ty::SInt(_) | Ty::TargetInt(_, true) if matches!(op, "eq" | "ne") => c("Int"),
         Ty::Bool => c("Bool"),
         _ => {
