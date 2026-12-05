@@ -171,6 +171,12 @@ A value match on an enum place can inspect its tag without consuming the
 place. A nested pattern such as `Packet(Ready(_))` can borrow the field to
 read its tag and release the temporary holds before the guard. A guard can
 then replace the parent. The later candidates still test the original tags.
+Boolean, integer and character value matches can bind the captured scalar
+in a catch-all arm. A mutable binding changed by a successful guard keeps
+that value in its arm. A later arm receives a fresh binding of the captured
+scalar after a guard fails. Binding explicitly borrowed scalar places
+remains open.
+
 An explicit shared or mutable scrutinee with nested tag-only patterns follows
 the same rule. A mutable scrutinee acquires an exclusive hold before the
 field reads. Its hold ends before the guard. For a whole-local exclusive hold, typed proof checking makes the parent

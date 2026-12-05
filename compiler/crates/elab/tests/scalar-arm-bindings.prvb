@@ -1,0 +1,33 @@
+fn number(mut n: u32) -> u32 {
+    match n {
+        mut held if { held = 9u32; n = 11u32; false } => held,
+        8 => 0u32,
+        payload => if n == 11u32 { payload } else { 0u32 },
+    }
+}
+
+fn flag(mut b: bool) -> bool {
+    match b {
+        mut value if { value = false; b = false; false } => value,
+        false => false,
+        captured => if b { false } else { captured },
+    }
+}
+
+fn letter(c: char) -> char { match c { 'a' => 'b', tail => tail } }
+
+fn selected(n: u32) -> u32 {
+    match n { mut value if { value = 42u32; true } => value, _ => 0u32 }
+}
+
+logic fn key(n: Nat) -> Nat { n }
+fn capture(mut n: u32) -> (r: u32) gives(@(key(r) === key(n))) {
+    let before = n;
+    match n {
+        saved => { n = 7u32; prove(saved === before); saved },
+    }
+}
+
+fn main() -> u32 {
+    if selected(7) == 42u32 && flag(true) && letter('q') == 'q' { capture(number(42)) } else { 0u32 }
+}

@@ -45,6 +45,66 @@ impl<'a> Lw<'a> {
         Ok(Operand::Copy(self.borrowed_argument_place(subject, mode)?))
     }
 
+    pub(super) fn name_match_binding(
+        &mut self,
+        pat: Node<'_>,
+        slot: &str,
+        guard: Option<Node<'_>>,
+    ) -> R<()> {
+        let name = crate::pattern_binding(self.resolved, self.file, pat).ok_or_else(|| {
+            ny(
+                pat.span(),
+                "here",
+                "a nested constant or constructor pattern",
+            )
+        })?;
+        if let Some(guard) = guard {
+            let uses = &self.resolved.files[self.file.0 as usize].uses;
+            let start = uses.partition_point(|u| u.at < guard.index());
+            let used_in_guard = uses[start..]
+                .iter()
+                .take_while(|u| u.at < guard.end_index())
+                .any(|u| matches!(u.def, Def::Local(local) if local.decl == name.index()));
+            if used_in_guard {
+                let ty = self
+                    .body
+                    .locals
+                    .get(&name.index())
+                    .ok_or_else(|| ny(pat.span(), "here", "this guarded binding's type"))?
+                    .ty;
+                if !self.tys.copy(ty) {
+                    self.guard_bindings.entry(guard.index()).or_default().push(
+                        GuardBinding::Inspect {
+                            slot: slot.to_owned(),
+                            name: name.text(self.text).to_owned(),
+                            at: name.span(),
+                        },
+                    );
+                } else if pat.child(K::Mut).is_some() {
+                    let ty = self.core_ty(ty, pat.span())?;
+                    let local = self.declare(name.index(), name.text(self.text));
+                    self.guard_bindings.entry(guard.index()).or_default().push(
+                        GuardBinding::Copy {
+                            local,
+                            slot: slot.to_owned(),
+                            ty,
+                        },
+                    );
+                    return Ok(());
+                }
+            }
+        }
+        self.names.insert(name.index(), slot.to_owned());
+        self.shown
+            .insert(slot.to_owned(), name.text(self.text).into());
+        Ok(())
+    }
+
+    fn owned_scalar_binding(&self, scrutinee: Node<'_>, pattern: Node<'_>) -> bool {
+        scrutinee.kind() != K::RefExpr
+            && crate::pattern_binding(self.resolved, self.file, pattern).is_some()
+    }
+
     pub(super) fn bool_match(
         &mut self,
         expr: Node<'a>,
@@ -54,6 +114,7 @@ impl<'a> Lw<'a> {
     ) -> R<()> {
         let mut branches: [Vec<Candidate<'a>>; 2] = Default::default();
         let mut names = Vec::new();
+        let mut bindings = Vec::new();
         for arm in expr.children().filter(|node| node.kind() == K::MatchArm) {
             let pattern = arm
                 .children()
@@ -61,6 +122,7 @@ impl<'a> Lw<'a> {
                 .ok_or_else(|| ny(arm.span(), "here", "this Boolean pattern"))?;
             let value = match pattern.kind() {
                 K::WildPat => None,
+                K::IdentPat if self.owned_scalar_binding(scrutinee, pattern) => None,
                 K::LitPat if pattern.child(K::True).is_some() => Some(true),
                 K::LitPat if pattern.child(K::False).is_some() => Some(false),
                 _ => return Err(ny(pattern.span(), "here", "this Boolean pattern")),
@@ -80,6 +142,9 @@ impl<'a> Lw<'a> {
                     reachable = true;
                 }
             }
+            if reachable && pattern.kind() == K::IdentPat {
+                bindings.push((pattern, guard));
+            }
             if let Some(name) = arm.child(K::Ident) {
                 let Some(tag) = value else {
                     return Err(ny(
@@ -97,7 +162,15 @@ impl<'a> Lw<'a> {
             }
         }
         let test = self.scalar_match_operand(scrutinee)?;
-        let test = if scrutinee.kind() == K::RefExpr {
+        let captured = !bindings.is_empty() || scrutinee.kind() == K::RefExpr;
+        let test = if !bindings.is_empty() {
+            let saved = self.temp(CTy::Bool);
+            self.emit(Stmt::Assign(Place::Loc(saved.clone()), RVal::Use(test)));
+            for (pattern, guard) in bindings {
+                self.name_match_binding(pattern, &saved, guard)?;
+            }
+            Operand::Copy(Place::Loc(saved))
+        } else if scrutinee.kind() == K::RefExpr {
             self.snapshot_scalar(test, CTy::Bool)
         } else {
             test
@@ -112,7 +185,9 @@ impl<'a> Lw<'a> {
         {
             // A wildcard still reads its scrutinee, including initialization
             // checks on a local. Emit the common source body only once.
-            self.snapshot_scalar(test, CTy::Bool);
+            if !captured {
+                self.snapshot_scalar(test, CTy::Bool);
+            }
             let (body, _) = self.guarded_candidates(yes, dst, returning, expr.span())?;
             self.emit(body);
             return Ok(());
@@ -145,6 +220,7 @@ impl<'a> Lw<'a> {
         // wildcard joins every unfinished sequence, including the fallback.
         let mut cases: Vec<LiteralCase<'a>> = Vec::new();
         let mut fallback = Vec::new();
+        let mut bindings = Vec::new();
         let open = |branch: &[Candidate<'a>]| branch.last().is_none_or(|arm| arm.guard.is_some());
         for arm in expr.children().filter(|node| node.kind() == K::MatchArm) {
             let pattern = arm
@@ -168,7 +244,11 @@ impl<'a> Lw<'a> {
                 },
                 _ => return Err(ny(arm.span(), "here", "this scalar arm")),
             };
-            if pattern.kind() == K::WildPat {
+            let binding = self.owned_scalar_binding(scrutinee, pattern);
+            if binding || pattern.kind() == K::WildPat {
+                if binding {
+                    bindings.push((pattern, candidate.guard));
+                }
                 if name.is_some() {
                     return Err(ny(
                         pattern.span(),
@@ -217,6 +297,9 @@ impl<'a> Lw<'a> {
         let input = self.scalar_match_operand(scrutinee)?;
         let saved = self.temp(self.core_ty(ty, scrutinee.span())?);
         self.emit(Stmt::Assign(Place::Loc(saved.clone()), RVal::Use(input)));
+        for (pattern, guard) in bindings {
+            self.name_match_binding(pattern, &saved, guard)?;
+        }
         self.settle();
         let (body, _) =
             self.scalar_cases(&saved, &cases, &fallback, dst, returning, expr.span())?;
