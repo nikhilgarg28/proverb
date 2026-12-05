@@ -1,0 +1,46 @@
+#[derive(Copy)] enum Reading { Value(u32), Empty }
+#[derive(Copy)] enum Packet { Data(Reading) }
+
+fn write(x: &mut u32) { x = 7; }
+
+fn flat(x: Reading, accept: bool) -> u32 {
+    let mut visited = false;
+    match x {
+        before: Reading::Value(mut n) if {
+            prove(x === Reading::Value(n)) by before;
+            write(&mut n);
+            visited = true;
+            accept
+        } => n,
+        Reading::Value(m) if visited => m,
+        _ => 0,
+    }
+}
+
+fn nested(x: Packet) -> u32 {
+    match x {
+        Packet::Data(Reading::Value(mut n)) if { n = 7; false } => n,
+        Packet::Data(Reading::Value(m)) => m,
+        _ => 0,
+    }
+}
+
+enum Sample { Value(u32) }
+enum Input { New(Sample) }
+
+fn ready(s: &Sample) -> bool { match s { Sample::Value(_) => false } }
+fn observe(input: Input, leave: bool) -> u32 {
+    match { input } {
+        Input::New(mut s) if { if leave { return 1; } ready(&s) } => 7,
+        Input::New(sample) => match sample { Sample::Value(n) => n },
+    }
+}
+
+fn main() -> u32 {
+    if observe(Input::New(Sample::Value(3)), true) == 1 &&
+       flat(Reading::Value(42), false) == 42 &&
+       flat(Reading::Value(42), true) == 7 &&
+       nested(Packet::Data(Reading::Value(42))) == 42 {
+        observe(Input::New(Sample::Value(42)), false)
+    } else { 0 }
+}

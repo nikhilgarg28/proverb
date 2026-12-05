@@ -442,3 +442,16 @@ captured field for guards that bind the whole field. The inner case supplies
 the checked payload to the named pattern proof. An equal-typed outer field
 cannot replace the inner binding in that equation. Moving out of a nested
 non-Copy enum and borrowing its interior still require separate lowering.
+
+A guard that mutates its by-value Copy pattern binding now sees its own
+local. The selected body sees the updated local. If the guard fails, the
+next arm binds from the original captured payload and observes any writes
+to outer state. Previously, assigning 7 to a binding of 42 in a failed
+guard could make the next arm return 7. Named equations still describe the
+value captured at dispatch. The Lean ordered-match model tracks the captured
+payload, final arm locals and outer state separately.
+
+A guard that uses a non-Copy payload inspects it under a shared Core hold.
+The hold ends before the selected body and on early return. Changing or
+moving the payload during the guard remains unsupported. Taking a shared
+borrow in the guard and consuming the original payload in a later arm works.
