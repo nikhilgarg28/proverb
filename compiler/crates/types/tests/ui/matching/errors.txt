@@ -37,3 +37,27 @@ help: remove the parentheses
    |
 21 |         Light::Amber => 2u32,
 
+error[P0214]: the `match` on `First` has no arm for `Ready`
+  --> app/main.prvb:32:36
+   |
+32 | fn wrong_owner(x: First) -> bool { match x { Second::Ready => true } }
+   |                                    ^^^^^ a variant not matched
+   |
+   = the arms for `Ready` match only some of its values
+help: add an arm for `Ready`
+
+error[P0200]: expected `First`, found `Second`
+  --> app/main.prvb:32:46
+   |
+32 | fn wrong_owner(x: First) -> bool { match x { Second::Ready => true } }
+   |                                              ^^^^^^^^^^^^^ this is `Second`
+
+error[P0214]: the `match` on `Reading` has no arm for `Sample`
+  --> app/main.prvb:36:5
+   |
+36 |     match x { Reading::Sample(true) => true, Reading::Missing => false }
+   |     ^^^^^ a variant not matched
+   |
+   = the arms for `Sample` match only some of its values
+help: add an arm for `Sample`
+

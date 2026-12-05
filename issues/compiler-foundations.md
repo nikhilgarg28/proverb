@@ -395,3 +395,11 @@ frontends, including nested scalar patterns. A signed minimum is a single
 literal. Unsigned negation rejects even for a zero pattern. An integer outside
 the scrutinee's range rejects before lowering. This type check does not
 establish exhaustiveness or imply that every nested pattern lowers.
+
+A declared enum with no variants can be eliminated with an empty match on
+an owned or borrowed value. Core still requires an arm for each actual
+constructor. Rust counts constructor coverage by the receiver's declaration
+and variant index. A same-named variant of another enum cannot cover it.
+The independent Lean frontend now compares P0214 for flat match coverage,
+including guarded arms and patterns covering only some payloads. Combining
+refutable payload patterns into an exhaustive partition remains open.

@@ -23,3 +23,15 @@ fn name(l: Light, n: u32, o: Option<u32>, b: bool) -> u32 {
     };
     a + c + d + e + f
 }
+
+enum NoEvent {}
+fn empty(x: NoEvent) -> bool { match &x {} }
+
+enum First { Ready }
+enum Second { Ready }
+fn wrong_owner(x: First) -> bool { match x { Second::Ready => true } }
+
+enum Reading { Sample(bool), Missing }
+fn partial(x: Reading) -> bool {
+    match x { Reading::Sample(true) => true, Reading::Missing => false }
+}
