@@ -285,6 +285,30 @@ fn caller() { sample(7); let h = assume!(_); }
         .collect();
     let outer = source.find("trusted").map(|i| i as u32);
     let inner = source.find(r#"trusted "local device""#).map(|i| i as u32);
+    let mut owners = Vec::new();
+    for (file, names) in resolved.world.files.iter().zip(&resolved.files) {
+        let tree = &file.parsed.tree;
+        for site in &names.owned_assumptions {
+            let declaration = tree.node(site.declaration);
+            let name = declaration.child(proverb_syntax::Kind::Ident).unwrap();
+            let marker = declaration
+                .child(proverb_syntax::Kind::TrustedNote)
+                .unwrap();
+            let expression = tree.node(site.expression);
+            assert_eq!(expression.kind(), proverb_syntax::Kind::AssumeExpr);
+            assert_eq!(marker.index(), site.marker);
+            owners.push((expression.span().start, name.text(&file.text).to_owned()));
+        }
+    }
+    owners.sort();
+    assert_eq!(
+        owners,
+        vec![
+            (starts[1], "sample".into()),
+            (starts[3], "local".into()),
+            (starts[5], "sample".into())
+        ]
+    );
     assert_eq!(starts.len(), 7);
     // Both forms remain rejected until Core can admit a scoped proof site.
     // The local device owns its site; the later outer site belongs to sample again.
