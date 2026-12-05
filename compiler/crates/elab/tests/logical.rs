@@ -2461,6 +2461,40 @@ fn explicit_snapshot_reads_check_the_range_of_the_current_place() {
 }
 
 #[test]
+fn final_reads_belong_to_the_mutable_formal_at_return() {
+    let source = include_str!("snapshot-reads.prvb");
+    for invalid in [
+        source.replace("flag = true", "flag = false"),
+        source.replace("snap!(final!(flag))", "snap!(flag)"),
+        source.replace("prove(snap!(old) === false)", "prove(snap!(old) === true)"),
+        source.replace("prove(n === 42)", "prove(n === 0)"),
+    ] {
+        let (_, diagnostics) = elaborate(&invalid);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+    for invalid in [
+        "fn f(x:bool) gives(@(final!(x) === true)) {}",
+        "fn f(x:&bool) gives(@(final!(x) === true)) {}",
+        "fn f(x:&mut bool) needs(@(final!(x) === false)) {}",
+        "fn f(x:&mut bool) { let h=prove(final!(x) === true); }",
+    ] {
+        let (_, diagnostics) = elaborate(invalid);
+        assert!(
+            diagnostics.contains("final outside a mutable parameter's postcondition"),
+            "{invalid}: {diagnostics}"
+        );
+    }
+    for valid in [
+        source.replace("final!(flag)", "final(flag)"),
+        "fn final(x:bool)->bool {false} fn f(x:&mut bool) gives(@(snap!(final!(x)) === true)) { x=true; } fn caller()->bool {final(true)}".into(),
+    ] {
+        let (core, diagnostics) = elaborate(&valid);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
 fn unsigned_pointer_snapshot_uses_the_selected_target_width() {
     for width in [32, 64] {
         for fixed in [32, 64] {

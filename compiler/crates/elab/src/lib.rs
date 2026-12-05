@@ -790,10 +790,16 @@ fn run(
                 }
             }
         }
+        let mut consumes_guarantee = vec![None; typed_contracts.len()];
         while let Some((callee, requires_proof)) = pending.pop() {
             for &caller in &callers[callee] {
                 if typed_contracts[caller] == Some(false)
-                    && (requires_proof || has_clause(caller, SyntaxKind::Gives))
+                    && (requires_proof
+                        || *consumes_guarantee[caller].get_or_insert_with(|| {
+                            let f = &sigs.fns[caller];
+                            let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+                            logic::consumes_guarantee(decl)
+                        }))
                 {
                     typed_contracts[caller] = Some(true);
                     if let Some(next) = obligation(caller) {

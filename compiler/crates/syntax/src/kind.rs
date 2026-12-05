@@ -276,6 +276,7 @@ kinds! {
         UnfoldExpr,
         AssumeExpr,
         SnapExpr,
+        FinalExpr,
         TakeExpr,
         PrefixExpr,
         RefExpr,

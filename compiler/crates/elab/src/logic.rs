@@ -191,6 +191,29 @@ pub(super) fn capture_builtin(
     matches!(name, "model" | "final").then_some(name)
 }
 
+fn final_call(resolved: &Resolved, file: FileId, expression: Node<'_>) -> bool {
+    expression.kind() == K::FinalExpr
+        || expression.kind() == K::CallExpr
+            && expression
+                .children()
+                .any(|n| capture_builtin(resolved, file, n) == Some("final"))
+}
+
+/// Both spellings use the final-model binder supplied only by a mutable guarantee.
+fn final_operand(expression: Node<'_>) -> Result<Node<'_>> {
+    if expression.kind() == K::FinalExpr {
+        return one(expression);
+    }
+    let arguments = expression.child(K::Args).map(children).unwrap_or_default();
+    match arguments.as_slice() {
+        [argument] => Ok(*argument),
+        _ => Err(unsupported(
+            expression,
+            "final without exactly one mutable parameter",
+        )),
+    }
+}
+
 pub(super) fn model_argument<'a>(call: Node<'a>, target: Node<'a>) -> Result<Node<'a>> {
     let args = call.child(K::Args).map(children).unwrap_or_default();
     let &[mut arg] = args.as_slice() else {
@@ -230,13 +253,7 @@ pub(super) fn model_place(resolved: &Resolved, file: FileId, place: Node<'_>) ->
     }
     match place.kind() {
         K::FieldExpr | K::ParenExpr => model_place(resolved, file, one(place)?),
-        K::CallExpr
-            if place
-                .children()
-                .any(|n| capture_builtin(resolved, file, n) == Some("final")) =>
-        {
-            Ok(())
-        }
+        K::FinalExpr | K::CallExpr if final_call(resolved, file, place) => Ok(()),
         K::PrefixExpr if place.child(K::Star).is_some() => {
             Err(unsupported(place, "a dereference in a model capture"))
         }
@@ -1049,6 +1066,33 @@ impl<'a> Context<'a> {
         }
     }
 
+    fn final_read(&self, argument: Node<'_>) -> Result<Term> {
+        let local = one(argument)
+            .ok()
+            .filter(|segment| segment.kind() == K::PathSeg && children(*segment).is_empty())
+            .and_then(|segment| {
+                segment
+                    .children()
+                    .find(|t| matches!(t.kind(), K::SelfLower | K::Ident))
+            })
+            .and_then(|t| resolved_at(self.resolved, self.file, t.index()));
+        if let Some(Def::Local(local)) = local
+            && argument.kind() == K::PathExpr
+            && let Some((_, position)) = self
+                .final_parameters
+                .iter()
+                .find(|(id, _)| *id == local.decl)
+        {
+            return Ok(Term::Bound {
+                index: (self.parameters.len() - 1 - position) as u32,
+            });
+        }
+        Err(unsupported(
+            argument,
+            "final outside a mutable parameter's postcondition",
+        ))
+    }
+
     fn expr(&mut self, n: Node<'_>) -> Result<Term> {
         match n.kind() {
             K::PathExpr | K::PathType => self.path(n),
@@ -1061,6 +1105,7 @@ impl<'a> Context<'a> {
             K::IfExpr => self.logical_conditional(n, None),
             K::MatchExpr => self.logical_match(n, None),
             K::UnfoldExpr => self.unfold(one(n)?),
+            K::FinalExpr => self.final_read(one(n)?),
             K::SnapExpr => self.snapshot_read(n),
             K::Block => self.inferred_block(n),
             K::ClosureExpr => self.logical_closure(n, None),
@@ -1091,39 +1136,7 @@ impl<'a> Context<'a> {
                     .find(|n| n.kind() != K::Args)
                     .ok_or_else(|| unsupported(n, "this logical call"))?;
                 if capture_builtin(self.resolved, self.file, target) == Some("final") {
-                    let arguments = n.child(K::Args).map(children).unwrap_or_default();
-                    let [argument] = arguments.as_slice() else {
-                        return Err(unsupported(
-                            n,
-                            "final without exactly one mutable parameter",
-                        ));
-                    };
-                    let local = one(*argument)
-                        .ok()
-                        .filter(|segment| {
-                            segment.kind() == K::PathSeg && children(*segment).is_empty()
-                        })
-                        .and_then(|segment| {
-                            segment
-                                .children()
-                                .find(|t| matches!(t.kind(), K::SelfLower | K::Ident))
-                        })
-                        .and_then(|t| resolved_at(self.resolved, self.file, t.index()));
-                    if let Some(Def::Local(local)) = local
-                        && argument.kind() == K::PathExpr
-                        && let Some((_, position)) = self
-                            .final_parameters
-                            .iter()
-                            .find(|(id, _)| *id == local.decl)
-                    {
-                        return Ok(Term::Bound {
-                            index: (self.parameters.len() - 1 - position) as u32,
-                        });
-                    }
-                    return Err(unsupported(
-                        *argument,
-                        "final outside a mutable parameter's postcondition",
-                    ));
+                    return self.final_read(final_operand(n)?);
                 }
                 if capture_builtin(self.resolved, self.file, target) == Some("model") {
                     let argument = model_argument(n, target)?;
@@ -1523,6 +1536,23 @@ impl<'a> Context<'a> {
     }
 }
 
+fn any_descendant(n: Node<'_>, test: &mut impl FnMut(Node<'_>) -> bool) -> bool {
+    n.kind() != K::FnItem
+        && (test(n)
+            || n.children()
+                .filter(|n| !n.is_token())
+                .any(|n| any_descendant(n, test)))
+}
+
+/// A local proof can consume the guarantee of a typed callee even when the
+/// caller declares no guarantee of its own. Nested functions are separate.
+pub(super) fn consumes_guarantee(decl: Node<'_>) -> bool {
+    decl.child(K::Gives).is_some_and(has_proof_item)
+        || decl
+            .child(K::Block)
+            .is_some_and(|block| any_descendant(block, &mut |node| node.kind() == K::ProveExpr))
+}
+
 /// Logical calls, explicit proof code and model-typed capture equalities select
 /// the typed path for the complete guarantee. Failure never falls back to search.
 pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: FnId) -> bool {
@@ -1665,16 +1695,9 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     // Explicit equation/proof values need the typed certificate path even
     // when the function exports no guarantee. Bare arithmetic `prove` retains
     // its existing core-search path unless another construct selects this one.
-    fn any_descendant(n: Node<'_>, test: &mut impl FnMut(Node<'_>) -> bool) -> bool {
-        n.kind() != K::FnItem
-            && (test(n)
-                || n.children()
-                    .filter(|n| !n.is_token())
-                    .any(|n| any_descendant(n, test)))
-    }
     if decl.child(K::Block).is_some_and(|block| {
         any_descendant(block, &mut |n| {
-            n.kind() == K::SnapExpr
+            matches!(n.kind(), K::SnapExpr | K::FinalExpr)
                 || (n.kind() == K::MatchArm && n.child(K::Ident).is_some())
                 || (simple_match_context
                     && n.kind() == K::MatchExpr
@@ -1744,7 +1767,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
             || requires_model(f.ret)
             || f.self_ty.is_some_and(requires_model);
         any_descendant(clause, &mut |n| {
-            n.kind() == K::SnapExpr
+            matches!(n.kind(), K::SnapExpr | K::FinalExpr)
                 || n.kind() == K::BinExpr
                     && ((n.child(K::Lt).is_some() && n.child(K::Implies).is_some())
                         || (has_model
