@@ -37,6 +37,7 @@ pub(crate) use proof_sites::Markers as SourceMarkers;
 /// encountered them. This map is private compiler data, not core evidence.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ProofEvent {
+    MatchNames(Vec<(String, u32)>),
     Statement(u32),
     Export {
         statement: u32,
@@ -72,6 +73,7 @@ pub(crate) struct ProofSites {
         proverb_core::typed_postcondition::control::Boundary,
         ProofEvent,
     )>,
+    pub match_names: BTreeMap<Vec<usize>, Vec<(String, u32)>>,
     pub locals: HashMap<u32, String>,
     pub origins: Vec<(std::ops::Range<usize>, Span)>,
 }
@@ -837,6 +839,7 @@ pub(crate) fn function(
             "a proof statement in unreachable source",
         ));
     }
+    let mut match_names = BTreeMap::new();
     let (stripped_body, events, source_scopes) = if typed_contract {
         let stripped = lw
             .proof_markers
@@ -847,7 +850,11 @@ pub(crate) fn function(
         for site in stripped.sites {
             let boundary = proof_sites::boundary(&stripped_body, site.path)
                 .map_err(|message| Box::new(crate::codes::core_rejected(decl.span(), &message)))?;
-            events.push((boundary, site.event));
+            if let ProofEvent::MatchNames(names) = site.event {
+                match_names.insert(boundary.path, names);
+            } else {
+                events.push((boundary, site.event));
+            }
         }
         for (range, _) in &mut lw.proof_origins {
             *range = stripped.root_offsets[range.start]..stripped.root_offsets[range.end];
@@ -893,6 +900,7 @@ pub(crate) fn function(
     } else {
         ProofSites {
             events,
+            match_names,
             locals: lw.names,
             origins: lw.proof_origins,
         }
@@ -4329,6 +4337,7 @@ impl<'a> Lw<'a> {
         };
         let adt = &self.checked.sigs.adts[&id];
         let o = self.operand(scrut)?;
+        let mut names_by_variant = Vec::new();
         let mut arms: Vec<Arm> = Vec::new();
         let mut rest: Option<Node<'a>> = None;
         let before = self.deferred.clone();
@@ -4350,6 +4359,9 @@ impl<'a> Lw<'a> {
                 .last()
                 .ok_or_else(|| ny(arm.span(), "here", "this arm"))?;
             if pat.kind() == K::WildPat {
+                if arm.child(K::Ident).is_some() {
+                    return Err(ny(pat.span(), "here", "a named proof on a wildcard arm"));
+                }
                 rest = Some(body);
                 continue;
             }
@@ -4366,6 +4378,9 @@ impl<'a> Lw<'a> {
                 ));
             };
             let variant = adt.variants[v as usize].name.clone();
+            if let Some(proof) = arm.child(K::Ident) {
+                names_by_variant.push((variant.clone(), proof.index()));
+            }
             self.open();
             let mut binds = Vec::new();
             for sub in pat.children().filter(|c| {
@@ -4471,11 +4486,17 @@ impl<'a> Lw<'a> {
                     .map_err(|m| Box::new(crate::codes::core_rejected(e.span(), &m)))?;
                 arm.body = Stmt::Block(vec![marker, std::mem::replace(&mut arm.body, Stmt::Skip)]);
             }
+            if !names_by_variant.is_empty() {
+                self.proof_event(ProofEvent::MatchNames(names_by_variant), e.span())?;
+            }
             self.emit(Stmt::CaseE(o, arms));
             if continuing {
                 self.proof_event(ProofEvent::Join(branch), e.span())?;
             }
         } else {
+            if !names_by_variant.is_empty() {
+                self.proof_event(ProofEvent::MatchNames(names_by_variant), e.span())?;
+            }
             self.emit(Stmt::CaseE(o, arms));
         }
         Ok(())

@@ -1,0 +1,17 @@
+use std::logical::ModelOf;
+#[derive(Copy)] enum E { None, Some(u32) }
+logic fn check_arms(x:ModelOf<E>)->Nat {
+    match x {
+        h: E::None => { prove(x === E::None) by h; 0 },
+        h: E::Some(n) => { prove(x === E::Some(n)) by h; n }
+    }
+}
+logic fn number(x:ModelOf<E>)->Nat { match x { E::None=>0, E::Some(n)=>n } }
+fn read(x:E)->(r:u32) gives(@(number(x) === r)) {
+    rewrite number(x) => (match x { E::None=>0, E::Some(n)=>n }) using unfold!(number(x));
+    match x {
+        h: E::None => { rewrite x => E::None using h; 0 },
+        h: E::Some(n) => { rewrite x => E::Some(n) using h; n }
+    }
+}
+fn main()->u32 { read(E::Some(42)) }

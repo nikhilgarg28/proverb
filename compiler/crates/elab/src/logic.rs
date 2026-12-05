@@ -1597,7 +1597,8 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     }
     if decl.child(K::Block).is_some_and(|block| {
         any_descendant(block, &mut |n| {
-            n.kind() == K::RewriteStmt
+            (n.kind() == K::MatchArm && n.child(K::Ident).is_some())
+                || n.kind() == K::RewriteStmt
                 || logical_call_statement(
                     resolved,
                     checked,

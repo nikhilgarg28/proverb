@@ -770,6 +770,36 @@ fn quantified_proofs_are_not_instantiated_by_search() {
 }
 
 #[test]
+fn named_enum_arm_proofs_check_in_logical_and_runtime_bodies() {
+    let source = include_str!("named-enum-arm.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    for (original, replacement) in [
+        ("prove(x === E::Some(n)) by h", "prove(x === E::None) by h"),
+        (
+            "rewrite x => E::Some(n) using h",
+            "rewrite x => E::None using h",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&source.replace(original, replacement));
+        assert!(
+            diagnostics.contains("P0200") || diagnostics.contains("P0312"),
+            "{diagnostics}"
+        );
+    }
+    for (original, replacement, code) in [
+        ("h: E::Some(n)", "n: E::Some(n)", "P0101"),
+        ("h: E::None => { prove", "E::None => { prove", "P0100"),
+    ] {
+        let invalid = source.replace(original, replacement);
+        let resolved = resolve(PackageSource::from_example(&invalid));
+        assert!(resolved.render().contains(code), "{}", resolved.render());
+    }
+}
+
+#[test]
 fn logical_enum_matches_retain_used_constructor_evidence() {
     let source = include_str!("logical-enum-evidence.prvb");
     let (core, diagnostics) = elaborate(source);
