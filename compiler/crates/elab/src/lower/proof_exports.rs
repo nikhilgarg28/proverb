@@ -89,13 +89,13 @@ pub(super) fn prefixes(value: Node<'_>) -> Vec<Node<'_>> {
             statements
         }
         K::IfExpr => {
-            let mut nodes = vec![];
-            for child in value.children().filter(|n| !n.is_token()) {
-                if matches!(child.kind(), K::Block | K::IfExpr) {
-                    nodes.extend(prefixes(child));
-                } else {
-                    nodes.push(child);
-                }
+            let Some((condition, yes, no)) = value.conditional_parts() else {
+                return vec![];
+            };
+            let mut nodes = vec![condition];
+            nodes.extend(prefixes(yes));
+            if let Some(no) = no {
+                nodes.extend(prefixes(no));
             }
             nodes
         }
@@ -115,12 +115,12 @@ impl<'a> Lw<'a> {
                 None => Ok(vec![]),
             },
             K::IfExpr => {
-                let mut leaves = vec![];
-                for branch in value
-                    .children()
-                    .filter(|n| matches!(n.kind(), K::Block | K::IfExpr))
-                {
-                    leaves.extend(self.proof_export_values(branch)?);
+                let (_, yes, no) = value
+                    .conditional_parts()
+                    .ok_or_else(|| ny(value.span(), "here", "this proof-valued `if`"))?;
+                let mut leaves = self.proof_export_values(yes)?;
+                if let Some(no) = no {
+                    leaves.extend(self.proof_export_values(no)?);
                 }
                 Ok(leaves)
             }
@@ -176,19 +176,14 @@ impl<'a> Lw<'a> {
     }
 
     fn proof_conditional(&mut self, statement: Node<'a>, value: Node<'a>, target: u32) -> R<bool> {
-        let cond = exprs(value)
-            .into_iter()
-            .find(|n| n.kind() != K::Block)
-            .ok_or_else(|| ny(value.span(), "here", "this proof-valued `if`"))?;
+        let Some((cond, yes, Some(no))) = value.conditional_parts() else {
+            return Err(ny(
+                value.span(),
+                "here",
+                "a proof-valued `if` without two branches",
+            ));
+        };
         let condition = self.operand(cond)?;
-        let yes = value
-            .child(K::Block)
-            .ok_or_else(|| ny(value.span(), "here", "this proof-valued `if`"))?;
-        let no = value
-            .children()
-            .skip_while(|n| n.kind() != K::Else)
-            .find(|n| matches!(n.kind(), K::Block | K::IfExpr))
-            .ok_or_else(|| ny(value.span(), "here", "a proof-valued `if` without `else`"))?;
         let before = self.deferred.clone();
         self.settle();
         let opened = self.opened.clone();

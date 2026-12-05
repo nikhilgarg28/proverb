@@ -184,6 +184,16 @@ impl<'t> Node<'t> {
         self.children().find(|c| c.kind() == kind)
     }
 
+    /// The condition, body, and optional else arm of an if or while.
+    /// The condition itself may be a block or another conditional.
+    pub fn conditional_parts(self) -> Option<(Self, Self, Option<Self>)> {
+        if !matches!(self.kind(), Kind::IfExpr | Kind::WhileExpr) {
+            return None;
+        }
+        let mut nodes = self.children().filter(|child| !child.is_token());
+        Some((nodes.next()?, nodes.next()?, nodes.next()))
+    }
+
     /// Whether an `Error` node is this node or inside it.
     pub fn has_error(self) -> bool {
         let range = self.index as usize..self.elem().next as usize;

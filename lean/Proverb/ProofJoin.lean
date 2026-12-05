@@ -855,15 +855,15 @@ def FlowState.enterBranch (flow : FlowState) (env : Lean.Environment)
         following.kernel.telescope.length == old.length + 1 && edge.domains == old.map (·.domain) do
       throw "proof join: branch must extend its exact predecessor by one guard"
     let guard := following.kernel.telescope.getLast!
-    unless (match guard.origin with | .branchGuard .. => true | _ => false) do
-      throw "proof join: branch premise is not a model-derived guard"
     guards := guards ++ [guard]
     edges := edges ++ [({
       domains := following.kernel.telescope.map (·.domain)
       arguments := edge.arguments.map (shift 1)} : Edge)]
   let origin := guards.head!.origin
   unless guards.all (·.origin == origin) do throw "proof join: branch guards have different origins"
-  let domain ← abstractImages edges (guards.map fun guard => shift 1 guard.domain)
+  let .branchGuard _ tag := origin | throw "proof join: branch premise is not a model-derived guard"
+  let tests ← guards.mapM fun guard => shift 1 <$> guardCondition tag guard.domain
+  let domain := boolEq (← abstractImages edges tests) (boolean tag)
   let joined := {flow.joined with edges,point := {flow.joined.point with id := first.id,boundary := first.boundary}}
   let joined ← joined.extend env definitions {origin,domain} (next.map fun _ => .bound 0)
   let state := joined.point.kernel

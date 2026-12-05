@@ -234,6 +234,27 @@ fn later_branches_compose_every_predecessor_without_losing_old_captures() {
             },
         )
         .unwrap();
+    for (site, tag) in [(201, true), (202, false)] {
+        let mut flow = initial.clone();
+        let literal = c(if tag { "Bool.true" } else { "Bool.false" });
+        flow.joined
+            .extend(
+                &mut env,
+                control::Binder {
+                    path: vec![],
+                    origin: Origin::JoinValue {
+                        site: 200,
+                        name: "captured".into(),
+                    },
+                    domain: c("Bool"),
+                },
+                vec![literal.clone(); flow.predecessors.len()],
+            )
+            .unwrap();
+        let arm = flow.enter_branch(&mut env, at(site)).unwrap();
+        let guard = &arm.joined.point.state.binders.last().unwrap().domain;
+        assert!(matches!(guard, Term::App { arg, .. } if **arg == literal));
+    }
     let yes = initial.clone().enter_branch(&mut env, at(201)).unwrap();
     let no = initial.clone().enter_branch(&mut env, at(202)).unwrap();
     let ending = |tag| {

@@ -372,3 +372,12 @@ type for a tail literal and accept divergence inside the body. They reject
 a Boolean tail where an integer is required and a normally returning Boolean
 in a non-tail scope without a semicolon. Checking the body's result does
 not establish that the head implements Scope.
+
+Block-valued conditions now use their syntactic position in runtime and
+proof-valued if expressions and while loops. Proof-export coverage includes
+the entire condition and counts only result branches as exported leaves.
+The guarded match fixture combines a failed guard, a named equation and an
+effectful loop condition. When reconstructing a source branch after a join,
+both proof models abstract the tested value and retain the actual Boolean
+constructor. A separate source capture with the same value can no longer
+replace that constructor in the guard equation.

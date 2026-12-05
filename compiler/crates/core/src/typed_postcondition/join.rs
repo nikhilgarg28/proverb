@@ -1109,9 +1109,6 @@ impl FlowState {
                 );
             }
             let guard = following.state.binders.last().unwrap();
-            if !matches!(guard.origin, Origin::BranchGuard(_)) {
-                return Err("proof join: branch premise is not a model-derived guard".into());
-            }
             guards.push(guard);
             edges.push(Edge {
                 domains: following.state.domains.clone(),
@@ -1129,13 +1126,16 @@ impl FlowState {
         {
             return Err("proof join: branch guards have different origins".into());
         }
-        let domain = abstract_images(
-            &edges,
-            &guards
-                .iter()
-                .map(|g| shift(&g.domain, 0))
-                .collect::<Result<Vec<_>>>()?,
-        )?;
+        let Origin::BranchGuard(tag) = guard.origin else {
+            return Err("proof join: branch premise is not a model-derived guard".into());
+        };
+        // A source capture may itself have the image `false` or `true`.
+        // Abstract the tested value while preserving the branch's actual tag.
+        let tests = guards
+            .iter()
+            .map(|g| shift(&guard_condition(tag, &g.domain)?, 0))
+            .collect::<Result<Vec<_>>>()?;
+        let domain = bool_eq(abstract_images(&edges, &tests)?, boolean(tag));
         let mut joined = self.joined;
         joined.edges = edges;
         joined.point.id = first.id;

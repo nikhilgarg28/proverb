@@ -4459,24 +4459,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `at_result`: the `if` is the function's result, and so are its
     /// branches.
     fn if_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, at_result: bool) -> Ty {
-        let cond = exprs(n).into_iter().find(|e| e.kind() != K::Block);
-        if let Some(c) = cond {
-            let b = self.bool();
-            let kw = n.child(K::If).map_or(n.span(), |k| k.span());
-            let cexp = Exp {
-                ty: b,
-                why: self.why(kw, Reason::Said("the condition of `if` is a `bool`")),
-            };
-            self.check(c, Some(&cexp));
-        }
-        let then = n.child(K::Block);
-        let els = n
-            .children()
-            .skip_while(|c| c.kind() != K::Else)
-            .find(|c| matches!(c.kind(), K::Block | K::IfExpr));
-        let Some(then) = then else {
+        let Some((cond, then, els)) = n.conditional_parts() else {
             return self.unknown();
         };
+        let b = self.bool();
+        let kw = n.child(K::If).map_or(n.span(), |k| k.span());
+        let cexp = Exp {
+            ty: b,
+            why: self.why(kw, Reason::Said("the condition of `if` is a `bool`")),
+        };
+        self.check(cond, Some(&cexp));
         match els {
             None => {
                 // no `else`: the value is `()`
