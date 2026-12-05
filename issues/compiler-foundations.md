@@ -335,3 +335,10 @@ contributes no permission slot and leaves adjacent proof obligations intact.
 The independent Lean Core checker can replay the emitted permission and scope
 metadata. Named tuple bindings, other permission carriers and generic
 associated permission requirements still need representation.
+
+The proof-control comparison now reconstructs the Core point for a proposed
+assumption before checking the explicit or inferred proposition. A fact about
+a call result fits after the call and fails before it. On success, Rust and
+Lean must return identical conditional proof terms, including for a premise
+of False. These terms still require a premise. Source admission and emitted
+trust evidence remain pending under RFC 0011.

@@ -399,6 +399,64 @@ fn parse_event(value: &Value) -> Result<Event, String> {
         },
     })
 }
+fn conditional_cases() -> Vec<(Value, bool)> {
+    let body = Stmt::Block(vec![
+        Stmt::Var("current".into(), Ty::Int(32)),
+        call(),
+        ret(),
+    ]);
+    let template = request(body, vec![site(&[1], "before", 0), site(&[2], "before", 1)]);
+    let result_equals_input = equal(model(&Ty::Int(32)), bound(1), bound(2));
+    let truth = constant("True");
+    let falsity = constant("False");
+    let reduced = app(
+        lam(Term::Sort { level: 0 }, bound(0)),
+        result_equals_input.clone(),
+    );
+    let nat = constant("Nat");
+    let cases = [
+        (
+            1,
+            Some(&result_equals_input),
+            Some(&reduced),
+            &result_equals_input,
+            true,
+        ),
+        (
+            1,
+            Some(&result_equals_input),
+            None,
+            &result_equals_input,
+            true,
+        ),
+        (
+            0,
+            Some(&result_equals_input),
+            None,
+            &result_equals_input,
+            false,
+        ),
+        (
+            1,
+            None,
+            Some(&result_equals_input),
+            &result_equals_input,
+            true,
+        ),
+        (1, None, None, &truth, false),
+        (1, Some(&truth), Some(&falsity), &truth, false),
+        (1, Some(&truth), None, &falsity, false),
+        (1, Some(&falsity), None, &falsity, true),
+        (1, Some(&nat), None, &truth, false),
+        (2, Some(&truth), None, &truth, false),
+    ];
+    cases.into_iter().map(|(site, written, expected, goal, valid)| {
+        let mut request = template.clone();
+        request["conditional"] = json!({"site":site,"written":written,"expected":expected,"goal":goal,"body":bound(0)});
+        (request, valid)
+    }).collect()
+}
+
 fn rust(request: &Value) -> Result<Value, String> {
     let program: Program =
         serde_json::from_value(request["program"].clone()).map_err(|e| e.to_string())?;
@@ -433,9 +491,32 @@ fn rust(request: &Value) -> Result<Value, String> {
     let (kernel, source_points, edges) = match request.get("join_mode").and_then(Value::as_str) {
         None => {
             let p = control::with_events(environment, plan, &events)?;
+            if let Some(check) = request.get("conditional") {
+                let point = p
+                    .points
+                    .iter()
+                    .find(|p| Some(u64::from(p.id)) == check["site"].as_u64())
+                    .ok_or("missing conditional proof site")?;
+                let decode = |name: &str| {
+                    serde_json::from_value::<Option<Term>>(check[name].clone())
+                        .map_err(|e| e.to_string())
+                };
+                let mut env = CheckedLogicEnv::new(program.logical_definitions.clone())?;
+                let proof = point.conditional_proof(
+                    &mut env,
+                    decode("written")?.as_ref(),
+                    decode("expected")?.as_ref(),
+                    &decode("goal")?.ok_or("missing goal")?,
+                    decode("body")?.ok_or("missing body")?,
+                )?;
+                return Ok(json!({"ok":true,"conditional":proof}));
+            }
             (p.kernel, p.points, None)
         }
         Some(mode @ ("common" | "persistent")) => {
+            if request.get("conditional").is_some() {
+                return Err("conditional request needs a path site".into());
+            }
             let p = if mode == "common" {
                 proverb_core::typed_postcondition::join::with_common_events(
                     environment,
@@ -621,6 +702,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
                 requests.push((json!({"program":elaborated.program,"function":function,"parameters":parameters,"bounds":bounds,"events":events,"join_mode":"persistent"}),true));
             }
         }
+        requests.extend(conditional_cases());
         requests.extend((0..3).map(generic));
         requests.extend((0..count / 2).map(common));
         requests.extend((0..count / 2).map(persistent));
@@ -703,7 +785,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
     match result {
         Ok((total, accepted)) => {
             println!(
-                "proof control: {total} requests, {accepted} exact contexts compared, 0 disagreements; lexical scopes, terminal Boolean/enum branches, Boolean/enum value joins and persistent straight continuations; later forks and loops explicitly unsupported"
+                "proof control: {total} requests, {accepted} exact results compared, 0 disagreements; conditional proof terms at reconstructed sites, lexical scopes, terminal Boolean/enum branches, Boolean/enum value joins and persistent straight continuations; later forks and loops explicitly unsupported"
             );
             true
         }
