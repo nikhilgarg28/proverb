@@ -1,4 +1,4 @@
-//! Lower the explicit borrowed lifetime capability. The sealed Alive view
+//! Lower lifetime capability signatures. The sealed Alive view
 //! denotes the exclusive Token contribution at this lifetime's location.
 use crate::codes;
 use proverb_core::{Intrinsic, Mode, Param, Term};
@@ -69,6 +69,8 @@ pub(crate) fn contract(
         let supported = match (clause, binding) {
             (K::Gives, Some(binding)) if binding.lifetime_entry() => mode == Mode::Val,
             (K::Needs, Some(binding)) if binding.lifetime_exit() => mode == Mode::Val,
+            (K::Gives, None) => mode == Mode::Val,
+            (K::Needs, None) => true,
             (K::Needs, _) => mode == Mode::Shr,
             _ => false,
         };

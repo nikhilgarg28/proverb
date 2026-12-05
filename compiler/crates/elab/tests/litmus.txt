@@ -54,6 +54,8 @@ gen-recursion/member-argument-grows.reject.prvb: core rejects
 gen-recursion/member-argument-same.accept.prvb: core accepts
 gen-recursion/same-argument.accept.prvb: core accepts
 gen-trait/default-body-not-known.reject.prvb: core rejects
+life-lend/captured-model.accept.prvb: core accepts
+life-lend/captured-model.reject.prvb: core rejects
 life-lend/using-lend-mut.accept.prvb: 1 left out
 logic-facts/negated-condition-after-break.reject.prvb: 1 left out
 logic-facts/negated-condition-no-break.accept.prvb: core accepts
@@ -123,7 +125,7 @@ ops-proved/index-by-test.accept.prvb: core accepts
 ops-split/divide-without-fact.reject.prvb: core rejects
 ops-split/index-without-fact.reject.prvb: core rejects
 ops-using/token-hidden-in-struct.reject.prvb: 3 left out
-ops-using/token-to-helper.reject.prvb: 3 left out
+ops-using/token-to-helper.reject.prvb: 1 left out
 ops-using/using-block-value.accept.prvb: 1 left out
 ops-using/using-early-return.accept.prvb: 1 left out
 ops-using/using-enter-called.reject.prvb: 1 left out

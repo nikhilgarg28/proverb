@@ -646,6 +646,46 @@ private def resourceStepProgram (ordinary : Bool) (hasEffect : Bool) : Program :
       .ret (mv "x") []]) }
   { base with fns := (base.fns.filter (·.name != "main")) ++ [check, main] }
 
+private inductive PermissionTransferCase
+  | roundTrip | runtimeRoundTrip | returnBorrowed | reuseConsumed | wrongIndex | leaveOwned
+  deriving BEq
+
+private def permissionTransfer (test : PermissionTransferCase) : Program :=
+  let permit := Ty.perm "Token" (.app (.const "std::lifetime::exclusive contribution") (tv "key"))
+  let needs : List Param := [{ name := "p", mode := .val, ty := permit }]
+  let gives := [("returned", permit)]
+  let relay : FnDecl := {
+    name := "relay", resourceStep := true,
+    lparams := ["key"], needs, gives, body := some (.ret .unit ["p"]) }
+  let caller : FnDecl := {
+    name := "caller", resourceStep := test != .runtimeRoundTrip,
+    lparams := ["key"],
+    needs := if test == .returnBorrowed then needs.map (fun p => {p with mode := .shr}) else needs,
+    gives := if test == .wrongIndex then [("returned", .perm "Token"
+        (.app (.const "std::lifetime::exclusive contribution") (.const "other")))]
+      else if test == .leaveOwned then [] else gives,
+    body := some (if test == .returnBorrowed then .ret .unit ["p"]
+      else blk ([.step relay.name [.own "p"] ["out"]] ++
+        (if test == .reuseConsumed then [.step relay.name [.own "p"] ["again"]] else []) ++
+        [.ret .unit (if test == .leaveOwned then [] else ["out"])])) }
+  if test == .runtimeRoundTrip then
+    let closed := Ty.perm "Token" (.app (.const "std::lifetime::exclusive contribution") (.const "fixture key"))
+    let mint : FnDecl := {
+      name := "mint", resourceStep := true,
+      trusted := some "fixture supplies one permission", gives := [("p", closed)] }
+    let redeem : FnDecl := {
+      name := "redeem", resourceStep := true,
+      trusted := some "fixture consumes one permission", needs := [{ name := "p", mode := .val, ty := closed }] }
+    let main : FnDecl := {
+      name := "main", ret := u32, body := some (blk [
+      .step "mint" [] ["input"],
+      letv "value" .unit (.call "caller" [] [.own "input"] ["output"]),
+      .step "redeem" [.own "output"] [], .ret (.nat 42) []]) }
+    { perms := [("Token", true)], fns := [relay, caller, mint, redeem, main] }
+  else
+    let main : FnDecl := { name := "main", ret := u32, body := some (.ret (.nat 42) []) }
+    { perms := [("Token", true)], fns := [relay, caller, main] }
+
 def tests : List Test := ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
@@ -791,6 +831,18 @@ def tests : List Test := ([32,64].flatMap fun width => [
       resourceStepProgram false false with
       fns := (resourceStepProgram false false).fns.map fun f =>
         if f.name == "check" then { f with body := some (blk [.step f.name [.shr "p"] [], retU]) } else f } },
+  { name := "an erased resource step returns a transferred permission", rule := "core.check.step",
+    accept := true, prog := permissionTransfer .roundTrip, run := some (.returned "42") },
+  { name := "a runtime function returns a permission transferred by an erased step", rule := "core.check.return",
+    accept := true, prog := permissionTransfer .runtimeRoundTrip, run := some (.returned "42") },
+  { name := "an erased resource step cannot return a borrowed permission", rule := "core.check.return",
+    accept := false, prog := permissionTransfer .returnBorrowed },
+  { name := "an erased resource step cannot reuse a consumed input", rule := "core.check.step",
+    accept := false, prog := permissionTransfer .reuseConsumed },
+  { name := "an erased resource step cannot return a different permission index", rule := "core.check.return",
+    accept := false, prog := permissionTransfer .wrongIndex },
+  { name := "an erased resource step cannot abandon a returned linear permission", rule := "core.check.return",
+    accept := false, prog := permissionTransfer .leaveOwned },
   { name := "a scoped mutable reference writes through to its exclusive parent", rule := "life.lend.final",
     accept := true, prog := mutableLifetime .write, run := some (.returned "42") },
   { name := "mutable lending requires an exclusive parent hold", rule := "core.check.enter",

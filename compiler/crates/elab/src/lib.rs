@@ -72,7 +72,7 @@ pub(crate) struct Names {
     fns: HashMap<FnId, String>,
     logical_types: HashMap<ItemId, String>,
     std_logical_props: std::collections::HashSet<ItemId>,
-    borrowed_lifetime_needs: HashMap<FnId, Vec<proverb_core::Param>>,
+    lifetime_needs: HashMap<FnId, Vec<proverb_core::Param>>,
     lifetime_gives: HashMap<FnId, Vec<proverb_core::Param>>,
     lifetime_bindings: HashMap<FnId, proverb_core::Intrinsic>,
     shared_scope: Option<(FnId, FnId)>,
@@ -221,7 +221,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         fns: HashMap::default(),
         logical_types: HashMap::default(),
         std_logical_props: source_std.logical_props.clone(),
-        borrowed_lifetime_needs: HashMap::default(),
+        lifetime_needs: HashMap::default(),
         lifetime_gives: HashMap::default(),
         lifetime_bindings: HashMap::default(),
         shared_scope: None,
@@ -303,7 +303,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             names.lifetime_bindings.insert(id, binding);
         }
         for (clause, entries) in [
-            (SyntaxKind::Needs, &mut names.borrowed_lifetime_needs),
+            (SyntaxKind::Needs, &mut names.lifetime_needs),
             (SyntaxKind::Gives, &mut names.lifetime_gives),
         ] {
             match permissions::contract(resolved, f, clause, intrinsic) {
@@ -367,7 +367,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         type_exports: Vec::new(),
         structs: Vec::new(),
         enums: Vec::new(),
-        perms: if names.borrowed_lifetime_needs.is_empty() {
+        perms: if names.lifetime_needs.is_empty() {
             Vec::new()
         } else {
             vec![(permissions::TOKEN.into(), true)]
