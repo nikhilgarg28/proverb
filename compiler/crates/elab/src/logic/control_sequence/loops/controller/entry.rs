@@ -205,16 +205,10 @@ impl Controller {
             }
             node.kind() == K::BreakExpr || children(node).into_iter().any(has_break)
         }
-        let condition = if syntax.kind() == K::WhileExpr
-            && syntax.child(K::Block).is_some_and(|body| !has_break(body))
-        {
-            children(syntax)
-                .into_iter()
-                .find(|n| n.kind() != K::Block)
-                .map(|n| n.index())
-        } else {
-            None
-        };
+        let condition = syntax.conditional_parts().and_then(|(guard, body, _)| {
+            (syntax.kind() == K::WhileExpr && !has_break(body) && !has_break(guard))
+                .then_some(guard.index())
+        });
         self.active.push(Active {
             node,
             owner,

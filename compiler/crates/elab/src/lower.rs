@@ -3205,18 +3205,10 @@ impl<'a> Lw<'a> {
             }
             K::MatchExpr => self.match_body(value, None, true),
             K::IfExpr => {
-                let condition = exprs(value)
-                    .into_iter()
-                    .find(|n| n.kind() != K::Block)
-                    .ok_or_else(|| ny(value.span(), "here", "this condition"))?;
+                let (condition, yes, no) = value
+                    .conditional_parts()
+                    .ok_or_else(|| ny(value.span(), "here", "this conditional"))?;
                 let test = self.operand(condition)?;
-                let yes = value
-                    .child(K::Block)
-                    .ok_or_else(|| ny(value.span(), "here", "this branch"))?;
-                let no = value
-                    .children()
-                    .skip_while(|n| n.kind() != K::Else)
-                    .find(|n| matches!(n.kind(), K::Block | K::IfExpr));
                 let deferred = self.deferred.clone();
                 self.settle();
                 let opened = self.opened.clone();
@@ -4356,18 +4348,10 @@ impl<'a> Lw<'a> {
 
     /// `if`, its value put in `dst` if it has one.
     fn if_expr(&mut self, e: Node<'a>, dst: Option<Place>) -> R<()> {
-        let cond = exprs(e)
-            .into_iter()
-            .find(|c| c.kind() != K::Block)
+        let (cond, then, els) = e
+            .conditional_parts()
             .ok_or_else(|| ny(e.span(), "here", "this `if`"))?;
         let c = self.operand(cond)?;
-        let then = e
-            .child(K::Block)
-            .ok_or_else(|| ny(e.span(), "here", "this `if`"))?;
-        let els = e
-            .children()
-            .skip_while(|c| c.kind() != K::Else)
-            .find(|c| matches!(c.kind(), K::Block | K::IfExpr));
         // a local given its first value in a branch has one after the `if`
         // only if every branch gives it one
         let before = self.deferred.clone();
@@ -4843,12 +4827,8 @@ impl<'a> Lw<'a> {
 
     /// `while c { body }`: a `loop` that tests `c` and breaks.
     fn while_expr(&mut self, e: Node<'a>) -> R<()> {
-        let cond = exprs(e)
-            .into_iter()
-            .find(|c| c.kind() != K::Block)
-            .ok_or_else(|| ny(e.span(), "here", "this `while`"))?;
-        let body = e
-            .child(K::Block)
+        let (cond, body, _) = e
+            .conditional_parts()
             .ok_or_else(|| ny(e.span(), "here", "this `while`"))?;
         let label = self.label(e.index());
         if self.typed_proofs {

@@ -1923,3 +1923,8 @@ fn character_models_and_arm_proofs_erase_in_both_profiles() {
 fn using_blocks_keep_their_effects_and_return_values() {
     assert_source_returns_42(include_str!("../../elab/tests/using-block-results.prvb"));
 }
+
+#[test]
+fn block_conditions_are_distinct_from_their_branches() {
+    assert_source_returns_42(include_str!("../../elab/tests/block-conditions.prvb"));
+}
