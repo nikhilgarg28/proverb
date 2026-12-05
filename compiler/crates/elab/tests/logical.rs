@@ -4758,14 +4758,53 @@ fn runtime_calls_check_each_written_witness_against_the_actual_input() {
         let (_, diagnostic) = elaborate(&wrong);
         assert!(!diagnostic.is_empty(), "{wrong}");
     }
-    // This proof expression would be re-evaluated after computing the later argument.
     let delayed = source.replace(
         "proof_first(h, id(42))",
         "proof_first(prove(0 === 0), id(42))",
     );
-    let (_, diagnostic) = elaborate(&delayed);
-    assert!(
-        diagnostic.contains("after an explicit proof argument"),
-        "{diagnostic}"
-    );
+    let (core, diagnostic) = elaborate(&delayed);
+    assert!(diagnostic.is_empty(), "{diagnostic}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn call_witnesses_capture_the_version_before_a_later_argument_changes_it() {
+    let source = include_str!("proof-argument-evaluation.prvb");
+    let (core, diagnostic) = elaborate(source);
+    assert!(diagnostic.is_empty(), "{diagnostic}");
+    proverb_core::check_program(&core.program).unwrap();
+    for wrong in [
+        source
+            .replace("let mut n: u32 = 42;", "let mut n: u32 = 41;")
+            .replace("n = 41;", "n = 42;")
+            .replace("key(final(n)) === key(41)", "key(final(n)) === key(42)"),
+        source.replace("prove(n === 42)", "prove(0 === 0)"),
+    ] {
+        let (_, diagnostic) = elaborate(&wrong);
+        assert!(!diagnostic.is_empty(), "{wrong}");
+    }
+}
+
+#[test]
+fn private_call_witnesses_do_not_discharge_other_goals() {
+    let declarations = r#"
+        logic fn known(n: Nat) -> Prop { n === n }
+        logic fn certificate(n: Nat) -> @(known(n)) {
+            rewrite known(n) => (n === n) using unfold!(known(n)); _
+        }
+        fn consume(p: @(known(42)), n: u32) -> u32 { n }
+        fn id(n: u32) -> u32 { n }
+    "#;
+    let valid = "consume(certificate(42), if flag { id(42) } else { id(42) })";
+    let program = |body: &str| format!("{declarations} fn test(flag: bool) -> u32 {{ {body} }}");
+    let (core, diagnostics) = elaborate(&program(valid));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for wrong in [
+        valid.replace("id(42)", "consume(_, 42)"),
+        format!("let n = {valid}; prove(known(42)); n"),
+    ] {
+        let (_, diagnostic) = elaborate(&program(&wrong));
+        assert!(!diagnostic.is_empty(), "{wrong}");
+    }
 }

@@ -53,6 +53,7 @@ pub(crate) struct CallWitnesses {
 pub(crate) enum ProofEvent {
     MatchNames(PatternNames),
     Statement(u32),
+    CaptureArgument(u32),
     CallProofs {
         call: Box<RVal>,
         proofs: CallWitnesses,
@@ -91,6 +92,7 @@ pub(crate) struct ProofSites {
         proverb_core::typed_postcondition::control::Boundary,
         ProofEvent,
     )>,
+    pub captures: std::collections::BTreeSet<u32>,
     pub match_names: BTreeMap<Vec<usize>, PatternNames>,
     pub locals: HashMap<u32, String>,
     pub origins: Vec<(std::ops::Range<usize>, Span)>,
@@ -402,6 +404,7 @@ struct Lw<'a> {
     /// Root-block proof statements selected for checked certificate generation.
     logical_rewrites: FastSet<u32>,
     proof_markers: proof_sites::Markers,
+    captured_arguments: std::collections::BTreeSet<u32>,
     pending_call_proofs: Option<(u32, CallWitnesses)>,
     proof_scopes: Vec<u32>,
     proof_loops: Vec<u32>,
@@ -735,6 +738,7 @@ pub(crate) fn function(
         proof_root: decl.child(K::Block).map(|n| n.index()),
         typed_proofs: typed_contract,
         proof_markers: proof_sites::Markers::default(),
+        captured_arguments: Default::default(),
         pending_call_proofs: None,
         proof_origins: Vec::new(),
         discard_evidence: HashMap::default(),
@@ -877,6 +881,11 @@ pub(crate) fn function(
         let mut events = Vec::new();
         let stripped_body = Stmt::Block(stripped.code);
         for site in stripped.sites {
+            if let ProofEvent::CaptureArgument(node) = site.event
+                && !lw.captured_arguments.contains(&node)
+            {
+                continue;
+            }
             let call = match &site.event {
                 ProofEvent::CallProofs { call, .. } => Some(call.as_ref()),
                 _ => None,
@@ -933,6 +942,7 @@ pub(crate) fn function(
     } else {
         ProofSites {
             events,
+            captures: lw.captured_arguments,
             match_names,
             locals: lw.names,
             origins: lw.proof_origins,
@@ -2368,33 +2378,31 @@ impl<'a> Lw<'a> {
         let mut runtime = Vec::with_capacity(written.len());
         let mut proofs = Vec::new();
         let mut explicit = false;
-        let mut needs_earlier_context = false;
-        for argument in written {
+        let mut pending_captures = Vec::new();
+        let last_runtime = has_proofs
+            .then(|| f.params.iter().rposition(|p| p.proof_type.is_none()))
+            .flatten();
+        for (position, argument) in written.into_iter().enumerate() {
             let (mode, proof) = formals.next().unwrap_or((Mode::Val, None));
             if has_proofs && proof.is_some() {
                 proofs.push(argument.index());
                 if argument.kind() != K::Hole {
                     explicit = true;
-                    // Entry witnesses retain exactly their original propositions
-                    // even if evaluating a later argument overwrites a place.
-                    let param = self.local_of(argument).and_then(|decl| {
-                        self.checked.sigs.fns[self.current.0 as usize]
-                            .params
-                            .iter()
-                            .find(|p| p.decl == decl)
-                    });
-                    needs_earlier_context |=
-                        !param.is_some_and(|p| !p.mutable && p.proof_type.is_some());
+                    if last_runtime.is_some_and(|last| position < last) {
+                        // Keep this boundary only if a later argument actually
+                        // emits code. Other witnesses use the call-site context.
+                        pending_captures.push(argument.index());
+                        self.proof_event(
+                            ProofEvent::CaptureArgument(argument.index()),
+                            argument.span(),
+                        )?;
+                    }
                 }
             } else {
                 let before = self.blocks.last().unwrap().len();
                 runtime.push(self.arg(argument, mode)?);
-                if needs_earlier_context && self.blocks.last().unwrap().len() != before {
-                    return Err(ny(
-                        argument.span(),
-                        "this later argument",
-                        "a runtime computation after an explicit proof argument",
-                    ));
+                if self.blocks.last().unwrap().len() != before {
+                    self.captured_arguments.extend(pending_captures.drain(..));
                 }
             }
         }
