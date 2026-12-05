@@ -39,7 +39,7 @@ pub enum Origin {
     BranchGuard(bool),
     EnumPayload {
         variant: String,
-        name: String,
+        name: Option<String>,
         ty: Ty,
     },
     EnumGuard(String),

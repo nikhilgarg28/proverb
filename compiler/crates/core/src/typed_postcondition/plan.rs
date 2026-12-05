@@ -266,6 +266,7 @@ impl Trace {
                 self.unavailable.remove(name);
             }
             Stmt::Ret(o, _) | Stmt::Ite(o, ..) | Stmt::CaseE(o, _) => self.operand(o)?,
+            Stmt::CasePlace(_, place, _) => self.operand(&Operand::Copy(place.clone()))?,
             _ => {}
         }
         Ok(())

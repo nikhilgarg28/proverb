@@ -4555,3 +4555,28 @@ fn borrowed_enum_guards_dispatch_on_the_original_tag_and_preserve_ownership() {
     let diagnostics = checked.render(&resolved);
     assert!(diagnostics.contains("borrowed by `&mut`"), "{diagnostics}");
 }
+
+#[test]
+fn borrowed_constructor_proofs_describe_the_value_at_dispatch() {
+    let source = include_str!("borrowed-enum-proofs.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for invalid in [
+        source.replace(
+            "r = Reading::Pair(6, 7);",
+            "r = Reading::Pair(6, 7); prove(r === Reading::Empty) by before;",
+        ),
+        source.replace(
+            "Reading::Empty => 3",
+            "old: Reading::Empty => { prove(r === Reading::Empty) by old; 3 }",
+        ),
+        source.replace(
+            "Reading::Pair(_, _) => 42",
+            "h: Reading::Pair(_, _) => { prove(r === Reading::Pair(6, 7)) by h; 42 }",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&invalid);
+        assert!(diagnostics.contains("P0200"), "{diagnostics}");
+    }
+}

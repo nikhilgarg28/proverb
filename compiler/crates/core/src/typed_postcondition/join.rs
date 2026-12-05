@@ -1207,7 +1207,10 @@ impl FlowState {
                 let Origin::EnumPayload { variant, name, .. } = &binder.origin else {
                     return Err("proof join: enum entry includes a non-payload binder".into());
                 };
-                if variant != tag || binder.path != guard.path || !names.insert(name) {
+                if variant != tag
+                    || binder.path != guard.path
+                    || name.as_ref().is_some_and(|n| !names.insert(n))
+                {
                     return Err("proof join: enum payload origins differ or repeat".into());
                 }
             }

@@ -175,21 +175,22 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
       | .ret operand [] => do
         unless (← state.operandType operand program) == state.resultType do throw "proof loop trace: return type mismatch"
         pure {goal := ← TypedPostcondition.returnGoal program state.models state.types state.locals state.finalNames inputs post operand}
-      | .caseE operand arms => do
+      | subject@(.caseE ..) | subject@(.casePlace ..) => do
+        let some (operand,arms,borrowed) := EnumBranch.observation subject | throw "proof loop trace: missing case"
         let ty ← state.operandType operand program
-        if ty != .bool then
-          let branches ← EnumBranch.derive program state.models ty (← state.read operand program) arms
+        if borrowed || ty != .bool then
+          let branches ← EnumBranch.derive program state.models ty (← state.read operand program) arms borrowed
           let consumed ← state.consume operand program
           let reports ← branches.mapM fun branch => do
             unless branch.names.all (fun name => (state.types.lookup name).isNone) do
               throw "proof loop trace: payload binding shadows an existing place"
-            let count := branch.names.length+1
+            let count := branch.domains.length+1
             let next := consumed.shift count
             let next := {next with
               types := next.types ++ branch.names.zip branch.types
               locals := next.locals ++ branch.names.zip (branch.values.map some)}
-            let payloads := ((branch.names.zip branch.types).zip branch.domains).map fun ((name,ty),domain) =>
-              ({origin := .ordinary (.enumPayload path branch.tag name ty),domain} : Binder)
+            let payloads := (branch.types.zip branch.domains).zipIdx.map fun ((ty,domain),i) =>
+              ({origin := .ordinary (.enumPayload path branch.tag branch.names[i]? ty),domain} : Binder)
             let added := payloads ++ [{origin := .ordinary (.enumGuard path branch.tag),domain := branch.equation}]
             let report ← analyze requested program context next (telescope ++ added)
               (inputs.map (shift count)) (shift count post) (shiftFrames count frames)

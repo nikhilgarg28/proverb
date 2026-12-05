@@ -1836,6 +1836,7 @@ fn ordered_match_arms_execute_the_first_successful_body() {
         include_str!("../../elab/tests/guarded-bool-match.prvb"),
         include_str!("../../elab/tests/guarded-enum-match.prvb"),
         include_str!("../../elab/tests/borrowed-enum-match.prvb"),
+        include_str!("../../elab/tests/borrowed-enum-proofs.prvb"),
         include_str!("../../elab/tests/ordered-enum-wildcard.prvb"),
     ] {
         let resolved =

@@ -193,6 +193,7 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "guarded-bool-match.prvb",
         "scalar-match.prvb",
         "borrowed-scalar-match.prvb",
+        "borrowed-enum-proofs.prvb",
         "guarded-enum-match.prvb",
         "generic-enum-loops.prvb",
         "generic-enum-joins.prvb",
