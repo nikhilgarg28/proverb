@@ -339,11 +339,12 @@ def scopeTrusted (f : String) (args : List Arg) (st : MState) : Option (Run Val)
 
 def callIntrinsic (binding : Intrinsic) (args : List Arg) (st : MState) : Run Val :=
   match binding, args with
-  | .beginSharedLifetime, [.shr p] => do
+  | .beginSharedLifetime, [.shr p] | .beginMutableLifetime, [.shr p] => do
     let (fi,q) ← argPlace st p
     pure (.ref fi q)
-  | .endSharedLifetime, [.shr _] => pure .unit
-  | .borrowSharedRef, [.val o] => evalOperand st o
+  | .endSharedLifetime, [.shr _] | .endMutableLifetime, [.shr _] => pure .unit
+  | .borrowSharedRef, [.val o] | .freezeMutableRef, [.val o] => evalOperand st o
+  | .borrowMutableRef, [.mut p] => readPlace st p
   | .readSharedRef, [.val o] => do
     let .ref fi p ← evalOperand st o | stuck "shared reference read has no reference"
     readPlaceAt st fi p
@@ -428,9 +429,9 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
     | .holdCall x f args _ _ => do
         match prog.fn? f with
         | some d =>
-            if d.intrinsic == some .borrowSharedRef then do
-              let .ref fi q ← callIntrinsic .borrowSharedRef args st
-                | stuck "shared accessor did not return a place"
+            if let some binding := d.intrinsic then do
+              let .ref fi q ← callIntrinsic binding args st
+                | stuck "accessor did not return a place"
               pure (.next, st.bind x (.ref fi q))
             else if d.body.isNone then do
               let (fi, q) ← accessTrusted f args st

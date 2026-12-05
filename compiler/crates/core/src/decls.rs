@@ -86,7 +86,7 @@ pub struct Sig {
     pub exit: Option<Name>,
     /// whether it implements `Scope::exit`
     pub is_exit: bool,
-    pub binds_shared_lifetime: bool,
+    pub intrinsic: Option<crate::Intrinsic>,
 }
 
 impl Sig {
@@ -334,8 +334,7 @@ impl<'p> Decls<'p> {
                     .find(|(e, _)| *e == f.name)
                     .map(|(_, x)| names.intern(x));
                 Sig {
-                    binds_shared_lifetime: f.intrinsic
-                        == Some(crate::Intrinsic::BeginSharedLifetime),
+                    intrinsic: f.intrinsic,
                     name: names.intern(&f.name),
                     perm_param: params.iter().any(|p| store.is_perm(p.ty.0)),
                     params,

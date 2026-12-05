@@ -39,7 +39,7 @@ app/main.prvb:
   82:9 label: str
   83:9 neg: i8
 std/lifetime/lifetime.prvb:
-  23:16 self: Ref<k, T>
+  25:16 self: Ref<k, T>
 std/option/option.prvb:
   33:12 self: Option<T>, held by `&`
   33:18 other: Option<T>, held by `&`

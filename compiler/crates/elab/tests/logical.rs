@@ -100,6 +100,65 @@ fn an_expected_result_cannot_choose_the_lifetime_in_needs() {
 }
 
 #[test]
+fn a_mutable_lending_scope_excludes_the_owner_and_forgets_the_old_value() {
+    let source = r#"
+        fn main() -> u32 {
+            let mut x = 5u32;
+            {
+                using mut r = x.lend_mut();
+                let view = &mut r.deref_mut();
+                view = 42u32;
+            }
+            x
+        }
+    "#;
+    let (_, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+
+    let conflicting = source.replace("view = 42u32;", "let read = x; view = read;");
+    let (_, diagnostics) = elaborate(&conflicting);
+    assert!(diagnostics.contains("P0307"), "{diagnostics}");
+
+    let stale = source.replace(
+        "            x
+",
+        "            prove(x === 5);
+            x
+",
+    );
+    let (program, diagnostics) = elaborate(&stale);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&program.program).unwrap_err();
+    assert!(error.contains("cannot prove"), "{error}");
+}
+
+#[test]
+fn death_evidence_is_a_sealed_indexed_proposition() {
+    let source = r#"
+        use std::lifetime::{Dead, Lifetime};
+        logic fn forward<k: Lifetime>(evidence: @Dead(k)) -> @Dead(k) { evidence }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let (_, diagnostics) = elaborate(&source.replace("{ evidence }", "{ _ }"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    // A proof in the parameter is legitimate, but a bare hole cannot
+    // manufacture evidence when the scope supplies none.
+    let (_, diagnostics) = elaborate(
+        &source
+            .replace("evidence: @Dead(k)", "")
+            .replace("{ evidence }", "{ _ }"),
+    );
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    let other = source
+        .replace("k: Lifetime", "k: Lifetime, other: Lifetime")
+        .replace("-> @Dead(k)", "-> @Dead(other)");
+    let (_, diagnostics) = elaborate(&other);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+#[test]
 fn runtime_lifetime_value_arguments_keep_their_binders() {
     let source = include_str!("runtime-lifetime-parameters.prvb");
     let (core, diagnostics) = elaborate(source);

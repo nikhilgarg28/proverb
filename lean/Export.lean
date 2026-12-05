@@ -193,6 +193,10 @@ def intrinsic : Intrinsic → String
   | .readSharedRef => jstr "ReadSharedRef"
   | .borrowSharedRef => jstr "BorrowSharedRef"
   | .beginSharedLifetime => jstr "BeginSharedLifetime"
+  | .beginMutableLifetime => jstr "BeginMutableLifetime"
+  | .endMutableLifetime => jstr "EndMutableLifetime"
+  | .borrowMutableRef => jstr "BorrowMutableRef"
+  | .freezeMutableRef => jstr "FreezeMutableRef"
   | .endSharedLifetime => jstr "EndSharedLifetime"
 
 def fnDecl (f : FnDecl) : String := jobj ([
@@ -236,7 +240,8 @@ def structDecl (d : StructDecl) : String := jobj ([
   ("fields",jarr (d.fields.map fun (n,t) => jarr [jstr n,ty t])),
   ("copy",jbool d.copy),("plain",jbool d.plain),("linear",jbool d.linear),
   ("invariants",jarr (d.invariants.map term))] ++
-  (if d.sharedReference then [("representation",jstr "SharedReference")] else []) ++
+  (if d.sharedReference then [("representation",jstr "SharedReference")]
+   else if d.mutableReference then [("representation",jstr "MutableReference")] else []) ++
   modelOriginFields d.modelOrigin)
 
 def enumDecl (d : EnumDecl) : String := jobj ([
@@ -282,7 +287,8 @@ def program (p : Program) : String := jobj ([
     ("name", jstr d.name),
     ("fields", jarr (d.fields.map fun (f, t) => jarr [jstr f, ty t])),
     ("copy", jbool d.copy), ("plain", jbool d.plain), ("linear", jbool d.linear), ("invariants", jarr (d.invariants.map term))] ++
-    (if d.sharedReference then [("representation",jstr "SharedReference")] else []) ++
+    (if d.sharedReference then [("representation",jstr "SharedReference")]
+   else if d.mutableReference then [("representation",jstr "MutableReference")] else []) ++
     modelOriginFields d.modelOrigin ++
     (if d.linkage == .internal then [] else [("linkage", linkage d.linkage)])))),
   ("enums", jarr (p.enums.map fun d => jobj ([

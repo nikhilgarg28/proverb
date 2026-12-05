@@ -228,14 +228,14 @@ def fields (p : Program) (t : Ty) : Except String (List (String × Ty)) := do
   match t with
   | .apply n args indices =>
     let some d := p.genericStructs.find? (·.definition.name == n) | throw s!"{n} is not a generic struct"
-    if d.definition.sharedReference then throw s!"{n} has a sealed runtime representation"
+    if d.definition.sharedReference || d.definition.mutableReference then throw s!"{n} has a sealed runtime representation"
     if args.length != d.parameters.length || indices.length != d.indices.length then
       throw s!"{n}: wrong generic argument count"
     return d.definition.fields.map fun (f,u) =>
       (f,subst ((d.parameters.map (·.name)).zip args) (d.indices.zip indices) u)
   | .named n | .indexed n _ =>
     let some d := p.struct? n | throw s!"{n} is not a struct"
-    if d.sharedReference then throw s!"{n} has a sealed runtime representation"
+    if d.sharedReference || d.mutableReference then throw s!"{n} has a sealed runtime representation"
     pure d.fields
   | _ => throw "an abstract type exposes no fields"
 

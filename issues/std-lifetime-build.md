@@ -229,3 +229,27 @@ issued-key history even when a location's token list is empty. This
 theorem covers the resource trace needed for duplicable death evidence.
 Source introduction of that evidence still needs checked permission
 transfer.
+
+
+### 2026-12-05, scoped mutable references
+
+Source now supports `using mut r = place.lend_mut()` and the named-key
+form. The compiler holds the owner exclusively and enters on its private
+shared view. The Core checker requires the exclusive parent, excludes
+ordinary access through the view, and forgets the old value of the
+parent before restoring it. Scope exit consumes the pinned capability on
+normal and early exits. `RefMut::deref_mut` borrows the reference and its
+capability for the yielded place. An explicit alias keeps that borrow to
+the block, and a temporary access keeps it to the statement.
+`RefMut::freeze` consumes the reference and keeps the same key, pointee
+and runtime address.
+
+The independent model for owned lending now carries the actual End event
+in a trace. Merely observing the absence of a live contribution cannot
+introduce a death witness. Reclaim checks the matching witness and
+returns the latest lent contents. Source now recognizes `Dead(k)` as a
+sealed proposition, so pure logical code can forward evidence it receives.
+Its introduction requires a source resource-step path. The owned model
+also awaits source elaboration, including ordinary permission transfers. General
+`final(r)` reasoning about mutable references still needs the live
+referent model and its transfer through calls.

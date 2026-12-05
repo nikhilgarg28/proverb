@@ -754,23 +754,30 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .source
                     .fn_(callee)
                     .ok_or_else(|| Error::new("unknown accessor"))?;
-                if f.intrinsic == Some(c::Intrinsic::BorrowSharedRef) {
-                    let pointee = self
-                        .checked
-                        .ty(&f.ret)?
-                        .ok_or_else(|| Error::new("a shared accessor requires a runtime place"))?;
+                if let Some(mode) = f.intrinsic.and_then(c::Intrinsic::lifetime_accessor) {
+                    let pointee = self.checked.ty(&f.ret)?.ok_or_else(|| {
+                        Error::new("a reference accessor requires a runtime place")
+                    })?;
                     let pointer_ty = self.pointer_type(pointee);
-                    let [c::Arg::Val(reference)] = args.as_slice() else {
-                        return Err(Error::new(
-                            "a shared accessor requires one reference argument",
-                        ));
-                    };
-                    let reference = self.operand(reference)?;
-                    let value = if let Operand::Read(Place::Local(local)) = reference {
-                        Value::Use(Operand::Read(Place::Field(local, 0)))
-                    } else {
-                        let callee = self.checked.functions[callee.as_str()];
-                        Value::Call(callee, vec![Arg::Value(reference)])
+                    let callee = self.checked.functions[callee.as_str()];
+                    let value = match (mode, args.as_slice()) {
+                        (c::Mode::Shr, [c::Arg::Val(reference)]) => {
+                            let reference = self.operand(reference)?;
+                            if let Operand::Read(Place::Local(local)) = reference {
+                                Value::Use(Operand::Read(Place::Field(local, 0)))
+                            } else {
+                                Value::Call(callee, vec![Arg::Value(reference)])
+                            }
+                        }
+                        (c::Mode::Mut, [c::Arg::Mut(reference)]) => {
+                            let reference = self.borrow_place(reference)?;
+                            if let Place::Local(local) = reference {
+                                Value::Use(Operand::Read(Place::Field(local, 0)))
+                            } else {
+                                Value::Call(callee, vec![Arg::Mutable(reference)])
+                            }
+                        }
+                        _ => return Err(Error::new("invalid reference accessor argument")),
                     };
                     let pointer = self.slot(name, pointer_ty);
                     let statement = StmtId(self.statements.len());
@@ -832,7 +839,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .source
                     .fn_(callee)
                     .ok_or_else(|| Error::new("unknown scope enter"))?;
-                if f.intrinsic == Some(c::Intrinsic::BeginSharedLifetime) {
+                if f.intrinsic.is_some_and(c::Intrinsic::lifetime_entry) {
                     let place = self.place(&c::Place::Loc(held.clone()))?;
                     let ty = self
                         .checked
@@ -922,7 +929,11 @@ pub(super) fn function<'p>(
         .ty(&f.ret)?
         .ok_or_else(|| Error::new("logical runtime return"))?;
     let body = match f.intrinsic {
-        Some(c::Intrinsic::ReadSharedRef | c::Intrinsic::BorrowSharedRef) => {
+        Some(
+            c::Intrinsic::ReadSharedRef
+            | c::Intrinsic::BorrowSharedRef
+            | c::Intrinsic::BorrowMutableRef,
+        ) => {
             let [reference] = params.as_slice() else {
                 return Err(Error::new("shared reference read requires one argument"));
             };
@@ -939,7 +950,7 @@ pub(super) fn function<'p>(
                 return Err(Error::new("shared reference read has the wrong pointee"));
             }
             let member = Place::Field(reference.local, 0);
-            if f.intrinsic == Some(c::Intrinsic::BorrowSharedRef) {
+            if f.intrinsic.is_some_and(|i| i.lifetime_accessor().is_some()) {
                 result = pointer_ty;
                 l.statements.push(Stmt::Return(Operand::Read(member)));
                 Some(StmtId(1))
@@ -955,11 +966,28 @@ pub(super) fn function<'p>(
                 Some(StmtId(3))
             }
         }
-        Some(c::Intrinsic::EndSharedLifetime) => {
+        Some(c::Intrinsic::FreezeMutableRef) => {
+            let [reference] = params.as_slice() else {
+                return Err(Error::new("freezing requires one exclusive reference"));
+            };
+            let Type::Struct(shape) = *l.node(result) else {
+                return Err(Error::new("freezing requires a shared reference layout"));
+            };
+            let frozen = l.slot("$frozen reference", result);
+            l.statements.push(Stmt::Assign(
+                Place::Local(frozen),
+                Value::Struct(shape, vec![Operand::Read(Place::Field(reference.local, 0))]),
+            ));
+            l.statements
+                .push(Stmt::Return(Operand::Read(Place::Local(frozen))));
+            l.statements.push(Stmt::Block(vec![StmtId(1), StmtId(2)]));
+            Some(StmtId(3))
+        }
+        Some(c::Intrinsic::EndSharedLifetime | c::Intrinsic::EndMutableLifetime) => {
             l.statements.push(Stmt::Return(Operand::Unit));
             Some(StmtId(1))
         }
-        Some(c::Intrinsic::BeginSharedLifetime) => {
+        Some(c::Intrinsic::BeginSharedLifetime | c::Intrinsic::BeginMutableLifetime) => {
             let [held] = params.as_slice() else {
                 return Err(Error::new("shared lending requires one held argument"));
             };

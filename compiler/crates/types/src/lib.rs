@@ -15,7 +15,7 @@ pub mod items;
 mod queries;
 pub mod ty;
 
-pub use check::{Body, BodyCall, BodyLocal};
+pub use check::{Body, BodyCall, BodyLocal, Lending};
 pub use items::{AdtKind, AdtSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs};
 pub use queries::{class_evidence, class_evidence_in_body};
 pub use ty::{IntTy, Kind, List, Std, Ty, View};
@@ -79,22 +79,25 @@ fn run(
     sigs.diags.extend(cycle_errors);
     sigs.invalid_associated_traits = rejected;
     let foreign = foreign::Values::new(&sigs);
-    let shared_reference = sigs.adts.iter().find_map(|(&id, declaration)| {
-        if resolved.world.is_std_item(id, "lifetime", "Ref") {
-            declaration
-                .generics
-                .first()?
-                .opaque_index
-                .map(|key| (id, key))
-        } else {
-            None
-        }
-    });
+    let reference = |name| {
+        sigs.adts.iter().find_map(|(&id, declaration)| {
+            if resolved.world.is_std_item(id, "lifetime", name) {
+                declaration
+                    .generics
+                    .first()?
+                    .opaque_index
+                    .map(|key| (id, key))
+            } else {
+                None
+            }
+        })
+    };
     let cx = check::Cx {
         foreign: &foreign,
         reader,
         sigs: &sigs,
-        shared_reference,
+        shared_reference: reference("Ref"),
+        mutable_reference: reference("RefMut"),
         locals,
     };
     let results = in_parallel(sigs.fns.len(), threads, |i| {

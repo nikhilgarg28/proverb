@@ -408,6 +408,7 @@ struct Alias {
     /// the binding
     at: Span,
     lifetime: Option<LifetimeScope>,
+    temporary: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -753,7 +754,7 @@ pub(crate) fn function(
     let ret_span = f.ret_span.unwrap_or(f.name_span);
     let ret = lw.core_ty(f.ret, ret_span)?;
     let intrinsic = names.lifetime_bindings.get(&id).copied();
-    if f.ret_mode != Mode::Val && intrinsic != Some(proverb_core::Intrinsic::BorrowSharedRef) {
+    if f.ret_mode != Mode::Val && !intrinsic.is_some_and(|i| i.lifetime_accessor().is_some()) {
         return Err(ny(
             ret_span,
             "returned by a mode",
@@ -842,11 +843,7 @@ pub(crate) fn function(
         trusted,
         intrinsic,
         lresults: crate::logical_parameters(&f.logical_results),
-        ret_mode: if f.ret_mode == Mode::Shr {
-            proverb_core::Mode::Shr
-        } else {
-            proverb_core::Mode::Val
-        },
+        ret_mode: core_mode(f.ret_mode),
         typed_postcondition: None,
         linkage: crate::linkage(decl, f.vis, &f.name),
         name: names.fns[&id].clone(),
@@ -1190,16 +1187,27 @@ impl<'a> Lw<'a> {
             return Err(ny(pat.span(), "here", "an alias with a pattern"));
         }
         let inner = first_expr(init).ok_or_else(|| ny(init.span(), "here", "this alias"))?;
-        if self.shared_accessor(inner).is_some() {
-            if init.child(K::Mut).is_some() {
+        if let Some((_, result_mode)) = self.reference_accessor(inner) {
+            let requested = if init.child(K::Mut).is_some() {
+                Mode::Mut
+            } else {
+                Mode::Shr
+            };
+            if requested == Mode::Mut && result_mode == proverb_core::Mode::Shr {
                 return Err(ny(
                     init.span(),
                     "a shared reference",
                     "an exclusive borrow through a shared reference",
                 ));
             }
-            let core = self.declare(name_tok.index(), name_tok.text(self.text));
-            return self.hold_shared_accessor(inner, core, name_tok.text(self.text).to_owned());
+            if (requested == Mode::Mut) == (result_mode == proverb_core::Mode::Mut) {
+                let core = self.declare(name_tok.index(), name_tok.text(self.text));
+                return self.hold_reference_accessor(
+                    inner,
+                    core,
+                    name_tok.text(self.text).to_owned(),
+                );
+            }
         }
         if !self.is_place(inner) {
             return Err(ny(
@@ -1214,6 +1222,9 @@ impl<'a> Lw<'a> {
             Mode::Shr
         };
         let place = self.place(inner)?;
+        if let Some(parent) = self.aliases.iter_mut().find(|a| a.core == root(&place)) {
+            parent.temporary = false;
+        }
         let kind = if mode == Mode::Mut {
             Use::Change
         } else {
@@ -1275,44 +1286,73 @@ impl<'a> Lw<'a> {
             shown,
             at: init.span(),
             lifetime: None,
+            temporary: false,
         });
         Ok(())
     }
 
-    fn shared_accessor(&self, expression: Node<'a>) -> Option<&proverb_types::BodyCall> {
+    fn reference_accessor(
+        &self,
+        expression: Node<'a>,
+    ) -> Option<(&proverb_types::BodyCall, proverb_core::Mode)> {
+        if expression.kind() != K::MethodCall {
+            return None;
+        }
         let call = self.body.calls.get(&expression.index())?;
-        (expression.kind() == K::MethodCall
-            && self.tys.names.lifetime_bindings.get(&call.function)
-                == Some(&proverb_core::Intrinsic::BorrowSharedRef))
-        .then_some(call)
+        Some((
+            call,
+            self.tys
+                .names
+                .lifetime_bindings
+                .get(&call.function)?
+                .lifetime_accessor()?,
+        ))
     }
 
-    fn hold_shared_accessor(&mut self, expression: Node<'a>, core: String, name: String) -> R<()> {
-        let call = self
-            .shared_accessor(expression)
-            .ok_or_else(|| ny(expression.span(), "here", "this shared reference accessor"))?;
+    fn hold_reference_accessor(
+        &mut self,
+        expression: Node<'a>,
+        core: String,
+        name: String,
+    ) -> R<()> {
+        let (call, mode) = self
+            .reference_accessor(expression)
+            .ok_or_else(|| ny(expression.span(), "here", "this reference accessor"))?;
         let receiver =
             first_expr(expression).ok_or_else(|| ny(expression.span(), "here", "this accessor"))?;
         let borrowed = self.lifetime_arguments(call.function, expression)?;
         let target = self.call_target(call, expression.span())?;
-        let args = vec![Arg::Val(self.operand(receiver)?)];
+        let (arg, place, mode) = if mode == proverb_core::Mode::Mut {
+            let arg = self.arg(receiver, Mode::Mut)?;
+            let Arg::Mut(place) = &arg else {
+                unreachable!()
+            };
+            let place = place.clone();
+            (arg, place, Mode::Mut)
+        } else {
+            (
+                Arg::Val(self.operand(receiver)?),
+                Place::Loc(self.fresh_name()),
+                Mode::Shr,
+            )
+        };
         self.emit(Stmt::HoldCallInstance(
             core.clone(),
             target,
-            args,
+            vec![arg],
             borrowed,
             vec![],
         ));
-        let external = self.fresh_name();
         self.aliases.push(Alias {
             core,
-            place: Place::Loc(external),
-            mode: Mode::Shr,
+            place,
+            mode,
             depth: self.scopes.len(),
             name,
             shown: expression.text(self.text).to_owned(),
             at: expression.span(),
             lifetime: None,
+            temporary: false,
         });
         Ok(())
     }
@@ -1327,8 +1367,13 @@ impl<'a> Lw<'a> {
         })
     }
 
-    fn shared_scope(&mut self, statement: Node<'a>, place: Node<'a>) -> R<()> {
-        let Some((enter, exit)) = self.tys.names.shared_scope else {
+    fn lending_scope(&mut self, statement: Node<'a>, place: Node<'a>, mode: Mode) -> R<()> {
+        let binding = if mode == Mode::Mut {
+            self.tys.names.mutable_scope
+        } else {
+            self.tys.names.shared_scope
+        };
+        let Some((enter, exit)) = binding else {
             return Err(ny(
                 statement.span(),
                 "here",
@@ -1351,12 +1396,40 @@ impl<'a> Lw<'a> {
             })
             .ok_or_else(|| ny(statement.span(), "here", "this lending pattern"))?;
         let pointee = self.core_ty(self.ty_of(place)?, place.span())?;
-        let held = self.place(place)?;
-        self.check_use(&held, Use::Read, place.span())?;
+        let mut held = self.place(place)?;
+        self.check_use(
+            &held,
+            if mode == Mode::Mut {
+                Use::Change
+            } else {
+                Use::Read
+            },
+            place.span(),
+        )?;
         if let Place::Loc(local) = &held {
             self.whole(local, place.span())?;
         }
         let reference = self.declare(name.index(), name.text(self.text));
+        if mode == Mode::Mut {
+            let parent = self.fresh_name();
+            self.emit(Stmt::Hold(
+                parent.clone(),
+                proverb_core::Mode::Mut,
+                held.clone(),
+            ));
+            self.aliases.push(Alias {
+                core: parent.clone(),
+                place: held,
+                mode,
+                depth: self.scopes.len(),
+                name: name.text(self.text).to_owned(),
+                shown: place.text(self.text).to_owned(),
+                at: statement.span(),
+                lifetime: None,
+                temporary: false,
+            });
+            held = Place::Loc(parent);
+        }
         let hold = self.fresh_name();
         let token = self.fresh_name();
         let key = crate::permissions::scope_key(statement.index());
@@ -1396,22 +1469,29 @@ impl<'a> Lw<'a> {
                 reference,
                 exit,
             }),
+            temporary: false,
         });
         Ok(())
     }
 
     fn scoped_expression(&mut self, expression: Node<'a>) -> R<Node<'a>> {
-        let place = self
+        let lend = self
             .body
-            .shared_lends
+            .lends
             .get(&expression.index())
             .ok_or_else(|| ny(expression.span(), "here", "this using expression"))?;
         let block = expression
             .child(K::Block)
             .ok_or_else(|| ny(expression.span(), "here", "a using expression with no body"))?;
-        self.shared_scope(
+        self.lending_scope(
             expression,
-            self.resolved.world.file(self.file).parsed.tree.node(*place),
+            self.resolved
+                .world
+                .file(self.file)
+                .parsed
+                .tree
+                .node(lend.place),
+            lend.mode,
         )?;
         Ok(block)
     }
@@ -1426,57 +1506,62 @@ impl<'a> Lw<'a> {
             if self.aliases[i].depth < depth {
                 continue;
             }
-            let a = self.aliases[i].clone();
-            // every alias made through this one is released by now
-            if let Some(moved) = self.opened.get(&a.core) {
-                if let Some((f, from)) = moved.iter().next() {
-                    let what = if f == WHOLE {
-                        a.name.clone()
-                    } else {
-                        format!("{}.{f}", a.name)
-                    };
-                    if a.mode == Mode::Mut {
-                        return Err(Box::new(crate::codes::alias_not_whole(
-                            &a.name, &a.shown, &what, *from, at, end, a.at,
-                        )));
-                    }
-                } else {
-                    self.emit(Stmt::Pack(a.core.clone()));
-                }
-                self.opened.remove(&a.core);
-            }
-            if let Some(scope) = &a.lifetime {
-                let locals: Vec<_> = self.scopes[a.depth - 1..]
-                    .iter()
-                    .rev()
-                    .flatten()
-                    .filter(|name| self.local_mentions(name, &scope.key))
-                    .cloned()
-                    .collect();
-                for local in locals {
-                    self.emit(Stmt::End(local.clone()));
-                    if end {
-                        self.ended_locals.insert(local);
-                    }
-                }
-                self.emit(Stmt::End(scope.reference.clone()));
-                let result = self.fresh_name();
-                self.emit(Stmt::Var(result.clone(), CTy::Unit));
-                self.emit(Stmt::Assign(
-                    Place::Loc(result.clone()),
-                    RVal::Instance(
-                        scope.exit.clone(),
-                        vec![Arg::Shr(Place::Loc(a.core.clone()))],
-                        vec![proverb_core::LArg::Own(scope.token.clone())],
-                        vec![],
-                    ),
-                ));
-                self.emit(Stmt::End(result));
-            }
-            self.emit(Stmt::Release(a.core.clone()));
+            self.release_alias(i, at, end)?;
         }
         // what an alias released held a field of may close now
         self.settle_within(depth);
+        Ok(())
+    }
+
+    fn release_alias(&mut self, i: usize, at: Span, end: bool) -> R<()> {
+        let a = self.aliases[i].clone();
+        // every alias made through this one is released by now
+        if let Some(moved) = self.opened.get(&a.core) {
+            if let Some((f, from)) = moved.iter().next() {
+                let what = if f == WHOLE {
+                    a.name.clone()
+                } else {
+                    format!("{}.{f}", a.name)
+                };
+                if a.mode == Mode::Mut {
+                    return Err(Box::new(crate::codes::alias_not_whole(
+                        &a.name, &a.shown, &what, *from, at, end, a.at,
+                    )));
+                }
+            } else {
+                self.emit(Stmt::Pack(a.core.clone()));
+            }
+            self.opened.remove(&a.core);
+        }
+        if let Some(scope) = &a.lifetime {
+            let locals: Vec<_> = self.scopes[a.depth - 1..]
+                .iter()
+                .rev()
+                .flatten()
+                .filter(|name| self.local_mentions(name, &scope.key))
+                .cloned()
+                .collect();
+            for local in locals {
+                self.emit(Stmt::End(local.clone()));
+                if end {
+                    self.ended_locals.insert(local);
+                }
+            }
+            self.emit(Stmt::End(scope.reference.clone()));
+            let result = self.fresh_name();
+            self.emit(Stmt::Var(result.clone(), CTy::Unit));
+            self.emit(Stmt::Assign(
+                Place::Loc(result.clone()),
+                RVal::Instance(
+                    scope.exit.clone(),
+                    vec![Arg::Shr(Place::Loc(a.core.clone()))],
+                    vec![proverb_core::LArg::Own(scope.token.clone())],
+                    vec![],
+                ),
+            ));
+            self.emit(Stmt::End(result));
+        }
+        self.emit(Stmt::Release(a.core.clone()));
         Ok(())
     }
 
@@ -1629,9 +1714,11 @@ impl<'a> Lw<'a> {
                 )),
             },
             K::Lit if e.child(K::Str).is_some() => self.text_place(e.child(K::Str).unwrap()),
-            K::MethodCall if self.shared_accessor(e).is_some() => {
+            K::MethodCall if self.reference_accessor(e).is_some() => {
                 let temporary = self.fresh_name();
-                self.hold_shared_accessor(e, temporary.clone(), e.text(self.text).to_owned())?;
+                self.hold_reference_accessor(e, temporary.clone(), e.text(self.text).to_owned())?;
+                let hold = self.aliases.last_mut().expect("just bound the accessor");
+                hold.temporary = hold.mode == Mode::Mut;
                 Ok(Place::Loc(temporary))
             }
             K::IndexExpr => self.index_place(e),
@@ -1725,7 +1812,7 @@ impl<'a> Lw<'a> {
         match e.kind() {
             K::ParenExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
             K::PathExpr => self.local_of(e).is_some(),
-            K::MethodCall => self.shared_accessor(e).is_some(),
+            K::MethodCall => self.reference_accessor(e).is_some(),
             K::FieldExpr | K::IndexExpr => first_expr(e).is_some_and(|b| self.is_place(b)),
             K::Lit => e.child(K::Str).is_some_and(|t| {
                 let text = t.text(self.text);
@@ -1931,7 +2018,9 @@ impl<'a> Lw<'a> {
                     self.operand(value)?,
                 ))
             }
-            K::MethodCall if self.shared_accessor(e).is_some() => Ok(RVal::Use(self.operand(e)?)),
+            K::MethodCall if self.reference_accessor(e).is_some() => {
+                Ok(RVal::Use(self.operand(e)?))
+            }
             K::MethodCall => self.method_call(e),
             K::StructExpr => self.struct_expr(e),
             K::PathExpr if !self.is_place(e) => self.unit_variant(e),
@@ -3102,6 +3191,20 @@ impl<'a> Lw<'a> {
 
     /// A statement; whether control can reach the end of it.
     fn statement(&mut self, s: Node<'a>) -> R<bool> {
+        let existing = self.aliases.len();
+        let continuing = self.statement_inner(s)?;
+        if continuing {
+            for i in (existing..self.aliases.len()).rev() {
+                if self.aliases[i].temporary {
+                    self.release_alias(i, s.span(), true)?;
+                    self.aliases.remove(i);
+                }
+            }
+        }
+        Ok(continuing)
+    }
+
+    fn statement_inner(&mut self, s: Node<'a>) -> R<bool> {
         match s.kind() {
             _ if self.logical_rewrites.contains(&s.index()) => {
                 if let Some(block) =
@@ -3124,9 +3227,15 @@ impl<'a> Lw<'a> {
                 Ok(true)
             }
             K::FnItem => Ok(true),
-            K::UsingStmt if let Some(&place) = self.body.shared_lends.get(&s.index()) => {
-                let node = self.resolved.world.file(self.file).parsed.tree.node(place);
-                self.shared_scope(s, node)?;
+            K::UsingStmt if let Some(&lend) = self.body.lends.get(&s.index()) => {
+                let node = self
+                    .resolved
+                    .world
+                    .file(self.file)
+                    .parsed
+                    .tree
+                    .node(lend.place);
+                self.lending_scope(s, node, lend.mode)?;
                 Ok(true)
             }
             K::LetStmt => {
@@ -3680,17 +3789,26 @@ impl<'a> Lw<'a> {
         if l.kind() == K::IndexExpr {
             return self.assign_element(e, l, r);
         }
-        if l.kind() != K::PathExpr {
+        let (decl, x) = if l.kind() == K::PathExpr {
+            let decl = self
+                .local_of(l)
+                .ok_or_else(|| ny(l.span(), "here", "an assignment to anything but a local"))?;
+            (Some(decl), self.name_of(decl, l.span())?)
+        } else if self
+            .reference_accessor(l)
+            .is_some_and(|(_, mode)| mode == proverb_core::Mode::Mut)
+        {
+            let Place::Loc(alias) = self.place(l)? else {
+                unreachable!()
+            };
+            (None, alias)
+        } else {
             return Err(ny(
                 l.span(),
                 "here",
                 "an assignment to anything but a local or a field of one",
             ));
-        }
-        let decl = self
-            .local_of(l)
-            .ok_or_else(|| ny(l.span(), "here", "an assignment to anything but a local"))?;
-        let x = self.name_of(decl, l.span())?;
+        };
         if !self.aliases.is_empty() {
             self.check_use(&Place::Loc(x.clone()), Use::Change, l.span())?;
         }
@@ -3737,7 +3855,9 @@ impl<'a> Lw<'a> {
             Operand::Move(Place::Loc(t))
         };
         // a local declared with no value is given one once (`values.local`)
-        if let Some(state) = self.deferred.get(&decl).copied() {
+        if let Some((decl, state)) =
+            decl.and_then(|decl| self.deferred.get(&decl).copied().map(|state| (decl, state)))
+        {
             let in_loop = self
                 .deferred_depth
                 .get(&decl)

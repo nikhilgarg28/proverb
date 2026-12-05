@@ -67,8 +67,8 @@ pub(crate) fn contract(
             None => Mode::Val,
         };
         let supported = match (clause, binding) {
-            (K::Gives, Some(Intrinsic::BeginSharedLifetime))
-            | (K::Needs, Some(Intrinsic::EndSharedLifetime)) => mode == Mode::Val,
+            (K::Gives, Some(binding)) if binding.lifetime_entry() => mode == Mode::Val,
+            (K::Needs, Some(binding)) if binding.lifetime_exit() => mode == Mode::Val,
             (K::Needs, _) => mode == Mode::Shr,
             _ => false,
         };

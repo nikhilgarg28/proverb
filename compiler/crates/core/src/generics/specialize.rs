@@ -175,7 +175,7 @@ impl<'p> Builder<'p> {
         if self
             .out
             .struct_(&name)
-            .is_some_and(|s| s.representation == StructRepresentation::SharedReference)
+            .is_some_and(|s| s.representation != StructRepresentation::Ordinary)
         {
             Ty::Indexed(name, indices.to_vec())
         } else {

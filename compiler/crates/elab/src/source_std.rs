@@ -8,6 +8,7 @@ pub(crate) struct Selection {
     pub functions: Vec<bool>,
     pub types: HashSet<ItemId>,
     pub logical_traits: HashSet<ItemId>,
+    pub logical_props: HashSet<ItemId>,
 }
 
 pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
@@ -16,6 +17,7 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
         functions: vec![false; sigs.fns.len()],
         types: HashSet::new(),
         logical_traits: HashSet::new(),
+        logical_props: HashSet::new(),
     };
     if resolved.world.std.is_none() {
         return selected;
@@ -26,6 +28,9 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
             Def::Item(id) if w.in_std(w.item(id).module) => {
                 if sigs.traits.contains_key(&id) && w.is_std_item(id, "perm", "Resource") {
                     selected.logical_traits.insert(id);
+                }
+                if w.is_std_item(id, "lifetime", "Dead") {
+                    selected.logical_props.insert(id);
                 }
                 if sigs.adts.get(&id).is_some_and(|a| {
                     a.logical || a.generics.iter().any(|p| p.opaque_index.is_some())
@@ -59,7 +64,8 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
             let owner = &sigs.impls[i.0 as usize];
             owner.interface.is_none()
                 && matches!(sigs.interner.global_kind(owner.self_ty),
-                    proverb_types::Kind::Adt(item, _) if w.is_std_item(item, "lifetime", "Ref"))
+                    proverb_types::Kind::Adt(item, _) if w.is_std_item(item, "lifetime", "Ref")
+                        || w.is_std_item(item, "lifetime", "RefMut"))
         })
     };
     for body in checked.bodies.iter().flatten() {
@@ -69,17 +75,28 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                 .filter_map(|call| source_reference_method(call.function).then_some(call.function)),
         );
     }
-    if checked
+    let mut shared = false;
+    let mut mutable = false;
+    for lend in checked
         .bodies
         .iter()
         .flatten()
-        .any(|body| !body.shared_lends.is_empty())
+        .flat_map(|body| body.lends.values())
     {
+        shared |= lend.mode == proverb_types::Mode::Shr;
+        mutable |= lend.mode == proverb_types::Mode::Mut;
+    }
+    if shared || mutable {
         pending.extend(sigs.fn_of_item.iter().filter_map(|(&item, &function)| {
-            ["begin_shared", "end_shared"]
-                .into_iter()
-                .any(|name| w.is_std_item(item, "lifetime", name))
-                .then_some(function)
+            ((shared
+                && ["begin_shared", "end_shared"]
+                    .into_iter()
+                    .any(|name| w.is_std_item(item, "lifetime", name)))
+                || (mutable
+                    && ["begin_mutable", "end_mutable"]
+                        .into_iter()
+                        .any(|name| w.is_std_item(item, "lifetime", name))))
+            .then_some(function)
         }));
     }
     let runtime_assert = sigs

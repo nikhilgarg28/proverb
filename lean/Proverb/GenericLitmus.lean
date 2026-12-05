@@ -465,6 +465,65 @@ private def genericSharedLifetime (wrongKey : Bool) : Program :=
         .release "held_x",
         .ret (mv "answer") []]) }] }
 
+private inductive MutableScopeCase
+  | write | sharedParent | aliasAnchor | staleProof | copyReference | freeze | rekeyFreeze
+  deriving BEq
+
+private def mutableLifetime (test : MutableScopeCase) : Program :=
+  let key := tv "k"
+  let refTy := Ty.indexed "LibraryRefMut" [key]
+  let alive := Ty.perm "Token" (.app (.const "std::lifetime::exclusive contribution") key)
+  let held := [{ name := "place", mode := Mode.shr, ty := u32 }]
+  let begin : FnDecl := {
+    name := "scope_begin_mut", trusted := some "Lend held", intrinsic := some .beginMutableLifetime
+    params := held, lresults := ["k"], ret := refTy, gives := [("alive",alive)] }
+  let finish : FnDecl := {
+    name := "scope_finish_mut", trusted := some "End", intrinsic := some .endMutableLifetime
+    params := held, lparams := ["k"], needs := [{name := "alive", mode := .val, ty := alive}] }
+  let openRef : FnDecl := {
+    name := "open_ref_mut", trusted := some "Open", intrinsic := some .borrowMutableRef
+    params := [{name := "r", mode := .mut, ty := refTy}], lparams := ["k"],
+    needs := [{name := "alive", mode := .shr, ty := alive}], retMode := .mut, ret := u32 }
+  let shared := Ty.indexed "LibraryRef" [key]
+  let freeze : FnDecl := {
+    name := "freeze_ref_mut", trusted := some "Freeze", intrinsic := some .freezeMutableRef
+    params := [{name := "r", mode := .val, ty := refTy}], lparams := ["k"],
+    ret := if test == .rekeyFreeze then .indexed "LibraryRef" [.const "other"] else shared }
+  let read : FnDecl := {
+    name := "read_frozen", trusted := some "Read", intrinsic := some .readSharedRef
+    params := [{name := "r", mode := .val, ty := shared}], lparams := ["k"],
+    needs := [{name := "alive", mode := .shr, ty := alive}], ret := u32 }
+  let freezeBody := if test == .freeze || test == .rekeyFreeze then [
+      letv "frozen" (.indexed "LibraryRef" [tv "key"]) (.call freeze.name [.val (mv "r")] [] []),
+      letv "read_back" u32 (.call read.name [.val (cp "frozen")] [.shr "alive"] []),
+      .end_ "frozen"] else []
+  let forbidden := if test == .aliasAnchor then [letv "alias_value" u32 (.use (cp "anchor"))]
+    else if test == .copyReference then [letv "copy" (.indexed "LibraryRefMut" [tv "key"]) (.use (cp "r"))]
+    else []
+  { structs := [{
+      name := "LibraryRefMut", mutableReference := true, plain := true
+      fields := [("pointer",.ptr u32)]},
+      { name := "LibraryRef", sharedReference := true, copy := true, plain := true
+        fields := [("pointer", .ptr u32)] }]
+    scopes := [(begin.name, finish.name)]
+    perms := [("Token",true)]
+    fns := [begin,finish,openRef,freeze,read,{
+      name := "main", ret := u32
+      body := some (blk ([
+        letv "x" u32 (.use (.nat 5)),
+        .hold "parent" (if test == .sharedParent then .shr else .mut) (.loc "x"),
+        .hold "anchor" .shr (.loc "parent"),
+        .enter "r" begin.name "anchor" ["key","alive"]] ++ forbidden ++ [
+        .holdCall "access" openRef.name [.mut (.loc "r")] [.shr "alive"] [],
+        .drop (.loc "access"),
+        .assign (.loc "access") (.use (.nat 42)),
+        .release "access"] ++ freezeBody ++ [
+        .end_ "r",
+        letv "done" .unit (.call finish.name [.shr (.loc "anchor")] [.own "alive"] []),
+        .release "anchor", .release "parent",
+        if test == .staleProof then prove (eq (tv "x") (.nat 5)) else .skip,
+        .ret (mv (if test == .freeze then "read_back" else "x")) []])) }] }
+
 private def sharedAccessor (releaseFirst : Bool) : Program :=
   let prog := genericSharedLifetime false
   let scalar := Ty.param "T"
@@ -697,6 +756,20 @@ def tests : List Test := ([32,64].flatMap fun width => [
     accept := true,prog := genericSharedLifetime false,run := some (.returned "42")},
   {name := "generic lending cannot borrow a sibling scope token",rule := "life.alive-explicit",
     accept := false,prog := genericSharedLifetime true},
+  { name := "a scoped mutable reference writes through to its exclusive parent", rule := "life.lend.final",
+    accept := true, prog := mutableLifetime .write, run := some (.returned "42") },
+  { name := "mutable lending requires an exclusive parent hold", rule := "core.check.enter",
+    accept := false, prog := mutableLifetime .sharedParent },
+  { name := "a mutable lending anchor is private to cleanup", rule := "core.check.hold",
+    accept := false, prog := mutableLifetime .aliasAnchor },
+  { name := "mutable lending invalidates the old referent fact", rule := "life.lend.final",
+    accept := false, prog := mutableLifetime .staleProof },
+  { name := "an exclusive lifetime reference cannot be copied", rule := "life.types",
+    accept := false, prog := mutableLifetime .copyReference },
+  { name := "freezing consumes the exclusive reference and keeps its lifetime", rule := "life.rules",
+    accept := true, prog := mutableLifetime .freeze, run := some (.returned "42") },
+  { name := "freezing cannot change a lifetime key", rule := "life.one-lifetime",
+    accept := false, prog := mutableLifetime .rekeyFreeze },
   { name := "a shared accessor reads a field of a non-Copy referent", rule := "life.alive-explicit",
     accept := true, prog := sharedAccessor true, run := some (.returned "42") },
   { name := "an accessor keeps the lifetime capability borrowed", rule := "core.check.hold", accept := false,

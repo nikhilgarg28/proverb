@@ -61,6 +61,7 @@ structure Hold where
   release with `final result` -/
   finals : List Term := []
   entered : Bool := false
+  mutableLoan : Bool := false
   /-- the pinned token, and the `exit` function it is passed to
   (core.check.enter.token) -/
   token : Option (String × String) := none
@@ -359,8 +360,10 @@ def overlaps (s : Sym) (p q : Place) : Bool :=
 
 /-- core.check.hold: a use of `q` against a hold in force. A read is
 allowed against a hold of mode `&`. -/
-def holdCheck (s : Sym) (q : Place) (reading : Bool) : Chk Unit := do
+def holdCheck (s : Sym) (q : Place) (reading : Bool) (exitAnchor : Option String := none) : Chk Unit := do
   for h in s.holds do
+    if h.mutableLoan && q.root == h.name && exitAnchor != some h.name then
+      err s!"{h.name} may only be used by the exit of its mutable lending scope"
     for (p, m) in h.keeps do
       if overlaps s q p then
         if m == .mut then
@@ -500,7 +503,7 @@ def bindGives (m : List (String × Term)) : List (String × Ty) → List String 
 
 /-- The runtime arguments of a call. Returns the substitution for parameter
 names, the places passed by `&mut`, and all places passed. -/
-def passArgs (env : Env) (lps : List String) : List Param → List Arg → Sym → Aux →
+def passArgs (env : Env) (lps : List String) (exitAnchor : Option String := none) : List Param → List Arg → Sym → Aux →
     List (String × Term) → List Place → List Place →
     Chk (List (String × Term) × List Place × List Place × Sym × Aux)
   | [], [], s, a, m, muts, all => pure (m, muts, all, s, a)
@@ -512,14 +515,14 @@ def passArgs (env : Env) (lps : List String) : List Param → List Arg → Sym �
           -- a logical parameter of the callee is bound by the type of a value passed
           match pm.ty.matchT lps ty m with
           | none => err s!"argument for {pm.name} has the wrong type"
-          | some m' => passArgs env lps ps as s' a ((pm.name, t) :: m') muts all
+          | some m' => passArgs env lps exitAnchor ps as s' a ((pm.name, t) :: m') muts all
       | .shr p =>
           if pm.mode != .shr then err s!"argument for {pm.name} is not taken by &" else
           let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
           let some m' := pm.ty.matchT lps ty m | err s!"argument for {pm.name} has the wrong type"
-          holdCheck s p true
+          holdCheck s p true exitAnchor
           match ← readFC env.prog s p with
-          | .whole t => passArgs env lps ps as s a ((pm.name, t) :: m') muts (p :: all)
+          | .whole t => passArgs env lps exitAnchor ps as s a ((pm.name, t) :: m') muts (p :: all)
           | _ => err s!"&{repr p}: the place is not whole"
       | .mut p =>
           if pm.mode != .mut then err s!"argument for {pm.name} is not taken by &mut" else
@@ -531,7 +534,7 @@ def passArgs (env : Env) (lps : List String) : List Param → List Arg → Sym �
           | .whole t => do
               let (v, a') := freshT a
               let s' ← updatePart env.prog s p v
-              passArgs env lps ps as s' a' (("final " ++ pm.name, v) :: (pm.name, t) :: m') (p :: muts) (p :: all)
+              passArgs env lps exitAnchor ps as s' a' (("final " ++ pm.name, v) :: (pm.name, t) :: m') (p :: muts) (p :: all)
           | _ => err s!"&mut {repr p}: the place is not whole"
   | _, _, _, _, _, _, _ => err "wrong number of arguments"
 
@@ -574,7 +577,12 @@ def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
           | none => err s!"{f} implements Scope::exit and is called only on a place whose scope was entered"
       | _ => err s!"{f} implements Scope::exit and is called only on a held place"
     else pure none
-  let (m, muts, all, s1, a1) ← passArgs env d.lparams d.params args s a [] [] []
+  let exitAnchor := if d.intrinsic == some .endMutableLifetime then
+    match allow, args with
+    | some _, [.shr (.loc x)] => some x
+    | _, _ => none
+  else none
+  let (m, muts, all, s1, a1) ← passArgs env d.lparams exitAnchor d.params args s a [] [] []
   if !noOverlap s1 muts all then err s!"call of {f}: a place passed by &mut overlaps another argument" else
   let uses := largs.map fun la => match la with | .own k => (k,Mode.val) | .shr k => (k,Mode.shr) | .mut k => (k,Mode.mut)
   if uses.any (fun (k,m) => m != .shr && (uses.filter (fun (n,_) => n == k)).length > 1) then
@@ -729,7 +737,7 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
       pure (v,ty,s',a')
   | .struct n fields => do
       let some d := env.prog.struct? n | err s!"unknown struct {n}"
-      if d.sharedReference then err s!"{n} has a sealed runtime representation" else
+      if d.sharedReference || d.mutableReference then err s!"{n} has a sealed runtime representation" else
       if d.fields.any (fun (_, t) => t.isPerm) || !d.invariants.isEmpty then
         err s!"{n} holds a permission: initialize its fields one by one, then pack" else
       if d.fields.map (·.1) != fields.map (·.1) then err s!"{n}: fields do not match" else
@@ -767,7 +775,7 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
       match ty with
       | .fnPtr ps ret => do
           let params := (ps.zip (List.range ps.length)).map fun ((m, t), i) => ({ name := s!"#{i}", mode := m, ty := t } : Param)
-          let (_, muts, all, s2, a1) ← passArgs env [] params args s1 a [] [] []
+          let (_, muts, all, s2, a1) ← passArgs env [] none params args s1 a [] [] []
           if !noOverlap s2 muts all then err "call through a pointer: a place passed by &mut overlaps another argument" else
           let (r, a2) := freshT a1
           pure (r, ret, s2, a2)
@@ -968,11 +976,28 @@ private def checkEnter (env : Env) (s : Sym) (a : Aux) (v x : String)
     err "enter: a logical result name is already bound"
   let some token := binds.getLast? | err "enter: the token is not named"
   let (r,ty,s1,a1,_) ← checkCall env s a fn.name [.shr (.loc x)] [] binds .enter (some fn)
+  let mutableLoan := fn.intrinsic == some .beginMutableLifetime
+  let (s1, a1, keeps) ← if mutableLoan then do
+    let some (.loc parent) := h.path | err "mutable lending requires a direct exclusive parent hold"
+    let some parentHold := holdOf s parent | err "mutable lending requires an exclusive parent hold"
+    if parentHold.mode != .mut then err "mutable lending requires an exclusive parent hold"
+    if s.holds.any (fun other => other.name != x && other.keeps.any
+        (fun (p, _) => p.root == parent || p.root == x)) then
+      err "another hold overlaps the mutable lending scope"
+    -- The live reference has exclusive access. The parent retains its
+    -- extent, and its old content gives no fact about the restored value.
+    let (unknown, a2) := freshT a1
+    let s2 ← updatePart env.prog s1 (.loc parent) unknown
+    pure (s2, a2, [(.loc parent, .mut)])
+  else pure (s1, a1, h.keeps)
   let s2 ← declareLocal s1 v ty (.flat (.whole r))
   let hs := s2.holds.map fun g => if g.name == x then
-    { g with entered := true, token := some (token,finish), logical := a1.logicalResults.zipIdx |>.filterMap fun (key,i) =>
-        let name := keys[i]?
-        if name.isSome || fn.intrinsic == some .beginSharedLifetime then some (name, key) else none }
+    { g with entered := true, keeps := keeps, mutableLoan := mutableLoan, token := some (token,finish)
+             logical := a1.logicalResults.zipIdx |>.filterMap fun (key,i) =>
+               let name := keys[i]?
+               if name.isSome || mutableLoan || fn.intrinsic == some .beginSharedLifetime then
+                 some (name, key)
+               else none }
     else g
   pure (some {s2 with holds := hs}, a1)
 
@@ -1335,23 +1360,26 @@ private def checkTrust (f : FnDecl) : Chk Unit := do
 private def aliveContribution (key : Term) : Ty :=
   .perm "Token" (.app (.const "std::lifetime::exclusive contribution") key)
 
-private def referencePointee (prog : Program) (ty : Ty) : Option (Term × Ty) := do
+private def referencePointee (prog : Program) (ty : Ty) (mutable : Bool := false) : Option (Term × Ty) := do
   let key ← match ty with
     | .apply _ [_] [k] | .indexed _ [k] => some k
     | .apply _ [] keys => keys.getLast?
     | _ => none
   let shape ← Generics.structInfo prog ty
-  if !shape.sharedReference || !shape.copy || !shape.plain || shape.linear ||
+  if shape.mutableReference != mutable || shape.sharedReference == mutable ||
+      shape.copy == mutable || !shape.plain || shape.linear ||
       !shape.invariants.isEmpty then none else
   match shape.fields with
   | [("pointer", .ptr t)] => some (key,t)
   | _ => none
 
-private def pairedIntrinsic (prog : Program) (name : String) (enter : Bool) : Bool :=
+private def pairedIntrinsic (prog : Program) (name : String) (enter : Bool) (mutable : Bool := false) : Bool :=
   let peers := prog.scopes.filterMap (fun (start,finish) =>
     if enter && start == name then some finish
     else if !enter && finish == name then some start else none)
-  let expected := if enter then Intrinsic.endSharedLifetime else Intrinsic.beginSharedLifetime
+  let expected := if mutable then
+    if enter then Intrinsic.endMutableLifetime else Intrinsic.beginMutableLifetime
+    else if enter then Intrinsic.endSharedLifetime else Intrinsic.beginSharedLifetime
   let valid := fun peer =>
     let fn := (prog.fn? peer).orElse fun _ =>
       (prog.genericFns.find? (·.definition.name == peer)).map (·.definition)
@@ -1364,7 +1392,10 @@ private def checkIntrinsic (prog : Program) (f : FnDecl) (scope : Generics.Scope
   let some binding := f.intrinsic | return ()
   let invalid := s!"{f.name}: invalid signature for the runtime binding"
   let [param] := f.params | err invalid
-  let expectedMode := if binding == .borrowSharedRef then Mode.shr else Mode.val
+  let expectedMode := match binding with
+    | .borrowSharedRef => Mode.shr
+    | .borrowMutableRef => Mode.mut
+    | _ => Mode.val
   if f.trusted.isNone || f.linkage != .internal || f.retMode != expectedMode ||
       !f.needsP.isEmpty || f.typedPostcondition.isSome then err invalid
   let result := Term.var "result"
@@ -1384,6 +1415,30 @@ private def checkIntrinsic (prog : Program) (f : FnDecl) (scope : Generics.Scope
       pure (param.mode == .val && token.mode == .shr && token.ty == aliveContribution key &&
         f.ret == pointee && f.gives.isEmpty && f.lresults.isEmpty &&
         provesExactly (Term.mk2 "eq" result (sharedReferent argument)))
+    | .freezeMutableRef => do
+      let some (key,pointee) := referencePointee prog param.ty true | err invalid
+      let some (outKey,outPointee) := referencePointee prog f.ret | err invalid
+      pure (param.mode == .val && key == outKey && pointee == outPointee &&
+        f.needs.isEmpty && f.gives.isEmpty && f.lresults.isEmpty && f.givesP.isEmpty)
+    | .borrowMutableRef => do
+      let [token] := f.needs | err invalid
+      let some (key,pointee) := referencePointee prog param.ty true | err invalid
+      pure (param.mode == .mut && token.mode == .shr && token.ty == aliveContribution key &&
+        f.ret == pointee && f.gives.isEmpty && f.lresults.isEmpty && f.givesP.isEmpty)
+    | .beginMutableLifetime => do
+      let [key] := f.lresults | err invalid
+      let [(_,token)] := f.gives | err invalid
+      let some (index,pointee) := referencePointee prog f.ret true | err invalid
+      pure (pairedIntrinsic prog f.name true true &&
+        param.mode == .shr && param.ty == pointee && index == .var key &&
+        token == aliveContribution index && f.lparams.isEmpty && f.needs.isEmpty &&
+        f.givesP.isEmpty)
+    | .endMutableLifetime => do
+      let [token] := f.needs | err invalid
+      let .perm _ (.app _ key) := token.ty | err invalid
+      pure (pairedIntrinsic prog f.name false true &&
+        param.mode == .shr && token.mode == .val && token.ty == aliveContribution key &&
+        f.ret == .unit && f.gives.isEmpty && f.lresults.isEmpty && f.givesP.isEmpty)
     | .beginSharedLifetime => do
       let [key] := f.lresults | err invalid
       let [(_,token)] := f.gives | err invalid

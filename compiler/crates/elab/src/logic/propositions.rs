@@ -144,6 +144,35 @@ pub(super) fn declaration(
     id: ItemId,
     decl: Node<'_>,
 ) -> Result<Vec<Definition>> {
+    if cx.resolved.world.is_std_item(id, "lifetime", "Dead") {
+        if decl.child(K::LBrace).is_some() || decl.child(K::Generics).is_some() {
+            return Err(unsupported(
+                decl,
+                "a definition of the sealed lifetime proposition",
+            ));
+        }
+        let parameters = bind_parameters(cx, decl.child(K::Params))?;
+        let [key] = parameters.as_slice() else {
+            return Err(unsupported(decl, "a lifetime proposition without one key"));
+        };
+        let admitted = cx.names.logical_types.iter().any(|(&item, name)| {
+            cx.resolved.world.is_std_item(item, "lifetime", "Lifetime") && *key == c(name)
+        });
+        if !admitted {
+            return Err(unsupported(
+                decl,
+                "a death proposition over a type other than Lifetime",
+            ));
+        }
+        // This is an opaque kernel type family. No introduction or case
+        // eliminator is exported; End supplies evidence as a resource action.
+        return Ok(vec![Definition {
+            name: family_name(id),
+            r#type: pi(key.clone(), Term::Sort { level: 0 }),
+            value: lam(key.clone(), c("True")),
+            opaque_body: true,
+        }]);
+    }
     if decl.child(K::LBrace).is_none() {
         return Err(unsupported(decl, "this incomplete proposition declaration"));
     }
