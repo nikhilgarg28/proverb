@@ -44,6 +44,27 @@ private def genericCall (other : Nat) : Program := Id.run do
     (.assign (.loc "r") call) (.ret (.copy (.loc "r")) [])))}
   return {fns := [main],genericFns := [take]}
 
+private def mutableCall (written expected : Nat) (overwrite : Bool := false) : Program := Id.run do
+  let natural (v : Nat) : T := .nat (toString v)
+  let equal (x y : T) : T := [n,x,y].foldl ProofKernel.Term.app (.constant "Eq" [1])
+  let eq42 := fun (x : T) => equal x (natural 42)
+  let refl42 := [n,natural 42].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])
+  let setter : FnDecl := {
+    name := "set",params := [{name := "x",mode := .mut,ty := .int 32}],ret := .int 32,
+    body := some (blk [.drop (.loc "x"), .assign (.loc "x") (.use (.nat written)),.ret (.nat 7) []]),
+    typedPostcondition := some {
+      condition := .lam n (.lam n (.lam n (eq42 (.bound 1))))
+      proof := .lam n refl42}}
+  let dst := if overwrite then "x" else "r"
+  let main : FnDecl := {
+    name := "main",ret := .int 32,
+    body := some (blk [Litmus.letv "x" (.int 32) (.use (.nat 7)), .var "r" (.int 32),
+      .assign (.loc dst) (.call "set" [.mut (.loc "x")] [] []), .ret (.copy (.loc "x")) []]),
+    typedPostcondition := some {
+      condition := .lam n (equal (.bound 0) (natural expected))
+      proof := .lam n (.lam n (.lam (eq42 (.bound 1)) (.bound 0)))}}
+  return {fns := [setter,main]}
+
 def tests : List Litmus.Test := Id.run do
   let checked := {reader with typedPostcondition := reader.typedPostcondition.map fun p => {p with requirement := some pre}}
   let altered := {checked with body := some (.seq (.assign (.loc "x") (.use (.nat 8))) (.ret (.copy (.loc "x")) []))}
@@ -51,6 +72,14 @@ def tests : List Litmus.Test := Id.run do
   let untyped := {caller 8 with typedPostcondition := none}
   let independent : FnDecl := {name := "unrelated",ret := .int 32,body := some (.ret (.nat 19) [])}
   return [
+    {name := "caller uses the checked final model after a mutable call",rule := "fn.contract.final",accept := true,
+     prog := mutableCall 42 42,run := some (.returned "42")},
+    {name := "mutable contract rejects the wrong final store",rule := "fn.contract.final",accept := false,
+     prog := mutableCall 7 42},
+    {name := "mutable call cannot retain the old current model",rule := "fn.contract.final",accept := false,
+     prog := mutableCall 42 7},
+    {name := "assigning the call result replaces the mutable final",rule := "fn.contract.final",accept := false,
+     prog := mutableCall 42 42 true},
     {name := "generic requirement uses the instantiated parameter model",rule := "core.check.instance",accept := true,
      prog := genericCall 7,run := some (.returned "7")},
     {name := "generic requirement must hold before receiving the result",rule := "core.check.instance",accept := false,

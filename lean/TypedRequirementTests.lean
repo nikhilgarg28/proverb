@@ -24,4 +24,11 @@ def main : IO Unit := do
     ("duplicate declaration",run [checked,checked]),
     ("unchecked caller",run [checked,{caller 8 with typedPostcondition := none}])] do
     if result.isOk then throw (IO.userError s!"unexpected acceptance: {message}")
+  let some mutableProgram := tests.find? (·.name == "caller uses the checked final model after a mutable call")
+    | throw (IO.userError "mutable call fixture missing")
+  for f in mutableProgram.prog.fns do
+    let result := TypedPostcondition.obligationPlan mutableProgram.prog.fns f f.typedPostcondition.get!
+      (program := mutableProgram.prog) (control := true)
+    if let .error reason := result then
+      throw (IO.userError s!"{f.name}: scoped mutable-call proof plan disagrees: {reason}")
   IO.println "typed requirements: checked direct call, entry assumption, and seven rejection cases"

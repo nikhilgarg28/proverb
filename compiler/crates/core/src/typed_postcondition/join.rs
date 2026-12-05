@@ -1283,7 +1283,8 @@ impl FlowState {
             } else {
                 matches!(
                     origin,
-                    Origin::CallResult(_)
+                    Origin::CallFinal(_)
+                        | Origin::CallResult(_)
                         | Origin::CallGuarantee
                         | Origin::ComparisonResult(_)
                         | Origin::ComparisonFacts

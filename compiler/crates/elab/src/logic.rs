@@ -492,6 +492,8 @@ struct Context<'a> {
     /// live binding and every projection checks its actual kernel model.
     model_values: BTreeMap<u32, Receiver>,
     runtime_values: BTreeMap<u32, sequence::RuntimeValue>,
+    /// Mutable formals' result-model binders, present only while checking gives.
+    final_parameters: Vec<(u32, usize)>,
     visible_facts: Option<(usize, Vec<Term>)>,
     join_conditions: Option<(usize, Vec<Term>)>,
     /// Checked compiler equations, separate from ordered source rewrites.
@@ -540,6 +542,7 @@ impl<'a> Context<'a> {
             local_values: vec![],
             model_values: BTreeMap::new(),
             runtime_values: BTreeMap::new(),
+            final_parameters: vec![],
             visible_facts: None,
             join_conditions: None,
             join_rewrites: vec![],
@@ -1072,6 +1075,41 @@ impl<'a> Context<'a> {
                     .into_iter()
                     .find(|n| n.kind() != K::Args)
                     .ok_or_else(|| unsupported(n, "this logical call"))?;
+                if capture_builtin(self.resolved, self.file, target) == Some("final") {
+                    let arguments = n.child(K::Args).map(children).unwrap_or_default();
+                    let [argument] = arguments.as_slice() else {
+                        return Err(unsupported(
+                            n,
+                            "final without exactly one mutable parameter",
+                        ));
+                    };
+                    let local = one(*argument)
+                        .ok()
+                        .filter(|segment| {
+                            segment.kind() == K::PathSeg && children(*segment).is_empty()
+                        })
+                        .and_then(|segment| {
+                            segment
+                                .children()
+                                .find(|t| matches!(t.kind(), K::SelfLower | K::Ident))
+                        })
+                        .and_then(|t| resolved_at(self.resolved, self.file, t.index()));
+                    if let Some(Def::Local(local)) = local
+                        && argument.kind() == K::PathExpr
+                        && let Some((_, position)) = self
+                            .final_parameters
+                            .iter()
+                            .find(|(id, _)| *id == local.decl)
+                    {
+                        return Ok(Term::Bound {
+                            index: (self.parameters.len() - 1 - position) as u32,
+                        });
+                    }
+                    return Err(unsupported(
+                        *argument,
+                        "final outside a mutable parameter's postcondition",
+                    ));
+                }
                 if capture_builtin(self.resolved, self.file, target) == Some("model") {
                     let argument = model_argument(n, target)?;
                     model_place(self.resolved, self.file, argument)?;
@@ -2382,16 +2420,6 @@ fn postcondition(
             "a typed requirement on a member declaration",
         ));
     }
-    if core
-        .params
-        .iter()
-        .any(|p| p.mode == proverb_core::Mode::Mut)
-    {
-        return Err(unsupported(
-            decl,
-            "a typed contract with mutable parameters",
-        ));
-    }
     let source_parameters = f
         .receiver
         .iter()
@@ -2400,7 +2428,7 @@ fn postcondition(
     if source_parameters.clone().count() != core.params.len() {
         return Err(unsupported(decl, "this runtime parameter telescope"));
     }
-    for (source, parameter) in source_parameters.zip(&core.params) {
+    for (source, parameter) in source_parameters.clone().zip(&core.params) {
         let ty = model(&parameter.ty, cx.parameters.len())
             .ok_or_else(|| unsupported(decl, "this runtime snapshot type"))?;
         cx.parameters.push((source, ty));
@@ -2414,6 +2442,15 @@ fn postcondition(
                 Ok(cx.close(proposition, true))
             })
             .transpose()?;
+        let entry_count = cx.parameters.len();
+        for (source, parameter) in source_parameters.zip(&core.params) {
+            if parameter.mode == proverb_core::Mode::Mut {
+                let ty = model(&parameter.ty, cx.parameters.len())
+                    .ok_or_else(|| unsupported(decl, "this mutable parameter's final model"))?;
+                cx.final_parameters.push((source, cx.parameters.len()));
+                cx.parameters.push((u32::MAX, ty));
+            }
+        }
         let result = decl
             .child(K::Ret)
             .and_then(|n| n.child(K::NamedRet))
@@ -2442,7 +2479,8 @@ fn postcondition(
             None => c("True"),
         };
         let condition = cx.close(proposition, true);
-        cx.parameters.pop();
+        cx.parameters.truncate(entry_count);
+        cx.final_parameters.clear();
         TypedPostcondition {
             requirement,
             proof_arguments: None,

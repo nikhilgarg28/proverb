@@ -3360,19 +3360,13 @@ fn a_runtime_predicate_does_not_certify_an_unused_body() {
 }
 
 #[test]
-fn required_mutable_contracts_report_the_source_gap() {
+fn required_mutable_member_accepts_a_typed_guarantee() {
     let source = "logic fn same(a: Nat,b: Nat) -> Prop { a === b } trait Mutate { fn change(&mut self,x: u32) -> (r: u32) gives(@(same(x,r))); }";
     let (core, diagnostics) = elaborate(source);
-    assert_eq!(core.diags.len(), 1, "{diagnostics}");
-    assert_eq!(
-        core.diags[0].1.code,
-        proverb_elab::codes::NOT_YET,
-        "{diagnostics}"
-    );
-    assert!(
-        diagnostics.contains("typed contract with mutable parameters"),
-        "{diagnostics}"
-    );
+    assert!(core.diags.is_empty(), "{diagnostics}");
+    let member = &core.program.generics.traits[0].members[0].definition;
+    assert!(member.typed_postcondition.is_some());
+    proverb_core::check_program(&core.program).unwrap();
 }
 
 #[test]
@@ -4300,4 +4294,64 @@ fn generic_call_requirements_use_the_selected_trait_witness() {
     proverb_core::check_program(&core.program).unwrap();
     let (_, diagnostics) = elaborate(&source.replace("ordered<T>(x,x)", "ordered<T>(x,y)"));
     assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn mutable_contracts_keep_entry_and_final_models_distinct() {
+    let source = include_str!("typed-mutable-finals.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for invalid in [
+        source.replace("n = 42;", "n = 8;"),
+        source.replace("key(final(n)) === key(42)", "key(n) === key(42)"),
+        source.replace("prove(key(n) === key(42))", "prove(key(n) === key(7))"),
+        source.replace("key(old) === key(7)", "key(old) === key(42)"),
+        source.replace("mut n: u32 = 7", "mut n: u32 = 8"),
+    ] {
+        let (_, diagnostics) = elaborate(&invalid);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn two_mutable_outputs_keep_formal_order_when_actuals_are_reversed() {
+    let source = r#"
+        logic fn key(x:Nat)->Nat { x }
+        fn update(a:&mut u32,b:&mut u32)->u32
+            gives(@(key(final(a)) === key(b)), @(key(final(b)) === key(a))) {
+            let old=a; a=b; b=old; old
+        }
+        fn main()->u32 {
+            let mut x:u32=1; let mut y:u32=42;
+            update(&mut y,&mut x);
+            prove(key(x) === key(42));
+            prove(key(y) === key(1));
+            x
+        }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) = elaborate(&source.replace("key(y) === key(1)", "key(y) === key(42)"));
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn a_mutable_callee_without_a_guarantee_forgets_the_callers_old_value() {
+    let source = r#"
+        logic fn key(x:Nat)->Nat { x }
+        fn change(x:&mut u32) { x=42; }
+        fn main()->u32 {
+            let mut n:u32=7;
+            change(&mut n);
+            prove(key(n) === key(7));
+            n
+        }
+    "#;
+    let (_, diagnostics) = elaborate(source);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    let (core, diagnostics) = elaborate(&source.replace("key(7)", "key(n)"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
 }

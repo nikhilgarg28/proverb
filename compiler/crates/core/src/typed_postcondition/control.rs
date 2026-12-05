@@ -30,6 +30,7 @@ pub enum Origin {
         site: u32,
         ordinal: usize,
     },
+    CallFinal(String),
     CallResult(String),
     EntryRequirement,
     CallGuarantee,
