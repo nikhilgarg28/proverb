@@ -254,7 +254,11 @@ impl Lock {
         Some((edge, self.package(&edge.package)?))
     }
 
-    pub fn finish(&self, packages: BTreeMap<String, Package>, locked: bool) -> Result<()> {
+    pub fn update(
+        &self,
+        packages: BTreeMap<String, Package>,
+        locked: bool,
+    ) -> Result<Option<String>> {
         if locked {
             for (id, found) in &packages {
                 let Some(prior) = self.package(id) else {
@@ -272,10 +276,10 @@ impl Lock {
                     return Err(self.stale(id));
                 }
             }
-            return Ok(());
+            return Ok(None);
         }
         if self.exists && packages == self.packages {
-            return Ok(());
+            return Ok(None);
         }
         let mut text = String::from(PREAMBLE);
         text.push_str(
@@ -285,7 +289,15 @@ impl Lock {
             })
             .map_err(|error| bad(&self.path, error.to_string()))?,
         );
-        write_atomic(&self.path, text.as_bytes()).map_err(|error| Failure::io(&self.path, error))
+        Ok(Some(text))
+    }
+
+    pub fn publish(&self, text: Option<&str>) -> Result<()> {
+        if let Some(text) = text {
+            write_atomic(&self.path, text.as_bytes())
+                .map_err(|error| Failure::io(&self.path, error))?;
+        }
+        Ok(())
     }
 
     pub fn stale(&self, package: &str) -> Failure {

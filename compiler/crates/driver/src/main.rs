@@ -32,6 +32,7 @@ usage: proverb <command>
                                      --core prints the core program as JSON
   test                              run manifest unit tests; use --help
   features                          explain enabled package features; use --help
+  add / remove                      edit package dependencies; use --help\n\
   update                            refresh Git selections in Proverb.lock
   build / check / run               compile, check through core, or build and execute; use --help
                                      aliases: b / c / r
@@ -51,6 +52,8 @@ const PAGES: &[(&str, &str)] = &include!(concat!(env!("OUT_DIR"), "/pages.rs"));
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("add") => manifest::edit::command(true, &args[1..]),
+        Some("remove" | "rm") => manifest::edit::command(false, &args[1..]),
         Some("update") => update_lock(&args[1..]),
         Some("features") => feature_report::command(&args[1..]),
         Some("test") => testing::command(&args[1..]),

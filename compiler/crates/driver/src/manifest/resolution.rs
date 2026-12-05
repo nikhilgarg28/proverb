@@ -2,10 +2,11 @@
 
 use super::{
     Dependency, DependencySource, FeatureDemand, Features, RequirementScope, Workspace, bad,
-    boolean, build_cfg, dependencies, discover, feature_dependency_keys, package_fields, read,
-    string, table, targets, unsupported_target_fields,
+    boolean, build_cfg, dependencies, discover, feature_dependency_keys, package_fields, string,
+    table, targets, unsupported_target_fields,
 };
 use super::{
+    edit::{self, ManifestEdit},
     git_resolution::{self, ChoiceError, Exclusions, Request, SelectedGit},
     lockfile::{self, Lock},
     patches::Patches,
@@ -69,8 +70,9 @@ impl Metadata {
         root: bool,
         lock_root: &Path,
         sources: &Sources,
+        edit: Option<&ManifestEdit>,
     ) -> Result<Self> {
-        let (path, manifest) = read(path)?;
+        let (path, manifest) = edit::read(path, edit)?;
         let (workspace, package) = package_fields(&manifest, &path, sources.snapshot(&path))?;
         let name = string(&package, "name", &path)?.expect("validated package name");
         let lib = table(&manifest, "lib", &path)?;
@@ -130,7 +132,7 @@ impl Metadata {
             if let Some(workspace) = &workspace
                 && workspace.manifest != path
             {
-                let (_, mut root_manifest) = read(&workspace.manifest)?;
+                let (_, mut root_manifest) = edit::read(&workspace.manifest, edit)?;
                 root_manifest.remove("patch");
                 input.push('\0');
                 input.push_str(&root_manifest.to_string());
@@ -166,6 +168,60 @@ impl Metadata {
 
 impl Resolution {
     pub fn load(options: &Options) -> Result<Option<Self>> {
+        Self::load_with_edit(options, None, true)
+    }
+
+    /// Pick the editable workspace member without resolving its existing
+    /// Git dependencies, which may be the reason the user is editing it.
+    pub(super) fn edit_member(path: &Path, name: &str, options: &Options) -> Result<PathBuf> {
+        let (entry, data) = super::read(path)?;
+        let workspace = match table(&data, "package", &entry)? {
+            Some(package) => Workspace::load(&entry, &data, package, None)?.map(|w| w.manifest),
+            None => Some(entry.clone()),
+        };
+        let mut matches = Vec::new();
+        if let Some(path) = workspace {
+            let (workspace, root_package) = Workspace::read_workspace(&path)?;
+            let listed = workspace.listed_members(root_package)?;
+            for member in &listed {
+                let (_, data) = super::read(member)?;
+                if let Some(package) = table(&data, "package", member)?
+                    && string(package, "name", member)? == Some(name)
+                {
+                    matches.push(member.clone());
+                }
+            }
+            if matches.is_empty() {
+                let root = workspace.root();
+                let sources = Sources::new(root.join("target/proverb-cache/git"), true);
+                let (_, packages) =
+                    Self::members(&workspace, listed, options, root, &sources, None)?;
+                matches.extend(
+                    packages.into_iter().filter_map(|(path, metadata)| {
+                        (metadata.member.name == name).then_some(path)
+                    }),
+                );
+            }
+        } else if let Some(package) = table(&data, "package", &entry)?
+            && string(package, "name", &entry)? == Some(name)
+        {
+            matches.push(entry.clone());
+        }
+        match matches.as_slice() {
+            [path] => Ok(path.clone()),
+            [] => Err(bad(&entry, format!("no workspace package named {name:?}"))),
+            _ => Err(bad(
+                &entry,
+                format!("workspace package name {name:?} is ambiguous"),
+            )),
+        }
+    }
+
+    pub(super) fn load_with_edit(
+        options: &Options,
+        edit: Option<&ManifestEdit>,
+        publish: bool,
+    ) -> Result<Option<Self>> {
         if options.core {
             return Ok(None);
         }
@@ -189,7 +245,7 @@ impl Resolution {
             }
             return Ok(None);
         };
-        let (entry, manifest) = read(&path)?;
+        let (entry, manifest) = edit::read(&path, edit)?;
         let workspace_path = match table(&manifest, "package", &entry)? {
             Some(package) => Workspace::load(&entry, &manifest, package, None)?.map(|w| w.manifest),
             None if table(&manifest, "workspace", &entry)?.is_some() => Some(entry.clone()),
@@ -216,7 +272,7 @@ impl Resolution {
         let root_data = if root_manifest == entry {
             &manifest
         } else {
-            workspace_data = read(root_manifest)?.1;
+            workspace_data = edit::read(root_manifest, edit)?.1;
             &workspace_data
         };
         let patches = Patches::read(root_manifest, root_data)?;
@@ -227,11 +283,11 @@ impl Resolution {
             let (workspace, root_package) = Workspace::read_workspace(path)?;
             let listed = workspace.listed_members(root_package)?;
             let (roots, packages) =
-                Self::members(&workspace, listed, &options, lock_root, &sources)?;
+                Self::members(&workspace, listed, &options, lock_root, &sources, edit)?;
             let defaults = workspace.default_members(&roots, root_package)?;
             (roots, packages, defaults)
         } else {
-            let metadata = Metadata::load(&entry, &options, true, lock_root, &sources)?;
+            let metadata = Metadata::load(&entry, &options, true, lock_root, &sources, edit)?;
             let roots = BTreeSet::from([entry.clone()]);
             (
                 roots.clone(),
@@ -250,9 +306,30 @@ impl Resolution {
                 ),
             ));
         }
+        if edit.is_some()
+            && let Some(name) = options.packages.first()
+            && root_packages
+                .values()
+                .filter(|package| package.member.name == *name)
+                .count()
+                > 1
+        {
+            return Err(bad(
+                &entry,
+                format!("workspace package name {name:?} is ambiguous"),
+            ));
+        }
         let mut graph = Closure::new(&roots, root_packages, &options, workspace_path, lock_root);
         let chosen = graph.solve(&entry, &lock, &mut sources, &patches)?;
-        graph.publish(&lock, options.locked, &chosen)?;
+        let packages = graph.lock_packages(&chosen)?;
+        let lock_update = lock.update(packages, options.locked)?;
+        if publish {
+            if let Some(edit) = edit {
+                edit.commit(&lock, lock_update.as_deref())?;
+            } else {
+                lock.publish(lock_update.as_deref())?;
+            }
+        }
         patches.report_unused(chosen.values().filter_map(|source| source.patch.as_ref()));
         let mut inputs = BTreeSet::from([lock.path.clone()]);
         inputs.extend(workspace_path.map(Path::to_path_buf));
@@ -401,11 +478,12 @@ impl Resolution {
         options: &Options,
         lock_root: &Path,
         sources: &Sources,
+        edit: Option<&ManifestEdit>,
     ) -> Result<(BTreeSet<PathBuf>, BTreeMap<PathBuf, Metadata>)> {
         let mut packages = BTreeMap::new();
         let mut pending = members.clone();
         while let Some(path) = pending.pop_first() {
-            let metadata = Metadata::load(&path, options, true, lock_root, sources)?;
+            let metadata = Metadata::load(&path, options, true, lock_root, sources, edit)?;
             if metadata.workspace.as_ref() != Some(&workspace.manifest) {
                 return Err(bad(
                     &path,
@@ -437,7 +515,7 @@ impl Metadata {
         sources: &Sources,
         lock_root: &Path,
     ) -> Result<Self> {
-        Self::load(path, options, false, lock_root, sources)
+        Self::load(path, options, false, lock_root, sources, None)
     }
 
     pub fn accepts(&self, features: &[String]) -> bool {
@@ -666,9 +744,15 @@ impl<'a> Closure<'a> {
                 }
                 let new = !self.packages.contains_key(candidate);
                 if new {
-                    let external =
-                        Metadata::load(candidate, self.options, false, self.lock_root, sources)
-                            .map_err(&origin)?;
+                    let external = Metadata::load(
+                        candidate,
+                        self.options,
+                        false,
+                        self.lock_root,
+                        sources,
+                        None,
+                    )
+                    .map_err(&origin)?;
                     if external
                         .workspace
                         .as_deref()
@@ -716,12 +800,10 @@ impl<'a> Closure<'a> {
         Ok(())
     }
 
-    fn publish(
+    fn lock_packages(
         &self,
-        lock: &Lock,
-        locked: bool,
         chosen: &BTreeMap<EdgeKey, SelectedGit>,
-    ) -> Result<()> {
+    ) -> Result<BTreeMap<String, lockfile::Package>> {
         let mut packages = BTreeMap::new();
         for (path, metadata) in &self.packages {
             let mut package = metadata.lock_record.clone();
@@ -738,6 +820,6 @@ impl<'a> Closure<'a> {
                 return Err(bad(path, "duplicate canonical package instance"));
             }
         }
-        lock.finish(packages, locked)
+        Ok(packages)
     }
 }

@@ -634,3 +634,30 @@ fn fetched_source_cannot_read_untracked_paths_or_links() {
     );
     assert!(!w.app.join("Proverb.lock").exists());
 }
+
+#[test]
+fn dependency_editor_resolves_git_packages_and_keeps_existing_locks_on_failure() {
+    let f = Fixture::new();
+    let selected = f.release(CODEC, "1.0.0", 42, false);
+    f.git(&["tag", "codec/v1.0.0"]);
+    f.manifest("");
+    write(
+        &f.app,
+        "src/lib.prvb",
+        "pub fn answer() -> u32 { wire::value() }",
+    );
+    ok(f.run(&["add", &format!("{CODEC}@1"), "--rename", "wire"], false));
+    let manifest = fs::read_to_string(f.app.join("Proverb.toml")).unwrap();
+    assert!(manifest.contains(&format!("package = {CODEC:?}")));
+    assert!(manifest.contains("version = \"1\""));
+    let lock = f.lock();
+    assert!(lock.contains(&selected));
+    ok(f.run(&["check", "--frozen"], true));
+    let failed = f.run(&["add", "wire@99", "--offline"], true);
+    assert!(!failed.status.success());
+    assert_eq!(f.lock(), lock);
+    assert_eq!(
+        fs::read_to_string(f.app.join("Proverb.toml")).unwrap(),
+        manifest
+    );
+}
