@@ -797,6 +797,96 @@ pub fn unsupported_supertrait(
     })
 }
 
+/// Extend the short lookup candidates with the applications implied by their
+/// declared bounds. Validate the component's termination before traversing it.
+pub(crate) fn extend_method_bounds(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut impl Store,
+    available: &mut Vec<TraitApplication>,
+) -> Result<()> {
+    if !available.iter().any(|b| {
+        sigs.traits
+            .get(&b.interface)
+            .is_some_and(|tr| !tr.bounds.is_empty())
+    }) {
+        return Ok(());
+    }
+    let mut builder = Builder::new(reader, sigs, &*store);
+    // Only trait headers determine which members are in scope. An unrelated
+    // concrete implementation or its associated definitions cannot affect lookup.
+    let mut pending: Vec<_> = available.iter().map(|b| b.interface).collect();
+    let mut visited = std::collections::HashSet::new();
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        let tr = sigs.traits.get(&id).ok_or("unavailable trait header")?;
+        let decl = reader.tree(tr.file).node(tr.node);
+        if decl.child(K::WhereClause).is_some() {
+            return Err("unrepresented trait prerequisites".into());
+        }
+        let inherited = decl
+            .child(K::Bounds)
+            .into_iter()
+            .flat_map(|bs| bs.children())
+            .filter(|b| b.kind() == K::Bound)
+            .map(|b| b.index());
+        for node in inherited.chain(
+            tr.generics
+                .iter()
+                .flat_map(|p| p.bound_nodes.iter().copied()),
+        ) {
+            let target = reader
+                .tree(tr.file)
+                .node(node)
+                .child(K::PathType)
+                .and_then(last_segment)
+                .and_then(|n| reader.def(tr.file, n.index()));
+            if matches!(target, Some(Def::Item(id)) if sigs.traits.contains_key(&id)) {
+                builder.written_bound(tr.file, node)?;
+            }
+        }
+        pending.extend(tr.bounds.iter().map(|b| b.interface));
+        let bounds = builder.bounds(&tr.bounds, true)?;
+        builder.program.generics.traits.push(core::TraitDecl {
+            name: trait_name(id),
+            parameters: parameters(&tr.generics, false)?,
+            bounds,
+            indices: vec![],
+            associated: vec![],
+            members: vec![],
+            logical_interface: None,
+            logical_models: vec![],
+        });
+    }
+    termination::check(&builder.program)?;
+    let mut next = 0;
+    while next < available.len() {
+        let bound = &available[next];
+        next += 1;
+        let tr = &sigs.traits[&bound.interface];
+        let arguments: Vec<_> = std::iter::once(bound.receiver)
+            .chain(bound.arguments.iter().copied())
+            .collect();
+        for parent in &tr.bounds {
+            let candidate = TraitApplication {
+                interface: parent.interface,
+                receiver: store.subst(parent.receiver, &arguments),
+                arguments: parent
+                    .arguments
+                    .iter()
+                    .map(|&t| store.subst(t, &arguments))
+                    .collect(),
+            };
+            if !available.contains(&candidate) {
+                available.push(candidate);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Resolve a qualified abstract member through the caller's inherited bounds.
 pub(crate) fn inherited_bound(
     reader: &Reader<'_>,

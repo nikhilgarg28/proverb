@@ -1,9 +1,19 @@
-trait Raw { fn raw(n: u32) -> u32; }
-trait Read: Raw {}
+trait Raw {
+    fn raw(n: u32) -> u32;
+    fn sample(&self) -> u32;
+}
+trait Left: Raw {}
+trait Right: Raw {}
+trait Read: Left + Right {}
 
 struct Device {}
-impl Raw for Device { fn raw(n: u32) -> u32 { n } }
+impl Raw for Device {
+    fn raw(n: u32) -> u32 { n }
+    fn sample(&self) -> u32 { 42 }
+}
+impl Left for Device {}
+impl Right for Device {}
 impl Read for Device {}
 
-fn relay<T: Read>(n: u32) -> u32 { <T as Raw>::raw(n) }
-fn main() -> u32 { relay<Device>(42) }
+fn relay<T: Read>(d: &T) -> u32 { <T as Raw>::raw(T::raw(d.sample())) }
+fn main() -> u32 { let d = Device {}; relay<Device>(&d) }

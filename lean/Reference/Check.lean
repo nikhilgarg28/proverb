@@ -895,8 +895,9 @@ partial def boundMembers (actual : Ty) (name : String) : B (Array (Nat × TraitA
     available := available ++ declared.map fun b => {b with
       receiver := b.receiver.subst arguments.toArray
       arguments := b.arguments.map (·.subst arguments.toArray)}
+  let .ok bounds := Queries.methodBounds w (← read).sc available | return #[]
   let mut candidates := #[]
-  for bound in available do
+  for bound in bounds do
     if bound.receiver != actual then continue
     for i in (w.traitMembers[bound.key]?).getD #[] do
       if w.fns[i]!.name == name && !candidates.contains (i,bound) then
