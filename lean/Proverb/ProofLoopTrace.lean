@@ -172,6 +172,7 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
         after (state.assign name none) telescope inputs post frames
       | .end_ name => after {state with
           types := state.types.filter (·.1 != name),locals := state.locals.filter (·.1 != name)} telescope inputs post frames
+      | .eliminateFalse => pure {goal := .constant "False" []}
       | .ret operand [] => do
         unless (← state.operandType operand program) == state.resultType do throw "proof loop trace: return type mismatch"
         pure {goal := ← TypedPostcondition.returnGoal program state.models state.types state.locals state.finalNames inputs post operand}

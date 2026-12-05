@@ -170,6 +170,7 @@ pub enum Stmt {
     Break(usize),
     Continue(usize),
     Return(Operand),
+    Unreachable,
     Abort,
     End(LocalId),
     Assert(Operand),

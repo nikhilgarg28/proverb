@@ -138,7 +138,7 @@ private def effects : Stmt → Except String Effects
   | .skip | .var _ _ => pure [(.normal,[])]
   | .assign (.loc name) value => return [(.normal,name :: (← valueEffects value))]
   | .drop (.loc name) | .end_ name => pure [(.normal,[name])]
-  | .ret _ _ => pure [(.returned,[])]
+  | .eliminateFalse | .ret _ _ => pure [(.returned,[])]
   | .brk label => pure [(.break_ label,[])]
   | .cont label => pure [(.continue_ label,[])]
   | .seq first second => do
@@ -458,6 +458,7 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
   | .end_ name :: rest =>
     body program context {state with
       types := state.types.filter (·.1 != name),locals := state.locals.filter (·.1 != name)} inputs post frames rest
+  | .eliminateFalse :: _ => pure (.constant "False" [])
   | .ret operand [] :: _ => do
     unless (← state.operandType operand program) == state.resultType do
       throw "proof loop: return has the wrong runtime type"

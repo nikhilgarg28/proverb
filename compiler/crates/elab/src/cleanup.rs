@@ -556,7 +556,7 @@ impl Cleanup<'_> {
                 }
                 (s.clone(), false)
             }
-            c::Stmt::Cont(_) | c::Stmt::Abort => (s.clone(), false),
+            c::Stmt::Cont(_) | c::Stmt::EliminateFalse | c::Stmt::Abort => (s.clone(), false),
             _ => (s.clone(), true),
         }
     }

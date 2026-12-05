@@ -61,7 +61,7 @@ private def sameRVal : RVal → RVal → Bool
   | _, _ => false
 
 private def sameLeaf : Stmt → Stmt → Bool
-  | .skip, .skip | .abort, .abort => true
+  | .eliminateFalse, .eliminateFalse | .skip, .skip | .abort, .abort => true
   | .var x t, .var y u => x == y && t == u
   | .assign p r, .assign q s => p == q && sameRVal r s
   | .step f xs bs, .step g ys cs => f == g && xs == ys && bs == cs

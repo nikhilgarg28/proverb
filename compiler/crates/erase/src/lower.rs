@@ -741,6 +741,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                 }
             }
             c::Stmt::Ret(o, _) => (Stmt::Return(self.operand(o)?), false),
+            c::Stmt::EliminateFalse => (Stmt::Unreachable, false),
             c::Stmt::Abort => (Stmt::Abort, false),
             c::Stmt::Assert(o) => (Stmt::Assert(self.operand(o)?), true),
             c::Stmt::End(name) => {

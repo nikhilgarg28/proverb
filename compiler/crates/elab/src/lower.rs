@@ -4370,6 +4370,17 @@ impl<'a> Lw<'a> {
         } else {
             scrut
         };
+        if self.typed_proofs
+            && e.child(K::MatchArm).is_none()
+            && scrut.kind() != K::RefExpr
+            && self
+                .ty_of(subject)
+                .is_ok_and(|ty| self.tys.kind(ty) == Kind::Unknown)
+        {
+            self.proof_event(ProofEvent::Statement(e.index()), e.span())?;
+            self.emit(Stmt::EliminateFalse);
+            return Ok(());
+        }
         let sty = self.ty_of(subject)?;
         if self.tys.kind(sty) == Kind::Never && e.child(K::MatchArm).is_none() {
             if scrut.kind() == K::RefExpr {

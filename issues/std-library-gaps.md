@@ -185,3 +185,8 @@ The wider library gaps and this issue remain open.
 The parser and both frontend checkers recognize `!`. Core validates it as
 an empty enum, including when calls returning it compose. Item 6 still needs
 checked elimination of a proof argument in the source body of `unreachable`.
+
+The body of the prelude's `std::ops::unreachable(p: @False) -> !` now compiles
+with callers. An empty proof match checks its subject and supplies a typed
+Core elimination. An unproved call rejects and the proof parameter erases.
+This completes the library definition in item 6.

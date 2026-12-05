@@ -749,6 +749,8 @@ inductive Stmt where
   | cont (l : String)
   | ret (o : Operand) (gives : List String)
   | abort
+  /-- Terminal elimination of False, justified by the checked body certificate. -/
+  | eliminateFalse
   | end_ (x : String)
   /-- Explicit class-provided disposal; Discard does not imply plain. -/
   | drop (p : Place)

@@ -3613,3 +3613,28 @@ pub fn value() -> u32 { if clock() == 0i64 { 0u32 } else { 42u32 } }
         text(&unsupported),
     );
 }
+
+#[test]
+fn standard_unreachable_checks_the_call_and_erases_the_proof() {
+    let ws = Workspace::new();
+    let source = include_str!("../../elab/tests/runtime-false-elimination.prvb");
+    ws.write("sample.prvb", source);
+    let accepted = success(ws.run(&["elab", "--core", "sample.prvb"]));
+    let mut program: Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    let functions = program["fns"].as_array_mut().unwrap();
+    let library = functions
+        .iter()
+        .find(|f| f["name"] == "std::ops::unreachable")
+        .unwrap();
+    assert_eq!(library["body"]["Block"], json!(["EliminateFalse"]));
+    assert_eq!(library["params"], json!([]));
+    let main = functions.iter_mut().find(|f| f["name"] == "main").unwrap();
+    main["body"] = json!({"Block": ["EliminateFalse"]});
+    ws.write("forged.json", serde_json::to_vec(&program).unwrap());
+    assert!(!ws.run(&["check", "--core", "forged.json"]).status.success());
+    ws.write(
+        "sample.prvb",
+        source.replace("{ 42 }", "{ unreachable(_) }"),
+    );
+    assert!(!ws.run(&["check", "sample.prvb"]).status.success());
+}
