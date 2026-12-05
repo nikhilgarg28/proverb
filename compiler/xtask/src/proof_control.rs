@@ -450,11 +450,36 @@ fn conditional_cases() -> Vec<(Value, bool)> {
         (1, Some(&nat), None, &truth, false),
         (2, Some(&truth), None, &truth, false),
     ];
-    cases.into_iter().map(|(site, written, expected, goal, valid)| {
+    let mut requests = Vec::new();
+    let mut add = |site: u32,
+                   written: Option<&Term>,
+                   expected: Option<&Term>,
+                   goal: &Term,
+                   body: Term,
+                   valid: bool| {
         let mut request = template.clone();
-        request["conditional"] = json!({"site":site,"written":written,"expected":expected,"goal":goal,"body":bound(0)});
-        (request, valid)
-    }).collect()
+        request["conditional"] =
+            json!({"site":site,"written":written,"expected":expected,"goal":goal,"body":body});
+        requests.push((request, valid));
+    };
+    for (site, written, expected, goal, valid) in cases {
+        add(site, written, expected, goal, bound(0), valid);
+    }
+
+    // The result appears after the call. Inside the continuation, its indices
+    // shift past the new proof binder. Ordinary And elimination uses that binder.
+    let pair = app(
+        app(constant("And"), result_equals_input.clone()),
+        truth.clone(),
+    );
+    let under_hypothesis = equal(model(&Ty::Int(32)), bound(2), bound(3));
+    for (helper, valid) in [("And.left", true), ("And.right", false)] {
+        let proof = [under_hypothesis.clone(), truth.clone(), bound(0)]
+            .into_iter()
+            .fold(constant(helper), app);
+        add(1, None, Some(&pair), &result_equals_input, proof, valid);
+    }
+    requests
 }
 
 fn rust(request: &Value) -> Result<Value, String> {

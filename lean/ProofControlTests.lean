@@ -65,6 +65,14 @@ def main : IO Unit := do
     let conditional ← checked (yes.conditionalProof env [] written expected premise (.bound 0))
     assertThat "a local conditional returns a function requiring the premise"
       (conditional == .lam premise (.bound 0))
+  let pair : LTerm := .app (.app (c "And") premise) (c "True")
+  let .bound i := n | throw (IO.userError "expected the captured input binder")
+  let project (helper : String) := [eq (.bound (i + 1)) (.nat "12"), c "True", .bound 0].foldl ProofKernel.Term.app (c helper)
+  let projected ← checked (yes.conditionalProof env [] none (some pair) premise (project "And.left"))
+  assertThat "a conditional proof may pass its local hypothesis to an ordinary eliminator"
+    (projected == .lam pair (project "And.left"))
+  assertThat "selecting the other conjunct cannot establish the requested proposition"
+    (!(yes.conditionalProof env [] none (some pair) premise (project "And.right")).isOk)
   assertThat "the hole needs an expected proposition"
     (!(yes.conditionalProof env [] none none (c "True") (c "True.intro")).isOk)
   assertThat "a logical value type cannot be assumed"

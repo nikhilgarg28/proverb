@@ -502,3 +502,9 @@ take the address of the selected field using its actual layout. The tests
 cover linear, scalar, padded and zero-sized payloads. Mutable payload
 aliases, place-valued match results and a guarded owned payload with a
 fallback that needs the original whole constructor still require work.
+
+The local assumption continuation can pass its proof to an ordinary logical
+helper. Both models check a conjunction over a captured call result: selecting
+its first conjunct proves the requested result; selecting its second fails.
+CI now executes the Lean proof-control suite that checks this boundary.
+The checked term still requires its premise.
