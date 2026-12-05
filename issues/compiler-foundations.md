@@ -243,3 +243,13 @@ An unmet biconditional at a call rejects. Both Core checkers reject a saved
 definition with only one direction. Standard PartialEq still needs the
 declared equivalence of ModelOf<Self> and support for Model's associated
 result type; logical equivalence of an arbitrary model is not sameness.
+
+Logical signatures can now name unsigned integer snapshots. Their checked
+type contains the mathematical value and a proof of its selected width's
+upper bound. Passing a plain Nat or a snapshot with another bound rejects.
+Snap<usize> uses the compilation target. Boolean values, Nat, Int, Prop,
+proofs and Copy logical type parameters keep their logical representation
+in snapshot annotations. These are types in signatures. Capturing an integer
+from a live place still needs range evidence at the read. Generic Snap<Self>
+for a runtime receiver, signed and aggregate snapshots, custom Model
+implementations and declared model equivalence remain open.

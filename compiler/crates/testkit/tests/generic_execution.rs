@@ -513,6 +513,11 @@ fn assert_source_returns_42(source: &str) {
 }
 
 #[test]
+fn checked_snapshot_signatures_erase_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/snapshot-signatures.prvb"));
+}
+
+#[test]
 fn biconditional_contracts_execute_in_both_profiles() {
     assert_source_returns_42(include_str!("../../elab/tests/biconditional-contract.prvb"));
 }
