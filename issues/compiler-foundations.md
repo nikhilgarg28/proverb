@@ -22,3 +22,5 @@ Use stand-alone client types and incorrect programs to check each feature across
 Carry these projects through in dependency order. The first match implementation can reuse the independently reconstructed enum-arm equation in the existing checked logical eliminator.
 
 An arm-head identifier followed by a single colon is unambiguous in the current grammar. A path uses a double colon and a field pattern consumes its colon inside braces. The first implementation binds the existing constructor equation for explicit, unguarded enum variants in logical matches and runtime body certificates. Remaining work includes guarded and nested patterns, failure evidence for earlier arms, and borrowed matches.
+
+The Lean ordered-match model records each earlier arm's actual pattern and guard observation and threads guard effects to the next test. Its selection carries a proof of failure at each step. A checked example reaches a second arm with the same pattern after the first guard changes state and returns false. Connecting this model to compiler-generated decision trees and source proof search is outstanding.
