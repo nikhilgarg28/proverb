@@ -1,6 +1,7 @@
 import Proverb.GenericDeclarations
 import Proverb.LogicalWitness
 import Proverb.EnumBranch
+import Proverb.RecordEdit
 
 /-! Typed obligations for represented bodies, Boolean/enum branches and typed direct calls.
 The checker derives the proposition from the actual runtime body. Neither a
@@ -235,11 +236,26 @@ def callGuarantee (p : Program) (context : Generics.Scope) (models : Models)
 
 /-- Symbolically follow both sides of a boolean branch, carrying the remaining
 statements into each side. The only new premise is the branch's actual test. -/
-private partial def body (finalNames : List String) (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence) (types : Types) (locals : Locals) (inputs : List LTerm) (post : LTerm) :
-    List Stmt → Except String LTerm
+private partial def body (finalNames : List String) (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence) (types : Types) (locals : Locals) (inputs : List LTerm) (post : LTerm)
+    (code : List Stmt) (edit : Option RecordEdit.OpenRecord := none) : Except String LTerm := do
+  if let stmt :: rest := code then
+    unless stmt matches .seq .. do
+      if let some action := RecordEdit.transition p models types edit stmt (fun o => value locals o p models types) then
+        let (next,changes) ← action
+        let mut ts := types
+        let mut ls := locals
+        for change in changes do
+          match change with
+          | .declare x ty =>
+            discard <| modelType p models ty
+            ts := (x,ty)::ts
+            ls := (x,none)::ls
+          | .set x v => ls := (x,v)::ls.filter (fun binding => binding.1 != x)
+        return ← body finalNames p context models evidence ts ls inputs post rest next
+  match code with
   | [] => .error "typed postcondition: the body does not return a value"
   | .skip :: rest => body finalNames p context models evidence types locals inputs post rest
-  | .seq a b :: rest => body finalNames p context models evidence types locals inputs post (a::b::rest)
+  | .seq a b :: rest => body finalNames p context models evidence types locals inputs post (a::b::rest) edit
   | .var x t :: rest => do
     let _ ← modelType p models t
     if (locals.lookup x).isSome then throw s!"typed postcondition: duplicate local {x}"
@@ -524,24 +540,38 @@ private def consumeOperand (p : Program) (s : PointState) : Operand → Except S
 /-- Optional proof-site traversal. The separate symbolic obligation still
 decides what must be proved. P1 deliberately does not expose path facts past
 source joins: branches, loops and their lexical source scopes await P2. -/
-private partial def planBody (finalNames : List String) (control : Bool) (p : Program) (context : Generics.Scope) (s : PointState) (post : LTerm) :
-    List (StatementPath × Option Stmt) → Except String Plan
+private partial def planBody (finalNames : List String) (control : Bool) (p : Program) (context : Generics.Scope) (s : PointState) (post : LTerm)
+    (code : List (StatementPath × Option Stmt)) (edit : Option RecordEdit.OpenRecord := none) : Except String Plan := do
+  match code with
   | [] => throw "proof-site plan: the body does not return a value"
   | (path,none) :: rest => do
-    return .point {path,phase := .after} s (← planBody finalNames control p context s post rest)
+    return .point {path,phase := .after} s (← planBody finalNames control p context s post rest edit)
   | (path,some (.assign place (.struct name fields))) :: rest =>
-    planBody finalNames control p context s post ((path,some (.assign place (.construct (.named name) fields)))::rest)
+    planBody finalNames control p context s post ((path,some (.assign place (.construct (.named name) fields)))::rest) edit
   | (path,some (.assign place (.enum ty name arguments))) :: rest =>
-    planBody finalNames control p context s post ((path,some (.assign place (.variant (.named ty) name arguments)))::rest)
+    planBody finalNames control p context s post ((path,some (.assign place (.variant (.named ty) name arguments)))::rest) edit
   | (path,some (.seq a b)) :: rest => do
     let tail := if control then (path,none) :: rest else rest
     let next ← planBody finalNames control p context s post
-      ((path ++ [.seqLeft],some a)::(path ++ [.seqRight],some b)::tail)
+      ((path ++ [.seqLeft],some a)::(path ++ [.seqRight],some b)::tail) edit
     return if control then .point {path,phase := .before} s next else next
   | (path,some code) :: rest => do
     let before := Plan.point {path,phase := .before} s
-    let after (state : PointState) (condition : LTerm) : Except String Plan := do
-      return .point {path,phase := .after} state (← planBody finalNames control p context state condition rest)
+    let after (state : PointState) (condition : LTerm) (nextEdit : Option RecordEdit.OpenRecord := none) : Except String Plan := do
+      return .point {path,phase := .after} state (← planBody finalNames control p context state condition rest nextEdit)
+    let read (o : Operand) := match o with
+      | .copy (.loc x) | .move (.loc x) => s.capture x
+      | _ => value s.symbols o p s.models s.types
+    if let some action := RecordEdit.transition p s.models s.types edit code read then
+      let (next,changes) ← action
+      let mut state := s
+      for change in changes do
+        match change with
+        | .declare x ty =>
+          discard <| modelType p state.models ty
+          state := {state with locals := {name := x,ty,value := none} :: state.locals}
+        | .set x v => state := state.assign x v
+      return before (← after state post next)
     let next ← match code with
       | .skip => after s post
       | .var x ty => do

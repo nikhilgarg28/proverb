@@ -1901,3 +1901,8 @@ fn ordered_match_arms_execute_the_first_successful_body() {
         }
     }
 }
+
+#[test]
+fn generic_field_write_preserves_a_linear_sibling_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-record-edit.prvb"));
+}

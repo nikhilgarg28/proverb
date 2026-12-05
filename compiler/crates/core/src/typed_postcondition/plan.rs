@@ -158,6 +158,7 @@ impl Trace {
         models: &Models,
         evidence: &Evidence,
         inputs: &[Term],
+        open: Option<&str>,
     ) -> Result<()> {
         if let Some(control) = &mut self.control {
             control.point(control::View {
@@ -200,7 +201,7 @@ impl Trace {
                     .collect(),
             });
         }
-        self.consume(statement)?;
+        self.consume(statement, open)?;
         self.next += 1;
         Ok(())
     }
@@ -228,8 +229,30 @@ impl Trace {
         }
         Ok(())
     }
-    fn consume(&mut self, statement: &Stmt) -> Result<()> {
+    fn consume(&mut self, statement: &Stmt, open: Option<&str>) -> Result<()> {
         match statement {
+            Stmt::Unpack(name) => {
+                self.read(name)?;
+                self.remove(name);
+            }
+            Stmt::Pack(name) if open == Some(name.as_str()) => {
+                self.readable.insert(name.clone());
+                self.unavailable.remove(name);
+            }
+            Stmt::Assign(place, crate::RVal::Use(operand)) if open.is_some() => {
+                // Open fields have independent initialized slots. The symbolic
+                // edit checks those reads; ordinary operands use normal liveness.
+                if !matches!(
+                    operand,
+                    Operand::Copy(Place::Field(_, _)) | Operand::Move(Place::Field(_, _))
+                ) {
+                    self.operand(operand)?;
+                }
+                if let Place::Loc(name) = place {
+                    self.readable.insert(name.clone());
+                    self.unavailable.remove(name);
+                }
+            }
             Stmt::Var(name, _) | Stmt::End(name) | Stmt::Drop(Place::Loc(name)) => {
                 self.remove(name)
             }

@@ -240,6 +240,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
             include_str!("../../crates/elab/tests/generic-proof-sequence.prvb"),
             include_str!("../../crates/elab/tests/generic-unfold-equations.prvb"),
             include_str!("../../crates/elab/tests/generic-struct-models.prvb"),
+            include_str!("../../crates/elab/tests/generic-record-edit.prvb"),
             include_str!("../../crates/elab/tests/generic-enum-models.prvb"),
         ] {
             let resolved =

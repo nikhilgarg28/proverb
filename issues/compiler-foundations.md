@@ -289,3 +289,16 @@ the final value for projection. A whole-record replacement is covered. The
 typed runtime-body checker still needs to reconstruct the containing model for
 an assignment to an individual field. A private field, computed non-place
 or stale proof remains unusable.
+
+A typed guarantee can now describe an assignment to one field of a mutable
+record. During Core unpack/pack, a move empties its particular slot. Packing
+requires every slot to be filled. Only then can a proof use the new whole
+record. Untouched fields retain their entry values, including a generic
+payload with no Copy or Discard bound. The source fixture sets a flag, proves
+its new value, and consumes its linear sibling through the updated record.
+
+The Rust and Lean symbolic checkers follow straight-line field transfers
+on one open record at a time. They reuse the unchanged suffix of its model.
+Nested edits, control flow or calls while a record is open, and the separate
+loop-proof traversal still need coverage. Ordinary Core ownership and
+invariant checks apply throughout.
