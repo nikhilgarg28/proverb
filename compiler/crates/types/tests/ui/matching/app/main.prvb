@@ -35,3 +35,15 @@ enum Reading { Sample(bool), Missing }
 fn partial(x: Reading) -> bool {
     match x { Reading::Sample(true) => true, Reading::Missing => false }
 }
+
+enum Bit { Zero, One }
+enum Pair<A, B> { Both(A, B) }
+fn one_column(x: Pair<Bit, Bit>) -> bool {
+    match x { Pair::Both(Bit::Zero, _) => true, Pair::Both(Bit::One, _) => false }
+}
+fn different_columns(x: Pair<Bit, Bit>) -> bool {
+    match x { Pair::Both(Bit::Zero, _) => true, Pair::Both(_, Bit::One) => false }
+}
+fn guard_is_partial(x: Pair<Bit, Bit>, b: bool) -> bool {
+    match x { Pair::Both(Bit::Zero, _) if b => true, Pair::Both(Bit::One, _) => false }
+}

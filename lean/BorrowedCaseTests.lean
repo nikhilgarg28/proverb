@@ -69,6 +69,20 @@ def main : IO Unit := do
     (withTicket [dispatch .val .skip .skip, dispose, .ret (.nat 0) []]) "requires & or &mut"
   rejected "reading the tag leaves the owned payload obligation in force"
     (withTicket [dispatch .shr .skip .skip, .ret (.nat 0) []]) "r still holds a value"
+  -- A value match opens the envelope. The inner case reads the captured
+  -- payload's discriminant; both tags share the same enclosing variant.
+  let nested (tag : String) : Program := {
+    (prog u32 [letv "inside" (.named "Signal") (.enum "Signal" tag []),
+      letv "envelope" (.named "Envelope") (.enum "Envelope" "Packet" [mv "inside"]),
+      .caseE (mv "envelope") (.cons "Packet" ["slot"]
+        (.casePlace .shr (.loc "slot")
+          (.cons "On" [] (.ret (.nat 42) []) (.cons "Off" [] (.ret (.nat 7) []) .nil))) .nil)])
+    with enums := [{name := "Signal", plain := true, variants := [("On", []), ("Off", [])]},
+                   {name := "Envelope", variants := [("Packet", [.named "Signal"])]}] }
+  for (tag, answer) in [("On", "42"), ("Off", "7")] do
+    let p := nested tag
+    unless (checkProgram p).isOk && runMain p == .returned answer do
+      throw (IO.userError s!"nested tag {tag}: {repr (checkProgram p)}, {repr (runMain p)}")
   for width in [1,2,3,4,5] do
     let tags := (List.range width).map (fun i => s!"V{i}")
     for selected in tags do

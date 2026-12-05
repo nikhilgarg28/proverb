@@ -61,3 +61,22 @@ error[P0214]: the `match` on `Reading` has no arm for `Sample`
    = the arms for `Sample` match only some of its values
 help: add an arm for `Sample`
 
+error[P0214]: the `match` on `Pair<Bit, Bit>` has no arm for `Both`
+  --> app/main.prvb:45:5
+   |
+45 |     match x { Pair::Both(Bit::Zero, _) => true, Pair::Both(_, Bit::One) => false }
+   |     ^^^^^ a variant not matched
+   |
+   = the arms for `Both` match only some of its values
+help: add an arm for `Both`
+
+error[P0214]: the `match` on `Pair<Bit, Bit>` has no arm for `Both`
+  --> app/main.prvb:48:5
+   |
+48 |     match x { Pair::Both(Bit::Zero, _) if b => true, Pair::Both(Bit::One, _) => false }
+   |     ^^^^^ a variant not matched
+   |
+   = the arms for `Both` match only some of its values
+   = an arm with a guard does not count, since its guard may be false
+help: add an arm for `Both`
+

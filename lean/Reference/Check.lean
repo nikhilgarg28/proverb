@@ -290,6 +290,31 @@ partial def wholePattern (f : SFile) (p : Nat) : B Bool := do
     (f.nodes p).allM (wholePattern f)
   | _ => return false
 
+private def variantIndex (f : SFile) (p : Nat) (owner : String) : B (Option Nat) := do
+  let head := ((f.children p).toList.takeWhile f.isToken).filter (fun t => f.kind t == "Ident")
+  let some tok := head.getLast? | return none
+  let .variant decl index ← nameOf tok | return none
+  return if decl == owner then some index else none
+
+/-- An outer payload is covered if one field is itself covered by every tag
+and the patterns in all its other fields accept any value. -/
+private def payloadCovered (f : SFile) (pats : Array Nat) (fields : List Ty)
+    (parameters : List Ty) : B Bool := do
+  for (ty, slot) in fields.zipIdx do
+    let .adt owner _ ← shallow (ty.subst parameters.toArray) | continue
+    let some inner := (← read).w.adts[owner]? | continue
+    if inner.kind != "EnumItem" || inner.variants.isEmpty then continue
+    let mut seen : Std.HashSet Nat := {}
+    for pat in pats do
+      let parts := f.nodes pat
+      let some sub := parts[slot]? | continue
+      let some tag ← variantIndex f sub owner | continue
+      if (← (f.nodes sub).allM (wholePattern f)) &&
+         (← (parts.eraseIdxIfInBounds slot).allM (wholePattern f)) then
+        seen := seen.insert tag
+    if seen.size == inner.variants.size then return true
+  return false
+
 /-- Coverage of the represented flat patterns. A guarded arm may always
 fail. Each variant must cover its entire payload on an unguarded path. -/
 def checkCoverage (n : Nat) (subject : Ty) (arms : Array Nat) : B Unit := do
@@ -300,17 +325,22 @@ def checkCoverage (n : Nat) (subject : Ty) (arms : Array Nat) : B Unit := do
   | .unknown | .error | .never | .var _ | .param _ => return
   | .bool =>
     if ["True", "False"].all (fun b => pats.any (fun p => f.kind p == "LitPat" && f.has p b)) then return
-  | .adt key _ =>
+  | .adt key parameters =>
     if let some a := (← read).w.adts[key]? then
       if a.kind == "EnumItem" || (a.kind == "UnionItem" && !a.variants.isEmpty) then
         let mut covered : Std.HashSet Nat := {}
+        let mut partials : Std.HashMap Nat (Array Nat) := {}
         for pat in pats do
           let p := if f.kind pat == "WitnessPat" then ((f.nodes pat)[0]?).getD pat else pat
-          let head := ((f.children p).toList.takeWhile f.isToken).filter (fun t => f.kind t == "Ident")
-          if let some last := head.getLast? then
-            if let .variant owner index ← nameOf last then
-              if owner == key && (← (f.nodes p).allM (wholePattern f)) then
-                covered := covered.insert index
+          if let some index ← variantIndex f p key then
+            if ← (f.nodes p).allM (wholePattern f) then
+              covered := covered.insert index
+            else
+              partials := partials.insert index (((partials[index]?).getD #[]).push p)
+        for (index, rows) in partials.toList do
+          if !covered.contains index then
+            if let some (_, fields) := a.variants[index]? then
+              if ← payloadCovered f rows fields parameters then covered := covered.insert index
         if covered.size == a.variants.size then return
   | _ => pure ()
   report "P0214" n

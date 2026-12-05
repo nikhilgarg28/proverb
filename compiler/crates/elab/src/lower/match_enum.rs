@@ -2,10 +2,81 @@
 //! By-value matches bind each payload once. A tag-only borrowed match inspects the place.
 use super::*;
 use match_arms::Candidate;
+use proverb_resolve::ItemId;
 
+#[derive(Clone, Default)]
 struct VariantPath<'a> {
     binds: Vec<String>,
     candidates: Vec<Candidate<'a>>,
+    inner: Option<Box<TagBranches<'a>>>,
+}
+
+#[derive(Clone)]
+struct TagBranches<'a> {
+    field: usize,
+    owner: ItemId,
+    paths: Vec<VariantPath<'a>>,
+}
+
+impl<'a> VariantPath<'a> {
+    fn open(&self) -> bool {
+        match &self.inner {
+            Some(inner) => inner.paths.iter().any(Self::open),
+            None => self.candidates.last().is_none_or(|arm| arm.guard.is_some()),
+        }
+    }
+
+    /// Split on the captured field once. Earlier guards are candidates for
+    /// every tag, including tags introduced by later source arms.
+    fn split(&mut self, field: usize, owner: ItemId, count: usize, at: Span) -> R<()> {
+        if let Some(inner) = &self.inner {
+            if (inner.field, inner.owner) != (field, owner) {
+                return Err(ny(
+                    at,
+                    "here",
+                    "nested constructor tests on different payload fields",
+                ));
+            }
+        } else {
+            let prefix = VariantPath {
+                candidates: std::mem::take(&mut self.candidates),
+                ..Default::default()
+            };
+            self.inner = Some(Box::new(TagBranches {
+                field,
+                owner,
+                paths: vec![prefix; count],
+            }));
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, tag: Option<usize>, candidate: Candidate<'a>) -> bool {
+        if let Some(inner) = &mut self.inner {
+            let paths = match tag {
+                Some(i) => std::slice::from_mut(&mut inner.paths[i]),
+                None => inner.paths.as_mut_slice(),
+            };
+            let mut reached = false;
+            for path in paths {
+                if path.open() {
+                    path.candidates.push(candidate);
+                    reached = true;
+                }
+            }
+            reached
+        } else {
+            self.candidates.push(candidate);
+            true
+        }
+    }
+}
+
+struct EnumDispatch<'a> {
+    subject: Subject,
+    owner: ItemId,
+    paths: Vec<VariantPath<'a>>,
+    names: Vec<(String, u32)>,
 }
 
 fn arm_pattern(arm: Node<'_>) -> Option<Node<'_>> {
@@ -43,6 +114,30 @@ pub(super) fn names_fieldless_variant(arm: Node<'_>) -> bool {
 }
 
 impl<'a> Lw<'a> {
+    fn payload_tag(&self, pattern: Node<'_>) -> Option<(ItemId, usize)> {
+        if !tag_pattern(pattern) || pattern.kind() == K::WildPat {
+            return None;
+        }
+        let token = pattern
+            .children()
+            .take_while(|n| n.kind() != K::LParen)
+            .filter(|n| n.kind() == K::Ident)
+            .last()?;
+        match self.def(token)? {
+            Def::Variant(owner, index)
+                if self.checked.sigs.adts.get(&owner)?.kind == proverb_types::AdtKind::Enum =>
+            {
+                Some((owner, index as usize))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn nested_tag_arm(&self, arm: Node<'_>) -> bool {
+        arm_pattern(arm)
+            .is_some_and(|p| p.children().any(|field| self.payload_tag(field).is_some()))
+    }
+
     pub(super) fn ordered_enum_match(
         &mut self,
         expr: Node<'a>,
@@ -53,14 +148,7 @@ impl<'a> Lw<'a> {
     ) -> R<()> {
         let adt = &self.checked.sigs.adts[&id];
         let borrowed = matches!(subject, Subject::Borrow(..));
-        let mut paths: Vec<_> = adt
-            .variants
-            .iter()
-            .map(|_| VariantPath {
-                binds: vec![],
-                candidates: vec![],
-            })
-            .collect();
+        let mut paths = vec![VariantPath::default(); adt.variants.len()];
         let mut names_by_variant = Vec::new();
         for arm in expr.children().filter(|c| c.kind() == K::MatchArm) {
             let pattern =
@@ -95,17 +183,17 @@ impl<'a> Lw<'a> {
             let indices = selected.map_or(0..paths.len(), |index| index..index + 1);
             for idx in indices {
                 let path = &mut paths[idx];
-                if path.candidates.last().is_some_and(|c| c.guard.is_none()) {
+                if !path.open() {
                     continue;
                 }
-                reached = true;
+                let mut inner_tag = None;
                 let variant = &adt.variants[idx];
                 let extract = match subject {
                     Subject::Value(_) => true,
                     Subject::Borrow(..) => false,
                     Subject::MoveBound(..) => !tag_pattern(pattern),
                 };
-                if extract && path.candidates.is_empty() {
+                if extract && path.binds.is_empty() {
                     for _ in &variant.payload {
                         let bind = format!("$match payload {}", self.next);
                         self.next += 1;
@@ -128,7 +216,32 @@ impl<'a> Lw<'a> {
                             "a borrowed enum payload alias or nested pattern",
                         ));
                     }
-                    for (pat, slot) in fields.into_iter().zip(&path.binds) {
+                    for (field, pat) in fields.into_iter().enumerate() {
+                        if let Some((owner, index)) = self.payload_tag(pat) {
+                            if !matches!(subject, Subject::Value(_)) {
+                                return Err(ny(
+                                    pat.span(),
+                                    "here",
+                                    "inspecting a nested enum through a place",
+                                ));
+                            }
+                            if arm.child(K::Ident).is_some() {
+                                return Err(ny(
+                                    pat.span(),
+                                    "here",
+                                    "a named proof for a nested constructor pattern",
+                                ));
+                            }
+                            path.split(
+                                field,
+                                owner,
+                                self.checked.sigs.adts[&owner].variants.len(),
+                                pat.span(),
+                            )?;
+                            inner_tag = Some(index);
+                            continue;
+                        }
+
                         match pat.kind() {
                             K::WildPat => {}
                             K::IdentPat => {
@@ -140,6 +253,7 @@ impl<'a> Lw<'a> {
                                             "a nested constant or constructor pattern",
                                         )
                                     })?;
+                                let slot = &path.binds[field];
                                 self.names.insert(name.index(), slot.clone());
                                 self.shown.insert(slot.clone(), name.text(self.text).into());
                             }
@@ -153,6 +267,10 @@ impl<'a> Lw<'a> {
                         }
                     }
                 }
+                if !path.push(inner_tag, Candidate { guard, body }) {
+                    continue;
+                }
+                reached = true;
                 if let Some(name) = arm.child(K::Ident) {
                     if selected.is_none() {
                         return Err(ny(
@@ -163,13 +281,42 @@ impl<'a> Lw<'a> {
                     }
                     names_by_variant.push((variant.name.clone(), name.index()));
                 }
-                path.candidates.push(Candidate { guard, body });
             }
             if !reached {
                 reject_unvisited_proofs(self.resolved, self.checked, self.body, self.file, &[arm])?;
             }
         }
         self.settle();
+        self.emit_dispatch(
+            expr,
+            EnumDispatch {
+                subject,
+                owner: id,
+                paths,
+                names: names_by_variant,
+            },
+            dst,
+            returning,
+        )?;
+        Ok(())
+    }
+
+    /// Emit one checked Core case per discriminant, preserving the ownership
+    /// and cleanup states of the source paths that actually continue.
+    fn emit_dispatch(
+        &mut self,
+        expr: Node<'a>,
+        dispatch: EnumDispatch<'a>,
+        dst: Option<Place>,
+        returning: bool,
+    ) -> R<bool> {
+        let EnumDispatch {
+            subject,
+            owner,
+            paths,
+            names,
+        } = dispatch;
+        let adt = &self.checked.sigs.adts[&owner];
         let before = self.deferred.clone();
         let opened = self.opened.clone();
         let mut states = Vec::new();
@@ -186,9 +333,21 @@ impl<'a> Lw<'a> {
                 .last_mut()
                 .expect("open")
                 .extend(path.binds.iter().cloned());
-            let (body, ended) =
-                self.guarded_candidates(&path.candidates, dst.clone(), returning, expr.span())?;
-            self.emit(body);
+            let ended = if let Some(inner) = path.inner {
+                let slot = Place::Loc(path.binds[inner.field].clone());
+                let dispatch = EnumDispatch {
+                    subject: Subject::Borrow(Mode::Shr, slot),
+                    owner: inner.owner,
+                    paths: inner.paths,
+                    names: vec![],
+                };
+                !self.emit_dispatch(expr, dispatch, dst.clone(), returning)?
+            } else {
+                let (body, ended) =
+                    self.guarded_candidates(&path.candidates, dst.clone(), returning, expr.span())?;
+                self.emit(body);
+                ended
+            };
             let body = self.end_branch(ended);
             let state = std::mem::replace(&mut self.deferred, before.clone());
             let open = std::mem::replace(&mut self.opened, opened.clone());
@@ -223,8 +382,9 @@ impl<'a> Lw<'a> {
                 }
             },
             cases,
-            names_by_variant,
+            names,
             continuing,
-        )
+        )?;
+        Ok(continuing)
     }
 }
