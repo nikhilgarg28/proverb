@@ -9,6 +9,7 @@ use proverb_syntax::{Parsed, parse_module};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
+use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -156,6 +157,27 @@ impl TargetCache {
         }
     }
 
+    pub fn read_keyed<T: DeserializeOwned>(&self, name: &str, key: Digest) -> Option<T> {
+        let mut file = File::open(self.directory.join(name)).ok()?;
+        let mut stored = [0; 32];
+        file.read_exact(&mut stored).ok()?;
+        if stored != key {
+            return None;
+        }
+        let mut wire = Vec::with_capacity(usize::try_from(file.metadata().ok()?.len()).ok()?);
+        wire.extend_from_slice(&stored);
+        file.read_to_end(&mut wire).ok()?;
+        let verified = verify(wire)?;
+        serde_json::from_slice(verified.get(key.len()..)?).ok()
+    }
+
+    pub fn write_keyed(&self, name: &str, key: Digest, value: &impl Serialize) {
+        let mut wire = key.to_vec();
+        if serde_json::to_writer(&mut wire, value).is_ok() {
+            write(&self.directory.join(name), &wire);
+        }
+    }
+
     pub fn object(&self, key: blake3::Hash) -> PathBuf {
         self.directory.join(format!("{}.o", key.to_hex()))
     }
@@ -166,6 +188,14 @@ impl TargetCache {
 
     pub fn publish_source_artifacts(&self) {
         let mut groups = self.source.lock().unwrap();
+        if groups.values().all(|archive| archive.pending.is_empty()) {
+            groups.clear();
+            return;
+        }
+        let Ok(scratch) = Scratch::new(&self.directory.join("source-archives")) else {
+            return;
+        };
+        let temporary = scratch.path.join("archive");
         for (&(stage, module), archive) in groups.iter_mut() {
             if archive.pending.is_empty() {
                 continue;
@@ -190,8 +220,14 @@ impl TargetCache {
                 wire.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
                 wire.extend_from_slice(bytes);
             }
-            write(&self.source_archive(stage, module), &wire);
+            let path = self.source_archive(stage, module);
+            if fs::create_dir_all(self.directory.join(stage)).is_ok()
+                && write_checked_file(&temporary, &wire).is_ok()
+            {
+                let _ = fs::rename(&temporary, path);
+            }
         }
+        let _ = fs::remove_dir_all(scratch.path);
         groups.clear();
     }
 }
@@ -288,7 +324,10 @@ impl SourceArchive {
 
 /// The checksum also rejects partial writes and corrupt artifacts on disk.
 pub fn read(path: &Path) -> Option<Vec<u8>> {
-    let mut file = fs::read(path).ok()?;
+    verify(fs::read(path).ok()?)
+}
+
+fn verify(mut file: Vec<u8>) -> Option<Vec<u8>> {
     let offset = file.len().checked_sub(32)?;
     let (bytes, checksum) = file.split_at(offset);
     if blake3::hash(bytes).as_bytes() != checksum {
@@ -299,17 +338,19 @@ pub fn read(path: &Path) -> Option<Vec<u8>> {
 }
 
 pub fn write(path: &Path, bytes: &[u8]) {
-    use std::io::Write;
     let Ok(scratch) = Scratch::new(path) else {
         return;
     };
     let pending = scratch.path.join("data");
-    let _ = (|| {
-        let mut stream = File::create(&pending)?;
-        stream.write_all(bytes)?;
-        stream.write_all(blake3::hash(bytes).as_bytes())?;
-        drop(stream);
-        fs::rename(&pending, path)
-    })();
+    if write_checked_file(&pending, bytes).is_ok() {
+        let _ = fs::rename(&pending, path);
+    }
     let _ = fs::remove_dir_all(scratch.path);
+}
+
+fn write_checked_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut stream = File::create(path)?;
+    stream.write_all(bytes)?;
+    stream.write_all(blake3::hash(bytes).as_bytes())
 }
