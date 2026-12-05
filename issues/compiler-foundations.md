@@ -597,3 +597,12 @@ as a catch-all arm. It receives the value captured before guards ran. A
 successful guard can update its own mutable binding for the selected body.
 A failed guard keeps its writes to outer locals, and the next arm binds the
 original value. Binding an explicitly borrowed scalar place remains open.
+
+An unguarded first arm binding the whole borrowed scrutinee now uses the
+ordinary lexical place hold. It excludes conflicting owner access even if
+the binding is unused. Normal completion, return and break release it.
+Typed certificates can read a shared whole-local hold alongside its
+parent; releasing one of two readers leaves the other active. A mutable
+arm write reaches the parent's final model. A single-expression arm also
+ends its unnamed proof facts when dispatch has only one possible path.
+Borrowed bindings behind an earlier literal or guard remain open.

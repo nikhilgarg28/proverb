@@ -19,7 +19,7 @@ type Models = HashMap<String, Term>;
 #[derive(Clone)]
 enum LocalOrigin {
     Binding,
-    SharedPayload,
+    SharedHold,
     Exclusive(std::sync::Arc<str>),
 }
 
@@ -687,20 +687,23 @@ impl Derivation<'_> {
                     .ok_or("typed postcondition: undeclared disposed local")?
                     .value = None;
             }
-            Stmt::Hold(alias, crate::Mode::Mut, Place::Loc(parent)) => {
+            Stmt::Hold(alias, mode @ (crate::Mode::Mut | crate::Mode::Shr), Place::Loc(parent)) => {
                 if locals.contains_key(alias) {
                     return Err("typed hold shadows an existing place".into());
                 }
                 let source = locals.get_mut(parent).ok_or("typed hold: unknown parent")?;
+                let (origin, value) = if *mode == crate::Mode::Mut {
+                    (
+                        LocalOrigin::Exclusive(parent.as_str().into()),
+                        source.value.take(),
+                    )
+                } else {
+                    (LocalOrigin::SharedHold, source.value.clone())
+                };
                 let held = Local {
-                    origin: LocalOrigin::Exclusive(parent.as_str().into()),
+                    origin,
                     ty: source.ty.clone(),
-                    value: Some(
-                        source
-                            .value
-                            .take()
-                            .ok_or("typed hold: unavailable parent")?,
-                    ),
+                    value: Some(value.ok_or("typed hold: unavailable parent")?),
                 };
                 locals.insert(alias.clone(), held);
             }
@@ -712,7 +715,7 @@ impl Derivation<'_> {
                     LocalOrigin::Binding => {
                         return Err("typed release requires an active hold".into());
                     }
-                    LocalOrigin::SharedPayload => {}
+                    LocalOrigin::SharedHold => {}
                     LocalOrigin::Exclusive(parent) => {
                         let value = alias.value.ok_or("typed release: unavailable held value")?;
                         locals
@@ -864,7 +867,7 @@ impl Derivation<'_> {
                                 subject,
                                 enum_branches::Subject::Place(crate::CaseAccess::ShareBound, _)
                             ) {
-                                LocalOrigin::SharedPayload
+                                LocalOrigin::SharedHold
                             } else {
                                 LocalOrigin::Binding
                             },

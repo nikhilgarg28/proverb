@@ -234,7 +234,7 @@ impl State {
                         subject,
                         enum_branches::Subject::Place(crate::CaseAccess::ShareBound, _)
                     ) {
-                        LocalOrigin::SharedPayload
+                        LocalOrigin::SharedHold
                     } else {
                         LocalOrigin::Binding
                     },
@@ -548,7 +548,7 @@ fn walk<'a>(
                     && !state
                         .locals
                         .get(name)
-                        .is_some_and(|l| matches!(l.origin, LocalOrigin::SharedPayload))
+                        .is_some_and(|l| matches!(l.origin, LocalOrigin::SharedHold))
                 {
                     return Err("typed release requires a selected shared payload".into());
                 }

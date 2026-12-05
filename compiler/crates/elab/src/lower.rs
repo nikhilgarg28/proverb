@@ -4508,6 +4508,11 @@ impl<'a> Lw<'a> {
             }
             return self.effect(subject);
         }
+        if scrut.kind() == K::RefExpr
+            && self.irrefutable_borrow_arm(e, scrut, dst.clone(), returning)?
+        {
+            return Ok(());
+        }
         if self.tys.kind(sty) == Kind::Bool {
             return self.bool_match(e, scrut, dst, returning);
         }

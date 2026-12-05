@@ -174,8 +174,14 @@ then replace the parent. The later candidates still test the original tags.
 Boolean, integer and character value matches can bind the captured scalar
 in a catch-all arm. A mutable binding changed by a successful guard keeps
 that value in its arm. A later arm receives a fresh binding of the captured
-scalar after a guard fails. Binding explicitly borrowed scalar places
-remains open.
+scalar after a guard fails.
+
+When the first arm unconditionally binds the whole `&` or `&mut`
+scrutinee, the name is a lexical alias. Writes through it reach the
+original place, and early returns and loop exits release the hold.
+Shared whole-local holds retain the current proof model for both names.
+A guard or an earlier literal before this borrowed binding still needs
+its own lowering.
 
 An explicit shared or mutable scrutinee with nested tag-only patterns follows
 the same rule. A mutable scrutinee acquires an exclusive hold before the

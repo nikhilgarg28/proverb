@@ -5447,6 +5447,42 @@ fn a_nested_value_binding_checks_the_actual_payload_and_guarded_copy_evidence() 
 }
 
 #[test]
+fn a_single_expression_arm_does_not_export_its_anonymous_call_facts() {
+    let source = r#"
+        logic fn P() -> Prop { 0 === 0 }
+        fn learn() -> () gives(@(P())) { rewrite P() => 0 === 0 using unfold!(P()); () }
+        fn check(mut n: u32) -> u32 { match &mut n { slot => learn() }; prove(P()); 42 }
+    "#;
+    for program in [source.to_owned(), source.replace("match &mut n", "match n")] {
+        let (_, diags) = elaborate(&program);
+        assert!(diags.contains("error[P0312]"), "{diags}");
+        let (core, diags) = elaborate(&program.replace("prove(P());", ""));
+        assert!(diags.is_empty(), "{diags}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
+fn a_borrowed_match_binding_holds_the_place_until_its_arm_exits() {
+    let source = include_str!("borrowed-match-binding.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    for name in ["replace", "read"] {
+        let f = core.program.fns.iter().find(|f| f.name == name).unwrap();
+        assert!(f.typed_postcondition.is_some());
+    }
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, overlapping) = elaborate(&source.replace("slot = 42u32;", "n = 42u32;"));
+    assert!(
+        overlapping.contains("error[P0307]") && overlapping.contains("`slot`, an alias of `n`"),
+        "{overlapping}"
+    );
+    let (_, stale) =
+        elaborate(&source.replace("key(final(n)) === key(42)", "key(final(n)) === key(n)"));
+    assert!(stale.contains("error[P0312]"), "{stale}");
+}
+
+#[test]
 fn a_scalar_arm_binding_keeps_its_value_when_the_scrutinee_is_overwritten() {
     let source = include_str!("scalar-arm-bindings.prvb");
     let (core, diagnostics) = elaborate(source);
