@@ -87,6 +87,40 @@ fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
 }
 
 #[test]
+fn shared_permission_tuples_check_each_leaf_and_preserve_proof_requirements() {
+    let source = include_str!("shared-permission-tuples.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let pair = &core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|f| f.definition.name == "pair")
+        .unwrap()
+        .definition;
+    assert_eq!(pair.needs.len(), 2);
+    assert_ne!(pair.needs[0].name, pair.needs[1].name);
+    assert_ne!(pair.needs[0].ty, pair.needs[1].ty);
+
+    let (_, diagnostics) = elaborate(&source.replace("needs(&Alive(k))", "needs(&())"));
+    assert!(diagnostics.contains("P0224"), "{diagnostics}");
+    let other_key = format!(
+        "{source}\nfn missing<k: Lifetime, j: Lifetime>() needs(&Alive(k)) {{ pair<k, j>(); }}"
+    );
+    let (_, diagnostics) = elaborate(&other_key);
+    assert!(diagnostics.contains("P0224"), "{diagnostics}");
+    let (_, diagnostics) = elaborate(&source.replace("(Alive(j), ())", "(Alive(j), u32)"));
+    assert!(
+        diagnostics.contains("this permission type in a shared tuple"),
+        "{diagnostics}"
+    );
+    let (core, diagnostics) = elaborate(&source.replace("identity(42)", "identity(41)"));
+    assert!(!diagnostics.is_empty() || proverb_core::check_program(&core.program).is_err());
+}
+
+#[test]
 fn an_expected_result_cannot_choose_the_lifetime_in_needs() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime, Ref};
