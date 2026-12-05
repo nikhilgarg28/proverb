@@ -53,6 +53,7 @@ pub struct Loaded {
     pub tests: Vec<crate::testing::Test>,
     pub inputs: Vec<PathBuf>,
     pub cache: Option<crate::cache::TargetCache>,
+    pub frontend_key: Option<[u8; 32]>,
 }
 impl Loaded {
     pub fn report_index_obligation(&self, error: &str, json: bool) -> Option<Failure> {
@@ -337,6 +338,7 @@ pub fn load(
             tests: vec![],
             inputs: vec![path.clone()],
             cache: None,
+            frontend_key: None,
         });
     }
     let mut report_wrappers = Vec::new();
@@ -392,6 +394,7 @@ pub fn load(
                     tests,
                     inputs,
                     cache,
+                    frontend_key,
                 });
             }
             timings.reuse("frontend", 0, 1);
@@ -593,6 +596,7 @@ pub fn load(
         tests,
         inputs,
         cache,
+        frontend_key,
     })
 }
 

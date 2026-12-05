@@ -182,6 +182,12 @@ impl TargetCache {
         self.directory.join(format!("{}.o", key.to_hex()))
     }
 
+    pub fn test_artifact(&self, key: blake3::Hash) -> PathBuf {
+        self.directory
+            .join("test-artifacts")
+            .join(key.to_hex().as_str())
+    }
+
     fn source_archive(&self, stage: &str, module: usize) -> PathBuf {
         self.directory.join(stage).join(module.to_string())
     }
@@ -232,21 +238,30 @@ impl TargetCache {
     }
 }
 
-impl proverb_backend_cranelift::FunctionCache for TargetCache {
-    fn read(&self, key: &[u8]) -> Option<Vec<u8>> {
-        read(
-            &self
-                .directory
-                .join(format!("function-{}", blake3::hash(key).to_hex())),
+pub struct NativeStencils<'a> {
+    pub cache: &'a TargetCache,
+    pub module: usize,
+}
+
+impl proverb_backend_cranelift::FunctionCache for NativeStencils<'_> {
+    fn read(&self, slot: usize, key: &[u8]) -> Option<Vec<u8>> {
+        proverb_types::replay::SourceCache::read(
+            self.cache,
+            "native-functions",
+            self.module,
+            slot,
+            *blake3::hash(key).as_bytes(),
         )
     }
 
-    fn write(&self, key: &[u8], bytes: &[u8]) {
-        write(
-            &self
-                .directory
-                .join(format!("function-{}", blake3::hash(key).to_hex())),
-            bytes,
+    fn write(&self, slot: usize, key: &[u8], bytes: &[u8]) {
+        proverb_types::replay::SourceCache::write(
+            self.cache,
+            "native-functions",
+            self.module,
+            slot,
+            *blake3::hash(key).as_bytes(),
+            bytes.to_vec(),
         );
     }
 }
