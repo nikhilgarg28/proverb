@@ -2421,6 +2421,46 @@ fn snapshots_retain_their_source_type_and_range_in_logical_signatures() {
 }
 
 #[test]
+fn explicit_snapshot_reads_check_the_range_of_the_current_place() {
+    let (core, diagnostics) = elaborate(include_str!("snapshot-reads.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for (source, expected) in [
+        (
+            "// file: lib/model/data.prvb\npub struct Data { hidden: bool }\n// file: lib/client.prvb\nuse lib::model::Data; fn expose(x: Data) needs(@(snap!(x.hidden) === true)) {}",
+            "P0204",
+        ),
+        (
+            "struct Inner { flag: bool } struct Outer { inner: Inner } fn gate(x:Outer) needs(@(snap!(x.inner.flag) === true)) {} fn bad() { gate(Outer { inner: Inner { flag: false } }); }",
+            "P0312",
+        ),
+        (
+            "fn mirror(x:bool)->(r:bool) gives(@(snap!(r) === snap!(x))) { !x }",
+            "P0312",
+        ),
+        (
+            "fn gate(x:bool) needs(@(snap!(x) === true)) {} fn f() { gate(false); }",
+            "P0312",
+        ),
+        (
+            "logic fn f(x:Snap<u16>)->@(x===x) {_} fn g()->u8 { let a:u8=7; let h=f(snap!(a)); a }",
+            "P0200",
+        ),
+        (
+            "fn g()->u8 { let mut a:u8=7; let b:u8=7; let h=prove(snap!(a) === snap!(b)); a=42; prove(snap!(a) === snap!(b)) by h; a }",
+            "P0200",
+        ),
+        (
+            "logic fn f(x:Snap<u8>)->@(x===x) {_} fn g(a:u8,b:u8)->u8 needs(@(a<=255)) { let mut n=a; let old=f(snap!(n)); n=b; let new=f(snap!(n)); n }",
+            "an unsigned snapshot without range evidence for the current value",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(source);
+        assert!(diagnostics.contains(expected), "{source}: {diagnostics}");
+    }
+}
+
+#[test]
 fn unsigned_pointer_snapshot_uses_the_selected_target_width() {
     for width in [32, 64] {
         for fixed in [32, 64] {
