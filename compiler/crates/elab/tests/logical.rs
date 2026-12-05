@@ -5466,6 +5466,14 @@ fn a_nested_linear_match_transfers_its_payload_exactly_once() {
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
+    let double_use = source.replace(
+        "Envelope::Item(Reading::Ready(_)) => consume(e),",
+        "Envelope::Item(Reading::Ready(_)) => { let first = consume(e); consume(e) },",
+    );
+    let (bad, diagnostics) = elaborate(&double_use);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&bad.program).unwrap_err();
+    assert!(error.to_string().contains("not whole: e"), "{error}");
     let arm = "Delivery::Boxed(Reading::Later(t)) => t,";
     let (moved, diagnostics) =
         elaborate(&source.replace(arm, "Delivery::Boxed(Reading::Later(t)) => unpack(d),"));
@@ -5490,6 +5498,28 @@ fn a_nested_linear_match_transfers_its_payload_exactly_once() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
     let error = proverb_core::check_program(&bad.program).unwrap_err();
     assert!(error.to_string().contains("not whole"), "{error}");
+}
+
+#[test]
+fn inspecting_nested_tags_keeps_the_owner_and_the_captured_equation() {
+    let source = r#"
+#[derive(Copy)]
+enum Signal { On, Off }
+#[derive(!Discard)]
+enum Envelope { Packet(Signal) }
+fn confirm(x: Envelope) -> Envelope {
+    match x {
+        h: Envelope::Packet(Signal::On) => { prove(x === Envelope::Packet(Signal::On)) by h; },
+        _ => {},
+    };
+    x
+}
+"#;
+    let (good, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&good.program).unwrap();
+    let (_, diagnostics) = elaborate(&source.replace("On)) by h", "Off)) by h"));
+    assert!(diagnostics.contains("error[P0200]"), "{diagnostics}");
 }
 
 #[test]

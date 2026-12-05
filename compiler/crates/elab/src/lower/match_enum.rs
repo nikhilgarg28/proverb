@@ -95,6 +95,12 @@ fn arm_pattern(arm: Node<'_>) -> Option<Node<'_>> {
 pub(super) enum Subject {
     Value(Operand),
     Borrow(Mode, Place),
+    /// Shared projections made solely to capture nested tags. Release them
+    /// before evaluating a guard or body that may consume the original place.
+    InspectTags {
+        place: Place,
+        holds: Vec<String>,
+    },
     /// Only source places need the additional source alias and ownership checks.
     MoveBound(Place, Option<(Ty, Span)>),
 }
@@ -254,6 +260,10 @@ impl<'a> Lw<'a> {
                 .any(|p| self.binds_value(p))
     }
 
+    pub(super) fn nonbinding_arm(&self, arm: Node<'_>) -> bool {
+        arm_pattern(arm).is_some_and(|pattern| !self.binds_value(pattern))
+    }
+
     pub(super) fn nested_tag_arm(&self, arm: Node<'_>) -> bool {
         arm_pattern(arm)
             .is_some_and(|p| p.children().any(|field| self.payload_tag(field).is_some()))
@@ -268,7 +278,10 @@ impl<'a> Lw<'a> {
         returning: bool,
     ) -> R<()> {
         let adt = &self.checked.sigs.adts[&id];
-        let shared = matches!(subject, Subject::Borrow(Mode::Shr, _));
+        let shared = matches!(
+            subject,
+            Subject::Borrow(Mode::Shr, _) | Subject::InspectTags { .. }
+        );
         let mut paths = vec![VariantPath::default(); adt.variants.len()];
         let mut names_by_variant = Vec::new();
         for arm in expr.children().filter(|c| c.kind() == K::MatchArm) {
@@ -313,7 +326,9 @@ impl<'a> Lw<'a> {
                 let variant = &adt.variants[idx];
                 let extract = match subject {
                     Subject::Value(_) => true,
-                    Subject::Borrow(..) => shared && !tag_pattern(pattern),
+                    Subject::Borrow(..) | Subject::InspectTags { .. } => {
+                        shared && !tag_pattern(pattern)
+                    }
                     Subject::MoveBound(..) => !tag_pattern(pattern),
                 };
                 if extract && path.binds.is_empty() {
@@ -450,8 +465,10 @@ impl<'a> Lw<'a> {
         let mut states = Vec::new();
         let mut opens = Vec::new();
         let mut cases = Vec::new();
-        let share_fields = matches!(subject, Subject::Borrow(Mode::Shr, _))
-            && paths.iter().any(|path| !path.binds.is_empty());
+        let share_fields = matches!(
+            subject,
+            Subject::Borrow(Mode::Shr, _) | Subject::InspectTags { .. }
+        ) && paths.iter().any(|path| !path.binds.is_empty());
         for (variant, path) in adt.variants.iter().zip(paths) {
             self.open();
             if let Subject::MoveBound(place, Some((ty, at))) = &subject
@@ -474,7 +491,7 @@ impl<'a> Lw<'a> {
                         guard_binding: false,
                     });
                 }
-            } else {
+            } else if !matches!(subject, Subject::InspectTags { .. }) {
                 self.scopes
                     .last_mut()
                     .expect("open")
@@ -490,7 +507,11 @@ impl<'a> Lw<'a> {
                 } = *inner;
                 let slot = &path.binds[field];
                 let place = Place::Loc(slot.clone());
-                let subject = if share_fields {
+                let subject = if let Subject::InspectTags { holds, .. } = &subject {
+                    let mut holds = holds.clone();
+                    holds.extend(path.binds.iter().cloned());
+                    Subject::InspectTags { place, holds }
+                } else if share_fields {
                     Subject::Borrow(Mode::Shr, place)
                 } else if move_contents {
                     // Candidates for this tag can inspect the same bound payload
@@ -531,12 +552,17 @@ impl<'a> Lw<'a> {
                 };
                 !self.emit_dispatch(expr, dispatch, dst.clone(), returning)?
             } else {
+                if let Subject::InspectTags { holds, .. } = &subject {
+                    for name in holds.iter().rev() {
+                        self.emit(Stmt::Release(name.clone()));
+                    }
+                }
                 let (body, ended) =
                     self.guarded_candidates(&path.candidates, dst.clone(), returning, expr.span())?;
                 self.emit(body);
                 ended
             };
-            if share_fields && !ended {
+            if share_fields && !ended && matches!(subject, Subject::Borrow(..)) {
                 self.release(self.scopes.len(), expr.span(), true)?;
             }
             let body = self.end_branch(ended);
@@ -559,9 +585,14 @@ impl<'a> Lw<'a> {
             expr,
             |arms| match subject {
                 Subject::Value(value) => Stmt::CaseE(value, arms),
-                Subject::Borrow(_, place) if share_fields => {
+                Subject::Borrow(_, place) | Subject::InspectTags { place, .. } if share_fields => {
                     Stmt::CasePlace(proverb_core::CaseAccess::ShareBound, place, arms)
                 }
+                Subject::InspectTags { place, .. } => Stmt::CasePlace(
+                    proverb_core::CaseAccess::Borrow(proverb_core::Mode::Shr),
+                    place,
+                    arms,
+                ),
                 Subject::Borrow(mode, place) => Stmt::CasePlace(
                     proverb_core::CaseAccess::Borrow(if mode == Mode::Mut {
                         proverb_core::Mode::Mut

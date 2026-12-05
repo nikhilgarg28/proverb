@@ -558,3 +558,9 @@ the type-only pass can currently accept a qualified iter call in a function
 returning bool. Full checking rejects the indexed definition. Completing the
 borrowed-loop path requires rejecting that wrong result before publishing
 the borrowing traits as supported.
+
+When every pattern only inspects tags, a nested value match can keep the
+whole linear scrutinee. The compiler releases temporary field holds after
+capturing the inner tag and before running a guard. A failed guard may
+replace the parent; later candidates match the captured tags and their
+bodies see the replacement. Consuming the parent twice still rejects.

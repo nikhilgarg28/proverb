@@ -77,7 +77,30 @@ private def distinctPayloadOrigins : IO Unit := do
     with enums := [{name := "Either", plain := true, variants := [("Left", [u32]), ("Right", [u32])]}] }
   unless !(checkProgram program).isOk do throw (IO.userError "distinct payload holds joined")
 
+/-- Temporary projections keep the parent only until the last tag is captured.
+A later guard can replace the parent without changing which tag was observed. -/
+private def releaseAfterTag : IO Unit := do
+  let leaf := Ty.named "Signal"
+  let envelope := Ty.named "Envelope"
+  let program (release : Bool) : Program := Id.run do
+    let branch (answer : Nat) := blk <|
+      (if release then [Stmt.release "sibling", .release "slot"] else [.release "slot"]) ++
+      [.drop (.loc "envelope"), .assign (.loc "envelope") (.enum "Envelope" "Empty" []), .ret (.nat answer) []]
+    let inner := Stmt.casePlace .shr (.loc "slot")
+      (.cons "On" [] (branch 42) (.cons "Off" [] (branch 7) .nil))
+    return { (prog u32 [letv "inside" leaf (.enum "Signal" "On" []),
+        letv "envelope" envelope (.enum "Envelope" "Packet" [mv "inside", .nat 3]),
+        .casePlace .shareBound (.loc "envelope")
+          (.cons "Packet" ["slot", "sibling"] inner (.cons "Empty" [] (.ret (.nat 0) []) .nil))])
+      with enums := [{name := "Signal", plain := true, variants := [("On", []), ("Off", [])]},
+        {name := "Envelope", plain := true, variants := [("Packet", [leaf, u32]), ("Empty", [])]}] }
+  let good := program true
+  unless (checkProgram good).isOk && runMain good == .returned "42" do
+    throw (IO.userError s!"tag capture and release: {repr (checkProgram good)}")
+  rejected "a sibling projection still keeps the parent" (program false) "held by &"
+
 def main : IO Unit := do
+  releaseAfterTag
   distinctPayloadOrigins
   projectedPlaces
   sharedPayloads

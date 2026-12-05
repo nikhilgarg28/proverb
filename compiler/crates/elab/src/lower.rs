@@ -4542,11 +4542,9 @@ impl<'a> Lw<'a> {
         }
         let nested = arms().any(|arm| self.nested_tag_arm(arm));
         if nested && place && !self.tys.copy(sty) {
-            // An unguarded constructor test has no effects. Decide ownership
-            // separately for each outer tag before unpacking its payload.
-            if arms()
-                .any(|arm| arm.child(K::If).is_some() || match_enum::names_fieldless_variant(arm))
-            {
+            let fieldless = arms().any(match_enum::names_fieldless_variant);
+            let inspect = !fieldless && arms().all(|arm| self.nonbinding_arm(arm));
+            if !inspect && (fieldless || arms().any(|arm| arm.child(K::If).is_some())) {
                 return Err(ny(
                     scrut.span(),
                     "here",
@@ -4554,13 +4552,15 @@ impl<'a> Lw<'a> {
                 ));
             }
             let place = self.borrowed_argument_place(scrut, Mode::Shr)?;
-            return self.ordered_enum_match(
-                e,
-                match_enum::Subject::MoveBound(place, Some((sty, scrut.span()))),
-                (id, arguments),
-                dst,
-                returning,
-            );
+            let subject = if inspect {
+                match_enum::Subject::InspectTags {
+                    place,
+                    holds: vec![],
+                }
+            } else {
+                match_enum::Subject::MoveBound(place, Some((sty, scrut.span())))
+            };
+            return self.ordered_enum_match(e, subject, (id, arguments), dst, returning);
         }
         if nested || arms().any(|arm| arm.child(K::If).is_some()) {
             let value = self.operand(scrut)?;
