@@ -50,4 +50,11 @@ def project (types : List Term) (tail : Term) (value : Term) (index : Nat) : Exc
   if index == 0 then return apps (.constant "PSigma.fst" [1,1]) [first,family,value]
   project rest tail (apps (.constant "PSigma.snd" [1,1]) [first,family,value]) (index-1)
 
+/-- Skip a prefix without rebuilding any of the untouched suffix fields. -/
+def suffix (types : List Term) (tail value : Term) (count : Nat) : Except String Term := do
+  if count == 0 then return value
+  let first::rest := types | throw "runtime model: unknown field suffix"
+  let family := .lam first (shift 1 (productType rest tail))
+  suffix rest tail (apps (.constant "PSigma.snd" [1,1]) [first,family,value]) (count-1)
+
 end Proverb.RuntimeModel

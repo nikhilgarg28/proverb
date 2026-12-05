@@ -1,0 +1,157 @@
+//! Symbolic field slots between an actual Unpack and Pack. No whole value is
+//! available to a source proof while its slots are being moved or replaced.
+use super::*;
+use crate::runtime_model::{marker, product_type, product_value, project, struct_model, suffix};
+
+enum Slot {
+    Original,
+    Vacant,
+    Written(Term),
+}
+
+pub(super) struct OpenRecord {
+    pub(super) parent: String,
+    original: Term,
+    slots: Vec<(String, Slot)>,
+    domains: Vec<Term>,
+    tail: Term,
+}
+
+impl OpenRecord {
+    pub(super) fn begin(
+        d: &Derivation<'_>,
+        locals: &mut Locals,
+        parent: &str,
+    ) -> Result<Box<Self>> {
+        let record = locals
+            .get_mut(parent)
+            .ok_or("unpack of an undeclared local")?;
+        let original = record.value.take().ok_or("unpack requires a whole value")?;
+        let program = d
+            .declarations
+            .program
+            .ok_or("field edit needs runtime declarations")?;
+        let (shape, domains) = struct_model(program, &d.models, &record.ty)?;
+        let (tail, _) = marker(&shape.origin)?;
+        let slots = shape
+            .fields
+            .into_iter()
+            .map(|(name, _)| (name, Slot::Original))
+            .collect();
+        Ok(Box::new(Self {
+            parent: parent.to_owned(),
+            original,
+            slots,
+            domains,
+            tail,
+        }))
+    }
+
+    fn index(&self, parent: &str, name: &str) -> Result<usize> {
+        if parent != self.parent {
+            return Err("field of another record in an open edit".into());
+        }
+        self.slots
+            .iter()
+            .position(|(field, _)| field == name)
+            .ok_or_else(|| "unknown field of an open record".into())
+    }
+
+    fn value(&self, i: usize) -> Result<Term> {
+        match &self.slots[i].1 {
+            Slot::Original => project(&self.domains, &self.tail, self.original.clone(), i),
+            Slot::Vacant => Err("open record field has no value".into()),
+            Slot::Written(v) => Ok(v.clone()),
+        }
+    }
+
+    /// Reuse the original tail, including the declaration marker. Rebuilding
+    /// every untouched sibling would materialize increasingly large projections.
+    fn close(self) -> Result<Term> {
+        let Some(last) = self
+            .slots
+            .iter()
+            .rposition(|(_, s)| !matches!(s, Slot::Original))
+        else {
+            return Ok(self.original);
+        };
+        let count = last + 1;
+        let fields = (0..count)
+            .map(|i| self.value(i))
+            .collect::<Result<Vec<_>>>()?;
+        let rest = suffix(&self.domains, &self.tail, self.original, count)?;
+        let rest_ty = product_type(&self.domains[count..], self.tail)?;
+        product_value(&self.domains[..count], rest_ty, &fields, rest)
+    }
+
+    fn read(&mut self, d: &Derivation<'_>, locals: &mut Locals, operand: &Operand) -> Result<Term> {
+        match operand {
+            Operand::Copy(Place::Field(x, field)) | Operand::Move(Place::Field(x, field)) => {
+                let i = self.index(x, field)?;
+                let result = self.value(i)?;
+                if matches!(operand, Operand::Move(_)) {
+                    self.slots[i].1 = Slot::Vacant;
+                }
+                Ok(result)
+            }
+            Operand::Move(Place::Loc(x)) => locals
+                .get_mut(x)
+                .and_then(|local| local.value.take())
+                .ok_or_else(|| "moved local has no current value".into()),
+            _ => d.value(locals, operand),
+        }
+    }
+
+    pub(super) fn step(
+        mut self: Box<Self>,
+        d: &Derivation<'_>,
+        locals: &mut Locals,
+        stmt: &Stmt,
+    ) -> Result<Option<Box<Self>>> {
+        match stmt {
+            Stmt::Skip => {}
+            Stmt::Var(x, ty) => {
+                d.declarations.model(&d.models, ty)?;
+                if locals.contains_key(x) {
+                    return Err("duplicate local inside open record edit".into());
+                }
+                locals.insert(
+                    x.clone(),
+                    Local {
+                        ty: ty.clone(),
+                        value: None,
+                    },
+                );
+            }
+            Stmt::Assign(place, crate::RVal::Use(operand)) => {
+                let value = self.read(d, locals, operand)?;
+                match place {
+                    Place::Loc(x) if x != &self.parent => {
+                        locals
+                            .get_mut(x)
+                            .ok_or("undeclared local in open record edit")?
+                            .value = Some(value);
+                    }
+                    Place::Field(x, field) => {
+                        let i = self.index(x, field)?;
+                        if !matches!(self.slots[i].1, Slot::Vacant) {
+                            return Err("record field write requires its empty slot".into());
+                        }
+                        self.slots[i].1 = Slot::Written(value);
+                    }
+                    _ => return Err("invalid destination inside open record edit".into()),
+                }
+            }
+            Stmt::Pack(x) if x == &self.parent => {
+                let value = self.close()?;
+                locals
+                    .get_mut(x)
+                    .ok_or("packing an undeclared local")?
+                    .value = Some(value);
+                return Ok(None);
+            }
+            _ => return Err("this statement inside an open record edit is not represented".into()),
+        }
+        Ok(Some(self))
+    }
+}

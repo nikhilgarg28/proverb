@@ -12,6 +12,7 @@ mod enum_branches;
 pub mod join;
 pub mod loops;
 pub mod plan;
+mod record_edit;
 
 type Result<T> = std::result::Result<T, String>;
 type Models = HashMap<String, Term>;
@@ -521,7 +522,17 @@ impl Derivation<'_> {
         locals: &mut Locals,
         inputs: &[Term],
         code: &[&Stmt],
+        trace: Option<&mut plan::Trace>,
+    ) -> Result<Term> {
+        self.body_with_edit::<TRACE>(locals, inputs, code, trace, None)
+    }
+    fn body_with_edit<const TRACE: bool>(
+        &self,
+        locals: &mut Locals,
+        inputs: &[Term],
+        code: &[&Stmt],
         mut trace: Option<&mut plan::Trace>,
+        edit: Option<Box<record_edit::OpenRecord>>,
     ) -> Result<Term> {
         let Some((statement, rest)) = code.split_first() else {
             return Err("typed postcondition: the body does not return a value".into());
@@ -533,7 +544,18 @@ impl Derivation<'_> {
                 &self.models,
                 &self.evidence,
                 inputs,
+                edit.as_ref().map(|r| r.parent.as_str()),
             )?;
+        }
+        if !matches!(statement, Stmt::Block(_)) {
+            if let Some(record) = edit {
+                let next = record.step(self, locals, statement)?;
+                return self.body_with_edit::<TRACE>(locals, inputs, rest, trace, next);
+            }
+            if let Stmt::Unpack(name) = statement {
+                let record = record_edit::OpenRecord::begin(self, locals, name)?;
+                return self.body_with_edit::<TRACE>(locals, inputs, rest, trace, Some(record));
+            }
         }
         match statement {
             Stmt::Skip => {}
@@ -546,7 +568,7 @@ impl Derivation<'_> {
                 }
                 let mut code = statements.iter().collect::<Vec<_>>();
                 code.extend_from_slice(rest);
-                return self.body::<TRACE>(locals, inputs, &code, trace);
+                return self.body_with_edit::<TRACE>(locals, inputs, &code, trace, edit);
             }
             Stmt::Var(name, ty) => {
                 self.declarations.model(&self.models, ty)?;

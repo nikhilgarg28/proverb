@@ -5282,3 +5282,14 @@ fn resolved_false_and_explicit_models_select_typed_contracts() {
         );
     }
 }
+
+#[test]
+fn a_field_write_must_establish_the_claimed_final_model() {
+    let source = include_str!("generic-record-edit.prvb");
+    let (_, diagnostics) = elaborate(&source.replace("x.flag = true;", "x.flag = false;"));
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let stale = source.replace("flag === true),", "flag === model!(x).flag),");
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}

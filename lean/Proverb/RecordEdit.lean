@@ -1,0 +1,106 @@
+import Proverb.RuntimeModel
+
+/-! Logical contents of a temporarily unpacked record. Each slot is either
+initialized or moved out. Only packing all slots makes a whole model available
+again. The ordinary Core ownership checker separately checks the actual places,
+permissions and invariants. -/
+namespace Proverb.RecordEdit
+open RuntimeModel
+abbrev LTerm := ProofKernel.Term
+
+inductive Slot where
+  | original
+  | vacant
+  | written (value : LTerm)
+  deriving BEq
+
+structure OpenRecord where
+  parent : String
+  original : LTerm
+  fields : List (String × Slot)
+  domains : List LTerm
+  tail : LTerm
+
+def beginEdit (p : Program) (models : Models) (parent : String) (ty : Ty) (current : LTerm) :
+    Except String OpenRecord := do
+  let (shape,domains) ← structModel p models ty
+  return {
+    parent
+    original := current
+    fields := shape.fields.map fun (name,_) => (name,.original)
+    domains
+    tail := (marker shape.origin).1
+  }
+
+private def OpenRecord.value (r : OpenRecord) (i : Nat) : Slot → Except String LTerm
+  | .original => project r.domains r.tail r.original i
+  | .vacant => throw "open record field has no value"
+  | .written v => pure v
+
+private def OpenRecord.close (r : OpenRecord) : Except String LTerm := do
+  let count := (r.fields.zipIdx.foldl (fun n ((_,s),i) => if s == .original then n else i+1) 0)
+  let values ← (r.fields.take count).zipIdx.mapM fun ((_,s),i) => r.value i s
+  let remainder ← suffix r.domains r.tail r.original count
+  productValue (r.domains.take count) (productType (r.domains.drop count) r.tail) values remainder
+
+inductive Change where
+  | declare (name : String) (ty : Ty)
+  | set (name : String) (value : Option LTerm)
+
+private def OpenRecord.write (r : OpenRecord) (field : String) (value : Slot) : OpenRecord :=
+  {r with fields := r.fields.map fun (k,v) => (k,if k == field then value else v)}
+
+private def operand (r : OpenRecord) (o : Operand) (outside : Operand → Except String LTerm) :
+    Except String (LTerm × OpenRecord × List Change) := do
+  match o with
+  | .move (.field x field) | .copy (.field x field) =>
+    unless x == r.parent do throw "field of another record in an open edit"
+    let some ((_,slot),i) := r.fields.zipIdx.find? (fun ((n,_),_) => n == field)
+      | throw "unknown field of an open record"
+    let v ← r.value i slot
+    let next := match o with | .move _ => r.write field .vacant | _ => r
+    return (v,next,[])
+  | .move (.loc x) | .copy (.loc x) =>
+    if x == r.parent then throw "whole open record is unavailable"
+    let consumed := match o with | .move _ => [Change.set x none] | _ => []
+    return (← outside o,r,consumed)
+  | _ => return (← outside o,r,[])
+
+/-- Execute one represented statement while the parent is open. There are no
+new logical binders or control transfers in this straight-line fragment. -/
+def step (r : OpenRecord) (s : Stmt) (declared : String → Bool)
+    (outside : Operand → Except String LTerm) : Except String (Option OpenRecord × List Change) := do
+  match s with
+  | .skip => return (some r,[])
+  | .var x ty =>
+    if declared x then throw "duplicate local inside open record edit"
+    return (some r,[.declare x ty])
+  | .assign place (.use o) =>
+    let (v,next,changes) ← operand r o outside
+    match place with
+    | .loc x =>
+      unless x != r.parent && declared x do throw "invalid local destination inside open record edit"
+      return (some next,changes ++ [.set x (some v)])
+    | .field x field =>
+      unless x == r.parent && next.fields.lookup field == some .vacant do
+        throw "record field write requires its empty slot"
+      return (some (next.write field (.written v)),changes)
+    | _ => throw "unsupported destination inside open record edit"
+  | .pack x =>
+    unless r.parent == x do throw "packing another record"
+    return (none,[.set x (some (← r.close))])
+  | _ => throw "this statement inside an open record edit is not represented"
+
+/-- Closed records enter this fragment only at the actual Core unpack. -/
+def transition (p : Program) (models : Models) (types : List (String × Ty))
+    (edit : Option OpenRecord) (s : Stmt) (outside : Operand → Except String LTerm) :
+    Option (Except String (Option OpenRecord × List Change)) :=
+  match edit,s with
+  | some r,_ => some (step r s (fun x => (types.lookup x).isSome) outside)
+  | none,.unpack x => some do
+    let some ty := types.lookup x | throw "unpack of an undeclared local"
+    let r ← beginEdit p models x ty (← outside (.copy (.loc x)))
+    return (some r,[.set x none])
+  | _,_ => none
+
+end Proverb.RecordEdit
