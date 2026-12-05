@@ -76,13 +76,46 @@ private def borrowedRequirement (argument key : Nat) (lend : Bool) : Program := 
   let main : FnDecl := {name := "main",ret := .int 32,body := some (.ret (.nat 0) [])}
   return {perms := [("Ticket",false)],fns := [checked,client,main]}
 
+private def memberCall (argument : Nat) (implRequirement : Option T := some pre)
+    (certified : Bool := true) : Program := Id.run do
+  let contract := reader.typedPostcondition.map fun p => {p with requirement := some pre}
+  let declared : GenericFnDecl := {definition := {reader with body := none,typedPostcondition := contract}}
+  let app : TraitApplication := {name := "Read",receiver := .int 32}
+  -- An implementation omitting the requirement has its own valid body proof.
+  -- Only comparison with the public trait signature should reject it.
+  let implPost := reader.typedPostcondition.map fun p => {p with
+    requirement := implRequirement
+    proof := if implRequirement.isSome then p.proof else .lam n
+      ([n,seven].foldl ProofKernel.Term.app (.constant "Eq.refl" [1]))}
+  let implBody := if implRequirement.isSome then reader.body else some (.ret (.nat 7) [])
+  let supplied : GenericFnDecl := {definition := {reader with typedPostcondition := implPost,body := implBody}}
+  let call := RVal.instance (.member app "read" [] []) [.val (.nat argument)] [] []
+  let client := caller argument
+  let main := {client with
+    typedPostcondition := if certified then client.typedPostcondition else none
+    body := some (blk [Litmus.letv "r" (.int 32) call,.ret (.copy (.loc "r")) []])}
+  return {
+    traits := [{name := "Read",members := [declared]}],
+    impls := [{name := "read32",application := app,members := [supplied]}],fns := [main]}
+
 def tests : List Litmus.Test := Id.run do
   let checked := {reader with typedPostcondition := reader.typedPostcondition.map fun p => {p with requirement := some pre}}
   let altered := {checked with body := some (.seq (.assign (.loc "x") (.use (.nat 8))) (.ret (.copy (.loc "x")) []))}
   let malformed := {checked with typedPostcondition := checked.typedPostcondition.map fun p => {p with requirement := some n}}
   let untyped := {caller 8 with typedPostcondition := none}
   let independent : FnDecl := {name := "unrelated",ret := .int 32,body := some (.ret (.nat 19) [])}
+  let badInterface := reader.typedPostcondition.map fun p => {p with requirement := some n}
+  let badMember := {reader with body := none,typedPostcondition := badInterface}
   return [
+    {name := "trait member requires a proof at its actual argument",rule := "core.check.instance",accept := true,
+     prog := memberCall 7,run := some (.returned "7")},
+    {name := "trait member rejects an unmet typed requirement",rule := "core.check.instance",accept := false,prog := memberCall 8},
+    {name := "trait implementation cannot omit its typed requirement",rule := "core.check.instance",accept := false,
+     prog := memberCall 7 none},
+    {name := "trait member rejects a caller without a requirement certificate",rule := "core.check.instance",accept := false,
+     prog := memberCall 7 (some pre) false},
+    {name := "unused abstract trait member must declare a proposition requirement",rule := "core.check.generic-logic",
+     accept := false,prog := {traits := [{name := "Bad",members := [{definition := badMember}]}]}},
     {name := "borrowed ticket and typed proof both reach a direct call", rule := "core.check.call", accept := true,
      prog := borrowedRequirement 7 0 true},
     {name := "typed proof cannot replace a missing borrowed ticket", rule := "core.check.call", accept := false,

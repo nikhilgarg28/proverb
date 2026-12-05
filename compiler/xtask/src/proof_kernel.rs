@@ -187,6 +187,7 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "named-enum-arm.prvb",
         "typed-call-requirement.prvb",
         "generic-call-requirement.prvb",
+        "generic-member-requirement.prvb",
         "typed-mutable-finals.prvb",
         "borrowed-typed-requirement.prvb",
         "guarded-bool-match.prvb",
@@ -340,6 +341,25 @@ fn source_requests_for(text: &str) -> Option<Vec<(String, Request, bool)>> {
         let Some(post) = &f.typed_postcondition else {
             continue;
         };
+        let request = |term, r#type| Request {
+            definitions: elaborated.program.logical_definitions.clone(),
+            term,
+            r#type,
+        };
+        if let Some((term, ty)) = proverb_core::typed_postcondition::requirement_terms_in(
+            &elaborated.program,
+            f,
+            parameters,
+            bounds,
+        )
+        .ok()?
+        {
+            cases.push((
+                format!("source {} entry requirement", f.name),
+                request(term, ty),
+                true,
+            ));
+        }
         if f.body.is_none() {
             let (term, r#type) = proverb_core::typed_postcondition::declaration_terms_in(
                 &elaborated.program,
@@ -367,11 +387,6 @@ fn source_requests_for(text: &str) -> Option<Vec<(String, Request, bool)>> {
             bounds,
         )
         .ok()?;
-        let request = |term, r#type| Request {
-            definitions: elaborated.program.logical_definitions.clone(),
-            term,
-            r#type,
-        };
         let (condition, proof) = proverb_core::typed_postcondition::instantiated_terms_in(
             &elaborated.program,
             parameters,

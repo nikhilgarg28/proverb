@@ -877,11 +877,12 @@ pub fn instantiated_terms_in(
     instantiated_terms_scoped(program.into(), parameters, bounds, post)
 }
 /// Instantiate a declaration's predicate without requesting a body certificate.
-pub fn instantiated_condition_in(
+pub fn instantiated_predicate_in(
     program: &crate::Program,
     parameters: &[TypeParameter],
     bounds: &[crate::TraitApplication],
     post: &TypedPostcondition,
+    predicate: &Term,
 ) -> Result<Term> {
     let declarations = Declarations {
         parameters,
@@ -895,7 +896,7 @@ pub fn instantiated_condition_in(
         declarations.program,
     )?;
     Ok(scope.close(
-        declarations.apply(&scope.models, &scope.evidence, post, &post.condition)?,
+        declarations.apply(&scope.models, &scope.evidence, post, predicate)?,
         true,
     ))
 }
@@ -1051,8 +1052,43 @@ pub(crate) fn check_declaration(
     if function.typed_postcondition.is_none() {
         return Ok(());
     }
+    if let Some((term, ty)) = requirement_terms_in(program, function, parameters, bounds)? {
+        environment.check(term, ty)?;
+    }
     let (condition, type_) = declaration_terms_in(program, function, parameters, bounds)?;
     environment.check(condition, type_).map(|_| ())
+}
+
+/// The entry requirement must be a proposition for every argument, even on a
+/// required trait member with no implementations or callers.
+pub fn requirement_terms_in(
+    program: &crate::Program,
+    function: &FnDecl,
+    parameters: &[TypeParameter],
+    bounds: &[crate::TraitApplication],
+) -> Result<Option<(Term, Term)>> {
+    let Some((post, predicate)) = function
+        .typed_postcondition
+        .as_ref()
+        .and_then(|post| Some((post, post.requirement.as_ref()?)))
+    else {
+        return Ok(None);
+    };
+    let declarations = Declarations {
+        parameters,
+        bounds,
+        ..program.into()
+    };
+    let (scope, domains, _, _) = contract_scope(declarations, function, parameters, bounds)?;
+    let signature = domains
+        .into_iter()
+        .rev()
+        .fold(Term::Sort { level: 0 }, |body, domain| pi(domain, body));
+    let predicate = declarations.apply(&scope.models, &scope.evidence, post, predicate)?;
+    Ok(Some((
+        scope.close(predicate, true),
+        scope.close(signature, false),
+    )))
 }
 
 /// Export the exact predicate judgement for independent kernel comparison;
@@ -1194,22 +1230,8 @@ pub(crate) fn check(
     let Some(post) = &function.typed_postcondition else {
         return Ok(());
     };
-    if let Some(requirement) = &post.requirement {
-        let declarations = Declarations {
-            parameters,
-            bounds,
-            ..program.into()
-        };
-        let (scope, domains, _, _) = contract_scope(declarations, function, parameters, bounds)?;
-        let signature = domains
-            .into_iter()
-            .rev()
-            .fold(Term::Sort { level: 0 }, |body, domain| pi(domain, body));
-        let requirement = declarations.apply(&scope.models, &scope.evidence, post, requirement)?;
-        environment.check(
-            scope.close(requirement, true),
-            scope.close(signature, false),
-        )?;
+    if let Some((term, ty)) = requirement_terms_in(program, function, parameters, bounds)? {
+        environment.check(term, ty)?;
     }
     let (signature, goal) = obligation_in(program, function, post, parameters, bounds)?;
     let (condition, proof) = instantiated_terms_in(program, parameters, bounds, post)?;
@@ -1227,34 +1249,41 @@ pub(crate) fn check_requirement_coverage(program: &crate::Program) -> Result<()>
             .is_some_and(|p| p.requirement.is_some())
     };
     let generic = &program.generics;
-    if generic
-        .traits
-        .iter()
-        .flat_map(|t| &t.members)
-        .chain(generic.impls.iter().flat_map(|i| &i.members))
-        .any(|g| has_requirement(&g.definition))
-    {
-        return Err("typed requirements on trait members are not represented yet".into());
-    }
     if program.fns.iter().any(has_requirement) {
         let mut names = std::collections::HashSet::new();
         if program.fns.iter().any(|f| !names.insert(&f.name)) {
             return Err("typed requirements: duplicate function name".into());
         }
     }
-    for f in program
+    let free = program
         .fns
         .iter()
-        .chain(generic.functions.iter().map(|g| &g.definition))
+        .chain(generic.functions.iter().map(|g| &g.definition));
+    if free
+        .clone()
         .filter(|f| has_requirement(f))
+        .any(|f| program.is_enter(&f.name) || program.is_exit(&f.name))
     {
-        if program.is_enter(&f.name) || program.is_exit(&f.name) {
-            return Err(
-                "typed requirements on scope entry or exit require a scope certificate".into(),
-            );
-        }
+        return Err("typed requirements on scope entry or exit require a scope certificate".into());
+    }
+    let required_members = generic
+        .traits
+        .iter()
+        .flat_map(|t| &t.members)
+        .map(|g| (&g.definition, true));
+    let supplied_members = generic
+        .impls
+        .iter()
+        .flat_map(|i| &i.members)
+        .map(|g| (&g.definition, false));
+    for (f, may_omit_body) in free
+        .map(|f| (f, false))
+        .chain(required_members)
+        .chain(supplied_members)
+        .filter(|(f, _)| has_requirement(f))
+    {
         if !f.linkage.is_internal()
-            || f.body.is_none()
+            || (f.body.is_none() && !may_omit_body)
             || f.trusted.is_some()
             || f.intrinsic.is_some()
             || f.resource_step
