@@ -1,0 +1,9 @@
+enum Event { Early, Late }
+fn choose(event: Event) -> u32 {
+    match event {
+        _ => 42,
+        Event::Early => 1,
+        Event::Late => 2
+    }
+}
+fn main() -> u32 { choose(Event::Late) }
