@@ -10,3 +10,7 @@ trusted "source body" fn caller() -> u32 {
     read_sensor(42)
 }
 trusted "outside the header" fn invented();
+
+use "calibration.h" {
+    trusted "external theorem" logic fn calibrated(n: u32) -> Prop;
+}

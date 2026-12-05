@@ -36,3 +36,9 @@ error[P0115]: a trusted declaration outside a C import is allowed only in `std`
 12 | trusted "outside the header" fn invented();
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ trusted declaration
 
+error[P0115]: a trusted C import must declare a runtime function
+  --> app/main.prvb:15:5
+   |
+15 |     trusted "external theorem" logic fn calibrated(n: u32) -> Prop;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^ trusted declaration
+
