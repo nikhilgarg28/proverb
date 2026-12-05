@@ -198,6 +198,8 @@ struct R<'w> {
     signature: Option<(Vis, String)>,
     /// whether `Self` means something here
     in_container: bool,
+    /// Explicit trust marker on the function whose body is being walked.
+    trusted_body: Option<Span>,
     member_visibility: Option<Vis>,
     field_visibility: Vec<(u32, Vis)>,
     in_block: bool,
@@ -435,6 +437,7 @@ impl<'w> R<'w> {
             quiet: false,
             signature: None,
             in_container: false,
+            trusted_body: None,
             member_visibility: None,
             field_visibility: Vec::new(),
             in_block: false,
@@ -1589,7 +1592,11 @@ impl<'w> R<'w> {
     /// held to its visibility.
     fn declaration(&mut self, n: Node<'w>, checked: bool) {
         let scope = self.locals.len();
-        let outer = (self.signature.take(), self.in_container);
+        let outer = (
+            self.signature.take(),
+            self.in_container,
+            self.trusted_body.take(),
+        );
         let inherited = self.member_visibility.take();
         let vis = inherited.unwrap_or_else(|| Vis::of(n, &self.f.text));
         if inherited.is_some()
@@ -1658,12 +1665,13 @@ impl<'w> R<'w> {
             }
         }
         self.leave(scope);
-        (self.signature, self.in_container) = outer;
+        (self.signature, self.in_container, self.trusted_body) = outer;
         self.member_visibility = inherited;
     }
 
     fn function(&mut self, n: Node<'w>) {
-        if let Some(note) = n.child(Kind::TrustedNote)
+        let trust_marker = n.child(Kind::TrustedNote);
+        if let Some(note) = trust_marker
             && (self.w.in_std(self.f.module) || n.child(Kind::Block).is_none())
         {
             let err = if !self.w.in_std(self.f.module) {
@@ -1720,6 +1728,7 @@ impl<'w> R<'w> {
                     self.leave(scope);
                 }
                 Kind::Block => {
+                    self.trusted_body = trust_marker.map(|note| note.span());
                     self.signature = None;
                     if to_come(c) && !self.w.in_std(self.f.module) {
                         self.error(
@@ -2114,6 +2123,26 @@ impl<'w> R<'w> {
         match n.kind() {
             k if k.is_token() => {}
             Kind::Error | Kind::Attr | Kind::Vis | Kind::UseItem | Kind::TrustedNote => {}
+            Kind::AssumeExpr => {
+                let diagnostic = if let Some(note) = self.trusted_body {
+                    Diagnostic::new(
+                        codes::TRUSTED_DECLARATION,
+                        "this compiler cannot yet admit a trusted proof assumption",
+                        n.span(),
+                        "no checked Core assumption site is available",
+                    )
+                    .also(note, "the enclosing function declares its trust here")
+                } else {
+                    Diagnostic::new(
+                        codes::TRUSTED_DECLARATION,
+                        "`assume!` requires an explicitly trusted function body",
+                        n.span(),
+                        "this site has no enclosing trust declaration for its body",
+                    )
+                };
+                self.error(diagnostic);
+                self.children(n);
+            }
             Kind::Block => self.block(n),
             k if ItemKind::of(k).is_some() || k == Kind::ImplItem => {
                 // a declaration inside a block
@@ -2257,6 +2286,10 @@ impl<'w> R<'w> {
                 self.leave(scope);
             }
             Kind::ClosureExpr | Kind::QuantExpr | Kind::ClosureType => {
+                let owner = self.trusted_body;
+                if n.kind() == Kind::ClosureExpr {
+                    self.trusted_body = None;
+                }
                 let scope = self.locals.len();
                 for c in n.children() {
                     match c.kind() {
@@ -2270,6 +2303,7 @@ impl<'w> R<'w> {
                         _ => self.walk(c),
                     }
                 }
+                self.trusted_body = owner;
                 self.leave(scope);
             }
             Kind::FieldExpr | Kind::MethodCall => {
