@@ -780,8 +780,16 @@ fn generic_replacement_uses_discard_evidence_and_keeps_old_proofs() {
     assert!(diagnostics.contains("P0200"), "{diagnostics}");
     let (_, diagnostics) = elaborate(&source.replace("prove(a === a) by old", "prove(x === a)"));
     assert!(diagnostics.contains("P0312"), "{diagnostics}");
-    let (_, diagnostics) = elaborate("fn bad<T:?Discard+Copy>(a:T,b:T)->T { let mut x=a; x=b; x }");
-    assert!(diagnostics.contains("P0300"), "{diagnostics}");
+    let (bad, diagnostics) =
+        elaborate("fn bad<T:?Discard+Copy>(a:T,b:T)->T { let mut x=a; x=b; x }");
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&bad.program).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("end x: it still holds a value that cannot be discarded"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -5498,6 +5506,21 @@ fn a_nested_linear_match_transfers_its_payload_exactly_once() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
     let error = proverb_core::check_program(&bad.program).unwrap_err();
     assert!(error.to_string().contains("not whole"), "{error}");
+}
+
+#[test]
+fn restoring_an_owned_local_requires_the_previous_linear_value_to_be_consumed() {
+    let source = include_str!("nested-linear-match.prvb");
+    let bad = source.replace("let original = consume(e);", "let original = 39u32;");
+    let (core, diagnostics) = elaborate(&bad);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&core.program).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("end e: it still holds a value that cannot be discarded"),
+        "{error}"
+    );
 }
 
 #[test]

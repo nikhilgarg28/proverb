@@ -4157,10 +4157,12 @@ impl<'a> Lw<'a> {
             // the core assigns only to a moved-out place: the old value goes
             // first
             let plain = self.tys.plain(lty);
-            let abstract_drop = !plain
+            let borrowed = self.borrowed.contains(&x) || self.alias_of(&x).is_some();
+            let abstract_drop = borrowed
+                && !plain
                 && matches!(self.tys.kind(lty), Kind::Param(_))
                 && self.can_discard(lty, l)?;
-            if !plain && !abstract_drop {
+            if borrowed && !plain && !abstract_drop {
                 return Err(ny(
                     e.span(),
                     "here",
@@ -4168,10 +4170,7 @@ impl<'a> Lw<'a> {
                 ));
             }
             // what a parameter or an alias holds is not ended, only replaced
-            if self.borrowed.contains(&x)
-                || self.alias_of(&x).is_some()
-                || (!abstract_drop && self.tys.copy(lty))
-            {
+            if borrowed || (plain && self.tys.copy(lty)) {
                 // The RHS must be read before moving out its old source. This
                 // also repairs ordinary Copy self-assignment (x = x).
                 if matches!(&value, Operand::Copy(place) if place.root() == x) {
@@ -4188,10 +4187,9 @@ impl<'a> Lw<'a> {
                     self.emit(Stmt::Drop(Place::Loc(d)));
                 }
             } else {
-                // Freeze the RHS before ending the old binding. Cleanup emits
-                // an explicit generic Drop only if the old value is still
-                // whole; the RHS may have consumed it. Discard is not plain.
-                // A plain local may also be unavailable after a join.
+                // The RHS may consume the old binding, including in x = x.
+                // Cleanup drops a remaining Discard value. Core rejects End
+                // if this binding still owns a linear value at this point.
                 let tmp = self.temp(core.clone());
                 self.emit(Stmt::Assign(Place::Loc(tmp.clone()), RVal::Use(value)));
                 self.emit(Stmt::End(x.clone()));

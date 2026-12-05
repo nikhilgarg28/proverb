@@ -99,7 +99,20 @@ private def releaseAfterTag : IO Unit := do
     throw (IO.userError s!"tag capture and release: {repr (checkProgram good)}")
   rejected "a sibling projection still keeps the parent" (program false) "held by &"
 
+/-- Replacing an owned binding evaluates the replacement before ending the
+old binding. Core checks whether its linear contents have been transferred. -/
+private def replaceOwned : IO Unit := do
+  let replace (fromOwner : Bool) := withTicket [
+    letv "rhs" Res (if fromOwner then .use (mv "r") else .enum "Res" "Ok" []),
+    .end_ "r", .var "r" Res, .assign (.loc "r") (.use (mv "rhs")),
+    dispose, .ret (.nat 42) []]
+  let moved := replace true
+  unless (checkProgram moved).isOk && runMain moved == .returned "42" do
+    throw (IO.userError s!"restore a moved owner: {repr (checkProgram moved)}")
+  rejected "replacement abandons the original ticket" (replace false) "end r: it still holds a value that cannot be discarded"
+
 def main : IO Unit := do
+  replaceOwned
   releaseAfterTag
   distinctPayloadOrigins
   projectedPlaces
