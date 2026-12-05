@@ -4508,3 +4508,28 @@ fn integer_pattern_proofs_use_the_matched_value_and_the_observed_outcome() {
         assert!(diagnostics.contains(expected), "{after}: {diagnostics}");
     }
 }
+
+#[test]
+fn borrowed_scalar_matches_preserve_the_place_and_check_the_requested_access() {
+    let source = include_str!("borrowed-scalar-match.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, stale) =
+        elaborate(&source.replace("n = 9; false", "n = 9; prove(n === 7) by initial; false"));
+    assert!(stale.contains("P0200"), "{stale}");
+
+    let readonly = "fn bad(n: &u32) -> u32 { match &mut n { 7 => 42, _ => 0 } }";
+    let resolved = resolve(PackageSource::from_example(readonly));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let diagnostics = checked.render(&resolved);
+    assert!(diagnostics.contains("borrowed by `&mut`"), "{diagnostics}");
+
+    let conflicting = r#"fn bad(mut n: u32) -> u32 {
+        let alias = &n;
+        match &mut n { 7 => alias, _ => 0 }
+    }"#;
+    let (_, diagnostics) = elaborate(conflicting);
+    assert!(diagnostics.contains("P0307"), "{diagnostics}");
+}

@@ -2342,6 +2342,15 @@ impl<'a> Lw<'a> {
         if mode == Mode::Val {
             return Ok(Arg::Val(self.operand(inner)?));
         }
+        let place = self.borrowed_argument_place(inner, mode)?;
+        Ok(if mode == Mode::Shr {
+            Arg::Shr(place)
+        } else {
+            Arg::Mut(place)
+        })
+    }
+
+    fn borrowed_argument_place(&mut self, inner: Node<'a>, mode: Mode) -> R<Place> {
         let p = self.place(inner)?;
         if matches!(p, Place::Stat(_)) && mode == Mode::Mut {
             return Err(ny(
@@ -2367,11 +2376,7 @@ impl<'a> Lw<'a> {
         if let Place::Loc(x) = &p {
             self.whole(x, inner.span())?;
         }
-        Ok(if mode == Mode::Shr {
-            Arg::Shr(p)
-        } else {
-            Arg::Mut(p)
-        })
+        Ok(p)
     }
 
     fn fn_called(&self, call: Node<'_>) -> Option<(FnId, &'a FnSig)> {
@@ -4332,15 +4337,21 @@ impl<'a> Lw<'a> {
     }
     fn match_body(&mut self, e: Node<'a>, dst: Option<Place>, returning: bool) -> R<()> {
         let scrut = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this `match`"))?;
-        if scrut.kind() == K::RefExpr {
-            return Err(ny(scrut.span(), "here", "a `match` on a borrow"));
-        }
-        let sty = self.ty_of(scrut)?;
+        let subject = if scrut.kind() == K::RefExpr {
+            first_expr(scrut)
+                .ok_or_else(|| ny(scrut.span(), "here", "this borrowed match place"))?
+        } else {
+            scrut
+        };
+        let sty = self.ty_of(subject)?;
         if self.tys.kind(sty) == Kind::Bool {
             return self.bool_match(e, scrut, dst, returning);
         }
         if matches!(self.tys.kind(sty), Kind::Int(_) | Kind::Char) {
             return self.scalar_match(e, scrut, sty, dst, returning);
+        }
+        if scrut.kind() == K::RefExpr {
+            return Err(ny(scrut.span(), "here", "a borrowed aggregate match"));
         }
         let Kind::Adt(id, _) = self.tys.kind(sty) else {
             return Err(ny(
