@@ -49,7 +49,9 @@ different core types remain explicitly unsupported by dictionary lowering.
 
 A whole-local hold in a shared development body reuses the current slot
 address. Field and element holds ask the instance's layout callback for the
-address. An element hold evaluates its index when the hold is made. Release restores the slot's home address. Nested holds therefore
+address. An element hold evaluates its index when the hold is made.
+A branch on a projected Boolean reads it through the layout callback
+before the shared body chooses a successor. Release restores the slot's home address. Nested holds therefore
 read and write the original storage, including across calls.
 
 Bindings use an undo journal across branches and loops. Only changes are

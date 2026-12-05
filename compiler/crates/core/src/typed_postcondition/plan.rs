@@ -319,6 +319,9 @@ impl Trace {
                 self.readable.insert(name.clone());
                 self.unavailable.remove(name);
             }
+            Stmt::Ite(Operand::Copy(Place::Field(..)) | Operand::Move(Place::Field(..)), ..)
+            | Stmt::CaseE(Operand::Copy(Place::Field(..)) | Operand::Move(Place::Field(..)), _)
+                if open.is_some() => {} // The edit tracks availability of this individual field.
             Stmt::Ret(o, _) | Stmt::Ite(o, ..) | Stmt::CaseE(o, _) => self.operand(o)?,
             Stmt::CasePlace(_, place, _) => self.operand(&Operand::Copy(place.clone()))?,
             _ => {}

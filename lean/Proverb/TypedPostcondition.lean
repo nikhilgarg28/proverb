@@ -256,7 +256,7 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
     (code : List Stmt) (edit : Option RecordEdit.OpenRecord := none) : Except String LTerm := do
   if let stmt :: rest := code then
     unless stmt matches .seq .. do
-      if let some action := RecordEdit.transition p models types edit stmt (fun place => operandType types (.copy place) p models) (fun o => value locals o p models types) then
+      if let some action := RecordEdit.transition p models types edit stmt (fun o => operandType types o p models) (fun o => value locals o p models types) then
         let (next,changes) ← action
         let mut ts := types
         let mut ls := locals
@@ -375,10 +375,10 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
       | .cons "true" [] a (.cons "false" [] b .nil) => pure (a,b)
       | .cons "false" [] b (.cons "true" [] a .nil) => pure (a,b)
       | _ => throw "typed postcondition: only complete boolean branches are represented"
-    let test ← value locals o p models types
+    let (test,edit) ← RecordEdit.branchOperand edit o (fun op => value locals op p models types)
     let branch (b : Bool) (code : Stmt) := do
       let premise := eqBool test (c (if b then "Bool.true" else "Bool.false"))
-      let goal ← body holds finalNames p context (shiftModels 1 models) (shiftEvidence 1 evidence) types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) (code::rest)
+      let goal ← body holds finalNames p context (shiftModels 1 models) (shiftEvidence 1 evidence) types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) (code::rest) (edit.map RecordEdit.OpenRecord.enterBranch)
       pure (ProofKernel.Term.pi premise goal)
     return .app (.app (c "And") (← branch true yes)) (← branch false no)
   | _ => .error "typed postcondition: this runtime statement is not represented"
@@ -603,7 +603,7 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
     let read (o : Operand) := match o with
       | .copy (.loc x) | .move (.loc x) => s.capture x
       | _ => value s.symbols o p s.models s.types
-    if let some action := RecordEdit.transition p s.models s.types edit code (fun place => operandType s.types (.copy place) p s.models) read then
+    if let some action := RecordEdit.transition p s.models s.types edit code (fun o => operandType s.types o p s.models) read then
       let (next,changes) ← action
       let mut state := s
       for change in changes do
@@ -740,15 +740,17 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
             | .cons "true" [] a (.cons "false" [] b .nil) => pure (a,b)
             | .cons "false" [] b (.cons "true" [] a .nil) => pure (a,b)
             | _ => throw "proof-control plan: Boolean branches must be complete"
-          let test ← value s.symbols operand p s.models s.types
-          let consumed ← consumeOperand p s operand
+          let (test,edit) ← RecordEdit.branchOperand edit operand (fun op => value s.symbols op p s.models s.types)
+          let consumed ← match edit,operand with
+            | some _,.copy (.field ..) | some _,.move (.field ..) => pure s
+            | _,_ => consumeOperand p s operand
           let branch (tag : Bool) (code : Stmt) := do
             let binder : PlanBinder := {
               origin := .branchGuard path tag
               domain := eqBool test (c (if tag then "Bool.true" else "Bool.false"))}
             let name := if tag then "true" else "false"
             let branchPlan ← planBody finalNames control p context (consumed.enter binder) (shift 1 post)
-              ((path ++ [.arm name],some code) :: rest)
+              ((path ++ [.arm name],some code) :: rest) (edit.map RecordEdit.OpenRecord.enterBranch)
             return Plan.intro binder branchPlan
           pure (.split (← branch true yes) (← branch false no))
       | .loop .. | .brk .. | .cont .. =>

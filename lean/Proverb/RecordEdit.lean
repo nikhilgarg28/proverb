@@ -34,6 +34,17 @@ def beginEdit (p : Program) (models : Models) (parent : String) (ty : Ty) (curre
     tail := (marker shape.origin).1
   }
 
+/-- Crossing a branch hypothesis shifts every stored term into the new context.
+Slot ownership, field names and reader identities are unchanged. -/
+def OpenRecord.enterBranch (r : OpenRecord) : OpenRecord :=
+  let lift := RuntimeModel.shift 1
+  { r with
+    original := lift r.original
+    domains := r.domains.map lift
+    tail := lift r.tail
+    fields := r.fields.map fun (name,slot) =>
+      (name,match slot with | .written v => .written (lift v) | other => other) }
+
 private def OpenRecord.value (r : OpenRecord) (i : Nat) : Slot → Except String LTerm
   | .original => project r.domains r.tail r.original i
   | .vacant => throw "open record field has no value"
@@ -55,20 +66,33 @@ inductive Change where
 private def OpenRecord.write (r : OpenRecord) (field : String) (value : Slot) : OpenRecord :=
   {r with fields := r.fields.map fun (k,v) => (k,if k == field then value else v)}
 
+private def fieldOperand (r : OpenRecord) (o : Operand) (x field : String) :
+    Except String (LTerm × OpenRecord) := do
+  unless x == r.parent do throw "field of another record in an open edit"
+  let some ((_,slot),i) := r.fields.zipIdx.find? (fun ((n,_),_) => n == field)
+    | throw "unknown field of an open record"
+  let v ← r.value i slot
+  let next ← match o with
+    | .move _ => do
+      if r.readers.any (·.2 == field) then throw "cannot move a shared field"
+      pure (r.write field .vacant)
+    | _ => pure r
+  return (v,next)
+
+def branchOperand (edit : Option OpenRecord) (o : Operand) (outside : Operand → Except String LTerm) :
+    Except String (LTerm × Option OpenRecord) := do
+  match edit,o with
+  | some r,.move (.field x field) | some r,.copy (.field x field) =>
+    let (value,next) ← fieldOperand r o x field
+    return (value,some next)
+  | _,_ => return (← outside o,edit)
+
 private def operand (r : OpenRecord) (o : Operand) (outside : Operand → Except String LTerm) :
     Except String (LTerm × OpenRecord × List Change) := do
   match o with
   | .move (.field x field) | .copy (.field x field) =>
-    unless x == r.parent do throw "field of another record in an open edit"
-    let some ((_,slot),i) := r.fields.zipIdx.find? (fun ((n,_),_) => n == field)
-      | throw "unknown field of an open record"
-    let v ← r.value i slot
-    let next ← match o with
-      | .move _ => do
-        if r.readers.any (·.2 == field) then throw "cannot move a shared field"
-        pure (r.write field .vacant)
-      | _ => pure r
-    return (v,next,[])
+    let (value,next) ← fieldOperand r o x field
+    return (value,next,[])
   | .move (.loc x) | .copy (.loc x) =>
     if x == r.parent then throw "whole open record is unavailable"
     if o matches .move _ then
@@ -133,11 +157,15 @@ private def step (r : OpenRecord) (s : Stmt) (declared : String → Bool)
 
 /-- Closed records enter this fragment only at the actual Core unpack. -/
 def transition (p : Program) (models : Models) (types : List (String × Ty))
-    (edit : Option OpenRecord) (s : Stmt) (fieldTy : Place → Except String Ty)
+    (edit : Option OpenRecord) (s : Stmt) (typeOf : Operand → Except String Ty)
     (outside : Operand → Except String LTerm) :
     Option (Except String (Option OpenRecord × List Change)) :=
   match edit,s with
-  | some r,_ => some (step r s (fun x => (types.lookup x).isSome) fieldTy outside)
+  | some _,.caseE operand _ =>
+    match typeOf operand with
+    | .ok .bool => none
+    | _ => some (.error "only a Boolean decision is represented inside an open edit")
+  | some r,_ => some (step r s (fun x => (types.lookup x).isSome) (fun place => typeOf (.copy place)) outside)
   | none,.unpack x => some do
     let some ty := types.lookup x | throw "unpack of an undeclared local"
     let r ← beginEdit p models x ty (← outside (.copy (.loc x)))
