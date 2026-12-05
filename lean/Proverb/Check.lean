@@ -163,8 +163,12 @@ def getLocal (s : Sym) (x : String) : Chk (Ty × Content) :=
 def setLocal (s : Sym) (x : String) (c : Content) : Sym :=
   { s with G := s.G.map fun (y, t, c') => if y == x then (y, t, c) else (y, t, c') }
 
-def fieldsOf (prog : Program) (ty : Ty) (scope : Option Generics.Scope := none) : Chk (List (String × Ty)) := do
-  let fs ← Generics.fields prog ty
+def fieldsOf (prog : Program) (ty : Ty) (scope : Option Generics.Scope := none)
+    (siblings : List (String × Term) := []) : Chk (List (String × Ty)) := do
+  let fs ← if siblings.isEmpty then Generics.fields prog ty
+    else match Generics.structInfo prog ty siblings with
+      | some d => pure d.fields
+      | none => err "expected a struct declaration"
   match scope with
   | none => pure fs
   | some scope => fs.mapM fun (n,t) => do return (n,← Generics.normalize prog scope t)
@@ -318,9 +322,8 @@ def updatePart (prog : Program) (s : Sym) (p : Place) (v : Term) : Chk Sym :=
       let (ty, c) ← getLocal s x
       match c with
       | .flat (.whole t) => do
-          let decl ← fieldsOf prog ty
-          let inv := ((Generics.structInfo prog ty).map (·.invariants)).getD []
-          if decl.any (fun (_, ft) => ft.mentions f) || inv.any (·.mentions f) then
+          discard <| fieldsOf prog ty
+          if Generics.structDependsOn prog ty f then
             err s!"{x}.{f} is mentioned by another field's type: unpack {x} first" else
           pure (setLocal s x (.flat (.whole (Term.mk2 ("set." ++ f) t v))))
       | _ => setFC prog s p (.whole v)
@@ -1015,10 +1018,11 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       | .flat (.whole t) => do
           let decl ← fieldsOf env.prog ty (some env.genericScope)
           let sibs := decl.map fun (f, _) => (f, t.proj f)
-          let fs := decl.map fun (f, ft) =>
-            if ft.isPerm then (f, FC.held (ft.substIdx sibs)) else (f, FC.whole (t.proj f))
-          let inv := ((Generics.structInfo env.prog ty).map (·.invariants)).getD []
-          let s := { s with facts := s.facts ++ inv.map (·.substMany sibs) }
+          let instantiated ← fieldsOf env.prog ty (some env.genericScope) sibs
+          let fs := instantiated.map fun (f, ft) =>
+            if ft.isPerm then (f, FC.held ft) else (f, FC.whole (t.proj f))
+          let inv := ((Generics.structInfo env.prog ty [] sibs).map (·.invariants)).getD []
+          let s := { s with facts := s.facts ++ inv }
           let s1 := decl.foldl (fun st (f,ft) => if ft.isPerm then setStateTerm st (placeKey (.field x f)) (t.proj f) else st) s
           pure (some (setLocal s1 x (.opened fs)), a)
       | _ => err s!"unpack {x}: the place is not whole"
@@ -1031,10 +1035,11 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       | .flat (.whole t) => do
           let decl ← fieldsOf env.prog ty (some env.genericScope)
           let sibs := decl.map fun (f, _) => (f, t.proj f)
-          let fs := decl.map fun (f, ft) =>
-            if ft.isPerm then (f, FC.held (ft.substIdx sibs)) else (f, FC.whole (t.proj f))
-          let inv := ((Generics.structInfo env.prog ty).map (·.invariants)).getD []
-          let s := { s with facts := s.facts ++ inv.map (·.substMany sibs) }
+          let instantiated ← fieldsOf env.prog ty (some env.genericScope) sibs
+          let fs := instantiated.map fun (f, ft) =>
+            if ft.isPerm then (f, FC.held ft) else (f, FC.whole (t.proj f))
+          let inv := ((Generics.structInfo env.prog ty [] sibs).map (·.invariants)).getD []
+          let s := { s with facts := s.facts ++ inv }
           let s1 := decl.foldl (fun st (f,ft) => if ft.isPerm then setStateTerm st (placeKey (.field x f)) (t.proj f) else st) s
           pure (some { setLocal s1 x (.opened fs) with consumed := s.consumed ++ [x] }, a)
       | _ => err s!"destruct {x}: the place is not whole"
@@ -1042,21 +1047,21 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let (ty, c) ← getLocal s x
       match c with
       | .opened fs => do
-          let decl ← fieldsOf env.prog ty (some env.genericScope)
           let sibs := fs.filterMap fun (f, fc) => match fc with
             | .whole t => some (f, t)
             | _ => none
+          let decl ← fieldsOf env.prog ty (some env.genericScope) sibs
           for (f, ft) in decl do
             match fs.lookup f with
             | some (.whole _) => if ft.isPerm then err s!"pack {x}: field {f} holds no permission"
             | some (.held hty) =>
-                if hty != ft.substIdx sibs then
-                  err s!"pack {x}: field {f} holds {repr hty}, but {repr (ft.substIdx sibs)} is needed"
+                if hty != ft then
+                  err s!"pack {x}: field {f} holds {repr hty}, but {repr ft} is needed"
             | _ => err s!"pack {x}: field {f} is moved-out"
-          let inv := ((Generics.structInfo env.prog ty).map (·.invariants)).getD []
           let states := fs.filterMap fun (f,fc) => match fc with | .held _ => some (f,stateTerm s (placeKey (.field x f))) | _ => none
+          let inv := ((Generics.structInfo env.prog ty [] (sibs ++ states)).map (·.invariants)).getD []
           for q in inv do
-            if !Term.provable s.facts (q.substMany (sibs ++ states)) then err s!"pack {x}: a proof field is not restored"
+            if !Term.provable s.facts q then err s!"pack {x}: a proof field is not restored"
           let (v, a1) := freshT a
           let snapshots := fs.filterMap fun (f, fc) => match fc with | .held _ => some (f,stateTerm s (placeKey (.field x f))) | _ => none
           let known := (sibs ++ snapshots).map fun (f, t) => Term.mk2 "eq" (v.proj f) t

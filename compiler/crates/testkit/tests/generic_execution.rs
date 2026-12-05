@@ -26,6 +26,53 @@ impl<'a> ExecutionProfiles<'a> {
 }
 
 #[test]
+fn independent_lifetime_keys_share_one_checked_runtime_layout() {
+    let all = fixtures();
+    for name in [
+        "an indexed struct crosses a call with its key intact",
+        "an indexed enum retains its ordinary payload",
+    ] {
+        let (_, fixture) = all
+            .iter()
+            .find(|(_, fixture)| fixture.name == name)
+            .unwrap();
+        let profiles = ExecutionProfiles::new(&fixture.program);
+        for (program, release) in profiles.cases() {
+            let checked = proverb_erase::Checked::new(program).unwrap();
+            let runtime = proverb_erase::erase(&checked, 1).unwrap();
+            assert_eq!(runtime.structs.len() + runtime.enums.len(), 1);
+            let runtime = serde_json::to_string(&runtime).unwrap();
+            for key in ["left", "extra", "key"] {
+                assert!(!runtime.contains(&format!("\"{key}\"")));
+            }
+            assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+            assert_eq!(run_native(program, release).unwrap(), "returns 42");
+        }
+    }
+}
+
+#[test]
+fn indexed_permission_fields_keep_outer_key_bindings() {
+    let (_, fixture) = fixtures()
+        .into_iter()
+        .find(|(_, fixture)| {
+            fixture.name == "packing an indexed permission field rejects a different key"
+        })
+        .unwrap();
+    let mut program = fixture.program;
+    let error = proverb_core::check_program(&program).unwrap_err();
+    assert!(error.contains("pack box: field own holds"), "{error}");
+
+    // Supply the same key as the enclosing type. The runtime field named
+    // stamp must not capture the outer logical parameter of that name.
+    let exchange = &mut program.fns[0];
+    exchange.needs[0].ty = exchange.gives[0].1.clone();
+    assert_eq!(proverb_core::check_program(&program), Ok(()));
+    let error = Specialized::new(&program).err().unwrap();
+    assert!(error.contains("dependent fields or invariants"), "{error}");
+}
+
+#[test]
 fn reachable_standard_functions_compile_from_source_in_both_profiles() {
     use proverb_resolve::{PackageSource, resolve};
     let mut sources =

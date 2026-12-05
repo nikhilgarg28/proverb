@@ -555,7 +555,30 @@ impl<'a, 'p> Cx<'a, 'p> {
             .iter()
             .find(|(g, _)| *g == f)
             .ok_or_else(|| format!("no field {} in {}", self.n(f), self.n(x)))?;
-        Ok(self.st.import_ty(&self.d.store, *ft))
+        let indices = self.shape_args(struct_ty, &decl.slots)?;
+        Ok(self.import_shape_ty(*ft, &indices))
+    }
+
+    fn shape_args(&self, ty: TyId, slots: &[Name]) -> Chk<Binds> {
+        if slots.is_empty() {
+            return Ok(Binds::new());
+        }
+        let TyNode::Indexed(_, indices) = self.st.ty_node(ty) else {
+            return Err("indexed aggregate is missing its logical arguments".into());
+        };
+        if self.st.words(indices).len() != slots.len() {
+            return Err("indexed aggregate has the wrong number of logical arguments".into());
+        }
+        Ok(slots.iter().copied().zip(self.st.terms(indices)).collect())
+    }
+
+    fn import_shape_ty(&mut self, ty: G<TyId>, indices: &Binds) -> TyId {
+        if indices.is_empty() {
+            self.st.import_ty(&self.d.store, ty)
+        } else {
+            self.st
+                .import_ty_with(&self.d.store, ty, &mut |x| find(indices, x))
+        }
     }
 
     fn root_ty(&mut self, s: &Sym, r: IRoot) -> Chk<TyId> {
@@ -1427,6 +1450,7 @@ impl<'a, 'p> Cx<'a, 'p> {
         s: &mut Sym,
         mut tys: impl ExactSizeIterator<Item = G<TyId>>,
         ops: impl ExactSizeIterator<Item = IOperand>,
+        indices: &Binds,
     ) -> Chk<()> {
         let wrong_number = tys.len() != ops.len();
         for o in ops {
@@ -1434,7 +1458,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 return Err("wrong number of operands".to_string());
             };
             let (_, ty) = self.eval_op(s, o)?;
-            if ty != self.st.import_ty(&self.d.store, want) {
+            if ty != self.import_shape_ty(want, indices) {
                 return Err("operand has the wrong type".to_string());
             }
         }
@@ -1618,15 +1642,18 @@ impl<'a, 'p> Cx<'a, 'p> {
                 )?;
                 Ok((r, ty))
             }
-            IRVal::Struct(n, fields) => {
-                let d = self
-                    .d
-                    .struct_(*n)
-                    .ok_or_else(|| format!("unknown struct {}", self.n(*n)))?;
+            IRVal::Struct(ty, fields) => {
+                let ty = *ty;
+                let d = self.struct_of(ty)?;
+                if matches!(self.st.ty_node(ty), TyNode::Indexed(..)) && d.slots.is_empty() {
+                    return Err(
+                        "an indexed construction requires a generic struct declaration".into(),
+                    );
+                }
                 if d.holds_perm || !d.invariants.is_empty() {
                     return Err(format!(
                         "{} holds a permission: initialize its fields one by one, then pack",
-                        self.n(*n)
+                        self.n(d.name)
                     ));
                 }
                 let fields = lists.fields(*fields);
@@ -1636,27 +1663,43 @@ impl<'a, 'p> Cx<'a, 'p> {
                     .map(|(f, _)| f)
                     .eq(fields.iter().map(|(f, _)| f))
                 {
-                    return Err(format!("{}: fields do not match", self.n(*n)));
+                    return Err(format!("{}: fields do not match", self.n(d.name)));
                 }
+                let indices = self.shape_args(ty, &d.slots)?;
                 self.check_operands(
                     s,
                     d.fields.iter().map(|(_, t)| *t),
                     fields.iter().map(|(_, o)| *o),
+                    &indices,
                 )?;
-                Ok((self.fresh()?, self.st.ty(TyNode::Named(*n))))
+                Ok((self.fresh()?, ty))
             }
-            IRVal::Enum(n, v, ops) => {
+            IRVal::Enum(ty, v, ops) => {
+                let ty = *ty;
+                let n = self
+                    .st
+                    .decl_name(ty)
+                    .ok_or("variant of a type without a declaration")?;
                 let d = self
                     .d
-                    .enum_(*n)
-                    .ok_or_else(|| format!("unknown enum {}", self.n(*n)))?;
+                    .enum_(n)
+                    .ok_or_else(|| format!("unknown enum {}", self.n(n)))?;
+                if matches!(self.st.ty_node(ty), TyNode::Indexed(..)) && d.slots.is_empty() {
+                    return Err("an indexed variant requires a generic enum declaration".into());
+                }
                 let (_, tys) = d
                     .variants
                     .iter()
                     .find(|(w, _)| w == v)
-                    .ok_or_else(|| format!("{} has no variant {}", self.n(*n), self.n(*v)))?;
-                self.check_operands(s, tys.iter().copied(), lists.operands(*ops).iter().copied())?;
-                Ok((self.fresh()?, self.st.ty(TyNode::Named(*n))))
+                    .ok_or_else(|| format!("{} has no variant {}", self.n(n), self.n(*v)))?;
+                let indices = self.shape_args(ty, &d.slots)?;
+                self.check_operands(
+                    s,
+                    tys.iter().copied(),
+                    lists.operands(*ops).iter().copied(),
+                    &indices,
+                )?;
+                Ok((self.fresh()?, ty))
             }
             IRVal::Array(ops) => {
                 let ops = lists.operands(*ops);
@@ -2076,7 +2119,9 @@ impl<'a, 'p> Cx<'a, 'p> {
     fn open(&mut self, s: &mut Sym, x: Name, ty: TyId, t: TermId) -> Chk<()> {
         let d = self.d;
         let decl = self.struct_of(ty)?;
-        let mut sibs = Binds::with_capacity(decl.fields.len());
+        let mut sibs = self.shape_args(ty, &decl.slots)?;
+        let start = sibs.len();
+        sibs.reserve(decl.fields.len());
         for (f, _) in &decl.fields {
             sibs.push((*f, self.proj(t, *f)?));
         }
@@ -2088,7 +2133,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                         .import_ty_idx(&d.store, *ft, &mut |y| find(&sibs, y)),
                 )
             } else {
-                FC::Whole(sibs[i].1)
+                FC::Whole(sibs[start + i].1)
             };
             fs.push((*f, c));
         }
@@ -2098,7 +2143,7 @@ impl<'a, 'p> Cx<'a, 'p> {
         }
         for (i, (f, ft)) in decl.fields.iter().enumerate() {
             if d.store.is_perm(ft.0) {
-                s.set_state(Key::Place(IPlace::Field(x, *f)), sibs[i].1);
+                s.set_state(Key::Place(IPlace::Field(x, *f)), sibs[start + i].1);
             }
         }
         s.set_local(x, Content::Opened(fs));
@@ -2405,6 +2450,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 let d = self.d;
                 let ty = local.ty;
                 let decl = self.struct_of(ty)?;
+                let indices = self.shape_args(ty, &decl.slots)?;
                 let sibs: Binds = fs
                     .iter()
                     .filter_map(|(f, c)| match c {
@@ -2424,9 +2470,9 @@ impl<'a, 'p> Cx<'a, 'p> {
                             }
                         }
                         Some(FC::Held(have)) => {
-                            let want = self
-                                .st
-                                .import_ty_idx(&d.store, *ft, &mut |y| find(&sibs, y));
+                            let want = self.st.import_ty_idx(&d.store, *ft, &mut |y| {
+                                find(&indices, y).or_else(|| find(&sibs, y))
+                            });
                             if have != want {
                                 return Err(format!(
                                     "pack {}: field {} holds {}, but {} is needed",
@@ -2456,10 +2502,9 @@ impl<'a, 'p> Cx<'a, 'p> {
                 }
                 for q in &decl.invariants {
                     let goal = self.st.import(&d.store, *q, &mut |y| {
-                        sibs.iter()
-                            .find(|(g, _)| *g == y)
-                            .or_else(|| states.iter().find(|(g, _)| *g == y))
-                            .map(|(_, v)| *v)
+                        find(&indices, y)
+                            .or_else(|| find(&sibs, y))
+                            .or_else(|| find(&states, y))
                     });
                     if !self.provable(&s.facts, goal) {
                         return Err(format!("pack {}: a proof field is not restored", self.n(x)));
@@ -2548,6 +2593,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 let decl = d
                     .enum_(n)
                     .ok_or_else(|| format!("{} is not an enum", self.n(n)))?;
+                let indices = self.shape_args(ty, &decl.slots)?;
                 let mut outs = Vec::new();
                 for IArm {
                     variant,
@@ -2574,7 +2620,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                         }
                         arm.g.push(Local {
                             name: *x,
-                            ty: self.st.import_ty(&d.store, *t),
+                            ty: self.import_shape_ty(*t, &indices),
                             c: Content::Flat(FC::Whole(v)),
                         });
                     }
@@ -3334,7 +3380,7 @@ pub(crate) fn check_program_with_sources(
                 _ => Err("source fact scope: template in an ordinary program".to_string()),
             })
             .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
-        check_prepared(prog, threads, &[], &[], &scoped)
+        check_prepared(prog, threads, &[], &[], &Default::default(), &scoped)
     } else {
         for prepared in crate::generics::prepare::prepare(prog)? {
             let mut scoped = std::collections::BTreeMap::new();
@@ -3356,6 +3402,7 @@ pub(crate) fn check_program_with_sources(
                 threads,
                 &prepared.abstract_types,
                 &prepared.discard_types,
+                &prepared.shape_slots,
                 &scoped,
             )?;
         }
@@ -3368,10 +3415,11 @@ fn check_prepared(
     threads: usize,
     abstract_types: &[crate::syntax::TypeParameter],
     discard_types: &[(String, bool)],
+    shape_slots: &std::collections::BTreeMap<String, Vec<String>>,
     sources: &std::collections::BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
 ) -> Chk<()> {
     crate::generics::declarations::target_widths(prog)?;
-    let d = Decls::with_generic_evidence(prog, abstract_types, discard_types);
+    let d = Decls::with_generic_evidence(prog, abstract_types, discard_types, shape_slots);
     // static.class: a static holds no permission and no linear value
     for (s, sd) in d.statics.iter().zip(&prog.statics) {
         if sd.ty == crate::Ty::Str {

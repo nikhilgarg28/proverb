@@ -2,16 +2,19 @@
 //! once under opaque parameters; call signatures come only from validated
 //! declarations. This is not the representation used for runtime compilation.
 use super::environment::{Environment, Scope};
-use super::substitute::Substitution;
+use super::substitute::{Substitution, index_variables};
 use super::{calls, declarations, matching, termination};
 use crate::syntax::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Result<T> = std::result::Result<T, String>;
 pub(crate) struct Prepared {
     pub program: Program,
     pub abstract_types: Vec<TypeParameter>,
     pub discard_types: Vec<(String, bool)>,
+    /// Formal index binders of private shape declarations. Their values
+    /// come from each type application; they never become part of its name.
+    pub shape_slots: BTreeMap<String, Vec<String>>,
     /// Kept with each generated signature, never guessed from a name/layout.
     pub calls: Vec<(String, CallTarget, calls::ResolvedCall)>,
     pub bodies: Vec<(crate::source_fact_scope::Declaration, usize)>,
@@ -58,21 +61,34 @@ impl Builder<'_> {
         Ok(match &t {
             Ty::Param(_) => rename.ty(&t),
             Ty::Apply(n, args, indices) => {
-                // Fail closed until ShapeView carries explicit slots through
-                // every index substitution. Baking an index into a fresh name
-                // would be unsound, even if the current examples passed.
-                if !indices.is_empty() || args.iter().any(has_indices) {
+                if args.iter().any(has_indices) {
                     return Err(
-                        "indexed generic aggregates require an instantiated shape view".into(),
+                        "an indexed ordinary type argument requires nested shape slots".into(),
                     );
                 }
-                let identity = rename.ty(&t);
+                let mut identity = rename.ty(&t);
+                if let Ty::Apply(_, _, indices) = &mut identity {
+                    indices.clear();
+                }
                 if let Some((_, name)) = self.shapes.iter().find(|(u, _)| *u == identity) {
-                    return Ok(Ty::Named(name.clone()));
+                    return Ok(shape_type(name.clone(), indices));
                 }
                 let name = self.fresh();
                 self.shapes.push((identity, name.clone()));
-                let classes = self.env.classes(scope, &t)?;
+                let slots: Vec<_> = indices.iter().map(|_| self.fresh()).collect();
+                let formal: Vec<_> = slots.iter().cloned().map(Term::Var).collect();
+                // Check the shape under its own slots. The first concrete
+                // application must not donate any particular index evidence
+                // to every use of this shape.
+                let classes = if formal.is_empty() {
+                    self.env.classes(scope, &t)?
+                } else {
+                    self.env
+                        .classes(scope, &Ty::Apply(n.clone(), args.clone(), formal.clone()))?
+                };
+                if !slots.is_empty() {
+                    self.out.shape_slots.insert(name.clone(), slots);
+                }
                 self.out.discard_types.push((name.clone(), classes.discard));
                 if let Some(d) = self
                     .env
@@ -89,7 +105,7 @@ impl Builder<'_> {
                             .map(|p| p.name.clone())
                             .zip(args.clone())
                             .collect(),
-                        indices: d.indices.iter().cloned().zip(indices.clone()).collect(),
+                        indices: d.indices.iter().cloned().zip(formal.clone()).collect(),
                     };
                     let mut definition = d.definition.clone();
                     definition.name = name.clone();
@@ -99,7 +115,17 @@ impl Builder<'_> {
                         .definition
                         .fields
                         .iter()
-                        .map(|(n, t)| Ok((n.clone(), self.ty(scope, rename, &subst.ty(t))?)))
+                        .map(|(n, t)| {
+                            let t = subst.ty(t);
+                            if !matches!(t, Ty::Perm(..)) && has_indices(&t) {
+                                let mut variables = BTreeSet::new();
+                                index_variables(&t, &mut variables);
+                                if d.definition.fields.iter().any(|(field, _)| variables.contains(field)) {
+                                    return Err("a runtime field indexed by a sibling requires dependent runtime field state".into());
+                                }
+                            }
+                            Ok((n.clone(), self.ty(scope, rename, &t)?))
+                        })
                         .collect::<Result<_>>()?;
                     definition.invariants = d
                         .definition
@@ -123,7 +149,7 @@ impl Builder<'_> {
                             .map(|p| p.name.clone())
                             .zip(args.clone())
                             .collect(),
-                        indices: d.indices.iter().cloned().zip(indices.clone()).collect(),
+                        indices: d.indices.iter().cloned().zip(formal).collect(),
                     };
                     let mut definition = d.definition.clone();
                     definition.name = name.clone();
@@ -146,7 +172,7 @@ impl Builder<'_> {
                 } else {
                     return Err(format!("unknown generic aggregate {n}"));
                 }
-                Ty::Named(name)
+                shape_type(name, indices)
             }
             Ty::Assoc(..) => {
                 if has_indices(&t) {
@@ -264,27 +290,28 @@ impl Builder<'_> {
                 gs.clone(),
             ),
             RVal::Construct(t, fs) => {
-                let Ty::Named(n) = self.ty(scope, rename, t)? else {
-                    return Err("construction requires a struct type".into());
-                };
-                RVal::Struct(
-                    n,
-                    fs.iter()
-                        .map(|(n, o)| Ok((n.clone(), self.operand(scope, rename, o)?)))
-                        .collect::<Result<_>>()?,
-                )
+                let t = self.ty(scope, rename, t)?;
+                let fields = fs
+                    .iter()
+                    .map(|(n, o)| Ok((n.clone(), self.operand(scope, rename, o)?)))
+                    .collect::<Result<_>>()?;
+                match t {
+                    Ty::Named(n) => RVal::Struct(n, fields),
+                    t @ Ty::Indexed(..) => RVal::Construct(t, fields),
+                    _ => return Err("construction requires a struct type".into()),
+                }
             }
             RVal::Variant(t, v, os) => {
-                let Ty::Named(n) = self.ty(scope, rename, t)? else {
-                    return Err("a generic variant requires an enum type".into());
-                };
-                RVal::Enum(
-                    n,
-                    v.clone(),
-                    os.iter()
-                        .map(|o| self.operand(scope, rename, o))
-                        .collect::<Result<_>>()?,
-                )
+                let t = self.ty(scope, rename, t)?;
+                let operands = os
+                    .iter()
+                    .map(|o| self.operand(scope, rename, o))
+                    .collect::<Result<_>>()?;
+                match t {
+                    Ty::Named(n) => RVal::Enum(n, v.clone(), operands),
+                    t @ Ty::Indexed(..) => RVal::Variant(t, v.clone(), operands),
+                    _ => return Err("a generic variant requires an enum type".into()),
+                }
             }
             RVal::Use(o) => RVal::Use(self.operand(scope, rename, o)?),
             RVal::Unary(op, o) => RVal::Unary(*op, self.operand(scope, rename, o)?),
@@ -406,6 +433,14 @@ impl Builder<'_> {
         Ok(())
     }
 }
+fn shape_type(name: String, indices: &[Term]) -> Ty {
+    if indices.is_empty() {
+        Ty::Named(name)
+    } else {
+        Ty::Indexed(name, indices.to_vec())
+    }
+}
+
 fn has_indices(t: &Ty) -> bool {
     match t {
         Ty::Apply(_, ts, is) => !is.is_empty() || ts.iter().any(has_indices),
@@ -459,6 +494,7 @@ pub(crate) fn prepare(program: &Program) -> Result<Vec<Prepared>> {
                 program: prepared,
                 abstract_types: vec![],
                 discard_types: vec![],
+                shape_slots: BTreeMap::new(),
                 calls: vec![],
                 bodies: vec![],
             },
