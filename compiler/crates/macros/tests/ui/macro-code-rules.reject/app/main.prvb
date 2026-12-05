@@ -1,0 +1,30 @@
+// Rules of macro values checked where the macro is declared (P0419): a
+// declaration value is not written, a type is not compared, a function's
+// body is not read, code is read only by its source and type, and a name a
+// template declares is its own.
+use macros::{Struct, Fn, Impl, Expr, Type, Items, Stmts};
+
+macro fn rename<S>(s: Struct<S>) -> Impl<S> {
+    s.name = "Other";
+    `impl S {}`
+}
+
+macro fn by_type<S>(s: Struct<S>) -> Impl<S> {
+    let int: Type = `u32`;
+    let mut gs: Items = ``;
+    for f in s.fields { if f.ty == int { gs += `fn one() -> u32 { 1u32 }`; } }
+    `impl S { $gs }`
+}
+
+macro fn by_body(f: Fn) -> Fn {
+    let n = if f.body.source.len() > 10 { "long_" } else { "short_" };
+    `fn $(n + f.name)() {}`
+}
+
+macro fn left(e: Expr<i64>) -> Expr<i64> { e.operands }
+
+macro fn eq_x<S>(s: Struct<S>) -> Impl<S> {
+    let mut body: Stmts = ``;
+    for f in s.fields { body += `if self.$f != other.$f { return false; }`; }
+    `impl S { fn eq_x(&self, other: &Self) -> bool { $body true } }`
+}

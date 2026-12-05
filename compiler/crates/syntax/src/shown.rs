@@ -119,6 +119,25 @@ impl Shown {
     /// The diagnostic with its spans in the written text.
     pub fn diagnostic(&self, d: &Diagnostic) -> Diagnostic {
         let mut d = d.clone();
+        // a variable of a macro (`nꞏv`) that no name is found for is placed
+        // where no template declaring it reaches (`macro.value.var`)
+        let marker = format!("{GENERATED}v");
+        let missing = d
+            .message
+            .strip_prefix("nothing named `")
+            .and_then(|m| m.split('`').next())
+            .and_then(|m| m.strip_suffix(marker.as_str()));
+        if let Some(var) = missing.map(str::to_string) {
+            let ended = d
+                .secondary
+                .iter()
+                .any(|l| l.text.contains("scope has ended"));
+            d.message = if ended {
+                format!("`{var}` is placed outside the template that declares it")
+            } else {
+                format!("`{var}` is placed where it is not declared")
+            };
+        }
         let (primary, by) = self.span(d.primary.span);
         d.primary.span = primary;
         if let Some(name) = by {

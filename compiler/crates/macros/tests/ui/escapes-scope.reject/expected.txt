@@ -10,7 +10,7 @@
 
 fn leakꞏdef(eꞏp0: u32) -> u32 { ({ let tꞏv = (eꞏp0); tꞏv } + tꞏv) }
 == reported
-error[P0100]: nothing named `t` is in scope
+error[P0100]: `t` is placed outside the template that declares it
  --> app/main.prvb:6:27
   |
 5 |     let inner: Expr<u32> = `{ let $t = $e; $t }`;

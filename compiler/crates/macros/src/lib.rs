@@ -22,6 +22,7 @@ pub mod decl;
 pub mod def;
 pub mod literal;
 mod names;
+pub mod place;
 
 use def::{Category, Def, Init, Lit, Macro, ParamKind, Seg, Source, Tail, Template};
 use proverb_syntax::shown::{GENERATED, Piece, Round};
@@ -492,7 +493,11 @@ pub fn expand_package_with(
                     .collect();
                 let held: std::collections::HashSet<String> = helpers.keys().cloned().collect();
                 let pkg = code::package(package, &all, &trial, &held);
-                let found = runner.prepare(package, &pkg);
+                let found: Vec<(usize, Diagnostic)> = runner
+                    .prepare(package, &pkg)
+                    .into_iter()
+                    .map(|(fi, d)| (fi, macro_code_rule(d)))
+                    .collect();
                 // a macro whose code names what is not declared waits, and
                 // so does an item that does, with the macros that call it
                 let mut more = false;
@@ -1956,12 +1961,12 @@ impl State<'_> {
         }
         if m.params
             .iter()
-            .any(|p| matches!(p.kind, ParamKind::Code(..)))
+            .any(|p| p.variadic && matches!(p.kind, ParamKind::Code(..)))
         {
             return Err(Some(not_built(
                 attr,
                 name,
-                "it is used as an attribute and takes code",
+                "it is used as an attribute and takes a variadic parameter of code",
             )));
         }
         let args_text = call.as_deref().unwrap_or(text);
@@ -1975,11 +1980,31 @@ impl State<'_> {
             )));
         }
         let mutable = subject.mutable;
+        let subject_generics: Vec<String> = d.generics.iter().map(|(g, _)| g.clone()).collect();
         let made = self.run_code(m, Some(d), &arg_nodes, args_text, attr)?;
         self.uses += 1;
         let n = self.uses;
         let mut generated = Built::default();
         let mut env: HashMap<String, Value> = HashMap::new();
+        // each code argument written in the attribute, placed as a use's is
+        let options = self.options_of(&m.params).is_some();
+        let positional: Vec<&Node> = arg_nodes
+            .iter()
+            .filter(|a| !(options && option_parts(**a, args_text).is_some()))
+            .collect();
+        for (p, a) in m.params.iter().zip(positional) {
+            if let ParamKind::Code(cat, _) = &p.kind {
+                env.insert(
+                    p.name.clone(),
+                    Value::Arg {
+                        name: p.name.clone(),
+                        kind: ParamKind::Code(*cat, None),
+                        span: a.span(),
+                        text: a.text(args_text).to_string(),
+                    },
+                );
+            }
+        }
         if let Some(b) = body {
             env.insert(
                 code::BODY.into(),
@@ -2002,6 +2027,15 @@ impl State<'_> {
         // each requirement, checked where the code is placed: a call that
         // needs the trait of a value of the type, shown at the type
         let mut checks = Built::default();
+        // under the bounds the generated implementation writes, and no
+        // others (`macro.require`): those of its head, or else the item's
+        // parameters alone
+        let bounds = impl_generics(&generated.text).unwrap_or_else(|| subject_generics.join(", "));
+        let bounds = if bounds.trim().is_empty() {
+            String::new()
+        } else {
+            format!("<{bounds}>")
+        };
         for (k, r) in std::mem::take(&mut self.requires).into_iter().enumerate() {
             // an attribute's use has no expression arguments
             if r.of_arg.is_some() {
@@ -2013,7 +2047,9 @@ impl State<'_> {
                 Some(path) => self::item(&mut checks, &path),
                 None => checks.push(&r.tr),
             }
-            checks.push(&format!(">(x: &T) {{}}\nfn {GENERATED}check{n}x{k}(x: &"));
+            checks.push(&format!(
+                ">(x: &T) {{}}\nfn {GENERATED}check{n}x{k}{bounds}(x: &"
+            ));
             match r.at {
                 Some(at) => checks.copy(&r.ty, at),
                 None => checks.push(&r.ty),
@@ -2191,7 +2227,9 @@ impl State<'_> {
             for (k, a) in args[at..at + take].iter().enumerate() {
                 let i = at + k;
                 one.push(match &p.kind {
-                    ParamKind::Code(Category::Expr, _) => code::Arg::Expr(i),
+                    ParamKind::Code(Category::Expr, _) => {
+                        code::Arg::Expr(i, a.text(text).trim().to_string())
+                    }
                     ParamKind::Code(..) => code::Arg::Code(i),
                     ParamKind::Lit(Lit::Named(t)) => self
                         .literals
@@ -2270,15 +2308,17 @@ impl State<'_> {
         // function's body
         let category = if mutable { Category::Expr } else { m.result };
         let (body, vars) = code::flatten(&made, &names, code.package, category).map_err(|why| {
-            Some(Diagnostic::new(
-                codes::EVALUATION,
+            // a variable placed where it is not declared is the macro's
+            // fault; anything else, this compiler's
+            let message = if why.contains(" is placed ") {
+                format!("`{}`: {why}", m.name)
+            } else {
                 format!(
                     "evaluating `{}` gave code this compiler cannot place: {why}",
                     m.name
-                ),
-                span,
-                "here",
-            ))
+                )
+            };
+            Some(Diagnostic::new(codes::EVALUATION, message, span, "here"))
         })?;
         let at = match &made {
             &code::Code::Template { id, .. } => code.package.templates[id].span,
@@ -2898,6 +2938,58 @@ pub(crate) fn int_value(t: &str, ty: &str) -> Option<String> {
     } else {
         n.to_string()
     })
+}
+
+/// The parameters of the first generic implementation in generated code,
+/// as written between its `impl<` and `>`.
+fn impl_generics(text: &str) -> Option<String> {
+    let at = text.find("impl<")? + "impl<".len();
+    let mut depth = 1;
+    for (i, c) in text[at..].char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(text[at..at + i].trim().trim_end_matches(',').to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A diagnostic of macro code as the rule of macro values it breaks says
+/// it, where it breaks one: a type is not compared (`macro.stage`).
+fn macro_code_rule(d: Diagnostic) -> Diagnostic {
+    // code is read only by its source and type (`macro.value.code`)
+    if d.code.to_string() == "P0203"
+        && let Some(rest) = d.message.strip_prefix('`')
+        && let Some((ty, field)) = rest.split_once("` has no field `")
+        && let Some(head) = ["Expr", "Pat", "Type", "Prop"]
+            .into_iter()
+            .find(|h| ty == *h || ty.starts_with(&format!("{h}<")))
+    {
+        let field = field.trim_end_matches('`');
+        return Diagnostic::new(
+            codes::MACRO_CODE,
+            format!("`{head}` has no field `{field}`"),
+            d.primary.span,
+            "read here",
+        )
+        .note("nothing about the structure of code can be read: an expression gives its `source` and `ty`, a pattern its `source`");
+    }
+    if d.code.to_string() == "P0206" && d.message.contains("for `Type`") {
+        return Diagnostic::new(
+            codes::MACRO_CODE,
+            "a type cannot be inspected when deciding what is generated",
+            d.primary.span,
+            "compared here",
+        )
+        .note("what a macro generates depends on the declaration as written and the arguments of the use, not on what a type is; a requirement on a type is stated with `require`");
+    }
+    d
 }
 
 /// The arguments of an attribute `#[name(args)]` as a call that parses,

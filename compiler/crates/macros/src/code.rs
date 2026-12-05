@@ -58,8 +58,9 @@ pub enum Hole {
 pub enum Arg {
     /// code: the parameter's index
     Code(usize),
-    /// an expression, which also gives its type: the parameter's index
-    Expr(usize),
+    /// an expression, which also gives its type and its source: the
+    /// parameter's index, and the expression as written
+    Expr(usize, String),
     /// an integer of the parameter's type, in decimal
     Int(String),
     Bool(bool),
@@ -593,9 +594,72 @@ fn rewrite(
             .filter(|c| !c.is_token() && !is_pattern(c.kind()) && c.kind() != Kind::Block)
             .collect()
     }
+    // a declaration value is read, not written: a function taken by
+    // `&mut` may have its body assigned and nothing else
+    // (`macro.value.decl`, `macro.use.subject-mut`)
+    if let Some(s) = &m.subject {
+        for n in &all {
+            if n.kind() != Kind::AssignExpr {
+                continue;
+            }
+            let Some(lhs) = n.children().find(|c| !c.is_token()) else {
+                continue;
+            };
+            if lhs.kind() != Kind::FieldExpr {
+                continue;
+            }
+            let root = lhs.text(text).split('.').next().unwrap_or("").trim();
+            let field = lhs.text(text).rsplit('.').next().unwrap_or("").trim();
+            if root != s.name || (s.mutable && s.kind == "Fn" && field == "body") {
+                continue;
+            }
+            out.found.push(
+                Diagnostic::new(
+                    crate::codes::MACRO_CODE,
+                    format!("the {field} of a declaration cannot be assigned"),
+                    lhs.span(),
+                    "assigned here",
+                )
+                .note("a macro reads the declaration it is used on; it adds to it with `add_impl`, and a macro that takes a function by `&mut` may assign its body"),
+            );
+        }
+    }
+    // what is generated does not depend on a function's body
+    // (`macro.stage`): its source and type are not read
+    if let Some(s) = m.subject.as_ref().filter(|s| s.kind == "Fn") {
+        for n in &all {
+            if n.kind() != Kind::FieldExpr {
+                continue;
+            }
+            let t: String = n
+                .text(text)
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            if t == format!("{}.body.source", s.name) || t == format!("{}.body.ty", s.name) {
+                out.found.push(
+                    Diagnostic::new(
+                        crate::codes::MACRO_CODE,
+                        "a function's body cannot be read when deciding what is generated",
+                        n.span(),
+                        "read here",
+                    )
+                    .note("what a macro generates depends on the item as written apart from its body, and on the arguments of the use; the body is placed, not read"),
+                );
+            }
+        }
+    }
     let mut skip_until = 0u32;
     for n in all {
         if n.index() < skip_until {
+            continue;
+        }
+        // `Any`, written, is the index the code package declares
+        if n.kind() == Kind::PathType
+            && n.text(text).trim() == "Any"
+            && let Some(id) = n.child(Kind::PathSeg).and_then(|g| g.child(Kind::Ident))
+        {
+            edits.push((id.span().start, id.span().end, format!("{GENERATED}Any")));
             continue;
         }
         // `Expr` is `Expr<Any>`, and so for the other indexed values of
@@ -659,6 +723,17 @@ fn rewrite(
                 && let Some(d) = check_fragment(fragment, &pieces, n.span())
             {
                 out.found.push(d);
+            }
+            if let Some(name) = unshared(&pieces, &m.names) {
+                out.found.push(
+                    Diagnostic::new(
+                        crate::codes::MACRO_CODE,
+                        format!("`{name}` is not in scope in this template"),
+                        n.span(),
+                        format!("`{name}` used here"),
+                    )
+                    .note("a name a template declares is its own: another template does not see it, even where it is placed; a variable two templates share is a `Var`"),
+                );
             }
             let id = out.templates.len();
             out.templates.push(CodeTemplate {
@@ -852,6 +927,66 @@ fn rewrite(
     }
 }
 
+/// A name a template uses as a variable that it does not declare and that
+/// is not declared where the macro is (`macro.template.hygiene`): read in
+/// the first of the template's categories it parses as.
+fn unshared(pieces: &[String], names: &crate::names::Names) -> Option<String> {
+    let mut body = String::new();
+    for (k, p) in pieces.iter().enumerate() {
+        if k > 0 {
+            body.push_str(&format!("{GENERATED}s{k}"));
+        }
+        body.push_str(p);
+    }
+    let wrappers = [
+        (format!("fn {GENERATED}() {{ ("), ") }"),
+        (format!("fn {GENERATED}() {{"), "}"),
+        (String::new(), ""),
+        (format!("impl {GENERATED} {{"), "}"),
+        (format!("fn {GENERATED}() {{ match () {{"), "} }"),
+    ];
+    for (before, after) in wrappers {
+        let text = format!("{before}{body}{after}");
+        let parsed = proverb_syntax::parse(&text);
+        if !parsed.diags.is_empty() {
+            continue;
+        }
+        let mut bound: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut used: Vec<String> = Vec::new();
+        def::walk(parsed.tree.root(), &mut |n: Node| match n.kind() {
+            Kind::IdentPat | Kind::Param => {
+                if let Some(id) = n.child(Kind::Ident) {
+                    bound.insert(id.text(&text).to_string());
+                }
+            }
+            Kind::PathExpr => {
+                let segs: Vec<Node> = n.children().filter(|c| c.kind() == Kind::PathSeg).collect();
+                if let [seg] = segs.as_slice()
+                    && let Some(id) = seg.child(Kind::Ident)
+                {
+                    used.push(id.text(&text).to_string());
+                }
+            }
+            _ => {}
+        });
+        const PRIMITIVE: &[&str] = &[
+            "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
+            "bool", "char", "str", "f32", "f64",
+        ];
+        return used.into_iter().find(|u| {
+            u.chars()
+                .next()
+                .is_some_and(|c| c.is_lowercase() || c == '_')
+                && u != "self"
+                && !PRIMITIVE.contains(&u.as_str())
+                && !u.starts_with(GENERATED)
+                && !bound.contains(u)
+                && names.path_of(u).is_none()
+        });
+    }
+    None
+}
+
 /// A template of a fragment that does not parse as one, where it is
 /// written; its splices are names for the check.
 fn check_fragment(fragment: &str, pieces: &[String], span: Span) -> Option<Diagnostic> {
@@ -865,6 +1000,7 @@ fn check_fragment(fragment: &str, pieces: &[String], span: Span) -> Option<Diagn
         "Elems" => ("an element", "fn \u{A78F}() { [", "] }"),
         "Params" => ("a parameter", "fn \u{A78F}(", ") {}"),
         "Args" => ("an argument", "fn \u{A78F}() { \u{A78F}(", ") }"),
+        "Generics" => ("a generic parameter", "fn \u{A78F}<", ">() {}"),
         _ => return None,
     };
     let mut body = String::new();
@@ -917,7 +1053,7 @@ const INDEXED: &[&str] = &[
 
 /// The types of fragments: a repeated position of the grammar.
 const FRAGMENTS: &[&str] = &[
-    "Stmts", "Items", "Fields", "Inits", "Variants", "Arms", "Elems", "Params", "Args",
+    "Stmts", "Items", "Fields", "Inits", "Variants", "Arms", "Elems", "Params", "Args", "Generics",
 ];
 
 fn is_pattern(k: Kind) -> bool {
@@ -976,7 +1112,7 @@ fn prelude(most: usize) -> String {
     let mut s = String::new();
     // an expression gives its type (`macro.value.code`)
     s.push_str(&format!(
-        "#[derive(Copy)]\npub(mod) struct Expr<T> {{ {GENERATED}h: u64, pub(mod) ty: Type }}\n"
+        "#[derive(Copy)]\npub(mod) struct Expr<T> {{ {GENERATED}h: u64, pub(mod) ty: Type, pub(mod) source: str }}\n"
     ));
     for t in ["Pat", "Var"] {
         s.push_str(&format!(
@@ -985,7 +1121,7 @@ fn prelude(most: usize) -> String {
     }
     for t in [
         "Type", "Prop", "Stmts", "Items", "Fields", "Inits", "Variants", "Arms", "Elems", "Params",
-        "Args",
+        "Args", "Generics",
     ] {
         s.push_str(&format!(
             "#[derive(Copy)]\npub(mod) struct {t} {{ {GENERATED}h: u64 }}\n"
@@ -1009,13 +1145,15 @@ fn prelude(most: usize) -> String {
     ));
     s.push_str(
         "#[derive(Copy)] pub(mod) struct Field<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) attrs: Attrs }\n\
-         #[derive(Copy)] pub(mod) struct Variant<S> { pub(mod) name: str, pub(mod) fields: ConstArray<Field<S>>, pub(mod) attrs: Attrs }\n\
-         #[derive(Copy)] pub(mod) struct Struct<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) fields: ConstArray<Field<S>>, pub(mod) attrs: Attrs, pub(mod) \u{A78F}h: u64 }\n\
-         #[derive(Copy)] pub(mod) struct Enum<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) variants: ConstArray<Variant<S>>, pub(mod) attrs: Attrs, pub(mod) \u{A78F}h: u64 }\n\
+         #[derive(Copy)] pub(mod) struct Variant<S> { pub(mod) name: str, pub(mod) fields: ConstArray<Field<S>>, pub(mod) attrs: Attrs, pub(mod) \u{A78F}of: str }\n\
+         #[derive(Copy)] pub(mod) struct Binding { pub(mod) pat: Pat<\u{A78F}Any>, pub(mod) fields: ConstArray<Expr<\u{A78F}Any>> }\n\
+         impl<S> Variant<S> { pub(mod) fn bind(&self) -> Binding { loop {} } }\n\
+         #[derive(Copy)] pub(mod) struct Struct<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) fields: ConstArray<Field<S>>, pub(mod) attrs: Attrs, pub(mod) generics: ConstArray<Type>, pub(mod) \u{A78F}h: u64 }\n\
+         #[derive(Copy)] pub(mod) struct Enum<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) variants: ConstArray<Variant<S>>, pub(mod) attrs: Attrs, pub(mod) generics: ConstArray<Type>, pub(mod) \u{A78F}h: u64 }\n\
          #[derive(Copy)] pub(mod) struct Param { pub(mod) name: str, pub(mod) ty: Type, pub(mod) attrs: Attrs }\n\
          #[derive(Copy)] pub(mod) struct Sig { pub(mod) \u{A78F}h: u64 }\n\
          impl Sig { pub(mod) fn named(&self, name: str) -> Sig { loop {} } pub(mod) fn args(&self) -> Args { loop {} } }\n\
-         #[derive(Copy)] pub(mod) struct Fn { pub(mod) name: str, pub(mod) params: ConstArray<Param>, pub(mod) attrs: Attrs, pub(mod) sig: Sig, pub(mod) body: Expr<\u{A78F}Any>, pub(mod) \u{A78F}h: u64 }\n\
+         #[derive(Copy)] pub(mod) struct Fn { pub(mod) name: str, pub(mod) params: ConstArray<Param>, pub(mod) attrs: Attrs, pub(mod) generics: ConstArray<Type>, pub(mod) sig: Sig, pub(mod) body: Expr<\u{A78F}Any>, pub(mod) \u{A78F}h: u64 }\n\
          impl<S> Struct<S> { pub(mod) fn add_impl(&mut self, i: Impl<S>) { loop {} } }\n\
          impl<S> Enum<S> { pub(mod) fn add_impl(&mut self, i: Impl<S>) { loop {} } }\n",
     );
@@ -1025,6 +1163,8 @@ fn prelude(most: usize) -> String {
          pub(mod) fn get<A>(&self) -> A { loop {} }\n\
          }\n\
          impl<T> ConstArray<T> {\n\
+         pub(mod) fn new() -> ConstArray<T> { loop {} }\n\
+         pub(mod) fn concat(&self, other: ConstArray<T>) -> ConstArray<T> { loop {} }\n\
          pub(mod) fn len(&self) -> usize { loop {} }\n\
          pub(mod) fn is_empty(&self) -> bool { loop {} }\n\
          }\n",
@@ -1062,6 +1202,10 @@ pub fn flatten(
     package: &CodePackage,
     category: Category,
 ) -> Result<(String, Vec<(String, String)>), String> {
+    // each variable is placed where a template declaring it reaches
+    let mut declared = std::collections::HashSet::new();
+    binders(code, package, &mut declared);
+    scoped(code, package, &mut Vec::new(), &declared)?;
     let mut text = String::new();
     let mut vars: Vec<(String, String)> = Vec::new();
     let mut names = Vec::new();
@@ -1069,6 +1213,97 @@ pub fn flatten(
         code, params, package, &mut text, &mut vars, &mut names, true,
     )?;
     Ok((place_names(&text, &names, category), vars))
+}
+
+/// The variables a template declares: those placed where a variable is
+/// declared (`let $v`, a parameter `$v: T`, `for $v`, `|$v|`).
+fn declares(id: usize, holes: &[Hole], package: &CodePackage) -> Vec<usize> {
+    let Some(t) = package.templates.get(id) else {
+        return Vec::new();
+    };
+    holes
+        .iter()
+        .enumerate()
+        .filter_map(|(k, h)| match h {
+            Hole::Code(Code::Var(x))
+                if matches!(
+                    crate::place::position(&t.pieces, k),
+                    crate::place::Position::Binder(_)
+                ) =>
+            {
+                Some(*x)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every variable declared anywhere in the code.
+fn binders(c: &Code, package: &CodePackage, out: &mut std::collections::HashSet<usize>) {
+    match c {
+        Code::Template { id, holes, .. } => {
+            out.extend(declares(*id, holes, package));
+            for h in holes {
+                if let Hole::Code(c) = h {
+                    binders(c, package, out);
+                }
+            }
+        }
+        Code::Seq(cs) => {
+            for c in cs {
+                binders(c, package, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether each variable is placed inside a template that declares it, or
+/// after a statement that does in the same sequence (`macro.value.var`).
+fn scoped(
+    c: &Code,
+    package: &CodePackage,
+    scope: &mut Vec<usize>,
+    declared: &std::collections::HashSet<usize>,
+) -> Result<(), String> {
+    let name = |x: usize| package.vars.get(x).cloned().unwrap_or_default();
+    match c {
+        Code::Var(x) if !scope.contains(x) => Err(if declared.contains(x) {
+            format!(
+                "`{}` is placed outside the template that declares it",
+                name(*x)
+            )
+        } else {
+            format!("`{}` is placed where it is not declared", name(*x))
+        }),
+        Code::Template { id, holes, .. } => {
+            let own = declares(*id, holes, package);
+            let mark = scope.len();
+            scope.extend(own.iter().copied());
+            for h in holes {
+                match h {
+                    Hole::Code(Code::Var(x)) if own.contains(x) => {}
+                    Hole::Code(c) => scoped(c, package, scope, declared)?,
+                    _ => {}
+                }
+            }
+            scope.truncate(mark);
+            Ok(())
+        }
+        Code::Seq(cs) => {
+            let mark = scope.len();
+            for c in cs {
+                scoped(c, package, scope, declared)?;
+                // a statement's declarations reach those after it
+                if let Code::Template { id, holes, .. } = c {
+                    scope.extend(declares(*id, holes, package));
+                }
+            }
+            scope.truncate(mark);
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Each name placed in `text`, marked `ꞏn<k>ꞏ`, as an identifier where a
