@@ -591,3 +591,9 @@ mutable match. Releasing each hold restores its latest value to its
 immediate parent. A typed postcondition about the old value fails after
 a write, and a proof cannot read the parent while the child holds it.
 Projected mutable payloads and loop-carried exclusive holds remain open.
+
+By-value Boolean, integer and character matches can use an ordinary binding
+as a catch-all arm. It receives the value captured before guards ran. A
+successful guard can update its own mutable binding for the selected body.
+A failed guard keeps its writes to outer locals, and the next arm binds the
+original value. Binding an explicitly borrowed scalar place remains open.

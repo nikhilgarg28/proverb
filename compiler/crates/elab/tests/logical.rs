@@ -5447,6 +5447,26 @@ fn a_nested_value_binding_checks_the_actual_payload_and_guarded_copy_evidence() 
 }
 
 #[test]
+fn a_scalar_arm_binding_keeps_its_value_when_the_scrutinee_is_overwritten() {
+    let source = include_str!("scalar-arm-bindings.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let capture = core
+        .program
+        .fns
+        .iter()
+        .find(|f| f.name == "capture")
+        .unwrap();
+    assert!(capture.typed_postcondition.is_some());
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, stale) = elaborate(&source.replace("prove(saved === before)", "prove(saved === n)"));
+    assert!(
+        stale.contains("error[P0312]: cannot prove `(saved === n)`"),
+        "{stale}"
+    );
+}
+
+#[test]
 fn guarded_payloads_retain_their_match_time_identity() {
     let source = include_str!("guard-binding-isolation.prvb");
     let (_, diagnostics) = elaborate(&source.replace(
