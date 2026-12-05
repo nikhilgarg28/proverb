@@ -194,6 +194,9 @@ each path. Primitive comparisons in a guard read the current operand values,
 including writes to disjoint fields. Releasing an unchanged field projection
 can restore the original record model across a failed guard. Packing requires
 every field to be available on that path.
+Scalar implications in requirements, guarantees and local proofs use typed
+certificates. A failed comparison can prove a conditional guarantee when
+the implication's premise contradicts the observed result.
 Typed element models, enum branches within an open edit and ordered binds
 through temporary accessors remain open.
 

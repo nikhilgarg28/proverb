@@ -1707,7 +1707,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         if proverb_resolve::names::PLANNED[i as usize].0 == "False")
     };
     let logical_use = |n: Node<'_>| {
-        if typed_capture(n, resolved, f.file, &shared_model_eq) {
+        if typed_formula(n, resolved, f.file, &shared_model_eq) {
             return true;
         }
         let span = n.span();
@@ -1783,7 +1783,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     }) {
         return true;
     }
-    fn typed_capture(
+    fn typed_formula(
         n: Node<'_>,
         resolved: &Resolved,
         file: FileId,
@@ -1792,10 +1792,11 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         if n.kind() == K::FnItem || (n.kind() == K::BinExpr && shared(n)) {
             return false;
         }
-        capture_form(resolved, file, n) == Some("model")
+        (n.kind() == K::BinExpr && n.child(K::Implies).is_some())
+            || capture_form(resolved, file, n) == Some("model")
             || n.children()
                 .filter(|n| !n.is_token())
-                .any(|n| typed_capture(n, resolved, file, shared))
+                .any(|n| typed_formula(n, resolved, file, shared))
     }
     // An equality between aggregate/generic captures must use their real model
     // types even when there is no explicit proof statement in the body. Routing
@@ -1813,14 +1814,13 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         any_descendant(clause, &mut |n| {
             matches!(n.kind(), K::SnapExpr | K::FinalExpr)
                 || n.kind() == K::BinExpr
-                    && ((n.child(K::Lt).is_some() && n.child(K::Implies).is_some())
-                        || (has_model
-                            && n.child(K::EqEqEq).is_some()
-                            && !shared_model_eq(n)
-                            && children(n)
-                                .into_iter()
-                                .filter_map(|n| capture_ty(n, false))
-                                .any(requires_model)))
+                    && has_model
+                    && n.child(K::EqEqEq).is_some()
+                    && !shared_model_eq(n)
+                    && children(n)
+                        .into_iter()
+                        .filter_map(|n| capture_ty(n, false))
+                        .any(requires_model)
         })
     };
     if decl.child(K::Needs).is_some_and(|needs| {
@@ -1834,7 +1834,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     let Some(gives) = decl.child(K::Gives) else {
         return false;
     };
-    if typed_relation(gives) || typed_capture(gives, resolved, f.file, &shared_model_eq) {
+    if typed_relation(gives) || typed_formula(gives, resolved, f.file, &shared_model_eq) {
         return true;
     }
     let span = gives.span();
