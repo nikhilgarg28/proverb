@@ -573,7 +573,7 @@ def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
     Chk (Term × Ty × Sym × Aux × List Term) := do
   let some d := instantiated.orElse (fun _ => env.prog.fn? f) | err s!"unknown function {f}"
   if (d.typedPostcondition.bind (·.requirement)).isSome &&
-      (env.fn.typedPostcondition.isNone || env.fn.body.any containsTypedLoop) then
+      env.fn.typedPostcondition.isNone then
     err "call requires a checked typed requirement certificate"
   if d.resourceStep != (kind == .resourceStep) then
     err "an erased resource step must call a resource-step declaration"
@@ -1514,9 +1514,9 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
   for (f,mayOmitBody) in free.map (·,false) ++ declared.map (fun m => (m.definition,true)) ++
       supplied.map (fun m => (m.definition,false)) do
     if (f.typedPostcondition.bind (·.requirement)).isSome then
-      unless f.linkage == .internal && (mayOmitBody || f.body.isSome) && !f.body.any containsTypedLoop &&
+      unless f.linkage == .internal && (mayOmitBody || f.body.isSome) &&
           f.trusted.isNone && f.intrinsic.isNone && !f.resourceStep do
-        err "typed requirements need a checked internal loop-free declaration"
+        err "typed requirements need a checked internal declaration"
   for f in free do
     if (f.typedPostcondition.bind (·.requirement)).isSome && (prog.isEnter f.name || prog.isExit f.name) then
       err "typed requirements on scope entry or exit require a scope certificate"

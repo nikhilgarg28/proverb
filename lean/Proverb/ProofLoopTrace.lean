@@ -182,7 +182,9 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
           let fact := apply (shift 1 condition) (arguments.map (shift 1) ++ [.bound 0])
           let binders := first ++ [{origin := .ordinary (.callGuarantee path),domain := fact}]
           let report ← after (next.shift 1) binders (inputs.map (shift 2)) (shift 2 post) (shiftFrames 2 frames)
-          pure (report.introduce [resultType,fact])
+          let tail := report.introduce [resultType,fact]
+          let required ← TypedPostcondition.requirementAt program context state.models state.evidence contract arguments
+          pure (required.elim tail fun r => together {goal := r} tail)
       | .drop (.loc name) => do
         unless state.types.lookup name |>.isSome do throw "proof loop trace: unknown disposed place"
         after (state.assign name none) telescope inputs post frames
@@ -294,7 +296,14 @@ def derive (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : List Fn
     ({origin := .ordinary (.parameter p.name p.ty),domain} : Binder)
   let telescope := genericBinders ++ evidenceBinders ++ inputsBinders
   let condition ← TypedPostcondition.predicateInScope program {parameters,bounds} state.models state.evidence post post.condition
-  let report ← analyze requested program {parameters,bounds} state telescope inputs condition [] [([],some code)]
+  let required ← TypedPostcondition.requirementAt program {parameters,bounds} state.models state.evidence post inputs
+  let report ← match required with
+    | none => analyze requested program {parameters,bounds} state telescope inputs condition [] [([],some code)]
+    | some r => do
+      let binder : Binder := {origin := .ordinary .entryRequirement,domain := r}
+      let inner ← analyze requested program {parameters,bounds} (state.shift 1) (telescope ++ [binder])
+        (inputs.map (shift 1)) (shift 1 condition) [] [([],some code)]
+      pure (inner.introduce [r])
   let report := report.introduce (telescope.map (·.domain))
   let (conditionType,ordinary) ← ProofLoop.obligation f post functions parameters genericFns program bounds
   unless report.goal == ordinary do throw "proof loop trace: metadata erasure changed the ordinary obligation"

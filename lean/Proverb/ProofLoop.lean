@@ -431,7 +431,8 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
       let condition ← TypedPostcondition.predicateInScope program context state.models state.evidence contract contract.condition
       let fact := apply (shift 1 condition) (arguments.map (shift 1) ++ [.bound 0])
       let goal ← body program context (next.shift 1) (inputs.map (shift 2)) (shift 2 post) (shiftFrames 2 frames) rest
-      return .pi resultType (.pi fact goal)
+      let required ← TypedPostcondition.requirementAt program context state.models state.evidence contract arguments
+      return required.elim (.pi resultType (.pi fact goal)) (fun r => conjunction r (.pi resultType (.pi fact goal)))
   | .drop (.loc name) :: rest => do
     unless state.types.lookup name |>.isSome do throw "proof loop: unknown disposed place"
     body program context (state.assign name none) inputs post frames rest
@@ -519,7 +520,8 @@ def obligation (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : Lis
   let condition ← TypedPostcondition.predicateInScope program {parameters,bounds} state.models state.evidence post post.condition
   let goal ← body program {parameters,bounds} state inputs condition [] [code]
   let close (term : Term) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi term)
-  return (close (.pi result (.sort 0)),close goal)
+  let required ← TypedPostcondition.requirementAt program {parameters,bounds} state.models state.evidence post inputs
+  return (close (.pi result (.sort 0)),close (required.elim goal (fun r => .pi r (shift 1 goal))))
 
 /-- Check this certificate after ordinary core admission has independently
 validated runtime ownership/types and every supplied callee declaration and
@@ -532,6 +534,7 @@ def check (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (program : Program := {}) (bounds : List TraitApplication := []) : Except String Unit := do
   let (conditionType,goal) ← obligation f post functions parameters genericFns program bounds
   let program := {program with fns := functions,genericFns}
+  TypedPostcondition.checkRequirement env definitions program f parameters bounds post
   let scope ← LogicalWitness.scope program parameters bounds
   let condition ← TypedPostcondition.predicateInScope program {parameters,bounds} scope.models scope.evidence post post.condition
   let proofPost := match post.proofArguments with

@@ -183,7 +183,7 @@ def predicateInScope (program : Program) (context : Generics.Scope) (models : Mo
     (post : Proverb.TypedPostcondition) (term : LTerm) : Except String LTerm :=
   applyEvidence program context models evidence post term
 
-private def requirementAt (p : Program) (context : Generics.Scope) (models : Models)
+def requirementAt (p : Program) (context : Generics.Scope) (models : Models)
     (evidence : Evidence) (post : Proverb.TypedPostcondition) (arguments : List LTerm) :
     Except String (Option LTerm) := do
   let some predicate := post.requirement | return none
@@ -347,7 +347,7 @@ def representedContractScope (program : Program) (f : FnDecl) (parameters : List
   unless (finalParameters f).isEmpty do throw "typed loop: mutable final models are not represented"
   contractScope program f parameters bounds
 
-private def checkRequirement (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+def checkRequirement (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (p : Program) (f : FnDecl) (parameters : List TypeParameter) (bounds : List TraitApplication)
     (post : Proverb.TypedPostcondition) : Except String Unit := do
   if let some predicate := post.requirement then

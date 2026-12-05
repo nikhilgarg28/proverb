@@ -1293,11 +1293,6 @@ pub(crate) fn check_requirement_coverage(program: &crate::Program) -> Result<()>
                 f.name
             ));
         }
-        if f.body.as_ref().is_some_and(loops::contains_loop) {
-            return Err(
-                "typed requirements: loop calls need a requirement-aware certificate".into(),
-            );
-        }
     }
     Ok(())
 }
