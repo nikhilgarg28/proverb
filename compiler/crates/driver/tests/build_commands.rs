@@ -605,7 +605,7 @@ fn help_and_invalid_options() {
 #[test]
 fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
-    for page in ["P0902", "P0903", "P0904"] {
+    for page in ["P0902", "P0903", "P0904", "P0905"] {
         success(w.run(&["explain", page]));
         let text = fs::read_to_string(root().join(format!("diagnostics/{page}.md"))).unwrap();
         let mut examples = 0;
@@ -3382,4 +3382,228 @@ mod tests {
         assert_eq!(events(&empty)[0]["event"], "built");
         assert_eq!(events(&empty)[0]["selected"], 0);
     }
+}
+
+#[test]
+fn dependency_trust_checks_each_edge_before_reusing_a_build() {
+    let w = Workspace::new();
+    for name in ["app", "sensors", "board_hal"] {
+        fs::create_dir_all(w.0.join(name).join("src")).unwrap();
+    }
+    w.write(
+        "app/src/lib.prvb",
+        "pub fn sample() -> u32 { sensors::sample() }",
+    );
+    w.write(
+        "sensors/src/lib.prvb",
+        "pub fn sample() -> u32 { board_hal::sample() }",
+    );
+    let leaf = |source, version: &str| {
+        w.write(
+            "board_hal/Proverb.toml",
+            format!("[package]\nname = \"board_hal\"\nversion = {version:?}\n"),
+        );
+        w.write("board_hal/src/lib.prvb", source);
+    };
+    let app = |trusted: &str| {
+        w.write(
+            "app/Proverb.toml",
+            format!(
+                "[package]\nname = \"app\"\n[dependencies]\nsensors = {{path = \"../sensors\"{trusted}}}"
+            ),
+        );
+    };
+    let sensors = |trusted: &str| {
+        w.write(
+            "sensors/Proverb.toml",
+            format!(
+                "[package]\nname = \"sensors\"\nversion = \"2.0.0\"\n[dependencies]\nboard_hal = {{path = \"../board_hal\"{trusted}}}"
+            ),
+        );
+    };
+    let check = || w.run(&["check", "app", "--json"]);
+    let trust_error = |output: Output, owner: &str, message: &str| {
+        assert!(!output.status.success());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["code"], "P0905", "{report}");
+        assert!(
+            report["file"].as_str().unwrap().ends_with(owner),
+            "{report}"
+        );
+        let reason = report["message"].as_str().unwrap();
+        for detail in [message, "app -> sensors -> board_hal", "clock"] {
+            assert!(reason.contains(detail), "{reason}");
+        }
+    };
+    let clean = "pub fn sample() -> u32 { 42u32 }";
+    let trusted = r#"
+use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+pub fn sample() -> u32 { 42u32 }
+"#;
+    app("");
+    sensors("");
+    leaf(clean, "1.4.2");
+    success(check());
+
+    leaf(trusted, "1.4.2");
+    trust_error(check(), "app/Proverb.toml", "[dependencies].sensors");
+    app(", trusted = \"=2.0.0\"");
+    trust_error(check(), "sensors/Proverb.toml", "[dependencies].board_hal");
+    sensors(", trusted = \"=1.4.2\"");
+    success(check());
+    let warm = success(w.run(&["check", "app", "--timings"]));
+    assert_reuse(&warm, "frontend", 1, 0);
+
+    leaf(trusted, "1.4.3");
+    trust_error(check(), "sensors/Proverb.toml", "resolved version 1.4.3");
+    sensors(", trusted = \">=1.4.2, <1.5.0\"");
+    success(check());
+    success(w.run(&["check", "app", "--frozen"]));
+
+    app("");
+    trust_error(check(), "app/Proverb.toml", "[dependencies].sensors");
+    app(", trusted = \"=2.0.0\"");
+    w.write("board_hal/Proverb.toml", "[package]\nname = \"board_hal\"");
+    trust_error(check(), "sensors/Proverb.toml", "no version");
+}
+
+#[test]
+fn trust_approvals_follow_active_optional_edges_and_cannot_come_from_workspace_defaults() {
+    let w = Workspace::new();
+    for name in ["app", "hal", "alternate"] {
+        fs::create_dir_all(w.0.join(name).join("src")).unwrap();
+    }
+    w.write(
+        "Proverb.toml",
+        "[workspace]\nmembers = [\"app\", \"hal\"]\n[workspace.dependencies]\nhal = {path = \"hal\"}",
+    );
+    w.write(
+        "app/Proverb.toml",
+        "[package]\nname=\"app\"\n[dependencies]\nhal={workspace=true, optional=true}\n[features]\nuse_hal=[\"dep:hal\"]",
+    );
+    w.write("app/src/lib.prvb", "pub fn run() {}");
+    w.write(
+        "hal/Proverb.toml",
+        "[package]\nname=\"hal\"\nversion=\"1.4.2\"\n[features]\nforeign=[]",
+    );
+    w.write(
+        "hal/src/lib.prvb",
+        r#"
+#[cfg(feature = "foreign")]
+mod runtime {
+    use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+}
+pub fn run() {}
+"#,
+    );
+    success(w.run(&["check", "-p", "app", "--threads", "1"]));
+    success(w.run(&["check", "-p", "app", "--features", "use_hal"]));
+    success(w.run(&["add", "-p", "app", "hal", "-F", "foreign"]));
+    success(w.run(&["check", "-p", "app"]));
+    let missing = w.run(&["check", "-p", "app", "--features", "use_hal"]);
+    assert!(
+        !missing.status.success() && text(&missing).contains("P0905"),
+        "{}",
+        text(&missing)
+    );
+    success(w.run(&["add", "-p", "app", "hal", "--trusted", "^1.4"]));
+    success(w.run(&["check", "-p", "app", "--features", "use_hal"]));
+
+    // Retargeting an alias must not carry over approval for a different package.
+    w.write(
+        "alternate/Proverb.toml",
+        "[package]\nname=\"alternate\"\nversion=\"1.4.2\"\n[features]\nforeign=[]",
+    );
+    w.write(
+        "alternate/src/lib.prvb",
+        fs::read(w.0.join("hal/src/lib.prvb")).unwrap(),
+    );
+    success(w.run(&["add", "-p", "app", "--path", "alternate", "--rename", "hal"]));
+    let manifest = fs::read_to_string(w.0.join("app/Proverb.toml")).unwrap();
+    assert!(!manifest.contains("trusted"), "{manifest}");
+    let missing = w.run(&["check", "-p", "app", "--features", "use_hal"]);
+    assert!(
+        !missing.status.success() && text(&missing).contains("P0905"),
+        "{}",
+        text(&missing)
+    );
+
+    w.write(
+        "Proverb.toml",
+        "[workspace]\nmembers=[\"app\",\"hal\"]\n[workspace.dependencies]\nhal={path=\"hal\", trusted=\"=1.4.2\"}",
+    );
+    w.write(
+        "app/Proverb.toml",
+        "[package]\nname=\"app\"\n[dependencies]\nhal={workspace=true}",
+    );
+    let invalid = w.run(&["check", "-p", "app"]);
+    assert!(!invalid.status.success() && text(&invalid).contains("member's dependency entry"));
+}
+
+#[test]
+fn dependency_trust_is_enforced_for_run_and_for_test_only_edges() {
+    let w = Workspace::new();
+    fs::create_dir_all(w.0.join("app/src")).unwrap();
+    fs::create_dir_all(w.0.join("hal/src")).unwrap();
+    w.write(
+        "hal/Proverb.toml",
+        "[package]\nname=\"hal\"\nversion=\"1.4.2\"",
+    );
+    w.write(
+        "hal/src/lib.prvb",
+        r#"
+use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+pub fn value() -> u32 { 42u32 }
+"#,
+    );
+    w.write("app/src/main.prvb", "fn main() {}");
+    w.write(
+        "app/src/lib.prvb",
+        "#[test] fn test_value() { assert(hal::value() == 42u32); }",
+    );
+    let manifest = |table: &str, approval: &str| {
+        w.write(
+            "app/Proverb.toml",
+            format!("[package]\nname=\"app\"\n[{table}]\nhal={{path=\"../hal\"{approval}}}"),
+        );
+    };
+    manifest("dev-dependencies", "");
+    success(w.run(&["check", "app", "--lib"]));
+    let missing = w.run(&[
+        "test",
+        "--manifest-path",
+        "app/Proverb.toml",
+        "--lib",
+        "--no-run",
+    ]);
+    assert!(!missing.status.success() && text(&missing).contains("[dev-dependencies].hal"));
+    manifest("dev-dependencies", ", trusted = \"=1.4.2\"");
+    success(w.run(&["test", "--manifest-path", "app/Proverb.toml", "--lib"]));
+
+    w.write(
+        "app/src/main.prvb",
+        "fn main() { assert(hal::value() == 42u32); }",
+    );
+    manifest("dependencies", "");
+    let missing = w.run(&["run", "app", "--bin", "app"]);
+    assert!(!missing.status.success() && text(&missing).contains("P0905"));
+    manifest("dependencies", ", trusted = \"=1.4.2\"");
+    success(w.run(&["run", "app", "--bin", "app"]));
+
+    // Approval cannot supply a foreign runtime binding.
+    w.write(
+        "hal/src/lib.prvb",
+        r#"
+use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+pub fn value() -> u32 { if clock() == 0i64 { 0u32 } else { 42u32 } }
+"#,
+    );
+    let unsupported = w.run(&["check", "app", "--bin", "app"]);
+    assert!(
+        !unsupported.status.success()
+            && text(&unsupported)
+                .contains("a trusted C import without a validated runtime binding"),
+        "{}",
+        text(&unsupported),
+    );
 }

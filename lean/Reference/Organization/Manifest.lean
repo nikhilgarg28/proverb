@@ -197,4 +197,29 @@ def patchEligible (releaseRange : Bool) (required offered : String) (versionMatc
 
 def preferEqualVersionPatch (original replacement : String) : Bool := original == replacement
 
+/-- One edge of the selected crate graph. Version matching is supplied
+by the manifest version solver. Implicit edges stay within one package. -/
+structure TrustEdge where
+  source : String
+  target : String
+  implicit : Bool := false
+  approved : Bool := false
+  deriving Repr
+
+/-- A path to source that declares a trusted assumption. The graph is finite;
+a path to a declaration, when one exists, can be chosen without a cycle. -/
+def trustPath (seeds : List String) (edges : List TrustEdge) (root : String)
+    (fuel : Nat) : Option (List String) :=
+  if seeds.contains root then some [root] else
+  match fuel with
+  | 0 => none
+  | n + 1 => (edges.filter (·.source == root)).findSome? fun edge =>
+      (trustPath seeds edges edge.target n).map (root :: ·)
+
+def unapprovedTrustEdges (seeds : List String) (edges : List TrustEdge) :
+    List (String × String × List String) :=
+  edges.filterMap fun edge =>
+    if edge.implicit || edge.approved then none else
+    (trustPath seeds edges edge.target edges.length).map (edge.source, edge.target, ·)
+
 end Reference.Organization

@@ -1,6 +1,7 @@
 mod build;
 mod build_options;
 mod cache;
+mod dependency_trust;
 mod feature_report;
 mod manifest;
 mod package_graph;

@@ -187,7 +187,7 @@ struct ManifestSources {
 fn read_manifest_sources(
     options: &Options,
     package: &PackageInput<'_>,
-    units: Vec<&crate::manifest::Selected>,
+    graph: &crate::package_graph::Reachable<'_>,
     timings: &mut Timings,
     protected: &mut Vec<PathBuf>,
 ) -> Result<ManifestSources> {
@@ -199,7 +199,8 @@ fn read_manifest_sources(
     protected.extend(inputs.iter().cloned());
     let mut parse_reused = 0;
     let mut parse_recomputed = 0;
-    for (index, selected) in units.into_iter().enumerate() {
+    let mut trusted = Vec::with_capacity(graph.units.len());
+    for (index, selected) in graph.units.iter().enumerate() {
         let dir = selected
             .manifest
             .parent()
@@ -221,6 +222,7 @@ fn read_manifest_sources(
                 )
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
+        trusted.push(crate::dependency_trust::Declaration::first(&crate_input));
         if index == 0 && options.test_build {
             report_wrappers = crate::testing::add_report_wrappers(&mut crate_input)?;
         }
@@ -242,6 +244,9 @@ fn read_manifest_sources(
         sources.push(crate_input.source);
     }
     timings.reuse("parse-files", parse_reused, parse_recomputed);
+    timings.measure("dependency-trust", || {
+        crate::dependency_trust::check(graph, package.resolution, &trusted)
+    })?;
 
     protected.extend(inputs.iter().cloned());
     Ok(ManifestSources {
@@ -270,7 +275,7 @@ pub fn resolve_manifest(
     package: PackageInput<'_>,
 ) -> Result<proverb_resolve::Resolved> {
     check_manifest_std(options)?;
-    let (units, edges) = package.graph.reachable(package.root);
+    let graph = package.graph.reachable(package.root);
     let ManifestSources {
         mut sources,
         mut parsed,
@@ -279,7 +284,7 @@ pub fn resolve_manifest(
     } = read_manifest_sources(
         options,
         &package,
-        units,
+        &graph,
         &mut Timings::new(),
         &mut Vec::new(),
     )?;
@@ -288,7 +293,7 @@ pub fn resolve_manifest(
         sources,
         parsed,
         organization,
-        edges,
+        graph.edges,
         options.threads,
     ))
 }
@@ -346,9 +351,9 @@ pub fn load(
     let mut frontend_key = None;
     let (resolved, inputs) = if let Some(package) = package {
         check_manifest_std(options)?;
-        let (units, edges) = package.graph.reachable(package.root);
+        let graph = package.graph.reachable(package.root);
         cache = timings.measure("cache-context", || {
-            crate::cache::TargetCache::new(package.resolution, &units, &edges, options)
+            crate::cache::TargetCache::new(package.resolution, &graph.units, &graph.edges, options)
         });
         let ManifestSources {
             mut sources,
@@ -356,7 +361,7 @@ pub fn load(
             mut organization,
             inputs,
             report_wrappers: wrappers,
-        } = read_manifest_sources(options, &package, units, timings, protected)?;
+        } = read_manifest_sources(options, &package, &graph, timings, protected)?;
         report_wrappers = wrappers;
         if cache.is_some() && !options.types && parsed.iter().all(|p| p.diags.is_empty()) {
             frontend_key = Some(timings.measure("selected-source-key", || {
@@ -404,7 +409,7 @@ pub fn load(
                 sources,
                 parsed,
                 organization,
-                edges,
+                graph.edges,
                 options.threads,
             )
         });

@@ -8,6 +8,8 @@ parser's; P0100 to P0199 are name resolution's; P0200 to P0299 are type
 checking's; P0300 to P0399 are elaboration's.
 P0900 and P0901 report core/backend failures. P0902 reports an ineligible
 executable entry, and P0903 reports build tool or filesystem failures.
+P0904 reports invalid test declarations or selections. P0905 reports
+missing or stale dependency trust approvals.
 
 ## A page
 

@@ -7,6 +7,19 @@ import Reference.Organization.NativeBuild
 namespace Reference.Organization.Checks
 open Reference.Organization
 
+#guard unapprovedTrustEdges [] [⟨"app", "sensors", false, false⟩] == []
+#guard unapprovedTrustEdges ["hal"]
+  [⟨"app", "sensors", false, false⟩, ⟨"sensors", "hal", false, true⟩] ==
+    [("app", "sensors", ["sensors", "hal"])]
+#guard unapprovedTrustEdges ["hal"]
+  [⟨"app", "sensors", false, true⟩, ⟨"sensors", "hal", false, false⟩] ==
+    [("sensors", "hal", ["hal"])]
+#guard unapprovedTrustEdges ["hal"]
+  [⟨"app", "sensors", false, true⟩, ⟨"sensors", "hal", false, true⟩] == []
+#guard unapprovedTrustEdges ["sensors-lib"]
+  [⟨"app", "sensors-bin", false, false⟩, ⟨"sensors-bin", "sensors-lib", true, false⟩] ==
+    [("app", "sensors-bin", ["sensors-bin", "sensors-lib"])]
+
 def normal : Configuration := ⟨[.flag "test", .flag "unix", .value "feature" "fast"], [.flag "unix"]⟩
 def testing : Configuration := { normal with enabled := .flag "test" :: normal.enabled }
 
