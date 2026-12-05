@@ -280,3 +280,37 @@ different key. The fact erases with the cleanup operation. Source
 scoped lending still binds the key only within the scope. Turning an
 End event into a first-class proof for callers outside scoped cleanup
 remains part of the owned lending and permission-transfer work.
+
+### 2026-12-04, owned capability transfer through contracts
+
+Straight-line runtime functions and resource steps can now consume or
+borrow `Alive(k)` in `needs` and return its ownership in `gives`. A direct
+call can select the permission by its fixed lifetime or pass a named
+permission with `#`. Returned permissions can also be named or left
+available for a later exact-type lookup. Rust lowering tracks the owned
+permissions on the path and Core checks the transfers independently.
+The Lean cases exercise a round trip and reject reusing a consumed input,
+returning a borrowed permission, returning a different key or abandoning
+an owned output. Scoped `using` tokens remain pinned to their own cleanup.
+
+This supports the contract channel for `Alive`. The ordinary argument,
+field and result channel, control-flow joins for transferred permissions,
+resource-token operations, first-class End evidence, executable owned
+reclaim and general `Fungible` evidence remain open.
+
+### 2026-12-04, ordinary Alive values and permission fields
+
+The canonical `Alive(k)` permission now retains its key in source types.
+A runtime struct declared `!Discard` can hold it. Construction uses Core
+`put` and `pack`; destructuring and moving a field use `take`. A vacant
+permission field can be refilled. The permission survives aggregate
+arguments and results. Release specialization retains the field's index
+for its Core recheck, and both profiles omit the field from runtime storage.
+
+Free functions and erased resource steps can also take direct `Alive`
+arguments and return an owned `Alive` result. These positions use the same
+Core permission transfers as contracts while remaining ordinary positions
+in source. This slice supports straight-line code, separate permission
+argument lists and direct result bindings. Mixed data and permission
+arguments, other resource-defined permissions, standalone End proofs,
+owned lending and reclaim, and generic resource witnesses remain open.

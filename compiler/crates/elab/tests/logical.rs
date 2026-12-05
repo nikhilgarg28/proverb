@@ -100,6 +100,176 @@ fn an_expected_result_cannot_choose_the_lifetime_in_needs() {
 }
 
 #[test]
+fn erased_steps_move_and_return_owned_alive_permissions() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+
+        logic fn relay<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {}
+        logic fn observe_mut<k: Lifetime>() needs(&mut Alive(k)) {}
+
+        logic fn forward<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {
+            let _ # returned = relay<k>() # (own);
+            observe_mut<k>() # (&mut returned);
+            relay<k>();
+        }
+
+        fn from_runtime<k: Lifetime>(value: u32) -> u32 needs(Alive(k)) gives(Alive(k)) {
+            forward<k>();
+            value
+        }
+
+        fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: Alive(k)) gives(Alive(k)) {
+            let result # returned = from_runtime<k>(value) # (own);
+            observe_mut<k>() # (&mut returned);
+            result
+        }
+
+        fn main() -> u32 { 42 }
+    "#;
+    let (lowered, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&lowered.program).unwrap();
+
+    let pinned_by_accessor = format!(
+        "{source}{}",
+        r#"
+        use std::lifetime::Ref;
+        fn while_accessing<k: Lifetime>(r: Ref<k, u32>) -> u32
+            needs(Alive(k)) gives(Alive(k))
+        {
+            let view = &r.deref();
+            relay<k>();
+            view
+        }
+    "#
+    );
+    let (_, diagnostics) = elaborate(&pinned_by_accessor);
+    assert!(
+        diagnostics.contains("no permission in scope matches the lifetime and passing mode"),
+        "{diagnostics}"
+    );
+
+    let (_, diagnostics) = elaborate(&source.replace(
+        "fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: Alive(k)) gives(Alive(k))",
+        "fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: &Alive(k)) gives(Alive(k))",
+    ));
+    assert!(
+        diagnostics.contains("no permission in scope matches the lifetime and passing mode"),
+        "{diagnostics}"
+    );
+
+    let (_, diagnostics) = elaborate(&source.replace("&mut returned", "&mut own"));
+    assert!(
+        diagnostics.contains("P0224")
+            && diagnostics.contains("no permission in scope matches the lifetime and passing mode"),
+        "{diagnostics}"
+    );
+
+    let anonymous = source
+        .replace("let _ # returned = relay<k>() # (own);", "relay<k>();")
+        .replace("observe_mut<k>() # (&mut returned);", "observe_mut<k>();");
+    let (lowered, diagnostics) = elaborate(&anonymous);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&lowered.program).unwrap();
+
+    let (_, diagnostics) = elaborate(&source.replace(
+        "needs(own: Alive(k)) gives(Alive(k)) {}",
+        "needs(own: &Alive(k)) gives(Alive(k)) {}",
+    ));
+    assert!(
+        diagnostics.contains("P0224")
+            && diagnostics.contains("cannot return the Alive permission this function promises"),
+        "{diagnostics}"
+    );
+
+    let (_, diagnostics) = elaborate(&source.replace(
+        "fn relay<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k))",
+        "fn relay<k: Lifetime>() needs(own: Alive(k))",
+    ));
+    assert!(
+        diagnostics.contains("P0320")
+            && diagnostics.contains("still holds an owned Alive permission"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn alive_moves_through_struct_fields_and_aggregate_calls() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+        #[derive(!Discard)]
+        struct Envelope<k: Lifetime> { data: u32, permission: Alive(k) }
+
+        fn wrap<k: Lifetime>(data: u32) -> Envelope<k> needs(permission: Alive(k)) {
+            Envelope { data, permission }
+        }
+        fn unwrap<k: Lifetime>(envelope: Envelope<k>) -> u32 gives(Alive(k)) {
+            let Envelope { data, permission } = envelope;
+            data
+        }
+        fn refill<k: Lifetime>(envelope: &mut Envelope<k>) {
+            let token = envelope.permission;
+            envelope.permission = token;
+        }
+        fn relay<k: Lifetime>(data: u32) -> u32 needs(Alive(k)) gives(Alive(k)) {
+            let mut envelope = wrap<k>(data);
+            refill(&mut envelope);
+            unwrap(envelope)
+        }
+        fn main() -> u32 { 42 }
+    "#;
+    let (lowered, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&lowered.program).unwrap();
+
+    let (_, diagnostics) =
+        elaborate(&source.replace("permission: Alive(k)) {", "permission: &Alive(k)) {"));
+    assert!(
+        diagnostics.contains("this field needs an available owned Alive permission"),
+        "{diagnostics}"
+    );
+
+    let (_, diagnostics) = elaborate(&source.replace(
+        "envelope.permission = token;",
+        "let again = envelope.permission;",
+    ));
+    assert!(
+        diagnostics.contains("used after") || diagnostics.contains("was moved"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn alive_moves_through_ordinary_parameters_and_results() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+
+        logic fn pass<k: Lifetime>(input: Alive(k)) -> Alive(k) { input }
+        logic fn borrow<k: Lifetime>(input: &Alive(k)) {}
+        fn transfer<k: Lifetime>(input: Alive(k)) -> Alive(k) {
+            let next = pass(input);
+            borrow(&next);
+            next
+        }
+        fn relay<k: Lifetime>() -> u32 needs(own: Alive(k)) gives(Alive(k)) {
+            let received = transfer(own);
+            borrow(&received);
+            42
+        }
+        fn main() -> u32 { 42 }
+    "#;
+    let (lowered, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&lowered.program).unwrap();
+
+    let (_, diagnostics) = elaborate(&source.replace("borrow(&next);", "borrow(&input);"));
+    assert!(
+        diagnostics.contains("no permission in scope matches the lifetime and passing mode"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn a_mutable_lending_scope_excludes_the_owner_and_forgets_the_old_value() {
     let source = r#"
         fn main() -> u32 {
