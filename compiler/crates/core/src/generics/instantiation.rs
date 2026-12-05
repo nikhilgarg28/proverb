@@ -170,6 +170,14 @@ fn statement(s: &Stmt, out: &mut Vec<Query>) {
             }
         }
         Stmt::Loop(_, b) => statement(b, out),
+        Stmt::HoldCallInstance(_, call, args, _, _) => {
+            target(call, out);
+            for arg in args {
+                if let Arg::Val(o) = arg {
+                    operand(o, out);
+                }
+            }
+        }
         Stmt::EnterInstance(_, enter, exit, _, _) => {
             target(enter, out);
             target(exit, out);

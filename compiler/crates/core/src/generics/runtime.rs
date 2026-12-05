@@ -121,7 +121,9 @@ pub fn template<'p>(
     if result.definition.body.is_none() && result.definition.intrinsic.is_none() {
         return Err("a generic primitive needs a validated runtime intrinsic binding".into());
     }
-    if result.definition.ret_mode != Mode::Val {
+    if result.definition.ret_mode != Mode::Val
+        && result.definition.intrinsic != Some(Intrinsic::BorrowSharedRef)
+    {
         return Err("generic accessor runtime adapters are not implemented".into());
     }
     Ok(result)

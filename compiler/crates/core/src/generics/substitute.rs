@@ -166,6 +166,13 @@ impl Substitution {
                 ls.clone(),
                 bs.clone(),
             ),
+            Stmt::HoldCallInstance(name, target, args, needs, gives) => Stmt::HoldCallInstance(
+                name.clone(),
+                self.target(target),
+                args.iter().map(|a| self.arg(a)).collect(),
+                needs.clone(),
+                gives.clone(),
+            ),
             Stmt::EnterInstance(value, enter, exit, place, binds) => Stmt::EnterInstance(
                 value.clone(),
                 self.target(enter),

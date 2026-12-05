@@ -32,11 +32,17 @@ enum Control {
     Abort,
     Assert(c::Operand),
 }
+struct BorrowRecipe {
+    capture: String,
+    target: c::CallTarget,
+}
+
 struct Plan {
     identity: runtime::Identity,
     definition: c::FnDecl,
     slots: Vec<(String, c::Ty)>,
     operations: Vec<Operation>,
+    borrows: BTreeMap<String, BorrowRecipe>,
     control: Control,
     result: usize,
 }
@@ -327,19 +333,38 @@ fn shared_scope_recipes(program: &c::Program, body: c::Stmt) -> Result<c::Stmt> 
             .iter()
             .find(|f| f.definition.name == *name)
     }
-    fn scan(s: &c::Stmt, scopes: &mut Vec<String>, holds: &mut BTreeMap<String, usize>) {
+    fn scan(
+        s: &c::Stmt,
+        scopes: &mut Vec<String>,
+        holds: &mut BTreeMap<String, usize>,
+        immediate: &mut std::collections::BTreeSet<String>,
+    ) {
         match s {
             c::Stmt::EnterInstance(_, _, _, held, _) => scopes.push(held.clone()),
             c::Stmt::Hold(name, _, _) | c::Stmt::HoldCall(name, ..) => {
                 *holds.entry(name.clone()).or_default() += 1;
             }
-            c::Stmt::Block(ss) => ss.iter().for_each(|s| scan(s, scopes, holds)),
-            c::Stmt::Loop(_, body) => scan(body, scopes, holds),
-            c::Stmt::Ite(_, a, b) => {
-                scan(a, scopes, holds);
-                scan(b, scopes, holds);
+            c::Stmt::Block(ss) => {
+                for pair in ss.windows(2) {
+                    if let [
+                        c::Stmt::Hold(name, _, _),
+                        c::Stmt::EnterInstance(_, _, _, held, _),
+                    ] = pair
+                        && name == held
+                    {
+                        immediate.insert(name.clone());
+                    }
+                }
+                ss.iter().for_each(|s| scan(s, scopes, holds, immediate));
             }
-            c::Stmt::CaseE(_, arms) => arms.iter().for_each(|a| scan(&a.body, scopes, holds)),
+            c::Stmt::Loop(_, body) => scan(body, scopes, holds, immediate),
+            c::Stmt::Ite(_, a, b) => {
+                scan(a, scopes, holds, immediate);
+                scan(b, scopes, holds, immediate);
+            }
+            c::Stmt::CaseE(_, arms) => arms
+                .iter()
+                .for_each(|a| scan(&a.body, scopes, holds, immediate)),
             _ => {}
         }
     }
@@ -347,6 +372,7 @@ fn shared_scope_recipes(program: &c::Program, body: c::Stmt) -> Result<c::Stmt> 
         program: &c::Program,
         s: c::Stmt,
         tracked: &[String],
+        immediate: &std::collections::BTreeSet<String>,
         held: &mut BTreeMap<String, c::Place>,
     ) -> Result<c::Stmt> {
         let place = |p: &c::Place, held: &BTreeMap<String, c::Place>| {
@@ -355,36 +381,56 @@ fn shared_scope_recipes(program: &c::Program, body: c::Stmt) -> Result<c::Stmt> 
         Ok(match s {
             c::Stmt::Block(ss) => c::Stmt::Block(
                 ss.into_iter()
-                    .map(|s| recipe(program, s, tracked, held))
+                    .map(|s| recipe(program, s, tracked, immediate, held))
                     .collect::<Result<_>>()?,
             ),
             c::Stmt::Ite(o, yes, no) => c::Stmt::Ite(
                 o,
-                Box::new(recipe(program, *yes, tracked, &mut held.clone())?),
-                Box::new(recipe(program, *no, tracked, &mut held.clone())?),
+                Box::new(recipe(
+                    program,
+                    *yes,
+                    tracked,
+                    immediate,
+                    &mut held.clone(),
+                )?),
+                Box::new(recipe(program, *no, tracked, immediate, &mut held.clone())?),
             ),
             c::Stmt::Loop(label, body) => c::Stmt::Loop(
                 label,
-                Box::new(recipe(program, *body, tracked, &mut held.clone())?),
+                Box::new(recipe(
+                    program,
+                    *body,
+                    tracked,
+                    immediate,
+                    &mut held.clone(),
+                )?),
             ),
             c::Stmt::CaseE(o, arms) => c::Stmt::CaseE(
                 o,
                 arms.into_iter()
                     .map(|a| {
                         Ok(c::Arm {
-                            body: recipe(program, a.body, tracked, &mut held.clone())?,
+                            body: recipe(program, a.body, tracked, immediate, &mut held.clone())?,
                             ..a
                         })
                     })
                     .collect::<Result<_>>()?,
             ),
             c::Stmt::Hold(name, c::Mode::Shr, p) if tracked.contains(&name) && !place(&p, held) => {
-                if !matches!(
-                    p,
-                    c::Place::Loc(_) | c::Place::Field(_, _) | c::Place::Stat(_)
-                ) {
+                // An adjacent entry evaluates an indexed address at the
+                // hold. A range or a text literal would need a descriptor
+                // that lives in the adapter frame, beyond this callback.
+                let stable = match &p {
+                    c::Place::Loc(_) | c::Place::Field(..) => true,
+                    c::Place::Elem(..) => immediate.contains(&name),
+                    c::Place::Stat(symbol) => {
+                        program.static_(symbol).is_some_and(|s| s.ty != c::Ty::Str)
+                    }
+                    c::Place::Range(..) => false,
+                };
+                if !stable {
                     return Err(err(
-                        "generic shared lending requires a place with a stable address expression",
+                        "generic shared lending requires an address that remains valid after entry",
                     ));
                 }
                 held.insert(name, p);
@@ -441,7 +487,8 @@ fn shared_scope_recipes(program: &c::Program, body: c::Stmt) -> Result<c::Stmt> 
     }
     let mut tracked = Vec::new();
     let mut holds = BTreeMap::new();
-    scan(&body, &mut tracked, &mut holds);
+    let mut immediate = std::collections::BTreeSet::new();
+    scan(&body, &mut tracked, &mut holds, &mut immediate);
     if tracked.is_empty() {
         return Ok(body);
     }
@@ -450,7 +497,7 @@ fn shared_scope_recipes(program: &c::Program, body: c::Stmt) -> Result<c::Stmt> 
     if tracked.iter().any(|name| holds.get(name) != Some(&1)) {
         return Err(err("a generic shared scope requires a unique held place"));
     }
-    recipe(program, body, &tracked, &mut BTreeMap::new())
+    recipe(program, body, &tracked, &immediate, &mut BTreeMap::new())
 }
 
 impl Plan {
@@ -469,6 +516,7 @@ impl Plan {
                 .collect(),
             definition: f,
             operations: vec![],
+            borrows: BTreeMap::new(),
             control: Control::Return,
             result: 0,
         };
@@ -485,6 +533,9 @@ impl Plan {
                         return Err(err(
                             "dictionary inference slots require an inferred core type",
                         ));
+                    }
+                    if p.borrows.values().any(|borrow| borrow.capture == *n) {
+                        return Err(err("a value slot collides with a shared accessor capture"));
                     }
                     if let Some((_, previous)) = p.slots.iter().find(|(old, _)| old == n) {
                         // Core admission forbids overlapping declarations and
@@ -511,6 +562,50 @@ impl Plan {
                     slots(program, p, b)?;
                 }
                 c::Stmt::Loop(_, b) => slots(program, p, b)?,
+                c::Stmt::HoldCallInstance(name, target, _, _, _) => {
+                    let c::CallTarget::Function(function, types, indices) = target else {
+                        return Err(err("dictionary shared accessor requires a free binding"));
+                    };
+                    let declaration = program
+                        .generics
+                        .functions
+                        .iter()
+                        .find(|f| {
+                            f.definition.name == *function
+                                && f.definition.intrinsic == Some(c::Intrinsic::BorrowSharedRef)
+                        })
+                        .ok_or_else(|| {
+                            err("dictionary accessor requires a validated shared reference binding")
+                        })?;
+                    let substitution = Substitution {
+                        types: declaration
+                            .parameters
+                            .iter()
+                            .map(|p| p.name.clone())
+                            .zip(types.iter().cloned())
+                            .collect(),
+                        indices: declaration
+                            .definition
+                            .lparams
+                            .iter()
+                            .cloned()
+                            .zip(indices.iter().cloned())
+                            .collect(),
+                    };
+                    let captured = substitution.ty(&declaration.definition.params[0].ty);
+                    let capture = format!("$shared accessor receiver {}", p.borrows.len());
+                    if p.slots.iter().any(|(name, _)| *name == capture) {
+                        return Err(err("a shared accessor capture collides with a value slot"));
+                    }
+                    let recipe = BorrowRecipe {
+                        capture: capture.clone(),
+                        target: target.clone(),
+                    };
+                    if p.borrows.insert(name.clone(), recipe).is_some() {
+                        return Err(err("shared accessors require distinct dictionary names"));
+                    }
+                    p.slots.push((capture, captured));
+                }
                 c::Stmt::CaseE(o, arms) => {
                     let ty = p.operand_type(program, o)?;
                     let variants = enum_variants(program, &ty)?;
@@ -533,6 +628,13 @@ impl Plan {
             Ok(())
         }
         slots(program, &mut plan, &body)?;
+        if plan
+            .borrows
+            .keys()
+            .any(|name| plan.slots.iter().any(|(slot, _)| slot == name))
+        {
+            return Err(err("a dictionary accessor name also names a value slot"));
+        }
         plan.result = plan.slots.len();
         plan.slots.push((result_name, plan.definition.ret.clone()));
         plan.control = plan.control(&body)?;
@@ -618,8 +720,51 @@ impl Plan {
         {
             return Ok(Control::Primitive(body));
         }
-        let (body, modes) = canonical(&body, &roots)?;
-        let roots = roots
+        let mut inputs = Vec::new();
+        let mut borrows = Vec::new();
+        for root in &roots {
+            let input = if let Some(borrow) = self.borrows.get(root) {
+                borrows.push((root, borrow));
+                &borrow.capture
+            } else {
+                root
+            };
+            if !inputs.contains(input) {
+                inputs.push(input.clone());
+            }
+        }
+        let ordinary = inputs.len();
+        let mut names = inputs.clone();
+        names.extend(borrows.iter().map(|(root, _)| (*root).clone()));
+        let (mut body, mut modes) = canonical(&body, &names)?;
+        modes.truncate(ordinary);
+        if !borrows.is_empty() {
+            let mut holds = Vec::new();
+            let mut releases = Vec::new();
+            for (i, (_, borrow)) in borrows.iter().enumerate() {
+                let index = inputs
+                    .iter()
+                    .position(|name| *name == borrow.capture)
+                    .ok_or_else(|| {
+                        err("dictionary shared accessor lacks its captured reference")
+                    })?;
+                let alias = format!("r{}", ordinary + i);
+                holds.push(c::Stmt::HoldCallInstance(
+                    alias.clone(),
+                    borrow.target.clone(),
+                    vec![c::Arg::Val(c::Operand::Copy(c::Place::Loc(format!(
+                        "r{index}"
+                    ))))],
+                    vec![],
+                    vec![],
+                ));
+                releases.push(c::Stmt::Release(alias));
+            }
+            holds.push(body);
+            holds.extend(releases.into_iter().rev());
+            body = c::Stmt::Block(holds);
+        }
+        let roots = inputs
             .into_iter()
             .map(|n| {
                 self.slots
@@ -648,6 +793,19 @@ impl Plan {
                 roots_place(p, &mut roots);
                 self.operation(s.clone(), roots)?
             }
+            c::Stmt::HoldCallInstance(name, _, args, _, _) => {
+                let [c::Arg::Val(reference)] = args.as_slice() else {
+                    return Err(err("a dictionary accessor takes one reference value"));
+                };
+                let capture = self.borrows[name].capture.clone();
+                let mut roots = vec![capture.clone()];
+                roots_operand(reference, &mut roots);
+                self.operation(
+                    c::Stmt::Assign(c::Place::Loc(capture), c::RVal::Use(reference.clone())),
+                    roots,
+                )?
+            }
+            c::Stmt::Release(name) if self.borrows.contains_key(name) => Control::Block(vec![]),
             c::Stmt::Ret(o, _) => {
                 let p = c::Place::Loc(self.slots[self.result].0.clone());
                 let mut roots = vec![p.root().to_string()];
@@ -655,6 +813,31 @@ impl Plan {
                 Control::Block(vec![
                     self.operation(c::Stmt::Assign(p, c::RVal::Use(o.clone())), roots)?,
                     Control::Return,
+                ])
+            }
+            c::Stmt::Ite(o, a, b)
+                if matches!(o, c::Operand::Copy(p) | c::Operand::Move(p)
+                if self.borrows.contains_key(p.root())) =>
+            {
+                let temp = format!("$accessor condition {}", self.slots.len());
+                if self.slots.iter().any(|(name, _)| *name == temp) {
+                    return Err(err("dictionary condition slot collision"));
+                }
+                self.slots.push((temp.clone(), c::Ty::Bool));
+                let mut roots = vec![temp.clone()];
+                roots_operand(o, &mut roots);
+                let place = c::Place::Loc(temp);
+                let operation = self.operation(
+                    c::Stmt::Assign(place.clone(), c::RVal::Use(o.clone())),
+                    roots,
+                )?;
+                Control::Block(vec![
+                    operation,
+                    Control::If(
+                        c::Operand::Copy(place),
+                        Box::new(self.control(a)?),
+                        Box::new(self.control(b)?),
+                    ),
                 ])
             }
             c::Stmt::Ite(o, a, b) => Control::If(
@@ -910,6 +1093,13 @@ impl<'p> Builder<'p> {
                 self.args(args)?,
                 ls.clone(),
                 gs.clone(),
+            ),
+            c::Stmt::HoldCallInstance(name, target, args, needs, gives) => c::Stmt::HoldCall(
+                name.clone(),
+                self.instance(target)?,
+                self.args(args)?,
+                needs.clone(),
+                gives.clone(),
             ),
             c::Stmt::EnterInstance(value, enter, exit, place, binds) => {
                 proverb_core::generics::calls::check_scope_pair(self.env.program, enter, exit)

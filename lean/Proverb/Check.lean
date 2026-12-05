@@ -942,6 +942,18 @@ def declareLocal (s : Sym) (x : String) (t : Ty) (c : Content) : Chk Sym :=
   if (s.G.lookup x).isSome then err s!"{x} is already declared"
   else pure { s with G := s.G ++ [(x, t, c)] }
 
+private def checkAccessor (env : Env) (s : Sym) (a : Aux) (x : String) (d : FnDecl)
+    (args : List Arg) (largs : List LArg) (binds : List String) : Chk (Option Sym × Aux) := do
+  let (r, ty, s1, a1, finals) ← checkCall env s a d.name args largs binds .accessor (some d)
+  let keeps := args.filterMap fun arg => match arg with
+    | .shr p => some (p, Mode.shr)
+    | .mut p => some (p, Mode.mut)
+    | .val _ => none
+  let permissions := largs.filterMap fun a => match a with
+    | .shr k => some (k, Mode.shr) | .mut k => some (k, Mode.mut) | _ => none
+  let s2 ← declareLocal s1 x ty (.flat (.whole r))
+  pure (some { s2 with holds := s2.holds ++ [{ name := x, mode := d.retMode, keeps := keeps, permissions := permissions, finals := finals }] }, a1)
+
 private def checkEnter (env : Env) (s : Sym) (a : Aux) (v x : String)
     (fn : FnDecl) (finish : String) (names : List String) : Chk (Option Sym × Aux) := do
   let some h := holdOf s x | err s!"enter: {x} is not a held place"
@@ -1185,17 +1197,12 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
           pure (some { s1 with holds := s1.holds ++ [{ name := x, mode := m, keeps := [(p, m)], path := some p }] }, a)
       | _ => err s!"hold {x}: {repr p} is not whole"
   | .holdCall x f args largs binds, s, a => do
-      -- core.check.accessor
-      let (r, ty, s1, a1, finals) ← checkCall env s a f args largs binds .accessor
       let some d := env.prog.fn? f | err s!"unknown function {f}"
-      let keeps := args.filterMap fun arg => match arg with
-        | .shr p => some (p, Mode.shr)
-        | .mut p => some (p, Mode.mut)
-        | .val _ => none
-      let permissions := largs.filterMap fun a => match a with
-        | .shr k => some (k, Mode.shr) | .mut k => some (k, Mode.mut) | _ => none
-      let s2 ← declareLocal s1 x ty (.flat (.whole r))
-      pure (some { s2 with holds := s2.holds ++ [{ name := x, mode := d.retMode, keeps := keeps, permissions := permissions, finals := finals }] }, a1)
+      checkAccessor env s a x d args largs binds
+  | .holdCallInstance x target args largs binds, s, a => do
+      let call ← Generics.resolveCall env.prog env.genericScope target
+      if call.logical then err "a logical declaration cannot yield a runtime place"
+      checkAccessor env s a x {call.signature with lparams := []} args largs binds
   | .release x, s, a => do
       -- core.check.release
       let some h := holdOf s x | err s!"release {x}: no hold of that name is in force"
@@ -1331,6 +1338,7 @@ private def aliveContribution (key : Term) : Ty :=
 private def referencePointee (prog : Program) (ty : Ty) : Option (Term × Ty) := do
   let key ← match ty with
     | .apply _ [_] [k] | .indexed _ [k] => some k
+    | .apply _ [] keys => keys.getLast?
     | _ => none
   let shape ← Generics.structInfo prog ty
   if !shape.sharedReference || !shape.copy || !shape.plain || shape.linear ||
@@ -1354,7 +1362,8 @@ private def checkIntrinsic (prog : Program) (f : FnDecl) (scope : Generics.Scope
   let some binding := f.intrinsic | return ()
   let invalid := s!"{f.name}: invalid signature for the runtime binding"
   let [param] := f.params | err invalid
-  if f.trusted.isNone || f.linkage != .internal || f.retMode != .val ||
+  let expectedMode := if binding == .borrowSharedRef then Mode.shr else Mode.val
+  if f.trusted.isNone || f.linkage != .internal || f.retMode != expectedMode ||
       !f.needsP.isEmpty || !f.givesP.isEmpty then err invalid
   let valid ← match binding with
     | .readSharedRef => do
@@ -1363,6 +1372,11 @@ private def checkIntrinsic (prog : Program) (f : FnDecl) (scope : Generics.Scope
       let classes ← Generics.classes prog scope [] pointee
       pure (param.mode == .val && token.mode == .shr && token.ty == aliveContribution key &&
         f.ret == pointee && f.gives.isEmpty && f.lresults.isEmpty && classes.copy)
+    | .borrowSharedRef => do
+      let [token] := f.needs | err invalid
+      let some (key,pointee) := referencePointee prog param.ty | err invalid
+      pure (param.mode == .val && token.mode == .shr && token.ty == aliveContribution key &&
+        f.ret == pointee && f.gives.isEmpty && f.lresults.isEmpty)
     | .beginSharedLifetime => do
       let [key] := f.lresults | err invalid
       let [(_,token)] := f.gives | err invalid

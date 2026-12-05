@@ -2313,7 +2313,9 @@ impl<'a, 'p> Cx<'a, 'p> {
                 }
                 Ok(true)
             }
-            IStmt::UnpreparedInstance => Err("a scope instance was not prepared".into()),
+            IStmt::UnpreparedInstance => {
+                Err("a scope or accessor instance was not prepared".into())
+            }
             IStmt::Var(x, t) => {
                 let t = self.scoped_ty(s, *t);
                 if !self.st.target_widths_valid(t) {

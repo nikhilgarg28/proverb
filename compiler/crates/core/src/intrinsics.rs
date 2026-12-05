@@ -18,31 +18,35 @@ pub fn alive(key: Term) -> Ty {
 fn shared_reference(program: &Program, ty: &Ty) -> Option<(Term, Ty)> {
     let (shape, key, substitution) = match ty {
         Ty::Apply(name, types, indices) => {
-            let [key] = indices.as_slice() else {
-                return None;
-            };
-            let [pointee] = types.as_slice() else {
-                return None;
-            };
+            let key = indices.last()?;
             let generic = program
                 .generics
                 .structs
                 .iter()
                 .find(|s| s.definition.name == *name)?;
-            let [parameter] = generic.parameters.as_slice() else {
-                return None;
-            };
-            if generic.indices.len() != 1 {
+            if generic.parameters.len() != types.len()
+                || generic.indices.len() != indices.len()
+                || !matches!((types.len(), indices.len()), (0, _) | (1, 1))
+            {
                 return None;
             }
-            (
-                &generic.definition,
-                key,
-                Substitution {
-                    types: [(parameter.name.clone(), pointee.clone())].into(),
-                    ..Substitution::default()
-                },
-            )
+            // A specialized shape has no ordinary parameters. The nested
+            // layout's slots precede the reference's own lifetime slot.
+            let substitution = Substitution {
+                types: generic
+                    .parameters
+                    .iter()
+                    .map(|p| p.name.clone())
+                    .zip(types.iter().cloned())
+                    .collect(),
+                indices: generic
+                    .indices
+                    .iter()
+                    .cloned()
+                    .zip(indices.iter().cloned())
+                    .collect(),
+            };
+            (&generic.definition, key, substitution)
         }
         Ty::Indexed(name, indices) => {
             let [key] = indices.as_slice() else {
@@ -116,16 +120,21 @@ pub(crate) fn check(program: &Program, f: &FnDecl, scope: &Scope) -> Result<(), 
     let [param] = f.params.as_slice() else {
         return Err(invalid());
     };
+    let result_mode = if intrinsic == Intrinsic::BorrowSharedRef {
+        Mode::Shr
+    } else {
+        Mode::Val
+    };
     if f.trusted.is_none()
         || f.linkage != Linkage::Internal
-        || f.ret_mode != Mode::Val
+        || f.ret_mode != result_mode
         || !f.needs_p.is_empty()
         || !f.gives_p.is_empty()
     {
         return Err(invalid());
     }
     let valid = match intrinsic {
-        Intrinsic::ReadSharedRef => {
+        Intrinsic::ReadSharedRef | Intrinsic::BorrowSharedRef => {
             let [token] = f.needs.as_slice() else {
                 return Err(invalid());
             };
@@ -136,7 +145,8 @@ pub(crate) fn check(program: &Program, f: &FnDecl, scope: &Scope) -> Result<(), 
                 && f.ret == pointee
                 && f.gives.is_empty()
                 && f.lresults.is_empty()
-                && Environment::new(program).classes(scope, &pointee)?.copy
+                && (intrinsic == Intrinsic::BorrowSharedRef
+                    || Environment::new(program).classes(scope, &pointee)?.copy)
         }
         Intrinsic::BeginSharedLifetime => {
             let [key] = f.lresults.as_slice() else {

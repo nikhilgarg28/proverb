@@ -89,7 +89,9 @@ pub enum Place {
     Local(LocalId),
     Field(LocalId, usize),
     Deref(LocalId),
+    DerefField(LocalId, usize),
     Element(LocalId, Index),
+    DerefElement(LocalId, Index),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Operand {
