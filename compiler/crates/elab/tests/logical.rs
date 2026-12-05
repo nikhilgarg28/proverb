@@ -429,6 +429,41 @@ logic fn extract(n: Nat, h: @Alias(n)) -> @(n === 0) { match h { Alias::Zero @ f
 }
 
 #[test]
+fn standard_propositions_follow_resolved_families_and_check_their_helpers() {
+    let app = "use std::boards::Reported as Fact;
+        logic fn preserve(n: Nat, h: @Fact(n)) -> @Fact(n) {
+            match h { Fact::Sample @ evidence => Fact::Sample @ evidence }
+        }
+        fn main() -> u32 { 42 }";
+    let library = "pub prop Reading(n: Nat) { Known => { limit(n) } }
+        pub logic fn limit(n: Nat) -> Prop { n === 42 }
+        pub prop Reported(n: Nat) { Sample => { Reading(n) } }
+        prop Unused(n: Nat) { Other => { unused(n) } }
+        pub logic fn unused(n: Nat) -> Prop { let h = prove(n === 0); n === 42 }";
+    let run = |library: &str| {
+        let mut packages = proverb_resolve::with_std(PackageSource::from_example(app));
+        let std = packages.iter_mut().find(|p| p.standard).unwrap();
+        std.files
+            .push(("boards/proofs.prvb".into(), library.into()));
+        let resolved = resolve(packages);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let elab = proverb_elab::elaborate(&resolved, &checked, 1);
+        let diagnostics = elab.render(&resolved);
+        (elab, diagnostics)
+    };
+    let (core, diagnostics) = run(library);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) = run(&library.replace("limit(n) }", "unused(n) }"));
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("cannot prove `(n === 0)`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn declared_propositions_construct_and_match_checked_proofs() {
     let source = include_str!("generic-proposition-proofs.prvb");
     let (core, diagnostics) = elaborate(source);

@@ -156,3 +156,10 @@ and its downstream trust report remain separate from this name check.
 Only a valid source trust marker identifies an assumption's owner. An
 explicitly marked local function owns its own sites. Returning from that
 function restores the outer owner. An invalid reason grants no ownership.
+
+A use of a standard-library proposition or one of its arms now selects the
+resolved source declaration, including through an import alias. Its arm
+types and predicates bring in the propositions and logical helper bodies
+they reference. The ordinary proposition and proof checks validate that
+closure. Sealed `Dead` follows the same selection rule. Unused library
+proofs are outside this compilation.
