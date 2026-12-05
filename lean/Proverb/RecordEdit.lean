@@ -19,6 +19,7 @@ structure OpenRecord where
   parent : String
   original : LTerm
   fields : List (String × Slot)
+  readers : List (String × String) := []
   domains : List LTerm
   tail : LTerm
 
@@ -40,6 +41,7 @@ private def OpenRecord.value (r : OpenRecord) (i : Nat) : Slot → Except String
   | .written v => pure v
 
 private def OpenRecord.close (r : OpenRecord) : Except String LTerm := do
+  unless r.readers.isEmpty do throw "cannot pack a record with an active field reader"
   let count := (r.fields.zipIdx.foldl (fun n ((_,s),i) => if s == .original then n else i+1) 0)
   let values ← (r.fields.take count).zipIdx.mapM fun ((_,s),i) => r.value i s
   let remainder ← suffix r.domains r.tail r.original count
@@ -61,10 +63,16 @@ private def operand (r : OpenRecord) (o : Operand) (outside : Operand → Except
     let some ((_,slot),i) := r.fields.zipIdx.find? (fun ((n,_),_) => n == field)
       | throw "unknown field of an open record"
     let v ← r.value i slot
-    let next := match o with | .move _ => r.write field .vacant | _ => r
+    let next ← match o with
+      | .move _ => do
+        if r.readers.any (·.2 == field) then throw "cannot move a shared field"
+        pure (r.write field .vacant)
+      | _ => pure r
     return (v,next,[])
   | .move (.loc x) | .copy (.loc x) =>
     if x == r.parent then throw "whole open record is unavailable"
+    if o matches .move _ then
+      if (r.readers.lookup x).isSome then throw "cannot move through a shared field hold"
     let consumed := match o with | .move _ => [Change.set x none] | _ => []
     return (← outside o,r,consumed)
   | _ => return (← outside o,r,[])
@@ -79,22 +87,39 @@ private def step (r : OpenRecord) (s : Stmt) (declared : String → Bool)
   | .var x ty =>
     if declared x then throw "duplicate local inside open record edit"
     return (some r,[.declare x ty])
-  | .hold alias .mut place@(.field parent field) =>
+  | .hold alias mode place@(.field parent field) =>
     unless parent == r.parent && !declared alias do throw "invalid field hold in open record"
     let some ((_,slot),i) := r.fields.zipIdx.find? (fun ((name,_),_) => name == field)
       | throw "unknown field of an open record"
     let current ← r.value i slot
-    return (some (r.write field (.held alias)),[.declare alias (← fieldTy place),.set alias (some current)])
+    let next ← match mode with
+      | .mut => do
+        if r.readers.any (·.2 == field) then throw "cannot exclusively hold a shared field"
+        pure (r.write field (.held alias))
+      | .shr => pure {r with readers := (alias,field)::r.readers}
+      | .val => throw "field hold requires a borrow mode"
+    return (some next,[.declare alias (← fieldTy place),.set alias (some current)])
   | .release alias =>
+    if (r.readers.lookup alias).isSome then
+      return (some {r with readers := r.readers.filter (·.1 != alias)},[.forget alias])
     let some (field,_) := r.fields.find? (fun (_,s) => s == .held alias)
       | throw "release does not match an open field hold"
     let latest ← outside (.copy (.loc alias))
     return (some (r.write field (.written latest)),[.forget alias])
+  | .end_ x =>
+    unless x != r.parent && declared x && (r.readers.lookup x).isNone &&
+      !(r.fields.any (·.2 == .held x)) do throw "cannot end a parent or field hold inside an open edit"
+    return (some r,[.forget x])
+  | .drop (.loc x) =>
+    unless x != r.parent && declared x && (r.readers.lookup x).isNone do
+      throw "invalid local drop inside open record edit"
+    discard <| outside (.copy (.loc x))
+    return (some r,[.set x none])
   | .assign place (.use o) =>
     let (v,next,changes) ← operand r o outside
     match place with
     | .loc x =>
-      unless x != r.parent && declared x do throw "invalid local destination inside open record edit"
+      unless x != r.parent && declared x && (r.readers.lookup x).isNone do throw "invalid local destination inside open record edit"
       return (some next,changes ++ [.set x (some v)])
     | .field x field =>
       unless x == r.parent && next.fields.lookup field == some .vacant do

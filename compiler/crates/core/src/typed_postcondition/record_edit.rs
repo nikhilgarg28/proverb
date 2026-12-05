@@ -14,6 +14,7 @@ pub(super) struct OpenRecord {
     pub(super) parent: String,
     original: Term,
     slots: Vec<(String, Slot)>,
+    readers: HashMap<String, usize>,
     domains: Vec<Term>,
     tail: Term,
 }
@@ -43,6 +44,7 @@ impl OpenRecord {
             parent: parent.to_owned(),
             original,
             slots,
+            readers: HashMap::new(),
             domains,
             tail,
         }))
@@ -70,6 +72,9 @@ impl OpenRecord {
     /// Reuse the original tail, including the declaration marker. Rebuilding
     /// every untouched sibling would materialize increasingly large projections.
     fn close(self) -> Result<Term> {
+        if !self.readers.is_empty() {
+            return Err("cannot pack a record with an active field reader".into());
+        }
         let Some(last) = self
             .slots
             .iter()
@@ -92,9 +97,15 @@ impl OpenRecord {
                 let i = self.index(x, field)?;
                 let result = self.value(i)?;
                 if matches!(operand, Operand::Move(_)) {
+                    if self.readers.values().any(|index| *index == i) {
+                        return Err("cannot move a shared field".into());
+                    }
                     self.slots[i].1 = Slot::Vacant;
                 }
                 Ok(result)
+            }
+            Operand::Move(Place::Loc(x)) if self.readers.contains_key(x) => {
+                Err("cannot move through a shared field hold".into())
             }
             Operand::Move(Place::Loc(x)) => locals
                 .get_mut(x)
@@ -126,7 +137,11 @@ impl OpenRecord {
                     },
                 );
             }
-            Stmt::Hold(alias, Mode::Mut, field @ Place::Field(parent, name)) => {
+            Stmt::Hold(
+                alias,
+                mode @ (Mode::Shr | Mode::Mut),
+                field @ Place::Field(parent, name),
+            ) => {
                 if locals.contains_key(alias) {
                     return Err("field hold shadows a local in an open record".into());
                 }
@@ -136,10 +151,21 @@ impl OpenRecord {
                     ty: d.operand_type(locals, &Operand::Copy(field.clone()))?,
                     value: Some(self.value(i)?),
                 };
-                self.slots[i].1 = Slot::Held(alias.clone());
+                if *mode == Mode::Shr {
+                    self.readers.insert(alias.clone(), i);
+                } else {
+                    if self.readers.values().any(|index| *index == i) {
+                        return Err("cannot exclusively hold a shared field".into());
+                    }
+                    self.slots[i].1 = Slot::Held(alias.clone());
+                }
                 locals.insert(alias.clone(), view);
             }
             Stmt::Release(alias) => {
+                if self.readers.remove(alias).is_some() {
+                    locals.remove(alias);
+                    return Ok(Some(self));
+                }
                 let (_, slot) = self
                     .slots
                     .iter_mut()
@@ -151,10 +177,31 @@ impl OpenRecord {
                     .ok_or("released field has no current value")?;
                 *slot = Slot::Written(latest);
             }
+            Stmt::End(x) => {
+                if x == &self.parent
+                    || self.readers.contains_key(x)
+                    || self
+                        .slots
+                        .iter()
+                        .any(|(_, s)| matches!(s, Slot::Held(alias) if alias == x))
+                    || locals.remove(x).is_none()
+                {
+                    return Err(
+                        "cannot end a parent, field hold or undeclared local inside an open edit"
+                            .into(),
+                    );
+                }
+            }
+            Stmt::Drop(Place::Loc(x)) if x != &self.parent && !self.readers.contains_key(x) => {
+                locals
+                    .get_mut(x)
+                    .and_then(|binding| binding.value.take())
+                    .ok_or("cannot drop an unavailable local in an open record")?;
+            }
             Stmt::Assign(place, crate::RVal::Use(operand)) => {
                 let value = self.read(d, locals, operand)?;
                 match place {
-                    Place::Loc(x) if x != &self.parent => {
+                    Place::Loc(x) if x != &self.parent && !self.readers.contains_key(x) => {
                         locals
                             .get_mut(x)
                             .ok_or("undeclared local in open record edit")?

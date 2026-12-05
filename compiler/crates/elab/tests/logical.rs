@@ -5788,3 +5788,12 @@ fn exclusive_field_models_restore_only_the_last_value_in_each_field() {
         assert!(stale.contains("error[P0312]"), "{stale}");
     }
 }
+
+#[test]
+fn releasing_one_shared_field_reader_keeps_the_other_active() {
+    let source = include_str!("exclusive-field-model.prvb");
+    let (_, conflict) = elaborate(&source.replace("    sink = a;", "    p.first = a;"));
+    assert!(conflict.contains("error[P0307]"), "{conflict}");
+    let (_, stale) = elaborate(&source.replace("let field = &p.first;", "let field = &p.second;"));
+    assert!(stale.contains("error[P0312]"), "{stale}");
+}
