@@ -1149,6 +1149,13 @@ impl<'a> Context<'a> {
                 match token.kind() {
                     K::True => Ok(c("Bool.true")),
                     K::False => Ok(c("Bool.false")),
+                    K::Char => {
+                        let scalar = proverb_syntax::lex::character_value(token.text(self.text))
+                            .ok_or_else(|| unsupported(n, "an invalid character literal"))?;
+                        Ok(Term::Nat {
+                            value: scalar.to_string(),
+                        })
+                    }
                     K::Int => {
                         let value = token.text(self.text).replace('_', "");
                         if value.bytes().all(|c| c.is_ascii_digit()) {

@@ -342,3 +342,11 @@ a call result fits after the call and fails before it. On success, Rust and
 Lean must return identical conditional proof terms, including for a premise
 of False. These terms still require a premise. Source admission and emitted
 trust evidence remain pending under RFC 0011.
+
+Character contracts and named scalar arm proofs now use the Unicode scalar
+value as their Nat model. Runtime comparison checks retain the character
+type. Both Core checkers reject a surrogate, a value above U+10FFFF, an
+integer substituted for a character operand, and a certificate for the wrong
+character. A failed guard may write the place. Its proof still describes the
+value selected at dispatch. Nested patterns and borrowed payload aliases
+remain open.

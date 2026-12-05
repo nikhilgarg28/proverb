@@ -1,0 +1,31 @@
+use std::logical::{False, ModelOf};
+
+logic fn is_face(n: ModelOf<char>) -> Prop { n === '🙂' }
+
+logic fn codepoint() -> @('🙂' === 128578) { _ }
+
+fn classify(c: &mut char) -> u32 {
+    match &mut c {
+        face: '🙂' if {
+            prove(model!(c) === 128578) by face;
+            prove(model!(c) === '🙂') by face;
+            c = '!';
+            false
+        } => 1,
+        '🙂' => 42,
+        zero: '\0' => { prove(model!(c) === 0) by zero; 12 },
+        _ => { prove((model!(c) === 0) ==> False); 7 }
+    }
+}
+
+fn keep(c: char) -> (r: char) gives(@(r === c)) { c }
+
+fn before(a: char, b: char) -> (r: bool)
+    gives(@(r === true ==> model!(a) < model!(b))) { a < b }
+
+fn main() -> u32 {
+    let mut ch = keep('🙂');
+    let mut zero = '\0';
+    let mut other = '\u{10ffff}';
+    if classify(&mut other) == 7 && before('!', '🙂') && classify(&mut ch) == 42 && ch == '!' && classify(&mut zero) == 12 { 42 } else { 0 }
+}
