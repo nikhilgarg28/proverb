@@ -139,3 +139,9 @@ or explicitly captures a model in a requirement or mutable guarantee, now
 uses its typed predicate. Closed natural inequalities in these contracts
 use a checked induction proof of x <= x + d instantiated at d = y - x.
 This proof has constant constructor depth in the size of the numerical gap.
+
+The independent Lean resolver now checks declaration reasons and the lexical
+boundary of both forms of `assume!`. Reference comparison checks each P0115
+site's byte offset and its owning marker, including the absence of a marker
+in a contract, an ordinary nested function or a closure. The resolver still
+rejects all such sites pending checked Core admission and RFC 0011.
