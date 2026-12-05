@@ -7,6 +7,7 @@ use std::collections::HashSet;
 pub(crate) struct Selection {
     pub functions: Vec<bool>,
     pub types: HashSet<ItemId>,
+    pub traits: HashSet<ItemId>,
     pub logical_traits: HashSet<ItemId>,
     pub logical_props: HashSet<ItemId>,
 }
@@ -21,6 +22,7 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
     let mut selected = Selection {
         functions: vec![false; sigs.fns.len()],
         types: HashSet::new(),
+        traits: HashSet::new(),
         logical_traits: HashSet::new(),
         logical_props: HashSet::new(),
     };
@@ -31,15 +33,20 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
     let mut observe = |file: FileId, def: Def, out: &mut Vec<Dependency>| match def {
         Def::Item(id) | Def::Variant(id, _) if w.in_std(w.item(id).module) => {
             let first_use = match w.item(id).kind {
+                ItemKind::Interface if w.is_std_item(id, "perm", "Resource") => {
+                    selected.logical_traits.insert(id);
+                    false
+                }
+                ItemKind::Interface => selected.traits.insert(id),
                 ItemKind::Prop => selected.logical_props.insert(id),
                 ItemKind::Struct | ItemKind::Enum | ItemKind::Union => selected.types.insert(id),
                 _ => false,
             };
             if first_use {
                 out.push(Dependency::TypeDeclaration(id));
-            }
-            if sigs.traits.contains_key(&id) && w.is_std_item(id, "perm", "Resource") {
-                selected.logical_traits.insert(id);
+                if let Some(tr) = sigs.traits.get(&id) {
+                    out.extend(tr.methods.iter().copied().map(Dependency::Function));
+                }
             }
             out.extend(sigs.fn_of_item.get(&id).copied().map(Dependency::Function));
         }
@@ -123,7 +130,6 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                     || !w.in_std(file.module)
                     || f.owner
                         .is_some_and(|owner| sigs.impls[owner.0 as usize].interface.is_some())
-                    || f.trait_owner.is_some()
                     || Some(id) == runtime_assert
                 {
                     continue;
@@ -133,6 +139,7 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                     || declaration
                         .child(K::Block)
                         .is_none_or(proverb_resolve::to_come)
+                        && f.trait_owner.is_none()
                         && declaration.child(K::TrustedNote).is_none()
                 {
                     continue;
