@@ -218,3 +218,14 @@ member calls and unbound proposition names. The resolver now also checks
 their public trait signatures against the private carrier types they name.
 Their programs and expected language outcomes are unchanged. The source-law
 compiler tests use qualified calls and check the empty law directly.
+
+
+### 2026-12-05, ghost death after a resource trace
+
+The independent lifetime model derives an issued key with no live
+contribution when End consumes Alive. It proves that this consequence
+survives any sequence of Create, Split, Join and Update. Create uses the
+issued-key history even when a location's token list is empty. This
+theorem covers the resource trace needed for duplicable death evidence.
+Source introduction of that evidence still needs checked permission
+transfer.
