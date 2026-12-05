@@ -1,0 +1,39 @@
+struct Pair<T: ?Discard> { flag: bool, item: T }
+
+#[derive(!Discard)]
+struct Ticket { n: u32 }
+
+fn enable<T: ?Discard>(x: &mut Pair<T>)
+    gives(@(model!(final!(x)).flag === true),
+          @(model!(final!(x)).item === model!(x).item)) {
+    let flag = &mut x.flag;
+    flag = true;
+}
+
+struct Counts { left: u32, right: u32 }
+
+fn exchange(p: &mut Counts)
+    gives(@(model!(final!(p)).left === model!(p).right),
+          @(model!(final!(p)).right === model!(p).left)) {
+    let left = &mut p.left;
+    let right = &mut p.right;
+    let old = left;
+    left = right;
+    right = old;
+}
+
+fn consume(x: Pair<Ticket>) -> u32 {
+    let Pair { flag, item } = x;
+    let Ticket { n } = item;
+    n
+}
+
+fn main() -> u32 {
+    let mut c = Pair { flag: false, item: Ticket { n: 42 } };
+    enable<Ticket>(&mut c);
+    prove(model!(c).flag === true);
+    let mut counts = Counts { left: 7u32, right: 42u32 };
+    exchange(&mut counts);
+    let n = consume(c);
+    if counts.left == 42u32 && counts.right == 7u32 { n } else { 0u32 }
+}

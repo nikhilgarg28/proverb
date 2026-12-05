@@ -5773,3 +5773,18 @@ fn mutable_field_match_arms_check_access_until_release() {
         assert!(conflict.contains("error[P0307]"), "{conflict}");
     }
 }
+
+#[test]
+fn exclusive_field_models_restore_only_the_last_value_in_each_field() {
+    let source = include_str!("exclusive-field-model.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for (from, to) in [
+        ("flag = true;", "flag = false;"),
+        ("right = old;", "right = left;"),
+    ] {
+        let (_, stale) = elaborate(&source.replace(from, to));
+        assert!(stale.contains("error[P0312]"), "{stale}");
+    }
+}

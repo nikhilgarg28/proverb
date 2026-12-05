@@ -6,6 +6,7 @@ use crate::runtime_model::{marker, product_type, product_value, project, struct_
 enum Slot {
     Original,
     Vacant,
+    Held(String),
     Written(Term),
 }
 
@@ -61,6 +62,7 @@ impl OpenRecord {
         match &self.slots[i].1 {
             Slot::Original => project(&self.domains, &self.tail, self.original.clone(), i),
             Slot::Vacant => Err("open record field has no value".into()),
+            Slot::Held(_) => Err("open record field is held exclusively".into()),
             Slot::Written(v) => Ok(v.clone()),
         }
     }
@@ -123,6 +125,31 @@ impl OpenRecord {
                         value: None,
                     },
                 );
+            }
+            Stmt::Hold(alias, Mode::Mut, field @ Place::Field(parent, name)) => {
+                if locals.contains_key(alias) {
+                    return Err("field hold shadows a local in an open record".into());
+                }
+                let i = self.index(parent, name)?;
+                let view = Local {
+                    origin: LocalOrigin::Binding,
+                    ty: d.operand_type(locals, &Operand::Copy(field.clone()))?,
+                    value: Some(self.value(i)?),
+                };
+                self.slots[i].1 = Slot::Held(alias.clone());
+                locals.insert(alias.clone(), view);
+            }
+            Stmt::Release(alias) => {
+                let (_, slot) = self
+                    .slots
+                    .iter_mut()
+                    .find(|(_, slot)| matches!(slot, Slot::Held(name) if name == alias))
+                    .ok_or("release does not match an open field hold")?;
+                let latest = locals
+                    .remove(alias)
+                    .and_then(|view| view.value)
+                    .ok_or("released field has no current value")?;
+                *slot = Slot::Written(latest);
             }
             Stmt::Assign(place, crate::RVal::Use(operand)) => {
                 let value = self.read(d, locals, operand)?;

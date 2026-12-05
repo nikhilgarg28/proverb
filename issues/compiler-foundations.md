@@ -641,3 +641,10 @@ the alias and a disjoint sibling survive a failed guard. Literal dispatch
 continues to use the original scalar. Core checks release on normal and
 early exits, including a break that repacks an owned parent. Typed proof
 models for the exclusive field hold are a separate obligation.
+
+Typed contracts now follow exclusive field holds through straight-line
+unpack/edit/pack sequences. Disjoint aliases can exchange fields; release
+restores each current value to its own slot. A generic flag update preserves
+a linear sibling's model and permission. Reusing the swap certificate after
+restoring an old field instead rejects. Branches inside the open edit and
+typed models for indexed element contents remain open.

@@ -183,10 +183,14 @@ Shared whole-local holds retain the current proof model for both names.
 For a Boolean, integer or character local, later arms and guarded arms
 can also bind the borrowed place. The literal test uses the match-time
 value. A later alias reads the current contents, including writes made
-through a preceding alias before its guard failed. A shared binding can also borrow the named field of a local record.
-The typed checker projects the model of a whole parent at that field.
-Mutable field bindings, open-record typed holds, and ordered bindings
-through a temporary accessor or index remain open.
+through a preceding alias before its guard failed. Both modes can bind a
+named field or an indexed element of a local. An element's index is saved
+at match entry. A shared field hold of a whole record reads the field's
+model. In a straight-line edit of an unpacked record, an exclusive hold
+takes that field's value. Release puts its latest value back into the
+same field. Packing requires every field to be available. Typed element
+models, branches within an open edit and ordered binds through temporary
+accessors remain open.
 
 An explicit shared or mutable scrutinee with nested tag-only patterns follows
 the same rule. A mutable scrutinee acquires an exclusive hold before the

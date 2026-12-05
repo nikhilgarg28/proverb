@@ -11,6 +11,7 @@ abbrev LTerm := ProofKernel.Term
 inductive Slot where
   | original
   | vacant
+  | held (alias : String)
   | written (value : LTerm)
   deriving BEq
 
@@ -35,6 +36,7 @@ def beginEdit (p : Program) (models : Models) (parent : String) (ty : Ty) (curre
 private def OpenRecord.value (r : OpenRecord) (i : Nat) : Slot → Except String LTerm
   | .original => project r.domains r.tail r.original i
   | .vacant => throw "open record field has no value"
+  | .held _ => throw "open record field is held exclusively"
   | .written v => pure v
 
 private def OpenRecord.close (r : OpenRecord) : Except String LTerm := do
@@ -45,6 +47,7 @@ private def OpenRecord.close (r : OpenRecord) : Except String LTerm := do
 
 inductive Change where
   | declare (name : String) (ty : Ty)
+  | forget (name : String)
   | set (name : String) (value : Option LTerm)
 
 private def OpenRecord.write (r : OpenRecord) (field : String) (value : Slot) : OpenRecord :=
@@ -68,13 +71,25 @@ private def operand (r : OpenRecord) (o : Operand) (outside : Operand → Except
 
 /-- Execute one represented statement while the parent is open. There are no
 new logical binders or control transfers in this straight-line fragment. -/
-def step (r : OpenRecord) (s : Stmt) (declared : String → Bool)
+private def step (r : OpenRecord) (s : Stmt) (declared : String → Bool)
+    (fieldTy : Place → Except String Ty)
     (outside : Operand → Except String LTerm) : Except String (Option OpenRecord × List Change) := do
   match s with
   | .skip => return (some r,[])
   | .var x ty =>
     if declared x then throw "duplicate local inside open record edit"
     return (some r,[.declare x ty])
+  | .hold alias .mut place@(.field parent field) =>
+    unless parent == r.parent && !declared alias do throw "invalid field hold in open record"
+    let some ((_,slot),i) := r.fields.zipIdx.find? (fun ((name,_),_) => name == field)
+      | throw "unknown field of an open record"
+    let current ← r.value i slot
+    return (some (r.write field (.held alias)),[.declare alias (← fieldTy place),.set alias (some current)])
+  | .release alias =>
+    let some (field,_) := r.fields.find? (fun (_,s) => s == .held alias)
+      | throw "release does not match an open field hold"
+    let latest ← outside (.copy (.loc alias))
+    return (some (r.write field (.written latest)),[.forget alias])
   | .assign place (.use o) =>
     let (v,next,changes) ← operand r o outside
     match place with
@@ -93,10 +108,11 @@ def step (r : OpenRecord) (s : Stmt) (declared : String → Bool)
 
 /-- Closed records enter this fragment only at the actual Core unpack. -/
 def transition (p : Program) (models : Models) (types : List (String × Ty))
-    (edit : Option OpenRecord) (s : Stmt) (outside : Operand → Except String LTerm) :
+    (edit : Option OpenRecord) (s : Stmt) (fieldTy : Place → Except String Ty)
+    (outside : Operand → Except String LTerm) :
     Option (Except String (Option OpenRecord × List Change)) :=
   match edit,s with
-  | some r,_ => some (step r s (fun x => (types.lookup x).isSome) outside)
+  | some r,_ => some (step r s (fun x => (types.lookup x).isSome) fieldTy outside)
   | none,.unpack x => some do
     let some ty := types.lookup x | throw "unpack of an undeclared local"
     let r ← beginEdit p models x ty (← outside (.copy (.loc x)))
