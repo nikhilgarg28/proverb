@@ -180,8 +180,11 @@ When the first arm unconditionally binds the whole `&` or `&mut`
 scrutinee, the name is a lexical alias. Writes through it reach the
 original place, and early returns and loop exits release the hold.
 Shared whole-local holds retain the current proof model for both names.
-A guard or an earlier literal before this borrowed binding still needs
-its own lowering.
+For a Boolean, integer or character local, later arms and guarded arms
+can also bind the borrowed place. The literal test uses the match-time
+value. A later alias reads the current contents, including writes made
+through a preceding alias before its guard failed. Ordered borrowed
+bindings on projected places still need lowering.
 
 An explicit shared or mutable scrutinee with nested tag-only patterns follows
 the same rule. A mutable scrutinee acquires an exclusive hold before the

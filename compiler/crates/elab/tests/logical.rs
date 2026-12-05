@@ -5463,6 +5463,37 @@ fn a_single_expression_arm_does_not_export_its_anonymous_call_facts() {
 }
 
 #[test]
+fn ordered_borrowed_bindings_separate_the_tested_value_from_the_current_place() {
+    let source = include_str!("ordered-borrow-binding.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for name in ["read", "fallthrough"] {
+        assert!(
+            core.program
+                .fns
+                .iter()
+                .find(|f| f.name == name)
+                .unwrap()
+                .typed_postcondition
+                .is_some()
+        );
+    }
+    let (_, stale) = elaborate(&source.replace("prove(before === 7)", "prove(n === 7)"));
+    assert!(stale.contains("error[P0200]"), "{stale}");
+    for illegal in [
+        source.replace("slot = 42u32; false", "n = 42u32; false"),
+        source.replace("true } => slot,", "true } => n,"),
+    ] {
+        let (_, held) = elaborate(&illegal);
+        assert!(
+            held.contains("error[P0307]") && held.contains("`slot`, an alias of `n`"),
+            "{held}"
+        );
+    }
+}
+
+#[test]
 fn a_borrowed_match_binding_holds_the_place_until_its_arm_exits() {
     let source = include_str!("borrowed-match-binding.prvb");
     let (core, diagnostics) = elaborate(source);
