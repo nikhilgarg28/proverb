@@ -254,7 +254,8 @@ impl Trace {
                         for arg in args {
                             match arg {
                                 crate::Arg::Val(o) => self.operand(o)?,
-                                crate::Arg::Shr(Place::Loc(name)) => self.read(name)?,
+                                crate::Arg::Shr(Place::Loc(name))
+                                | crate::Arg::Mut(Place::Loc(name)) => self.read(name)?,
                                 _ => {}
                             }
                         }
