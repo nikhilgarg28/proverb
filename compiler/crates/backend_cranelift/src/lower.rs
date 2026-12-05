@@ -833,7 +833,10 @@ impl Lower<'_, '_> {
                 }
                 self.b.switch_to_block(join);
             }
-            Stmt::Case(_, arms) | Stmt::CasePlace(_, arms) | Stmt::CaseMove(_, arms) => {
+            Stmt::Case(_, arms)
+            | Stmt::CasePlace(_, arms)
+            | Stmt::CaseMove(_, arms)
+            | Stmt::CaseShared(_, arms) => {
                 let (saved, ty) = match &self.f.statements[id.0] {
                     Stmt::Case(o, _) => {
                         let value = self.operand(*o);
@@ -841,7 +844,9 @@ impl Lower<'_, '_> {
                         self.store(slot, value);
                         (slot, value.ty)
                     }
-                    Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) => self.place(*p),
+                    Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
+                        self.place(*p)
+                    }
                     _ => unreachable!(),
                 };
                 let tag = self.b.ins().load(types::I32, MemFlagsData::new(), saved, 0);
@@ -864,7 +869,22 @@ impl Lower<'_, '_> {
                     for (i, &l) in arm.binds.iter().enumerate() {
                         let ptr =
                             self.offset(saved, self.shared.layouts[ty.0].variants[arm.variant][i]);
-                        let value = self.load(ptr, self.f.locals[l.0].ty);
+                        let field = self.f.locals[l.0].ty;
+                        let value = if matches!(self.f.statements[id.0], Stmt::CaseShared(..)) {
+                            let Type::Pointer(t) = self.shared.p.types[field.0] else {
+                                unreachable!()
+                            };
+                            Value {
+                                ty: field,
+                                value: if self.shared.layouts[t.0].size == 0 {
+                                    self.b.ins().iconst(types::I64, 0)
+                                } else {
+                                    ptr
+                                },
+                            }
+                        } else {
+                            self.load(ptr, field)
+                        };
                         self.store(self.locals[l.0], value);
                     }
                     if self.stmt(arm.body)? {

@@ -5073,7 +5073,15 @@ fn borrowed_enum_guards_dispatch_on_the_original_tag_and_preserve_ownership() {
     proverb_core::check_program(&core.program).unwrap();
 
     let alias = source.replacen("Reading::Value(_) => 1", "Reading::Value(n) => n", 1);
-    let (_, diagnostics) = elaborate(&alias);
+    let (core, diagnostics) = elaborate(&alias);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let mutable_alias = alias
+        .replace("r: &Reading", "r: &mut Reading")
+        .replace("match &r", "match &mut r")
+        .replace("observe(&r)", "observe(&mut r)");
+    let (_, diagnostics) = elaborate(&mutable_alias);
     assert!(
         diagnostics.contains("borrowed enum payload alias"),
         "{diagnostics}"
@@ -5470,4 +5478,22 @@ fn a_nested_linear_match_transfers_its_payload_exactly_once() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
     let error = proverb_core::check_program(&bad.program).unwrap_err();
     assert!(error.to_string().contains("not whole"), "{error}");
+}
+
+#[test]
+fn a_shared_pattern_proof_carries_the_selected_payload() {
+    let source = r#"#[derive(Copy)] enum Reading { Sample(u32), Empty }
+fn view(x: &Reading) -> u32 {
+    match &x {
+        h: Reading::Sample(n) => { prove(x === Reading::Sample(n)) by h; n },
+        Reading::Empty => 0,
+    }
+}
+fn main() -> u32 { let x = Reading::Sample(42); view(&x) }
+"#;
+    let (program, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&program.program).unwrap();
+    let (_, diagnostics) = elaborate(&source.replace("Sample(n)) by h", "Sample(0)) by h"));
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
 }

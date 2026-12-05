@@ -36,6 +36,7 @@ def shiftEvidence (n : Nat) (evidence : LogicalWitness.Evidence) : LogicalWitnes
   evidence.map fun (application,term) => (application,shift n term)
 
 structure State where
+  sharedPayloads : List String := []
   types : List (String × Ty)
   locals : List (String × Option Term)
   resultType : Ty
@@ -137,7 +138,7 @@ mutual
 private def effects : Stmt → Except String Effects
   | .skip | .var _ _ => pure [(.normal,[])]
   | .assign (.loc name) value => return [(.normal,name :: (← valueEffects value))]
-  | .drop (.loc name) | .end_ name => pure [(.normal,[name])]
+  | .drop (.loc name) | .end_ name | .release name => pure [(.normal,[name])]
   | .eliminateFalse | .ret _ _ => pure [(.returned,[])]
   | .brk label => pure [(.break_ label,[])]
   | .cont label => pure [(.continue_ label,[])]
@@ -455,8 +456,12 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
   | .drop (.loc name) :: rest => do
     unless state.types.lookup name |>.isSome do throw "proof loop: unknown disposed place"
     body program context (state.assign name none) inputs post frames rest
+  | .release name :: rest => do
+    unless state.sharedPayloads.contains name do throw "typed release requires a selected shared payload"
+    body program context state inputs post frames (.end_ name :: rest)
   | .end_ name :: rest =>
     body program context {state with
+      sharedPayloads := state.sharedPayloads.erase name
       types := state.types.filter (·.1 != name),locals := state.locals.filter (·.1 != name)} inputs post frames rest
   | .eliminateFalse :: _ => pure (.constant "False" [])
   | .ret operand [] :: _ => do
@@ -475,6 +480,7 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
         let count := branch.domains.length+1
         let next := consumed.shift count
         let next := {next with
+          sharedPayloads := if access == some .shareBound then branch.names ++ next.sharedPayloads else next.sharedPayloads
           types := next.types ++ branch.names.zip branch.types
           locals := next.locals ++ branch.names.zip (branch.values.map some)}
         let goal ← body program context next (inputs.map (shift count)) (shift count post)

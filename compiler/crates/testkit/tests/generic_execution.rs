@@ -554,6 +554,11 @@ fn nested_field_reborrows_update_the_original_storage_across_a_call() {
 }
 
 #[test]
+fn shared_payloads_keep_the_original_linear_value_across_guards_and_generic_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/shared-payload.prvb"));
+}
+
+#[test]
 fn a_nested_linear_match_preserves_the_whole_value_on_its_fallback() {
     assert_source_returns_42(include_str!("../../elab/tests/nested-linear-match.prvb"));
 }

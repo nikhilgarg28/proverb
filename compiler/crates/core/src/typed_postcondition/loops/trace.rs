@@ -298,6 +298,7 @@ impl Engine<'_> {
                         .insert(
                             name.clone(),
                             Local {
+                                shared_payload: false,
                                 ty: ty.clone(),
                                 value: None,
                             },
@@ -428,7 +429,12 @@ impl Engine<'_> {
                         continue;
                     }
                 }
-                Stmt::End(name) => {
+                Stmt::End(name) | Stmt::Release(name) => {
+                    if matches!(code, Stmt::Release(_))
+                        && !state.locals.get(name).is_some_and(|l| l.shared_payload)
+                    {
+                        return Err("typed release requires a selected shared payload".into());
+                    }
                     state.locals.remove(name);
                     state.order.retain(|n| n != name);
                     {
@@ -846,6 +852,7 @@ pub fn derive(
             .insert(
                 parameter.name.clone(),
                 Local {
+                    shared_payload: false,
                     ty: parameter.ty.clone(),
                     value: Some(value.clone()),
                 },

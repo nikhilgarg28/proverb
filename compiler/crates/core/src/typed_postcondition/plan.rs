@@ -253,9 +253,10 @@ impl Trace {
                     self.unavailable.remove(name);
                 }
             }
-            Stmt::Var(name, _) | Stmt::End(name) | Stmt::Drop(Place::Loc(name)) => {
-                self.remove(name)
-            }
+            Stmt::Var(name, _)
+            | Stmt::End(name)
+            | Stmt::Release(name)
+            | Stmt::Drop(Place::Loc(name)) => self.remove(name),
             Stmt::Assign(Place::Loc(name), value) => {
                 match value {
                     crate::RVal::Use(o) => self.operand(o)?,

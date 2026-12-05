@@ -59,6 +59,8 @@ structure Hold where
   /-- for a hold of a path: the path, which a hold of mode `&mut` writes
   back at its release -/
   path : Option Place := none
+  /-- A projected hold keeps the identity of its selected constructor field at joins. -/
+  payload : Option (String × Nat) := none
   /-- for a hold of an accessor call: its `final` facts, completed at the
   release with `final result` -/
   finals : List Term := []
@@ -1009,6 +1011,17 @@ def enumArmState (env : Env) (s : Sym) (subject : Option (CaseAccess × Place))
   | some (.borrow _, _) =>
       unless binds.isEmpty do err s!"borrowed case arm {tag}: payload aliases are not represented"
       return s
+  | some (.shareBound, place) =>
+      if binds.isEmpty then return s
+      unless binds.length == fields.length do err s!"arm {tag}: wrong number of names"
+      let keeps := [(place, Mode.shr)]
+      let indices ← captureIndices s keeps
+      let mut holds := s.holds
+      for (name, field) in binds.zipIdx do
+        if (s.G.lookup name).isSome || holds.any (·.name == name) then
+          err s!"arm {tag}: payload hold {name} is already declared"
+        holds := holds ++ [{ name, mode := .shr, keeps, indices, payload := some (tag, field) }]
+      return { s with holds }
   | some (.moveBound, place) =>
       if binds.isEmpty then return s
       unless binds.length == fields.length do err s!"arm {tag}: wrong number of names"

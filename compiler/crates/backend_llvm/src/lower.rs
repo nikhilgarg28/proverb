@@ -578,7 +578,10 @@ impl Lower<'_> {
                 }
                 self.label(&join);
             }
-            Stmt::Case(_, arms) | Stmt::CasePlace(_, arms) | Stmt::CaseMove(_, arms) => {
+            Stmt::Case(_, arms)
+            | Stmt::CasePlace(_, arms)
+            | Stmt::CaseMove(_, arms)
+            | Stmt::CaseShared(_, arms) => {
                 let (saved, ty) = match self.f.statements[id.0] {
                     Stmt::Case(o, _) => {
                         let value = self.operand(o);
@@ -586,7 +589,9 @@ impl Lower<'_> {
                         self.store(&slot, &value);
                         (slot, value.ty)
                     }
-                    Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) => self.place(p),
+                    Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
+                        self.place(p)
+                    }
                     _ => unreachable!(),
                 };
                 let tag = self.expr(format!("load i32, ptr {saved}, align 4"));
@@ -607,7 +612,22 @@ impl Lower<'_> {
                     self.label(b);
                     for (i, l) in a.binds.iter().enumerate() {
                         let p = self.offset(&saved, self.layouts[ty.0].variants[a.variant][i]);
-                        let v = self.load(&p, self.f.locals[l.0].ty);
+                        let field = self.f.locals[l.0].ty;
+                        let v = if matches!(self.f.statements[id.0], Stmt::CaseShared(..)) {
+                            let Type::Pointer(t) = self.p.types[field.0] else {
+                                unreachable!()
+                            };
+                            Val {
+                                ty: field,
+                                v: if self.layouts[t.0].size == 0 {
+                                    "null".into()
+                                } else {
+                                    p
+                                },
+                            }
+                        } else {
+                            self.load(&p, field)
+                        };
                         self.store(&self.locals[l.0].clone(), &v);
                     }
                     if self.stmt(a.body) {

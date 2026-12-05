@@ -57,6 +57,8 @@ in a selected arm that binds fields. Borrow modes never transfer a field. -/
 inductive CaseAccess where
   | borrow (mode : Mode)
   | moveBound
+  /-- Bind the selected payload fields as shared holds on the scrutinee. -/
+  | shareBound
   deriving Repr, BEq, DecidableEq, Inhabited
 
 namespace CaseAccess
@@ -64,7 +66,7 @@ abbrev shr := CaseAccess.borrow .shr
 abbrev «mut» := CaseAccess.borrow .mut
 def inspection : CaseAccess → Mode
   | .borrow mode => mode
-  | .moveBound => .shr
+  | .moveBound | .shareBound => .shr
 end CaseAccess
 
 /-- Logical terms. The kernel judgement is not modelled: terms are compared

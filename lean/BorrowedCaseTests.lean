@@ -53,8 +53,34 @@ private def projectedPlaces : IO Unit := do
       !(writePlace st (.elem (.loc "empty") (.lit 0)) (.int 1)).isOk
   unless run.toOption == some true do throw (IO.userError "projected storage or slice extent changed")
 
+private def sharedPayloads : IO Unit := do
+  let dispatch (names : List String) (body : Stmt) :=
+    Stmt.casePlace .shareBound (.loc "r") (.cons "Ok" [] .skip (.cons "Err" names body .nil))
+  let program (body : Stmt) := withTicket [dispatch ["t"] body, dispose, .ret (.nat 42) []]
+  let valid := program (blk [.hold "view" .shr (.loc "t"), .release "view", .release "t"])
+  unless (checkProgram valid).isOk && runMain valid == .returned "42" do
+    throw (IO.userError s!"shared payload or subsequent consumption failed: {repr (checkProgram valid)}")
+  rejected "the parent cannot move while its payload is shared" (program dispose) "held by &"
+  rejected "a shared payload cannot move" (program (letv "stolen" Ticket (.use (mv "t")))) "held by &"
+  rejected "an exclusive reborrow of a shared payload rejects"
+    (program (.hold "ex" .mut (.loc "t"))) "held by &"
+  rejected "a shared payload has to be released before return" (program (.ret (.nat 9) [])) "still in force"
+  rejected "payload bindings cannot shadow the scrutinee"
+    (withTicket [dispatch ["r"] .abort, dispose, .ret (.nat 0) []]) "already declared"
+
+private def distinctPayloadOrigins : IO Unit := do
+  let ty := Ty.named "Either"
+  let program := { (prog u32 [
+    letv "e" ty (.enum "Either" "Left" [.nat 3]),
+    .casePlace .shareBound (.loc "e") (.cons "Left" ["x"] .skip (.cons "Right" ["x"] .skip .nil)),
+    letv "result" u32 (.use (cp "x")), .release "x", .ret (mv "result") [] ])
+    with enums := [{name := "Either", plain := true, variants := [("Left", [u32]), ("Right", [u32])]}] }
+  unless !(checkProgram program).isOk do throw (IO.userError "distinct payload holds joined")
+
 def main : IO Unit := do
+  distinctPayloadOrigins
   projectedPlaces
+  sharedPayloads
   let assign (n : Nat) := Stmt.assign (.loc "seen") (.use (.nat n))
   let first := dispatch .shr (assign 1) (assign 2)
   let second := dispatch .mut (assign 3) (assign 42)

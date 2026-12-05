@@ -17,6 +17,8 @@ pub enum Mode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CaseAccess {
     MoveBound,
+    /// Bind the selected payload fields by shared reference.
+    ShareBound,
     #[serde(untagged)]
     Borrow(Mode),
 }

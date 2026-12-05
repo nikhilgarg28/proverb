@@ -23,6 +23,9 @@ struct Loop<'p> {
 
 struct Lower<'a, 'p> {
     checked: &'a LoweringInput<'p>,
+    decl: &'p c::FnDecl,
+    /// For a generated layout callback, the output parameter for each selected field.
+    projection_outputs: Option<&'a [Vec<usize>]>,
     locals: Vec<Local>,
     slots: FxMap<(&'p str, TypeId), LocalId>,
     env: FxMap<&'p str, Binding>,
@@ -668,7 +671,17 @@ impl<'a, 'p> Lower<'a, 'p> {
                 let mut out = Vec::new();
                 let mut exit = None;
                 let mut seen = vec![false; decl.variants.len()];
-                for arm in arms {
+                let outputs = if matches!(tag_place, Some((c::CaseAccess::ShareBound, _))) {
+                    self.projection_outputs.take()
+                } else {
+                    None
+                };
+                if outputs.is_some_and(|xs| xs.len() != arms.len()) {
+                    return Err(Error::new(
+                        "projection callback arm count differs from its layout",
+                    ));
+                }
+                for (index, arm) in arms.iter().enumerate() {
                     self.rollback(checkpoint);
                     let v = decl
                         .variants
@@ -682,12 +695,42 @@ impl<'a, 'p> Lower<'a, 'p> {
                     let mut binds = Vec::new();
                     for (name, ty) in arm.binds.iter().zip(&decl.variants[v].1) {
                         if let Some(t) = self.checked.ty(ty)? {
-                            binds.push(self.slot(name, t));
+                            if matches!(tag_place, Some((c::CaseAccess::ShareBound, _))) {
+                                let ptr = self.pointer_type(t);
+                                let local = self.slot(name, ptr);
+                                self.bind(name, Some(Binding::Alias(Place::Deref(local))));
+                                binds.push(local);
+                            } else {
+                                binds.push(self.slot(name, t));
+                            }
                         } else {
                             self.bind(name, Some(Binding::Ghost));
                         }
                     }
-                    let (body, flow) = self.stmt(&arm.body)?;
+                    let (mut body, flow) = self.stmt(&arm.body)?;
+                    if let Some(outputs) = outputs {
+                        if outputs[index].len() != binds.len() {
+                            return Err(Error::new(
+                                "projection callback payload differs from its layout",
+                            ));
+                        }
+                        let mut code = vec![body];
+                        for (&field, &parameter) in binds.iter().zip(&outputs[index]) {
+                            let output =
+                                self.decl.params.get(parameter).ok_or_else(|| {
+                                    Error::new("missing projection output parameter")
+                                })?;
+                            let target = self.local(&output.name)?;
+                            let raw = self.locals[target.0].ty;
+                            code.push(StmtId(self.statements.len()));
+                            self.statements.push(Stmt::Assign(
+                                Place::Local(target),
+                                Value::PointerCast(Operand::Read(Place::Local(field)), raw),
+                            ));
+                        }
+                        body = StmtId(self.statements.len());
+                        self.statements.push(Stmt::Block(code));
+                    }
                     if flow && exit.is_none() {
                         exit = Some(self.changes[checkpoint..].to_vec());
                     }
@@ -706,6 +749,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                 }
                 let case = match tag_place {
                     Some((c::CaseAccess::MoveBound, place)) => Stmt::CaseMove(place, out),
+                    Some((c::CaseAccess::ShareBound, place)) => Stmt::CaseShared(place, out),
                     Some((c::CaseAccess::Borrow(_), place)) => Stmt::CasePlace(place, out),
                     None => Stmt::Case(o, out),
                 };
@@ -928,9 +972,12 @@ impl<'a, 'p> Lower<'a, 'p> {
 pub(super) fn function<'p>(
     checked: &LoweringInput<'p>,
     f: &'p c::FnDecl,
+    projection_outputs: Option<&[Vec<usize>]>,
 ) -> Result<(Function, Vec<Type>)> {
     let mut l = Lower {
         checked,
+        decl: f,
+        projection_outputs,
         locals: Vec::new(),
         slots: FxMap::default(),
         env: FxMap::default(),
@@ -1058,6 +1105,9 @@ pub(super) fn function<'p>(
             .map(|b| l.stmt(b).map(|(s, _)| s))
             .transpose()?,
     };
+    if l.projection_outputs.is_some() {
+        return Err(Error::new("a projection callback did not select a variant"));
+    }
     Ok((
         Function {
             name: f.name.clone(),

@@ -63,7 +63,11 @@ pub(super) fn derive<'a>(
                 .ok_or("typed enum match: missing declared variant")?;
             let expected_names = match subject {
                 Subject::Place(crate::CaseAccess::Borrow(_), _) => 0,
-                Subject::Place(crate::CaseAccess::MoveBound, _) if arm.binds.is_empty() => 0,
+                Subject::Place(crate::CaseAccess::MoveBound | crate::CaseAccess::ShareBound, _)
+                    if arm.binds.is_empty() =>
+                {
+                    0
+                }
                 _ => fields.len(),
             };
             if arm.binds.len() != expected_names
