@@ -130,7 +130,10 @@ fn generic_enum_match_cleans_only_the_selected_payload_and_fallback() {
             match x { Choice::Empty => fallback, Choice::Value(value) => value }
         }
         fn ignore<T>(x: Choice<T>) { match x { Choice::Empty => (), Choice::Value(_) => () } }
-        fn main() -> u32 { ignore(Choice::Value(true)); choose(Choice::Value(42), 7) }
+        fn take_or<T>(x: Choice<T>, fallback: T) -> T {
+            match x { Choice::Value(value) => value, _ => fallback }
+        }
+        fn main() -> u32 { ignore(Choice::Value(true)); choose(Choice::Value(42), take_or(Choice::Empty, 7)) }
     "#,
     );
     proverb_core::check_program(&core.program).unwrap_or_else(|e| {
@@ -419,4 +422,28 @@ fn pointer_sized_identity_cannot_supply_fixed_width_trait_evidence() {
             "usize evidence leaked to {fixed}"
         );
     }
+}
+
+#[test]
+fn never_result_has_no_core_constructor() {
+    let core = elaborate(include_str!("never-result.prvb"));
+    proverb_core::check_program(&core.program).unwrap();
+    let spin = core.program.fns.iter().find(|f| f.name == "spin").unwrap();
+    let proverb_core::Ty::Named(never) = &spin.ret else {
+        panic!("return type was {:?}", spin.ret)
+    };
+    assert!(
+        core.program
+            .enums
+            .iter()
+            .any(|e| e.name == *never && e.variants.is_empty())
+    );
+    let mut forged = core.program;
+    forged
+        .fns
+        .iter_mut()
+        .find(|f| f.name == "spin")
+        .unwrap()
+        .body = Some(proverb_core::Stmt::Ret(proverb_core::Operand::Unit, vec![]));
+    assert!(proverb_core::check_program(&forged).is_err());
 }

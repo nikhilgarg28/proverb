@@ -138,6 +138,16 @@ binaries. Legacy forms remain readable; revised programs require this
 checker. In particular, an older reader must not ignore the new ownership
 metadata and claim to have checked the revised program.
 
+## Enum place cases
+
+A `CasePlace` carries an access kind, the scrutinee place and the arms. `Shr`
+and `Mut` inspect the tag and bind no payload. `MoveBound` checks the same
+tag, then moves the place only in the selected arm if it has bindings. That
+arm binds every field in declaration order. An empty binding list leaves
+the original place whole, including on a variant with payload. Each
+variant occurs exactly once. Ordinary move, hold and ownership checks apply
+to each binding arm, including when its result rejoins other paths.
+
 ## Target metadata
 
 Source-produced core includes `target` with `pointer_width` (`W32` or `W64`)
@@ -166,14 +176,39 @@ An old reader that ignores this field has not validated the program's laws.
 A function may contain `typed_postcondition` with optional `models` (an array
 of runtime types, empty by default) and `condition` and `proof`, both
 using the explicit proof-term schema from `PROOF_KERNEL.md`. The condition is a
-closed predicate of the entry parameter models followed by the result model.
+closed predicate of the entry parameter models, the final model of each mutable
+parameter in declaration order, and the result model. At return the final
+models are read from the current parameters. At a direct call the checker
+captures the inputs, introduces fresh final models for the mutable actuals,
+then assigns the result to its destination. A call with no guarantee also
+invalidates the old value of each mutable actual.
 The checker derives the exact certificate obligation from the actual body;
 the frontend supplies no assumed verification condition. Boolean branch facts
 and typed callee guarantees are bound in that obligation with fresh results.
 Every typed callee is independently checked in the same program. This fragment
-requires a body and cannot mix with legacy/resource contracts or member
-metadata. Omission retains the existing legacy path. No certificate field has runtime
+checks the runtime value models. A shared permission in `needs` travels through
+the ordinary Core permission channel. The permission checker verifies its
+carrier, mode and index independently of the typed proof obligation. Omission retains the existing legacy path. No certificate field has runtime
 storage or changes the function-pointer eligibility rule.
+
+An optional `requirement` is a closed predicate of the entry parameter models.
+The certificate may assume it at entry. Each direct caller must prove the
+predicate at its actual arguments before it can use the result guarantee.
+Ordinary functions, free generic functions and trait members can declare this predicate.
+The trait signature is checked even without a body or implementation. Calls through
+a bound, a default or a selected implementation use that same requirement. It
+shares the guarantee's model and evidence arguments, which are instantiated at
+the selected call and discharged again before release specialization removes the
+generic declarations. Unrelated declarations need no certificate. A function
+implementing a typed requirement needs a checked internal body. In a loop, the caller
+proves the requirement using values at that invocation, before introducing the result
+or guarantee. The body may use a requirement on the original entry values. At a
+loop backedge, a call taking a whole local by mutable reference counts as a write
+to that local. At a return inside the loop, the certificate must establish the
+postcondition using the latest mutable formal values. Scope hooks,
+owned and mutable permission contracts, mutable projections and
+accessor restoration still need certificates.
+Executable entry points cannot require a proof from the host.
 
 Ordinary generic certificates quantify abstract model types. `models` applies
 the closed predicate/certificate to the corresponding models and is substituted

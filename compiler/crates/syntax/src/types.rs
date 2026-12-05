@@ -25,7 +25,7 @@ impl P<'_> {
 
     pub(crate) fn at_type_start(&self) -> bool {
         self.at_any(&[
-            Ident, SelfUpper, Amp, At, LBracket, LParen, Fn, Extern, Pipe, Lt,
+            Ident, SelfUpper, Bang, Amp, At, LBracket, LParen, Fn, Extern, Pipe, Lt,
         ])
     }
 
@@ -44,6 +44,10 @@ impl P<'_> {
     pub(crate) fn ty_no_arrow(&mut self) -> Closed {
         let m = self.open();
         let kind = match self.nth(0) {
+            Bang => {
+                self.bump();
+                NeverType
+            }
             Amp => {
                 self.bump();
                 self.eat(Mut);

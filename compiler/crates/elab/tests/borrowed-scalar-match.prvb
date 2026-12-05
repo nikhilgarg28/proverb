@@ -1,0 +1,25 @@
+fn observe(n: &u32) -> u32 {
+    match &n { hit: 7 => { prove(n === 7) by hit; 42 }, _ => 0 }
+}
+
+fn replace(n: &mut u32) -> u32 {
+    match &mut n {
+        initial: 7 if { prove(n === 7) by initial; n = 9; false } => 0,
+        9 => 1,
+        7 => { n = 42; n },
+        _ => 2
+    }
+}
+
+fn flag(b: &mut bool) -> u32 {
+    match &mut b {
+        h: true => { prove(b === true) by h; b = false; 42 },
+        _ => 0
+    }
+}
+
+fn main() -> u32 {
+    let mut n: u32 = 7;
+    let mut b: bool = true;
+    if observe(&n) == 42 && replace(&mut n) == 42 && flag(&mut b) == 42 && !b { n } else { 0 }
+}

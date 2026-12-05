@@ -179,6 +179,13 @@ struct Missing<'w> {
     gone: Option<Local>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeclarationSite {
+    ModuleOrMember,
+    Header,
+    Block,
+}
+
 struct R<'w> {
     w: &'w World,
     id: FileId,
@@ -198,6 +205,9 @@ struct R<'w> {
     signature: Option<(Vis, String)>,
     /// whether `Self` means something here
     in_container: bool,
+    /// Declaration and marker nodes of the current explicitly trusted body.
+    trusted_body: Option<(u32, u32)>,
+    owned_assumptions: Vec<crate::AssumptionSite>,
     member_visibility: Option<Vis>,
     field_visibility: Vec<(u32, Vis)>,
     in_block: bool,
@@ -408,13 +418,14 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
         r.import(import);
     }
     for item in root.children() {
-        r.top(item);
+        r.top(item, DeclarationSite::ModuleOrMember);
     }
     r.report_missing();
     r.uses.sort_by_key(|u| u.at);
     r.local_functions.sort_unstable();
     FileNames {
         local_functions: r.local_functions,
+        owned_assumptions: r.owned_assumptions,
         uses: r.uses,
         diags: r.diags,
     }
@@ -435,6 +446,8 @@ impl<'w> R<'w> {
             quiet: false,
             signature: None,
             in_container: false,
+            trusted_body: None,
+            owned_assumptions: Vec::new(),
             member_visibility: None,
             field_visibility: Vec::new(),
             in_block: false,
@@ -1557,11 +1570,11 @@ impl<'w> R<'w> {
     // ---- declarations --------------------------------------------------
 
     /// A declaration at the top of a file or of a C import.
-    fn top(&mut self, n: Node<'w>) {
+    fn top(&mut self, n: Node<'w>, site: DeclarationSite) {
         if n.kind() == Kind::ForeignBlock {
             if let Some(list) = n.child(Kind::ItemList) {
                 for item in list.children() {
-                    self.top(item);
+                    self.top(item, DeclarationSite::Header);
                 }
             }
             return;
@@ -1581,15 +1594,18 @@ impl<'w> R<'w> {
         self.gone.clear();
         let quiet = self.quiet;
         self.quiet = quiet || broken;
-        self.declaration(n, true);
+        self.declaration(n, site);
         self.quiet = quiet;
     }
 
-    /// Any declaration. `checked`: whether what its signature mentions is
-    /// held to its visibility.
-    fn declaration(&mut self, n: Node<'w>, checked: bool) {
+    /// Resolve a declaration using the visibility and trust rules of its site.
+    fn declaration(&mut self, n: Node<'w>, site: DeclarationSite) {
         let scope = self.locals.len();
-        let outer = (self.signature.take(), self.in_container);
+        let outer = (
+            self.signature.take(),
+            self.in_container,
+            self.trusted_body.take(),
+        );
         let inherited = self.member_visibility.take();
         let vis = inherited.unwrap_or_else(|| Vis::of(n, &self.f.text));
         if inherited.is_some()
@@ -1606,13 +1622,14 @@ impl<'w> R<'w> {
             );
         }
         let name = name_of(n).map_or("", |i| self.text(i));
-        self.signature = (checked && vis > Vis::File).then(|| (vis, format!("`{name}`")));
+        self.signature =
+            (site != DeclarationSite::Block && vis > Vis::File).then(|| (vis, format!("`{name}`")));
         match n.kind() {
             Kind::FnItem => {
                 if self.in_block {
                     self.local_functions.push(n.index());
                 }
-                self.function(n);
+                self.function(n, site);
             }
             Kind::StructItem => self.structure(n, vis),
             Kind::TraitItem | Kind::ImplItem => self.container(n),
@@ -1658,17 +1675,18 @@ impl<'w> R<'w> {
             }
         }
         self.leave(scope);
-        (self.signature, self.in_container) = outer;
+        (self.signature, self.in_container, self.trusted_body) = outer;
         self.member_visibility = inherited;
     }
 
-    fn function(&mut self, n: Node<'w>) {
-        if let Some(note) = n.child(Kind::TrustedNote)
-            && (self.w.in_std(self.f.module) || n.child(Kind::Block).is_none())
-        {
-            let err = if !self.w.in_std(self.f.module) {
+    fn function(&mut self, n: Node<'w>, site: DeclarationSite) {
+        let mut body_owner = None;
+        if let Some(note) = n.child(Kind::TrustedNote) {
+            let in_std = self.w.in_std(self.f.module);
+            let has_body = n.child(Kind::Block).is_some();
+            let err = if site != DeclarationSite::Header && !in_std && !has_body {
                 Some("a trusted declaration outside a C import is allowed only in `std`")
-            } else if n.child(Kind::Block).is_some() {
+            } else if (site == DeclarationSite::Header || in_std) && has_body {
                 Some("a trusted declaration ends in `;` and cannot have a body")
             } else if !note
                 .child(Kind::Str)
@@ -1686,6 +1704,8 @@ impl<'w> R<'w> {
                     note.span(),
                     "trusted declaration",
                 ));
+            } else if has_body && !self.quiet {
+                body_owner = Some((n.index(), note.index()));
             }
         }
         let mut results: Vec<Node<'w>> = Vec::new();
@@ -1720,6 +1740,7 @@ impl<'w> R<'w> {
                     self.leave(scope);
                 }
                 Kind::Block => {
+                    self.trusted_body = body_owner;
                     self.signature = None;
                     if to_come(c) && !self.w.in_std(self.f.module) {
                         self.error(
@@ -2052,7 +2073,7 @@ impl<'w> R<'w> {
                     }
                     for member in c.children() {
                         if ItemKind::of(member.kind()).is_some() {
-                            self.declaration(member, true);
+                            self.declaration(member, DeclarationSite::ModuleOrMember);
                         }
                     }
                     self.member_visibility = None;
@@ -2114,10 +2135,36 @@ impl<'w> R<'w> {
         match n.kind() {
             k if k.is_token() => {}
             Kind::Error | Kind::Attr | Kind::Vis | Kind::UseItem | Kind::TrustedNote => {}
+            Kind::AssumeExpr => {
+                let diagnostic = if let Some((declaration, marker)) = self.trusted_body {
+                    self.owned_assumptions.push(crate::AssumptionSite {
+                        expression: n.index(),
+                        declaration,
+                        marker,
+                    });
+                    let note = self.f.parsed.tree.node(marker).span();
+                    Diagnostic::new(
+                        codes::TRUSTED_DECLARATION,
+                        "this compiler cannot yet admit a trusted proof assumption",
+                        n.span(),
+                        "no checked Core assumption site is available",
+                    )
+                    .also(note, "the enclosing function declares its trust here")
+                } else {
+                    Diagnostic::new(
+                        codes::TRUSTED_DECLARATION,
+                        "`assume!` requires an explicitly trusted function body",
+                        n.span(),
+                        "this site has no enclosing trust declaration for its body",
+                    )
+                };
+                self.error(diagnostic);
+                self.children(n);
+            }
             Kind::Block => self.block(n),
             k if ItemKind::of(k).is_some() || k == Kind::ImplItem => {
                 // a declaration inside a block
-                self.declaration(n, false);
+                self.declaration(n, DeclarationSite::Block);
             }
             Kind::QualifiedExpr | Kind::QualifiedType => {
                 for child in n.children() {
@@ -2244,6 +2291,9 @@ impl<'w> R<'w> {
             }
             Kind::MatchArm => {
                 let scope = self.locals.len();
+                if let Some(proof) = n.child(Kind::Ident) {
+                    self.bind_group(scope, proof, LocalKind::Held);
+                }
                 for c in n.children() {
                     if is_pattern(c.kind()) {
                         self.pattern(c, scope);
@@ -2254,6 +2304,10 @@ impl<'w> R<'w> {
                 self.leave(scope);
             }
             Kind::ClosureExpr | Kind::QuantExpr | Kind::ClosureType => {
+                let owner = self.trusted_body;
+                if n.kind() == Kind::ClosureExpr {
+                    self.trusted_body = None;
+                }
                 let scope = self.locals.len();
                 for c in n.children() {
                     match c.kind() {
@@ -2267,6 +2321,7 @@ impl<'w> R<'w> {
                         _ => self.walk(c),
                     }
                 }
+                self.trusted_body = owner;
                 self.leave(scope);
             }
             Kind::FieldExpr | Kind::MethodCall => {

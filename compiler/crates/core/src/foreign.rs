@@ -122,7 +122,7 @@ pub fn check_test_entry(p: &Program) -> Result<(), String> {
         || !f.params.is_empty()
         || !f.lparams.is_empty()
         || !f.needs.is_empty()
-        || !f.needs_p.is_empty()
+        || f.requires_caller_proof()
         || !f.gives.is_empty()
     {
         return Err("test entry main must have a body and no arguments, logical requirements, or permission results".into());

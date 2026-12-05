@@ -58,6 +58,15 @@ private def rootEquivalent (name : String) (body : Code) (accept : Bool)
   require s!"{name}: both checkers must match the planted verdict" (ordinary == accept)
 
 def run : IO Unit := do
+  let arms := Cases.cons "Off" [] ret (.cons "On" [] ret .nil)
+  let tag := Code.casePlace .shr (.loc "r") arms
+  let tagFn := {(fn tag) with params := [⟨"r", .shr, .named "Signal"⟩]}
+  let tagProgram := {(program tagFn) with enums := [{name := "Signal", variants := [("Off",[]),("On",[.int 32])]}]}
+  require "actual tag-only enum scope" (succeeds (SourceFactScope.checkFn tagProgram tagFn tag))
+  require "borrowed-case metadata cannot change the mode"
+    (!succeeds (SourceFactScope.checkFn tagProgram tagFn (.casePlace .mut (.loc "r") arms)))
+  require "borrowed-case metadata cannot change the place"
+    (!succeeds (SourceFactScope.checkFn tagProgram tagFn (.casePlace .shr (.loc "other") arms)))
   let relation := eq (t "x") (t "n")
   let declare := Code.leaf (.var "x" (.int 32))
   let leaking := block [declare,.scope 1 (learn "x"),proof relation,ret]
@@ -161,7 +170,7 @@ def run : IO Unit := do
       (block [callAssert,wrap (proof (t "c")),proof (t "c"),ret]) true
     expect s!"generated flow guard depth {depth}"
       (block [wrap (branch (cp "c") ret (.leaf .skip)),proof (t "c").not_,ret]) true
-  IO.println "Source fact scope: 33 boundary controls and 120 generated cases passed"
+  IO.println "Source fact scope: 36 boundary controls and 120 generated cases passed"
   rootEquivalent "root return" ret true
   rootEquivalent "root abort" (.leaf .abort) true
   rootEquivalent "root assertion guarantee at return"

@@ -334,6 +334,46 @@ def loweringTests : List Test := [
       letv "r" Res (.enum "Res" "Ok" []),
       .caseE (mv "r") (.cons "Ok" [] (.ret (.nat 7) [])
         (.cons "Err" ["ticket"] (blk [letv "u" .unit (call "redeem" [.val (mv "ticket")]), .ret (.nat 9) []]) .nil))] },
+  { name := "two borrowed enum tag reads preserve a linear payload", rule := "core.check.case", accept := true,
+    run := some (.returned "42"), prog := {
+      structs := [{name := "Ticket", fields := [], linear := true}],
+      enums := [{name := "Res", variants := [("Ok",[]),("Err",[Ticket])]}],
+      fns := [mainFn u32 [
+        letv "t" Ticket (.struct "Ticket" []), letv "r" Res (.enum "Res" "Err" [mv "t"]),
+        .var "seen" u32,
+        .casePlace .shr (.loc "r") (.cons "Ok" [] .abort (.cons "Err" [] .skip .nil)),
+        .casePlace .mut (.loc "r") (.cons "Err" [] (.assign (.loc "seen") (.use (.nat 42)))
+          (.cons "Ok" [] .abort .nil)),
+        .caseE (mv "r") (.cons "Ok" [] .abort (.cons "Err" ["kept"] (blk [.destruct "kept", .end_ "kept"]) .nil)),
+        .ret (cp "seen") []]]} },
+  { name := "a selected enum arm transfers its linear payload", rule := "core.check.case", accept := true,
+    run := some (.returned "42"), prog := {
+      structs := [{name := "Ticket", fields := [], linear := true}],
+      enums := [{name := "Res", variants := [("Ok",[]),("Err",[Ticket])]}],
+      fns := [mainFn u32 [
+        letv "t" Ticket (.struct "Ticket" []), letv "r" Res (.enum "Res" "Err" [mv "t"]),
+        .casePlace .moveBound (.loc "r") (.cons "Ok" [] .abort (.cons "Err" ["t1"]
+          (blk [.destruct "t1", .end_ "t1", .ret (.nat 42) []]) .nil))]]} },
+  { name := "an enum payload move makes its parent unavailable", rule := "core.check.case", accept := false,
+    prog := prog u32 [letv "t" Ticket (call "mint" []), letv "r" Res (.enum "Res" "Err" [mv "t"]),
+      .casePlace .moveBound (.loc "r") (.cons "Ok" [] .abort (.cons "Err" ["t1"]
+        (.casePlace .shr (.loc "r") (.cons "Ok" [] .abort (.cons "Err" [] .abort .nil))) .nil))] },
+  { name := "a borrowed enum case cannot bind a linear payload by value", rule := "core.check.case", accept := false,
+    prog := prog u32 [letv "t" Ticket (.struct "Ticket" []), letv "r" Res (.enum "Res" "Err" [mv "t"]),
+      .casePlace .shr (.loc "r") (.cons "Ok" [] .abort (.cons "Err" ["forged"] .abort .nil))] },
+  { name := "an enum case cannot upgrade a shared borrow", rule := "core.check.case", accept := false,
+    prog := withFns [{
+      name := "inspect", params := [⟨"r", .shr, Res⟩], ret := u32,
+      body := some (.casePlace .mut (.loc "r") (.cons "Ok" [] (.ret (.nat 0) []) (.cons "Err" [] (.ret (.nat 1) []) .nil)))}] },
+  { name := "a duplicate enum case cannot cover a missing variant", rule := "core.check.case", accept := false,
+    prog := prog u32 [letv "t" Ticket (call "mint" []), letv "r" Res (.enum "Res" "Err" [mv "t"]),
+      .caseE (mv "r") (.cons "Ok" [] (.ret (.nat 7) [])
+        (.cons "Ok" [] (.ret (.nat 8) []) .nil))] },
+  { name := "an exhaustive enum case rejects an additional duplicate arm", rule := "core.check.case", accept := false,
+    prog := prog u32 [letv "r" Res (.enum "Res" "Ok" []),
+      .caseE (mv "r") (.cons "Ok" [] (.ret (.nat 7) [])
+        (.cons "Err" ["ticket"] (blk [letv "u" .unit (call "redeem" [.val (mv "ticket")]), .ret (.nat 9) []])
+          (.cons "Ok" [] (.ret (.nat 8) []) .nil)))] },
   { name := "nested references retain their runtime addresses", rule := "life.lend", accept := true,
     run := some (.returned "5"), prog := withLife lifeRef (scopesFor "Ref_u32") u32 ([
       letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++

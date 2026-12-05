@@ -509,6 +509,73 @@ def normalize (w : World) (scope : TyScope) (declared : Array TraitApplication) 
     scope.generics[0]?.any (·.name == "Self"))
   decode traitScope result
 
+/-- For short method lookup, compare all ancestor applications in the validated
+trait graph. Keep the type arguments that distinguish two instances. -/
+private partial def methodHeaders (w : World) (pending seen : List String) : Build Unit := do
+  let key :: rest := pending | return
+  if seen.contains key then return ← methodHeaders w rest seen
+  let some (fi,n) := w.locate key | throw "trait declaration unavailable"
+  let f := w.files[fi]!.src
+  let gs := genericsOf w fi n
+  let selfParam : Generic := {
+    decl := f.elems.size, name := "Self", kind := .type
+    boundNodes := ((f.child n "Bounds").map f.nodes).getD #[]}
+  let selfApp : TraitApplication := {
+    key, receiver := .param 0
+    arguments := (Array.range gs.size).map fun i => .param (i+1)}
+  let sc : TyScope := {
+    file := fi, generics := #[selfParam] ++ gs
+    selfTy := some (.param 0), traitContext := some selfApp}
+  if (f.child n "WhereClause").isSome then throw "unrepresented trait prerequisites"
+  for g in sc.generics do
+    for b in g.boundNodes do
+      let some path := f.child b "PathType" | continue
+      let some tok := (segments f path).1.back? | continue
+      let some (.item target) := w.files[fi]!.names[tok]? | continue
+      if w.kinds[target]? == some "TraitItem" &&
+          (f.has b "Question" || f.has b "Bang" || (f.child path "ValueArgs").isSome) then
+        throw "unrepresented ancestor application"
+  let parents := boundsOf w sc
+  let ps ← parameters w fi gs
+  let bs ← parents.toList.mapM (application true)
+  modify fun s => {s with program := {s.program with traits :=
+    {name := traitName key, parameters := ps, bounds := bs} :: s.program.traits}}
+  methodHeaders w (parents.toList.map (·.key) ++ rest) (key :: seen)
+
+def methodBounds (w : World) (scope : TyScope) (roots : Array TraitApplication) :
+    Except String (Array TraitApplication) := do
+  let hasParents := roots.any fun root => (w.locate root.key).any fun (fi,n) =>
+    let tf := w.files[fi]!
+    let f := tf.src
+    let nodes := ((f.child n "Bounds").map f.nodes).getD #[] ++
+      (genericsOf w fi n).flatMap (·.boundNodes)
+    nodes.any fun b =>
+      let name := ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).bind (fun t => tf.names[t]?)
+      match name with
+      | some (.item k) => w.kinds[k]? == some "TraitItem"
+      | _ => false
+  if !hasParents then return roots
+  let traitScope := scope.traitContext.any (fun a => a.receiver == .param 0 &&
+    scope.generics[0]?.any (·.name == "Self"))
+  let run : Build (List Proverb.TraitApplication) := do
+    methodHeaders w (roots.toList.map (·.key)) []
+    roots.toList.mapM (application traitScope)
+  let (applications,state) ← run.run {}
+  Proverb.Generics.checkResolutionTermination state.program
+  let mut out := #[]
+  for bound in Proverb.Generics.declaredCandidates state.program applications do
+    let some key := bound.name.dropPrefix? "source trait " | throw "unknown source trait"
+    let receiver ← decode traitScope bound.receiver
+    let arguments ← bound.types.mapM (decode traitScope)
+    out := out.push {key := key.toString, receiver, arguments := arguments.toArray}
+  return out
+
+/-- Look up the qualifier in the caller's validated abstract bounds. -/
+def inheritedBound (w : World) (scope : TyScope) (declared : Array TraitApplication)
+    (goal : TraitApplication) : Bool := Id.run do
+  let .ok (program,s,_,[goal]) := build w [] scope declared #[goal] | return false
+  return Proverb.Generics.boundEvidence program s goal
+
 inductive RequirementFailure where
   | typeArgument (index : Nat)
   | copy (index : Nat)

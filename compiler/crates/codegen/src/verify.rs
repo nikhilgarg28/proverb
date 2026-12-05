@@ -598,8 +598,14 @@ impl Verify<'_> {
                         child(*b)?;
                         child(*a)?;
                     }
-                    Stmt::Case(o, arms) => {
-                        let Type::Enum(e) = self.p.types[self.operand(*o)?.0] else {
+                    Stmt::Case(_, arms) | Stmt::CasePlace(_, arms) | Stmt::CaseMove(_, arms) => {
+                        let (ty, tag_only) = match s {
+                            Stmt::Case(o, _) => (self.operand(*o)?, false),
+                            Stmt::CasePlace(p, _) => (self.place(*p)?, true),
+                            Stmt::CaseMove(p, _) => (self.place(*p)?, false),
+                            _ => unreachable!(),
+                        };
+                        let Type::Enum(e) = self.p.types[ty.0] else {
                             return Err("case requires an enum".into());
                         };
                         let variants = &self.p.enums[e].variants;
@@ -610,7 +616,13 @@ impl Verify<'_> {
                                 return Err("duplicate case variant".into());
                             }
                             matched[arm.variant] = true;
-                            if arm.binds.len() != v.fields.len() {
+                            let hidden = matches!(s, Stmt::CaseMove(..)) && arm.binds.is_empty();
+                            let bind_count = if tag_only || hidden {
+                                0
+                            } else {
+                                v.fields.len()
+                            };
+                            if arm.binds.len() != bind_count {
                                 return Err("case binding count differs from variant".into());
                             }
                             let mut binds = HashSet::new();
@@ -647,7 +659,7 @@ impl Verify<'_> {
                         }
                     }
                     Stmt::Return(o) => self.expect(self.operand(*o)?, self.f.result)?,
-                    Stmt::Abort => (),
+                    Stmt::Unreachable | Stmt::Abort => (),
                     Stmt::End(l) => {
                         self.local(*l)?;
                     }

@@ -376,6 +376,13 @@ const RUNTIME: &str = r#"/* Generated from checked Proverb core. Internal C11 re
 #include <stdlib.h>
 #include <stdio.h>
 typedef void pv_unit;
+#if defined(__clang__) || defined(__GNUC__)
+# define PV_UNREACHABLE() __builtin_unreachable()
+#elif defined(_MSC_VER)
+# define PV_UNREACHABLE() __assume(0)
+#else
+# define PV_UNREACHABLE() do {} while (1)
+#endif
 _Noreturn static inline void pv_abort(const char *reason) {
   fputs("proverb: ", stderr); fputs(reason, stderr); fputc('\n', stderr);
   abort();

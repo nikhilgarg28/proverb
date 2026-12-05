@@ -189,6 +189,8 @@ pub struct Body {
     pub locals: FastMap<u32, BodyLocal>,
     /// Resolved declaration and inferred arguments retained for elaboration.
     pub calls: FastMap<u32, BodyCall>,
+    /// Concrete dictionaries needed by checked calls in this body.
+    pub implementations: Vec<ImplId>,
     /// Opaque argument positions fixed before unifying the call's result.
     pub call_input_indices: FastMap<u32, Vec<usize>>,
     pub lends: FastMap<u32, Lending>,
@@ -279,7 +281,7 @@ fn is_expr(k: K) -> bool {
                 | K::ClosureParam
         )
         && !is_pattern(k)
-        && !is_type(k)
+        && !crate::items::is_type_node(k)
 }
 
 fn is_pattern(k: K) -> bool {
@@ -295,22 +297,6 @@ fn is_pattern(k: K) -> bool {
             | K::StructPat
             | K::RestPat
             | K::WitnessPat
-    )
-}
-
-fn is_type(k: K) -> bool {
-    matches!(
-        k,
-        K::PathType
-            | K::RefType
-            | K::ProofType
-            | K::ArrayType
-            | K::SliceType
-            | K::TupleType
-            | K::FnType
-            | K::ClosureType
-            | K::ArrowType
-            | K::QualifiedType
     )
 }
 
@@ -581,7 +567,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 true
             }
             (Kind::Unknown | Kind::Error, _) | (_, Kind::Unknown | Kind::Error) => true,
-            (Kind::Never, _) | (_, Kind::Never) => true,
             (Kind::Var(i), Kind::Var(j)) => {
                 let (vi, vj) = (self.vars[i as usize].kind, self.vars[j as usize].kind);
                 let kind = match (vi, vj) {
@@ -813,6 +798,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn expect(&mut self, n: Node<'r>, found: Ty, exp: Option<&Exp<'r>>) {
         if let Some(exp) = exp
+            && self.shallow(found) != self.common.never
             && !self.unify(found, exp.ty)
         {
             self.mismatch(n, exp, found);
@@ -959,6 +945,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         let mut calls = std::mem::take(&mut self.calls);
+        let mut implementations = Vec::new();
         for (node, fid, arguments) in &mut calls {
             for t in arguments.iter_mut() {
                 *t = self.final_type(*t);
@@ -987,7 +974,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .collect(),
                 })
                 .collect();
-            if let Ok(Some(missing)) = crate::queries::call_requirements(
+            match crate::queries::call_requirements(
                 &self.cx.reader,
                 self.cx.sigs,
                 &self.tys,
@@ -996,7 +983,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 arguments,
                 &required,
             ) {
-                self.missing_requirement(span, callee, arguments, &required, missing);
+                Ok(crate::queries::CallEvidence::Missing(missing)) => {
+                    self.missing_requirement(span, callee, arguments, &required, missing)
+                }
+                Ok(crate::queries::CallEvidence::Satisfied(selected)) if self.cx.locals => {
+                    for id in selected {
+                        if !implementations.contains(&id) {
+                            implementations.push(id);
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         let mut locals: Vec<(Span, String, String)> = Vec::new();
@@ -1058,6 +1055,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 exprs,
                 locals,
                 calls,
+                implementations,
                 call_input_indices: self.call_input_indices,
                 lends: self.lends,
             }),
@@ -1401,7 +1399,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn let_stmt(&mut self, s: Node<'r>) -> Ty {
         let pat = s.children().find(|c| is_pattern(c.kind()));
-        let annot = s.children().find(|c| is_type(c.kind()));
+        let annot = s.children().find(|c| crate::items::is_type_node(c.kind()));
         let init = s
             .children()
             .skip_while(|c| c.kind() != K::Eq)
@@ -2621,7 +2619,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .iter()
             .find(|f| self.cx.sigs.fns[f.0 as usize].name == name.text(self.text))
             .copied();
-        if member.is_none() || (!explicit && candidates != 1) {
+        let inherited = !explicit
+            && candidates != 1
+            && !self.f.bounds.is_empty()
+            && crate::queries::inherited_bound(
+                &self.cx.reader,
+                self.cx.sigs,
+                &self.tys,
+                self.f,
+                &TraitApplication {
+                    interface,
+                    receiver,
+                    arguments,
+                },
+            )
+            .unwrap_or(false);
+        if member.is_none() || (!explicit && !inherited && candidates != 1) {
             self.report(
                 Diagnostic::new(
                     if candidates > 1 {
@@ -3235,6 +3248,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     });
                 }
             }
+        }
+        if crate::queries::extend_method_bounds(
+            &self.cx.reader,
+            self.cx.sigs,
+            &mut self.tys,
+            &mut available,
+        )
+        .is_err()
+        {
+            return vec![];
         }
         let mut candidates = vec![];
         for bound in &available {
@@ -3877,7 +3900,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn cast(&mut self, n: Node<'r>) -> Ty {
         let e = first_expr(n);
-        let target = n.children().find(|c| is_type(c.kind()));
+        let target = n.children().find(|c| crate::items::is_type_node(c.kind()));
         let to = match target {
             Some(t) => self.lower(t),
             None => self.unknown(),
@@ -3885,10 +3908,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(e) = e else { return to };
         let from = self.check(e, None);
         let ok = |s: &Self, t: Ty| {
-            matches!(
-                s.kind(t),
-                Kind::Int(_) | Kind::Unknown | Kind::Error | Kind::Never
-            ) || matches!(s.kind(t), Kind::Var(i) if s.vars[i as usize].kind == VarKind::Int)
+            matches!(s.kind(t), Kind::Int(_) | Kind::Unknown | Kind::Error)
+                || matches!(s.kind(t), Kind::Var(i) if s.vars[i as usize].kind == VarKind::Int)
         };
         let char_to_u32 = self.kind(from) == Kind::Char && self.kind(to) == Kind::Int(IntTy::U32);
         if !char_to_u32 && (!ok(self, from) || !ok(self, to)) {
@@ -4247,6 +4268,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 None => {
                     self.result = at_result;
                     let a = self.block(then, None, false);
+                    self.result = at_result;
+                    if self.kind(a) == Kind::Never {
+                        return self.check(e, None);
+                    }
                     let tail = then
                         .children()
                         .filter(|c| c.kind() == K::ExprStmt)
@@ -4254,11 +4279,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .map_or(then.span(), |s| s.span());
                     let bexp = Exp {
                         ty: a,
-                        why: (!matches!(self.kind(a), Kind::Never))
-                            .then(|| self.why(tail, Reason::FirstBranch))
-                            .flatten(),
+                        why: self.why(tail, Reason::FirstBranch),
                     };
-                    self.result = at_result;
                     let b = self.check(e, Some(&bexp));
                     self.join(a, b)
                 }

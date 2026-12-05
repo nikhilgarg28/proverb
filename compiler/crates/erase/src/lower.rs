@@ -623,8 +623,15 @@ impl<'a, 'p> Lower<'a, 'p> {
                 }
                 (Stmt::If(o, a, b), af || bf)
             }
-            c::Stmt::CaseE(o, arms) => {
-                let o = self.operand(o)?;
+            c::Stmt::CaseE(_, arms) | c::Stmt::CasePlace(_, _, arms) => {
+                let (o, tag_place) = match s {
+                    c::Stmt::CaseE(o, _) => (self.operand(o)?, None),
+                    c::Stmt::CasePlace(access, p, _) => {
+                        let place = self.place(p)?;
+                        (Operand::Read(place), Some((*access, place)))
+                    }
+                    _ => unreachable!(),
+                };
                 if *self.node(self.operand_ty(o)) == Type::Bool {
                     let yes = arms
                         .iter()
@@ -693,7 +700,12 @@ impl<'a, 'p> Lower<'a, 'p> {
                 if let Some(ref e) = exit {
                     self.replay(e);
                 }
-                (Stmt::Case(o, out), exit.is_some())
+                let case = match tag_place {
+                    Some((c::CaseAccess::MoveBound, place)) => Stmt::CaseMove(place, out),
+                    Some((c::CaseAccess::Borrow(_), place)) => Stmt::CasePlace(place, out),
+                    None => Stmt::Case(o, out),
+                };
+                (case, exit.is_some())
             }
             c::Stmt::Loop(name, body) => {
                 let checkpoint = self.changes.len();
@@ -729,6 +741,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                 }
             }
             c::Stmt::Ret(o, _) => (Stmt::Return(self.operand(o)?), false),
+            c::Stmt::EliminateFalse => (Stmt::Unreachable, false),
             c::Stmt::Abort => (Stmt::Abort, false),
             c::Stmt::Assert(o) => (Stmt::Assert(self.operand(o)?), true),
             c::Stmt::End(name) => {

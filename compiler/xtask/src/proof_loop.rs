@@ -221,10 +221,14 @@ pub fn compare(root: &Path, count: usize) -> bool {
         let mut output = BufReader::new(child.0.stdout.take().unwrap());
         let mut requests = (0..count).map(generated).collect::<Vec<_>>();
         for source in [
+            include_str!("../../crates/elab/tests/loop-call-requirement.prvb"),
+            include_str!("../../crates/elab/tests/loop-mutable-finals.prvb"),
             include_str!("../../crates/elab/tests/generic-struct-models.prvb"),
             include_str!("../../crates/elab/tests/generic-enum-models.prvb"),
             include_str!("../../crates/elab/tests/generic-enum-matches.prvb"),
             include_str!("../../crates/elab/tests/generic-enum-loops.prvb"),
+            include_str!("../../crates/elab/tests/borrowed-enum-proofs.prvb"),
+            include_str!("../../crates/elab/tests/enum-arm-move.prvb"),
             include_str!("../../crates/elab/tests/generic-enum-joins.prvb"),
             include_str!("../../crates/elab/tests/generic-overwrite.prvb"),
         ] {

@@ -47,6 +47,7 @@ private partial def legacy (j : Json) : Except String Proverb.Term := do
 private partial def ty (j : Json) : Except String Ty := do
   match ← tag j with
   | ("Bool",_) => return .bool
+  | ("Char",_) => return .char
   | ("Unit",_) => return .unit
   | ("Int",v) => return .int (← v.getNat?)
   | ("SInt",v) => return .sint (← v.getNat?)
@@ -105,6 +106,7 @@ private def operand (j : Json) : Except String Operand := do
   | ("Copy",v) => return .copy (← place v)
   | ("Move",v) => return .move (← place v)
   | ("Nat",v) => return .nat (← v.getNat?)
+  | ("Char",v) => return .char (← v.getNat?)
   | ("Bool",v) => return .bool (← v.getBool?)
   | ("Unit",_) => return .unit
   | ("Integer",v) | ("TargetInteger",v) =>
@@ -139,9 +141,20 @@ private def rval (j : Json) : Except String RVal := do
   | ("Instance",v) => let a ← args v 4; return .instance (← target a[0]!) (← list arg a[1]!) (← list larg a[2]!) (← list Json.getStr? a[3]!)
   | (name,_) => throw s!"unsupported: runtime operation {name}"
 
+def decodeCaseAccess (j : Json) : Except String CaseAccess := do
+  if (← j.getStr?) == "MoveBound" then return .moveBound
+  return .borrow (← mode j)
+
 private partial def statement (j : Json) : Except String Stmt := do
+  let cases (value : Json) : Except String Arms := do
+    let arms ← (← value.getArr?).toList.mapM fun arm => do
+      fields arm ["variant","binds","body"]
+      return (← (← arm.getObjVal? "variant").getStr?,← items Json.getStr? arm "binds",
+        ← statement (← arm.getObjVal? "body"))
+    return arms.foldr (fun (name,binds,body) rest => .cons name binds body rest) .nil
   match ← tag j with
   | ("Skip",_) => return .skip
+  | ("EliminateFalse",_) => return .eliminateFalse
   | ("Abort",_) => return .abort
   | ("Let",v) => let a ← args v 2; return .let_ (← a[0]!.getStr?) (← legacy a[1]!)
   | ("Prove",v) => return .let_ "$source proof" (← legacy v)
@@ -151,18 +164,16 @@ private partial def statement (j : Json) : Except String Stmt := do
   | ("Assign",v) => let a ← args v 2; return .assign (← place a[0]!) (← rval a[1]!)
   | ("Drop",v) => return .drop (← place v)
   | ("End",v) => return .end_ (← v.getStr?)
+  | ("Unpack",v) => return .unpack (← v.getStr?)
+  | ("Destruct",v) => return .destruct (← v.getStr?)
+  | ("Pack",v) => return .pack (← v.getStr?)
   | ("Ret",v) => let a ← args v 2; return .ret (← operand a[0]!) (← list Json.getStr? a[1]!)
   | ("Ite",v) =>
     let a ← args v 3
     return .caseE (← operand a[0]!) (.cons "true" [] (← statement a[1]!)
       (.cons "false" [] (← statement a[2]!) .nil))
-  | ("CaseE",v) =>
-    let a ← args v 2
-    let arms ← (← a[1]!.getArr?).toList.mapM fun arm => do
-      fields arm ["variant","binds","body"]
-      return (← (← arm.getObjVal? "variant").getStr?,← items Json.getStr? arm "binds",
-        ← statement (← arm.getObjVal? "body"))
-    return .caseE (← operand a[0]!) (arms.foldr (fun (name,binds,body) rest => .cons name binds body rest) .nil)
+  | ("CaseE",v) => let a ← args v 2; return .caseE (← operand a[0]!) (← cases a[1]!)
+  | ("CasePlace",v) => let a ← args v 3; return .casePlace (← decodeCaseAccess a[0]!) (← place a[1]!) (← cases a[2]!)
   | ("Loop",v) => let a ← args v 2; return .loop (← a[0]!.getStr?) (← statement a[1]!)
   | ("Brk",v) => return .brk (← v.getStr?)
   | ("Cont",v) => return .cont (← v.getStr?)
@@ -172,12 +183,13 @@ private def proofArguments (j : Json) : Except String ProofArguments := do
   fields j ["models","evidence"]
   return {models := ← items ty j "models",evidence := ← items application j "evidence"}
 private def postcondition (j : Json) : Except String Proverb.TypedPostcondition := do
-  fields j ["models","evidence","condition","proof","proof_arguments"]
+  fields j ["models","evidence","condition","proof","proof_arguments","requirement"]
   return {
     models := ← items ty j "models"
     evidence := ← items application j "evidence"
     condition := ← fromJson? (← j.getObjVal? "condition")
     proof := ← fromJson? (← j.getObjVal? "proof")
+    requirement := ← optional fromJson? (field j "requirement")
     proofArguments := ← optional proofArguments (field j "proof_arguments")}
 private def function (j : Json) : Except String FnDecl := do
   fields j ["name","linkage","params","lparams","needs","needs_p","ret","gives","gives_p","typed_postcondition","body","lresults","ret_mode"]
@@ -352,6 +364,8 @@ def decodeFunction := function
 def decodeProgram := program
 def decodeStatement := statement
 def decodeOperand := operand
+def decodeMode := mode
+def decodePlace := place
 def decodeLegacy := legacy
 def decodeParameters (request : Json) := items typeParameter request "parameters"
 def decodeBounds (request : Json) := items application request "bounds"

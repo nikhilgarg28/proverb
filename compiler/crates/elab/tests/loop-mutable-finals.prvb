@@ -1,0 +1,27 @@
+logic fn key(n: Nat) -> Nat { n }
+
+fn write(n: &mut u32) -> (old: u32)
+    gives(@(key(final(n)) === key(42)), @(key(old) === key(n))) {
+    let old = n;
+    n = 42;
+    old
+}
+
+fn set(n: &mut u32, mut repeat: bool) -> (r: u32)
+    needs(@(key(n) === key(7)))
+    gives(@(key(final(n)) === key(42)), @(key(r) === key(n))) {
+    let old = n;
+    loop {
+        if repeat { n = 8; repeat = false; continue; }
+        write(&mut n);
+        return old;
+    }
+}
+
+fn main() -> u32 {
+    let mut n: u32 = 7;
+    let old = set(&mut n, true);
+    prove(key(old) === key(7));
+    prove(key(n) === key(42));
+    n
+}

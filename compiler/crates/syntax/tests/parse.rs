@@ -319,3 +319,49 @@ fn unfold_is_a_delimited_proof_expression_in_every_value_position() {
         check(&text, &parsed);
     }
 }
+
+#[test]
+fn assume_is_contextual_and_parses_one_proposition_or_a_hole() {
+    let text = r#"trusted "platform" fn f(n: u32) {
+        let a = assume!(n === 42);
+        let b: @(n === 42) = assume!(_);
+        use_proof(assume!(n === 42));
+    }
+    fn assume(n: u32) -> u32 { n }
+    fn ordinary() -> u32 { assume(42) }
+    fn qualified() -> u32 { self::assume(42) }
+    fn distinct(assume: u32) -> bool { assume != 42 }"#;
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let sites: Vec<_> = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::AssumeExpr)
+        .map(|n| n.text(text))
+        .collect();
+    assert_eq!(
+        sites,
+        ["assume!(n === 42)", "assume!(_)", "assume!(n === 42)"]
+    );
+    for path in ["self::assume", "board::sensor::assume"] {
+        let text =
+            format!(r#"trusted "calibration" fn f(n: u32) {{ let h = {path}!(n === 42); }}"#);
+        let parsed = parse(&text);
+        assert_eq!(parsed.diags.len(), 1, "{text}: {:?}", parsed.diags);
+        assert!(parsed.diags[0].message.contains("cannot be qualified"));
+        assert!(
+            !parsed
+                .tree
+                .all()
+                .any(|node| node.kind() == Kind::AssumeExpr)
+        );
+        check(&text, &parsed);
+    }
+    for invocation in ["assume!()", "assume! n", "assume!(n, n)", "assume!(_) )"] {
+        let text = format!("fn wrong(n: u32) {{ {invocation}; }}");
+        let parsed = parse(&text);
+        assert!(!parsed.diags.is_empty(), "{text}");
+        check(&text, &parsed);
+    }
+}

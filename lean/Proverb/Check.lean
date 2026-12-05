@@ -557,11 +557,24 @@ inductive CallKind where
 accessor its `final` facts. -/
 def scopedLogical (s : Sym) : List (String × Term) := s.holds.flatMap fun h => h.logical.filterMap fun (n, t) => n.map fun name => (name, t)
 
+private def containsTypedLoop : Stmt → Bool
+  | .loop .. => true
+  | .seq a b => containsTypedLoop a || containsTypedLoop b
+  | .caseE _ arms | .casePlace _ _ arms => containsTypedLoopArms arms
+  | _ => false
+where
+  containsTypedLoopArms : Arms → Bool
+    | .nil => false
+    | .cons _ _ body rest => containsTypedLoop body || containsTypedLoopArms rest
+
 def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
     (largs : List LArg) (binds : List String) (kind : CallKind := .plain)
     (instantiated : Option FnDecl := none) :
     Chk (Term × Ty × Sym × Aux × List Term) := do
   let some d := instantiated.orElse (fun _ => env.prog.fn? f) | err s!"unknown function {f}"
+  if (d.typedPostcondition.bind (·.requirement)).isSome &&
+      env.fn.typedPostcondition.isNone then
+    err "call requires a checked typed requirement certificate"
   if d.resourceStep != (kind == .resourceStep) then
     err "an erased resource step must call a resource-step declaration"
   let bound := d.lparams ++ d.lresults ++ (d.params ++ d.needs).map (·.name) ++ d.gives.map (·.1)
@@ -942,6 +955,34 @@ def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk 
   for k in env.borrowed do
     if (s2.L.lookup k).isNone then err s!"at return, the borrowed permission {k} is gone"
 
+/-- Check access at discriminator capture. No payload or lasting alias is created. -/
+def borrowedCaseDecl (env : Env) (s : Sym) (mode : Mode) (p : Place) : Chk EnumDecl := do
+  if mode == .val then err "a borrowed case requires & or &mut"
+  if mode == .mut && (p.isStatic || env.modeOf s p.root == some .shr) then
+    err "a mutable case requires an exclusively accessible place"
+  holdCheck s p (mode == .shr)
+  let .whole _ ← readFC env.prog s p | err "a borrowed case requires a whole place"
+  let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
+  let some d := Generics.enumInfo env.prog ty | err "a borrowed case requires an enum"
+  return d
+
+/-- Decide ownership for this arm after selecting its tag. Value case operands
+were already evaluated. A place case may move the original only here. -/
+def enumArmState (env : Env) (s : Sym) (subject : Option (CaseAccess × Place))
+    (tag : String) (binds : List String) (fields : List Ty) : Chk Sym := do
+  match subject with
+  | some (.borrow _, _) =>
+      unless binds.isEmpty do err s!"borrowed case arm {tag}: payload aliases are not represented"
+      return s
+  | some (.moveBound, place) =>
+      if binds.isEmpty then return s
+      unless binds.length == fields.length do err s!"arm {tag}: wrong number of names"
+      let (_, _, moved) ← evalOp env s (.move place)
+      return moved
+  | none =>
+      unless binds.length == fields.length do err s!"arm {tag}: wrong number of names"
+      return s
+
 /-- The arm names of a `case`; an arm that binds names is not an arm of a
 branch on a bool. -/
 def armNames : Arms → List String
@@ -1153,9 +1194,13 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       | _ =>
           match Generics.enumInfo env.prog ty with
           | some d =>
-              let (outs, a1) ← checkArms env heads d d.variants.length arms s0 a
+              let (outs, a1) ← checkArms env heads d none [] arms s0 a
               joinAll env "case" outs a1
           | none => err "case on a value that is not an enum or a bool"
+  | .casePlace mode p arms, s, a => do
+      let d ← borrowedCaseDecl env s mode.inspection p
+      let (outs, a1) ← checkArms env heads d (some (mode,p)) [] arms s a
+      joinAll env "case" outs a1
   | .loop l body, s, a => do
       -- First pass: find the locals the body changes.
       let (r1, a1) ← checkStmt env ((l, s) :: heads) body s { a with conts := [] }
@@ -1188,6 +1233,9 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
   | .ret o gives, s, a => do
       checkReturn env s o gives
       pure (none, a)
+  | .eliminateFalse, _, a =>
+      if env.fn.typedPostcondition.isSome then pure (none, a)
+      else err "elimination of False requires a checked body certificate"
   | .abort, _, a => pure (none, a)
   | .let_ _ p, s, a =>
       let q := p.substMany (localTerms s)
@@ -1270,21 +1318,22 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       discard <| Generics.resolveCall env.prog env.genericScope exit
       checkEnter env s a v x {call.signature with lparams := []} finish binds
 
-/-- The arms of a `case`. `left` counts the variants not yet seen. -/
-def checkArms (env : Env) (heads : List (String × Sym)) (d : EnumDecl) (left : Nat) :
+/-- Each declared variant must occur exactly once among the arms of a `case`. -/
+def checkArms (env : Env) (heads : List (String × Sym)) (d : EnumDecl) (subject : Option (CaseAccess × Place)) (seen : List String) :
     Arms → Sym → Aux → Chk (List Sym × Aux)
-  | .nil, _, a => if left == 0 then pure ([], a) else err s!"case on {d.name}: a variant has no arm"
+  | .nil, _, a => if seen.length == d.variants.length then pure ([], a) else err s!"case on {d.name}: a variant has no arm"
   | .cons v binds body rest, s, a => do
       let some tys := d.variants.lookup v | err s!"{d.name} has no variant {v}"
-      if tys.length != binds.length then err s!"arm {v}: wrong number of names" else
+      if seen.contains v then err s!"case on {d.name}: duplicate arm {v}" else
+      let selected ← enumArmState env s subject v binds tys
       let rec bind : List String → List Ty → Sym → Aux → Sym × Aux
         | x :: xs, t :: ts, s, a =>
             let (tv, a') := freshT a
             bind xs ts { s with G := s.G ++ [(x, t, .flat (.whole tv))] } a'
         | _, _, s, a => (s, a)
-      let (s1, a1) := bind binds tys s a
+      let (s1, a1) := bind binds tys selected a
       let (r, a2) ← checkStmt env heads body s1 a1
-      let (others, a3) ← checkArms env heads d (left - 1) rest s a2
+      let (others, a3) ← checkArms env heads d subject (v :: seen) rest s a2
       pure (r.toList ++ others, a3)
 
 /-- The arms of a branch on a bool whose value is `c`. -/
@@ -1330,16 +1379,6 @@ def checkStatics (prog : Program) : Chk Unit := do
       | .bytes _ => if d.isMut then err "a text literal is immutable"
       | _ => err "a text static needs a UTF-8 literal"
     else if !isPlain prog d.ty then err s!"static {d.name}: its type is not plain"
-
-private def containsTypedLoop : Stmt → Bool
-  | .loop .. => true
-  | .seq a b => containsTypedLoop a || containsTypedLoop b
-  | .caseE _ arms => containsTypedLoopArms arms
-  | _ => false
-where
-  containsTypedLoopArms : Arms → Bool
-    | .nil => false
-    | .cons _ _ body rest => containsTypedLoop body || containsTypedLoopArms rest
 
 /-- Certificate components never replace runtime ownership/type or callee
 admission below. Only actual loops select the independently derived loop VC. -/
@@ -1502,6 +1541,21 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
     let some env := kernelEnvironment | err "runtime model metadata requires the proof kernel environment"
     RuntimeModel.validate env prog
 
+  if prog.fns.any (fun f => (f.typedPostcondition.bind (·.requirement)).isSome) then
+    let names := prog.fns.map (·.name)
+    unless names.eraseDups.length == names.length do err "typed requirements: duplicate function name"
+  let free := prog.fns ++ prog.genericFns.map (·.definition)
+  let declared := prog.traits.flatMap (·.members)
+  let supplied := prog.impls.flatMap (·.members)
+  for (f,mayOmitBody) in free.map (·,false) ++ declared.map (fun m => (m.definition,true)) ++
+      supplied.map (fun m => (m.definition,false)) do
+    if (f.typedPostcondition.bind (·.requirement)).isSome then
+      unless f.linkage == .internal && (mayOmitBody || f.body.isSome) &&
+          f.trusted.isNone && f.intrinsic.isNone && !f.resourceStep do
+        err "typed requirements need a checked internal declaration"
+  for f in free do
+    if (f.typedPostcondition.bind (·.requirement)).isSome && (prog.isEnter f.name || prog.isExit f.name) then
+      err "typed requirements on scope entry or exit require a scope certificate"
   for f in prog.fns do
     if f.typedPostcondition.isSome then
       let some env := kernelEnvironment | err "typed postconditions require the proof kernel environment"

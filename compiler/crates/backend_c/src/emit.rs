@@ -360,17 +360,24 @@ impl Emit<'_> {
                 self.depth -= 1;
                 self.line("}");
             }
-            Stmt::Case(o, arms) => {
+            Stmt::Case(_, arms) | Stmt::CasePlace(_, arms) | Stmt::CaseMove(_, arms) => {
                 let tmp = self.next;
                 self.next += 1;
                 self.line("{");
                 self.depth += 1;
-                self.line(format!(
-                    "{} pv_case{tmp} = {};",
-                    c_type(self.operand_ty(*o)),
-                    self.operand(*o)
-                ));
-                self.line(format!("switch (pv_case{tmp}.tag) {{"));
+                let source = match s {
+                    Stmt::Case(o, _) => {
+                        self.line(format!(
+                            "{} pv_case{tmp} = {};",
+                            c_type(self.operand_ty(*o)),
+                            self.operand(*o)
+                        ));
+                        format!("pv_case{tmp}")
+                    }
+                    Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) => format!("({})", self.place(*p)),
+                    _ => unreachable!(),
+                };
+                self.line(format!("switch ({source}.tag) {{"));
                 self.depth += 1;
                 for arm in arms {
                     self.line(format!("case {}:", arm.variant));
@@ -382,7 +389,7 @@ impl Emit<'_> {
                         .filter(|(_, id)| !self.p.zero_sized(self.f.locals[id.0].ty))
                     {
                         self.line(format!(
-                            "{} = pv_case{tmp}.payload.v{}.f{field};",
+                            "{} = {source}.payload.v{}.f{field};",
                             self.local(*id),
                             arm.variant
                         ));
@@ -414,6 +421,7 @@ impl Emit<'_> {
                     self.line(format!("return {};", self.operand(*o)))
                 }
             }
+            Stmt::Unreachable => self.line("PV_UNREACHABLE();"),
             Stmt::Abort => self.line("pv_abort(\"explicit abort\");"),
             Stmt::End(_) => (),
             Stmt::Assert(o) => self.line(format!(

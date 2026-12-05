@@ -19,6 +19,7 @@ inductive Code where
   | leaf (statement : Stmt)
   | seq (left right : Code)
   | caseE (operand : Operand) (arms : Cases)
+  | casePlace (mode : CaseAccess) (place : Place) (arms : Cases)
   | loop (label : String) (body : Code)
   | scope (id : Nat) (body : Code)
   /-- Diagnostic provenance only; it does not introduce a source scope. -/
@@ -36,6 +37,7 @@ def Code.erase : Code → Stmt
   | .leaf s => s
   | .seq a b => .seq a.erase b.erase
   | .caseE o arms => .caseE o arms.erase
+  | .casePlace m p arms => .casePlace m p arms.erase
   | .loop label body => .loop label body.erase
   | .scope _ body | .located _ body => body.erase
   | .assertion o => .caseE o (.cons "true" [] .skip (.cons "false" [] .abort .nil))
@@ -59,7 +61,7 @@ private def sameRVal : RVal → RVal → Bool
   | _, _ => false
 
 private def sameLeaf : Stmt → Stmt → Bool
-  | .skip, .skip | .abort, .abort => true
+  | .eliminateFalse, .eliminateFalse | .skip, .skip | .abort, .abort => true
   | .var x t, .var y u => x == y && t == u
   | .assign p r, .assign q s => p == q && sameRVal r s
   | .step f xs bs, .step g ys cs => f == g && xs == ys && bs == cs
@@ -88,6 +90,7 @@ def Code.agrees : Code → Stmt → Bool
   | .leaf a, b => sameLeaf a b
   | .seq a b, .seq x y => a.agrees x && b.agrees y
   | .caseE o arms, .caseE p bs => o == p && arms.agrees bs
+  | .casePlace m p arms, .casePlace n q bs => m == n && p == q && arms.agrees bs
   | .loop l body, .loop k b => l == k && body.agrees b
   | .assertion o, .caseE p (.cons "true" [] .skip (.cons "false" [] .abort .nil)) => o == p
   | _, _ => false
@@ -99,11 +102,11 @@ end
 
 mutual
 private def validate (active : List Nat) : Code → Chk Unit
-  | .leaf (.seq ..) | .leaf (.caseE ..) | .leaf (.loop ..) =>
+  | .leaf (.seq ..) | .leaf (.caseE ..) | .leaf (.casePlace ..) | .leaf (.loop ..) =>
       err "source fact scope: a leaf hides nested control"
   | .leaf _ | .assertion _ => pure ()
   | .seq a b => do validate active a; validate active b
-  | .caseE _ arms => validateCases active arms
+  | .caseE _ arms | .casePlace _ _ arms => validateCases active arms
   | .loop _ body => validate active body
   | .located _ body => validate active body
   | .scope id body => do
@@ -118,7 +121,7 @@ mutual
 private def hasProof : Code → Bool
   | .leaf (.let_ ..) => true
   | .seq a b => hasProof a || hasProof b
-  | .caseE _ arms => casesHaveProof arms
+  | .caseE _ arms | .casePlace _ _ arms => casesHaveProof arms
   | .loop _ body | .scope _ body | .located _ body => hasProof body
   | _ => false
 private def casesHaveProof : Cases → Bool
@@ -131,7 +134,7 @@ private def rootBody (code : Code) : Bool :=
   match code with
   | .scope .. | .located .. | .leaf (.let_ ..) => false
   | .seq a b => rootBody a && rootBody b
-  | .caseE _ arms => rootCases arms
+  | .caseE _ arms | .casePlace _ _ arms => rootCases arms
   | .loop _ body => rootBody body
   | _ => true
 private def rootCases : Cases → Bool
@@ -266,7 +269,11 @@ private def run (env : Env) (heads : List (String × Sym)) :
             boolArms env heads value arms s a
         | _ => do
             let some decl := Generics.enumInfo env.prog ty | err "case on a value that is not an enum or a bool"
-            enumArms env heads decl decl.variants.length arms s a
+            enumArms env heads decl none arms s a
+      joinAll env "case" outs a
+  | .casePlace mode place arms, s, a => do
+      let decl ← borrowedCaseDecl env s.core mode.inspection place
+      let (outs,a) ← enumArms env heads decl (some (mode,place)) arms s a
       joinAll env "case" outs a
   | .loop label body, s, a => do
       let (r1,a1) ← run env ((label,s.core) :: heads) body s {a with continues := []}
@@ -311,18 +318,18 @@ private def boolArms (env : Env) (heads : List (String × Sym)) (condition : Ter
       let (others,a) ← boolArms env heads condition rest s a
       return (result.toList ++ others,a)
 
-private def enumArms (env : Env) (heads : List (String × Sym)) (decl : EnumDecl) (remaining : Nat) :
+/-- Core admission has already checked exact variant coverage before the overlay runs. -/
+private def enumArms (env : Env) (heads : List (String × Sym)) (decl : EnumDecl) (subject : Option (CaseAccess × Place)) :
     Cases → State → Journal → Chk (List State × Journal)
-  | .nil, _, a =>
-      if remaining == 0 then pure ([],a) else err s!"case on {decl.name}: a variant has no arm"
+  | .nil, _, a => pure ([],a)
   | .cons variant binds body rest, s, a => do
       let some types := decl.variants.lookup variant | err s!"{decl.name} has no variant {variant}"
-      unless types.length == binds.length do err s!"arm {variant}: wrong number of names"
+      let selected ← enumArmState env s.core subject variant binds types
       let (core,aux) := (binds.zip types).foldl (fun (core,aux) (name,ty) =>
         let (value,aux) := freshT aux
-        ({core with G := core.G ++ [(name,ty,.flat (.whole value))]},aux)) (s.core,({fresh := a.fresh} : Aux))
+        ({core with G := core.G ++ [(name,ty,.flat (.whole value))]},aux)) (selected,({fresh := a.fresh} : Aux))
       let (result,a) ← run env heads body {s with core} {a with fresh := aux.fresh}
-      let (others,a) ← enumArms env heads decl (remaining - 1) rest s a
+      let (others,a) ← enumArms env heads decl subject rest s a
       return (result.toList ++ others,a)
 end
 

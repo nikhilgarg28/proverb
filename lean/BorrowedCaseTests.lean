@@ -1,0 +1,87 @@
+import Proverb.Litmus
+
+open Proverb Proverb.Litmus
+
+private def dispatch (mode : Mode) (yes no : Stmt) (binds : List String := []) : Stmt :=
+  .casePlace (.borrow mode) (.loc "r") (.cons "Ok" [] yes (.cons "Err" binds no .nil))
+
+private def dispose : Stmt :=
+  .caseE (mv "r") (.cons "Ok" [] .skip (.cons "Err" ["ticket"]
+    (blk [letv "unit" .unit (call "redeem" [.val (mv "ticket")]), .end_ "unit", .end_ "ticket"]) .nil))
+
+private def withTicket (body : List Stmt) : Program :=
+  prog u32 ([letv "ticket0" Ticket (call "mint" []), letv "r" Res (.enum "Res" "Err" [mv "ticket0"])] ++ body)
+
+private def inspectParam (parameter borrow : Mode) : Program :=
+  withFns [{
+    name := "inspect"
+    params := [⟨"r", parameter, Res⟩]
+    ret := u32
+    body := some (dispatch borrow (.ret (.nat 3) []) (.ret (.nat 42) []))}]
+
+private def rejected (name : String) (p : Program) (reason : String) : IO Unit := do
+  match checkProgram p with
+  | .error e => unless e.contains reason do throw (IO.userError s!"{name}: {e}")
+  | .ok _ => throw (IO.userError s!"{name}: unexpectedly accepted")
+
+def main : IO Unit := do
+  let assign (n : Nat) := Stmt.assign (.loc "seen") (.use (.nat n))
+  let first := dispatch .shr (assign 1) (assign 2)
+  let second := dispatch .mut (assign 3) (assign 42)
+  let p := withTicket [.var "seen" u32, first, .drop (.loc "seen"), second, dispose, .ret (cp "seen") []]
+  unless (checkProgram p).isOk && runMain p == .returned "42" do
+    throw (IO.userError s!"inspecting twice before consuming: {repr (checkProgram p)}, {repr (runMain p)}")
+  -- Keep the whole on Ok. On Err transfer exactly the one ticket to its consumer.
+  let keep := blk [dispose, .ret (.nat 1) []]
+  let take := blk [letv "done" .unit (call "redeem" [.val (mv "t")]), .ret (.nat 42) []]
+  let mixed (place : Place) (yes no : Stmt) := Stmt.casePlace .moveBound place
+    (.cons "Ok" [] yes (.cons "Err" ["t"] no .nil))
+  let runMixed := withTicket [mixed (.loc "r") keep take]
+  unless (checkProgram runMixed).isOk && runMain runMixed == .returned "42" do
+    throw (IO.userError s!"arm-specific ownership failed: {repr (checkProgram runMixed)}")
+  rejected "a binding arm cannot consume both the original and the payload"
+    (withTicket [mixed (.loc "r") keep (blk [dispose, take])]) "not whole"
+  rejected "a binding arm must account for its linear payload"
+    (withTicket [mixed (.loc "r") keep (.ret (.nat 0) [])]) "cannot be discarded"
+  rejected "a binding arm cannot move through a shared parameter"
+    (withFns [{
+      name := "inspect"
+      params := [⟨"r", .shr, Res⟩]
+      ret := u32
+      body := some (mixed (.loc "r") (.ret (.nat 1) []) take)}]) "held by &"
+  for mode in [Mode.shr,.mut] do
+    unless (checkProgram (inspectParam mode mode)).isOk do throw (IO.userError "valid borrowed parameter")
+  rejected "a shared parameter cannot be exclusively inspected" (inspectParam .shr .mut) "exclusively accessible"
+  rejected "a borrowed case cannot bind a payload by value"
+    (withTicket [dispatch .shr .skip .skip ["forged"], dispose, .ret (.nat 0) []]) "payload aliases"
+  rejected "a mutable dispatch conflicts with a live shared hold"
+    (withTicket [.hold "alias" .shr (.loc "r"), second, .release "alias", dispose, .ret (.nat 0) []]) "held by &"
+  rejected "a shared dispatch conflicts with a live exclusive hold"
+    (withTicket [.hold "alias" .mut (.loc "r"), first, .release "alias", dispose, .ret (.nat 0) []]) "held by &mut"
+  rejected "a consumed scrutinee cannot be inspected"
+    (withTicket [dispose, first, .ret (.nat 0) []]) "whole place"
+  rejected "a borrowed case cannot omit a tag"
+    (withTicket [.casePlace .shr (.loc "r") (.cons "Err" [] .skip .nil), dispose, .ret (.nat 0) []]) "no arm"
+  rejected "a borrowed case cannot reuse a tag"
+    (withTicket [.casePlace .shr (.loc "r") (.cons "Ok" [] .skip (.cons "Ok" [] .skip .nil)), dispose,
+      .ret (.nat 0) []]) "duplicate arm"
+  rejected "value mode cannot be smuggled through a borrowed case"
+    (withTicket [dispatch .val .skip .skip, dispose, .ret (.nat 0) []]) "requires & or &mut"
+  rejected "reading the tag leaves the owned payload obligation in force"
+    (withTicket [dispatch .shr .skip .skip, .ret (.nat 0) []]) "r still holds a value"
+  for width in [1,2,3,4,5] do
+    let tags := (List.range width).map (fun i => s!"V{i}")
+    for selected in tags do
+      let decl : EnumDecl := {name := "Tags",variants := tags.map (fun t => (t,[]))}
+      let mk (order : List String) := {
+        (prog u32 [letv "r" (.named "Tags") (.enum "Tags" selected []),
+          .casePlace .shr (.loc "r") (order.foldr (fun tag rest =>
+            .cons tag [] (.ret (.nat (tags.idxOf tag)) []) rest) .nil)]) with
+        enums := [ {decl with plain := true} ] ++ base.enums}
+      for order in [tags,tags.reverse] do
+        let sample := mk order
+        unless (checkProgram sample).isOk && runMain sample == .returned (toString (tags.idxOf selected)) do
+          throw (IO.userError s!"wrong branch for {selected} in {order}")
+      rejected "a generated omitted tag must reject" (mk (tags.erase selected)) "no arm"
+      rejected "a generated duplicate tag must reject" (mk (tags ++ [selected])) "duplicate arm"
+  IO.println "borrowed enum cases: repeated tag inspection, checked modes, payload ownership and coverage passed"

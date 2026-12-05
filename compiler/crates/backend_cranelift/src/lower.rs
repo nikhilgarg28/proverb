@@ -827,12 +827,17 @@ impl Lower<'_, '_> {
                 }
                 self.b.switch_to_block(join);
             }
-            Stmt::Case(o, arms) => {
-                // Capture the complete scrutinee before any pattern binding may
-                // overwrite an aliased slot, just as the C switch temporary does.
-                let source = self.operand(*o);
-                let saved = self.stack(source.ty)?;
-                self.store(saved, source);
+            Stmt::Case(_, arms) | Stmt::CasePlace(_, arms) | Stmt::CaseMove(_, arms) => {
+                let (saved, ty) = match &self.f.statements[id.0] {
+                    Stmt::Case(o, _) => {
+                        let value = self.operand(*o);
+                        let slot = self.stack(value.ty)?;
+                        self.store(slot, value);
+                        (slot, value.ty)
+                    }
+                    Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) => self.place(*p),
+                    _ => unreachable!(),
+                };
                 let tag = self.b.ins().load(types::I32, MemFlagsData::new(), saved, 0);
                 let join = self.b.create_block();
                 let invalid = self.b.create_block();
@@ -851,10 +856,8 @@ impl Lower<'_, '_> {
                 for (arm, block) in arms.iter().zip(blocks) {
                     self.b.switch_to_block(block);
                     for (i, &l) in arm.binds.iter().enumerate() {
-                        let ptr = self.offset(
-                            saved,
-                            self.shared.layouts[source.ty.0].variants[arm.variant][i],
-                        );
+                        let ptr =
+                            self.offset(saved, self.shared.layouts[ty.0].variants[arm.variant][i]);
                         let value = self.load(ptr, self.f.locals[l.0].ty);
                         self.store(self.locals[l.0], value);
                     }
@@ -896,6 +899,10 @@ impl Lower<'_, '_> {
             Stmt::Return(o) => {
                 let value = self.operand(*o);
                 self.return_(value)?;
+                return Ok(false);
+            }
+            Stmt::Unreachable => {
+                self.b.ins().trap(ir::TrapCode::user(2).unwrap());
                 return Ok(false);
             }
             Stmt::Abort => {

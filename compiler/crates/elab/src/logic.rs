@@ -163,7 +163,7 @@ fn one(n: Node<'_>) -> Result<Node<'_>> {
         Err(unsupported(n, "this logical expression"))
     }
 }
-fn resolved_at(resolved: &Resolved, file: FileId, token: u32) -> Option<Def> {
+pub(super) fn resolved_at(resolved: &Resolved, file: FileId, token: u32) -> Option<Def> {
     let uses = &resolved.files[file.0 as usize].uses;
     uses.binary_search_by_key(&token, |u| u.at)
         .ok()
@@ -492,6 +492,8 @@ struct Context<'a> {
     /// live binding and every projection checks its actual kernel model.
     model_values: BTreeMap<u32, Receiver>,
     runtime_values: BTreeMap<u32, sequence::RuntimeValue>,
+    /// Mutable formals' result-model binders, present only while checking gives.
+    final_parameters: Vec<(u32, usize)>,
     visible_facts: Option<(usize, Vec<Term>)>,
     join_conditions: Option<(usize, Vec<Term>)>,
     /// Checked compiler equations, separate from ordered source rewrites.
@@ -540,6 +542,7 @@ impl<'a> Context<'a> {
             local_values: vec![],
             model_values: BTreeMap::new(),
             runtime_values: BTreeMap::new(),
+            final_parameters: vec![],
             visible_facts: None,
             join_conditions: None,
             join_rewrites: vec![],
@@ -1072,6 +1075,41 @@ impl<'a> Context<'a> {
                     .into_iter()
                     .find(|n| n.kind() != K::Args)
                     .ok_or_else(|| unsupported(n, "this logical call"))?;
+                if capture_builtin(self.resolved, self.file, target) == Some("final") {
+                    let arguments = n.child(K::Args).map(children).unwrap_or_default();
+                    let [argument] = arguments.as_slice() else {
+                        return Err(unsupported(
+                            n,
+                            "final without exactly one mutable parameter",
+                        ));
+                    };
+                    let local = one(*argument)
+                        .ok()
+                        .filter(|segment| {
+                            segment.kind() == K::PathSeg && children(*segment).is_empty()
+                        })
+                        .and_then(|segment| {
+                            segment
+                                .children()
+                                .find(|t| matches!(t.kind(), K::SelfLower | K::Ident))
+                        })
+                        .and_then(|t| resolved_at(self.resolved, self.file, t.index()));
+                    if let Some(Def::Local(local)) = local
+                        && argument.kind() == K::PathExpr
+                        && let Some((_, position)) = self
+                            .final_parameters
+                            .iter()
+                            .find(|(id, _)| *id == local.decl)
+                    {
+                        return Ok(Term::Bound {
+                            index: (self.parameters.len() - 1 - position) as u32,
+                        });
+                    }
+                    return Err(unsupported(
+                        *argument,
+                        "final outside a mutable parameter's postcondition",
+                    ));
+                }
                 if capture_builtin(self.resolved, self.file, target) == Some("model") {
                     let argument = model_argument(n, target)?;
                     model_place(self.resolved, self.file, argument)?;
@@ -1281,6 +1319,14 @@ impl<'a> Context<'a> {
             return Ok(checked);
         }
         match statement.kind() {
+            K::MatchExpr if statement.child(K::MatchArm).is_none() => {
+                let subject = one(statement)?;
+                let ty = c("False");
+                let witness = self.logical_value(subject, &ty, subject)?;
+                self.local_values
+                    .push((u32::MAX, witness.clone(), self.parameters.len()));
+                Ok((ty, witness))
+            }
             K::RewriteStmt => self.add_rewrite(statement),
             K::ExprStmt => {
                 let mut expression = one(statement)?;
@@ -1396,7 +1442,10 @@ impl<'a> Context<'a> {
                     cu("Eq.refl", levels.clone()),
                     [ty.clone(), left.clone()],
                 )),
-                ("Nat.le", [left, _]) => candidates.push(app(c("Nat.le.refl"), left.clone())),
+                ("Nat.le", [left, right]) => {
+                    candidates.push(app(c("Nat.le.refl"), left.clone()));
+                    candidates.extend(search::numeral_order(left, right));
+                }
                 ("And", [left, right]) => {
                     if let (Some(l), Some(r)) = (self.proof(left), self.proof(right)) {
                         candidates.push(apps(c("And.intro"), [left.clone(), right.clone(), l, r]));
@@ -1462,13 +1511,15 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     }
     let file = resolved.world.file(f.file);
     let decl = file.parsed.tree.node(f.node);
-    // Executable trusted bindings carry ordinary Core contracts. Their
-    // declaration identity and exact permitted propositions are checked
-    // separately before the bindings may supply any facts.
-    if decl.child(K::TrustedNote).is_some() {
+    // A bodyless trusted binding has a separately validated Core contract.
+    // A marked source body still establishes its own typed guarantees.
+    if decl.child(K::TrustedNote).is_some() && decl.child(K::Block).is_none() {
         return false;
     }
-    let supports_typed_capture = decl.child(K::Needs).is_none()
+    if crate::has_proof_inputs(f) && decl.child(K::Block).is_some() {
+        return true;
+    }
+    let simple_match_context = decl.child(K::Needs).is_none()
         && f.params
             .iter()
             .all(|p| p.mode != proverb_types::items::Mode::Mut)
@@ -1554,6 +1605,10 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         let (right, right_shared) = model_leaf(right);
         (left_shared || right_shared) && left == right
     };
+    let is_false = |def| {
+        matches!(def, Def::Planned(i)
+        if proverb_resolve::names::PLANNED[i as usize].0 == "False")
+    };
     let logical_use = |n: Node<'_>| {
         let span = n.span();
         resolved.files[f.file.0 as usize].uses.iter().any(|u| {
@@ -1562,6 +1617,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
                 return false;
             }
             match u.def {
+                def if is_false(def) => true,
                 Def::Member => true,
                 Def::Item(item)
                     if resolved.world.item(item).kind == proverb_resolve::ItemKind::Prop =>
@@ -1577,8 +1633,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
                     matches!(
                         proverb_resolve::names::BUILTIN[i as usize].0,
                         "True" | "False"
-                    ) || (supports_typed_capture
-                        && proverb_resolve::names::BUILTIN[i as usize].0 == "model"
+                    ) || (proverb_resolve::names::BUILTIN[i as usize].0 == "model"
                         && !n.child(K::ParenExpr).is_some_and(shared_model_eq))
                 }
                 _ => false,
@@ -1597,7 +1652,18 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     }
     if decl.child(K::Block).is_some_and(|block| {
         any_descendant(block, &mut |n| {
-            n.kind() == K::RewriteStmt
+            (n.kind() == K::MatchArm && n.child(K::Ident).is_some())
+                || (simple_match_context
+                    && n.kind() == K::MatchExpr
+                    && (n
+                        .children()
+                        .any(|arm| arm.kind() == K::MatchArm && arm.child(K::If).is_some())
+                        || n.children()
+                            .find(|part| !part.is_token() && part.kind() != K::MatchArm)
+                            .and_then(|scrutinee| body?.exprs.get(&scrutinee.index()).copied())
+                            .is_some_and(|ty| kind(ty) == proverb_types::Kind::Bool))
+                    && any_descendant(n, &mut |part| part.kind() == K::ProveExpr))
+                || n.kind() == K::RewriteStmt
                 || logical_call_statement(
                     resolved,
                     checked,
@@ -1624,9 +1690,6 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     }) {
         return true;
     }
-    let Some(gives) = decl.child(K::Gives) else {
-        return false;
-    };
     fn typed_capture(
         n: Node<'_>,
         resolved: &Resolved,
@@ -1644,9 +1707,6 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
                 .filter(|n| !n.is_token())
                 .any(|n| typed_capture(n, resolved, file, shared))
     }
-    if supports_typed_capture && typed_capture(gives, resolved, f.file, &shared_model_eq) {
-        return true;
-    }
     // An equality between aggregate/generic captures must use their real model
     // types even when there is no explicit proof statement in the body. Routing
     // follows resolved declaration identity, not the spelling of a variable.
@@ -1656,20 +1716,33 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
             proverb_types::Kind::Adt(..) | proverb_types::Kind::Param(_)
         )
     };
-    if (f.params.iter().any(|p| requires_model(p.ty))
-        || requires_model(f.ret)
-        || f.self_ty.is_some_and(requires_model))
-        && any_descendant(gives, &mut |n| {
-            n.kind() == K::BinExpr
-                && n.children()
-                    .any(|t| t.is_token() && t.text(&file.text) == "===")
-                && !shared_model_eq(n)
-                && children(n)
-                    .into_iter()
-                    .filter_map(|n| capture_ty(n, false))
-                    .any(requires_model)
-        })
-    {
+    let model_equality = |clause| {
+        (f.params.iter().any(|p| requires_model(p.ty))
+            || requires_model(f.ret)
+            || f.self_ty.is_some_and(requires_model))
+            && any_descendant(clause, &mut |n| {
+                n.kind() == K::BinExpr
+                    && n.children()
+                        .any(|t| t.is_token() && t.text(&file.text) == "===")
+                    && !shared_model_eq(n)
+                    && children(n)
+                        .into_iter()
+                        .filter_map(|n| capture_ty(n, false))
+                        .any(requires_model)
+            })
+    };
+    if decl.child(K::Needs).is_some_and(|needs| {
+        children(needs)
+            .iter()
+            .filter(|item| item.child(K::ProofType).is_some())
+            .any(|item| logical_use(*item) || model_equality(*item))
+    }) {
+        return true;
+    }
+    let Some(gives) = decl.child(K::Gives) else {
+        return false;
+    };
+    if model_equality(gives) || typed_capture(gives, resolved, f.file, &shared_model_eq) {
         return true;
     }
     let span = gives.span();
@@ -1704,6 +1777,9 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         let at = file.parsed.tree.node(u.at).span();
         if at.start < span.start || at.end > span.end {
             return false;
+        }
+        if is_false(u.def) {
+            return true;
         }
         let Def::Item(item) = u.def else {
             return false;
@@ -1960,13 +2036,7 @@ pub(crate) fn elaborate(
                                     .expect("checked source predicate"),
                             );
                         }
-                        runtime::canonicalize(
-                            program,
-                            &traits,
-                            *target,
-                            &mut core,
-                            decl.child(K::Gives).unwrap_or(decl),
-                        )?;
+                        runtime::canonicalize(program, &traits, *target, &mut core, decl)?;
                         Ok(definition)
                     });
                 if result.is_ok() {
@@ -2260,6 +2330,36 @@ fn function(cx: &mut Context<'_>, decl: Node<'_>, name: String) -> Result<(Defin
     ))
 }
 
+pub(super) fn needs_proof(clause: Node<'_>) -> bool {
+    clause
+        .children()
+        .any(|item| item.child(K::ProofType).is_some())
+}
+
+fn contract_proposition(cx: &mut Context<'_>, clause: Node<'_>) -> Result<Term> {
+    let mut propositions = Vec::new();
+    for item in children(clause) {
+        if item.child(K::If).is_some() {
+            return Err(unsupported(item, "a conditional typed contract"));
+        }
+        if crate::permissions::alive_contract_item(cx.resolved, cx.file, item) {
+            continue;
+        }
+        let proof = item
+            .child(K::ProofType)
+            .ok_or_else(|| unsupported(item, "a permission in this typed contract"))?;
+        propositions.push(cx.expr(one(proof)?)?);
+    }
+    let proposition = propositions
+        .into_iter()
+        .reduce(|a, b| apps(c("And"), [a, b]))
+        .unwrap_or_else(|| c("True"));
+    if !cx.check(proposition.clone(), Term::Sort { level: 0 }) {
+        return Err(cx.mismatch(clause));
+    }
+    Ok(proposition)
+}
+
 fn postcondition(
     cx: &mut Context<'_>,
     decl: Node<'_>,
@@ -2273,7 +2373,12 @@ fn postcondition(
     let f = &cx.checked.sigs.fns[cx.function_id().0 as usize];
     let generic = &scope.parameters;
     let bounds = &scope.bounds;
-    for source in &f.generics {
+    let type_parameters = || {
+        f.generics
+            .iter()
+            .filter(|source| source.kind == proverb_types::items::GenericKind::Type)
+    };
+    for source in type_parameters() {
         let receiver = if f.trait_owner.is_some() && source.name == "Self" {
             Receiver::SelfType
         } else {
@@ -2311,7 +2416,9 @@ fn postcondition(
             .iter()
             .position(|p| &p.name == parameter)
             .ok_or_else(|| unsupported(decl, "this logical bound's runtime model"))?;
-        let source = &f.generics[position];
+        let source = type_parameters()
+            .nth(position)
+            .ok_or_else(|| unsupported(decl, "this generic evidence parameter"))?;
         let receiver = if f.trait_owner.is_some() && source.name == "Self" {
             Receiver::SelfType
         } else {
@@ -2335,34 +2442,50 @@ fn postcondition(
             .collect();
         proverb_core::runtime_model::model_type(Some(&cx.traits.model_program), &models, ty).ok()
     };
-    if decl.child(K::Needs).is_some() {
-        return Err(unsupported(decl, "a typed contract with requirements"));
-    }
-    if core
-        .params
-        .iter()
-        .any(|p| p.mode == proverb_core::Mode::Mut)
-    {
-        return Err(unsupported(
-            decl,
-            "a typed contract with mutable parameters",
-        ));
-    }
-    let source_parameters = f
-        .receiver
-        .iter()
-        .map(|(_, decl)| *decl)
-        .chain(f.params.iter().map(|p| p.decl));
+    let source_parameters = f.receiver.iter().map(|(_, decl)| *decl).chain(
+        f.params
+            .iter()
+            .filter(|p| p.proof_type.is_none())
+            .map(|p| p.decl),
+    );
     if source_parameters.clone().count() != core.params.len() {
         return Err(unsupported(decl, "this runtime parameter telescope"));
     }
-    for (source, parameter) in source_parameters.zip(&core.params) {
+    for (source, parameter) in source_parameters.clone().zip(&core.params) {
         let ty = model(&parameter.ty, cx.parameters.len())
             .ok_or_else(|| unsupported(decl, "this runtime snapshot type"))?;
         cx.parameters.push((source, ty));
     }
     let gives = decl.child(K::Gives).unwrap_or(decl);
     let mut post = if declaration_only {
+        let mut requirements = Vec::new();
+        for proof in f.params.iter().filter_map(|p| p.proof_type) {
+            let proof = cx.resolved.world.file(f.file).parsed.tree.node(proof);
+            let proposition = cx.expr(one(proof)?)?;
+            if !cx.check(proposition.clone(), Term::Sort { level: 0 }) {
+                return Err(cx.mismatch(proof));
+            }
+            requirements.push(proposition);
+        }
+        if let Some(needs) = decl.child(K::Needs) {
+            let proposition = contract_proposition(cx, needs)?;
+            if needs_proof(needs) {
+                requirements.push(proposition);
+            }
+        }
+        let requirement = requirements
+            .into_iter()
+            .reduce(|a, b| apps(c("And"), [a, b]))
+            .map(|proposition| cx.close(proposition, true));
+        let entry_count = cx.parameters.len();
+        for (source, parameter) in source_parameters.zip(&core.params) {
+            if parameter.mode == proverb_core::Mode::Mut {
+                let ty = model(&parameter.ty, cx.parameters.len())
+                    .ok_or_else(|| unsupported(decl, "this mutable parameter's final model"))?;
+                cx.final_parameters.push((source, cx.parameters.len()));
+                cx.parameters.push((u32::MAX, ty));
+            }
+        }
         let result = decl
             .child(K::Ret)
             .and_then(|n| n.child(K::NamedRet))
@@ -2386,26 +2509,15 @@ fn postcondition(
             .ok_or_else(|| unsupported(result.unwrap_or(decl), "this runtime result snapshot"))?;
         cx.parameters
             .push((result.map_or(u32::MAX, |n| n.index()), result_ty));
-        let mut propositions = vec![];
-        for item in decl.child(K::Gives).map(children).unwrap_or_default() {
-            if item.child(K::If).is_some() {
-                return Err(unsupported(item, "a conditional typed contract"));
-            }
-            let prop = item
-                .child(K::ProofType)
-                .ok_or_else(|| unsupported(item, "a permission in this typed contract"))?;
-            propositions.push(cx.expr(one(prop)?)?);
-        }
-        let proposition = propositions
-            .into_iter()
-            .reduce(|a, b| apps(c("And"), [a, b]))
-            .unwrap_or_else(|| c("True"));
-        if !cx.check(proposition.clone(), Term::Sort { level: 0 }) {
-            return Err(cx.mismatch(gives));
-        }
+        let proposition = match decl.child(K::Gives) {
+            Some(clause) => contract_proposition(cx, clause)?,
+            None => c("True"),
+        };
         let condition = cx.close(proposition, true);
-        cx.parameters.pop();
+        cx.parameters.truncate(entry_count);
+        cx.final_parameters.clear();
         TypedPostcondition {
+            requirement,
             proof_arguments: None,
             evidence,
             models: generic.iter().map(|p| Ty::Param(p.name.clone())).collect(),

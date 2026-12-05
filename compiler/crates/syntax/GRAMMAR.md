@@ -84,7 +84,7 @@ perm        = `perm` name generics? (`(` list(param) `)`)? `;`
 
 ```
 type        = type1 (`->` type)?                       -- of a logic function
-type1       = path-type
+type1       = path-type | `!`
             | `&` `mut`? type1
             | `@` ( `(` expr `)` | path-type )         -- proofs of a proposition
             | `[` type `]` | `[` type `;` expr `]`
@@ -166,11 +166,12 @@ atom        = literal | `_` | path
             | `[` list(expr) `]` | `[` expr `;` expr `]`
             | block
             | `if` expr block (`else` (if | block))?
-            | `match` expr `{` ( pattern (`if` expr)? `=>` expr `,`? )* `}`
+            | `match` expr `{` ( (name `:`)? pattern (`if` expr)? `=>` expr `,`? )* `}`
             | `while` expr block | `loop` block | `for` pattern `in` expr block
             | `using` pattern `=` expr block
             | `continue`
             | `prove` `(` expr `)` (`by` expr)?
+            | `assume` `!` `(` expr `)`
 path        = (name | `self` | `Self`) generic-args? (`::` (name | `Self`) generic-args?)*
 ```
 

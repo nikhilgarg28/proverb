@@ -6,12 +6,16 @@ use super::*;
 pub(super) fn boundary(
     body: &Stmt,
     mut path: Vec<usize>,
+    call: Option<&RVal>,
 ) -> Result<proverb_core::typed_postcondition::control::Boundary, String> {
     use proverb_core::typed_postcondition::control::{Boundary, Phase};
     let mut node = body;
     for (depth, index) in path.iter().enumerate() {
         node = match node {
             Stmt::Block(code) if *index == code.len() && depth + 1 == path.len() => {
+                if call.is_some() {
+                    return Err("a call witness has no following call".into());
+                }
                 path.pop();
                 return Ok(Boundary {
                     path,
@@ -24,11 +28,16 @@ pub(super) fn boundary(
                 1 => Some(&**no),
                 _ => None,
             },
-            Stmt::CaseE(_, arms) => arms.get(*index).map(|a| &a.body),
+            Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => arms.get(*index).map(|a| &a.body),
             Stmt::Loop(_, body) if *index == 0 => Some(&**body),
             _ => None,
         }
         .ok_or("a source proof boundary has no exact core statement")?;
+    }
+    if let Some(expected) = call
+        && !matches!(node, Stmt::Assign(_, actual) if actual == expected)
+    {
+        return Err("a call witness no longer precedes its original call".into());
     }
     Ok(Boundary {
         path,
@@ -166,6 +175,17 @@ impl Markers {
         }
 
         impl Strip {
+            fn cases(&mut self, arms: Vec<Arm>, parent: u32) -> Result<Vec<Case>, String> {
+                arms.into_iter()
+                    .map(|a| {
+                        Ok(Case {
+                            variant: a.variant,
+                            binds: a.binds,
+                            body: self.statement(a.body, parent)?,
+                        })
+                    })
+                    .collect()
+            }
             fn statement(&mut self, stmt: Stmt, parent: u32) -> Result<Code, String> {
                 Ok(match stmt {
                     Stmt::Block(stmts) => {
@@ -232,7 +252,10 @@ impl Markers {
                                             .push(Code::Located(id, Box::new(group(code))));
                                     }
                                     ProofEvent::Return => {}
-                                    ProofEvent::Statement(_)
+                                    ProofEvent::MatchNames(_)
+                                    | ProofEvent::CaptureArgument(_)
+                                    | ProofEvent::CallProofs { .. }
+                                    | ProofEvent::Statement(_)
                                     | ProofEvent::Export { .. }
                                     | ProofEvent::Fork(_)
                                     | ProofEvent::Arm(..)
@@ -271,18 +294,8 @@ impl Markers {
                         Box::new(self.statement(*a, parent)?),
                         Box::new(self.statement(*b, parent)?),
                     ),
-                    Stmt::CaseE(o, arms) => Code::Case(
-                        o,
-                        arms.into_iter()
-                            .map(|a| {
-                                Ok(Case {
-                                    variant: a.variant,
-                                    binds: a.binds,
-                                    body: self.statement(a.body, parent)?,
-                                })
-                            })
-                            .collect::<Result<_, String>>()?,
-                    ),
+                    Stmt::CaseE(o, arms) => Code::Case(o, self.cases(arms, parent)?),
+                    Stmt::CasePlace(m, p, arms) => Code::CasePlace(m, p, self.cases(arms, parent)?),
                     Stmt::Loop(label, body) => {
                         Code::Loop(label, Box::new(self.statement(*body, parent)?))
                     }
@@ -355,6 +368,15 @@ impl Markers {
                     path.pop();
                     result
                 };
+                let case_arms = |this: &mut Self, arms: Vec<Arm>, path: &mut Vec<usize>| {
+                    arms.into_iter()
+                        .enumerate()
+                        .map(|(i, mut arm)| {
+                            arm.body = child(this, i, arm.body, path)?;
+                            Ok(arm)
+                        })
+                        .collect::<Result<Vec<_>, String>>()
+                };
                 Ok(match stmt {
                     Stmt::Block(code) => Stmt::Block(self.block(code, path)?.0),
                     Stmt::Ite(test, yes, no) => Stmt::Ite(
@@ -362,16 +384,10 @@ impl Markers {
                         Box::new(child(self, 0, *yes, path)?),
                         Box::new(child(self, 1, *no, path)?),
                     ),
-                    Stmt::CaseE(test, arms) => Stmt::CaseE(
-                        test,
-                        arms.into_iter()
-                            .enumerate()
-                            .map(|(i, mut arm)| {
-                                arm.body = child(self, i, arm.body, path)?;
-                                Ok(arm)
-                            })
-                            .collect::<Result<_, String>>()?,
-                    ),
+                    Stmt::CaseE(test, arms) => Stmt::CaseE(test, case_arms(self, arms, path)?),
+                    Stmt::CasePlace(m, p, arms) => {
+                        Stmt::CasePlace(m, p, case_arms(self, arms, path)?)
+                    }
                     Stmt::Loop(label, body) => {
                         Stmt::Loop(label, Box::new(child(self, 0, *body, path)?))
                     }
@@ -520,10 +536,10 @@ mod tests {
                 },
             ],
         );
-        let first_end = boundary(&body, vec![0, 1]).unwrap();
+        let first_end = boundary(&body, vec![0, 1], None).unwrap();
         assert_eq!(first_end.path, vec![0]);
         assert_eq!(first_end.phase, Phase::After);
-        assert!(boundary(&body, vec![1, 1]).is_err());
-        assert!(boundary(&body, vec![2]).is_err());
+        assert!(boundary(&body, vec![1, 1], None).is_err());
+        assert!(boundary(&body, vec![2], None).is_err());
     }
 }

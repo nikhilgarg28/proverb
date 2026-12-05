@@ -29,6 +29,8 @@ def resolveCase (kinds : Array String) (tokens : Array Bool) (std : SPackage)
   let (files, unsupported) := Resolve.resolveAll all planned
   let files := files.map fun r => Json.mkObj
     [("package", jstr r.pkg), ("path", jstr r.path),
+     ("trust_sites", toJson r.trustSites),
+     ("owned_assumptions", toJson r.ownedAssumptions),
      ("uses", Json.arr (r.uses.map fun (t, d) => Json.arr #[toJson t, jstr d])),
      ("errors", Json.arr (r.errors.map fun (code, line) => Json.arr #[jstr code, toJson line]))]
   return Json.mkObj

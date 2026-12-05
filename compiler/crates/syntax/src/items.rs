@@ -98,6 +98,7 @@ impl P<'_> {
         // `const` and `static` aside, a block's statements start otherwise
         self.at_any(&[
             Fn,
+            Trusted,
             Struct,
             Enum,
             Union,

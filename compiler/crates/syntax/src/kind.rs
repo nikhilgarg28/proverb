@@ -203,6 +203,7 @@ kinds! {
 
         // types
         PathType,
+        NeverType,
         RefType,
         ProofType,
         ArrayType,
@@ -263,6 +264,7 @@ kinds! {
         QuantExpr,
         ProveExpr,
         UnfoldExpr,
+        AssumeExpr,
         TakeExpr,
         PrefixExpr,
         RefExpr,

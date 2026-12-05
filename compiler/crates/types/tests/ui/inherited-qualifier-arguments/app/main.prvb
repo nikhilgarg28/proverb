@@ -1,0 +1,13 @@
+trait Raw<A> { fn raw(n: u32) -> u32; }
+trait Read: Raw<u32> {}
+
+fn valid<T: Read>(n: u32) -> u32 { <T as Raw<u32>>::raw(n) }
+fn invalid<T: Read>(n: u32) -> u32 { <T as Raw<bool>>::raw(n) }
+
+trait Other: Raw<bool> {}
+trait Both: Read + Other {}
+fn unique<T: Read>(n: u32) -> u32 { T::raw(n) }
+fn ambiguous<T: Both>(n: u32) -> u32 { T::raw(n) }
+
+trait Growing<A>: Growing<(A, A)> { fn leaf(n: u32) -> u32; }
+fn invalid_cycle<T: Growing<u32>>(n: u32) -> u32 { T::leaf(n) }

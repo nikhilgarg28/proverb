@@ -560,9 +560,8 @@ partial def ifExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     return t
   | some els =>
     let a ← exprR parts[1]! exp res
-    let target := exp.getD a
-    let b ← exprR els (some target) res
-    if (← shallow a) == .never then return b
+    if (← shallow a) == .never then return ← exprR els exp res
+    let _ ← exprR els (some (exp.getD a)) res
     return a
 
 partial def loopBody (body : Nat) (marker : Option Nat) : B Unit := do
@@ -875,8 +874,9 @@ partial def boundMembers (actual : Ty) (name : String) : B (Array (Nat × TraitA
     available := available ++ declared.map fun b => {b with
       receiver := b.receiver.subst arguments.toArray
       arguments := b.arguments.map (·.subst arguments.toArray)}
+  let .ok bounds := Queries.methodBounds w (← read).sc available | return #[]
   let mut candidates := #[]
-  for bound in available do
+  for bound in bounds do
     if bound.receiver != actual then continue
     for i in (w.traitMembers[bound.key]?).getD #[] do
       if w.fns[i]!.name == name && !candidates.contains (i,bound) then
@@ -918,7 +918,9 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         (.tuple (inst.application.receiver :: inst.application.arguments.toList))
         (.tuple (receiver :: arguments.toList))
     let members := ((w.traitMembers[key]?).getD #[]).filter fun i => w.fns[i]!.name == f.text tok
-    if members.size != 1 || (!explicit && candidates.size != 1) then
+    let inherited := !explicit && candidates.size != 1 && !(← read).sig.bounds.isEmpty &&
+      Queries.inheritedBound w sc (← read).sig.bounds app
+    if members.size != 1 || (!explicit && !inherited && candidates.size != 1) then
       report (if candidates.size > 1 then "P0219" else "P0203") tok
       unknownArgs n
       return .error

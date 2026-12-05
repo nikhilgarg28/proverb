@@ -13,6 +13,14 @@ pub enum Mode {
     Mut,
 }
 
+/// The discriminator is observed before the selected arm can transfer any payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CaseAccess {
+    MoveBound,
+    #[serde(untagged)]
+    Borrow(Mode),
+}
+
 /// A logical term.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Term {
@@ -246,10 +254,14 @@ pub enum Stmt {
     Pack(String),
     Ite(Operand, Box<Stmt>, Box<Stmt>),
     CaseE(Operand, Vec<Arm>),
+    /// Inspect a borrowed enum discriminator without taking its payload.
+    CasePlace(CaseAccess, Place, Vec<Arm>),
     Loop(String, Box<Stmt>),
     Brk(String),
     Cont(String),
     Ret(Operand, Vec<String>),
+    /// The body certificate proves False at this program point.
+    EliminateFalse,
     Abort,
     End(String),
     Drop(Place),
@@ -363,6 +375,9 @@ pub struct TypedPostcondition {
     /// equality never substitutes for declaration/application identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<TraitApplication>,
+    /// Optional closed requirement over entry parameter models.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirement: Option<crate::proof_kernel::Term>,
     /// Closed predicate over entry parameter models and then the result model.
     pub condition: crate::proof_kernel::Term,
     /// Proof of the obligation derived independently from the actual body.
@@ -432,6 +447,14 @@ impl Intrinsic {
 }
 
 impl FnDecl {
+    pub fn requires_caller_proof(&self) -> bool {
+        !self.needs_p.is_empty()
+            || self
+                .typed_postcondition
+                .as_ref()
+                .is_some_and(|p| p.requirement.is_some())
+    }
+
     pub(crate) fn check_trust(&self) -> Result<(), String> {
         if let Some(reason) = &self.trusted {
             if reason.trim().is_empty() || self.body.is_some() || self.typed_postcondition.is_some()

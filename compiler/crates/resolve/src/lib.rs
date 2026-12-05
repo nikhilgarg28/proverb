@@ -24,12 +24,23 @@ use proverb_syntax::{Diagnostic, Parsed, Source};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// Source nodes for an assumption in its lexically enclosing marked function.
+/// These identify source syntax only. Core must still check the proposition
+/// and admit the proof at the corresponding point in the checked body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AssumptionSite {
+    pub expression: u32,
+    pub declaration: u32,
+    pub marker: u32,
+}
+
 /// What resolution found in one file.
 #[derive(Default)]
 pub struct FileNames {
     /// Function declaration nodes inside blocks, in source order. Resolution
     /// already visits them; signature collection need not walk bodies again.
     pub local_functions: Vec<u32>,
+    pub owned_assumptions: Vec<AssumptionSite>,
     /// each name used, in the order of the text
     pub uses: Vec<Use>,
     /// the file's errors, syntax errors included, in the order of the text

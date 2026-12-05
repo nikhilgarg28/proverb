@@ -163,8 +163,10 @@ fn statement(s: &Stmt, out: &mut Vec<Query>) {
             statement(a, out);
             statement(b, out);
         }
-        Stmt::CaseE(o, arms) => {
-            operand(o, out);
+        Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
+            if let Stmt::CaseE(o, _) = s {
+                operand(o, out);
+            }
             for a in arms {
                 statement(&a.body, out);
             }

@@ -415,7 +415,7 @@ impl<'p> LoweringInput<'p> {
                 self.collect(a)?;
                 self.collect(b)?;
             }
-            core::Stmt::CaseE(_, arms) => {
+            core::Stmt::CaseE(_, arms) | core::Stmt::CasePlace(_, _, arms) => {
                 for a in arms {
                     self.collect(&a.body)?;
                 }

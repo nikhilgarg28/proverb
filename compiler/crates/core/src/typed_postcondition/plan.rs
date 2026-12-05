@@ -217,7 +217,7 @@ impl Trace {
             ))
         }
     }
-    fn operand(&mut self, operand: &Operand) -> Result<()> {
+    pub(super) fn operand(&mut self, operand: &Operand) -> Result<()> {
         match operand {
             Operand::Move(Place::Loc(name) | Place::Field(name, _)) => {
                 self.read(name)?;
@@ -254,7 +254,8 @@ impl Trace {
                         for arg in args {
                             match arg {
                                 crate::Arg::Val(o) => self.operand(o)?,
-                                crate::Arg::Shr(Place::Loc(name)) => self.read(name)?,
+                                crate::Arg::Shr(Place::Loc(name))
+                                | crate::Arg::Mut(Place::Loc(name)) => self.read(name)?,
                                 _ => {}
                             }
                         }
@@ -265,6 +266,7 @@ impl Trace {
                 self.unavailable.remove(name);
             }
             Stmt::Ret(o, _) | Stmt::Ite(o, ..) | Stmt::CaseE(o, _) => self.operand(o)?,
+            Stmt::CasePlace(_, place, _) => self.operand(&Operand::Copy(place.clone()))?,
             _ => {}
         }
         Ok(())

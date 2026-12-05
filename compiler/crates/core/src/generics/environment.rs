@@ -369,6 +369,17 @@ impl<'p> Environment<'p> {
             .push((a.clone(), scope.clone(), answer.clone()));
         Ok(answer)
     }
+    /// Concrete declarations used by successful evidence queries, including
+    /// prerequisites. A declared bound needs no concrete implementation here.
+    pub fn selected_implementations(&self) -> impl Iterator<Item = &'p ImplDecl> + '_ {
+        self.proven_evidence
+            .iter()
+            .filter_map(|(_, _, evidence)| match evidence {
+                Evidence::Bound => None,
+                Evidence::Implementation(declaration, _) => Some(*declaration),
+            })
+    }
+
     pub fn normalize(&mut self, scope: &Scope, t: &Ty) -> Result<Ty> {
         if let Some((_, u)) = scope.equalities.iter().find(|(a, b)| a == t && a != b) {
             let mut scope = scope.clone();

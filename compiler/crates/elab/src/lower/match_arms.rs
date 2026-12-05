@@ -1,0 +1,321 @@
+//! Each Boolean or enum case evaluates its candidate guards in source order.
+//! Every guard sees the state left by the preceding failed guard.
+use super::*;
+
+#[derive(Clone, Copy)]
+pub(super) struct Candidate<'a> {
+    pub(super) guard: Option<Node<'a>>,
+    pub(super) body: Node<'a>,
+}
+
+struct LiteralCase<'a> {
+    literal: Operand,
+    branch: Vec<Candidate<'a>>,
+    proof_names: Vec<u32>,
+}
+
+impl<'a> Lw<'a> {
+    /// Literal and wildcard patterns introduce no payload aliases. Check
+    /// the requested source borrow before reading the Copy discriminant.
+    fn scalar_match_operand(&mut self, scrutinee: Node<'a>) -> R<Operand> {
+        if scrutinee.kind() != K::RefExpr {
+            return self.operand(scrutinee);
+        }
+        let mode = if scrutinee.child(K::Mut).is_some() {
+            Mode::Mut
+        } else {
+            Mode::Shr
+        };
+        let subject = first_expr(scrutinee)
+            .ok_or_else(|| ny(scrutinee.span(), "expected a place", "this borrowed match"))?;
+        Ok(Operand::Copy(self.borrowed_argument_place(subject, mode)?))
+    }
+
+    pub(super) fn bool_match(
+        &mut self,
+        expr: Node<'a>,
+        scrutinee: Node<'a>,
+        dst: Option<Place>,
+        returning: bool,
+    ) -> R<()> {
+        let mut branches: [Vec<Candidate<'a>>; 2] = Default::default();
+        let mut names = Vec::new();
+        for arm in expr.children().filter(|node| node.kind() == K::MatchArm) {
+            let pattern = arm
+                .children()
+                .find(|n| !n.is_token() && !is_expr_kind(n.kind()))
+                .ok_or_else(|| ny(arm.span(), "here", "this Boolean pattern"))?;
+            let value = match pattern.kind() {
+                K::WildPat => None,
+                K::LitPat if pattern.child(K::True).is_some() => Some(true),
+                K::LitPat if pattern.child(K::False).is_some() => Some(false),
+                _ => return Err(ny(pattern.span(), "here", "this Boolean pattern")),
+            };
+            let expressions = exprs(arm);
+            let (guard, body) = match expressions.as_slice() {
+                [body] => (None, *body),
+                [guard, body] => (Some(*guard), *body),
+                _ => return Err(ny(arm.span(), "here", "this Boolean arm")),
+            };
+            let mut reachable = false;
+            for (index, branch) in branches.iter_mut().enumerate() {
+                if value.is_none_or(|v| v == (index == 1))
+                    && branch.last().is_none_or(|prior| prior.guard.is_some())
+                {
+                    branch.push(Candidate { guard, body });
+                    reachable = true;
+                }
+            }
+            if let Some(name) = arm.child(K::Ident) {
+                let Some(tag) = value else {
+                    return Err(ny(
+                        pattern.span(),
+                        "here",
+                        "a proof name on a wildcard Boolean arm",
+                    ));
+                };
+                if reachable {
+                    names.push((tag.to_string(), name.index()));
+                }
+            }
+            if !reachable {
+                reject_unvisited_proofs(self.resolved, self.checked, self.body, self.file, &[arm])?;
+            }
+        }
+        let test = self.scalar_match_operand(scrutinee)?;
+        let test = if scrutinee.kind() == K::RefExpr {
+            self.snapshot_scalar(test, CTy::Bool)
+        } else {
+            test
+        };
+        self.settle();
+        let [no, yes] = &branches;
+        if yes.len() == no.len()
+            && yes
+                .iter()
+                .zip(no)
+                .all(|(a, b)| a.body.index() == b.body.index())
+        {
+            // A wildcard still reads its scrutinee, including initialization
+            // checks on a local. Emit the common source body only once.
+            self.snapshot_scalar(test, CTy::Bool);
+            let (body, _) = self.guarded_candidates(yes, dst, returning, expr.span())?;
+            self.emit(body);
+            return Ok(());
+        }
+        let before = self.deferred.clone();
+        let opened = self.opened.clone();
+        let (yes, yes_ended) = self.guarded_candidates(yes, dst.clone(), returning, expr.span())?;
+        let yes_state = std::mem::replace(&mut self.deferred, before);
+        let yes_open = std::mem::replace(&mut self.opened, opened);
+        let (no, no_ended) = self.guarded_candidates(no, dst, returning, expr.span())?;
+        self.join_match_paths(yes_state, yes_open, yes_ended, no_ended, expr.span())?;
+        if !names.is_empty() {
+            self.proof_event(
+                ProofEvent::MatchNames(PatternNames::Cases(names)),
+                expr.span(),
+            )?;
+        }
+        self.emit_conditional(test, yes, no, !yes_ended || !no_ended, expr.span())
+    }
+
+    pub(super) fn scalar_match(
+        &mut self,
+        expr: Node<'a>,
+        scrutinee: Node<'a>,
+        ty: Ty,
+        dst: Option<Place>,
+        returning: bool,
+    ) -> R<()> {
+        // Each distinct literal has its own ordered sequence of guards. A
+        // wildcard joins every unfinished sequence, including the fallback.
+        let mut cases: Vec<LiteralCase<'a>> = Vec::new();
+        let mut fallback = Vec::new();
+        let open = |branch: &[Candidate<'a>]| branch.last().is_none_or(|arm| arm.guard.is_some());
+        for arm in expr.children().filter(|node| node.kind() == K::MatchArm) {
+            let pattern = arm
+                .children()
+                .find(|n| !n.is_token() && !is_expr_kind(n.kind()))
+                .ok_or_else(|| ny(arm.span(), "here", "this scalar pattern"))?;
+            if !open(&fallback) {
+                reject_unvisited_proofs(self.resolved, self.checked, self.body, self.file, &[arm])?;
+                continue;
+            }
+            let name = arm.child(K::Ident).map(|n| n.index());
+            let parts = exprs(arm);
+            let candidate = match parts.as_slice() {
+                [body] => Candidate {
+                    guard: None,
+                    body: *body,
+                },
+                [guard, body] => Candidate {
+                    guard: Some(*guard),
+                    body: *body,
+                },
+                _ => return Err(ny(arm.span(), "here", "this scalar arm")),
+            };
+            if pattern.kind() == K::WildPat {
+                if name.is_some() {
+                    return Err(ny(
+                        pattern.span(),
+                        "here",
+                        "a named proof on a wildcard scalar arm",
+                    ));
+                }
+                for case in &mut cases {
+                    if open(&case.branch) {
+                        case.branch.push(candidate);
+                    }
+                }
+                fallback.push(candidate);
+                continue;
+            }
+            let literal = match (pattern.kind(), self.tys.kind(ty), pattern.child(K::Int)) {
+                (K::LitPat, Kind::Int(t), Some(token)) => {
+                    self.integer_literal_operand(token, t, pattern.child(K::Minus).is_some())?
+                }
+                (K::LitPat, _, _) if pattern.child(K::Char).is_some() => self.literal(pattern)?,
+                _ => return Err(ny(pattern.span(), "here", "this scalar pattern")),
+            };
+            if let Some(case) = cases.iter_mut().find(|case| case.literal == literal) {
+                if open(&case.branch) {
+                    case.branch.push(candidate);
+                    case.proof_names.extend(name);
+                } else {
+                    reject_unvisited_proofs(
+                        self.resolved,
+                        self.checked,
+                        self.body,
+                        self.file,
+                        &[arm],
+                    )?;
+                }
+            } else {
+                let mut branch = fallback.clone();
+                branch.push(candidate);
+                cases.push(LiteralCase {
+                    literal,
+                    branch,
+                    proof_names: name.into_iter().collect(),
+                });
+            }
+        }
+        let input = self.scalar_match_operand(scrutinee)?;
+        let saved = self.temp(self.core_ty(ty, scrutinee.span())?);
+        self.emit(Stmt::Assign(Place::Loc(saved.clone()), RVal::Use(input)));
+        self.settle();
+        let (body, _) =
+            self.scalar_cases(&saved, &cases, &fallback, dst, returning, expr.span())?;
+        self.emit(body);
+        Ok(())
+    }
+
+    fn scalar_cases(
+        &mut self,
+        saved: &str,
+        cases: &[LiteralCase<'a>],
+        fallback: &[Candidate<'a>],
+        dst: Option<Place>,
+        returning: bool,
+        at: Span,
+    ) -> R<(Stmt, bool)> {
+        let Some((case, rest)) = cases.split_first() else {
+            return self.guarded_candidates(fallback, dst, returning, at);
+        };
+        self.open();
+        let test = Place::Loc(self.temp(CTy::Bool));
+        self.emit(Stmt::Assign(
+            test.clone(),
+            RVal::Prim(
+                "eq".into(),
+                Operand::Copy(Place::Loc(saved.into())),
+                case.literal.clone(),
+            ),
+        ));
+        let before = self.deferred.clone();
+        let opened = self.opened.clone();
+        let (yes, yes_ended) = self.guarded_candidates(&case.branch, dst.clone(), returning, at)?;
+        let yes_state = std::mem::replace(&mut self.deferred, before);
+        let yes_open = std::mem::replace(&mut self.opened, opened);
+        let (no, no_ended) = self.scalar_cases(saved, rest, fallback, dst, returning, at)?;
+        self.join_match_paths(yes_state, yes_open, yes_ended, no_ended, at)?;
+        let ended = yes_ended && no_ended;
+        if !case.proof_names.is_empty() {
+            self.proof_event(
+                ProofEvent::MatchNames(PatternNames::ScalarEquality(case.proof_names.clone())),
+                at,
+            )?;
+        }
+        self.emit_conditional(Operand::Move(test), yes, no, !ended, at)?;
+        Ok((self.end_branch(ended), ended))
+    }
+
+    pub(super) fn guarded_candidates(
+        &mut self,
+        arms: &[Candidate<'a>],
+        dst: Option<Place>,
+        returning: bool,
+        at: Span,
+    ) -> R<(Stmt, bool)> {
+        let Some((arm, rest)) = arms.split_first() else {
+            return Err(ny(at, "no fallback arm", "a non-exhaustive match"));
+        };
+        self.open();
+        let ended = if let Some(guard) = arm.guard {
+            // Fork after evaluating the guard so that both outcomes inherit its effects.
+            let test = self.operand(guard)?;
+            self.settle();
+            let before = self.deferred.clone();
+            let opened = self.opened.clone();
+            let (yes, yes_ended) = self.match_result(arm.body, dst.clone(), returning)?;
+            let yes_state = std::mem::replace(&mut self.deferred, before);
+            let yes_open = std::mem::replace(&mut self.opened, opened);
+            let (no, no_ended) = self.guarded_candidates(rest, dst, returning, at)?;
+            self.join_match_paths(yes_state, yes_open, yes_ended, no_ended, at)?;
+            self.emit_conditional(test, yes, no, !yes_ended || !no_ended, guard.span())?;
+            yes_ended && no_ended
+        } else {
+            let (body, ended) = self.match_result(arm.body, dst, returning)?;
+            self.emit(body);
+            ended
+        };
+        Ok((self.end_branch(ended), ended))
+    }
+
+    fn match_result(
+        &mut self,
+        body: Node<'a>,
+        dst: Option<Place>,
+        returning: bool,
+    ) -> R<(Stmt, bool)> {
+        if !returning {
+            return self.branch(body, dst);
+        }
+        self.open();
+        self.return_expr(body)?;
+        Ok((self.end_branch(true), true))
+    }
+
+    fn join_match_paths(
+        &mut self,
+        yes_state: HashMap<u32, Given>,
+        yes_open: Opened,
+        yes_ended: bool,
+        no_ended: bool,
+        at: Span,
+    ) -> R<()> {
+        if !yes_ended {
+            if no_ended {
+                self.deferred = yes_state;
+                self.opened = yes_open;
+            } else {
+                self.deferred =
+                    meet(vec![yes_state, std::mem::take(&mut self.deferred)]).unwrap_or_default();
+                self.opened = self
+                    .agree(at, vec![yes_open, self.opened.clone()])?
+                    .unwrap_or_default();
+            }
+        }
+        Ok(())
+    }
+}

@@ -361,6 +361,14 @@ impl P<'_> {
                 self.bump();
                 Hole
             }
+            Ident if self.nth(1) == Bang && self.at_word(0, "assume") => {
+                self.bump_n(2);
+                if self.expect(LParen, "`(` before the assumed proposition") {
+                    self.expr_in_brackets();
+                    self.expect(RParen, "`)` after the assumed proposition");
+                }
+                AssumeExpr
+            }
             Ident | SelfLower | SelfUpper => return Some(self.path_expr(m)),
             Lt => {
                 self.qualified_path();
@@ -552,6 +560,11 @@ impl P<'_> {
             }
             let m = self.open();
             let trouble = self.trouble;
+            // Only the arm head admits a named proof. Paths use a single
+            // ColonColon token, and field-pattern colons are nested in braces.
+            if self.at(Ident) && self.nth(1) == Colon {
+                self.bump_n(2);
+            }
             self.pat();
             if self.eat(If) {
                 self.expr();
@@ -643,6 +656,21 @@ impl P<'_> {
                 if !self.eat(ColonColon) {
                     break;
                 }
+            }
+            if self.nth(1) == Bang && self.at_word(0, "assume") {
+                self.report(|p| {
+                    Diagnostic::new(
+                        codes::EXPECTED,
+                        "the proof expression `assume!` cannot be qualified",
+                        p.tok(0).span(),
+                        "the bang form is a bare name",
+                    )
+                });
+                self.bump_n(2);
+                if self.at(LParen) {
+                    self.paren_expr();
+                }
+                return self.close(m, Error);
             }
             if !self.at_any(&[Ident, SelfUpper]) {
                 self.expected("a name");

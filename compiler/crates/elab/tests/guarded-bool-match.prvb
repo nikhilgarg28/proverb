@@ -1,0 +1,16 @@
+fn score(b: bool, first: bool) -> u32 {
+    match b {
+        early: true if first => { prove(b === true) by early; 8 },
+        matched: true => { prove(b === true) by matched; prove(first === false); 42 },
+        _ => { prove(b === false); 3 }
+    }
+}
+fn main() -> u32 {
+    let mut flag = false;
+    let r: u32 = match true {
+        true if { flag = true; false } => 1,
+        true if flag => score(true, false),
+        _ => 0
+    };
+    r
+}

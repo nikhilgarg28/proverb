@@ -767,7 +767,7 @@ private def FlowState.advanceRuntime (flow : FlowState) (env : Lean.Environment)
     id := first.id,boundary := first.boundary,source := {oldView with facts := retained}}}
   for (origin,index) in shape.zipIdx do
     match origin with
-    | .callResult .. | .callGuarantee .. | .comparisonResult .. | .comparisonFacts .. =>
+    | .callFinal .. | .callResult .. | .callGuarantee .. | .comparisonResult .. | .comparisonFacts .. =>
       if enumArm then throw "proof join: match entry includes an unrelated runtime binder"
     | .enumPayload .. | .enumGuard .. =>
       unless enumArm do throw "proof join: match entry requires explicit arm transport"
@@ -823,9 +823,9 @@ def FlowState.enterEnumBranch (flow : FlowState) (env : Lean.Environment)
     let mut names := []
     for binder in suffix.dropLast do
       let .enumPayload actual variant name _ := binder.origin | throw "proof join: match entry contains a non-payload binder"
-      unless actual == path && variant == tag && !names.contains name do
+      unless actual == path && variant == tag && (name.all fun n => !names.contains n) do
         throw "proof join: match payload origins differ or repeat"
-      names := name :: names
+      if let some n := name then names := n :: names
   flow.advanceRuntime env definitions next true
 
 /-- Proof/binding/rewrite events are checked once in the shared source context;

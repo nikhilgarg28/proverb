@@ -404,6 +404,14 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
             | some ([], body) => exec prog n body st
             | _ => stuck s!"no arm for {b}"
         | _ => stuck "branch on a value that is not a tag"
+    | .casePlace access p arms => do
+        let .enum variant fields ← readPlace st p | stuck "place case on a non-enum"
+        let some (names, body) := findArm arms variant | stuck s!"no arm for {variant}"
+        if names.isEmpty then exec prog n body st else
+          unless access == .moveBound && names.length == fields.length do stuck "invalid payload bindings for place case"
+          let st ← writePlace st p .empty
+          let slots := (names.zip fields).map fun (name, value) => (name, Slot.own value)
+          exec prog n body {st with stack := st.stack.modify st.cur fun frame => slots ++ frame}
     | .loop l body => do
         match ← exec prog n body st with
         | (.next, st1) => exec prog n (.loop l body) st1
@@ -413,6 +421,7 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
     | .brk l => pure (.brk l, st)
     | .cont l => pure (.cont l, st)
     | .ret o _ => do let v ← evalOperand st o; pure (.ret v, st)
+    | .eliminateFalse => stuck "reached an elimination of False"
     | .abort => .error .abort
     | .end_ x =>
         match st.stack[st.cur]? with
@@ -551,6 +560,7 @@ def runMain (prog : Program) (fuel : Nat := 100000) : Outcome :=
   match prog.fn? "main" with
   | none => .stuck "no main"
   | some d =>
+      if (d.typedPostcondition.bind (·.requirement)).isSome then .stuck "main has a logical requirement" else
       match d.body with
       | none => .stuck "main has no body"
       | some body =>

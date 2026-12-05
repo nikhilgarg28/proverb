@@ -63,11 +63,16 @@ impl Elaborated {
     }
 }
 
+// Source identifiers cannot contain a dollar sign. No source declaration
+// can introduce a constructor for this empty Core enum.
+const NEVER_ENUM: &str = "$never";
+
 /// The names of the program's declarations in the core: a declaration of
 /// the root module of the first package by its name, any other by its
 /// module's path and its name, `a::b::name`. A method is its type's name
 /// and its own, `Type::name`.
 pub(crate) struct Names {
+    never_type_used: std::sync::OnceLock<()>,
     items: HashMap<ItemId, String>,
     fns: HashMap<FnId, String>,
     logical_types: HashMap<ItemId, String>,
@@ -209,6 +214,16 @@ fn logical_parameters(ps: &[proverb_types::Generic]) -> Vec<String> {
         .collect()
 }
 
+/// Direct source calls supply these erased inputs through the typed call
+/// requirement. Trait and implementation signatures still use their own ABI.
+fn has_proof_inputs(f: &proverb_types::FnSig) -> bool {
+    !f.logic
+        && !f.resource_step
+        && f.owner.is_none()
+        && f.trait_owner.is_none()
+        && f.params.iter().any(|p| p.proof_type.is_some())
+}
+
 /// Elaborate every function whose body was checked, against the types
 /// `checked` kept, on `threads` threads (0: as many as the machine has).
 /// `checked` must come from `check_with_locals`.
@@ -217,6 +232,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     let mut diags = Vec::new();
     let source_std = source_std::select(resolved, checked);
     let mut names = Names {
+        never_type_used: Default::default(),
         items: HashMap::default(),
         fns: HashMap::default(),
         logical_types: HashMap::default(),
@@ -249,7 +265,10 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             .insert(**id, item_name(resolved, &modules, **id));
     }
     for (&id, tr) in &sigs.traits {
-        if !in_std(tr.file) || source_std.logical_traits.contains(&id) {
+        if !in_std(tr.file)
+            || source_std.traits.contains(&id)
+            || source_std.logical_traits.contains(&id)
+        {
             names.items.insert(id, item_name(resolved, &modules, id));
         }
     }
@@ -635,9 +654,50 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         ));
     }
     // each function on its own, on whichever thread takes it
-    let typed_contracts = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
+    let mut typed_contracts = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         emit_function(i).then(|| logic::typed_postcondition(resolved, checked, FnId(i as u32)))
     });
+    // Promoting a caller can also turn its own written precondition into a
+    // typed obligation. Walk callers until every such edge is covered.
+    let has_requirement = |i: usize| {
+        let f = &sigs.fns[i];
+        has_proof_inputs(f)
+            || resolved
+                .world
+                .file(f.file)
+                .parsed
+                .tree
+                .node(f.node)
+                .child(SyntaxKind::Needs)
+                .is_some_and(logic::needs_proof)
+    };
+    let mut pending: Vec<_> = typed_contracts
+        .iter()
+        .enumerate()
+        .filter_map(|(i, typed)| (*typed == Some(true) && has_requirement(i)).then_some(i))
+        .collect();
+    if !pending.is_empty() {
+        let mut callers = vec![Vec::new(); typed_contracts.len()];
+        for (i, body) in checked.bodies.iter().enumerate() {
+            if typed_contracts[i] == Some(false)
+                && let Some(body) = body
+            {
+                for call in body.calls.values() {
+                    callers[call.function.0 as usize].push(i);
+                }
+            }
+        }
+        while let Some(callee) = pending.pop() {
+            for &caller in &callers[callee] {
+                if typed_contracts[caller] == Some(false) {
+                    typed_contracts[caller] = Some(true);
+                    if has_requirement(caller) {
+                        pending.push(caller);
+                    }
+                }
+            }
+        }
+    }
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
         if !emit_function(i) || (f.logic && !f.resource_step) {
@@ -743,7 +803,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     let mut traits: Vec<_> = sigs.traits.iter().collect();
     traits.sort_by_key(|(id, _)| id.0);
     'traits: for (&id, tr) in traits {
-        if in_std(tr.file) {
+        if in_std(tr.file) && !source_std.traits.contains(&id) {
             continue;
         }
         let decl = resolved.world.file(tr.file).parsed.tree.node(tr.node);
@@ -759,6 +819,17 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             continue;
         }
 
+        if let Some(span) = proverb_types::unsupported_supertrait(resolved, tr) {
+            diags.push((
+                tr.file,
+                codes::not_yet(
+                    span,
+                    "bound declared here",
+                    "a supertrait prerequisite outside named trait applications",
+                ),
+            ));
+            continue;
+        }
         if decl.child(proverb_syntax::Kind::ItemList).is_some_and(|l| {
             l.children().any(|n| {
                 !n.is_token()
@@ -767,14 +838,13 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                         proverb_syntax::Kind::FnItem | proverb_syntax::Kind::TypeItem
                     )
             })
-        }) || decl.child(proverb_syntax::Kind::Bounds).is_some()
-        {
+        }) {
             diags.push((
                 tr.file,
                 codes::not_yet(
                     decl.span(),
                     "declared here",
-                    "logical trait members other than functions, or supertrait bounds",
+                    "trait members other than functions or associated types",
                 ),
             ));
             continue;
@@ -871,7 +941,11 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         });
     }
     'implementations: for (i, d) in sigs.impls.iter().enumerate() {
-        if in_std(d.file) {
+        if in_std(d.file)
+            && !source_std
+                .implementations
+                .contains(&proverb_types::ImplId(i as u32))
+        {
             continue;
         }
         let Some((interface, _)) = &d.interface else {
@@ -1010,6 +1084,16 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             members: impl_members
                 .remove(&proverb_types::ImplId(i as u32))
                 .unwrap_or_default(),
+        });
+    }
+    if names.never_type_used.get().is_some() {
+        program.enums.push(EnumDecl {
+            name: NEVER_ENUM.into(),
+            linkage: proverb_core::syntax::Linkage::Internal,
+            model_origin: None,
+            variants: vec![],
+            copy: true,
+            plain: true,
         });
     }
     logic::elaborate(

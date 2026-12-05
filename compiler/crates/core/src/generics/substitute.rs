@@ -134,6 +134,15 @@ impl Substitution {
             RVal::Len(_) | RVal::Deref(..) => r.clone(),
         }
     }
+    fn case_arms(&self, arms: &[Arm]) -> Vec<Arm> {
+        arms.iter()
+            .map(|a| Arm {
+                body: self.statement(&a.body),
+                ..a.clone()
+            })
+            .collect()
+    }
+
     pub fn statement(&self, s: &Stmt) -> Stmt {
         match s {
             Stmt::Block(ss) => Stmt::Block(ss.iter().map(|s| self.statement(s)).collect()),
@@ -144,15 +153,10 @@ impl Substitution {
                 Box::new(self.statement(a)),
                 Box::new(self.statement(b)),
             ),
-            Stmt::CaseE(o, arms) => Stmt::CaseE(
-                self.operand(o),
-                arms.iter()
-                    .map(|a| Arm {
-                        body: self.statement(&a.body),
-                        ..a.clone()
-                    })
-                    .collect(),
-            ),
+            Stmt::CaseE(o, arms) => Stmt::CaseE(self.operand(o), self.case_arms(arms)),
+            Stmt::CasePlace(mode, p, arms) => {
+                Stmt::CasePlace(*mode, p.clone(), self.case_arms(arms))
+            }
             Stmt::Loop(n, b) => Stmt::Loop(n.clone(), Box::new(self.statement(b))),
             Stmt::Ret(o, gs) => Stmt::Ret(self.operand(o), gs.clone()),
             Stmt::Prove(t) => Stmt::Prove(self.term(t)),
@@ -208,6 +212,7 @@ impl Substitution {
                 .collect(),
             gives_p: f.gives_p.iter().map(|t| self.term(t)).collect(),
             typed_postcondition: f.typed_postcondition.as_ref().map(|p| TypedPostcondition {
+                requirement: p.requirement.clone(),
                 models: p.models.iter().map(|t| self.ty(t)).collect(),
                 evidence: p.evidence.iter().map(|a| self.application(a)).collect(),
                 condition: p.condition.clone(),

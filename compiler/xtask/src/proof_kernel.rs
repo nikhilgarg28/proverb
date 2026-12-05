@@ -2,6 +2,7 @@
 //! Rust-accepted term. No core-search verdict substitutes for a certificate.
 use proverb_core::proof_kernel::{Request, Term, check, corpus};
 use std::fs::{self, File};
+use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -31,42 +32,39 @@ pub fn compare(root: &Path, generated: usize) -> bool {
         return false;
     };
     cases.extend(source.into_iter().map(|(n, r, e)| (n, r, Some(e))));
-    let input = dir.join("requests.jsonl");
     let output = dir.join("lean.jsonl");
-    let text = cases
-        .iter()
-        .map(|(_, r, _)| serde_json::to_string(r).unwrap())
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\n";
-    if let Err(e) = fs::write(&input, text) {
-        eprintln!("error: {e}");
-        return false;
-    }
-    let result = Command::new(&executable)
-        .current_dir(root.join("lean"))
-        .stdin(Stdio::from(File::open(&input).unwrap()))
-        .stdout(Stdio::from(File::create(&output).unwrap()))
-        .stderr(Stdio::piped())
-        .output();
-    let result = match result {
-        Ok(r) if r.status.success() => r,
-        Ok(r) => {
-            eprintln!(
-                "Lean kernel reference failed: {}",
-                String::from_utf8_lossy(&r.stderr)
-            );
-            return false;
+    let run = || -> io::Result<String> {
+        let mut child = Command::new(&executable)
+            .current_dir(root.join("lean"))
+            .stdin(Stdio::piped())
+            .stdout(File::create(&output)?)
+            .spawn()?;
+        // Each request can contain a complete logical environment. Send them
+        // one at a time and retain the small verdict transcript for diagnosis.
+        let sent = (|| -> io::Result<()> {
+            let mut stdin = BufWriter::new(child.stdin.take().expect("piped kernel input"));
+            for (_, request, _) in &cases {
+                serde_json::to_writer(&mut stdin, request)?;
+                stdin.write_all(b"\n")?;
+            }
+            stdin.flush()
+        })();
+        let status = child.wait()?;
+        if !status.success() {
+            return Err(io::Error::other(format!(
+                "Lean kernel reference exited with {status}"
+            )));
         }
+        sent?;
+        fs::read_to_string(&output)
+    };
+    let answers = match run() {
+        Ok(answers) => answers,
         Err(e) => {
             eprintln!("error: {e}");
             return false;
         }
     };
-    if !result.stderr.is_empty() {
-        eprint!("{}", String::from_utf8_lossy(&result.stderr));
-    }
-    let answers = fs::read_to_string(&output).unwrap();
     let answers = answers.lines().collect::<Vec<_>>();
     if answers.len() != cases.len() {
         eprintln!(
@@ -184,6 +182,20 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "generic-struct-models.prvb",
         "generic-enum-models.prvb",
         "generic-enum-matches.prvb",
+        "named-enum-arm.prvb",
+        "typed-call-requirement.prvb",
+        "generic-call-requirement.prvb",
+        "generic-member-requirement.prvb",
+        "loop-call-requirement.prvb",
+        "loop-mutable-finals.prvb",
+        "typed-mutable-finals.prvb",
+        "borrowed-typed-requirement.prvb",
+        "guarded-bool-match.prvb",
+        "scalar-match.prvb",
+        "borrowed-scalar-match.prvb",
+        "borrowed-enum-proofs.prvb",
+        "enum-arm-move.prvb",
+        "guarded-enum-match.prvb",
         "generic-enum-loops.prvb",
         "generic-enum-joins.prvb",
         "generic-bare-model-contracts.prvb",
@@ -333,6 +345,25 @@ fn source_requests_for(text: &str) -> Option<Vec<(String, Request, bool)>> {
         let Some(post) = &f.typed_postcondition else {
             continue;
         };
+        let request = |term, r#type| Request {
+            definitions: elaborated.program.logical_definitions.clone(),
+            term,
+            r#type,
+        };
+        if let Some((term, ty)) = proverb_core::typed_postcondition::requirement_terms_in(
+            &elaborated.program,
+            f,
+            parameters,
+            bounds,
+        )
+        .ok()?
+        {
+            cases.push((
+                format!("source {} entry requirement", f.name),
+                request(term, ty),
+                true,
+            ));
+        }
         if f.body.is_none() {
             let (term, r#type) = proverb_core::typed_postcondition::declaration_terms_in(
                 &elaborated.program,
@@ -360,11 +391,6 @@ fn source_requests_for(text: &str) -> Option<Vec<(String, Request, bool)>> {
             bounds,
         )
         .ok()?;
-        let request = |term, r#type| Request {
-            definitions: elaborated.program.logical_definitions.clone(),
-            term,
-            r#type,
-        };
         let (condition, proof) = proverb_core::typed_postcondition::instantiated_terms_in(
             &elaborated.program,
             parameters,

@@ -51,6 +51,8 @@ struct Answer {
 #[derive(Default, PartialEq, Debug)]
 struct FileAnswer {
     uses: BTreeMap<u32, String>,
+    trust_sites: BTreeMap<u32, Option<u32>>,
+    owned_assumptions: BTreeMap<u32, (u32, u32)>,
     errors: BTreeMap<(String, u32), usize>,
     /// parts of the file the reference did not check, and why: from and to
     /// in the tree, and the first and last line
@@ -361,7 +363,17 @@ fn answer_of(r: &Resolved, alone: bool) -> Answer {
             };
             fa.bind(u.at, def);
         }
+        for site in &names.owned_assumptions {
+            fa.owned_assumptions
+                .insert(site.expression, (site.declaration, site.marker));
+        }
         for d in &names.diags {
+            if d.code == proverb_resolve::codes::TRUSTED_DECLARATION {
+                fa.trust_sites.insert(
+                    d.primary.span.start,
+                    d.secondary.first().map(|label| label.span.start),
+                );
+            }
             let (line, _) = source.line_col(d.primary.span.start);
             *fa.errors
                 .entry((d.code.to_string(), line as u32))
@@ -569,6 +581,22 @@ fn theirs(v: &Value) -> BTreeMap<String, Answer> {
                         .or_default() += 1;
                 }
             }
+            if let Some(sites) = f.get("owned_assumptions") {
+                for [expression, declaration, marker] in
+                    serde_json::from_value::<Vec<[u32; 3]>>(sites.clone())
+                        .expect("each owned assumption has three syntax nodes")
+                {
+                    fa.owned_assumptions
+                        .insert(expression, (declaration, marker));
+                }
+            }
+            if let Some(sites) = f.get("trust_sites") {
+                for (at, owner) in serde_json::from_value::<Vec<(u32, Option<u32>)>>(sites.clone())
+                    .expect("reference trust sites must contain byte offsets")
+                {
+                    fa.trust_sites.insert(at, owner);
+                }
+            }
             for k in f["skipped"].as_array().into_iter().flatten() {
                 let n = |i: usize| k[i].as_u64().unwrap_or(0) as u32;
                 fa.skipped.push(Skipped {
@@ -736,6 +764,18 @@ fn compare_target(
                         y.map_or("nothing", |s| s.as_str())
                     ));
                 }
+            }
+            if a.owned_assumptions != b.owned_assumptions {
+                lines.push(format!(
+                    "{} {} owned assumptions: compiler {:?}, Lean {:?}",
+                    key.0, key.1, a.owned_assumptions, b.owned_assumptions
+                ));
+            }
+            if a.trust_sites != b.trust_sites {
+                lines.push(format!(
+                    "  {}/{} trust sites and their owners (byte offsets): compiler {:?}, reference {:?}",
+                    key.0, key.1, a.trust_sites, b.trust_sites
+                ));
             }
             let diagnostic_keys: BTreeSet<_> = a.errors.keys().chain(b.errors.keys()).collect();
             for e in diagnostic_keys {

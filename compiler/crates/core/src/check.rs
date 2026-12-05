@@ -22,10 +22,12 @@ use crate::intern::{
     MUL, NE, NONE, Name, RESULT, SHL32, SHR32, SLICE, SPLICE, STATE, SUB, Scope, TRUE, UNIT,
     UPDATE,
 };
-use crate::ir::{IArg, IArm, IIx, IOperand, IPlace, IRVal, IRoot, IStmt, Lists, Lower, Part};
+use crate::ir::{
+    IArg, IArm, ICaseInput, IIx, IOperand, IPlace, IRVal, IRoot, IStmt, Lists, Lower, Part,
+};
 use crate::search::Search;
 use crate::store::{Binds, G, Node, Store, TY_BOOL, TY_U32, TY_UNIT, TermId, TyId, TyNode, find};
-use crate::syntax::{FnDecl, Mode, Program, Stmt};
+use crate::syntax::{CaseAccess, FnDecl, Mode, Program, Stmt};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1346,6 +1348,9 @@ impl<'a, 'p> Cx<'a, 'p> {
         kind: CallKind,
     ) -> Chk<(TermId, TyId, Vec<TermId>)> {
         let callee = self.sig_of(f)?;
+        if callee.requires_certificate && !self.sig.checks_requirements {
+            return Err("call requires a checked typed requirement certificate".into());
+        }
         if callee.resource_step != (kind == CallKind::ResourceStep) {
             return Err("an erased resource step must call a resource-step declaration".into());
         }
@@ -2642,10 +2647,38 @@ impl<'a, 'p> Cx<'a, 'p> {
                     (false, false) => Ok(false),
                 }
             }
-            IStmt::Case(o, arms) => {
-                let (c, ty) = self.eval_op(s, *o)?;
+            IStmt::Case(input, arms) => {
+                let place_case = matches!(input, ICaseInput::Place(..));
+                let (c, ty) = match input {
+                    ICaseInput::Value(o) => self.eval_op(s, *o)?,
+                    ICaseInput::Place(access, place) => {
+                        let mode = match access {
+                            CaseAccess::Borrow(mode) => *mode,
+                            CaseAccess::MoveBound => Mode::Shr,
+                        };
+                        if mode == Mode::Val {
+                            return Err("a borrowed case requires & or &mut".into());
+                        }
+                        if mode == Mode::Mut
+                            && (matches!(lists.root(*place), IRoot::Stat(_))
+                                || self.root_mode(s, *place) == Some(Mode::Shr))
+                        {
+                            return Err(
+                                "a mutable case requires an exclusively accessible place".into()
+                            );
+                        }
+                        self.hold_check(s, *place, mode == Mode::Shr)?;
+                        let FC::Whole(value) = self.read_fc(s, *place)? else {
+                            return Err("a borrowed case requires a whole place".into());
+                        };
+                        (value, self.place_ty(s, *place)?)
+                    }
+                };
                 let arms = lists.arms(*arms);
                 if self.st.ty_node(ty) == TyNode::Bool {
+                    if place_case {
+                        return Err("a borrowed case requires an enum".into());
+                    }
                     // a branch on a bool: each arm knows c, or not c
                     let names_ok = arms.len() == 2
                         && arms
@@ -2686,6 +2719,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     .enum_(n)
                     .ok_or_else(|| format!("{} is not an enum", self.n(n)))?;
                 let indices = self.shape_args(ty, &decl.slots)?;
+                let mut covered = vec![false; decl.variants.len()];
                 let mut outs = Vec::new();
                 for IArm {
                     variant,
@@ -2693,18 +2727,39 @@ impl<'a, 'p> Cx<'a, 'p> {
                     body,
                 } in arms
                 {
-                    let (_, tys) = decl
+                    let (index, (_, tys)) = decl
                         .variants
                         .iter()
-                        .find(|(v, _)| v == variant)
+                        .enumerate()
+                        .find(|(_, (v, _))| v == variant)
                         .ok_or_else(|| {
                             format!("{} has no variant {}", self.n(decl.name), self.n(*variant))
                         })?;
+                    if std::mem::replace(&mut covered[index], true) {
+                        return Err(format!(
+                            "case on {}: duplicate arm {}",
+                            self.n(decl.name),
+                            self.n(*variant)
+                        ));
+                    }
                     let binds = lists.names(*binds);
-                    if tys.len() != binds.len() {
+                    if matches!(input, ICaseInput::Place(CaseAccess::Borrow(_), _))
+                        && !binds.is_empty()
+                    {
+                        return Err(format!(
+                            "borrowed case arm {}: payload aliases are not represented",
+                            self.n(*variant)
+                        ));
+                    }
+                    if (!place_case || !binds.is_empty()) && tys.len() != binds.len() {
                         return Err(format!("arm {}: wrong number of names", self.n(*variant)));
                     }
                     let mut arm = s.clone();
+                    if let ICaseInput::Place(CaseAccess::MoveBound, place) = input
+                        && !binds.is_empty()
+                    {
+                        self.eval_op(&mut arm, IOperand::Move(*place))?;
+                    }
                     for (x, t) in binds.iter().zip(tys) {
                         let v = self.fresh()?;
                         if arm.has_local(*x) {
@@ -2720,8 +2775,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                         outs.push(arm);
                     }
                 }
-                // each arm is taken to cover a variant not yet covered
-                if arms.len() < decl.variants.len() {
+                if covered.contains(&false) {
                     return Err(format!(
                         "case on {}: a variant has no arm",
                         self.n(decl.name)
@@ -2748,7 +2802,10 @@ impl<'a, 'p> Cx<'a, 'p> {
                 self.check_return(s, *o, lists.names(*gives))?;
                 Ok(false)
             }
-            IStmt::Abort => Ok(false),
+            IStmt::EliminateFalse if !self.sig.typed_postcondition => {
+                Err("elimination of False requires a checked body certificate".into())
+            }
+            IStmt::EliminateFalse | IStmt::Abort => Ok(false),
             IStmt::Prove(p) => {
                 // the proposition is written with the names of locals
                 let q = {
@@ -3430,6 +3487,7 @@ pub(crate) fn check_program_with_sources(
     threads: usize,
     sources: &[crate::source_fact_scope::ScopedFunction],
 ) -> Chk<()> {
+    crate::typed_postcondition::check_requirement_coverage(prog)?;
     let mut source_ids = std::collections::BTreeSet::new();
     for source in sources {
         if !source_ids.insert(source.declaration) {

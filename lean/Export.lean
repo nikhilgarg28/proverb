@@ -156,10 +156,12 @@ partial def stmt : Stmt → String
   | .destruct x => con "Destruct" [jstr x]
   | .pack x => con "Pack" [jstr x]
   | .caseE o as => con "CaseE" [operand o, jarr (arms as)]
+  | .casePlace m p as => con "CasePlace" [match m with | .borrow m => mode m | .moveBound => jstr "MoveBound", place p, jarr (arms as)]
   | .loop l b => con "Loop" [jstr l, stmt b]
   | .brk l => con "Brk" [jstr l]
   | .cont l => con "Cont" [jstr l]
   | .ret o gives => con "Ret" [operand o, strs gives]
+  | .eliminateFalse => jstr "EliminateFalse"
   | .abort => jstr "Abort"
   | .end_ x => con "End" [jstr x]
   | .drop p => con "Drop" [place p]
@@ -217,6 +219,7 @@ def fnDecl (f : FnDecl) : String := jobj ([
   (f.typedPostcondition.toList.map fun p => ("typed_postcondition", jobj ([
     ("condition",(Lean.toJson p.condition).compress),
     ("proof",(Lean.toJson p.proof).compress)] ++
+    (p.requirement.toList.map fun r => ("requirement",(Lean.toJson r).compress)) ++
     (if p.models.isEmpty then [] else [("models",jarr (p.models.map ty))]) ++
     (if p.evidence.isEmpty then [] else [("evidence",jarr (p.evidence.map application))]) ++
     (p.proofArguments.toList.map fun a => ("proof_arguments",jobj [
@@ -425,7 +428,7 @@ def main (args : List String) : IO UInt32 := do
       Lean.initSearchPath (← Lean.findSysroot)
       let env ← Lean.importModules #[{module := `Init}] {}
       IO.FS.createDirAll dir
-      let tests := Litmus.tests ++ GenericLitmus.tests ++ SignedModelLitmus.tests ++ AggregateModelLitmus.tests ++ EnumModelLitmus.tests ++ EnumMatchLitmus.tests ++ EnumLoopLitmus.tests ++ TypedPostconditionLitmus.tests ++ LogicalWitnessLitmus.tests ++ LogicalEvidenceLitmus.tests ++ MemberCertificateLitmus.tests
+      let tests := Litmus.tests ++ GenericLitmus.tests ++ SignedModelLitmus.tests ++ AggregateModelLitmus.tests ++ EnumModelLitmus.tests ++ EnumMatchLitmus.tests ++ EnumLoopLitmus.tests ++ TypedPostconditionLitmus.tests ++ TypedRequirementLitmus.tests ++ LogicalWitnessLitmus.tests ++ LogicalEvidenceLitmus.tests ++ MemberCertificateLitmus.tests
       for t in tests do
         let kind := if t.accept then "accept" else "reject"
         IO.FS.writeFile s!"{dir}/{Export.slug t.name}.{kind}.json" (Export.fixture t (some env) ++ "\n")

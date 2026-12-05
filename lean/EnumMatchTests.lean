@@ -57,6 +57,11 @@ def main : IO Unit := do
         let plan ← get (TypedPostcondition.obligationPlan [f] f post [] [] p [] true)
         let (_,ordinary) ← get (TypedPostcondition.obligation [f] f post [] [] p)
         require "plan erases to the actual obligation" (plan.plan.erase == ordinary)
+        let dispatch := if continuing then [.seqRight, .seqLeft] else []
+        let entries := plan.plan.points.filter fun (b,_) => b.path == dispatch && b.phase == .before
+        require "the dispatch has one boundary before any constructor facts" (entries.length == 1 &&
+          entries.all fun (_,state) => !state.telescope.any fun b => match b.origin with
+            | .enumGuard .. | .enumPayload .. => true | _ => false)
         if continuing then
           let returns := plan.plan.points.filter fun (boundary,_) => boundary.path == [.seqRight,.seqRight]
           require "each predecessor reaches the continuation" (returns.length > 0)
