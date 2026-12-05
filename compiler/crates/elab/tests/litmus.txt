@@ -54,6 +54,8 @@ gen-recursion/member-argument-grows.reject.prvb: core rejects
 gen-recursion/member-argument-same.accept.prvb: core accepts
 gen-recursion/same-argument.accept.prvb: core accepts
 gen-trait/default-body-not-known.reject.prvb: core rejects
+life-lend/captured-model.accept.prvb: core accepts
+life-lend/captured-model.reject.prvb: core rejects
 life-lend/using-lend-mut.accept.prvb: 1 left out
 logic-facts/negated-condition-after-break.reject.prvb: 1 left out
 logic-facts/negated-condition-no-break.accept.prvb: core accepts
@@ -234,7 +236,7 @@ values-exclusive/alias-disjoint-fields.accept.prvb: core accepts
 values-exclusive/two-mut-one-place.reject.prvb: 2 left out
 values-exclusive/two-mut-slice-elements.accept.prvb: 1 left out
 values-exclusive/two-mut-slice-same-element.reject.prvb: 1 left out
-values-exclusive/two-mut-vec-elements.reject.prvb: 1 left out
+values-exclusive/two-mut-vec-elements.reject.prvb: 2 left out
 values-hold/nested-alias-outer-used.reject.prvb: 1 left out
 values-hold/nested-alias-writes-through.accept.prvb: core accepts
 values-local/assigned-later.accept.prvb: core accepts
