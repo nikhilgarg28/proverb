@@ -5356,3 +5356,37 @@ fn a_field_write_must_establish_the_claimed_final_model() {
     let (_, diagnostics) = elaborate(&stale);
     assert!(diagnostics.contains("P0312"), "{diagnostics}");
 }
+
+#[test]
+fn a_nested_constructor_cannot_be_elaborated_as_a_fresh_binding() {
+    let runtime = "enum Envelope { Payload(Option<u32>) }
+        fn read(x: Envelope) -> u32 {
+            match { x } { Envelope::Payload(None) => 7, Envelope::Payload(_) => 42 }
+        }
+        fn main() -> u32 { read(Envelope::Payload(Some(1u32))) }";
+    let logical = "use std::logical::ModelOf;
+        enum Envelope { Payload(Option<u32>) }
+        logic fn read(x: ModelOf<Envelope>) -> Nat {
+            match x { Envelope::Payload(None) => 7 }
+        }";
+    let proposition = "prop One() { Intro(n: Nat) => { n === n } }
+        logic fn read(h: @One()) -> @(0 === 0) {
+            match h { One::Intro(None) @ fact => _ }
+        }";
+    for (source, explanation) in [
+        (runtime, "nested constant or constructor pattern"),
+        (logical, "nested logical match pattern"),
+        (proposition, "nested proof witness pattern"),
+    ] {
+        let (_, diagnostics) = elaborate(source);
+        assert!(diagnostics.contains(explanation), "{diagnostics}");
+    }
+
+    // A parameter can shadow the prelude constructor. The nested spelling then binds.
+    let shadowed = runtime.replace("read(x:", "read(None: bool, x:").replace(
+        "read(Envelope::Payload(Some",
+        "read(true, Envelope::Payload(Some",
+    );
+    let (_, diagnostics) = elaborate(&shadowed);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+}

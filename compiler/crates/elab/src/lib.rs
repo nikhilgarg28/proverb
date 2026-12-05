@@ -30,6 +30,22 @@ use proverb_types::replay::{Reuse, SourceCache};
 use proverb_types::ty::FastMap;
 use proverb_types::{AdtKind, Checked, FnId, Kind};
 
+/// Resolution records a use for a constant or nullary constructor in
+/// pattern position. Only a new binding has no use at its name token.
+fn pattern_binding<'a>(
+    resolved: &Resolved,
+    file: FileId,
+    pattern: proverb_syntax::Node<'a>,
+) -> Option<proverb_syntax::Node<'a>> {
+    if pattern.kind() != SyntaxKind::IdentPat {
+        return None;
+    }
+    let token = pattern.child(SyntaxKind::Ident)?;
+    logic::resolved_at(resolved, file, token.index())
+        .is_none()
+        .then_some(token)
+}
+
 type HashMap<K, V> = FastMap<K, V>;
 
 /// What elaboration made of the packages.

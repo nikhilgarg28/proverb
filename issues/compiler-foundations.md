@@ -403,3 +403,11 @@ and variant index. A same-named variant of another enum cannot cover it.
 The independent Lean frontend now compares P0214 for flat match coverage,
 including guarded arms and patterns covering only some payloads. Combining
 refutable payload patterns into an exhaustive partition remains open.
+
+A bare identifier inside an enum payload or proposition witness can resolve
+to a constructor or constant. The runtime and proof elaborators now consult
+that resolution before binding a local. Previously, matching a present
+payload against a nested absent constructor could take the absent arm.
+Unsupported nested tests reject before Core emission. A local that shadows
+the constructor still binds normally. Executing general nested patterns and
+providing their refined arm evidence remain open.
