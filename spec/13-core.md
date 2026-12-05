@@ -167,6 +167,9 @@ mode. The result's logical group is the `gives` block, whose types may
 mention the parameters, the result, and `final x` for each `&mut x`. A
 function with no body is a trusted declaration: its contract is assumed,
 and the trust model lists it ([design/TRUST.md](../design/TRUST.md)).
+RFC 0011 distinguishes a checked body bearing a trust reason. A proof may
+use an explicit assumption site within that body under `trust.assume.local`.
+The check is required equally for elaborated and serialized Core input.
 
 r[core.syntax.decls]
 `D` holds the declarations of a program: structs, enums and unions;
@@ -841,7 +844,10 @@ heap agree on every allocated cell.
 r[core.sound.statement]
 **Soundness.** Suppose every function in `D` checks, and every trusted
 declaration and trusted C declaration satisfies its contract in the
-extended semantics. Then, from a state in which the ledger is valid and agrees with
+extended semantics. For a checked body with assumptions, suppose also that
+each admitted proposition holds for every instantiation and valuation of
+the captured inputs and place versions satisfying the context at its site,
+including during erased logical reasoning. Then, from a state in which the ledger is valid and agrees with
 the heap:
 
 1. *No undefined behaviour.* Execution never reaches a stuck state. It

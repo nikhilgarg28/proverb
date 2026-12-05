@@ -43,6 +43,7 @@ body.
 
 | ID | Assumption | Why it is needed | What would narrow it |
 |---|---|---|---|
+| `assumed.source-sites` (RFC 0011) | Each explicit proposition assumed in an admitted trusted body holds for every admitted instantiation and valuation satisfying the logical context and path facts at its site, including erased proofs | Its proof can be exported directly or used to establish an ordinary public contract | The site-level report, review of its stated reason and replacing it with a checked proof |
 | `assumed.c-contracts` | Every imported C function does what its declared contract says, and touches nothing else the program owns | C code is not checked | Listing every such contract in a build's report; testing bindings against the library |
 | `assumed.c-headers` | An import block agrees with its header | A wrong prototype or layout is undefined behaviour | The generated assertions of `trust.import.check` |
 | `assumed.target` | The selected target's integer/pointer widths, byte order, C types, alignment and calling convention are as the compiler believes | Numeric bounds, proofs, concrete-width lowering, layout and ABI must agree; cached artifacts retain these assumptions | Target-specific checks and assertions compiled against the target's headers |

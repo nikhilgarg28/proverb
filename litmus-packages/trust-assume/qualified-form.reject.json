@@ -1,0 +1,20 @@
+{
+  "question": "Does qualifying a bang form with an ordinary declaration path grant assumption authority?",
+  "spec": [
+    "builtin.syntax",
+    "trust.assume.local"
+  ],
+  "rfc": "0011",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "fn assume(n: u32) -> u32 { n }\ntrusted \"the board fixes the reading\"\nfn reading(n: u32) -> u32 {\n    let h = self::assume!(n === 12);\n    n\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0011 bang syntax is pending on main."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "qualified"
+  }
+}

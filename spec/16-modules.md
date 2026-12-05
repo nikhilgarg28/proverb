@@ -432,4 +432,7 @@ A function of `std` may be a trusted declaration: it has no body, and its
 contract is assumed. Every such declaration is one of the trusted rules of
 the trust model ([design/TRUST.md](../design/TRUST.md)): the token rules,
 the memory primitives and the lifetime rules. Outside `std`, only an
-imported C function is trusted ([trust.import.contract](11-trust-and-c.md)).
+imported C function may assume its whole contract ([trust.import.contract](11-trust-and-c.md)).
+RFC 0011 also permits a source function in any package to mark its checked
+body with `trusted "reason"` and introduce explicit proof assumptions at
+the sites allowed by [trust.assume.local](11-trust-and-c.md).

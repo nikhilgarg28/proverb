@@ -1,0 +1,15 @@
+{
+  "question": "Can a block explicitly return its assumed proof?",
+  "spec": [
+    "trust.assume.local"
+  ],
+  "rfc": "0011",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "logic fn ready(n: Nat) -> Prop { n === 12 }\ntrusted \"the initial calibration is valid\"\nfn read(n: u32) -> (r: u32) gives(@(ready(r))) {\n    let h = { assume!(ready(n)) };\n    prove!(ready(n)) by h;\n    n\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The parser on main does not recognize the RFC 0011 assumption expression."
+  }
+}
