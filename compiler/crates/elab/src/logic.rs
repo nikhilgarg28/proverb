@@ -21,6 +21,7 @@ mod quantification;
 pub(crate) mod runtime;
 mod search;
 mod sequence;
+mod snapshots;
 mod totality;
 mod traits;
 use traits::{Receiver, Traits};
@@ -916,88 +917,6 @@ impl<'a> Context<'a> {
             _ => Err(unsupported(n, "this logical builtin")),
         }
     }
-    /// Translate a snapshot annotation without going through the source type's
-    /// replaceable Model implementation.
-    fn snapshot_type(&mut self, path: Node<'_>, segment: Node<'_>) -> Result<Term> {
-        if path.child(K::ValueArgs).is_some()
-            || path.children().any(|part| {
-                part.child(K::ValueArgs).is_some()
-                    || part.index() != segment.index() && part.child(K::GenericArgs).is_some()
-            })
-        {
-            return Err(unsupported(
-                path,
-                "indices or qualifier arguments on a snapshot type",
-            ));
-        }
-        let arguments = segment
-            .child(K::GenericArgs)
-            .map(children)
-            .unwrap_or_default();
-        let [arg] = arguments.as_slice() else {
-            return Err(unsupported(path, "a snapshot without one type argument"));
-        };
-        if arg.kind() == K::ProofType {
-            let proposition = self.ty(*arg)?;
-            if !self.check(proposition.clone(), Term::Sort { level: 0 }) {
-                return Err(self.mismatch(*arg));
-            }
-            return Ok(proposition);
-        }
-        let arg_segment = arg.children().filter(|n| n.kind() == K::PathSeg).last();
-        let def = arg_segment
-            .and_then(|seg| seg.child(K::Ident))
-            .and_then(|name| resolved_at(self.resolved, self.file, name.index()));
-        match def {
-            Some(Def::Builtin(i)) => {
-                let name = proverb_resolve::names::BUILTIN[i as usize].0;
-                if name == "Snap" {
-                    return self.ty(*arg);
-                }
-                if arg.child(K::ValueArgs).is_none()
-                    && !arg.children().any(|part| {
-                        part.child(K::GenericArgs).is_some() || part.child(K::ValueArgs).is_some()
-                    })
-                {
-                    if matches!(name, "bool" | "Int" | "Nat" | "Prop") {
-                        return self.builtin(*arg, name);
-                    }
-                    if let Some(integer) = proverb_types::IntTy::ALL
-                        .into_iter()
-                        .find(|integer| !integer.signed() && integer.name() == name)
-                    {
-                        let max = integer.max(self.checked.sigs.target);
-                        let bound = apps(
-                            c("Nat.le"),
-                            [
-                                Term::Bound { index: 0 },
-                                Term::Nat {
-                                    value: max.to_string(),
-                                },
-                            ],
-                        );
-                        return Ok(apps(
-                            cu("PSigma", vec![1, 0]),
-                            [c("Nat"), lam(c("Nat"), bound)],
-                        ));
-                    }
-                }
-            }
-            Some(Def::Local(local))
-                if self.scope().is_some_and(|scope| {
-                    scope.generics.iter().any(|p| {
-                        p.decl == local.decl
-                            && p.copy
-                            && logical_carrier(self.resolved, scope.file, p)
-                    })
-                }) =>
-            {
-                return self.ty(*arg);
-            }
-            _ => {}
-        }
-        Err(unsupported(*arg, "the structural snapshot of this type"))
-    }
     fn ty(&mut self, n: Node<'_>) -> Result<Term> {
         match n.kind() {
             K::ProofType => self.expr(one(n)?),
@@ -1142,6 +1061,7 @@ impl<'a> Context<'a> {
             K::IfExpr => self.logical_conditional(n, None),
             K::MatchExpr => self.logical_match(n, None),
             K::UnfoldExpr => self.unfold(one(n)?),
+            K::SnapExpr => self.snapshot_read(n),
             K::Block => self.inferred_block(n),
             K::ClosureExpr => self.logical_closure(n, None),
             K::QuantExpr => self.logical_forall(n),
@@ -1754,7 +1674,8 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     }
     if decl.child(K::Block).is_some_and(|block| {
         any_descendant(block, &mut |n| {
-            (n.kind() == K::MatchArm && n.child(K::Ident).is_some())
+            n.kind() == K::SnapExpr
+                || (n.kind() == K::MatchArm && n.child(K::Ident).is_some())
                 || (simple_match_context
                     && n.kind() == K::MatchExpr
                     && (n
@@ -1823,15 +1744,16 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
             || requires_model(f.ret)
             || f.self_ty.is_some_and(requires_model);
         any_descendant(clause, &mut |n| {
-            n.kind() == K::BinExpr
-                && ((n.child(K::Lt).is_some() && n.child(K::Implies).is_some())
-                    || (has_model
-                        && n.child(K::EqEqEq).is_some()
-                        && !shared_model_eq(n)
-                        && children(n)
-                            .into_iter()
-                            .filter_map(|n| capture_ty(n, false))
-                            .any(requires_model)))
+            n.kind() == K::SnapExpr
+                || n.kind() == K::BinExpr
+                    && ((n.child(K::Lt).is_some() && n.child(K::Implies).is_some())
+                        || (has_model
+                            && n.child(K::EqEqEq).is_some()
+                            && !shared_model_eq(n)
+                            && children(n)
+                                .into_iter()
+                                .filter_map(|n| capture_ty(n, false))
+                                .any(requires_model)))
         })
     };
     if decl.child(K::Needs).is_some_and(|needs| {

@@ -368,6 +368,14 @@ impl P<'_> {
                 self.bump();
                 Hole
             }
+            Ident if self.nth(1) == Bang && self.at_word(0, "snap") => {
+                self.bump_n(2);
+                if self.expect(LParen, "`(` before the snapshotted place") {
+                    self.expr_in_brackets();
+                    self.expect(RParen, "`)` after the snapshotted place");
+                }
+                SnapExpr
+            }
             Ident if self.nth(1) == Bang && self.at_word(0, "assume") => {
                 self.bump_n(2);
                 if self.expect(LParen, "`(` before the assumed proposition") {
@@ -719,11 +727,16 @@ impl P<'_> {
                     break;
                 }
             }
-            if self.nth(1) == Bang && self.at_word(0, "assume") {
+            if self.nth(1) == Bang && (self.at_word(0, "assume") || self.at_word(0, "snap")) {
+                let message = if self.at_word(0, "snap") {
+                    "the snapshot expression `snap!` cannot be qualified"
+                } else {
+                    "the proof expression `assume!` cannot be qualified"
+                };
                 self.report(|p| {
                     Diagnostic::new(
                         codes::EXPECTED,
-                        "the proof expression `assume!` cannot be qualified",
+                        message,
                         p.tok(0).span(),
                         "the bang form is a bare name",
                     )

@@ -135,7 +135,16 @@ def main : IO Unit := do
         (pack max max reflLe,snapTy (max+1),false)] do
       unless (check env {term := value, type := ty}).isOk == expected do
         throw (IO.userError s!"unsigned snapshot kernel boundary at width {bits}")
-  IO.println "20 checked unsigned snapshot range and type boundaries passed"
+  -- A mutation can supply a new value of the same runtime type. Evidence
+  -- about the old value may only construct a snapshot of the old value.
+  let oldBound := le (.bound 1) (n 255)
+  let signature := Term.pi (c "Nat") (.pi (c "Nat") (.pi oldBound (snapTy 255)))
+  for (value,expected) in [(Term.bound 2,true),(.bound 1,false)] do
+    let packed := a (cu "PSigma.mk" [1,0]) [c "Nat",bounded 255,value,.bound 0]
+    let body := Term.lam (c "Nat") (.lam (c "Nat") (.lam oldBound packed))
+    unless (check env {term := body, type := signature}).isOk == expected do
+      throw (IO.userError "snapshot capture range evidence belongs to the value read")
+  IO.println "22 checked unsigned snapshot range, capture and type boundaries passed"
   let beta := Term.lam (c "Nat") (eq (.bound 0) (.bound 0))
   let pairTy := a (cu "PSigma" [1,0]) [c "Nat",beta]
   let pair := a (cu "PSigma.mk" [1,0]) [c "Nat",beta,n 42,refl (n 42)]

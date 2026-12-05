@@ -365,3 +365,24 @@ fn assume_is_contextual_and_parses_one_proposition_or_a_hole() {
         check(&text, &parsed);
     }
 }
+
+#[test]
+fn snapshot_is_a_bare_bang_expression_with_one_operand() {
+    let source = "fn snap(n: u32) -> u32 { n } fn f(n:u32) { snap(n); snap!((n)); }";
+    let parsed = parse(source);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let forms: Vec<_> = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::SnapExpr)
+        .map(|n| n.text(source))
+        .collect();
+    assert_eq!(forms, ["snap!((n))"]);
+    check(source, &parsed);
+    for invocation in ["snap!()", "snap!(n,n)", "self::snap!(n)"] {
+        let source = format!("fn f(n:u32) {{ {invocation}; }}");
+        let parsed = parse(&source);
+        assert!(!parsed.diags.is_empty(), "{source}");
+        check(&source, &parsed);
+    }
+}

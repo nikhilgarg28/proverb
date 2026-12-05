@@ -258,3 +258,14 @@ For every width, Lean proves that converting between the unsigned Core
 certificate and the reference model's finite integer preserves the value in
 both directions. This establishes the representation used in signatures.
 A live-place capture still has to supply the particular value's range proof.
+
+In typed proof expressions, `snap!(place)` now reads a Boolean or unsigned
+integer from the current model of a binding or visible field. The source type
+determines the snapshot representation. For an unsigned integer Core checks
+that the captured value and its range witness belong together. A later write
+needs evidence for its own value. Boolean snapshots can appear in requirements
+and guarantees, including a requirement on a nested field. These captures
+erase. A runtime path that lacks implicit integer range evidence still needs
+a provable bound in the current context. Transporting a snapshot as an
+ordinary erased local, signed and aggregate captures, and generic runtime
+receivers remain open.

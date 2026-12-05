@@ -99,7 +99,7 @@ impl Context<'_> {
         }
     }
 
-    fn runtime_receiver(&self, expression: Node<'_>) -> Option<Receiver> {
+    pub(super) fn runtime_receiver(&self, expression: Node<'_>) -> Option<Receiver> {
         let body = self.checked.bodies[self.current?.0 as usize].as_ref()?;
         let ty = body.exprs.get(&expression.index()).copied().or_else(|| {
             let token = expression
@@ -121,7 +121,7 @@ impl Context<'_> {
         )
     }
 
-    fn field_receiver(&self, receiver: &Receiver, name: &str) -> Option<Receiver> {
+    pub(super) fn field_receiver(&self, receiver: &Receiver, name: &str) -> Option<Receiver> {
         let (id, arguments) = match receiver {
             Receiver::Item(id) => (*id, &[][..]),
             Receiver::Applied(id, arguments) => (*id, arguments.as_slice()),
