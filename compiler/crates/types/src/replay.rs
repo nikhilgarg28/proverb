@@ -53,8 +53,27 @@ pub(crate) struct Revisions {
 }
 
 fn write(hash: &mut Hasher, value: &impl Serialize) {
-    serde_json::to_writer(&mut *hash, value).expect("source revision data is serializable");
-    hash.update(b"\0");
+    postcard::serialize_with_flavor(value, HashBytes(hash))
+        .expect("source revision data is serializable");
+}
+
+struct HashBytes<'a>(&'a mut Hasher);
+
+impl postcard::ser_flavors::Flavor for HashBytes<'_> {
+    type Output = ();
+
+    fn try_extend(&mut self, bytes: &[u8]) -> postcard::Result<()> {
+        self.0.update(bytes);
+        Ok(())
+    }
+
+    fn try_push(&mut self, byte: u8) -> postcard::Result<()> {
+        self.try_extend(&[byte])
+    }
+
+    fn finalize(self) -> postcard::Result<()> {
+        Ok(())
+    }
 }
 
 fn finish(hash: Hasher) -> Revision {
@@ -75,10 +94,12 @@ fn uses_in(uses: &[Use], start: u32, end: u32) -> &[Use] {
 fn binding(hash: &mut Hasher, name: &Use, anchor: u32) {
     write(hash, &(name.at as i64 - anchor as i64));
     if let Def::Local(local) = name.def {
+        // Local declarations use a relative index in a body revision.
+        // Keep this alternate encoding apart from ordinary Def variants.
+        hash.update(&[255]);
         write(
             hash,
             &(
-                "local",
                 local.decl as i64 - anchor as i64,
                 local.kind,
                 local.type_namespace,
@@ -110,10 +131,18 @@ fn project(
     semantic.update(&[0, node.kind() as u8]);
     anchored.update(&node.index().to_le_bytes());
     anchored.update(&node.span().start.to_le_bytes());
-    anchored.update(&node.span().end.to_le_bytes());
+    // A named function's signature stores header positions. Its body's
+    // end can move without moving any of them.
+    if node.kind() != Kind::FnItem || node.child(Kind::Ident).is_none() {
+        anchored.update(&node.span().end.to_le_bytes());
+    }
     if node.is_token() {
         bytes(semantic, node.text(text).as_bytes());
-        for name in uses_in(uses, node.index(), node.end_index()) {
+        let uses = uses_in(uses, node.index(), node.end_index());
+        let count = (uses.len() as u64).to_le_bytes();
+        semantic.update(&count);
+        anchored.update(&count);
+        for name in uses {
             binding(semantic, name, anchor);
             binding(anchored, name, 0);
             if let Def::Item(item) = name.def {
@@ -295,7 +324,9 @@ impl Revisions {
         }
         bytes(&mut hash, &shape);
         let used = &resolved.files[signature.file.0 as usize].uses;
-        for name in uses_in(used, decl.index(), decl.end_index()) {
+        let used = uses_in(used, decl.index(), decl.end_index());
+        hash.update(&(used.len() as u64).to_le_bytes());
+        for name in used {
             binding(&mut hash, name, decl.index());
             if let Def::Item(item) = name.def
                 && let Some(revision) = self.function_headers[item.0 as usize]

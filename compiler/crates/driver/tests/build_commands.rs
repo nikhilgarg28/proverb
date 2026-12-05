@@ -1977,6 +1977,21 @@ fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
     fs::remove_dir_all(w.0.join("target/proverb-cache")).unwrap();
     success(build());
     assert_eq!(fs::read(w.0.join("app")).unwrap(), executable);
+
+    let check = || w.run(&["check", "--timings"]);
+    w.write("src/other.prvb", "pub fn value() -> u32 { 170u32 }");
+    let cold = success(check());
+    let (modules_already_cached, modules_recomputed) = reuse_counts(&cold, "module-signatures");
+    w.write(
+        "src/other.prvb",
+        "pub fn value() -> u32 { let value = 170u32; value }",
+    );
+    assert_reuse(
+        &success(check()),
+        "module-signatures",
+        modules_already_cached + modules_recomputed,
+        0,
+    );
 }
 
 #[test]

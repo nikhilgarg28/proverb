@@ -363,10 +363,10 @@ pub fn load(
         }
         add_manifest_std(options, &mut sources, &mut parsed, &mut organization);
         if let (Some(key), Some(target_cache)) = (frontend_key, &cache) {
-            let remembered: Option<Frontend> =
-                timings.measure("frontend-cache-read", || target_cache.read("frontend.json"));
-            if let Some((stored_key, program, locations, tests)) = remembered
-                && stored_key == key
+            let remembered: Option<Frontend> = timings.measure("frontend-cache-read", || {
+                target_cache.read_keyed("frontend.json", key)
+            });
+            if let Some((program, locations, tests)) = remembered
                 && let Some(locations) = source_locations(&sources, &parsed, locations)
             {
                 let files = sources
@@ -569,9 +569,10 @@ pub fn load(
             .map(|l| (&l.name, l.file, l.declaration))
             .collect();
         timings.measure("frontend-cache-write", || {
-            cache.write(
+            cache.write_keyed(
                 "frontend.json",
-                &(key, &elaborated.program, origins, &tests),
+                key,
+                &(&elaborated.program, origins, &tests),
             );
         });
     }
@@ -622,7 +623,6 @@ fn discover_tests(
 }
 
 type Frontend = (
-    [u8; 32],
     proverb_core::Program,
     Vec<(String, usize, u32)>,
     Vec<crate::testing::Test>,
@@ -658,7 +658,10 @@ fn selected_source_key(
             for item in parsed.tree.root().children() {
                 // Keep exact text of each selected declaration. Text outside
                 // the projection (including excluded sibling bodies) is irrelevant.
-                encode(&mut hash, &(item.kind().name(), item.text(text)));
+                let text = item.text(text).as_bytes();
+                hash.update(&[item.kind() as u8]);
+                hash.update(&(text.len() as u64).to_le_bytes());
+                hash.update(text);
             }
         }
     }

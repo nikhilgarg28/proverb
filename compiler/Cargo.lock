@@ -692,7 +692,6 @@ dependencies = [
  "proverb-syntax",
  "proverb-target",
  "serde",
- "serde_json",
 ]
 
 [[package]]

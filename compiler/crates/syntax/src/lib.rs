@@ -35,7 +35,7 @@ impl Parsed {
         if !self.diags.is_empty() || self.tree.is_empty() {
             return None;
         }
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity(4 + 13 * self.tree.len() + 8 * self.comments.len());
         bytes.extend((self.tree.len() as u32).to_le_bytes());
         for elem in &self.tree.elems {
             bytes.push(elem.kind as u8);
