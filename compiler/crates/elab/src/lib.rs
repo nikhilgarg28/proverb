@@ -653,7 +653,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                     .tree
                     .node(f.node)
                     .child(SyntaxKind::Needs)
-                    .is_some()
+                    .is_some_and(logic::needs_proof)
         })
         .collect();
     if requirements.iter().any(|&needed| needed) {

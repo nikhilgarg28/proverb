@@ -163,7 +163,7 @@ fn one(n: Node<'_>) -> Result<Node<'_>> {
         Err(unsupported(n, "this logical expression"))
     }
 }
-fn resolved_at(resolved: &Resolved, file: FileId, token: u32) -> Option<Def> {
+pub(super) fn resolved_at(resolved: &Resolved, file: FileId, token: u32) -> Option<Def> {
     let uses = &resolved.files[file.0 as usize].uses;
     uses.binary_search_by_key(&token, |u| u.at)
         .ok()
@@ -1717,8 +1717,8 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     if decl.child(K::Needs).is_some_and(|needs| {
         children(needs)
             .iter()
-            .all(|item| item.child(K::ProofType).is_some())
-            && (logical_use(needs) || model_equality(needs))
+            .filter(|item| item.child(K::ProofType).is_some())
+            .any(|item| logical_use(*item) || model_equality(*item))
     }) {
         return true;
     }
@@ -2318,11 +2318,20 @@ fn function(cx: &mut Context<'_>, decl: Node<'_>, name: String) -> Result<(Defin
     ))
 }
 
+pub(super) fn needs_proof(clause: Node<'_>) -> bool {
+    clause
+        .children()
+        .any(|item| item.child(K::ProofType).is_some())
+}
+
 fn contract_proposition(cx: &mut Context<'_>, clause: Node<'_>) -> Result<Term> {
     let mut propositions = Vec::new();
     for item in children(clause) {
         if item.child(K::If).is_some() {
             return Err(unsupported(item, "a conditional typed contract"));
+        }
+        if crate::permissions::alive_contract_item(cx.resolved, cx.file, item) {
+            continue;
         }
         let proof = item
             .child(K::ProofType)
@@ -2352,7 +2361,12 @@ fn postcondition(
     let f = &cx.checked.sigs.fns[cx.function_id().0 as usize];
     let generic = &scope.parameters;
     let bounds = &scope.bounds;
-    for source in &f.generics {
+    let type_parameters = || {
+        f.generics
+            .iter()
+            .filter(|source| source.kind == proverb_types::items::GenericKind::Type)
+    };
+    for source in type_parameters() {
         let receiver = if f.trait_owner.is_some() && source.name == "Self" {
             Receiver::SelfType
         } else {
@@ -2390,7 +2404,9 @@ fn postcondition(
             .iter()
             .position(|p| &p.name == parameter)
             .ok_or_else(|| unsupported(decl, "this logical bound's runtime model"))?;
-        let source = &f.generics[position];
+        let source = type_parameters()
+            .nth(position)
+            .ok_or_else(|| unsupported(decl, "this generic evidence parameter"))?;
         let receiver = if f.trait_owner.is_some() && source.name == "Self" {
             Receiver::SelfType
         } else {
@@ -2414,7 +2430,9 @@ fn postcondition(
             .collect();
         proverb_core::runtime_model::model_type(Some(&cx.traits.model_program), &models, ty).ok()
     };
-    if decl.child(K::Needs).is_some() && (f.trait_owner.is_some() || f.owner.is_some()) {
+    if decl.child(K::Needs).is_some_and(needs_proof)
+        && (f.trait_owner.is_some() || f.owner.is_some())
+    {
         return Err(unsupported(
             decl,
             "a typed requirement on a member declaration",
@@ -2437,11 +2455,12 @@ fn postcondition(
     let mut post = if declaration_only {
         let requirement = decl
             .child(K::Needs)
-            .map(|needs| -> Result<Term> {
+            .map(|needs| -> Result<Option<Term>> {
                 let proposition = contract_proposition(cx, needs)?;
-                Ok(cx.close(proposition, true))
+                Ok(needs_proof(needs).then(|| cx.close(proposition, true)))
             })
-            .transpose()?;
+            .transpose()?
+            .flatten();
         let entry_count = cx.parameters.len();
         for (source, parameter) in source_parameters.zip(&core.params) {
             if parameter.mode == proverb_core::Mode::Mut {

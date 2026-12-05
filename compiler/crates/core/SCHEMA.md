@@ -176,8 +176,9 @@ The checker derives the exact certificate obligation from the actual body;
 the frontend supplies no assumed verification condition. Boolean branch facts
 and typed callee guarantees are bound in that obligation with fresh results.
 Every typed callee is independently checked in the same program. This fragment
-requires a body and cannot mix with legacy/resource contracts or member
-metadata. Omission retains the existing legacy path. No certificate field has runtime
+checks the runtime value models. A shared permission in `needs` travels through
+the ordinary Core permission channel. The permission checker verifies its
+carrier, mode and index independently of the typed proof obligation. Omission retains the existing legacy path. No certificate field has runtime
 storage or changes the function-pointer eligibility rule.
 
 An optional `requirement` is a closed predicate of the entry parameter models.
@@ -188,7 +189,7 @@ shares the guarantee's model and evidence arguments, which are instantiated at
 the selected call and discharged again before release specialization removes the
 generic declarations. Unrelated declarations need no certificate. A function
 with a typed requirement needs a checked internal loop-free body. Scope hooks,
-trait member requirements, mixed permission contracts, mutable projections and
+trait member requirements, owned and mutable permission contracts, mutable projections and
 accessor restoration still need certificates.
 Executable entry points cannot require a proof from the host.
 

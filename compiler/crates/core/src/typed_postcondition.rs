@@ -395,9 +395,10 @@ impl Derivation<'_> {
         &'b self,
         call: &'b crate::RVal,
     ) -> Result<(std::borrow::Cow<'b, FnDecl>, &'b [crate::Arg])> {
+        let borrowed = |args: &[crate::LArg]| args.iter().all(|a| matches!(a, crate::LArg::Shr(_)));
         Ok(match call {
             crate::RVal::Call(callee, arguments, logical, results)
-                if logical.is_empty() && results.is_empty() =>
+                if borrowed(logical) && results.is_empty() =>
             {
                 (
                     std::borrow::Cow::Borrowed(
@@ -414,13 +415,15 @@ impl Derivation<'_> {
                 arguments,
                 logical,
                 results,
-            ) if indices.is_empty() && logical.is_empty() && results.is_empty() => {
+            ) if borrowed(logical) && results.is_empty() => {
                 let template = self
                     .generic_functions
                     .iter()
                     .find(|g| &g.definition.name == name)
                     .ok_or("typed postcondition: unknown generic callee")?;
-                if template.parameters.len() != types.len() {
+                if template.parameters.len() != types.len()
+                    || template.definition.lparams.len() != indices.len()
+                {
                     return Err("typed postcondition: wrong type argument count".into());
                 }
                 let substitution = crate::generics::substitute::Substitution {
@@ -430,7 +433,13 @@ impl Derivation<'_> {
                         .map(|p| p.name.clone())
                         .zip(types.iter().cloned())
                         .collect(),
-                    ..Default::default()
+                    indices: template
+                        .definition
+                        .lparams
+                        .iter()
+                        .cloned()
+                        .zip(indices.iter().cloned())
+                        .collect(),
                 };
                 (
                     std::borrow::Cow::Owned(substitution.signature(&template.definition)),
@@ -442,7 +451,7 @@ impl Derivation<'_> {
                 arguments,
                 logical,
                 results,
-            ) if indices.is_empty() && logical.is_empty() && results.is_empty() => {
+            ) if indices.is_empty() && borrowed(logical) && results.is_empty() => {
                 let declaration = self
                     .declarations
                     .traits
@@ -1018,9 +1027,8 @@ fn contract_scope(
 }
 
 fn contract_shape(function: &FnDecl) -> Result<()> {
-    if !function.lparams.is_empty()
-        || !function.lresults.is_empty()
-        || !function.needs.is_empty()
+    if !function.lresults.is_empty()
+        || function.needs.iter().any(|p| p.mode != Mode::Shr)
         || !function.needs_p.is_empty()
         || !function.gives.is_empty()
         || !function.gives_p.is_empty()

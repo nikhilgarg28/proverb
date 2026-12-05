@@ -23,6 +23,22 @@ pub(crate) fn alive_item(resolved: &Resolved, id: proverb_resolve::ItemId) -> bo
     resolved.world.is_std_item(id, "lifetime", "Alive")
 }
 
+/// True only for a source contract item whose permission is represented by
+/// the independently checked Core permission channel.
+pub(crate) fn alive_contract_item(
+    resolved: &Resolved,
+    file: proverb_resolve::FileId,
+    item: Node<'_>,
+) -> bool {
+    let path = item
+        .child(K::PathType)
+        .or_else(|| item.child(K::RefType)?.child(K::PathType));
+    let Some(name) = path.and_then(last_token) else {
+        return false;
+    };
+    matches!(crate::logic::resolved_at(resolved, file, name.index()), Some(Def::Item(id)) if alive_item(resolved, id))
+}
+
 pub(crate) fn lifetime_key(ty: &proverb_core::Ty) -> Option<&str> {
     if let proverb_core::Ty::Perm(_, Term::App(_, key)) = ty
         && let Term::Var(name) = &**key

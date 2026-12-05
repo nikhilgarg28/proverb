@@ -4355,3 +4355,38 @@ fn a_mutable_callee_without_a_guarantee_forgets_the_callers_old_value() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 }
+
+#[test]
+fn a_borrowed_permission_and_a_typed_proof_are_independent_call_obligations() {
+    let source = include_str!("borrowed-typed-requirement.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for name in ["checked", "relay"] {
+        let f = core
+            .program
+            .generics
+            .functions
+            .iter()
+            .map(|g| &g.definition)
+            .find(|f| f.name == name)
+            .unwrap();
+        assert_eq!(f.needs.len(), 1);
+        assert_eq!(f.needs[0].mode, proverb_core::Mode::Shr);
+        assert_eq!(
+            f.typed_postcondition
+                .as_ref()
+                .unwrap()
+                .requirement
+                .is_some(),
+            name == "checked"
+        );
+    }
+    let (_, wrong_value) = elaborate(&source.replace("checked<k>(42)", "checked<k>(41)"));
+    assert!(wrong_value.contains("P0312"), "{wrong_value}");
+    let (_, no_loan) = elaborate(&source.replace("    needs(&Alive(k))", ""));
+    assert!(
+        !no_loan.is_empty() && no_loan.contains("Alive"),
+        "{no_loan}"
+    );
+}
