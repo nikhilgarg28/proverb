@@ -570,3 +570,10 @@ A trusted function returning a runtime reading cannot return
 that type mismatch at the expression, including `assume!(_)` with a concrete
 runtime annotation. The same check applies to ordinary proof and unfolding
 expressions. Source admission of a local assumption still depends on RFC 0011.
+
+An owned mutable local can be initialized again after its linear value moves.
+The right-hand side is evaluated first, so `x = x` can transfer the same
+linear value. The nested-match fixture consumes and restores a local in a
+failed guard. Rust and Lean reject abandoning the previous owner's contents.
+A rejection first found at Core admission can still surface as P0900 in the
+build driver; mapping that rejection to the source assignment remains open.
