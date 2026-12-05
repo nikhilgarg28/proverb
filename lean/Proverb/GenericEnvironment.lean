@@ -228,27 +228,47 @@ def fields (p : Program) (t : Ty) : Except String (List (String × Ty)) := do
   match t with
   | .apply n args indices =>
     let some d := p.genericStructs.find? (·.definition.name == n) | throw s!"{n} is not a generic struct"
+    if d.definition.sharedReference then throw s!"{n} has a sealed runtime representation"
     if args.length != d.parameters.length || indices.length != d.indices.length then
       throw s!"{n}: wrong generic argument count"
     return d.definition.fields.map fun (f,u) =>
       (f,subst ((d.parameters.map (·.name)).zip args) (d.indices.zip indices) u)
   | .named n | .indexed n _ =>
     let some d := p.struct? n | throw s!"{n} is not a struct"
+    if d.sharedReference then throw s!"{n} has a sealed runtime representation"
     pure d.fields
   | _ => throw "an abstract type exposes no fields"
 
-def structInfo (p : Program) (t : Ty) : Option StructDecl :=
+def structInfo (p : Program) (t : Ty) (fields : List (String × Term) := [])
+    (invariantFields : List (String × Term) := []) : Option StructDecl :=
   match t with
-  | .named n | .indexed n _ => p.struct? n
+  | .named n | .indexed n _ => do
+    let d ← p.struct? n
+    some {d with fields := d.fields.map fun (n,t) => (n,t.substIdx fields)
+                 invariants := d.invariants.map (·.substMany invariantFields)}
   | .apply n args indices => do
     let d ← p.genericStructs.find? (·.definition.name == n)
     if args.length != d.parameters.length || indices.length != d.indices.length then none else
       let ts := (d.parameters.map (·.name)).zip args
       let ls := d.indices.zip indices
+      -- Apply a sibling-field substitution to the declaration, not to the
+      -- caller's index terms. An outer name may also be a field name.
       some {d.definition with
-        fields := d.definition.fields.map fun (n,t) => (n,subst ts ls t)
-        invariants := d.definition.invariants.map (·.substMany ls)}
+        fields := d.definition.fields.map fun (n,t) =>
+          (n,if t.isPerm then subst ts (ls ++ fields) t else subst ts ls t)
+        invariants := d.definition.invariants.map (·.substMany (ls ++ invariantFields))}
   | _ => none
+
+/-- This is a question about binders in the declaration. An actual index
+spelled like a field does not introduce a dependency on that field. -/
+def structDependsOn (p : Program) (t : Ty) (field : String) : Bool :=
+  let mentions (d : StructDecl) :=
+    d.fields.any (fun (_,ty) => (indexVariables ty).contains field) ||
+      d.invariants.any (fun t => (termVariables t).contains field)
+  match t with
+  | .apply n _ _ => (p.genericStructs.find? (·.definition.name == n)).any fun d =>
+      !(d.indices.contains field) && mentions d.definition
+  | _ => (structInfo p t).any mentions
 
 def enumInfo (p : Program) (t : Ty) : Option EnumDecl :=
   match t with

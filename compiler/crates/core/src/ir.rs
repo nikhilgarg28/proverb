@@ -192,8 +192,8 @@ pub enum IRVal {
         largs: Run,
         binds: Run,
     },
-    Struct(Name, Run),
-    Enum(Name, Name, Run),
+    Struct(TyId, Run),
+    Enum(TyId, Name, Run),
     Array(Run),
     EmptyArray(TyId),
     ArrayRepeat(IOperand, u64),
@@ -212,6 +212,7 @@ pub struct IArm {
 
 #[derive(Clone, Copy, Debug)]
 pub enum IStmt {
+    UnpreparedInstance,
     Skip,
     /// Optional frontend policy wrapper. Never produced from serialized core.
     SourceScope(u32, StmtId),
@@ -487,8 +488,36 @@ impl<'p> Lower<'_, 'p> {
         }
     }
 
+    fn struct_value(&mut self, ty: TyId, fields: &'p [(String, Operand)]) -> IRVal {
+        let at = self.lists.fields.len() as u32;
+        for (f, o) in fields {
+            let entry = (self.name(f), self.operand(o));
+            self.lists.fields.push(entry);
+        }
+        IRVal::Struct(
+            ty,
+            Run {
+                at,
+                len: fields.len() as u32,
+            },
+        )
+    }
+
+    fn ty(&mut self, t: &'p crate::Ty) -> TyId {
+        let (scope, names) = (&mut self.scope, &mut self.names);
+        self.store.lower_ty(t, &mut |s| scope.resolve(names, s))
+    }
+
     fn rval(&mut self, r: &'p RVal) -> IRVal {
         match r {
+            RVal::Construct(t @ crate::Ty::Indexed(..), fields) => {
+                let t = self.ty(t);
+                self.struct_value(t, fields)
+            }
+            RVal::Variant(t @ crate::Ty::Indexed(..), v, operands) => {
+                let t = self.ty(t);
+                IRVal::Enum(t, self.name(v), self.operands(operands))
+            }
             RVal::Instance(..) | RVal::Construct(..) | RVal::Variant(..) => {
                 IRVal::UnpreparedGeneric
             }
@@ -503,28 +532,16 @@ impl<'p> Lower<'_, 'p> {
             },
             RVal::Struct(n, fields) => {
                 let n = self.name(n);
-                let at = self.lists.fields.len() as u32;
-                for (f, o) in fields {
-                    let entry = (self.name(f), self.operand(o));
-                    self.lists.fields.push(entry);
-                }
-                IRVal::Struct(
-                    n,
-                    Run {
-                        at,
-                        len: fields.len() as u32,
-                    },
-                )
+                let t = self.store.ty(crate::store::TyNode::Named(n));
+                self.struct_value(t, fields)
             }
             RVal::Enum(n, v, ops) => {
                 let (n, v) = (self.name(n), self.name(v));
-                IRVal::Enum(n, v, self.operands(ops))
+                let t = self.store.ty(crate::store::TyNode::Named(n));
+                IRVal::Enum(t, v, self.operands(ops))
             }
             RVal::Array(os) => IRVal::Array(self.operands(os)),
-            RVal::EmptyArray(t) => {
-                let (scope, names) = (&mut self.scope, &mut self.names);
-                IRVal::EmptyArray(self.store.lower_ty(t, &mut |s| scope.resolve(names, s)))
-            }
+            RVal::EmptyArray(t) => IRVal::EmptyArray(self.ty(t)),
             RVal::ArrayRepeat(o, n) => IRVal::ArrayRepeat(self.operand(o), *n),
             RVal::Len(p) => IRVal::Len(self.place(p)),
             RVal::CallPtr(o, args) => {
@@ -643,6 +660,7 @@ impl<'p> Lower<'_, 'p> {
                 x: self.name(x),
                 binds: self.names(binds),
             },
+            Stmt::EnterInstance(..) | Stmt::HoldCallInstance(..) => IStmt::UnpreparedInstance,
         }
     }
 }

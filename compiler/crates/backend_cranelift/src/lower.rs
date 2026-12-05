@@ -111,14 +111,22 @@ impl Lower<'_, '_> {
             }
             Place::Element(l, ix) => self.element(self.locals[l.0], self.f.locals[l.0].ty, ix),
             Place::Local(l) => (self.locals[l.0], self.f.locals[l.0].ty),
-            Place::Field(l, field) => {
-                let ty = self.f.locals[l.0].ty;
+            Place::DerefElement(l, ix) => {
+                let (base, ty) = self.place(Place::Deref(l));
+                self.element(base, ty, ix)
+            }
+            Place::Field(l, field) | Place::DerefField(l, field) => {
+                let (base, ty) = if matches!(place, Place::DerefField(..)) {
+                    self.place(Place::Deref(l))
+                } else {
+                    (self.locals[l.0], self.f.locals[l.0].ty)
+                };
                 let Type::Struct(s) = self.shared.p.types[ty.0] else {
                     unreachable!()
                 };
                 let offset = self.shared.layouts[ty.0].fields[field];
                 (
-                    self.offset(self.locals[l.0], offset),
+                    self.offset(base, offset),
                     self.shared.p.structs[s].fields[field].ty,
                 )
             }
@@ -165,8 +173,13 @@ impl Lower<'_, '_> {
         match p {
             Place::Static(i) => self.shared.p.statics[i].ty,
             Place::Local(l) => self.f.locals[l.0].ty,
-            Place::Field(l, field) => {
-                let Type::Struct(s) = self.shared.p.types[self.f.locals[l.0].ty.0] else {
+            Place::Field(l, field) | Place::DerefField(l, field) => {
+                let root = if matches!(p, Place::DerefField(..)) {
+                    Place::Deref(l)
+                } else {
+                    Place::Local(l)
+                };
+                let Type::Struct(s) = self.shared.p.types[self.place_type(root).0] else {
                     unreachable!()
                 };
                 self.shared.p.structs[s].fields[field].ty
@@ -181,6 +194,12 @@ impl Lower<'_, '_> {
                 Type::Array(t, _) | Type::Slice(t) => t,
                 _ => unreachable!(),
             },
+            Place::DerefElement(l, _) => {
+                match self.shared.p.types[self.place_type(Place::Deref(l)).0] {
+                    Type::Array(t, _) | Type::Slice(t) => t,
+                    _ => unreachable!(),
+                }
+            }
             Place::StaticElement(i, _) => {
                 match self.shared.p.types[self.shared.p.statics[i].ty.0] {
                     Type::Array(t, _) => t,

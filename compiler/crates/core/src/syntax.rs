@@ -262,8 +262,11 @@ pub enum Stmt {
     Let(String, Term),
     Hold(String, Mode, Place),
     HoldCall(String, String, Vec<Arg>, Vec<LArg>, Vec<String>),
+    HoldCallInstance(String, CallTarget, Vec<Arg>, Vec<LArg>, Vec<String>),
     Release(String),
     Enter(String, String, String, Vec<String>),
+    /// Value, checked enter and exit instances, held place, and result names.
+    EnterInstance(String, CallTarget, CallTarget, String, Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -276,6 +279,10 @@ pub struct ModelOrigin {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StructDecl {
     pub name: String,
+    /// A layout used by a validated runtime binding. Its fields are not
+    /// available to ordinary Core construction or field operations.
+    #[serde(default, skip_serializing_if = "StructRepresentation::is_ordinary")]
+    pub representation: StructRepresentation,
     /// Checked logical identity retained across physical layout renaming.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_origin: Option<ModelOrigin>,
@@ -288,6 +295,19 @@ pub struct StructDecl {
     pub linear: bool,
     #[serde(default)]
     pub invariants: Vec<Term>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StructRepresentation {
+    #[default]
+    Ordinary,
+    SharedReference,
+}
+
+impl StructRepresentation {
+    fn is_ordinary(&self) -> bool {
+        *self == Self::Ordinary
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -356,6 +376,10 @@ pub struct TypedPostcondition {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FnDecl {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intrinsic: Option<Intrinsic>,
     #[serde(default, skip_serializing_if = "Linkage::is_internal")]
     pub linkage: Linkage,
     pub params: Vec<Param>,
@@ -372,6 +396,34 @@ pub struct FnDecl {
     pub lresults: Vec<String>,
     #[serde(default)]
     pub ret_mode: Mode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Intrinsic {
+    ReadSharedRef,
+    BorrowSharedRef,
+    BeginSharedLifetime,
+    EndSharedLifetime,
+}
+
+impl FnDecl {
+    pub(crate) fn check_trust(&self) -> Result<(), String> {
+        if let Some(reason) = &self.trusted {
+            if reason.trim().is_empty() || self.body.is_some() || self.typed_postcondition.is_some()
+            {
+                return Err(format!(
+                    "{}: a trusted declaration needs a reason and no checked body",
+                    self.name
+                ));
+            }
+        } else if self.body.is_none() && self.linkage == Linkage::Internal {
+            return Err(format!(
+                "{}: a function with no body must be marked trusted",
+                self.name
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

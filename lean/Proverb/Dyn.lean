@@ -337,6 +337,18 @@ def scopeTrusted (f : String) (args : List Arg) (st : MState) : Option (Run Val)
   else if f.startsWith "Lending.exit" || f.startsWith "LendingMut.exit" then some (pure .unit)
   else none
 
+def callIntrinsic (binding : Intrinsic) (args : List Arg) (st : MState) : Run Val :=
+  match binding, args with
+  | .beginSharedLifetime, [.shr p] => do
+    let (fi,q) ← argPlace st p
+    pure (.ref fi q)
+  | .endSharedLifetime, [.shr _] => pure .unit
+  | .borrowSharedRef, [.val o] => evalOperand st o
+  | .readSharedRef, [.val o] => do
+    let .ref fi p ← evalOperand st o | stuck "shared reference read has no reference"
+    readPlaceAt st fi p
+  | _, _ => stuck "wrong arguments for the runtime binding"
+
 def findArm : Arms → String → Option (List String × Stmt)
   | .nil, _ => none
   | .cons v binds s rest, w => if v == w then some (binds, s) else findArm rest w
@@ -416,16 +428,30 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
     | .holdCall x f args _ _ => do
         match prog.fn? f with
         | some d =>
-            if d.body.isNone then do
+            if d.intrinsic == some .borrowSharedRef then do
+              let .ref fi q ← callIntrinsic .borrowSharedRef args st
+                | stuck "shared accessor did not return a place"
+              pure (.next, st.bind x (.ref fi q))
+            else if d.body.isNone then do
               let (fi, q) ← accessTrusted f args st
               pure (.next, st.bind x (.ref fi q))
             else stuck s!"{f}: an accessor with a body is outside this model"
         | none => stuck s!"call of unknown function {f}"
+    | .holdCallInstance x target args _ _ => do
+        let (.ref fi q, st') ← callInstance prog n target args st
+          | stuck "shared accessor did not return a place"
+        pure (.next, st'.bind x (.ref fi q))
     | .release x => pure (.next, st.unbind x)
     | .enter v f x _ =>
-        match scopeTrusted f [.shr (.loc x)] st with
+        let args := [.shr (.loc x)]
+        let binding := (prog.fn? f).bind (·.intrinsic)
+        match (binding.map fun i => callIntrinsic i args st).orElse
+            (fun _ => scopeTrusted f args st) with
         | some r => do let val ← r; pure (.next, st.bind v (.own val))
         | none => stuck s!"{f}: a scope this model does not run"
+    | .enterInstance v enter _ x _ => do
+        let (value, st') ← callInstance prog n enter [.shr (.loc x)] st
+        pure (.next, st'.bind v (.own value))
 
 def evalRV (prog : Program) : Nat → RVal → MState → Run (Val × MState)
   | 0, _, _ => .error .fuel
@@ -468,6 +494,8 @@ def callInstance (prog : Program) : Nat → CallTarget → List Arg → MState �
     let d ← match Generics.runtimeDefinition prog target with
       | .ok d => pure d
       | .error why => stuck why
+    if let some binding := d.intrinsic then
+      return (← callIntrinsic binding args st, st)
     let some body := d.body | stuck "a generic runtime entry has no body or validated intrinsic binding"
     let fr ← bindArgs st d.params args
     let st1 := {st with stack := st.stack.push fr}
@@ -483,7 +511,8 @@ def callFn (prog : Program) : Nat → String → List Arg → MState → Run (Va
     | some d =>
         match d.body with
         | none =>
-            match scopeTrusted f args st with
+            match (d.intrinsic.map fun i => callIntrinsic i args st).orElse
+                (fun _ => scopeTrusted f args st) with
             | some r => do let v ← r; pure (v, st)
             | none => do
                 let vs ← argVals st args

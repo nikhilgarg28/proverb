@@ -62,6 +62,9 @@ private def stmtQueries : Stmt → List Query
   | .loop _ b => stmtQueries b
   | .ret o _ => operandQueries o
   | .holdCall _ n args _ _ => ⟨.function n,[]⟩ :: args.flatMap argQueries
+  | .holdCallInstance _ target args _ _ => targetQuery target :: args.flatMap argQueries
+  | .enterInstance _ enter exit _ _ =>
+    [enter,exit].flatMap fun t => let q := targetQuery t; q :: q.arguments.flatMap typeQueries
   | .step n _ _ => [⟨.function n,[]⟩]
   | _ => []
 private def armQueries : Arms → List Query

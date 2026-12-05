@@ -64,6 +64,7 @@ structure Hold where
   /-- the pinned token, and the `exit` function it is passed to
   (core.check.enter.token) -/
   token : Option (String × String) := none
+  logical : List (Option String × Term) := []
   deriving Repr, BEq, Inhabited
 
 /-- The symbolic state: the store `G`, the permission variables of `L`, the
@@ -97,6 +98,7 @@ structure Aux where
   fresh : Nat := 0
   breaks : List (String × Sym) := []
   conts : List (String × Sym) := []
+  logicalResults : List Term := []
   deriving Inhabited
 
 structure Env where
@@ -163,8 +165,12 @@ def getLocal (s : Sym) (x : String) : Chk (Ty × Content) :=
 def setLocal (s : Sym) (x : String) (c : Content) : Sym :=
   { s with G := s.G.map fun (y, t, c') => if y == x then (y, t, c) else (y, t, c') }
 
-def fieldsOf (prog : Program) (ty : Ty) (scope : Option Generics.Scope := none) : Chk (List (String × Ty)) := do
-  let fs ← Generics.fields prog ty
+def fieldsOf (prog : Program) (ty : Ty) (scope : Option Generics.Scope := none)
+    (siblings : List (String × Term) := []) : Chk (List (String × Ty)) := do
+  let fs ← if siblings.isEmpty then Generics.fields prog ty
+    else match Generics.structInfo prog ty siblings with
+      | some d => pure d.fields
+      | none => err "expected a struct declaration"
   match scope with
   | none => pure fs
   | some scope => fs.mapM fun (n,t) => do return (n,← Generics.normalize prog scope t)
@@ -318,9 +324,8 @@ def updatePart (prog : Program) (s : Sym) (p : Place) (v : Term) : Chk Sym :=
       let (ty, c) ← getLocal s x
       match c with
       | .flat (.whole t) => do
-          let decl ← fieldsOf prog ty
-          let inv := ((Generics.structInfo prog ty).map (·.invariants)).getD []
-          if decl.any (fun (_, ft) => ft.mentions f) || inv.any (·.mentions f) then
+          discard <| fieldsOf prog ty
+          if Generics.structDependsOn prog ty f then
             err s!"{x}.{f} is mentioned by another field's type: unpack {x} first" else
           pure (setLocal s x (.flat (.whole (Term.mk2 ("set." ++ f) t v))))
       | _ => setFC prog s p (.whole v)
@@ -547,11 +552,15 @@ inductive CallKind where
 
 /-- core.check.call. Returns the result's term and type, and for an
 accessor its `final` facts. -/
+def scopedLogical (s : Sym) : List (String × Term) := s.holds.flatMap fun h => h.logical.filterMap fun (n, t) => n.map fun name => (name, t)
+
 def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
     (largs : List LArg) (binds : List String) (kind : CallKind := .plain)
     (instantiated : Option FnDecl := none) :
     Chk (Term × Ty × Sym × Aux × List Term) := do
   let some d := instantiated.orElse (fun _ => env.prog.fn? f) | err s!"unknown function {f}"
+  let bound := d.lparams ++ d.lresults ++ (d.params ++ d.needs).map (·.name) ++ d.gives.map (·.1)
+  let d := Generics.substFn [] ((scopedLogical s).filter fun (name,_) => !bound.contains name) d
   if env.prog.isEnter f && kind != .enter then err s!"{f} implements Scope::enter and is called only by enter" else
   if kind == .accessor && d.retMode == .val then err s!"{f} is not an accessor; a hold is of a place or an accessor call" else
   if kind != .accessor && d.retMode != .val then err s!"{f} is an accessor and is called only as the head of a hold" else
@@ -591,7 +600,8 @@ def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
     let (v,a') := freshT a; (setPermTerm st k v, (n,v)::m,a')) (s3, ([] : List (String × Term)), a3)
   let gp := d.givesP.map (·.substMany (gm ++ pm ++ m3))
   let (now, later) := if kind == .accessor then (gp.filter (!·.hasFinal), gp.filter (·.hasFinal)) else (gp, [])
-  pure (r, d.ret.substIdx m3, { s3 with facts := s3.facts ++ now }, a3, later)
+  pure (r, d.ret.substIdx m3, { s3 with facts := s3.facts ++ now },
+    {a3 with logicalResults := lr.map (·.2)}, later)
 
 def checkOperands (env : Env) : List Ty → List Operand → Sym → Chk Sym
   | [], [], s => pure s
@@ -693,6 +703,7 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
       let (r,ty,s1,a1,_) ← checkCall env s a call.implementation args largs binds .plain (some signature)
       pure (r,ty,s1,a1)
   | .construct ty fs => do
+      let ty := ty.substIdx (scopedLogical s)
       Generics.wellFormed env.prog env.genericScope ty
       let ty ← Generics.normalize env.prog env.genericScope ty
       let some d := Generics.structInfo env.prog ty | err "construction requires a struct type"
@@ -704,6 +715,7 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
       let (v,a') := freshT a
       pure (v,ty,s',a')
   | .variant ty name args => do
+      let ty := ty.substIdx (scopedLogical s)
       Generics.wellFormed env.prog env.genericScope ty
       let ty ← Generics.normalize env.prog env.genericScope ty
       let .apply n ts ls := ty | err "a generic variant needs an enum application"
@@ -717,6 +729,7 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
       pure (v,ty,s',a')
   | .struct n fields => do
       let some d := env.prog.struct? n | err s!"unknown struct {n}"
+      if d.sharedReference then err s!"{n} has a sealed runtime representation" else
       if d.fields.any (fun (_, t) => t.isPerm) || !d.invariants.isEmpty then
         err s!"{n} holds a permission: initialize its fields one by one, then pack" else
       if d.fields.map (·.1) != fields.map (·.1) then err s!"{n}: fields do not match" else
@@ -737,6 +750,7 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
           if rest.any (· != t) then err "the elements of an array value differ in type" else
           pure (ts.foldl Term.app (.const "arr"), .array t ts.length, s1, a)
   | .emptyArray elem => do
+      let elem := elem.substIdx (scopedLogical s)
       let t ← Generics.normalize env.prog env.genericScope elem
       pure (.const "arr", .array t 0, s, a)
   | .arrayRepeat elem count => do
@@ -928,6 +942,40 @@ def declareLocal (s : Sym) (x : String) (t : Ty) (c : Content) : Chk Sym :=
   if (s.G.lookup x).isSome then err s!"{x} is already declared"
   else pure { s with G := s.G ++ [(x, t, c)] }
 
+private def checkAccessor (env : Env) (s : Sym) (a : Aux) (x : String) (d : FnDecl)
+    (args : List Arg) (largs : List LArg) (binds : List String) : Chk (Option Sym × Aux) := do
+  let (r, ty, s1, a1, finals) ← checkCall env s a d.name args largs binds .accessor (some d)
+  let keeps := args.filterMap fun arg => match arg with
+    | .shr p => some (p, Mode.shr)
+    | .mut p => some (p, Mode.mut)
+    | .val _ => none
+  let permissions := largs.filterMap fun a => match a with
+    | .shr k => some (k, Mode.shr) | .mut k => some (k, Mode.mut) | _ => none
+  let s2 ← declareLocal s1 x ty (.flat (.whole r))
+  pure (some { s2 with holds := s2.holds ++ [{ name := x, mode := d.retMode, keeps := keeps, permissions := permissions, finals := finals }] }, a1)
+
+private def checkEnter (env : Env) (s : Sym) (a : Aux) (v x : String)
+    (fn : FnDecl) (finish : String) (names : List String) : Chk (Option Sym × Aux) := do
+  let some h := holdOf s x | err s!"enter: {x} is not a held place"
+  if h.mode != .shr then err s!"enter: {x} is held by &mut; a scope is entered on a place held by &"
+  if h.entered then err s!"enter: the scope of {x} has already been entered"
+  let (keys, binds) ←
+    if names.length == fn.gives.length then pure ([],names)
+    else if names.length == fn.gives.length + fn.lresults.length then
+      pure (names.take fn.lresults.length, names.drop fn.lresults.length)
+    else err "enter: wrong number of result names"
+  if !keys.Nodup || keys.any (fun k => ((scopedLogical s).lookup k).isSome) then
+    err "enter: a logical result name is already bound"
+  let some token := binds.getLast? | err "enter: the token is not named"
+  let (r,ty,s1,a1,_) ← checkCall env s a fn.name [.shr (.loc x)] [] binds .enter (some fn)
+  let s2 ← declareLocal s1 v ty (.flat (.whole r))
+  let hs := s2.holds.map fun g => if g.name == x then
+    { g with entered := true, token := some (token,finish), logical := a1.logicalResults.zipIdx |>.filterMap fun (key,i) =>
+        let name := keys[i]?
+        if name.isSome || fn.intrinsic == some .beginSharedLifetime then some (name, key) else none }
+    else g
+  pure (some {s2 with holds := hs}, a1)
+
 mutual
 
 /-- `D; J; G; L |- s`. The result is the state after `s`, or `none` when no
@@ -945,7 +993,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       if !env.prog.genericFns.isEmpty || !env.prog.genericStructs.isEmpty ||
           !env.prog.genericEnums.isEmpty || !env.prog.traits.isEmpty then
         Generics.wellFormed env.prog env.genericScope t
-      let t ← Generics.normalize env.prog env.genericScope t
+      let t ← Generics.normalize env.prog env.genericScope (t.substIdx (scopedLogical s))
       if t.isUnsized then err s!"{x}: a local of an unsized type is not declared (core.ctx.unsized)" else
       let s1 ← declareLocal s x t (.flat .moved)
       let linear := (Generics.structInfo env.prog t).map (·.linear) |>.getD false
@@ -1015,10 +1063,11 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       | .flat (.whole t) => do
           let decl ← fieldsOf env.prog ty (some env.genericScope)
           let sibs := decl.map fun (f, _) => (f, t.proj f)
-          let fs := decl.map fun (f, ft) =>
-            if ft.isPerm then (f, FC.held (ft.substIdx sibs)) else (f, FC.whole (t.proj f))
-          let inv := ((Generics.structInfo env.prog ty).map (·.invariants)).getD []
-          let s := { s with facts := s.facts ++ inv.map (·.substMany sibs) }
+          let instantiated ← fieldsOf env.prog ty (some env.genericScope) sibs
+          let fs := instantiated.map fun (f, ft) =>
+            if ft.isPerm then (f, FC.held ft) else (f, FC.whole (t.proj f))
+          let inv := ((Generics.structInfo env.prog ty [] sibs).map (·.invariants)).getD []
+          let s := { s with facts := s.facts ++ inv }
           let s1 := decl.foldl (fun st (f,ft) => if ft.isPerm then setStateTerm st (placeKey (.field x f)) (t.proj f) else st) s
           pure (some (setLocal s1 x (.opened fs)), a)
       | _ => err s!"unpack {x}: the place is not whole"
@@ -1031,10 +1080,11 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       | .flat (.whole t) => do
           let decl ← fieldsOf env.prog ty (some env.genericScope)
           let sibs := decl.map fun (f, _) => (f, t.proj f)
-          let fs := decl.map fun (f, ft) =>
-            if ft.isPerm then (f, FC.held (ft.substIdx sibs)) else (f, FC.whole (t.proj f))
-          let inv := ((Generics.structInfo env.prog ty).map (·.invariants)).getD []
-          let s := { s with facts := s.facts ++ inv.map (·.substMany sibs) }
+          let instantiated ← fieldsOf env.prog ty (some env.genericScope) sibs
+          let fs := instantiated.map fun (f, ft) =>
+            if ft.isPerm then (f, FC.held ft) else (f, FC.whole (t.proj f))
+          let inv := ((Generics.structInfo env.prog ty [] sibs).map (·.invariants)).getD []
+          let s := { s with facts := s.facts ++ inv }
           let s1 := decl.foldl (fun st (f,ft) => if ft.isPerm then setStateTerm st (placeKey (.field x f)) (t.proj f) else st) s
           pure (some { setLocal s1 x (.opened fs) with consumed := s.consumed ++ [x] }, a)
       | _ => err s!"destruct {x}: the place is not whole"
@@ -1042,21 +1092,21 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let (ty, c) ← getLocal s x
       match c with
       | .opened fs => do
-          let decl ← fieldsOf env.prog ty (some env.genericScope)
           let sibs := fs.filterMap fun (f, fc) => match fc with
             | .whole t => some (f, t)
             | _ => none
+          let decl ← fieldsOf env.prog ty (some env.genericScope) sibs
           for (f, ft) in decl do
             match fs.lookup f with
             | some (.whole _) => if ft.isPerm then err s!"pack {x}: field {f} holds no permission"
             | some (.held hty) =>
-                if hty != ft.substIdx sibs then
-                  err s!"pack {x}: field {f} holds {repr hty}, but {repr (ft.substIdx sibs)} is needed"
+                if hty != ft then
+                  err s!"pack {x}: field {f} holds {repr hty}, but {repr ft} is needed"
             | _ => err s!"pack {x}: field {f} is moved-out"
-          let inv := ((Generics.structInfo env.prog ty).map (·.invariants)).getD []
           let states := fs.filterMap fun (f,fc) => match fc with | .held _ => some (f,stateTerm s (placeKey (.field x f))) | _ => none
+          let inv := ((Generics.structInfo env.prog ty [] (sibs ++ states)).map (·.invariants)).getD []
           for q in inv do
-            if !Term.provable s.facts (q.substMany (sibs ++ states)) then err s!"pack {x}: a proof field is not restored"
+            if !Term.provable s.facts q then err s!"pack {x}: a proof field is not restored"
           let (v, a1) := freshT a
           let snapshots := fs.filterMap fun (f, fc) => match fc with | .held _ => some (f,stateTerm s (placeKey (.field x f))) | _ => none
           let known := (sibs ++ snapshots).map fun (f, t) => Term.mk2 "eq" (v.proj f) t
@@ -1147,17 +1197,12 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
           pure (some { s1 with holds := s1.holds ++ [{ name := x, mode := m, keeps := [(p, m)], path := some p }] }, a)
       | _ => err s!"hold {x}: {repr p} is not whole"
   | .holdCall x f args largs binds, s, a => do
-      -- core.check.accessor
-      let (r, ty, s1, a1, finals) ← checkCall env s a f args largs binds .accessor
       let some d := env.prog.fn? f | err s!"unknown function {f}"
-      let keeps := args.filterMap fun arg => match arg with
-        | .shr p => some (p, Mode.shr)
-        | .mut p => some (p, Mode.mut)
-        | .val _ => none
-      let permissions := largs.filterMap fun a => match a with
-        | .shr k => some (k, Mode.shr) | .mut k => some (k, Mode.mut) | _ => none
-      let s2 ← declareLocal s1 x ty (.flat (.whole r))
-      pure (some { s2 with holds := s2.holds ++ [{ name := x, mode := d.retMode, keeps := keeps, permissions := permissions, finals := finals }] }, a1)
+      checkAccessor env s a x d args largs binds
+  | .holdCallInstance x target args largs binds, s, a => do
+      let call ← Generics.resolveCall env.prog env.genericScope target
+      if call.logical then err "a logical declaration cannot yield a runtime place"
+      checkAccessor env s a x {call.signature with lparams := []} args largs binds
   | .release x, s, a => do
       -- core.check.release
       let some h := holdOf s x | err s!"release {x}: no hold of that name is in force"
@@ -1166,6 +1211,13 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       if let some (k, _) := h.token then
         if (s.L.lookup k).isSome then
           err s!"release {x}: the scope entered on {x} has not been exited; its token {k} is still held" else pure ()
+      for (_, key) in h.logical do
+        if let .var name := key then
+          let live := s.G.any fun (y,ty,c) => y != x && (match c.norm with
+            | .flat .moved => false
+            | _ => (Generics.indexVariables ty).contains name)
+          if live || s.L.any (fun (_,ty) => (Generics.indexVariables ty).contains name) then
+            err s!"release {x}: a value or permission still carries the scope's key"
       let (_, c) ← getLocal s x
       let content ← match c.norm with
         | .flat (.whole t) => pure (some t)
@@ -1178,16 +1230,17 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       else
         pure (some { s1 with facts := s1.facts ++ h.finals.map (·.substMany [("final result", t)]) }, a)
   | .enter v f x binds, s, a => do
-      -- core.check.enter
-      let some h := holdOf s x | err s!"enter: {x} is not a held place"
-      if h.mode != .shr then err s!"enter: {x} is held by &mut; a scope is entered on a place held by &" else
-      if h.entered then err s!"enter: the scope of {x} has already been entered" else
       let some (_, ex) := env.prog.scopes.find? (·.1 == f) | err s!"enter: {f} does not implement Scope::enter"
-      let some k := binds.getLast? | err "enter: the token is not named"
-      let (r, ty, s1, a1, _) ← checkCall env s a f [.shr (.loc x)] [] binds .enter
-      let s2 ← declareLocal s1 v ty (.flat (.whole r))
-      let hs := s2.holds.map fun g => if g.name == x then { g with entered := true, token := some (k, ex) } else g
-      pure (some { s2 with holds := hs }, a1)
+      let some fn := env.prog.fn? f | err s!"unknown function {f}"
+      checkEnter env s a v x fn ex binds
+  | .enterInstance v enter exit x binds, s, a => do
+      let .function start _ _ := enter | err "scope entry requires a free declaration"
+      let .function finish _ _ := exit | err "scope exit requires a free declaration"
+      if !env.prog.scopes.contains (start,finish) then
+        err "the enter and exit instances belong to different scopes"
+      let call ← Generics.resolveCall env.prog env.genericScope enter
+      discard <| Generics.resolveCall env.prog env.genericScope exit
+      checkEnter env s a v x {call.signature with lparams := []} finish binds
 
 /-- The arms of a `case`. `left` counts the variants not yet seen. -/
 def checkArms (env : Env) (heads : List (String × Sym)) (d : EnumDecl) (left : Nat) :
@@ -1270,6 +1323,75 @@ private def checkTypedBody (env : Lean.Environment) (prog : Program) (f : FnDecl
   else
     TypedPostcondition.check env prog.logicalDefinitions prog.fns f parameters prog.genericFns prog bounds
 
+private def checkTrust (f : FnDecl) : Chk Unit := do
+  match f.trusted with
+  | some reason =>
+    if reason.toList.all Char.isWhitespace || f.body.isSome || f.typedPostcondition.isSome then
+      err s!"{f.name}: a trusted declaration needs a reason and no checked body"
+  | none =>
+    if f.body.isNone && f.linkage == .internal then
+      err s!"{f.name}: a function with no body must be marked trusted"
+
+private def aliveContribution (key : Term) : Ty :=
+  .perm "Token" (.app (.const "std::lifetime::exclusive contribution") key)
+
+private def referencePointee (prog : Program) (ty : Ty) : Option (Term × Ty) := do
+  let key ← match ty with
+    | .apply _ [_] [k] | .indexed _ [k] => some k
+    | .apply _ [] keys => keys.getLast?
+    | _ => none
+  let shape ← Generics.structInfo prog ty
+  if !shape.sharedReference || !shape.copy || !shape.plain || shape.linear ||
+      !shape.invariants.isEmpty then none else
+  match shape.fields with
+  | [("pointer", .ptr t)] => some (key,t)
+  | _ => none
+
+private def pairedIntrinsic (prog : Program) (name : String) (enter : Bool) : Bool :=
+  let peers := prog.scopes.filterMap (fun (start,finish) =>
+    if enter && start == name then some finish
+    else if !enter && finish == name then some start else none)
+  let expected := if enter then Intrinsic.endSharedLifetime else Intrinsic.beginSharedLifetime
+  let valid := fun peer =>
+    let fn := (prog.fn? peer).orElse fun _ =>
+      (prog.genericFns.find? (·.definition.name == peer)).map (·.definition)
+    fn.bind (·.intrinsic) == some expected
+  !peers.isEmpty && (!enter || peers.length == 1) && peers.all valid
+
+private def checkIntrinsic (prog : Program) (f : FnDecl) (scope : Generics.Scope := {}) : Chk Unit := do
+  let some binding := f.intrinsic | return ()
+  let invalid := s!"{f.name}: invalid signature for the runtime binding"
+  let [param] := f.params | err invalid
+  let expectedMode := if binding == .borrowSharedRef then Mode.shr else Mode.val
+  if f.trusted.isNone || f.linkage != .internal || f.retMode != expectedMode ||
+      !f.needsP.isEmpty || !f.givesP.isEmpty then err invalid
+  let valid ← match binding with
+    | .readSharedRef => do
+      let [token] := f.needs | err invalid
+      let some (key,pointee) := referencePointee prog param.ty | err invalid
+      let classes ← Generics.classes prog scope [] pointee
+      pure (param.mode == .val && token.mode == .shr && token.ty == aliveContribution key &&
+        f.ret == pointee && f.gives.isEmpty && f.lresults.isEmpty && classes.copy)
+    | .borrowSharedRef => do
+      let [token] := f.needs | err invalid
+      let some (key,pointee) := referencePointee prog param.ty | err invalid
+      pure (param.mode == .val && token.mode == .shr && token.ty == aliveContribution key &&
+        f.ret == pointee && f.gives.isEmpty && f.lresults.isEmpty)
+    | .beginSharedLifetime => do
+      let [key] := f.lresults | err invalid
+      let [(_,token)] := f.gives | err invalid
+      let some (index,pointee) := referencePointee prog f.ret | err invalid
+      pure (pairedIntrinsic prog f.name true &&
+        param.mode == .shr && param.ty == pointee && index == .var key &&
+        token == aliveContribution index && f.lparams.isEmpty && f.needs.isEmpty)
+    | .endSharedLifetime => do
+      let [token] := f.needs | err invalid
+      let .perm _ (.app _ key) := token.ty | err invalid
+      pure (pairedIntrinsic prog f.name false &&
+        param.mode == .shr && token.mode == .val && token.ty == aliveContribution key &&
+        f.ret == .unit && f.gives.isEmpty && f.lresults.isEmpty)
+  if !valid then err invalid
+
 def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment := none) : Chk Unit := do
   if !prog.logicalDefinitions.isEmpty then
     let some initial := kernelEnvironment | err "logical definitions require the proof kernel environment"
@@ -1310,6 +1432,21 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
   if prog.traits.any (fun t => t.logicalInterface.isSome || !t.logicalModels.isEmpty) || prog.impls.any (·.logicalWitness.isSome) then
     let some env := kernelEnvironment | err "logical trait witnesses require the proof kernel environment"
     LogicalWitness.check env prog
+
+  for f in prog.fns do
+    checkTrust f
+    checkIntrinsic prog f
+  for f in prog.genericFns do
+    checkTrust f.definition
+    checkIntrinsic prog f.definition (Generics.memberScope {} f)
+  for d in prog.impls do
+    for f in d.members do
+      checkTrust f.definition
+      if f.definition.intrinsic.isSome then err "an intrinsic binding requires a free declaration"
+  for t in prog.traits do
+    for f in t.members do
+      if f.definition.trusted.isSome then
+        err s!"{f.definition.name}: a trait member cannot declare a trusted body"
 
   Generics.coherent prog.impls
   Generics.checkResolutionTermination prog

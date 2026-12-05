@@ -4,6 +4,8 @@ use proverb_testkit::{run_c, run_c_with_objects, test_options};
 
 fn function(name: &str, params: Vec<Param>, ret: Ty, body: Option<Stmt>) -> FnDecl {
     FnDecl {
+        trusted: None,
+        intrinsic: None,
         lresults: vec![],
         ret_mode: Mode::Val,
         typed_postcondition: None,
@@ -49,6 +51,7 @@ fn abi_program() -> (Program, String) {
         let name = format!("Record{fields}");
         let ty = Ty::Named(name.clone());
         p.structs.push(StructDecl {
+            representation: proverb_core::syntax::StructRepresentation::Ordinary,
             model_origin: None,
             linear: false,
             invariants: vec![],
@@ -136,6 +139,7 @@ fn abi_program() -> (Program, String) {
         }
     }
     p.structs.push(StructDecl {
+        representation: proverb_core::syntax::StructRepresentation::Ordinary,
         model_origin: None,
         linear: false,
         invariants: vec![],
@@ -194,6 +198,7 @@ fn trusted_c_bindings_return_small_and_large_aggregates() {
             None,
         );
         imported.linkage = Linkage::Internal;
+        imported.trusted = Some("test C aggregate binding".into());
         let mut p = Program {
             logical_definitions: vec![],
             generics: Default::default(),
@@ -204,6 +209,7 @@ fn trusted_c_bindings_return_small_and_large_aggregates() {
             perms: vec![],
             enums: vec![],
             structs: vec![StructDecl {
+                representation: proverb_core::syntax::StructRepresentation::Ordinary,
                 model_origin: None,
                 linear: false,
                 invariants: vec![],
@@ -240,6 +246,7 @@ fn trusted_c_bindings_return_small_and_large_aggregates() {
         // The nested record begins at byte 4, so its address cannot carry
         // the eight-byte alignment required by a native stack-argument copy.
         p.structs.push(StructDecl {
+            representation: proverb_core::syntax::StructRepresentation::Ordinary,
             model_origin: None,
             linear: false,
             invariants: vec![],

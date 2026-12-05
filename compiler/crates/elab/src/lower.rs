@@ -14,6 +14,7 @@ use proverb_core::{
 };
 use proverb_resolve::{Def, FileId, LocalKind, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
+use proverb_types::items::{Generic, GenericKind};
 use proverb_types::ty::{FastHasher, FastMap};
 use proverb_types::{Body, Checked, FnId, FnSig, IntTy, Kind, Mode, Sigs, Ty, View};
 use std::collections::{BTreeMap, HashSet};
@@ -170,6 +171,48 @@ impl Types<'_> {
         }
     }
 
+    fn arguments(&self, parameters: &[Generic], args: &[Ty]) -> Option<(Vec<CTy>, Vec<Term>)> {
+        if parameters.len() != args.len() {
+            return None;
+        }
+        let mut ordinary = Vec::new();
+        let mut indices = Vec::new();
+        for (parameter, &arg) in parameters.iter().zip(args) {
+            if parameter.kind == GenericKind::Type {
+                ordinary.push(self.core_ty(arg)?);
+            } else {
+                let key = match self.kind(arg) {
+                    Kind::Param(index) => {
+                        let binder = self.parameters.get(index as usize)?;
+                        if parameter.opaque_index.is_none()
+                            || parameter.opaque_index != binder.opaque_index
+                        {
+                            return None;
+                        }
+                        binder.name.clone()
+                    }
+                    Kind::ScopedIndex(scope, opaque) if parameter.opaque_index == Some(opaque) => {
+                        crate::permissions::scope_key(scope)
+                    }
+                    _ => return None,
+                };
+                indices.push(Term::Var(key));
+            }
+        }
+        Some((ordinary, indices))
+    }
+
+    pub(crate) fn sealed_ref_field(&self, ty: Ty) -> Option<CTy> {
+        let Kind::Std(proverb_types::Std::Ptr, args) = self.kind(ty) else {
+            return None;
+        };
+        let args = self.list(args);
+        let [pointee] = args.as_slice() else {
+            return None;
+        };
+        Some(CTy::Ptr(Box::new(self.core_ty(*pointee)?)))
+    }
+
     /// The core's type for a type, if the slice covers it.
     pub fn core_ty(&self, t: Ty) -> Option<CTy> {
         match self.kind(t) {
@@ -194,6 +237,7 @@ impl Types<'_> {
             Kind::Param(i) => self
                 .parameters
                 .get(i as usize)
+                .filter(|p| p.kind == GenericKind::Type)
                 .map(|p| CTy::Param(p.name.clone())),
             Kind::Associated(id, token, l) => {
                 let associated = self
@@ -221,17 +265,12 @@ impl Types<'_> {
             }
             Kind::Adt(id, l) => {
                 let name = self.names.items.get(&id)?.clone();
-                if self.sigs.adts[&id].generics.is_empty() {
+                let parameters = &self.sigs.adts[&id].generics;
+                if parameters.is_empty() {
                     Some(CTy::Named(name))
                 } else {
-                    Some(CTy::Apply(
-                        name,
-                        self.list(l)
-                            .into_iter()
-                            .map(|t| self.core_ty(t))
-                            .collect::<Option<_>>()?,
-                        vec![],
-                    ))
+                    let (ordinary, indices) = self.arguments(parameters, &self.list(l))?;
+                    Some(CTy::Apply(name, ordinary, indices))
                 }
             }
             _ => None,
@@ -267,8 +306,13 @@ impl Types<'_> {
                 .and_then(|tr| tr.associated.iter().find(|a| a.token == token))
                 .is_some_and(|a| a.copy),
             Kind::Adt(id, l) => {
-                self.sigs.adts.get(&id).is_some_and(|a| a.copy)
-                    && self.list(l).into_iter().all(|t| self.copy(t))
+                let adt = &self.sigs.adts[&id];
+                adt.copy
+                    && self
+                        .list(l)
+                        .into_iter()
+                        .zip(&adt.generics)
+                        .all(|(t, p)| !p.copy || self.copy(t))
             }
             _ => false,
         }
@@ -324,6 +368,8 @@ struct Lw<'a> {
     shared: Vec<String>,
     /// the aliases in force, in the order they were bound (`values.alias`)
     aliases: Vec<Alias>,
+    indexed_locals: HashMap<String, CTy>,
+    ended_locals: FastSet<String>,
     /// for each loop being written: the places open at its head, and at
     /// each way out of it
     flows: Vec<(Opened, Vec<Opened>)>,
@@ -361,6 +407,15 @@ struct Alias {
     shown: String,
     /// the binding
     at: Span,
+    lifetime: Option<LifetimeScope>,
+}
+
+#[derive(Clone, Debug)]
+struct LifetimeScope {
+    key: String,
+    token: String,
+    reference: String,
+    exit: proverb_core::CallTarget,
 }
 
 /// What a use does to a place: reads it, or changes it by assigning,
@@ -535,15 +590,25 @@ pub(crate) fn function(
                 && node.children().filter(|n| !n.is_token()).any(contains_loop))
     }
     let loop_proofs = typed_contract && decl.child(K::Block).is_some_and(contains_loop);
+    let extended;
+    let parameters = if f.logical_results.is_empty() {
+        &f.generics
+    } else {
+        extended = [f.generics.as_slice(), &f.logical_results].concat();
+        &extended
+    };
     let tys = Types {
         sigs: &checked.sigs,
         names,
         local: Some(&body.local),
-        parameters: &f.generics,
+        parameters,
     };
+    let member = f.trait_owner.is_some()
+        || f.owner
+            .is_some_and(|i| checked.sigs.impls[i.0 as usize].interface.is_some());
     if f.generics
         .iter()
-        .any(|p| p.kind != proverb_types::GenericKind::Type)
+        .any(|p| p.kind != GenericKind::Type && (member || p.opaque_index.is_none()))
     {
         return Err(ny(
             f.name_span,
@@ -551,7 +616,7 @@ pub(crate) fn function(
             "a function with const or logical generic parameters",
         ));
     }
-    if let Some(span) = crate::pending_bounds(resolved, f.file, decl, true) {
+    if let Some(span) = crate::pending_bounds(resolved, f.file, decl, true, &f.generics) {
         return Err(ny(
             span,
             "this bound",
@@ -561,7 +626,8 @@ pub(crate) fn function(
     if let Some(owner) = f.owner {
         let owner = &checked.sigs.impls[owner.0 as usize];
         let decl = resolved.world.file(owner.file).parsed.tree.node(owner.node);
-        if let Some(span) = crate::pending_bounds(resolved, owner.file, decl, true) {
+        if let Some(span) = crate::pending_bounds(resolved, owner.file, decl, true, &owner.generics)
+        {
             return Err(ny(
                 span,
                 "this bound",
@@ -582,7 +648,7 @@ pub(crate) fn function(
         scopes: vec![Vec::new()],
         loops: Vec::new(),
         names: HashMap::default(),
-        taken: FastSet::default(),
+        taken: crate::logical_parameters(&f.generics).into_iter().collect(),
         next: 0,
         deferred: HashMap::default(),
         deferred_depth: HashMap::default(),
@@ -590,6 +656,8 @@ pub(crate) fn function(
         borrowed: Vec::new(),
         shared: Vec::new(),
         aliases: Vec::new(),
+        indexed_locals: HashMap::default(),
+        ended_locals: FastSet::default(),
         flows: Vec::new(),
         shown: HashMap::default(),
         logical_rewrites: if typed_contract {
@@ -684,7 +752,8 @@ pub(crate) fn function(
     }
     let ret_span = f.ret_span.unwrap_or(f.name_span);
     let ret = lw.core_ty(f.ret, ret_span)?;
-    if f.ret_mode != Mode::Val {
+    let intrinsic = names.lifetime_bindings.get(&id).copied();
+    if f.ret_mode != Mode::Val && intrinsic != Some(proverb_core::Intrinsic::BorrowSharedRef) {
         return Err(ny(
             ret_span,
             "returned by a mode",
@@ -704,7 +773,20 @@ pub(crate) fn function(
         lw.contract(g, &mut gives_p)?;
     }
     let block = decl.child(K::Block);
-    if block.is_none() && f.trait_owner.is_none() {
+    let trusted = block
+        .is_none()
+        .then(|| decl.child(K::TrustedNote))
+        .flatten()
+        .and_then(|note| note.child(K::Str))
+        .and_then(|reason| proverb_syntax::lex::string_value(reason.text(&file.text)));
+    if trusted.is_some() != intrinsic.is_some() {
+        return Err(ny(
+            f.name_span,
+            "trusted declaration",
+            "a standard declaration without a validated runtime binding",
+        ));
+    }
+    if block.is_none() && f.trait_owner.is_none() && trusted.is_none() {
         return Err(ny(f.name_span, "no body", "a function with no body"));
     }
     if let Some(block) = block {
@@ -757,17 +839,33 @@ pub(crate) fn function(
     };
     let _ = id;
     let definition = FnDecl {
-        lresults: Vec::new(),
-        ret_mode: proverb_core::Mode::Val,
+        trusted,
+        intrinsic,
+        lresults: crate::logical_parameters(&f.logical_results),
+        ret_mode: if f.ret_mode == Mode::Shr {
+            proverb_core::Mode::Shr
+        } else {
+            proverb_core::Mode::Val
+        },
         typed_postcondition: None,
         linkage: crate::linkage(decl, f.vis, &f.name),
         name: names.fns[&id].clone(),
         params,
-        lparams: Vec::new(),
-        needs: Vec::new(),
+        lparams: crate::logical_parameters(&f.generics),
+        needs: names
+            .borrowed_lifetime_needs
+            .get(&id)
+            .cloned()
+            .unwrap_or_default(),
         needs_p,
         ret,
-        gives: Vec::new(),
+        gives: names
+            .lifetime_gives
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(|give| (give.name.clone(), give.ty.clone()))
+            .collect(),
         gives_p,
         body: block.map(|_| stripped_body),
     };
@@ -794,6 +892,11 @@ impl<'a> Lw<'a> {
     // ---- bookkeeping ------------------------------------------------------
 
     fn emit(&mut self, s: Stmt) {
+        if let Stmt::Var(name, ty) = &s
+            && self.aliases.iter().any(|a| a.lifetime.is_some())
+        {
+            self.indexed_locals.insert(name.clone(), ty.clone());
+        }
         self.blocks.last_mut().expect("a block is open").push(s);
     }
 
@@ -972,7 +1075,9 @@ impl<'a> Lw<'a> {
         let mut stmts = self.blocks.pop().unwrap_or_default();
         if !ended {
             for name in scope.into_iter().rev() {
-                stmts.push(Stmt::End(name));
+                if !self.ended_locals.remove(&name) {
+                    stmts.push(Stmt::End(name));
+                }
             }
         }
         Stmt::Block(stmts)
@@ -987,6 +1092,13 @@ impl<'a> Lw<'a> {
             .flat_map(|s| s.iter().rev().cloned())
             .collect();
         for n in names {
+            if self.aliases.iter().filter(|a| a.depth > depth).any(|a| {
+                a.lifetime
+                    .as_ref()
+                    .is_some_and(|scope| self.local_mentions(&n, &scope.key))
+            }) {
+                continue;
+            }
             self.emit(Stmt::End(n));
         }
     }
@@ -1078,6 +1190,17 @@ impl<'a> Lw<'a> {
             return Err(ny(pat.span(), "here", "an alias with a pattern"));
         }
         let inner = first_expr(init).ok_or_else(|| ny(init.span(), "here", "this alias"))?;
+        if self.shared_accessor(inner).is_some() {
+            if init.child(K::Mut).is_some() {
+                return Err(ny(
+                    init.span(),
+                    "a shared reference",
+                    "an exclusive borrow through a shared reference",
+                ));
+            }
+            let core = self.declare(name_tok.index(), name_tok.text(self.text));
+            return self.hold_shared_accessor(inner, core, name_tok.text(self.text).to_owned());
+        }
         if !self.is_place(inner) {
             return Err(ny(
                 inner.span(),
@@ -1151,8 +1274,146 @@ impl<'a> Lw<'a> {
             name: name_tok.text(self.text).to_string(),
             shown,
             at: init.span(),
+            lifetime: None,
         });
         Ok(())
+    }
+
+    fn shared_accessor(&self, expression: Node<'a>) -> Option<&proverb_types::BodyCall> {
+        let call = self.body.calls.get(&expression.index())?;
+        (expression.kind() == K::MethodCall
+            && self.tys.names.lifetime_bindings.get(&call.function)
+                == Some(&proverb_core::Intrinsic::BorrowSharedRef))
+        .then_some(call)
+    }
+
+    fn hold_shared_accessor(&mut self, expression: Node<'a>, core: String, name: String) -> R<()> {
+        let call = self
+            .shared_accessor(expression)
+            .ok_or_else(|| ny(expression.span(), "here", "this shared reference accessor"))?;
+        let receiver =
+            first_expr(expression).ok_or_else(|| ny(expression.span(), "here", "this accessor"))?;
+        let borrowed = self.lifetime_arguments(call.function, expression)?;
+        let target = self.call_target(call, expression.span())?;
+        let args = vec![Arg::Val(self.operand(receiver)?)];
+        self.emit(Stmt::HoldCallInstance(
+            core.clone(),
+            target,
+            args,
+            borrowed,
+            vec![],
+        ));
+        let external = self.fresh_name();
+        self.aliases.push(Alias {
+            core,
+            place: Place::Loc(external),
+            mode: Mode::Shr,
+            depth: self.scopes.len(),
+            name,
+            shown: expression.text(self.text).to_owned(),
+            at: expression.span(),
+            lifetime: None,
+        });
+        Ok(())
+    }
+
+    fn local_mentions(&self, local: &str, key: &str) -> bool {
+        self.indexed_locals.get(local).is_some_and(|ty| {
+            let substitution = proverb_core::generics::substitute::Substitution {
+                indices: [(key.to_owned(), Term::Const(key.to_owned()))].into(),
+                ..Default::default()
+            };
+            substitution.ty(ty) != *ty
+        })
+    }
+
+    fn shared_scope(&mut self, statement: Node<'a>, place: Node<'a>) -> R<()> {
+        let Some((enter, exit)) = self.tys.names.shared_scope else {
+            return Err(ny(
+                statement.span(),
+                "here",
+                "a missing standard lifetime binding",
+            ));
+        };
+        let pattern = statement
+            .children()
+            .find(|n| matches!(n.kind(), K::IdentPat | K::TuplePat));
+        let name = pattern
+            .and_then(|p| {
+                if p.kind() == K::TuplePat {
+                    p.children()
+                        .filter(|n| n.kind() == K::IdentPat)
+                        .nth(1)
+                        .and_then(|n| n.child(K::Ident))
+                } else {
+                    p.child(K::Ident)
+                }
+            })
+            .ok_or_else(|| ny(statement.span(), "here", "this lending pattern"))?;
+        let pointee = self.core_ty(self.ty_of(place)?, place.span())?;
+        let held = self.place(place)?;
+        self.check_use(&held, Use::Read, place.span())?;
+        if let Place::Loc(local) = &held {
+            self.whole(local, place.span())?;
+        }
+        let reference = self.declare(name.index(), name.text(self.text));
+        let hold = self.fresh_name();
+        let token = self.fresh_name();
+        let key = crate::permissions::scope_key(statement.index());
+        let enter = proverb_core::CallTarget::Function(
+            self.tys.names.fns[&enter].clone(),
+            vec![pointee.clone()],
+            vec![],
+        );
+        let exit = proverb_core::CallTarget::Function(
+            self.tys.names.fns[&exit].clone(),
+            vec![pointee],
+            vec![Term::Var(key.clone())],
+        );
+        self.emit(Stmt::Hold(
+            hold.clone(),
+            proverb_core::Mode::Shr,
+            held.clone(),
+        ));
+        self.emit(Stmt::EnterInstance(
+            reference.clone(),
+            enter,
+            exit.clone(),
+            hold.clone(),
+            vec![key.clone(), token.clone()],
+        ));
+        self.aliases.push(Alias {
+            core: hold,
+            place: held,
+            mode: Mode::Shr,
+            depth: self.scopes.len(),
+            name: name.text(self.text).to_owned(),
+            shown: place.text(self.text).to_owned(),
+            at: statement.span(),
+            lifetime: Some(LifetimeScope {
+                key,
+                token,
+                reference,
+                exit,
+            }),
+        });
+        Ok(())
+    }
+
+    fn scoped_expression(&mut self, expression: Node<'a>) -> R<Node<'a>> {
+        let place = self
+            .body
+            .shared_lends
+            .get(&expression.index())
+            .ok_or_else(|| ny(expression.span(), "here", "this using expression"))?;
+        let block = expression
+            .child(K::Block)
+            .ok_or_else(|| ny(expression.span(), "here", "a using expression with no body"))?;
+        self.shared_scope(
+            expression,
+            self.resolved.world.file(self.file).parsed.tree.node(*place),
+        )?;
+        Ok(block)
     }
 
     /// Release the aliases bound in the scopes from `depth` in, newest
@@ -1183,6 +1444,34 @@ impl<'a> Lw<'a> {
                     self.emit(Stmt::Pack(a.core.clone()));
                 }
                 self.opened.remove(&a.core);
+            }
+            if let Some(scope) = &a.lifetime {
+                let locals: Vec<_> = self.scopes[a.depth - 1..]
+                    .iter()
+                    .rev()
+                    .flatten()
+                    .filter(|name| self.local_mentions(name, &scope.key))
+                    .cloned()
+                    .collect();
+                for local in locals {
+                    self.emit(Stmt::End(local.clone()));
+                    if end {
+                        self.ended_locals.insert(local);
+                    }
+                }
+                self.emit(Stmt::End(scope.reference.clone()));
+                let result = self.fresh_name();
+                self.emit(Stmt::Var(result.clone(), CTy::Unit));
+                self.emit(Stmt::Assign(
+                    Place::Loc(result.clone()),
+                    RVal::Instance(
+                        scope.exit.clone(),
+                        vec![Arg::Shr(Place::Loc(a.core.clone()))],
+                        vec![proverb_core::LArg::Own(scope.token.clone())],
+                        vec![],
+                    ),
+                ));
+                self.emit(Stmt::End(result));
             }
             self.emit(Stmt::Release(a.core.clone()));
         }
@@ -1340,6 +1629,11 @@ impl<'a> Lw<'a> {
                 )),
             },
             K::Lit if e.child(K::Str).is_some() => self.text_place(e.child(K::Str).unwrap()),
+            K::MethodCall if self.shared_accessor(e).is_some() => {
+                let temporary = self.fresh_name();
+                self.hold_shared_accessor(e, temporary.clone(), e.text(self.text).to_owned())?;
+                Ok(Place::Loc(temporary))
+            }
             K::IndexExpr => self.index_place(e),
             K::FieldExpr => {
                 let base = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this field"))?;
@@ -1431,6 +1725,7 @@ impl<'a> Lw<'a> {
         match e.kind() {
             K::ParenExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
             K::PathExpr => self.local_of(e).is_some(),
+            K::MethodCall => self.shared_accessor(e).is_some(),
             K::FieldExpr | K::IndexExpr => first_expr(e).is_some_and(|b| self.is_place(b)),
             K::Lit => e.child(K::Str).is_some_and(|t| {
                 let text = t.text(self.text);
@@ -1576,9 +1871,14 @@ impl<'a> Lw<'a> {
             K::ParenExpr if exprs(e).len() == 1 => self.compute_into(exprs(e)[0], dst),
             K::IfExpr => self.if_expr(e, Some(dst)),
             K::MatchExpr => self.match_expr(e, Some(dst)),
-            K::Block => {
+            K::Block | K::UsingExpr => {
                 self.open();
-                let ended = self.block_into(e, dst)?;
+                let block = if e.kind() == K::UsingExpr {
+                    self.scoped_expression(e)?
+                } else {
+                    e
+                };
+                let ended = self.block_into(block, dst)?;
                 let b = self.close(ended);
                 self.emit(b);
                 Ok(())
@@ -1631,6 +1931,7 @@ impl<'a> Lw<'a> {
                     self.operand(value)?,
                 ))
             }
+            K::MethodCall if self.shared_accessor(e).is_some() => Ok(RVal::Use(self.operand(e)?)),
             K::MethodCall => self.method_call(e),
             K::StructExpr => self.struct_expr(e),
             K::PathExpr if !self.is_place(e) => self.unit_variant(e),
@@ -1984,14 +2285,15 @@ impl<'a> Lw<'a> {
         }
     }
 
-    /// A function of the standard library is declared and not yet
-    /// written (`mod.std.pending`), so it has no core form to call.
-    fn not_std(&self, f: FnId, at: Span) -> R<()> {
+    /// A referenced std declaration needs a selected source body or a
+    /// separately implemented intrinsic before it can become a core call.
+    fn check_std_source(&self, f: FnId, at: Span) -> R<()> {
         let file = self.checked.sigs.fns[f.0 as usize].file;
         if self
             .resolved
             .world
             .in_std(self.resolved.world.file(file).module)
+            && !self.tys.names.fns.contains_key(&f)
         {
             return Err(ny(
                 at,
@@ -2110,9 +2412,10 @@ impl<'a> Lw<'a> {
                 "a call of something other than a function of the program",
             )
         })?;
-        self.not_std(fid, callee.span())?;
+        self.check_std_source(fid, callee.span())?;
         let modes = Self::modes_of(f);
         let args = self.args(e, &modes)?;
+        let permissions = self.lifetime_arguments(fid, e)?;
         if !f.generics.is_empty()
             || f.trait_owner.is_some()
             || f.owner
@@ -2128,27 +2431,115 @@ impl<'a> Lw<'a> {
             return Ok(RVal::Instance(
                 self.call_target(call, e.span())?,
                 args,
-                vec![],
+                permissions,
                 vec![],
             ));
         }
         Ok(RVal::Call(
             self.tys.names.fns[&fid].clone(),
             args,
-            Vec::new(),
+            permissions,
             Vec::new(),
         ))
+    }
+
+    fn lifetime_arguments(&self, target: FnId, call: Node<'a>) -> R<Vec<proverb_core::LArg>> {
+        let Some(needs) = self.tys.names.borrowed_lifetime_needs.get(&target) else {
+            return Ok(vec![]);
+        };
+        let signature = &self.checked.sigs.fns[target.0 as usize];
+        let applied = self.body.calls.get(&call.index()).ok_or_else(|| {
+            ny(
+                call.span(),
+                "called here",
+                "a lifetime permission without a determined key",
+            )
+        })?;
+        let (_, indices) = self
+            .tys
+            .arguments(&signature.generics, &applied.arguments)
+            .ok_or_else(|| {
+                ny(
+                    call.span(),
+                    "called here",
+                    "a lifetime permission without a determined key",
+                )
+            })?;
+        let subst = proverb_core::generics::substitute::Substitution {
+            indices: crate::logical_parameters(&signature.generics)
+                .into_iter()
+                .zip(indices)
+                .collect(),
+            ..Default::default()
+        };
+        let available = self
+            .tys
+            .names
+            .borrowed_lifetime_needs
+            .get(&self.current)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        needs
+            .iter()
+            .map(|need| {
+                let expected = subst.ty(&need.ty);
+                let mut candidates = available
+                    .iter()
+                    .filter(|token| token.ty == expected)
+                    .map(|token| &token.name)
+                    .chain(
+                        self.aliases
+                            .iter()
+                            .filter_map(|alias| alias.lifetime.as_ref())
+                            .filter(|scope| {
+                                proverb_core::intrinsics::alive(Term::Var(scope.key.clone()))
+                                    == expected
+                            })
+                            .map(|scope| &scope.token),
+                    );
+
+                let Some(candidate) = candidates.next() else {
+                    return Err(Box::new(Diagnostic::new(
+                        crate::codes::PERMISSION_NOT_IN_SCOPE,
+                        "this call needs an Alive permission for its lifetime",
+                        call.span(),
+                        "no matching permission in scope",
+                    )));
+                };
+                if candidates.next().is_some() {
+                    return Err(Box::new(Diagnostic::new(
+                        crate::codes::PERMISSION_NOT_IN_SCOPE,
+                        "more than one Alive permission matches this call",
+                        call.span(),
+                        "pass the required permission explicitly",
+                    )));
+                }
+                Ok(proverb_core::LArg::Shr(candidate.clone()))
+            })
+            .collect()
     }
 
     fn call_target(&self, call: &proverb_types::BodyCall, at: Span) -> R<proverb_core::CallTarget> {
         use proverb_core::{CallTarget, TraitApplication};
         let f = &self.checked.sigs.fns[call.function.0 as usize];
-        let types = call
-            .arguments
-            .iter()
-            .map(|t| self.core_ty(*t, at))
-            .collect::<R<Vec<_>>>()?;
+        let (types, indices) = self
+            .tys
+            .arguments(&f.generics, &call.arguments)
+            .ok_or_else(|| {
+                ny(
+                    at,
+                    "called here",
+                    "an unresolved type or logical argument of this call",
+                )
+            })?;
         if let Some(id) = f.trait_owner {
+            if !indices.is_empty() {
+                return Err(ny(
+                    at,
+                    "called here",
+                    "a member call with logical arguments",
+                ));
+            }
             let tr = &self.checked.sigs.traits[&id];
             let outer = 1 + tr.generics.len();
             if types.len() < outer {
@@ -2169,6 +2560,13 @@ impl<'a> Lw<'a> {
         if let Some(id) = f.owner {
             let d = &self.checked.sigs.impls[id.0 as usize];
             if let Some((Def::Item(tr), _)) = &d.interface {
+                if !indices.is_empty() {
+                    return Err(ny(
+                        at,
+                        "called here",
+                        "a member call with logical arguments",
+                    ));
+                }
                 let lw = Types {
                     sigs: self.tys.sigs,
                     names: self.tys.names,
@@ -2215,7 +2613,7 @@ impl<'a> Lw<'a> {
         Ok(CallTarget::Function(
             self.tys.names.fns[&call.function].clone(),
             types,
-            vec![],
+            indices,
         ))
     }
 
@@ -2267,7 +2665,7 @@ impl<'a> Lw<'a> {
                     "a method without retained checked declaration identity",
                 )
             })?;
-        self.not_std(found, name_tok.span())?;
+        self.check_std_source(found, name_tok.span())?;
         let f = &sigs.fns[found.0 as usize];
         let Some((mode, _)) = f.receiver else {
             return Err(ny(name_tok.span(), "here", "this call"));
@@ -2277,6 +2675,7 @@ impl<'a> Lw<'a> {
         for (a, p) in rest.into_iter().zip(&f.params) {
             args.push(self.arg(a, p.mode)?);
         }
+        let permissions = self.lifetime_arguments(found, e)?;
         if !f.generics.is_empty()
             || f.trait_owner.is_some()
             || f.owner
@@ -2292,14 +2691,14 @@ impl<'a> Lw<'a> {
             return Ok(RVal::Instance(
                 self.call_target(call, e.span())?,
                 args,
-                vec![],
+                permissions,
                 vec![],
             ));
         }
         Ok(RVal::Call(
             self.tys.names.fns[&found].clone(),
             args,
-            Vec::new(),
+            permissions,
             Vec::new(),
         ))
     }
@@ -2513,6 +2912,14 @@ impl<'a> Lw<'a> {
                     .ok_or_else(|| ny(value.span(), "here", "this return expression"))?,
             ),
             K::Block => self.block_return(value),
+            K::UsingExpr => {
+                self.open();
+                let block = self.scoped_expression(value)?;
+                self.block_return(block)?;
+                let body = self.close(true);
+                self.emit(body);
+                Ok(())
+            }
             K::MatchExpr => self.match_body(value, None, true),
             K::IfExpr => {
                 let condition = exprs(value)
@@ -2705,6 +3112,11 @@ impl<'a> Lw<'a> {
                 Ok(true)
             }
             K::FnItem => Ok(true),
+            K::UsingStmt if let Some(&place) = self.body.shared_lends.get(&s.index()) => {
+                let node = self.resolved.world.file(self.file).parsed.tree.node(place);
+                self.shared_scope(s, node)?;
+                Ok(true)
+            }
             K::LetStmt => {
                 self.let_stmt(s)?;
                 Ok(true)
@@ -2786,9 +3198,14 @@ impl<'a> Lw<'a> {
             K::MatchExpr => self.match_expr(e, None),
             K::WhileExpr => self.while_expr(e),
             K::LoopExpr => self.loop_expr(e),
-            K::Block => {
+            K::Block | K::UsingExpr => {
                 self.open();
-                let v = self.block_value(e)?;
+                let block = if e.kind() == K::UsingExpr {
+                    self.scoped_expression(e)?
+                } else {
+                    e
+                };
+                let v = self.block_value(block)?;
                 if let Some(value) = &v {
                     self.discard_operand(e, value.clone())?;
                 }
@@ -2858,7 +3275,7 @@ impl<'a> Lw<'a> {
                 Ok(())
             }
             K::ProveExpr => self.prove(e),
-            K::QuantExpr | K::TakeExpr | K::UsingExpr | K::WithPerms | K::WitnessExpr | K::Hole => {
+            K::QuantExpr | K::TakeExpr | K::WithPerms | K::WitnessExpr | K::Hole => {
                 Err(ny(e.span(), "here", "logical code and permissions"))
             }
             _ => {
@@ -2925,10 +3342,18 @@ impl<'a> Lw<'a> {
 
     // ---- propositions ------------------------------------------------------
 
-    /// The propositions of a `needs` or `gives` clause. A permission is not
-    /// covered yet.
+    /// The propositions of a `needs` or `gives` clause.
     fn contract(&mut self, clause: Node<'a>, out: &mut Vec<Term>) -> R<()> {
         for item in clause.children().filter(|c| c.kind() == K::ContractItem) {
+            if let Some(path) = item
+                .child(K::PathType)
+                .or_else(|| item.child(K::RefType).and_then(|r| r.child(K::PathType)))
+                && let Some(Def::Item(id)) =
+                    segments(path).last().and_then(|token| self.def(*token))
+                && crate::permissions::alive_item(self.resolved, id)
+            {
+                continue;
+            }
             let prop = item
                 .child(K::ProofType)
                 .and_then(first_expr)

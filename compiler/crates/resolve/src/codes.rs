@@ -18,6 +18,7 @@ pub const BODY_TO_COME: Code = Code(111);
 pub const INTERFACE_MEMBER: Code = Code(112);
 
 pub const UNDECIDED_QUALIFIER: Code = Code(114);
+pub const TRUSTED_DECLARATION: Code = Code(115);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -35,4 +36,5 @@ pub const ALL: &[Code] = &[
     BODY_TO_COME,
     INTERFACE_MEMBER,
     UNDECIDED_QUALIFIER,
+    TRUSTED_DECLARATION,
 ];

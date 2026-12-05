@@ -82,6 +82,7 @@ fn structure(
     linear: bool,
 ) -> core::StructDecl {
     core::StructDecl {
+        representation: core::StructRepresentation::Ordinary,
         model_origin: None,
         name,
         linkage: core::Linkage::Internal,
@@ -93,20 +94,23 @@ fn structure(
     }
 }
 fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<core::TypeParameter>> {
-    ps.iter()
-        .enumerate()
-        .map(|(i, p)| {
-            if p.kind != GenericKind::Type {
-                return Err("unrepresented logical or constant query parameter".into());
-            }
-            Ok(core::TypeParameter {
-                name: parameter(trait_scope, i as u32),
-                copy: p.copy,
-                discard: !p.maybe_linear,
-            })
-        })
-        .collect()
+    let mut parameters = Vec::new();
+    for (index, p) in ps.iter().enumerate() {
+        if p.opaque_index.is_some() {
+            continue;
+        }
+        if p.kind != GenericKind::Type {
+            return Err("unrepresented logical or constant query parameter".into());
+        }
+        parameters.push(core::TypeParameter {
+            name: parameter(trait_scope, index as u32),
+            copy: p.copy,
+            discard: !p.maybe_linear,
+        });
+    }
+    Ok(parameters)
 }
+
 impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     fn new(reader: &'a Reader<'r>, sigs: &'a Sigs, store: &'a S) -> Self {
         Self {
@@ -189,13 +193,27 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             }
             Kind::Adt(id, l) => {
                 self.require(Dependency::Data(id));
-                core::Ty::Apply(
-                    data_name(id),
-                    (0..self.store.read_len(l))
-                        .map(|i| self.encode(self.store.read_at(l, i), trait_scope))
-                        .collect::<Result<_>>()?,
-                    vec![],
-                )
+                let declaration = self.sigs.adts.get(&id).ok_or("unknown source data")?;
+                if declaration.generics.len() != self.store.read_len(l) {
+                    return Err("source query has the wrong number of data arguments".into());
+                }
+                let mut types = Vec::new();
+                let mut indices = Vec::new();
+                for (i, binder) in declaration.generics.iter().enumerate() {
+                    let argument = self.store.read_at(l, i);
+                    if let Some(opaque) = binder.opaque_index {
+                        indices.push(match self.store.read_kind(argument) {
+                            Kind::Param(index) => core::Term::Var(parameter(trait_scope, index)),
+                            Kind::ScopedIndex(scope, actual) if opaque == actual => {
+                                core::Term::Const(format!("source scope {scope}"))
+                            }
+                            _ => return Err("unrepresented source logical index".into()),
+                        });
+                    } else {
+                        types.push(self.encode(argument, trait_scope)?);
+                    }
+                }
+                core::Ty::Apply(data_name(id), types, indices)
             }
             Kind::Associated(id, member, l) => {
                 let tr = self
@@ -292,6 +310,9 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     }
     fn generic_bounds(&self, file: FileId, ps: &[Generic]) -> Result<()> {
         for p in ps {
+            if p.opaque_index.is_some() {
+                continue;
+            }
             for &n in &p.bound_nodes {
                 self.written_bound(file, n)?;
             }
@@ -324,6 +345,9 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             }
         }
         self.generic_bounds(t.file, &t.generics)?;
+        if t.generics.iter().any(|p| p.kind != GenericKind::Type) {
+            return Err("unrepresented indexed trait declaration".into());
+        }
         let ps = parameters(&t.generics, false)?;
         let bounds = self.bounds(&t.bounds, true)?;
         let mut associated = vec![];
@@ -374,6 +398,9 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 return Err("unrepresented implementation requirements".into());
             }
             self.generic_bounds(imp.file, &imp.generics)?;
+            if imp.generics.iter().any(|p| p.kind != GenericKind::Type) {
+                return Err("unrepresented indexed trait declaration".into());
+            }
             let ps = parameters(&imp.generics, false)?;
             let app = imp
                 .application()
@@ -463,7 +490,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
         self.program.generics.structs.push(core::GenericStructDecl {
             parameters,
-            indices: vec![],
+            indices: a
+                .generics
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.opaque_index.is_some())
+                .map(|(i, _)| parameter(false, i as u32))
+                .collect(),
             bounds,
             definition: structure(data_name(id), fields, a.copy, a.not_discard),
         });
@@ -778,27 +811,29 @@ pub(crate) fn call_requirements(
         return Err("unrepresented function prerequisites".into());
     }
     b.generic_bounds(callee.file, &callee.generics)?;
-    let ps = parameters(&callee.generics, callee.trait_owner.is_some())?;
     let trait_scope = scope.trait_owner.is_some();
     let context = b.function_scope(scope)?;
     let args = actual
         .iter()
-        .map(|t| b.encode(*t, trait_scope))
+        .zip(&callee.generics)
+        .enumerate()
+        .filter(|(_, (_, p))| p.kind == GenericKind::Type)
+        .map(|(i, (t, p))| Ok((i, b.encode(*t, trait_scope)?, p)))
         .collect::<Result<Vec<_>>>()?;
     let goals = b.bounds(required, trait_scope)?;
     b.finish()?;
     let mut env = Environment::new(&b.program);
-    for (i, (t, p)) in args.iter().zip(ps).enumerate() {
+    for (i, t, p) in &args {
         if env.well_formed(&context, t).is_err() {
-            return Ok(Some(RequirementFailure::TypeArgument(i)));
+            return Ok(Some(RequirementFailure::TypeArgument(*i)));
         }
-        if p.copy || p.discard {
+        if p.copy || !p.maybe_linear {
             let c = env.classes(&context, t)?;
             if p.copy && !c.copy {
-                return Ok(Some(RequirementFailure::Copy(i)));
+                return Ok(Some(RequirementFailure::Copy(*i)));
             }
-            if p.discard && !c.discard {
-                return Ok(Some(RequirementFailure::Discard(i)));
+            if !p.maybe_linear && !c.discard {
+                return Ok(Some(RequirementFailure::Discard(*i)));
             }
         }
     }

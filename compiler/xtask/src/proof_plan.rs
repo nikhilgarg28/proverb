@@ -72,6 +72,8 @@ pub(super) fn post(ty: &Ty, same: bool) -> TypedPostcondition {
 }
 pub(super) fn function(name: &str, ty: &Ty, body: Stmt, typed: bool) -> FnDecl {
     FnDecl {
+        trusted: None,
+        intrinsic: None,
         name: name.into(),
         linkage: Default::default(),
         params: vec![Param {

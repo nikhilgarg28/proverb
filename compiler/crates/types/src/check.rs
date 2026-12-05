@@ -189,6 +189,7 @@ pub struct Body {
     pub locals: FastMap<u32, BodyLocal>,
     /// Resolved declaration and inferred arguments retained for elaboration.
     pub calls: FastMap<u32, BodyCall>,
+    pub shared_lends: FastMap<u32, u32>,
 }
 
 pub struct BodyCall {
@@ -208,6 +209,7 @@ pub(crate) struct Cx<'r> {
     pub foreign: &'r crate::foreign::Values<'r>,
     pub reader: Reader<'r>,
     pub sigs: &'r Sigs,
+    pub shared_reference: Option<(ItemId, ItemId)>,
     /// keep the types found: of each local, to be shown, and of each
     /// expression, for the stages after this one
     pub locals: bool,
@@ -236,6 +238,10 @@ struct Fcx<'c, 'r> {
     /// the type of each expression checked, when they are kept
     exprs: Vec<(u32, Ty)>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
+    shared_lends: FastMap<u32, u32>,
+    lending_blocks: FastMap<u32, Span>,
+    named_scope_keys: FastMap<u32, (u32, ItemId)>,
+    lexical_block: Option<Span>,
     normalizations: FastMap<Ty, Ty>,
 }
 
@@ -378,6 +384,10 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         result: false,
         exprs: Vec::new(),
         calls: Vec::new(),
+        shared_lends: FastMap::default(),
+        lending_blocks: FastMap::default(),
+        named_scope_keys: FastMap::default(),
+        lexical_block: None,
         normalizations: FastMap::default(),
         common: Common {
             unit: Ty::default(),
@@ -677,6 +687,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .generics
                 .get(i as usize)
                 .map_or_else(|| "_".to_string(), |g| g.name.clone()),
+            Kind::ScopedIndex(..) => "the scope's lifetime".into(),
             Kind::Never => "!".to_string(),
             Kind::Var(i) => match self.vars[i as usize].kind {
                 VarKind::Int => "{integer}".to_string(),
@@ -1036,6 +1047,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 exprs,
                 locals,
                 calls,
+                shared_lends: self.shared_lends,
             }),
         }
     }
@@ -1128,11 +1140,53 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// A block, against what it is expected to be. `body`: it is a
     /// function's body, so a missing value is reported as such.
     fn block(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, body: bool) -> Ty {
-        let t = self.block_inner(n, exp, body);
+        let parent = self.lexical_block.replace(n.span());
+        let mut t = self.block_inner(n, exp, body);
+        self.lexical_block = parent;
+        if self.reject_escaping_index(t, n.span().start, body, n.span()) {
+            t = self.error_ty();
+        }
+
         if self.cx.locals {
             self.exprs.push((n.index(), t));
         }
         t
+    }
+
+    fn reject_escaping_index(
+        &mut self,
+        ty: Ty,
+        destination: u32,
+        returning: bool,
+        at: Span,
+    ) -> bool {
+        fn escapes(f: &Fcx<'_, '_>, ty: Ty, destination: u32, returning: bool) -> bool {
+            match f.kind(ty) {
+                Kind::ScopedIndex(key, _) => f.lending_blocks.get(&key).is_some_and(|span| {
+                    returning || destination <= span.start || destination >= span.end
+                }),
+                Kind::Adt(_, args)
+                | Kind::Tuple(args)
+                | Kind::Std(_, args)
+                | Kind::Associated(_, _, args) => f
+                    .tys
+                    .list(args)
+                    .iter()
+                    .any(|&t| escapes(f, t, destination, returning)),
+                Kind::Array(t, _) | Kind::Slice(t) => escapes(f, t, destination, returning),
+                _ => false,
+            }
+        }
+        if self.lending_blocks.is_empty() || !escapes(self, ty, destination, returning) {
+            return false;
+        }
+        self.report(Diagnostic::new(
+            codes::USING_KEY_ESCAPE,
+            "this value carries a scope's lifetime outside that scope",
+            at,
+            "the lifetime ends before this value can be used here",
+        ).help("read through the reference inside the `using` scope and carry out the value you read"));
+        true
     }
 
     fn block_inner(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, body: bool) -> Ty {
@@ -1209,6 +1263,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match s.kind() {
             K::LetStmt => self.let_stmt(s),
             K::UsingStmt => {
+                if self.shared_lend(s).is_some() {
+                    return self.unit();
+                }
                 for e in exprs(s) {
                     self.check(e, None);
                 }
@@ -1239,6 +1296,81 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // a declaration inside a block, a rewrite: not this stage's
             _ => self.unit(),
         }
+    }
+
+    fn shared_lend(&mut self, statement: Node<'r>) -> Option<()> {
+        let call = first_expr(statement).filter(|e| e.kind() == K::MethodCall)?;
+        let method = call
+            .children()
+            .skip_while(|n| n.kind() != K::Dot)
+            .find(|n| n.kind() == K::Ident)?;
+        if method.text(self.text) != "lend" || !Self::args_of(call).is_empty() {
+            return None;
+        }
+        let pat = statement.children().find(|c| is_pattern(c.kind()))?;
+        let (key_pattern, value_pattern) = if pat.kind() == K::TuplePat {
+            let parts = pat
+                .children()
+                .filter(|c| is_pattern(c.kind()))
+                .collect::<Vec<_>>();
+            let [key, value] = parts.as_slice() else {
+                return None;
+            };
+            if key.kind() != K::IdentPat || value.kind() != K::IdentPat {
+                return None;
+            }
+            (Some(*key), *value)
+        } else if pat.kind() == K::IdentPat {
+            (None, pat)
+        } else {
+            return None;
+        };
+        let (reference, lifetime) = self.cx.shared_reference?;
+        let place = first_expr(call)?;
+        let pointee = self.check(place, None);
+        let has_lend = match self.kind(pointee) {
+            Kind::Adt(id, _) => self.find_method_quiet(id, "lend") ||
+                self.cx.sigs.impls_of.get(&id).into_iter().flatten().any(|implementation| {
+                    let owner = &self.cx.sigs.impls[implementation.0 as usize];
+                    owner.interface.as_ref().is_some_and(|(def, _)| {
+                        matches!(def, Def::Item(trait_id) if self.cx.sigs.interface_fns
+                            .get(trait_id).is_some_and(|methods| methods.iter().any(|name| name == "lend")))
+                    })
+                }),
+            Kind::Param(_) | Kind::Associated(..) => !self.bound_methods(pointee, "lend").is_empty(),
+            Kind::Unknown | Kind::Error | Kind::Var(_) => true,
+            _ => false,
+        };
+        if has_lend {
+            return None;
+        }
+        if !self.is_place(place) {
+            self.report(Diagnostic::new(
+                codes::NOT_A_PLACE,
+                "a shared lending scope requires a place",
+                place.span(),
+                "this expression does not name a place",
+            ));
+        }
+        let key = self.mk(Kind::ScopedIndex(statement.index(), lifetime));
+        let args = self.tys.mk_list(&[key, pointee]);
+        self.shared_lends.insert(statement.index(), place.index());
+        if let Some(block) = statement
+            .child(K::Block)
+            .map(|b| b.span())
+            .or(self.lexical_block)
+        {
+            self.lending_blocks.insert(statement.index(), block);
+        }
+        if let Some(key_pattern) = key_pattern {
+            let token = key_pattern.child(K::Ident)?;
+            self.named_scope_keys
+                .insert(token.index(), (statement.index(), lifetime));
+            self.pattern(key_pattern, key, Mode::Val);
+        }
+        let reference = self.mk(Kind::Adt(reference, args));
+        self.pattern(value_pattern, reference, Mode::Val);
+        Some(())
     }
 
     fn let_stmt(&mut self, s: Node<'r>) -> Ty {
@@ -1325,13 +1457,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn lower(&mut self, t: Node<'r>) -> Ty {
+        self.type_lowerer().ty(t)
+    }
+
+    fn type_lowerer(&mut self) -> Lower<'_, 'r, Types<'r>> {
         let self_ty = self.f.self_ty;
-        let mut lower = Lower {
+        Lower {
             heads: &self.cx.sigs.short_heads,
             reader: &self.cx.reader,
             interner: &mut self.tys,
             file: self.file,
             generics: &self.f.generics,
+            scoped_indices: Some(&self.named_scope_keys),
             self_ty,
             trait_context: self
                 .f
@@ -1347,8 +1484,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             aliases: &self.cx.sigs.aliases,
             expanding: Vec::new(),
             short_queries: vec![],
-        };
-        lower.ty(t)
+        }
     }
 
     // ---- places ----------------------------------------------------------
@@ -1436,6 +1572,32 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ));
             return;
         }
+        let mut base = place;
+        while matches!(
+            base.kind(),
+            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::WithPerms
+        ) && let Some(inner) = first_expr(base)
+        {
+            base = inner;
+        }
+        if matches!(base.kind(), K::MethodCall | K::CallExpr)
+            && let Some((_, selected, _)) = self
+                .calls
+                .iter()
+                .rev()
+                .find(|(node, _, _)| *node == base.index())
+            && self.cx.sigs.fns[selected.0 as usize].ret_mode == Mode::Shr
+        {
+            self.report(Diagnostic::new(
+                codes::NOT_MUTABLE,
+                format!(
+                    "a shared accessor yields a read-only place, so this place cannot be {doing}"
+                ),
+                e.span(),
+                "the accessor returns by `&`",
+            ));
+            return;
+        }
         let Some((decl, local)) = self.root(e) else {
             return;
         };
@@ -1504,6 +1666,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::ParenExpr if exprs(n).len() == 1 => {
                 self.result = result;
                 self.check(exprs(n)[0], exp)
+            }
+            K::UsingExpr if self.shared_lend(n).is_some() => {
+                let Some(block) = n.child(K::Block) else {
+                    return self.error_ty();
+                };
+                self.result = result;
+                self.block(block, exp, false)
             }
             K::IfExpr => self.if_expr(n, exp, result),
             K::MatchExpr => self.match_expr(n, exp, result),
@@ -2014,14 +2183,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
         (0..n).map(|_| self.fresh(VarKind::Any)).collect()
     }
 
-    /// Fresh variables for a function's generic parameters; a logical or
-    /// const one is not a type, and nothing is known of it here.
+    /// The runtime shape can determine an opaque index in the same
+    /// unification pass that determines its ordinary type arguments.
     fn instantiate(&mut self, f: &FnSig) -> Vec<Ty> {
         f.generics
             .iter()
-            .map(|g| match g.kind {
-                GenericKind::Type => self.fresh(VarKind::Any),
-                _ => self.unknown(),
+            .map(|g| {
+                if g.kind == GenericKind::Type || g.opaque_index.is_some() {
+                    self.fresh(VarKind::Any)
+                } else {
+                    self.unknown()
+                }
             })
             .collect()
     }
@@ -2057,7 +2229,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.report(d);
         }
         for (i, given) in given.into_iter().take(own).enumerate() {
-            if f.generics[offset + i].kind == GenericKind::Type {
+            if let Some(expected) = f.generics[offset + i].opaque_index {
+                arguments[offset + i] = self.type_lowerer().index_argument(given, expected);
+            } else if f.generics[offset + i].kind == GenericKind::Type {
                 arguments[offset + i] = if is_type_node(given.kind()) {
                     self.lower(given)
                 } else {
@@ -3459,7 +3633,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Str => !ordered,
             Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) | Kind::Param(_) => true,
             Kind::Std(Std::Ptr, _) => true,
-            Kind::Associated(..) => false,
+            Kind::Associated(..) | Kind::ScopedIndex(..) => false,
             Kind::Tuple(l) => self
                 .tys
                 .list(l)
@@ -3743,7 +3917,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 ty: lt,
                 why: self.why(l.span(), Reason::Said("the place assigned")),
             };
-            self.check(r, Some(&exp));
+            let assigned = self.check(r, Some(&exp));
+            if !self.lending_blocks.is_empty() {
+                let mut root = l;
+                while matches!(root.kind(), K::FieldExpr | K::ParenExpr | K::IndexExpr)
+                    && let Some(base) = first_expr(root)
+                {
+                    root = base;
+                }
+                if root.kind() == K::PathExpr
+                    && let Some(Def::Local(local)) = last_segment(root)
+                        .and_then(|token| self.cx.reader.def(self.file, token.index()))
+                {
+                    let destination = self.cx.reader.tree(self.file).node(local.decl).span().start;
+                    self.reject_escaping_index(assigned, destination, false, r.span());
+                }
+            }
         } else {
             // `a op= b` is defined where `a op b` is
             self.operands(&op, span, (l.span(), "the place assigned"), lt, r);

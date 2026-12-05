@@ -321,6 +321,243 @@ private def targetIdentity (width : Nat) (fixed : Bool) (both : Bool := false) :
         (.seq (letv "answer" u32 (.instance (.function "get_generic" [valueTy] []) [.shr (.loc "x")] [] []))
           (.ret (mv "answer") [])))}] }
 
+private def indexedBox (key : String) : Ty := .apply "Keyed" [u32] [.const key]
+
+private def keyed : GenericStructDecl := {
+  parameters := [{name := "T"}], indices := ["key"],
+  definition := {name := "Keyed", fields := [("value", .param "T")], plain := true} }
+
+private def indexedRead (matching : Bool) : Program :=
+  let ty := indexedBox (if matching then "left" else "right")
+  let read : FnDecl := {
+    name := "read"
+    params := [{name := "box", mode := .shr, ty := indexedBox "left"}]
+    ret := u32
+    body := some (.ret (.copy (.field "box" "value")) []) }
+  let main : FnDecl := {
+    name := "main"
+    ret := u32
+    body := some (blk [
+      letv "box" ty (.construct ty [("value", .nat 42)]),
+      letv "other" (indexedBox "extra") (.construct (indexedBox "extra") [("value", .nat 0)]),
+      letv "answer" u32 (.call "read" [.shr (.loc "box")] [] []),
+      .ret (mv "answer") []]) }
+  {genericStructs := [keyed], fns := [read, main]}
+
+private def indexedEnum : Program :=
+  let ty : Ty := .apply "Tagged" [u32] [.const "key"]
+  { genericEnums := [{
+      parameters := [{name := "T"}], indices := ["key"]
+      definition := {name := "Tagged", variants := [("Some", [.param "T"])], plain := true} }]
+    fns := [{
+      name := "main", ret := u32
+      body := some (blk [
+        letv "item" ty (.variant ty "Some" [.nat 42]),
+        .caseE (mv "item") (.cons "Some" ["value"] (.ret (mv "value") []) .nil)]) }] }
+
+private def indexedFunction (matching : Bool) : Program :=
+  let value : Ty := .apply "Keyed" [.param "T"] [tv "key"]
+  let argument := indexedBox (if matching then "call-key" else "other-key")
+  let result := indexedBox "call-key"
+  { genericStructs := [keyed]
+    genericFns := [{
+      parameters := [{name := "T"}]
+      definition := {
+        name := "forward"
+        lparams := ["key"]
+        params := [{name := "input", mode := .val, ty := value}]
+        ret := value
+        body := some (.ret (mv "input") []) } }]
+    fns := [{
+      name := "main", ret := u32
+      body := some (blk [
+        letv "source" argument (.construct argument [("value", .nat 42)]),
+        letv "answer" result (.instance (.function "forward" [u32] [.const "call-key"])
+          [.val (mv "source")] [] []),
+        .ret (.copy (.field "answer" "value")) []]) }] }
+
+private def sharedLifetime (wrongKey : Bool) (escape : Bool := false) : Program :=
+  let key := tv "k"
+  let refTy := Ty.indexed "LibraryRef" [key]
+  let alive := Ty.perm "Token" (.app (.const "std::lifetime::exclusive contribution") key)
+  let held := [{ name := "place", mode := Mode.shr, ty := u32 }]
+  let begin : FnDecl := {
+    name := "scope_begin", trusted := some "Lend held", intrinsic := some .beginSharedLifetime
+    params := held, lresults := ["k"], ret := refTy, gives := [("alive",alive)] }
+  let finish : FnDecl := {
+    name := "scope_finish", trusted := some "End", intrinsic := some .endSharedLifetime
+    params := held, lparams := ["k"], needs := [{name := "alive", mode := .val, ty := alive}] }
+  let read : FnDecl := {
+    name := "read_ref", trusted := some "Read", intrinsic := some .readSharedRef
+    params := [{name := "r", mode := .val, ty := refTy}], lparams := ["k"],
+    needs := [{name := "alive", mode := .shr, ty := alive}], ret := u32 }
+  { structs := [{
+      name := "LibraryRef", sharedReference := true, copy := true, plain := true
+      fields := [("pointer",.ptr u32)]}]
+    scopes := [(begin.name, finish.name)]
+    perms := [("Token",true)]
+    fns := [begin,finish,read,{
+      name := "main", ret := u32
+      body := some (blk [
+        letv "x" u32 (.use (.nat 42)), letv "y" u32 (.use (.nat 7)),
+        .hold "held_x" .shr (.loc "x"), .enter "r" begin.name "held_x" ["alive"],
+        .hold "held_y" .shr (.loc "y"), .enter "s" begin.name "held_y" ["other_alive"],
+        letv "answer" u32 (.call read.name [.val (cp "r")] [.shr (if wrongKey then "other_alive" else "alive")] []),
+        letv "uy" .unit (.call finish.name [.shr (.loc "held_y")] [.own "other_alive"] []),
+        if escape then .skip else .end_ "s",
+        .release "held_y",
+        .end_ "r",
+        letv "ux" .unit (.call finish.name [.shr (.loc "held_x")] [.own "alive"] []),
+        .release "held_x",
+        .ret (mv "answer") []]) }] }
+
+private def genericSharedLifetime (wrongKey : Bool) : Program :=
+  let scalar := Ty.param "T"
+  let key := tv "k"
+  let refTy := Ty.apply "LibraryRef" [scalar] [key]
+  let alive := Ty.perm "Token" (.app (.const "std::lifetime::exclusive contribution") key)
+  let held := [{ name := "place", mode := Mode.shr, ty := scalar }]
+  let begin : FnDecl := {
+    name := "scope_begin", trusted := some "Lend held", intrinsic := some .beginSharedLifetime
+    params := held, lresults := ["k"], ret := refTy, gives := [("alive",alive)] }
+  let finish : FnDecl := {
+    name := "scope_finish", trusted := some "End", intrinsic := some .endSharedLifetime
+    params := held, lparams := ["k"], needs := [{name := "alive", mode := .val, ty := alive}] }
+  let read : FnDecl := {
+    name := "read_ref", trusted := some "Read", intrinsic := some .readSharedRef
+    params := [{name := "r", mode := .val, ty := refTy}], lparams := ["k"],
+    needs := [{name := "alive", mode := .shr, ty := alive}], ret := scalar }
+  let start := CallTarget.function begin.name [u32] []
+  let endX := CallTarget.function finish.name [u32] [tv "leftKey"]
+  let endY := CallTarget.function finish.name [u32] [tv "rightKey"]
+  let nested := Ty.apply "Slot" [Ty.apply "LibraryRef" [u32] [tv "leftKey"]] []
+  { genericStructs := [{
+      parameters := [{name := "T", discard := false}], indices := ["k"]
+      definition := {
+        name := "LibraryRef", sharedReference := true, copy := true, plain := true
+        fields := [("pointer",.ptr scalar)] }},
+      { parameters := [{name := "T"}], definition := {name := "Slot", plain := true, fields := [("value", scalar)]} }]
+    genericFns := [
+      {parameters := [{name := "T", discard := false}], definition := begin},
+      {parameters := [{name := "T", discard := false}], definition := finish},
+      {parameters := [{name := "T", copy := true}], definition := read}]
+    scopes := [(begin.name, finish.name)]
+    perms := [("Token",true)]
+    fns := [{
+      name := "main", ret := u32
+      body := some (blk [
+        letv "x" u32 (.use (.nat 42)), letv "y" u32 (.use (.nat 7)),
+        .hold "held_x" .shr (.loc "x"), .enterInstance "r" start endX "held_x" ["leftKey","alive"],
+        .hold "held_y" .shr (.loc "y"), .enterInstance "s" start endY "held_y" ["rightKey","other_alive"],
+        letv "holder" nested (.construct nested [("value",cp "r")]),
+        letv "answer" u32 (.instance (.function read.name [u32] [tv "leftKey"])
+          [.val (.copy (.field "holder" "value"))] [.shr (if wrongKey then "other_alive" else "alive")] []),
+        .end_ "s",
+        letv "uy" .unit (.instance endY [.shr (.loc "held_y")] [.own "other_alive"] []),
+        .release "held_y",
+        .drop (.loc "holder"), .end_ "holder", .end_ "r",
+        letv "ux" .unit (.instance endX [.shr (.loc "held_x")] [.own "alive"] []),
+        .release "held_x",
+        .ret (mv "answer") []]) }] }
+
+private def sharedAccessor (releaseFirst : Bool) : Program :=
+  let prog := genericSharedLifetime false
+  let scalar := Ty.param "T"
+  let key := tv "k"
+  let borrowed := Ty.perm "Token" (.app (.const "std::lifetime::exclusive contribution") key)
+  let accessor : GenericFnDecl := {
+    parameters := [{name := "T", discard := false}]
+    definition := {
+      name := "borrow_ref", trusted := some "Read yields a shared place", intrinsic := some .borrowSharedRef
+      lparams := ["k"], params := [{name := "r",mode := .val,ty := .apply "LibraryRef" [scalar] [key]}]
+      needs := [{name := "alive",mode := .shr,ty := borrowed}], retMode := .shr, ret := scalar } }
+  let cell := Ty.named "Cell"
+  let start := CallTarget.function "scope_begin" [cell] []
+  let finish := CallTarget.function "scope_finish" [cell] [tv "key"]
+  let read := CallTarget.function "borrow_ref" [cell] [tv "key"]
+  { prog with
+    structs := [{name := "Cell", plain := true, fields := [("value",u32)]}]
+    genericFns := prog.genericFns ++ [accessor]
+    fns := [{
+      name := "main", ret := u32
+      body := some (blk [
+        letv "cell" cell (.struct "Cell" [("value",.nat 42)]),
+        .hold "loan" .shr (.loc "cell"),
+        .enterInstance "r" start finish "loan" ["key","alive"],
+        .holdCallInstance "view" read [.val (cp "r")] [.shr "alive"] [],
+        letv "answer" u32 (.use (.copy (.field "view" "value"))),
+        if releaseFirst then .release "view" else .skip,
+        .end_ "r",
+        letv "closed" .unit (.instance finish [.shr (.loc "loan")] [.own "alive"] []),
+        if releaseFirst then .skip else .release "view",
+        .release "loan",
+        .ret (mv "answer") []]) }] }
+
+private def sharedRange : Program :=
+  let prog := sharedAccessor true
+  let element := Ty.param "T"
+  let input := Ty.array element 2
+  let view := Ty.slice element
+  let key := tv "key"
+  let start := CallTarget.function "scope_begin" [view] []
+  let finish := CallTarget.function "scope_finish" [view] [key]
+  let read := CallTarget.function "borrow_ref" [view] [key]
+  let rangeLen : GenericFnDecl := {
+    parameters := [{name := "T"}]
+    definition := {
+      name := "range_len", ret := u32
+      params := [{name := "items", mode := .shr, ty := input}]
+      body := some (blk [
+        letv "hi" u32 (.use (.nat 2)),
+        .hold "range" .shr (.range (.loc "items") (.lit 1) (.loc "hi")),
+        .drop (.loc "hi"),
+        .assign (.loc "hi") (.use (.nat 1)),
+        .enterInstance "ref" start finish "range" ["key", "alive"],
+        .holdCallInstance "view" read [.val (cp "ref")] [.shr "alive"] [],
+        letv "size" u32 (.len (.loc "view")),
+        .release "view", .end_ "ref",
+        letv "closed" .unit (.instance finish [.shr (.loc "range")] [.own "alive"] []),
+        .release "range",
+        .ret (mv "size") []]) } }
+  { prog with
+    structs := [], genericFns := prog.genericFns ++ [rangeLen]
+    fns := [{name := "main", ret := u32, body := some (blk [
+      letv "array" (.array u32 2) (.array [.nat 41, .nat 42]),
+      letv "size" u32 (.instance (.function "range_len" [u32] []) [.shr (.loc "array")] [] []),
+      .ret (mv "size") []])}] }
+
+private def indexedPermission (matching : Bool) : Program := {
+  perms := [("Own", true)]
+  genericStructs := [{
+    indices := ["key"]
+    definition := {
+      name := "TaggedToken"
+      fields := [("stamp", u32), ("own", .perm "Own" (tv "key"))]
+      invariants := [eq (tv "key") (.nat 7)] } }]
+  fns := [{
+    name := "exchange", lparams := ["stamp", "other"],
+    needs := [{name := "token", mode := .val, ty := .perm "Own" (tv (if matching then "stamp" else "other"))}],
+    needsP := [eq (tv "stamp") (.nat 7)],
+    gives := [("returned", .perm "Own" (tv "stamp"))],
+    body := some (blk [
+      .var "box" (.apply "TaggedToken" [] [tv "stamp"]),
+      .assign (.field "box" "stamp") (.use (.nat 42)),
+      .put (.field "box" "own") "token",
+      .pack "box",
+      letv "done" .unit (.call "touch" [.mut (.field "box" "stamp")] [] []),
+      .unpack "box",
+      .take "saved" (.field "box" "own"),
+      .end_ "box",
+      .ret .unit ["saved"]])},
+    {name := "touch", params := [{name := "stamp", mode := .mut, ty := u32}],
+      body := some (blk [.drop (.loc "stamp"), .assign (.loc "stamp") (.use (.nat 7)), retU])},
+    {name := "main", body := some retU}] }
+
+#guard (checkProgram (indexedPermission true)).isOk
+#guard match checkProgram (indexedPermission false) with
+  | .error e => e.startsWith "exchange: pack box: field own holds"
+  | .ok _ => false
+
 def tests : List Test := ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
@@ -429,6 +666,34 @@ def tests : List Test := ([32,64].flatMap fun width => [
     prog := discardParam false},
   {name := "generic struct fields substitute their ordinary parameter",rule := "core.check.instance",accept := true,
     prog := unwrapProgram,run := some (.returned "42")},
+  {name := "an indexed struct crosses a call with its key intact",rule := "core.check.call",
+    accept := true,prog := indexedRead true,run := some (.returned "42")},
+  {name := "a matching layout cannot substitute for the wrong key",rule := "core.check.call",
+    accept := false,prog := indexedRead false},
+  {name := "an indexed enum retains its ordinary payload",rule := "core.check.instance",
+    accept := true,prog := indexedEnum,run := some (.returned "42")},
+  {name := "a runtime generic function keeps its index at a call",rule := "core.check.instance",
+    accept := true,prog := indexedFunction true,run := some (.returned "42")},
+  {name := "an explicit runtime generic index rejects a different argument",rule := "core.check.instance",
+    accept := false,prog := indexedFunction false},
+  {name := "a validated shared reference binding reads the held place",rule := "life.alive-explicit",
+    accept := true,prog := sharedLifetime false,run := some (.returned "42")},
+  {name := "a validated shared reference binding rejects another lifetime",rule := "life.alive-explicit",
+    accept := false,prog := sharedLifetime true},
+  {name := "a shared reference cannot outlast its unnamed scope key",rule := "ops.using.key",
+    accept := false,prog := sharedLifetime false true},
+  {name := "a generic lending scope checks and runs under its own key",rule := "life.lend",
+    accept := true,prog := genericSharedLifetime false,run := some (.returned "42")},
+  {name := "generic lending cannot borrow a sibling scope token",rule := "life.alive-explicit",
+    accept := false,prog := genericSharedLifetime true},
+  { name := "a shared accessor reads a field of a non-Copy referent", rule := "life.alive-explicit",
+    accept := true, prog := sharedAccessor true, run := some (.returned "42") },
+  { name := "an accessor keeps the lifetime capability borrowed", rule := "core.check.hold", accept := false,
+    prog := sharedAccessor false },
+  { name := "lending a generic slice range keeps the bound read at hold", rule := "life.lend",
+    accept := true, prog := sharedRange, run := some (.returned "1") },
+  {name := "packing an indexed permission field rejects a different key",rule := "core.check.pack",
+    accept := false,prog := indexedPermission false},
   {name := "generic trait call dispatches through declared evidence",rule := "core.check.trait",accept := true,
     prog := dispatchProgram,run := some (.returned "65")},
   {name := "unused implementation has the exact trait contract",rule := "gen.trait.contract",accept := false,

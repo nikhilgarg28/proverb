@@ -166,8 +166,11 @@ partial def stmt : Stmt → String
   | .let_ h p => con "Let" [jstr h, term p]
   | .hold x m p => con "Hold" [jstr x, mode m, place p]
   | .holdCall x f args largs binds => con "HoldCall" [jstr x, jstr f, jarr (args.map arg), jarr (largs.map larg), strs binds]
+  | .holdCallInstance x f args largs binds => con "HoldCallInstance" [jstr x, target f, jarr (args.map arg), jarr (largs.map larg), strs binds]
   | .release x => con "Release" [jstr x]
   | .enter v f x binds => con "Enter" [jstr v, jstr f, jstr x, strs binds]
+  | .enterInstance v enter exit x binds =>
+      con "EnterInstance" [jstr v, target enter, target exit, jstr x, strs binds]
 /-- A chain of `seq` as a list. -/
 partial def flat : Stmt → List String
   | .seq a b => flat a ++ flat b
@@ -186,6 +189,12 @@ def linkage : Linkage → String
   | .c => jstr "C"
   | .exported name => jobj [("Export", jstr name)]
 
+def intrinsic : Intrinsic → String
+  | .readSharedRef => jstr "ReadSharedRef"
+  | .borrowSharedRef => jstr "BorrowSharedRef"
+  | .beginSharedLifetime => jstr "BeginSharedLifetime"
+  | .endSharedLifetime => jstr "EndSharedLifetime"
+
 def fnDecl (f : FnDecl) : String := jobj ([
   ("name", jstr f.name),
   ("params", jarr (f.params.map param)),
@@ -196,6 +205,8 @@ def fnDecl (f : FnDecl) : String := jobj ([
   ("gives", jarr (f.gives.map fun (k, t) => jarr [jstr k, ty t])),
   ("gives_p", jarr (f.givesP.map term)),
   ("body", jopt (f.body.map stmt))] ++
+  (f.trusted.toList.map fun reason => ("trusted",jstr reason)) ++
+  (f.intrinsic.toList.map fun binding => ("intrinsic",intrinsic binding)) ++
   (if f.lresults.isEmpty then [] else [("lresults", strs f.lresults)]) ++
   (if f.retMode == .val then [] else [("ret_mode", mode f.retMode)]) ++
   (f.typedPostcondition.toList.map fun p => ("typed_postcondition", jobj ([
@@ -225,6 +236,7 @@ def structDecl (d : StructDecl) : String := jobj ([
   ("fields",jarr (d.fields.map fun (n,t) => jarr [jstr n,ty t])),
   ("copy",jbool d.copy),("plain",jbool d.plain),("linear",jbool d.linear),
   ("invariants",jarr (d.invariants.map term))] ++
+  (if d.sharedReference then [("representation",jstr "SharedReference")] else []) ++
   modelOriginFields d.modelOrigin)
 
 def enumDecl (d : EnumDecl) : String := jobj ([
@@ -270,6 +282,7 @@ def program (p : Program) : String := jobj ([
     ("name", jstr d.name),
     ("fields", jarr (d.fields.map fun (f, t) => jarr [jstr f, ty t])),
     ("copy", jbool d.copy), ("plain", jbool d.plain), ("linear", jbool d.linear), ("invariants", jarr (d.invariants.map term))] ++
+    (if d.sharedReference then [("representation",jstr "SharedReference")] else []) ++
     modelOriginFields d.modelOrigin ++
     (if d.linkage == .internal then [] else [("linkage", linkage d.linkage)])))),
   ("enums", jarr (p.enums.map fun d => jobj ([

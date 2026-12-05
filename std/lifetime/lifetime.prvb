@@ -1,5 +1,39 @@
 // Lifetimes (chapter 10 of the specification).
 //
-// Still to be written here: `Lifetime`, `Ref`, `RefMut`, `Lent`, `Scope`,
-// `Alive` and `Dead`, and the rules of `life.rules`. Until then the compiler
-// finds these names here with no declaration (`issues/compiler-reads-std.md`).
+use std::class::{Copy, Logical};
+use std::logical::Nat;
+use std::mem::Ptr;
+
+// The key's representation is private. Freshness belongs to the rule New.
+#[derive(Logical, Copy)]
+pub struct Lifetime { key: Nat }
+
+#[derive(Copy)]
+pub struct Ref<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
+
+// A sealed view of the exclusive Token contribution for this lifetime.
+pub perm Alive(k: Lifetime);
+
+trusted "Read copies the referent while its lifetime is alive"
+fn read<k: Lifetime, T: Copy>(r: Ref<k, T>) -> T
+    needs(&Alive(k));
+
+impl<k: Lifetime, T: Copy> Ref<k, T> {
+    pub fn get(self) -> T needs(&Alive(k)) { read(self) }
+}
+
+impl<k: Lifetime, T: ?Discard> Ref<k, T> {
+    pub trusted "Read gives a shared place while the lifetime is alive"
+    fn deref(self) -> &T needs(&Alive(k));
+}
+
+// Compiler-selected runtime bindings for the shared, held lending rule.
+trusted "Lend held borrows the place and supplies a fresh lifetime"
+fn begin_shared<T: ?Discard>(place: &T) -> (key: Lifetime, reference: Ref<key, T>)
+    gives(alive: Alive(key));
+
+trusted "End consumes the capability before the place is released"
+fn end_shared<k: Lifetime, T: ?Discard>(place: &T) needs(alive: Alive(k));
+
+// Remaining declarations: RefMut, Lent, Scope, Dead and the
+// rules of life.rules.

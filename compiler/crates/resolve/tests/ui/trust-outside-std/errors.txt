@@ -1,0 +1,6 @@
+error[P0115]: a trusted declaration outside a C import is allowed only in `std`
+ --> app/main.prvb:1:1
+  |
+1 | trusted "no implementation" fn fake() -> u32;
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ trusted declaration
+

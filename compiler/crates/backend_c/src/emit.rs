@@ -37,11 +37,19 @@ impl Emit<'_> {
             Place::Local(id) => self.local(id),
             Place::Deref(id) => format!("(*({}))", self.local(id)),
             Place::Element(id, ix) => format!("{}.data[{}]", self.local(id), self.index(ix)),
-            Place::Field(id, f) => {
-                let Type::Struct(s) = self.p.types[self.f.locals[id.0].ty.0] else {
+            Place::DerefElement(id, ix) => {
+                format!("{}.data[{}]", self.place(Place::Deref(id)), self.index(ix))
+            }
+            Place::Field(id, f) | Place::DerefField(id, f) => {
+                let root = if matches!(p, Place::DerefField(..)) {
+                    Place::Deref(id)
+                } else {
+                    Place::Local(id)
+                };
+                let Type::Struct(s) = self.p.types[self.operand_ty(Operand::Read(root)).0] else {
                     unreachable!()
                 };
-                format!("{}.{}", self.local(id), field_name(self.p, s, f))
+                format!("{}.{}", self.place(root), field_name(self.p, s, f))
             }
         }
     }
@@ -271,8 +279,19 @@ impl Emit<'_> {
                 let f = &self.p.functions[id];
                 TypeId(self.p.types.iter().position(|t| matches!(t, Type::FnPtr(ps,r) if *r == f.result && ps == &f.params.iter().map(|p| (p.mode,f.locals[p.local.0].ty)).collect::<Vec<_>>())).unwrap())
             }
-            Operand::Read(Place::Field(id, field)) => {
-                let Type::Struct(s) = self.p.types[self.f.locals[id.0].ty.0] else {
+            Operand::Read(Place::DerefElement(id, _)) => {
+                match self.p.types[self.operand_ty(Operand::Read(Place::Deref(id))).0] {
+                    Type::Array(t, _) | Type::Slice(t) => t,
+                    _ => unreachable!(),
+                }
+            }
+            Operand::Read(Place::Field(id, field) | Place::DerefField(id, field)) => {
+                let root = if matches!(o, Operand::Read(Place::DerefField(..))) {
+                    Place::Deref(id)
+                } else {
+                    Place::Local(id)
+                };
+                let Type::Struct(s) = self.p.types[self.operand_ty(Operand::Read(root)).0] else {
                     unreachable!()
                 };
                 self.p.structs[s].fields[field].ty

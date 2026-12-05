@@ -44,9 +44,8 @@ gen-impl/identity-matches.accept.prvb: 7 left out
 gen-impl/two-types.accept.prvb: core accepts
 gen-instance/generic-struct.accept.prvb: core accepts
 gen-instance/index-tied-to-logical-parameter.accept.prvb: 7 left out
-gen-instance/same-key-meets-bound.accept.prvb: 2 left out
-gen-instance/two-keys-one-instance.accept.prvb: 2 left out
-gen-instance/unequal-keys-miss-bound.reject.prvb: 1 left out
+gen-instance/same-key-meets-bound.accept.prvb: core accepts
+gen-instance/two-keys-one-instance.accept.prvb: 1 left out
 gen-param/checked-once.accept.prvb: core accepts
 gen-recursion/growing-argument.reject.prvb: core rejects
 gen-recursion/interface-argument-grows.reject.prvb: core rejects
@@ -78,7 +77,7 @@ mod-prelude/prelude-names-need-no-import.accept.prvb: 1 left out
 mod-std/interface-for-primitive.accept.prvb: core accepts
 mod-std/primitive-method-needs-no-import.accept.prvb: 1 left out
 mod-vis/field-pub-module.accept.prvb: core accepts
-name-binding/alias-logical-bound.accept.prvb: 1 left out
+name-binding/alias-logical-bound.accept.prvb: core accepts
 name-binding/block-forward.accept.prvb: core accepts
 name-binding/class-alias-identity.accept.prvb: 1 left out
 name-binding/constant-pattern.accept.prvb: 2 left out
@@ -95,7 +94,7 @@ name-binding/interface-declared-members.accept.prvb: core accepts
 name-binding/interface-inherited.accept.prvb: core accepts
 name-binding/let-initializer-outer.accept.prvb: core accepts
 name-binding/local-pattern.accept.prvb: 2 left out
-name-binding/logical-index-namespace.accept.prvb: 1 left out
+name-binding/logical-index-namespace.accept.prvb: core accepts
 name-binding/module-and-member.accept.prvb: core accepts
 name-binding/module-value-coexist.accept.prvb: core accepts
 name-binding/namespace-coexist.accept.prvb: core accepts
@@ -123,9 +122,8 @@ ops-precedence/subtraction-groups-left.reject.prvb: core rejects
 ops-proved/index-by-test.accept.prvb: core accepts
 ops-split/divide-without-fact.reject.prvb: core rejects
 ops-split/index-without-fact.reject.prvb: core rejects
-ops-using/token-borrowed-by-helper.accept.prvb: 2 left out
-ops-using/token-hidden-in-struct.reject.prvb: 2 left out
-ops-using/token-to-helper.reject.prvb: 2 left out
+ops-using/token-hidden-in-struct.reject.prvb: 3 left out
+ops-using/token-to-helper.reject.prvb: 3 left out
 ops-using/using-block-value.accept.prvb: 1 left out
 ops-using/using-early-return.accept.prvb: 1 left out
 ops-using/using-enter-called.reject.prvb: 1 left out

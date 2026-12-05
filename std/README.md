@@ -12,9 +12,10 @@ names need no import is the table of `mod.prelude`.
 | `class` | `Drop`. `Copy`, `Discard` and `Logical` are declared by `mod.std.builtin` |
 | `cmp`, `clone` | The comparison traits and `Ordering`, and `Clone` (`gen.std`) |
 | `logical` | `Model`, and the logic functions on `Nat` that the integer methods are stated with. `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final` are declared by `mod.std.builtin` |
+| `lifetime` | Opaque `Lifetime`, shared `Ref`, borrowed `Alive`, copy reads and shared accessors |
 | `ops` | `assert` |
 | `prim` | The methods of the integer types, one file per type |
-| `mem`, `alloc`, `vec`, `boxed`, `text`, `iter`, `lifetime`, `hash`, `fmt`, `perm` | Nothing yet: a file that says what the module will declare |
+| `mem`, `alloc`, `vec`, `boxed`, `text`, `iter`, `hash`, `fmt`, `perm` | Nothing yet: a file that says what the module will declare |
 
 `Ptr`, `size_of` and `align_of` in `mem` are declared by
 `mod.std.builtin`. What the other modules will declare waits on the
@@ -41,6 +42,28 @@ programs import them from where they will be.
 - **Checked.** `cargo test -p proverb-types` parses, resolves and type
   checks the package, and fails on any error; `cargo test -p
   proverb-resolve` fails if a name of the prelude is missing.
+
+Referenced std free functions and shared reference methods with implemented
+source bodies enter the same elaboration and Core checks as user functions.
+A declaration with a pending body cannot supply code.
+
+```proverb
+fn read_held(n: &u32) -> u32 {
+    using r = n.lend();
+    r.get()
+}
+```
+
+A helper that reads a reference writes `needs(&Alive(k))`. A lending scope
+can supply that borrowed capability and consumes it during cleanup. The
+reference can move through generic helpers and aggregates within the
+scope. `r.deref()` yields a read-only place, including for a non-Copy
+referent or a slice. An alias such as `let view = &r.deref();` borrows the
+capability for as long as the alias is in scope. Both build profiles erase
+the capability and key. Use
+`proverb build --trust-report assumptions.json` to inspect the trusted
+declarations used by the build. The [lifetime task](../issues/std-lifetime-build.md)
+tracks the rest of the library.
 
 ## Type/numeric reconciliation status
 

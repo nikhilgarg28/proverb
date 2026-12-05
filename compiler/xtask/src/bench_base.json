@@ -87,6 +87,7 @@
  "fns": [
   {
    "name": "alloc",
+      "trusted": "benchmark fixture runtime binding",
    "params": [],
    "lparams": [],
    "needs": [],
@@ -114,6 +115,7 @@
   },
   {
    "name": "init",
+      "trusted": "benchmark fixture runtime binding",
    "params": [
     {
      "name": "p",
@@ -181,6 +183,7 @@
   },
   {
    "name": "read",
+      "trusted": "benchmark fixture runtime binding",
    "params": [
     {
      "name": "p",
@@ -251,6 +254,7 @@
   },
   {
    "name": "take",
+      "trusted": "benchmark fixture runtime binding",
    "params": [
     {
      "name": "p",
@@ -489,6 +493,7 @@
   },
   {
    "name": "free",
+      "trusted": "benchmark fixture runtime binding",
    "params": [
     {
      "name": "p",
@@ -523,6 +528,7 @@
   },
   {
    "name": "mint",
+      "trusted": "benchmark fixture runtime binding",
    "params": [],
    "lparams": [],
    "needs": [],
@@ -536,6 +542,7 @@
   },
   {
    "name": "redeem",
+      "trusted": "benchmark fixture runtime binding",
    "params": [
     {
      "name": "t",

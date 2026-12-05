@@ -169,6 +169,8 @@ fn fixture(generic: bool) -> (crate::Program, FnDecl, Vec<TypeParameter>) {
     );
     let f = FnDecl {
         name: "finish".into(),
+        trusted: None,
+        intrinsic: None,
         linkage: Default::default(),
         params: inputs,
         lparams: vec![],

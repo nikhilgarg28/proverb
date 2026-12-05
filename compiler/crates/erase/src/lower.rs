@@ -126,28 +126,36 @@ impl<'a, 'p> Lower<'a, 'p> {
             .ok_or_else(|| Error::new("type missing from runtime declarations"))
     }
     fn place(&self, p: &c::Place) -> Result<Place> {
-        if let Some(Binding::Alias(alias)) = self.env.get(p.root()) {
+        if !p.is_static()
+            && let Some(Binding::Alias(alias)) = self.env.get(p.root())
+        {
             if matches!(p, c::Place::Loc(_)) {
                 return Ok(*alias);
             }
-            if let Place::Local(id) = alias {
-                return match p {
-                    c::Place::Field(_, name) => {
-                        let Type::Struct(si) = self.node(self.locals[id.0].ty) else {
-                            return Err(Error::new("field of a non-struct hold"));
-                        };
-                        let fi = self.checked.program.structs[*si]
-                            .fields
-                            .iter()
-                            .position(|f| f.name == *name)
-                            .ok_or_else(|| Error::new("missing held field"))?;
-                        Ok(Place::Field(*id, fi))
-                    }
-                    c::Place::Elem(_, ix) => Ok(Place::Element(*id, self.index(ix)?)),
-                    _ => Err(Error::new("this projection of a hold is not implemented")),
-                };
-            }
-            return Err(Error::new("this projection of a hold is not implemented"));
+            return match (*alias, p) {
+                (Place::Local(id) | Place::Deref(id), c::Place::Field(_, name)) => {
+                    let Type::Struct(shape) = self.node(self.place_ty(*alias)) else {
+                        return Err(Error::new("field of a non-struct hold"));
+                    };
+                    let field = self.checked.program.structs[*shape]
+                        .fields
+                        .iter()
+                        .position(|field| field.name == *name)
+                        .ok_or_else(|| Error::new("missing held field"))?;
+                    Ok(if matches!(alias, Place::Deref(_)) {
+                        Place::DerefField(id, field)
+                    } else {
+                        Place::Field(id, field)
+                    })
+                }
+                (Place::Local(id), c::Place::Elem(_, ix)) => {
+                    Ok(Place::Element(id, self.index(ix)?))
+                }
+                (Place::Deref(id), c::Place::Elem(_, ix)) => {
+                    Ok(Place::DerefElement(id, self.index(ix)?))
+                }
+                _ => Err(Error::new("this projection of a hold is not implemented")),
+            };
         }
         if p.is_static() {
             let i = self
@@ -184,8 +192,8 @@ impl<'a, 'p> Lower<'a, 'p> {
     fn borrow_place(&mut self, p: &c::Place) -> Result<Place> {
         let (base, lo, hi) = match p {
             c::Place::Range(root, lo, hi) => {
-                let id = self.local(root.name())?;
-                (Place::Local(id), self.index(lo)?, self.index(hi)?)
+                let base = self.place(&root.place())?;
+                (base, self.index(lo)?, self.index(hi)?)
             }
             c::Place::Stat(name)
                 if self
@@ -236,8 +244,17 @@ impl<'a, 'p> Lower<'a, 'p> {
                 Type::Pointer(t) | Type::Array(t, _) | Type::Slice(t) => *t,
                 _ => unreachable!(),
             },
-            Place::Field(id, f) => {
-                let Type::Struct(s) = self.node(self.locals[id.0].ty) else {
+            Place::DerefElement(id, _) => match self.node(self.place_ty(Place::Deref(id))) {
+                Type::Array(t, _) | Type::Slice(t) => *t,
+                _ => unreachable!(),
+            },
+            Place::Field(id, f) | Place::DerefField(id, f) => {
+                let owner = if matches!(p, Place::DerefField(..)) {
+                    self.place_ty(Place::Deref(id))
+                } else {
+                    self.locals[id.0].ty
+                };
+                let Type::Struct(s) = self.node(owner) else {
                     unreachable!()
                 };
                 self.checked.program.structs[*s].fields[f].ty
@@ -737,6 +754,31 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .source
                     .fn_(callee)
                     .ok_or_else(|| Error::new("unknown accessor"))?;
+                if f.intrinsic == Some(c::Intrinsic::BorrowSharedRef) {
+                    let pointee = self
+                        .checked
+                        .ty(&f.ret)?
+                        .ok_or_else(|| Error::new("a shared accessor requires a runtime place"))?;
+                    let pointer_ty = self.pointer_type(pointee);
+                    let [c::Arg::Val(reference)] = args.as_slice() else {
+                        return Err(Error::new(
+                            "a shared accessor requires one reference argument",
+                        ));
+                    };
+                    let reference = self.operand(reference)?;
+                    let value = if let Operand::Read(Place::Local(local)) = reference {
+                        Value::Use(Operand::Read(Place::Field(local, 0)))
+                    } else {
+                        let callee = self.checked.functions[callee.as_str()];
+                        Value::Call(callee, vec![Arg::Value(reference)])
+                    };
+                    let pointer = self.slot(name, pointer_ty);
+                    let statement = StmtId(self.statements.len());
+                    self.statements
+                        .push(Stmt::Assign(Place::Local(pointer), value));
+                    self.bind(name, Some(Binding::Alias(Place::Deref(pointer))));
+                    return Ok((statement, true));
+                }
                 if f.body.is_some() {
                     return Err(Error::new("defined accessors are not implemented"));
                 }
@@ -790,6 +832,21 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .source
                     .fn_(callee)
                     .ok_or_else(|| Error::new("unknown scope enter"))?;
+                if f.intrinsic == Some(c::Intrinsic::BeginSharedLifetime) {
+                    let place = self.place(&c::Place::Loc(held.clone()))?;
+                    let ty = self
+                        .checked
+                        .ty(&f.ret)?
+                        .ok_or_else(|| Error::new("missing shared reference layout"))?;
+                    let local = self.slot(name, ty);
+                    let callee = self.checked.functions[callee.as_str()];
+                    let statement = StmtId(self.statements.len());
+                    self.statements.push(Stmt::Assign(
+                        Place::Local(local),
+                        Value::Call(callee, vec![Arg::Shared(place)]),
+                    ));
+                    return Ok((statement, true));
+                }
                 if f.body.is_some()
                     || !(callee.starts_with("Lending.enter.")
                         || callee.starts_with("LendingMut.enter."))
@@ -803,6 +860,9 @@ impl<'a, 'p> Lower<'a, 'p> {
                 }
                 let id = self.slot(name, ty);
                 (Stmt::Assign(Place::Local(id), Value::Address(p)), true)
+            }
+            c::Stmt::EnterInstance(..) | c::Stmt::HoldCallInstance(..) => {
+                return Err(Error::new("a generic scope entry was not prepared"));
             }
             c::Stmt::Lend(name, target, _, _) => {
                 let p = Place::Local(self.local(target)?);
@@ -858,14 +918,83 @@ pub(super) fn function<'p>(
             params.push(Param { local, mode });
         }
     }
-    let result = checked
+    let mut result = checked
         .ty(&f.ret)?
         .ok_or_else(|| Error::new("logical runtime return"))?;
-    let body = f
-        .body
-        .as_ref()
-        .map(|b| l.stmt(b).map(|(s, _)| s))
-        .transpose()?;
+    let body = match f.intrinsic {
+        Some(c::Intrinsic::ReadSharedRef | c::Intrinsic::BorrowSharedRef) => {
+            let [reference] = params.as_slice() else {
+                return Err(Error::new("shared reference read requires one argument"));
+            };
+            let Type::Struct(shape) = l.node(l.locals[reference.local.0].ty) else {
+                return Err(Error::new(
+                    "shared reference read requires a reference layout",
+                ));
+            };
+            let [field] = checked.program.structs[*shape].fields.as_slice() else {
+                return Err(Error::new("shared reference read has the wrong layout"));
+            };
+            let pointer_ty = field.ty;
+            if l.node(pointer_ty) != &Type::Pointer(result) {
+                return Err(Error::new("shared reference read has the wrong pointee"));
+            }
+            let member = Place::Field(reference.local, 0);
+            if f.intrinsic == Some(c::Intrinsic::BorrowSharedRef) {
+                result = pointer_ty;
+                l.statements.push(Stmt::Return(Operand::Read(member)));
+                Some(StmtId(1))
+            } else {
+                let pointer = l.slot("$reference pointer", pointer_ty);
+                l.statements.push(Stmt::Assign(
+                    Place::Local(pointer),
+                    Value::Use(Operand::Read(member)),
+                ));
+                l.statements
+                    .push(Stmt::Return(Operand::Read(Place::Deref(pointer))));
+                l.statements.push(Stmt::Block(vec![StmtId(1), StmtId(2)]));
+                Some(StmtId(3))
+            }
+        }
+        Some(c::Intrinsic::EndSharedLifetime) => {
+            l.statements.push(Stmt::Return(Operand::Unit));
+            Some(StmtId(1))
+        }
+        Some(c::Intrinsic::BeginSharedLifetime) => {
+            let [held] = params.as_slice() else {
+                return Err(Error::new("shared lending requires one held argument"));
+            };
+            let Type::Struct(shape) = *l.node(result) else {
+                return Err(Error::new("shared lending requires a reference layout"));
+            };
+            let [field] = checked.program.structs[shape].fields.as_slice() else {
+                return Err(Error::new("shared lending has the wrong layout"));
+            };
+            let pointee = l.locals[held.local.0].ty;
+            if l.node(field.ty) != &Type::Pointer(pointee) {
+                return Err(Error::new("shared lending has the wrong pointee"));
+            }
+            let pointer = l.slot("$borrow pointer", field.ty);
+            let reference = l.slot("$reference", result);
+            l.statements.push(Stmt::Assign(
+                Place::Local(pointer),
+                Value::Address(Place::Local(held.local)),
+            ));
+            l.statements.push(Stmt::Assign(
+                Place::Local(reference),
+                Value::Struct(shape, vec![Operand::Read(Place::Local(pointer))]),
+            ));
+            l.statements
+                .push(Stmt::Return(Operand::Read(Place::Local(reference))));
+            l.statements
+                .push(Stmt::Block(vec![StmtId(1), StmtId(2), StmtId(3)]));
+            Some(StmtId(4))
+        }
+        None => f
+            .body
+            .as_ref()
+            .map(|b| l.stmt(b).map(|(s, _)| s))
+            .transpose()?,
+    };
     Ok((
         Function {
             name: f.name.clone(),

@@ -2,6 +2,133 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn runtime_lifetime_value_arguments_keep_their_binders() {
+    let source = include_str!("runtime-lifetime-parameters.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    assert!(
+        core.program
+            .generics
+            .structs
+            .iter()
+            .any(|s| { s.definition.name.ends_with("::lifetime::Ref") && s.indices == ["k"] })
+    );
+
+    for bad in [
+        source
+            .replace("fn use_index<k: Key>", "fn use_index<k: Key, other: Key>")
+            .replace("forward<k, u32>(y)", "forward<other, u32>(y)"),
+        source
+            .replace("fn use_index<k: Key>", "fn use_index<k: Key, other: Nat>")
+            .replace("forward<k, u32>(y)", "forward<other, u32>(y)"),
+    ] {
+        let resolved = resolve(PackageSource::from_example(&bad));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let diagnostics = proverb_types::check(&resolved, 1).render(&resolved);
+        assert!(diagnostics.contains("P0200"), "{bad}\n{diagnostics}");
+    }
+    let missing = source.replace(
+        "fn read_through_std<k: Key>(r: Shared<k, u32>) -> u32\n    needs(&Alive(k))",
+        "fn read_through_std<k: Key>(r: Shared<k, u32>) -> u32",
+    );
+    let (_, diagnostics) = elaborate(&missing);
+    assert!(
+        diagnostics.contains("P0224") && diagnostics.contains("no matching permission in scope"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn shared_scope_key_does_not_escape_and_held_place_cannot_change() {
+    use proverb_types::codes::USING_KEY_ESCAPE;
+    for text in [
+        "fn bad(n: u32) { let out; { using r = n.lend(); out = r; } }",
+        "fn bad(n: u32) { let out = using r = n.lend() { r }; }",
+        "fn bad(n: u32) { let out = { using r = n.lend(); r }; }",
+    ] {
+        let resolved = resolve(PackageSource::from_example(text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let errors = &checked.files[0].diags;
+        assert_eq!(errors.len(), 1, "{}", checked.render(&resolved));
+        assert_eq!(errors[0].code, USING_KEY_ESCAPE);
+        assert!(
+            checked
+                .render(&resolved)
+                .contains("this value carries a scope's lifetime outside that scope")
+        );
+    }
+    let (_, report) = elaborate("fn bad() { let mut n = 0u32; using r = n.lend(); n = 1; }");
+    assert!(report.contains("P0307"), "{report}");
+}
+
+#[test]
+fn logical_value_arguments_keep_their_binders() {
+    let source = include_str!("logical-value-parameters.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong_key = source.replace("key_is_kept<key>(other)", "key_is_kept<other>(other)");
+    let (_, diagnostics) = elaborate(&wrong_key);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+    let wrong_type = source.replace("key_is_kept<key>(other)", "key_is_kept<unused>(other)");
+    let (_, diagnostics) = elaborate(&wrong_type);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+
+#[test]
+fn standard_lifetime_is_an_opaque_logical_value_type() {
+    let source = include_str!("opaque-lifetime.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    assert!(core.program.structs.is_empty());
+
+    for (bad, expected) in [
+        ("logic fn forge(n: Nat) -> Lifetime { n }", "P0200"),
+        (
+            "#[derive(Logical, Copy)] struct Key { n: Nat }
+          logic fn wrong(k: Lifetime) -> Key { k }",
+            "P0200",
+        ),
+        ("fn bad(k: Lifetime) -> Lifetime { k }", "P0300"),
+    ] {
+        let (_, diagnostics) = elaborate(bad);
+        assert!(diagnostics.contains(expected), "{bad}\n{diagnostics}");
+    }
+}
+
+#[test]
+fn importing_a_pending_standard_function_cannot_supply_an_executable_body() {
+    let source = include_str!("source-std-functions.prvb").replace("entry(42)", "pending()");
+    let mut sources = PackageSource::from_example(&source);
+    sources
+        .iter_mut()
+        .find(|p| p.name == "std")
+        .unwrap()
+        .standard = true;
+    let resolved = resolve(sources);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let lowered = proverb_elab::elaborate(&resolved, &checked, 1);
+    let report = lowered.render(&resolved);
+    assert!(
+        report.contains("P0300") && report.contains("pending()"),
+        "{report}"
+    );
+    assert!(
+        lowered
+            .program
+            .fns
+            .iter()
+            .all(|f| !f.name.ends_with("::pending"))
+    );
+}
+
+#[test]
 fn explicit_models_use_the_resolved_place_and_current_version() {
     let source = include_str!("generic-explicit-model.prvb");
     let (core, diagnostics) = elaborate(source);

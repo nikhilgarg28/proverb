@@ -1,0 +1,166 @@
+# Compile the source lifetime library
+
+- **Kind:** task
+- **Status:** open
+- **Rules:** `types.logical.opaque`, `types.param.logical`, `perm.define`, `perm.index-eq`, `life.types`, `life.rules`, `mod.std.pending`, `mod.std.trusted`
+
+## Goal
+
+A normal source program can pass, borrow and return lifetime-indexed
+references and their required permissions through checked generic code.
+The source lifetime library is compiled with that program. Its keys and
+permissions erase in both build profiles.
+
+## Dependencies
+
+1. Compile referenced std source functions and allow explicit logical value
+   parameters in pure logical functions. Define opaque `Lifetime` in source
+   and check its identity in the kernel.
+2. Carry erased logical terms through runtime signatures, applications and
+   associated families. Implement indexed shape slots through the Core
+   checker, dictionary lowering and specialization. Checked source argument
+   equality and declaration identity precede selection of shared layouts.
+3. Check permission values at source. Lower named and type-selected permission
+   transfers from `needs` and `gives`, fields and calls. Keep multiplicity,
+   borrow modes and exact index equality when converting these uses into Core.
+   Ordinary permissions derive from `Token`. Coordinate the signature
+   determination rules with the RFC 0003 stream.
+4. Validate and emit the authorized trust declarations from std.
+   [The source spelling question](std-trusted-declarations.md) remains open.
+   Keep E8's accepted explicit trust marking in the Core. Preserve
+   [the freshness decision](lifetime-key-fresh.md): each execution of New
+   creates a distinct key. A new binder does not establish a distinct value.
+5. Assemble `Ref`, `RefMut`, `Lent`, `Alive` and `Dead` from the accepted
+   operations. Test mismatched keys, ended scopes, transfer and erasure
+   through both build profiles and every supported backend. Integrate
+   borrowing and cleanup according to the settled using decisions, including
+   E9 where it applies.
+
+## Log
+
+### 2026-12-04, initial foundation
+
+The compiler selects referenced ordinary std functions with source
+bodies, including their direct transitive free-function dependencies.
+An imported pending declaration is available for resolution. Calling it
+still fails elaboration. Explicit logical value parameters of pure free
+functions use checked binder identities, and the standard source now
+declares the opaque logical type `Lifetime`. The kernel checks a pure
+function polymorphic over a lifetime value. A Nat and a separately
+declared opaque type with the same private representation each fail to
+substitute for a lifetime. The new std path does not confer trust.
+
+The Rust rejection controls distinguish an opaque type from Nat and from a
+second opaque type, reject substituting an unrelated logical argument, and
+detect loss of a std function's transitive source dependency. Each check was
+weakened and restored. An imported but unreferenced std function stays outside
+the generated program. Calling a pending std declaration reports P0300.
+
+The normal driver checks the shipped opaque Lifetime declaration and builds
+the source-std fixture through C, Cranelift and LLVM. All backend and build-profile
+combinations return 42. The test harness also checks the C path with sanitizers.
+`perf/lifetime-foundations.json` measures the controlled baseline and head.
+A separate Lean term check verifies logical binder selection and rejects using
+an unrelated binder. The existing Core lifetime and permission tests remain
+the next stage's checks.
+
+The actual-kernel comparison checks 6,797 terms and rechecks 2,390 Rust
+accepts in Lean, with 356 direct contexts and zero disagreements.
+Core compares 890 fixed and 2,000 generated programs, eleven certificate
+families and 2,000 proof-search questions with zero disagreements.
+No decided litmus expectation changes.
+
+### 2026-12-04, indexed Core shapes
+
+Core retains logical indices as arguments to generic struct and enum shapes.
+A call checks those arguments even when two values have identical layouts.
+Packing and unpacking a struct substitutes its indices into permission
+fields and invariant terms. A field with the same name as an outer key does
+not capture it, including across a mutable borrow of the field.
+
+Both runtime strategies can share the physical layout of shapes whose fields,
+payloads and invariants are independent of the index binders. Core fixtures
+exercise this through C, Cranelift and LLVM. Dependent layout lowering,
+nested indexed ordinary arguments, indexed dispatch and models, and the
+source typing and elaboration of lifetime-indexed signatures remain open.
+The lifetime library still needs those pieces, source permission transfer,
+and the trusted declaration mechanism tracked above.
+
+### 2026-12-04, trusted source spelling approved
+
+The owner chose [the trusted declaration syntax](std-trusted-declarations.md).
+Implementation still needs to carry the reason and contract from the
+declaring standard package into the Core program and build report.
+
+### 2026-12-04, lifetime permission representation approved
+
+The owner chose a sealed wrapper over a `Token` for `Alive(k)`. The
+shared lifetime keeps one exclusive contribution. A read borrows that
+contribution, and the scope's end consumes it. The representation is
+private and introduces no other primitive permission.
+
+### 2026-12-04, scoped shared references
+
+Source can introduce a shared lifetime with `using r = place.lend()`, name
+the key with `using (k, r) = place.lend()`, or use a lending expression
+with a block result. The generic source `Ref::get` borrows the sealed
+`Alive(k)` contribution and calls the admitted read binding. A borrowed
+capability can be used repeatedly. Generated exits consume it before
+releasing the held place. The source rejects assignment of an indexed value
+outside the block; Core independently rejects carrying such a value past
+release. Both profiles erase the key and permission.
+
+The Lean Core model checks and runs the shared operations and nested
+values. It rejects the wrong token, including a token from a simultaneous
+scope. The Rust checker preserves logical slots through nested ordinary
+type arguments. Release specializes functions and retains dependent shape
+slots until runtime layout erasure. The source tests cover forwarding and
+storing a shared reference inside a generic aggregate, copy reads, named
+keys, nested scopes, early returns, and activation inside a generic body.
+The build report lists the admitted assumptions with their signatures and
+reasons.
+
+The shared path uses the compiler-selected std lending binding. Ordinary
+user-defined `Scope` implementations, accessor reads of non-Copy or
+unsized referents, projection and tuple lending remain work. The current
+`get` contract states the returned type and capability, with the referent
+model equality still pending. The Lean frontend comparison has no source
+model for the new lending and permission forms. The existing
+`name-binding/class-alias-identity` test uses a fully public logical
+`Key` in the position reserved for `Lifetime`. The earlier name-binding
+case stays as written; its unsupported type cannot produce a checked Core
+reference. Indexed aggregate definitions that trigger the conservative
+class termination check also remain outside the runnable slice.
+
+### 2026-12-04, read-only accessors through shared references
+
+The std `Ref::deref` declaration yields a shared place under
+`&Alive(k)`. Its held alias keeps the capability borrowed through release.
+Core rejects consuming the capability while the alias is in force.
+The Lean model independently checks and runs a field read from a non-Copy
+referent and rejects the wrong cleanup order. The source can use a named
+alias or a direct field projection. Generic source exercises both records
+and slices through the dictionary and specialization paths. Runtime
+projections address the referent in place, without copying its storage.
+
+The named alias can borrow an ordinary type or a slice. Projection that
+returns another first-class `Ref`, tuple lending, arbitrary user-defined
+`Scope` implementations, and referent model equality remain open.
+
+### 2026-12-04, shared range and text references in generic bodies
+
+Generic code can lend a slice range or a text literal. The development
+instance adapter keeps a slice descriptor in its own typed stack slot.
+The dictionary operation writes the descriptor when the place is held,
+and entry borrows that slot. Indices are evaluated once and no elements
+are copied. Different simultaneous ranges get distinct descriptors.
+Tests exercise nonempty and empty ranges with dynamic ends, a range of a
+borrowed slice and a text literal in both profiles on all three backends.
+
+The [shared reference model](shared-ref-model.md) decision tracks the
+relation required for the equality in `Ref::get`. The [projection API
+decision](shared-ref-projection-api.md) tracks projecting a first-class
+reference while keeping its key. The specified tuple split still needs
+runtime tuple and general scope support. The Lean frontend comparison
+still omits lifetime indexing and using; the independent Core model
+covers the admitted scope, capability and accessor rules.

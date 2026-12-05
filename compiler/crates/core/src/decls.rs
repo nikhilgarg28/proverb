@@ -8,9 +8,12 @@
 use crate::intern::{NONE, Name, Names};
 use crate::store::{G, Ops, Store, TermId, TyId, TyNode};
 use crate::syntax::{FnDecl, Linkage, Mode, Program, Term, Ty};
+use std::collections::BTreeMap;
 
 pub struct StructD {
     pub name: Name,
+    pub representation: crate::syntax::StructRepresentation,
+    pub slots: Vec<Name>,
     pub fields: Vec<(Name, G<TyId>)>,
     pub copy: bool,
     pub plain: bool,
@@ -31,6 +34,7 @@ pub struct StaticD {
 
 pub struct EnumD {
     pub name: Name,
+    pub slots: Vec<Name>,
     pub variants: Vec<(Name, Vec<G<TyId>>)>,
     pub copy: bool,
     pub plain: bool,
@@ -82,6 +86,7 @@ pub struct Sig {
     pub exit: Option<Name>,
     /// whether it implements `Scope::exit`
     pub is_exit: bool,
+    pub binds_shared_lifetime: bool,
 }
 
 impl Sig {
@@ -206,12 +211,13 @@ impl Table {
 
 impl<'p> Decls<'p> {
     pub fn new(prog: &'p Program) -> Decls<'p> {
-        Self::with_generic_evidence(prog, &[], &[])
+        Self::with_generic_evidence(prog, &[], &[], &BTreeMap::new())
     }
     pub(crate) fn with_generic_evidence(
         prog: &'p Program,
         abstract_types: &'p [crate::syntax::TypeParameter],
         discard_types: &'p [(String, bool)],
+        shape_slots: &BTreeMap<String, Vec<String>>,
     ) -> Decls<'p> {
         let mut names = Names::default();
         // about how many names the declarations have: each field and
@@ -252,6 +258,13 @@ impl<'p> Decls<'p> {
                     .collect();
                 StructD {
                     name: names.intern(&d.name),
+                    representation: d.representation,
+                    slots: shape_slots
+                        .get(&d.name)
+                        .into_iter()
+                        .flatten()
+                        .map(|slot| names.intern_owned(slot.clone()))
+                        .collect(),
                     holds_perm: fields.iter().any(|(_, t)| store.is_perm(t.0)),
                     fields,
                     copy: d.copy,
@@ -271,6 +284,12 @@ impl<'p> Decls<'p> {
             .iter()
             .map(|d| EnumD {
                 name: names.intern(&d.name),
+                slots: shape_slots
+                    .get(&d.name)
+                    .into_iter()
+                    .flatten()
+                    .map(|slot| names.intern_owned(slot.clone()))
+                    .collect(),
                 variants: d
                     .variants
                     .iter()
@@ -315,6 +334,8 @@ impl<'p> Decls<'p> {
                     .find(|(e, _)| *e == f.name)
                     .map(|(_, x)| names.intern(x));
                 Sig {
+                    binds_shared_lifetime: f.intrinsic
+                        == Some(crate::Intrinsic::BeginSharedLifetime),
                     name: names.intern(&f.name),
                     perm_param: params.iter().any(|p| store.is_perm(p.ty.0)),
                     params,

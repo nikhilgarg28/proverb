@@ -270,7 +270,7 @@ fn standing_noun(s: Standing) -> &'static str {
 }
 
 /// A body written `{ .. }`: to be written (`mod.std.pending`).
-pub(crate) fn to_come(block: Node<'_>) -> bool {
+pub fn to_come(block: Node<'_>) -> bool {
     let mut parts = block.children().filter(|c| !c.is_token());
     match (parts.next(), parts.next()) {
         (Some(s), None) => s
@@ -1660,6 +1660,31 @@ impl<'w> R<'w> {
     }
 
     fn function(&mut self, n: Node<'w>) {
+        if let Some(note) = n.child(Kind::TrustedNote)
+            && (self.w.in_std(self.f.module) || n.child(Kind::Block).is_none())
+        {
+            let err = if !self.w.in_std(self.f.module) {
+                Some("a trusted declaration outside a C import is allowed only in `std`")
+            } else if n.child(Kind::Block).is_some() {
+                Some("a trusted declaration ends in `;` and cannot have a body")
+            } else if !note
+                .child(Kind::Str)
+                .and_then(|reason| proverb_syntax::lex::string_value(self.text(reason)))
+                .is_some_and(|reason| !reason.trim().is_empty())
+            {
+                Some("a trusted declaration needs a nonempty reason")
+            } else {
+                None
+            };
+            if let Some(err) = err {
+                self.error(Diagnostic::new(
+                    codes::TRUSTED_DECLARATION,
+                    err,
+                    note.span(),
+                    "trusted declaration",
+                ));
+            }
+        }
         let mut results: Vec<Node<'w>> = Vec::new();
         for c in n.children() {
             match c.kind() {

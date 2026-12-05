@@ -60,19 +60,19 @@ def lifetimeDecls (n : String) (t : Ty) (outer : List String := []) : List Struc
       { name := s!"LendingMut_{n}", fields := [], plain := true },
       { name := s!"Ref_{n}", fields := [], copy := true, plain := true },
       { name := s!"RefMut_{n}", fields := [], plain := true } ],
-    [ { name := s!"lend.{n}", params := [⟨"x", .shr, t⟩], lparams := outer, retMode := .shr, ret := lending },
-      { name := s!"lend_mut.{n}", params := [⟨"x", .mut, t⟩], lparams := outer, retMode := .mut, ret := lendingMut },
-      { name := s!"Lending.enter.{n}", params := [⟨"self", .shr, lending⟩], lparams := outer, lresults := ["k"],
+    [ { name := s!"lend.{n}", trusted := some "view a held place for shared lending", params := [⟨"x", .shr, t⟩], lparams := outer, retMode := .shr, ret := lending },
+      { name := s!"lend_mut.{n}", trusted := some "view a held place for exclusive lending", params := [⟨"x", .mut, t⟩], lparams := outer, retMode := .mut, ret := lendingMut },
+      { name := s!"Lending.enter.{n}", trusted := some "lend the held shared place under a fresh lifetime", params := [⟨"self", .shr, lending⟩], lparams := outer, lresults := ["k"],
         ret := ref (tv "k"), gives := [("alive", alive (tv "k"))] },
-      { name := s!"Lending.exit.{n}", params := [⟨"self", .shr, lending⟩], lparams := "k" :: outer,
+      { name := s!"Lending.exit.{n}", trusted := some "end the lifetime before releasing the shared hold", params := [⟨"self", .shr, lending⟩], lparams := "k" :: outer,
         needs := [⟨"alive", .val, alive (tv "k")⟩] },
-      { name := s!"LendingMut.enter.{n}", params := [⟨"self", .shr, lendingMut⟩], lparams := outer, lresults := ["k"],
+      { name := s!"LendingMut.enter.{n}", trusted := some "lend the held exclusive place under a fresh lifetime", params := [⟨"self", .shr, lendingMut⟩], lparams := outer, lresults := ["k"],
         ret := refMut (tv "k"), gives := [("alive", alive (tv "k"))] },
-      { name := s!"LendingMut.exit.{n}", params := [⟨"self", .shr, lendingMut⟩], lparams := "k" :: outer,
+      { name := s!"LendingMut.exit.{n}", trusted := some "end the lifetime before releasing the exclusive hold", params := [⟨"self", .shr, lendingMut⟩], lparams := "k" :: outer,
         needs := [⟨"alive", .val, alive (tv "k")⟩] },
-      { name := s!"Ref.deref.{n}", params := [⟨"r", .val, ref (tv "k")⟩], lparams := "k" :: outer,
+      { name := s!"Ref.deref.{n}", trusted := some "read the referent while the shared lifetime is alive", params := [⟨"r", .val, ref (tv "k")⟩], lparams := "k" :: outer,
         needs := [⟨"a", .shr, alive (tv "k")⟩], retMode := .shr, ret := t },
-      { name := s!"RefMut.deref.{n}", params := [⟨"r", .val, refMut (tv "k")⟩], lparams := "k" :: outer,
+      { name := s!"RefMut.deref.{n}", trusted := some "open the referent while the exclusive lifetime is alive", params := [⟨"r", .val, refMut (tv "k")⟩], lparams := "k" :: outer,
         needs := [⟨"a", .shr, alive (tv "k")⟩], retMode := .mut, ret := t } ] )
 
 def scopesFor (n : String) : List (String × String) :=
@@ -118,12 +118,12 @@ def base : Program := {
   perms := [("PointsTo", true), ("Uninit", true), ("Alive", true)],
   scopes := scopesFor "u32" ++ scopesFor "Ticket",
   fns := lifeU32.2 ++ lifeTicket.2 ++ [assertFn,
-    { name := "alloc", ret := ptrT, gives := [("u", Uninit (tv "result"))] },
-    { name := "init", params := [⟨"p", .val, ptrT⟩, ⟨"x", .val, u32⟩],
+    { name := "alloc", trusted := some "allocate an uninitialized cell", ret := ptrT, gives := [("u", Uninit (tv "result"))] },
+    { name := "init", trusted := some "initialize an owned cell", params := [⟨"p", .val, ptrT⟩, ⟨"x", .val, u32⟩],
       needs := [⟨"u", .val, Uninit (tv "p")⟩], gives := [("pt", PointsTo (tv "p"))], givesP := [eq ((tv "pt").proj "value") (tv "x")] },
-    { name := "read", params := [⟨"p", .val, ptrT⟩],
+    { name := "read", trusted := some "read an initialized cell under its permission", params := [⟨"p", .val, ptrT⟩],
       needs := [⟨"pt", .shr, PointsTo (tv "p")⟩], ret := u32, givesP := [eq (tv "result") ((tv "pt").proj "value")] },
-    { name := "take", params := [⟨"p", .val, ptrT⟩],
+    { name := "take", trusted := some "take the value from an owned initialized cell", params := [⟨"p", .val, ptrT⟩],
       needs := [⟨"pt", .val, PointsTo (tv "p")⟩],
       ret := u32, gives := [("u", Uninit (tv "p"))], givesP := [eq (tv "result") ((tv "pt").proj "value")] },
     -- reads through a reference of any lifetime, given that lifetime's token
@@ -135,9 +135,9 @@ def base : Program := {
       ret := refT "u32" (tv "k"), body := some (.ret (.move (.loc "r")) []) },
     -- returns its argument; its contract says nothing, so the result is unknown to the checker
     { name := "opaque", params := [⟨"x", .val, u32⟩], ret := u32, body := some (.ret (.move (.loc "x")) []) },
-    { name := "free", params := [⟨"p", .val, ptrT⟩], needs := [⟨"u", .val, Uninit (tv "p")⟩] },
-    { name := "mint", ret := Ticket },
-    { name := "redeem", params := [⟨"t", .val, Ticket⟩] } ] }
+    { name := "free", trusted := some "free an owned uninitialized cell", params := [⟨"p", .val, ptrT⟩], needs := [⟨"u", .val, Uninit (tv "p")⟩] },
+    { name := "mint", trusted := some "test ledger creates one ticket", ret := Ticket },
+    { name := "redeem", trusted := some "test ledger consumes one ticket", params := [⟨"t", .val, Ticket⟩] } ] }
 
 def withFns (fs : List FnDecl) : Program := { base with fns := base.fns ++ fs }
 def mainFn (ret : Ty) (body : List Stmt) : FnDecl := { name := "main", ret := ret, body := some (blk body) }
@@ -769,7 +769,7 @@ def staticTests : List Test := [
 ]
 
 /-- Takes a lifetime's token by value; a trusted declaration. -/
-def consumeFn : FnDecl := { name := "consume", lparams := ["k"], needs := [⟨"t", .val, .perm "Alive" (tv "k")⟩] }
+def consumeFn : FnDecl := { name := "consume", trusted := some "test primitive consumes its declared permission", lparams := ["k"], needs := [⟨"t", .val, .perm "Alive" (tv "k")⟩] }
 
 def scopeTests : List Test := [
   { name := "a scope entered on a place held by &mut", rule := "core.check.enter", accept := false,
@@ -811,7 +811,7 @@ def scopeTests : List Test := [
 /-- A struct with a field that holds a lifetime's token. -/
 def stashDecl : StructDecl := { name := "Stash", fields := [("a", .perm "Alive" (tv "k"))] }
 
-def consumeStep : FnDecl := { name := "spend", lparams := ["k"], needs := [⟨"t", .val, .perm "Alive" (tv "k")⟩] }
+def consumeStep : FnDecl := { name := "spend", trusted := some "test primitive consumes its declared permission", lparams := ["k"], needs := [⟨"t", .val, .perm "Alive" (tv "k")⟩] }
 
 /-- `fn f(p: &mut Pair) needs(@(p.a === 1))`, with `body` after a bump of `p.a`. -/
 def staleFn (after : List Stmt) : FnDecl := {
@@ -1220,7 +1220,7 @@ def stateTests : List Test :=
   let mk := fun body => withFns [forget,keep,double,mainFn .unit (allocInit "p" "empty" "pt" 7 ++ body ++ cleanup ++ [retU])]
   [ { name := "a permission cannot be shared and consumed by the same call", rule := "core.check.apart", accept := false,
       prog := { perms := [("P",false)], fns := [
-        { name := "consume", needs := [⟨"a",.shr,.perm "P" (.nat 0)⟩,⟨"b",.val,.perm "P" (.nat 0)⟩] },
+        { name := "consume", trusted := some "test primitive consumes its declared permission", needs := [⟨"a",.shr,.perm "P" (.nat 0)⟩,⟨"b",.val,.perm "P" (.nat 0)⟩] },
         { name := "main", needs := [⟨"p",.val,.perm "P" (.nat 0)⟩], body := some (blk [
           letv "u" .unit (call "consume" [] [.shr "p",.own "p"]),retU]) }] } },
     { name := "zero-sized fields add no payload to a struct", rule := "types.zero-size", accept := true, run := some (.returned "7"),

@@ -166,6 +166,20 @@ impl Substitution {
                 ls.clone(),
                 bs.clone(),
             ),
+            Stmt::HoldCallInstance(name, target, args, needs, gives) => Stmt::HoldCallInstance(
+                name.clone(),
+                self.target(target),
+                args.iter().map(|a| self.arg(a)).collect(),
+                needs.clone(),
+                gives.clone(),
+            ),
+            Stmt::EnterInstance(value, enter, exit, place, binds) => Stmt::EnterInstance(
+                value.clone(),
+                self.target(enter),
+                self.target(exit),
+                place.clone(),
+                binds.clone(),
+            ),
             _ => s.clone(),
         }
     }
@@ -178,6 +192,8 @@ impl Substitution {
         };
         FnDecl {
             name: f.name.clone(),
+            trusted: f.trusted.clone(),
+            intrinsic: f.intrinsic,
             linkage: f.linkage.clone(),
             params: f.params.iter().map(param).collect(),
             lparams: f.lparams.clone(),
@@ -419,4 +435,54 @@ pub fn substitute_parent(parent: &Substitution, m: &GenericFnDecl) -> GenericFnD
         term_variables(t, &mut indices);
     }
     parent.member(&fresh_signature(m, types, indices))
+}
+
+/// Separate a shape's ordinary type structure from its logical arguments.
+/// Each occurrence takes its own slot, so a shared declaration preserves
+/// both equal and unequal arguments through its applications.
+pub(super) fn abstract_indices(ty: &Ty) -> (Ty, Vec<(String, Term)>) {
+    fn map(ty: &Ty, slot: &mut impl FnMut(&Term) -> Term) -> Ty {
+        match ty {
+            Ty::Apply(name, types, keys) => Ty::Apply(
+                name.clone(),
+                types.iter().map(|ty| map(ty, slot)).collect(),
+                keys.iter().map(slot).collect(),
+            ),
+            Ty::Assoc(trait_, receiver, types, keys, member, arguments) => Ty::Assoc(
+                trait_.clone(),
+                Box::new(map(receiver, slot)),
+                types.iter().map(|ty| map(ty, slot)).collect(),
+                keys.iter().map(&mut *slot).collect(),
+                member.clone(),
+                arguments.iter().map(slot).collect(),
+            ),
+            Ty::Indexed(name, keys) => Ty::Indexed(name.clone(), keys.iter().map(slot).collect()),
+            Ty::Perm(name, key) => Ty::Perm(name.clone(), slot(key)),
+            Ty::Ref(key, exclusive, referent) => {
+                Ty::Ref(slot(key), *exclusive, Box::new(map(referent, slot)))
+            }
+            Ty::Ptr(ty) => Ty::Ptr(Box::new(map(ty, slot))),
+            Ty::Array(ty, len) => Ty::Array(Box::new(map(ty, slot)), *len),
+            Ty::Slice(ty) => Ty::Slice(Box::new(map(ty, slot))),
+            Ty::FnPtr(params, ret) => Ty::FnPtr(
+                params
+                    .iter()
+                    .map(|(mode, ty)| (*mode, map(ty, slot)))
+                    .collect(),
+                Box::new(map(ret, slot)),
+            ),
+            Ty::ExternFn(params, ret) => Ty::ExternFn(
+                params.iter().map(|ty| map(ty, slot)).collect(),
+                Box::new(map(ret, slot)),
+            ),
+            _ => ty.clone(),
+        }
+    }
+    let mut arguments = Vec::new();
+    let shape = map(ty, &mut |key| {
+        let name = format!("$shape slot {}", arguments.len());
+        arguments.push((name.clone(), key.clone()));
+        Term::Var(name)
+    });
+    (shape, arguments)
 }

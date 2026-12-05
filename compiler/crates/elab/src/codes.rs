@@ -2,6 +2,7 @@
 
 use proverb_syntax::{Code, Diagnostic, Span};
 
+pub const PERMISSION_NOT_IN_SCOPE: Code = Code(224);
 pub const NOT_YET: Code = Code(300);
 pub const CORE_REJECTED: Code = Code(301);
 pub const ASSIGNED_TWICE: Code = Code(302);
@@ -19,6 +20,7 @@ pub const DISCARD_REQUIRED: Code = Code(320);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
+    PERMISSION_NOT_IN_SCOPE,
     NOT_YET,
     CORE_REJECTED,
     ASSIGNED_TWICE,

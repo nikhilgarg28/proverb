@@ -25,15 +25,8 @@ pub fn template<'p>(
     target: &CallTarget,
 ) -> Result<Template<'p>, String> {
     let indexed = match target {
-        CallTarget::Function(_, ts, is) => {
-            !is.is_empty() || ts.iter().any(super::specialize::indexed)
-        }
-        CallTarget::Member(a, _, ts, is) => {
-            !is.is_empty()
-                || !a.indices.is_empty()
-                || super::specialize::indexed(&a.receiver)
-                || a.types.iter().chain(ts).any(super::specialize::indexed)
-        }
+        CallTarget::Function(..) => false,
+        CallTarget::Member(a, _, _, is) => !is.is_empty() || !a.indices.is_empty(),
     };
     if indexed {
         return Err("indexed runtime entries require retained logical metadata".into());
@@ -44,9 +37,6 @@ pub fn template<'p>(
     }
     let result = match target {
         CallTarget::Function(name, types, indices) => {
-            if !indices.is_empty() {
-                return Err("indexed runtime entries require retained logical metadata".into());
-            }
             let f = env
                 .program
                 .generics
@@ -57,15 +47,7 @@ pub fn template<'p>(
             Template {
                 identity: Identity::Function(name.clone()),
                 definition: &f.definition,
-                substitution: Substitution {
-                    types: f
-                        .parameters
-                        .iter()
-                        .map(|p| p.name.clone())
-                        .zip(types.clone())
-                        .collect(),
-                    ..Default::default()
-                },
+                substitution: free_arguments(f, types, indices)?,
             }
         }
         CallTarget::Member(app, name, types, indices) => {
@@ -136,11 +118,43 @@ pub fn template<'p>(
             }
         }
     };
-    if result.definition.body.is_none() {
+    if result.definition.body.is_none() && result.definition.intrinsic.is_none() {
         return Err("a generic primitive needs a validated runtime intrinsic binding".into());
     }
-    if result.definition.ret_mode != Mode::Val {
+    if result.definition.ret_mode != Mode::Val
+        && result.definition.intrinsic != Some(Intrinsic::BorrowSharedRef)
+    {
         return Err("generic accessor runtime adapters are not implemented".into());
     }
     Ok(result)
+}
+
+pub(super) fn free_arguments(
+    f: &GenericFnDecl,
+    types: &[Ty],
+    indices: &[Term],
+) -> Result<Substitution, String> {
+    if indices
+        .iter()
+        .any(|arg| !matches!(arg, Term::Var(_) | Term::Const(_)))
+    {
+        return Err("runtime compilation requires named logical arguments".into());
+    }
+    // Original Core checked the contract of the exact application. Carry
+    // the same arguments while constructing the executable body.
+    Ok(Substitution {
+        types: f
+            .parameters
+            .iter()
+            .map(|p| p.name.clone())
+            .zip(types.iter().cloned())
+            .collect(),
+        indices: f
+            .definition
+            .lparams
+            .iter()
+            .cloned()
+            .zip(indices.iter().cloned())
+            .collect(),
+    })
 }

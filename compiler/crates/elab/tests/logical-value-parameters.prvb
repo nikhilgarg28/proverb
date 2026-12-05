@@ -1,0 +1,18 @@
+logic fn at_key<key: Nat>(other: Nat) -> Nat { key }
+
+logic fn key_is_kept<key: Nat>(other: Nat) -> @(at_key<key>(other) === key) {
+    rewrite at_key<key>(other) => key using unfold!(at_key<key>(other));
+    _
+}
+
+logic fn forward<T: Logical + Copy, key: Nat>(unused: T, other: Nat)
+    -> @(at_key<key>(other) === key)
+{
+    key_is_kept<key>(other)
+}
+
+fn main() -> (r: u32) gives(@(r === 42)) {
+    let key = 42u32;
+    let checked: @(at_key<key>(0) === key) = forward<Nat, key>(key, 0);
+    key
+}

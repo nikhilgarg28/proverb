@@ -511,9 +511,14 @@ fn check(root: &Path) -> bool {
                 .flat_map(|f| f.diags.iter().cloned())
                 .chain(checked.files.iter().flat_map(|f| f.diags.iter().cloned()))
                 .collect();
-            // elaboration's codes are P0300 to P0399; its pages' examples
-            // go on to the core, if the stages before accept them
-            if (300..400).contains(&number) && all.is_empty() {
+            // These examples go through checking and elaboration when all
+            // earlier stages accepted the source.
+            if ((300..400).contains(&number)
+                || proverb_elab::codes::ALL
+                    .iter()
+                    .any(|code| code.to_string() == *page))
+                && all.is_empty()
+            {
                 let elaborated = proverb_elab::elaborate(&resolved, &checked, 0);
                 all.extend(elaborated.diags.iter().map(|(_, d)| d.clone()));
                 if all.is_empty()
