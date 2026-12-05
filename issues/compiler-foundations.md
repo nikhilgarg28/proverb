@@ -435,3 +435,10 @@ either form of `assume!`. Both frontends report a wrong runtime return type
 after an assumption. Proof typing and lexical authorization are separate
 checks. The resolver continues to reject both sites in the source regression
 pending RFC 0011 admission.
+
+An owned match can bind a field inside a nested Copy enum. The compiler
+checks Copy for the actual instantiation of the outer enum and retains its
+captured field for guards that bind the whole field. The inner case supplies
+the checked payload to the named pattern proof. An equal-typed outer field
+cannot replace the inner binding in that equation. Moving out of a nested
+non-Copy enum and borrowing its interior still require separate lowering.

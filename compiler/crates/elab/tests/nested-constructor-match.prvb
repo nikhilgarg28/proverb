@@ -49,8 +49,37 @@ fn captured(p: Pair) -> u32 {
     }
 }
 
+fn contents(x: Message, whole: bool) -> u32 {
+    match x {
+        Message::Packet(_, r) if whole => match r {
+            Reading::Value(n) => n,
+            Reading::Missing => 0,
+        },
+        Message::Packet(_, Reading::Value(a)) if a == 0 => 7,
+        hit: Message::Packet(i, Reading::Value(b)) => {
+            prove(x === Message::Packet(i, Reading::Value(b))) by hit;
+            b
+        },
+        _ => 1,
+    }
+}
+
+enum Container<T> { Item(T) }
+fn item(x: Container<Reading>) -> u32 {
+    match { x } {
+        Container::Item(Reading::Value(n)) => n,
+        Container::Item(Reading::Missing) => 0,
+    }
+}
+
 fn main() -> u32 {
-    if choose(Message::Packet(42, Reading::Missing), true) == 42 &&
+    if item(Container::Item(Reading::Value(42))) == 42 &&
+       item(Container::Item(Reading::Missing)) == 0 &&
+       contents(Message::Packet(1, Reading::Value(42)), false) == 42 &&
+       contents(Message::Packet(1, Reading::Value(2)), true) == 2 &&
+       contents(Message::Packet(1, Reading::Value(0)), false) == 7 &&
+       contents(Message::Packet(1, Reading::Missing), false) == 1 &&
+       choose(Message::Packet(42, Reading::Missing), true) == 42 &&
        choose(Message::Packet(42, Reading::Value(0)), true) == 7 &&
        choose(Message::Packet(42, Reading::Value(0)), false) == 21 &&
        choose(Message::Packet(42, Reading::Missing), false) == 7 &&
