@@ -438,6 +438,14 @@ fn never_result_has_no_core_constructor() {
             .iter()
             .any(|e| e.name == *never && e.variants.is_empty())
     );
+    let mut inhabited = core.program.clone();
+    let declared = inhabited
+        .enums
+        .iter_mut()
+        .find(|e| e.name == "NoEvent")
+        .unwrap();
+    declared.variants.push(("Present".into(), vec![]));
+    assert!(proverb_core::check_program(&inhabited).is_err());
     let mut forged = core.program;
     forged
         .fns

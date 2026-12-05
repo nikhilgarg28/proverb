@@ -1,3 +1,6 @@
+enum NoEvent {}
+fn empty_owned(x: NoEvent) -> u32 { match x {} }
+fn empty_shared(x: &NoEvent) -> bool { match &x {} }
 fn spin() -> ! { loop {} }
 fn forward() -> ! { spin() }
 fn empty(x: !) -> u32 { match x {} }

@@ -4936,7 +4936,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The variant a pattern takes, if it takes one with sub-patterns that
     /// match every value.
-    fn covered_variant(&self, p: Node<'_>) -> Option<String> {
+    fn covered_variant(&self, p: Node<'_>, subject: Kind) -> Option<usize> {
         let p = if p.kind() == K::WitnessPat {
             p.children().find(|c| is_pattern(c.kind()))?
         } else {
@@ -4952,7 +4952,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     return None;
                 }
                 let name = p.children().filter(|c| c.kind() == K::Ident).last()?;
-                Some(name.text(self.text).to_string())
+                let Def::Variant(owner, index) = self.cx.reader.def(self.file, name.index())?
+                else {
+                    return None;
+                };
+                matches!(subject, Kind::Adt(id, _) if id == owner).then_some(index as usize)
             }
             _ => None,
         }
@@ -4967,32 +4971,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if unguarded.iter().any(|p| self.irrefutable(*p)) {
             return;
         }
-        let variants: Vec<String> = match self.kind(sty) {
+        let subject = self.kind(sty);
+        let variants: Vec<&str> = match subject {
             Kind::Adt(id, _) => match self.cx.sigs.adts.get(&id) {
+                Some(a) if a.kind == AdtKind::Enum && a.variants.is_empty() => return,
                 Some(a) if a.kind != AdtKind::Struct => {
-                    a.variants.iter().map(|v| v.name.clone()).collect()
+                    a.variants.iter().map(|v| v.name.as_str()).collect()
                 }
                 _ => Vec::new(),
             },
-            Kind::Bool => vec!["true".to_string(), "false".to_string()],
+            Kind::Bool => vec!["true", "false"],
             Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) | Kind::Param(_) => return,
             _ => Vec::new(),
         };
-        let covered: Vec<String> = unguarded
-            .iter()
-            .filter_map(|p| {
-                if p.kind() == K::LitPat {
-                    p.children()
-                        .find(|c| matches!(c.kind(), K::True | K::False))
-                        .map(|l| l.text(self.text).to_string())
-                } else {
-                    self.covered_variant(*p)
-                }
-            })
-            .collect();
-        let shown = self.show(sty);
-        let close = n.children().last().map_or(n.span(), |c| c.span());
         if variants.is_empty() {
+            let shown = self.show(sty);
             self.report(
                 Diagnostic::new(
                     codes::NOT_EXHAUSTIVE,
@@ -5004,14 +4997,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return;
         }
+        let mut covered = vec![false; variants.len()];
+        for &p in &unguarded {
+            let index = if subject == Kind::Bool {
+                p.children().find_map(|c| match c.kind() {
+                    K::True => Some(0),
+                    K::False => Some(1),
+                    _ => None,
+                })
+            } else {
+                self.covered_variant(p, subject)
+            };
+            if let Some(index) = index {
+                covered[index] = true;
+            }
+        }
         let missing: Vec<String> = variants
             .into_iter()
-            .filter(|v| !covered.contains(v))
+            .zip(covered)
+            .filter(|(_, seen)| !seen)
+            .map(|(variant, _)| variant.to_owned())
             .collect();
         if missing.is_empty() {
             return;
         }
-        let _ = close;
+        let shown = self.show(sty);
         let list = and_list(&missing);
         let what = if matches!(self.kind(sty), Kind::Bool) {
             "value"

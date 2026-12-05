@@ -273,6 +273,47 @@ def traitArguments (w : World) (sc : TyScope) (key : String) (qualifier : Nat)
       arguments := arguments.push (readTy w sc argument)
   return some arguments
 
+/-- An unguarded binding, or a product made solely of such bindings,
+covers its whole input. A named constant or variant tests a value. -/
+partial def wholePattern (f : SFile) (p : Nat) : B Bool := do
+  match f.kind p with
+  | "WildPat" | "RestPat" => return true
+  | "IdentPat" =>
+    let some tok := f.child p "Ident" | return false
+    match ← nameOf tok with
+    | .item _ | .variant .. => return false
+    | _ => return true
+  | "WitnessPat" =>
+    let some inner := (f.nodes p)[0]? | return false
+    wholePattern f inner
+  | "TuplePat" | "StructPat" | "FieldPat" =>
+    (f.nodes p).allM (wholePattern f)
+  | _ => return false
+
+/-- Coverage of the represented flat patterns. A guarded arm may always
+fail. Each variant must cover its entire payload on an unguarded path. -/
+def checkCoverage (n : Nat) (subject : Ty) (arms : Array Nat) : B Unit := do
+  let f ← file
+  let pats := (arms.filter (fun a => !f.has a "If")).filterMap (fun a => (f.nodes a)[0]?)
+  if ← pats.anyM (wholePattern f) then return
+  match ← shallow subject with
+  | .unknown | .error | .never | .var _ | .param _ => return
+  | .bool =>
+    if ["True", "False"].all (fun b => pats.any (fun p => f.kind p == "LitPat" && f.has p b)) then return
+  | .adt key _ =>
+    if let some a := (← read).w.adts[key]? then
+      if a.kind == "EnumItem" || (a.kind == "UnionItem" && !a.variants.isEmpty) then
+        let mut covered : Std.HashSet Nat := {}
+        for pat in pats do
+          let p := if f.kind pat == "WitnessPat" then ((f.nodes pat)[0]?).getD pat else pat
+          let head := ((f.children p).toList.takeWhile f.isToken).filter (fun t => f.kind t == "Ident")
+          if let some last := head.getLast? then
+            if let .variant owner index ← nameOf last then
+              if owner == key && (← (f.nodes p).allM (wholePattern f)) then
+                covered := covered.insert index
+        if covered.size == a.variants.size then return
+  | _ => pure ()
+  report "P0214" n
 
 mutual
 
@@ -1432,6 +1473,7 @@ partial def matchExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       if (← shallow t) != .never && found.isNone then
         found := some t
         if result.isNone then result := some t
+  checkCoverage n st (parts.extract 1 parts.size)
   return found.getD .never
 
 /-- A pattern against the type of what it matches, binding its names with
@@ -1625,7 +1667,7 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
     else some (.ok st)
 
 def codes : List String :=
-  ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213",
+  ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
    "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0238", "P0225"]
 
 def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Array FileResult × Array String := Id.run do
