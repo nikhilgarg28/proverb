@@ -142,7 +142,16 @@ fn effects(code: &Stmt) -> Result<Effects> {
             }
             let mut paths = Effects::new();
             for arm in arms {
-                merge_effects(&mut paths, effects(&arm.body)?);
+                let mut branch = effects(&arm.body)?;
+                if let Stmt::CasePlace(crate::CaseAccess::MoveBound, place, _) = code
+                    && !arm.binds.is_empty()
+                {
+                    let moved = Operand::Move(place.clone());
+                    for changed in branch.values_mut() {
+                        consumed(&moved, changed)?;
+                    }
+                }
+                merge_effects(&mut paths, branch);
             }
             for changed in paths.values_mut() {
                 changed.extend(writes.iter().cloned());
@@ -192,7 +201,12 @@ struct State {
     order: Vec<String>,
 }
 impl State {
-    fn enum_arm(&self, branch: &enum_branches::Branch<'_>) -> Result<Self> {
+    fn enum_arm(
+        &self,
+        d: &Derivation<'_>,
+        subject: &enum_branches::Subject<'_>,
+        branch: &enum_branches::Branch<'_>,
+    ) -> Result<Self> {
         if branch
             .arm
             .binds
@@ -202,7 +216,13 @@ impl State {
             return Err("typed loop: payload binding shadows an existing place".into());
         }
         let count = branch.domains.len();
-        let mut next = self.shifted(count + 1)?;
+        let mut next = if let Some(moved) = subject.arm_move(branch.arm) {
+            let mut state = self.clone();
+            state.consume(d, &moved)?;
+            state.shifted(count + 1)?
+        } else {
+            self.shifted(count + 1)?
+        };
         for (index, (name, ty)) in branch.arm.binds.iter().zip(&branch.types).enumerate() {
             next.order.push(name.clone());
             next.locals.insert(
@@ -530,14 +550,14 @@ fn walk<'a>(
             Stmt::Ite(test, yes, no) => {
                 return branch(d, result_ty, state, inputs, frames, test, [yes, no], rest);
             }
-            Stmt::CasePlace(_, p, arms) => {
+            Stmt::CasePlace(access, p, arms) => {
                 return enum_match(
                     d,
                     result_ty,
                     state,
                     inputs,
                     frames,
-                    enum_branches::Subject::Place(p),
+                    enum_branches::Subject::Place(*access, p),
                     arms,
                     rest,
                 );
@@ -734,7 +754,7 @@ fn enum_match<'a>(
         let goal = walk(
             &shift_derivation(d, count)?,
             result_ty,
-            state.enum_arm(&branch)?,
+            state.enum_arm(d, &subject, &branch)?,
             inputs
                 .iter()
                 .map(|i| shifts(i, count))

@@ -19,7 +19,7 @@ inductive Code where
   | leaf (statement : Stmt)
   | seq (left right : Code)
   | caseE (operand : Operand) (arms : Cases)
-  | casePlace (mode : Mode) (place : Place) (arms : Cases)
+  | casePlace (mode : CaseAccess) (place : Place) (arms : Cases)
   | loop (label : String) (body : Code)
   | scope (id : Nat) (body : Code)
   /-- Diagnostic provenance only; it does not introduce a source scope. -/
@@ -269,11 +269,11 @@ private def run (env : Env) (heads : List (String × Sym)) :
             boolArms env heads value arms s a
         | _ => do
             let some decl := Generics.enumInfo env.prog ty | err "case on a value that is not an enum or a bool"
-            enumArms env heads decl .val arms s a
+            enumArms env heads decl none arms s a
       joinAll env "case" outs a
   | .casePlace mode place arms, s, a => do
-      let decl ← borrowedCaseDecl env s.core mode place
-      let (outs,a) ← enumArms env heads decl mode arms s a
+      let decl ← borrowedCaseDecl env s.core mode.inspection place
+      let (outs,a) ← enumArms env heads decl (some (mode,place)) arms s a
       joinAll env "case" outs a
   | .loop label body, s, a => do
       let (r1,a1) ← run env ((label,s.core) :: heads) body s {a with continues := []}
@@ -319,18 +319,17 @@ private def boolArms (env : Env) (heads : List (String × Sym)) (condition : Ter
       return (result.toList ++ others,a)
 
 /-- Core admission has already checked exact variant coverage before the overlay runs. -/
-private def enumArms (env : Env) (heads : List (String × Sym)) (decl : EnumDecl) (mode : Mode) :
+private def enumArms (env : Env) (heads : List (String × Sym)) (decl : EnumDecl) (subject : Option (CaseAccess × Place)) :
     Cases → State → Journal → Chk (List State × Journal)
   | .nil, _, a => pure ([],a)
   | .cons variant binds body rest, s, a => do
       let some types := decl.variants.lookup variant | err s!"{decl.name} has no variant {variant}"
-      if mode == .val && types.length != binds.length then err s!"arm {variant}: wrong number of names"
-      if mode != .val && !binds.isEmpty then err "a borrowed case cannot introduce a payload alias"
+      let selected ← enumArmState env s.core subject variant binds types
       let (core,aux) := (binds.zip types).foldl (fun (core,aux) (name,ty) =>
         let (value,aux) := freshT aux
-        ({core with G := core.G ++ [(name,ty,.flat (.whole value))]},aux)) (s.core,({fresh := a.fresh} : Aux))
+        ({core with G := core.G ++ [(name,ty,.flat (.whole value))]},aux)) (selected,({fresh := a.fresh} : Aux))
       let (result,a) ← run env heads body {s with core} {a with fresh := aux.fresh}
-      let (others,a) ← enumArms env heads decl mode rest s a
+      let (others,a) ← enumArms env heads decl subject rest s a
       return (result.toList ++ others,a)
 end
 

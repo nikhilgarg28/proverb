@@ -827,7 +827,7 @@ impl Lower<'_, '_> {
                 }
                 self.b.switch_to_block(join);
             }
-            Stmt::Case(_, arms) | Stmt::CasePlace(_, arms) => {
+            Stmt::Case(_, arms) | Stmt::CasePlace(_, arms) | Stmt::CaseMove(_, arms) => {
                 let (saved, ty) = match &self.f.statements[id.0] {
                     Stmt::Case(o, _) => {
                         let value = self.operand(*o);
@@ -835,7 +835,7 @@ impl Lower<'_, '_> {
                         self.store(slot, value);
                         (slot, value.ty)
                     }
-                    Stmt::CasePlace(p, _) => self.place(*p),
+                    Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) => self.place(*p),
                     _ => unreachable!(),
                 };
                 let tag = self.b.ins().load(types::I32, MemFlagsData::new(), saved, 0);

@@ -27,7 +27,7 @@ use crate::ir::{
 };
 use crate::search::Search;
 use crate::store::{Binds, G, Node, Store, TY_BOOL, TY_U32, TY_UNIT, TermId, TyId, TyNode, find};
-use crate::syntax::{FnDecl, Mode, Program, Stmt};
+use crate::syntax::{CaseAccess, FnDecl, Mode, Program, Stmt};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -2656,14 +2656,18 @@ impl<'a, 'p> Cx<'a, 'p> {
                 }
             }
             IStmt::Case(input, arms) => {
-                let borrowed = matches!(input, ICaseInput::Place(..));
+                let place_case = matches!(input, ICaseInput::Place(..));
                 let (c, ty) = match input {
                     ICaseInput::Value(o) => self.eval_op(s, *o)?,
-                    ICaseInput::Place(mode, place) => {
-                        if *mode == Mode::Val {
+                    ICaseInput::Place(access, place) => {
+                        let mode = match access {
+                            CaseAccess::Borrow(mode) => *mode,
+                            CaseAccess::MoveBound => Mode::Shr,
+                        };
+                        if mode == Mode::Val {
                             return Err("a borrowed case requires & or &mut".into());
                         }
-                        if *mode == Mode::Mut
+                        if mode == Mode::Mut
                             && (matches!(lists.root(*place), IRoot::Stat(_))
                                 || self.root_mode(s, *place) == Some(Mode::Shr))
                         {
@@ -2671,7 +2675,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                                 "a mutable case requires an exclusively accessible place".into()
                             );
                         }
-                        self.hold_check(s, *place, *mode == Mode::Shr)?;
+                        self.hold_check(s, *place, mode == Mode::Shr)?;
                         let FC::Whole(value) = self.read_fc(s, *place)? else {
                             return Err("a borrowed case requires a whole place".into());
                         };
@@ -2680,7 +2684,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 };
                 let arms = lists.arms(*arms);
                 if self.st.ty_node(ty) == TyNode::Bool {
-                    if borrowed {
+                    if place_case {
                         return Err("a borrowed case requires an enum".into());
                     }
                     // a branch on a bool: each arm knows c, or not c
@@ -2747,16 +2751,23 @@ impl<'a, 'p> Cx<'a, 'p> {
                         ));
                     }
                     let binds = lists.names(*binds);
-                    if borrowed && !binds.is_empty() {
+                    if matches!(input, ICaseInput::Place(CaseAccess::Borrow(_), _))
+                        && !binds.is_empty()
+                    {
                         return Err(format!(
                             "borrowed case arm {}: payload aliases are not represented",
                             self.n(*variant)
                         ));
                     }
-                    if !borrowed && tys.len() != binds.len() {
+                    if (!place_case || !binds.is_empty()) && tys.len() != binds.len() {
                         return Err(format!("arm {}: wrong number of names", self.n(*variant)));
                     }
                     let mut arm = s.clone();
+                    if let ICaseInput::Place(CaseAccess::MoveBound, place) = input
+                        && !binds.is_empty()
+                    {
+                        self.eval_op(&mut arm, IOperand::Move(*place))?;
+                    }
                     for (x, t) in binds.iter().zip(tys) {
                         let v = self.fresh()?;
                         if arm.has_local(*x) {

@@ -9,7 +9,7 @@
 
 use crate::intern::{FxMap, Name, Names, Scope};
 use crate::store::{Store, TermId, TyId, TyNode};
-use crate::syntax::{Arg, Ix, LArg, Mode, Operand, Place, RVal, Root, Stmt};
+use crate::syntax::{Arg, CaseAccess, Ix, LArg, Mode, Operand, Place, RVal, Root, Stmt};
 
 /// What an element or range place is taken from.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -213,7 +213,7 @@ pub struct IArm {
 #[derive(Clone, Copy, Debug)]
 pub enum ICaseInput {
     Value(IOperand),
-    Place(Mode, IPlace),
+    Place(CaseAccess, IPlace),
 }
 
 #[derive(Clone, Copy, Debug)]

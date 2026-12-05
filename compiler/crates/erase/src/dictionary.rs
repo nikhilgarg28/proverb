@@ -719,20 +719,28 @@ impl Plan {
                     }
                     p.slots.push((capture, captured));
                 }
-                c::Stmt::CasePlace(_, _, arms) => {
+                c::Stmt::CasePlace(c::CaseAccess::Borrow(_), _, arms) => {
                     for arm in arms {
                         slots(program, p, &arm.body)?;
                     }
                 }
-                c::Stmt::CaseE(o, arms) => {
-                    let ty = p.operand_type(program, o)?;
+                c::Stmt::CaseE(_, arms) | c::Stmt::CasePlace(c::CaseAccess::MoveBound, _, arms) => {
+                    let ty = match s {
+                        c::Stmt::CaseE(o, _) => p.operand_type(program, o)?,
+                        c::Stmt::CasePlace(_, place, _) => {
+                            p.operand_type(program, &c::Operand::Copy(place.clone()))?
+                        }
+                        _ => unreachable!(),
+                    };
                     let variants = enum_variants(program, &ty)?;
                     for a in arms {
                         let payload = variants
                             .iter()
                             .find(|(n, _)| n == &a.variant)
                             .ok_or_else(|| err("unknown enum arm"))?;
-                        if payload.1.len() != a.binds.len() {
+                        if (matches!(s, c::Stmt::CaseE(..)) || !a.binds.is_empty())
+                            && payload.1.len() != a.binds.len()
+                        {
                             return Err(err("wrong enum binder count"));
                         }
                         for (n, t) in a.binds.iter().zip(&payload.1) {
@@ -1047,12 +1055,12 @@ impl Plan {
                 }
                 let body = match s {
                     c::Stmt::CaseE(o, _) => c::Stmt::CaseE(read(o)?, recipes),
-                    c::Stmt::CasePlace(_, p, _) => {
-                        // The dictionary callback observes only the tag, including for a mutable source match.
+                    c::Stmt::CasePlace(access, p, _) => {
+                        // The checked source case determines which callback outputs receive fields.
                         let c::Operand::Copy(place) = read(&c::Operand::Copy(p.clone()))? else {
                             return Err(err("a borrowed case requires an enum place"));
                         };
-                        c::Stmt::CasePlace(c::Mode::Shr, place, recipes)
+                        c::Stmt::CasePlace(*access, place, recipes)
                     }
                     _ => unreachable!(),
                 };

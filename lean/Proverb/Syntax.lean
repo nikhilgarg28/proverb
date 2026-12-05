@@ -52,6 +52,21 @@ inductive Mode where
   | val | shr | mut
   deriving Repr, BEq, DecidableEq, Inhabited
 
+/-- A place case observes its discriminator first. A move is performed only
+in a selected arm that binds fields. Borrow modes never transfer a field. -/
+inductive CaseAccess where
+  | borrow (mode : Mode)
+  | moveBound
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+namespace CaseAccess
+abbrev shr := CaseAccess.borrow .shr
+abbrev «mut» := CaseAccess.borrow .mut
+def inspection : CaseAccess → Mode
+  | .borrow mode => mode
+  | .moveBound => .shr
+end CaseAccess
+
 /-- Logical terms. The kernel judgement is not modelled: terms are compared
 syntactically. -/
 inductive Term where
@@ -727,8 +742,8 @@ inductive Stmt where
   /-- `case o of { V(x..) => s | .. }`, on an enum or a `bool` (arms
   `true` and `false`) -/
   | caseE (o : Operand) (arms : Arms)
-  /-- Dispatch on the discriminator of a borrowed enum. Arms do not bind payloads. -/
-  | casePlace (mode : Mode) (place : Place) (arms : Arms)
+  /-- Dispatch on the discriminator at the place. -/
+  | casePlace (mode : CaseAccess) (place : Place) (arms : Arms)
   | loop (l : String) (body : Stmt)
   | brk (l : String)
   | cont (l : String)

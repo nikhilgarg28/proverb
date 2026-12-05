@@ -217,7 +217,7 @@ impl Trace {
             ))
         }
     }
-    fn operand(&mut self, operand: &Operand) -> Result<()> {
+    pub(super) fn operand(&mut self, operand: &Operand) -> Result<()> {
         match operand {
             Operand::Move(Place::Loc(name) | Place::Field(name, _)) => {
                 self.read(name)?;

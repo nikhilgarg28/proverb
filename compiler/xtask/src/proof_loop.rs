@@ -228,6 +228,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
             include_str!("../../crates/elab/tests/generic-enum-matches.prvb"),
             include_str!("../../crates/elab/tests/generic-enum-loops.prvb"),
             include_str!("../../crates/elab/tests/borrowed-enum-proofs.prvb"),
+            include_str!("../../crates/elab/tests/enum-arm-move.prvb"),
             include_str!("../../crates/elab/tests/generic-enum-joins.prvb"),
             include_str!("../../crates/elab/tests/generic-overwrite.prvb"),
         ] {

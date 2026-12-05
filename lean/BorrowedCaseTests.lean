@@ -3,7 +3,7 @@ import Proverb.Litmus
 open Proverb Proverb.Litmus
 
 private def dispatch (mode : Mode) (yes no : Stmt) (binds : List String := []) : Stmt :=
-  .casePlace mode (.loc "r") (.cons "Ok" [] yes (.cons "Err" binds no .nil))
+  .casePlace (.borrow mode) (.loc "r") (.cons "Ok" [] yes (.cons "Err" binds no .nil))
 
 private def dispose : Stmt :=
   .caseE (mv "r") (.cons "Ok" [] .skip (.cons "Err" ["ticket"]
@@ -31,6 +31,24 @@ def main : IO Unit := do
   let p := withTicket [.var "seen" u32, first, .drop (.loc "seen"), second, dispose, .ret (cp "seen") []]
   unless (checkProgram p).isOk && runMain p == .returned "42" do
     throw (IO.userError s!"inspecting twice before consuming: {repr (checkProgram p)}, {repr (runMain p)}")
+  -- Keep the whole on Ok. On Err transfer exactly the one ticket to its consumer.
+  let keep := blk [dispose, .ret (.nat 1) []]
+  let take := blk [letv "done" .unit (call "redeem" [.val (mv "t")]), .ret (.nat 42) []]
+  let mixed (place : Place) (yes no : Stmt) := Stmt.casePlace .moveBound place
+    (.cons "Ok" [] yes (.cons "Err" ["t"] no .nil))
+  let runMixed := withTicket [mixed (.loc "r") keep take]
+  unless (checkProgram runMixed).isOk && runMain runMixed == .returned "42" do
+    throw (IO.userError s!"arm-specific ownership failed: {repr (checkProgram runMixed)}")
+  rejected "a binding arm cannot consume both the original and the payload"
+    (withTicket [mixed (.loc "r") keep (blk [dispose, take])]) "not whole"
+  rejected "a binding arm must account for its linear payload"
+    (withTicket [mixed (.loc "r") keep (.ret (.nat 0) [])]) "cannot be discarded"
+  rejected "a binding arm cannot move through a shared parameter"
+    (withFns [{
+      name := "inspect"
+      params := [⟨"r", .shr, Res⟩]
+      ret := u32
+      body := some (mixed (.loc "r") (.ret (.nat 1) []) take)}]) "held by &"
   for mode in [Mode.shr,.mut] do
     unless (checkProgram (inspectParam mode mode)).isOk do throw (IO.userError "valid borrowed parameter")
   rejected "a shared parameter cannot be exclusively inspected" (inspectParam .shr .mut) "exclusively accessible"
