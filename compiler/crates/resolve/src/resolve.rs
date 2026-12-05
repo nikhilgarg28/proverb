@@ -240,8 +240,9 @@ struct R<'w> {
     record_signatures: bool,
     /// whether `Self` means something here
     in_container: bool,
-    /// Explicit trust marker on the function whose body is being walked.
-    trusted_body: Option<Span>,
+    /// Declaration and marker nodes of the current explicitly trusted body.
+    trusted_body: Option<(u32, u32)>,
+    owned_assumptions: Vec<crate::AssumptionSite>,
     member_visibility: Option<Vis>,
     field_visibility: Vec<(u32, Vis)>,
     in_block: bool,
@@ -459,6 +460,7 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
     r.local_functions.sort_unstable();
     FileNames {
         local_functions: r.local_functions,
+        owned_assumptions: r.owned_assumptions,
         trusted_c_imports: r.trusted_c_imports,
         block_traits: r.block_traits,
         signature_uses: r.signature_uses,
@@ -504,6 +506,7 @@ impl<'w> R<'w> {
             record_signatures,
             in_container: false,
             trusted_body: None,
+            owned_assumptions: Vec::new(),
             member_visibility: None,
             field_visibility: Vec::new(),
             in_block: false,
@@ -1968,8 +1971,8 @@ impl<'w> R<'w> {
                 ));
             } else if in_c_import && self.organized {
                 self.trusted_c_imports.push(n.index());
-            } else if has_body {
-                body_owner = Some(note.span());
+            } else if has_body && !self.quiet {
+                body_owner = Some((n.index(), note.index()));
             }
         }
         let mut results: Vec<Node<'w>> = Vec::new();
@@ -2556,7 +2559,13 @@ impl<'w> R<'w> {
             k if k.is_token() => {}
             Kind::Error | Kind::Attr | Kind::Vis | Kind::UseItem | Kind::TrustedNote => {}
             Kind::AssumeExpr => {
-                let diagnostic = if let Some(note) = self.trusted_body {
+                let diagnostic = if let Some((declaration, marker)) = self.trusted_body {
+                    self.owned_assumptions.push(crate::AssumptionSite {
+                        expression: n.index(),
+                        declaration,
+                        marker,
+                    });
+                    let note = self.f.parsed.tree.node(marker).span();
                     Diagnostic::new(
                         codes::TRUSTED_DECLARATION,
                         "this compiler cannot yet admit a trusted proof assumption",
