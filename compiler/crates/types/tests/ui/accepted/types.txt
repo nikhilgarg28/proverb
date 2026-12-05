@@ -81,3 +81,4 @@ std/test/test.prvb:
   36:17 error: E
   50:24 report: Report
   53:24 failure: TestFailure
+  58:15 condition: bool
