@@ -164,6 +164,27 @@ fn build(loaded: &Loaded, options: &Options, timings: &mut Timings) -> Result<Op
             failure
         } else { backend_error(e.to_string()) }
     })?;
+    if let Some(path) = &options.trust_report {
+        let program = &loaded.program;
+        let assumptions: Vec<_> = program
+            .fns
+            .iter()
+            .chain(program.generics.functions.iter().map(|f| &f.definition))
+            .chain(
+                program
+                    .generics
+                    .impls
+                    .iter()
+                    .flat_map(|i| &i.members)
+                    .map(|f| &f.definition),
+            )
+            .filter(|f| {
+                f.body.is_none() && (f.trusted.is_some() || f.linkage == proverb_core::Linkage::C)
+            })
+            .collect();
+        let report = serde_json::json!({ "assumptions": assumptions });
+        timings.measure("write-trust-report", || save_report(&report, path))?;
+    }
     let executable;
     let ordinary;
     let erase_stage = if runtime_source.generics.is_empty() {
@@ -345,11 +366,11 @@ fn build(loaded: &Loaded, options: &Options, timings: &mut Timings) -> Result<Op
     let _ = fs::remove_dir_all(&scratch.path);
     Ok(Some(output))
 }
-fn save_timings(report: &serde_json::Value, path: &Path) -> Result<()> {
+fn save_report(report: &serde_json::Value, path: &Path) -> Result<()> {
     let scratch = Scratch::new(path)?;
     let file = scratch.write(
-        "timings.json",
-        serde_json::to_vec_pretty(report).expect("timings are JSON data"),
+        "report.json",
+        serde_json::to_vec_pretty(report).expect("report is JSON data"),
     )?;
     fs::rename(&file, path).map_err(|e| Failure::io(path, e))?;
     let _ = fs::remove_dir_all(&scratch.path);
@@ -367,17 +388,20 @@ pub fn command(mode: Mode, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if mode != Mode::Check
-        && options
-            .timings_json
-            .as_ref()
-            .is_some_and(|report| normalized(report) == normalized(&options.artifact()))
+    let reports = [&options.timings_json, &options.trust_report];
+    let artifact = (mode != Mode::Check).then(|| normalized(&options.artifact()));
+    let mut outputs = std::collections::BTreeSet::new();
+    outputs.extend(artifact);
+    if reports
+        .into_iter()
+        .flatten()
+        .any(|report| !outputs.insert(normalized(report)))
     {
         pipeline::render_failure(
             &Failure::new(
                 903,
-                "the timing report and build artifact have the same path",
-                "Choose distinct paths for --output and --timings-json.",
+                "reports and build artifacts must have distinct paths",
+                "Choose distinct paths for --output, --timings-json, and --trust-report.",
             ),
             &options,
         );
@@ -388,13 +412,11 @@ pub fn command(mode: Mode, args: &[String]) -> ExitCode {
     let loaded = pipeline::load(&options, &mut timings, &mut inputs);
     // Even a failed source check must not replace a source file with its timing
     // report. The loader records inputs before parsing or checking them.
-    let report_path = options
-        .timings_json
-        .as_ref()
-        .map(|path| protect(path, &inputs));
-    if let Some(Err(failure)) = report_path {
-        pipeline::render_failure(&failure, &options);
-        return ExitCode::FAILURE;
+    for path in reports.into_iter().flatten() {
+        if let Err(failure) = protect(path, &inputs) {
+            pipeline::render_failure(&failure, &options);
+            return ExitCode::FAILURE;
+        }
     }
     let result = match &loaded {
         Ok(loaded) => build(loaded, &options, &mut timings),
@@ -420,7 +442,7 @@ pub fn command(mode: Mode, args: &[String]) -> ExitCode {
         Timings::print(&report);
     }
     if let Some(path) = &options.timings_json
-        && let Err(failure) = save_timings(&report, path)
+        && let Err(failure) = save_report(&report, path)
     {
         pipeline::render_failure(&failure, &options);
         return ExitCode::FAILURE;

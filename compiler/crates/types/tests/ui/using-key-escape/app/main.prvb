@@ -1,0 +1,7 @@
+fn escape(n: u32) {
+    let outside;
+    {
+        using r = n.lend();
+        outside = r;
+    }
+}

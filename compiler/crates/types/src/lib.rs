@@ -79,10 +79,22 @@ fn run(
     sigs.diags.extend(cycle_errors);
     sigs.invalid_associated_traits = rejected;
     let foreign = foreign::Values::new(&sigs);
+    let shared_reference = sigs.adts.iter().find_map(|(&id, declaration)| {
+        if resolved.world.is_std_item(id, "lifetime", "Ref") {
+            declaration
+                .generics
+                .first()?
+                .opaque_index
+                .map(|key| (id, key))
+        } else {
+            None
+        }
+    });
     let cx = check::Cx {
         foreign: &foreign,
         reader,
         sigs: &sigs,
+        shared_reference,
         locals,
     };
     let results = in_parallel(sigs.fns.len(), threads, |i| {

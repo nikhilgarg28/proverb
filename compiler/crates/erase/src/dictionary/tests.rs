@@ -11,6 +11,8 @@ fn redeclaration(second: c::Ty, end_first: bool) -> (c::Program, c::FnDecl) {
         c::Stmt::Ret(c::Operand::Unit, vec![]),
     ]);
     let f = c::FnDecl {
+        trusted: None,
+        intrinsic: None,
         name: "reuse".into(),
         linkage: Default::default(),
         params: vec![],

@@ -53,6 +53,7 @@ fn run_native(p: &proverb_core::Program, optimized: bool, llvm: bool) -> Result<
     ]));
     let mut observer = entry.clone();
     observer.name = "@test.observe".into();
+    observer.trusted = Some("test harness records the returned value".into());
     observer.linkage = Linkage::Internal;
     observer.params = vec![c::Param {
         name: "value".into(),

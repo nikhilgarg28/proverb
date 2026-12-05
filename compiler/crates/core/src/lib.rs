@@ -11,6 +11,7 @@ pub mod decls;
 pub mod foreign;
 pub mod generics;
 pub mod intern;
+pub mod intrinsics;
 pub mod ir;
 pub mod linear;
 pub mod logical_witness;

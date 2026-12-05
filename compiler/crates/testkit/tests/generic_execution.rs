@@ -18,8 +18,10 @@ impl<'a> ExecutionProfiles<'a> {
     fn cases(&self) -> [(&proverb_core::Program, bool); 2] {
         let cases = [(self.original, false), (self.specialized.program(), true)];
         assert!(
-            cases[1].0.generics.is_empty(),
-            "release coverage requires specialization"
+            cases[1].0.generics.functions.is_empty()
+                && cases[1].0.generics.traits.is_empty()
+                && cases[1].0.generics.impls.is_empty(),
+            "release coverage requires specialization of every callable"
         );
         cases
     }
@@ -31,6 +33,7 @@ fn independent_lifetime_keys_share_one_checked_runtime_layout() {
     for name in [
         "an indexed struct crosses a call with its key intact",
         "an indexed enum retains its ordinary payload",
+        "a runtime generic function keeps its index at a call",
     ] {
         let (_, fixture) = all
             .iter()
@@ -40,9 +43,14 @@ fn independent_lifetime_keys_share_one_checked_runtime_layout() {
         for (program, release) in profiles.cases() {
             let checked = proverb_erase::Checked::new(program).unwrap();
             let runtime = proverb_erase::erase(&checked, 1).unwrap();
-            assert_eq!(runtime.structs.len() + runtime.enums.len(), 1);
+            let values = runtime
+                .structs
+                .iter()
+                .filter(|shape| shape.fields.len() == 1 && shape.fields[0].name == "value")
+                .count();
+            assert_eq!(values + runtime.enums.len(), 1);
             let runtime = serde_json::to_string(&runtime).unwrap();
-            for key in ["left", "extra", "key"] {
+            for key in ["left", "extra", "key", "call-key"] {
                 assert!(!runtime.contains(&format!("\"{key}\"")));
             }
             assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
@@ -70,6 +78,104 @@ fn indexed_permission_fields_keep_outer_key_bindings() {
     assert_eq!(proverb_core::check_program(&program), Ok(()));
     let error = Specialized::new(&program).err().unwrap();
     assert!(error.contains("dependent fields or invariants"), "{error}");
+}
+
+#[test]
+fn validated_shared_reference_bindings_execute_in_all_backends() {
+    let (_, fixture) = fixtures()
+        .into_iter()
+        .find(|(_, f)| f.name == "a validated shared reference binding reads the held place")
+        .unwrap();
+    let profiles = ExecutionProfiles::new(&fixture.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
+    let mut forged = fixture.program.clone();
+    forged.fns[0].trusted = None;
+    assert!(
+        proverb_core::check_program(&forged)
+            .unwrap_err()
+            .contains("marked trusted")
+    );
+    forged.fns[0].trusted = Some("approved Lend held".into());
+    forged.fns[2].needs[0].ty =
+        proverb_core::intrinsics::alive(proverb_core::Term::Var("other".into()));
+    assert!(
+        proverb_core::check_program(&forged)
+            .unwrap_err()
+            .contains("invalid signature")
+    );
+}
+
+#[test]
+fn shared_lending_executes_from_source_in_every_profile_and_backend() {
+    let text = r#"
+        use std::lifetime::{Alive, Lifetime, Ref};
+        struct Slot<T> { value: T }
+        fn identity<T>(x: T) -> T { x }
+
+        fn peek<k: Lifetime>(r: Ref<k, u32>) -> u32
+            needs(&Alive(k))
+        {
+            let stored = Slot { value: identity(r) };
+            stored.value.get()
+        }
+
+        fn scoped(n: u32, early: bool) -> u32 {
+            using r = n.lend();
+            let copy = r;
+            if early { return peek(copy); }
+            let next = using nested = n.lend() { peek(nested) };
+            if next == peek(r) { next } else { 0 }
+        }
+
+        fn generic_lend<T: Copy>(place: &T) -> T {
+            using (key, reference) = place.lend();
+            identity<Ref<key, T>>(reference).get()
+        }
+
+        fn repeat_scope<T>(_marker: &T, n: &u32) -> u32 {
+            using reference = n.lend();
+            reference.get()
+        }
+
+        fn through_loop(n: &u32) -> u32 {
+            let mut another = true;
+            let mut answer = 0u32;
+            loop {
+                using reference = n.lend();
+                if another {
+                    another = false;
+                    continue;
+                }
+                answer = reference.get();
+                break;
+            }
+            answer
+        }
+
+        fn main() -> u32 {
+            let n = scoped(42, false);
+            let shared = generic_lend(&n);
+            let yes = true;
+            let a = repeat_scope(&yes, &shared);
+            let b = repeat_scope(&a, &shared);
+            let result = scoped(b, true);
+            through_loop(&result)
+        }
+    "#;
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let lowered = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(lowered.diags.is_empty(), "{}", lowered.render(&resolved));
+    let profiles = ExecutionProfiles::new(&lowered.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
 }
 
 #[test]

@@ -747,6 +747,7 @@ inductive Stmt where
   | release (x : String)
   /-- `enter v := f(&x) -> (binds)` (core.check.enter): declares `v` -/
   | enter (v : String) (f : String) (x : String) (binds : List String)
+  | enterInstance (v : String) (enter exit : CallTarget) (x : String) (binds : List String)
 inductive Arms where
   | nil
   | cons (v : String) (binds : List String) (s : Stmt) (rest : Arms)
@@ -777,6 +778,7 @@ structure ModelOrigin where
 
 structure StructDecl where
   name : String
+  sharedReference : Bool := false
   modelOrigin : Option ModelOrigin := none
   linkage : Linkage := .internal
   fields : List (String × Ty)
@@ -830,8 +832,14 @@ list propositions. Each may mention parameter names and the logical
 parameters `lparams`; `gives` and `givesP` may also mention `result` and,
 for a parameter `x` taken by `&mut`, `final x`. `body = none` is a trusted
 primitive. -/
+inductive Intrinsic where
+  | readSharedRef | beginSharedLifetime | endSharedLifetime
+  deriving BEq, Repr
+
 structure FnDecl where
   name : String
+  trusted : Option String := none
+  intrinsic : Option Intrinsic := none
   linkage : Linkage := .internal
   params : List Param := []
   /-- logical parameters, found by matching the permission arguments -/

@@ -114,6 +114,7 @@ struct Hold {
     entered: bool,
     /// the pinned token, and the `exit` it is passed to
     token: Option<(Name, Name)>,
+    logical_results: Vec<(Option<Name>, TermId)>,
 }
 
 /// The symbolic state.
@@ -137,6 +138,13 @@ struct Sym {
 }
 
 impl Sym {
+    fn logical(&self, name: Name) -> Option<TermId> {
+        self.holds.iter().rev().find_map(|hold| {
+            hold.logical_results
+                .iter()
+                .find_map(|&(n, key)| (n == Some(name)).then_some(key))
+        })
+    }
     /// The locals of `b` that match those of `a` in order, if every name is
     /// in the same place in both and none is repeated: then finding a local
     /// by name, as the model does, finds the one in the same place.
@@ -490,11 +498,25 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     fn struct_of(&self, t: TyId) -> Chk<&'a StructD> {
         match self.st.decl_name(t) {
-            Some(n) => self
-                .d
-                .struct_(n)
-                .ok_or_else(|| format!("{} is not a struct", self.n(n))),
+            Some(n) => {
+                let d = self
+                    .d
+                    .struct_(n)
+                    .ok_or_else(|| format!("{} is not a struct", self.n(n)))?;
+                if d.representation != crate::syntax::StructRepresentation::Ordinary {
+                    return Err(format!("{} has a sealed runtime representation", self.n(n)));
+                }
+                Ok(d)
+            }
             None => Err("not a struct type".to_string()),
+        }
+    }
+
+    fn scoped_ty(&mut self, s: &Sym, ty: TyId) -> TyId {
+        if s.holds.is_empty() {
+            ty
+        } else {
+            self.st.subst_idx(ty, &mut |name| s.logical(name))
         }
     }
 
@@ -1163,7 +1185,17 @@ impl<'a, 'p> Cx<'a, 'p> {
         self.muts.clear();
         self.all.clear();
         for (pm, &arg) in callee.params.iter().zip(args) {
-            let want = self.st.import_ty(&self.d.store, pm.ty);
+            let want = if s.holds.is_empty() {
+                self.st.import_ty(&self.d.store, pm.ty)
+            } else {
+                self.st.import_ty_with(&self.d.store, pm.ty, &mut |name| {
+                    if callee.lparams.contains(&name) {
+                        None
+                    } else {
+                        s.logical(name)
+                    }
+                })
+            };
             self.pass_arg(s, &callee.lparams, pm.name, pm.fin, pm.mode, want, arg)?;
         }
         Ok(())
@@ -1213,9 +1245,15 @@ impl<'a, 'p> Cx<'a, 'p> {
         self.lb.clear();
         for (pp, &(k, mode)) in callee.needs.iter().zip(largs) {
             let m = &self.m;
-            let want = self
-                .st
-                .import_ty_idx(&self.d.store, pp.ty, &mut |x| find(m, x));
+            let want = self.st.import_ty_idx(&self.d.store, pp.ty, &mut |x| {
+                find(m, x).or_else(|| {
+                    if callee.lparams.contains(&x) {
+                        None
+                    } else {
+                        s.logical(x)
+                    }
+                })
+            });
             if mode != pp.mode {
                 return Err(format!(
                     "permission {} is passed in the wrong mode",
@@ -1372,7 +1410,10 @@ impl<'a, 'p> Cx<'a, 'p> {
         for p in &callee.needs_p {
             let (lr, lb, m) = (&self.lr, &self.lb, &self.m);
             let goal = self.st.import(&d.store, *p, &mut |x| {
-                find(lr, x).or_else(|| find(lb, x)).or_else(|| find(m, x))
+                find(lr, x)
+                    .or_else(|| find(lb, x))
+                    .or_else(|| find(m, x))
+                    .or_else(|| s.logical(x))
             });
             if !self.provable(&s.facts, goal) {
                 return Err(format!(
@@ -1392,7 +1433,10 @@ impl<'a, 'p> Cx<'a, 'p> {
                 if x == RESULT {
                     Some(r)
                 } else {
-                    find(lr, x).or_else(|| find(lb, x)).or_else(|| find(m, x))
+                    find(lr, x)
+                        .or_else(|| find(lb, x))
+                        .or_else(|| find(m, x))
+                        .or_else(|| s.logical(x))
                 }
             });
             self.add_perm(s, b, t)?;
@@ -1424,7 +1468,10 @@ impl<'a, 'p> Cx<'a, 'p> {
                 if x == RESULT {
                     Some(r)
                 } else {
-                    find(lr, x).or_else(|| find(lb, x)).or_else(|| find(m, x))
+                    find(lr, x)
+                        .or_else(|| find(lb, x))
+                        .or_else(|| find(m, x))
+                        .or_else(|| s.logical(x))
                 }
             });
             if kind == CallKind::Accessor && has_final {
@@ -1438,7 +1485,10 @@ impl<'a, 'p> Cx<'a, 'p> {
             if x == RESULT {
                 Some(r)
             } else {
-                find(lr, x).or_else(|| find(lb, x)).or_else(|| find(m, x))
+                find(lr, x)
+                    .or_else(|| find(lb, x))
+                    .or_else(|| find(m, x))
+                    .or_else(|| s.logical(x))
             }
         });
         Ok((r, ret, finals))
@@ -1643,7 +1693,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 Ok((r, ty))
             }
             IRVal::Struct(ty, fields) => {
-                let ty = *ty;
+                let ty = self.scoped_ty(s, *ty);
                 let d = self.struct_of(ty)?;
                 if matches!(self.st.ty_node(ty), TyNode::Indexed(..)) && d.slots.is_empty() {
                     return Err(
@@ -1675,7 +1725,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 Ok((self.fresh()?, ty))
             }
             IRVal::Enum(ty, v, ops) => {
-                let ty = *ty;
+                let ty = self.scoped_ty(s, *ty);
                 let n = self
                     .st
                     .decl_name(ty)
@@ -1721,7 +1771,8 @@ impl<'a, 'p> Cx<'a, 'p> {
             }
             IRVal::EmptyArray(t) => {
                 let n = self.st.nat(0);
-                Ok((self.st.konst(ARR), self.st.ty(TyNode::Array(*t, n))))
+                let t = self.scoped_ty(s, *t);
+                Ok((self.st.konst(ARR), self.st.ty(TyNode::Array(t, n))))
             }
             IRVal::ArrayRepeat(o, n) => {
                 if *n == 0 {
@@ -2262,14 +2313,16 @@ impl<'a, 'p> Cx<'a, 'p> {
                 }
                 Ok(true)
             }
+            IStmt::UnpreparedInstance => Err("a scope instance was not prepared".into()),
             IStmt::Var(x, t) => {
-                if !self.st.target_widths_valid(*t) {
+                let t = self.scoped_ty(s, *t);
+                if !self.st.target_widths_valid(t) {
                     return Err("unsupported resolved pointer width".into());
                 }
-                if !self.d.type_prepared(self.st, *t) {
+                if !self.d.type_prepared(self.st, t) {
                     return Err("a local has an unbound or unprepared generic type".into());
                 }
-                if self.st.is_unsized(*t) {
+                if self.st.is_unsized(t) {
                     return Err(format!(
                         "{}: a local of an unsized type is not declared (core.ctx.unsized)",
                         self.n(*x)
@@ -2280,10 +2333,10 @@ impl<'a, 'p> Cx<'a, 'p> {
                 }
                 s.g.push(Local {
                     name: *x,
-                    ty: *t,
+                    ty: t,
                     c: Content::Flat(FC::Moved),
                 });
-                if self.is_linear_struct(*t) {
+                if self.is_linear_struct(t) {
                     s.consumed.push(*x);
                 }
                 Ok(true)
@@ -2842,6 +2895,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     finals: Vec::new(),
                     entered: false,
                     token: None,
+                    logical_results: Vec::new(),
                 });
                 Ok(true)
             }
@@ -2888,6 +2942,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     finals,
                     entered: false,
                     token: None,
+                    logical_results: Vec::new(),
                 });
                 Ok(true)
             }
@@ -2920,6 +2975,20 @@ impl<'a, 'p> Cx<'a, 'p> {
                         self.n(x),
                         self.n(k)
                     ));
+                }
+                for &(_, key) in &s.holds[i].logical_results {
+                    if let Node::Var(name) = self.st.node(key)
+                        && (s.g.iter().any(|local| {
+                            local.name != x
+                                && !matches!(local.c, Content::Flat(FC::Moved))
+                                && self.st.ty_mentions(local.ty, name)
+                        }) || s.l.iter().any(|(_, ty)| self.st.ty_mentions(*ty, name)))
+                    {
+                        return Err(format!(
+                            "release {}: a value or permission still carries the scope's key",
+                            self.n(x)
+                        ));
+                    }
                 }
                 let content = self.local(s, x)?.c.whole();
                 let h = s.holds.remove(i);
@@ -2967,7 +3036,21 @@ impl<'a, 'p> Cx<'a, 'p> {
                         self.n(f)
                     ));
                 };
-                let binds = lists.names(*binds);
+                let inputs = lists.names(*binds);
+                let callee = self.sig_of(f)?;
+                let (logical_names, binds) = if inputs.len() == callee.gives.len() {
+                    (&[][..], inputs)
+                } else if inputs.len() == callee.gives.len() + callee.lresults.len() {
+                    inputs.split_at(callee.lresults.len())
+                } else {
+                    return Err("enter: wrong number of result names".into());
+                };
+                let binds_shared_lifetime = callee.binds_shared_lifetime;
+                for (i, &name) in logical_names.iter().enumerate() {
+                    if s.logical(name).is_some() || logical_names[..i].contains(&name) {
+                        return Err("enter: a logical result name is already bound".into());
+                    }
+                }
                 let Some(&k) = binds.last() else {
                     return Err("enter: the token is not named".into());
                 };
@@ -2991,6 +3074,11 @@ impl<'a, 'p> Cx<'a, 'p> {
                     if h.name == x {
                         h.entered = true;
                         h.token = Some((k, ex));
+                        h.logical_results
+                            .extend(self.lr.iter().enumerate().filter_map(|(i, &(_, key))| {
+                                let binder = logical_names.get(i).copied();
+                                (binder.is_some() || binds_shared_lifetime).then_some((binder, key))
+                            }));
                     }
                 }
                 Ok(true)
@@ -3368,6 +3456,47 @@ pub(crate) fn check_program_with_sources(
                 )?;
             }
         }
+    }
+
+    for f in prog.fns.iter().chain(
+        prog.generics
+            .functions
+            .iter()
+            .chain(
+                prog.generics
+                    .impls
+                    .iter()
+                    .flat_map(|implementation| &implementation.members),
+            )
+            .map(|function| &function.definition),
+    ) {
+        f.check_trust()?;
+    }
+    for f in &prog.fns {
+        crate::intrinsics::check(prog, f, &Default::default())?;
+    }
+    for f in &prog.generics.functions {
+        if f.definition.intrinsic.is_some() {
+            let scope = crate::generics::calls::member_scope(&Default::default(), f);
+            crate::intrinsics::check(prog, &f.definition, &scope)?;
+        }
+    }
+    for member in prog.generics.impls.iter().flat_map(|d| &d.members) {
+        if member.definition.intrinsic.is_some() {
+            return Err("an intrinsic binding requires a free declaration".into());
+        }
+    }
+    if let Some(member) = prog
+        .generics
+        .traits
+        .iter()
+        .flat_map(|t| &t.members)
+        .find(|member| member.definition.trusted.is_some() || member.definition.intrinsic.is_some())
+    {
+        return Err(format!(
+            "{}: a trait member cannot declare a trusted body",
+            member.definition.name
+        ));
     }
 
     if prog.generics.is_empty() {

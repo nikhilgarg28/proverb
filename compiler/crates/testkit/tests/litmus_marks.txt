@@ -35,10 +35,10 @@ gen-assoc/definition-names-itself.reject.prvb:10 P0236: reported
 gen-assoc/definitions-name-each-other.reject.prvb:11 P0236: reported
 gen-assoc/linear-item-undeclared.reject.prvb:18 P0225: stopped: P0200 on line 24
 gen-assoc/two-bounds-two-types.reject.prvb:15 P0200: reported
-gen-impl/identity-differs.reject.prvb:16 P0225: not yet: a struct or enum with generic parameters
+gen-impl/identity-differs.reject.prvb:16 P0225: not yet: a struct or enum with unsupported value parameters
 gen-impl/overlapping.reject.prvb:10 P0235: reported
 gen-instance/argument-not-copy.reject.prvb:12 P0225: reported
-gen-instance/unequal-keys-miss-bound.reject.prvb:17 P0225: not yet: a function with const or logical generic parameters
+gen-instance/unequal-keys-miss-bound.reject.prvb:17 P0225: reported
 gen-param/field-of-parameter.reject.prvb:8 P0203: reported
 gen-recursion/growing-argument.reject.prvb:9 P0237: core rejects
 gen-recursion/interface-argument-grows.reject.prvb:13 P0237: core rejects
@@ -108,8 +108,8 @@ ops-split/divide-without-fact.reject.prvb:5 P0312: reported
 ops-split/index-without-fact.reject.prvb:5 P0312: reported
 ops-try/try-past-linear.reject.prvb:8 P0311: wrong: reports P0100
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
-ops-using/token-hidden-in-struct.reject.prvb:10 P0316: not yet: a struct or enum with generic parameters
-ops-using/token-to-helper.reject.prvb:10 P0316: not yet: a function with const or logical generic parameters
+ops-using/token-hidden-in-struct.reject.prvb:10 P0316: not yet: a field of a type the core cannot hold yet
+ops-using/token-to-helper.reject.prvb:10 P0316: not yet: this form of Alive permission transfer
 ops-using/using-enter-called.reject.prvb:7 P0229: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 ops-using/using-key-escapes.reject.prvb:8 P0234: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 ops-using/using-place-held.reject.prvb:6 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
@@ -141,7 +141,7 @@ type-numeric/nested-accessor.reject.prvb:13 P0307: stopped: P0217 on line 7
 type-numeric/no-saturating-right.reject.prvb:5 P0203: reported
 type-numeric/no-saturating-shift.reject.prvb:5 P0203: reported
 type-numeric/optional-bound.reject.prvb:9 P0206: reported
-type-numeric/permission-field.reject.prvb:9 P0310: not yet: a struct or enum with generic parameters
+type-numeric/permission-field.reject.prvb:9 P0310: not yet: proof or permission fields in a source struct
 type-numeric/pointer-identity.reject.prvb:8 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 type-numeric/pointer-order.reject.prvb:6 P0200: reported
 type-numeric/remainder-assignment.reject.prvb:7 P0312: reported
@@ -188,6 +188,6 @@ values-local/assigned-twice.reject.prvb:7 P0302: reported
 values-local/read-before-assigned.reject.prvb:7 P0303: reported
 values-open/nested-stale-field.reject.prvb:8 P0313: not yet: proof or permission fields in a source struct
 values-open/open-at-end-of-borrow.reject.prvb:7 P0306: stopped: P0100 on line 4
-values-open/stale-field.reject.prvb:12 P0313: not yet: a struct or enum with generic parameters
+values-open/stale-field.reject.prvb:12 P0313: not yet: a struct or enum with unsupported value parameters
 values-open/states-differ-at-join.reject.prvb:7 P0305: wrong: reports P0100
 values-second-class/ref-not-storable.reject.prvb:4 P0217: reported

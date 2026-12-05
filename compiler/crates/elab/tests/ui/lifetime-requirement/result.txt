@@ -1,0 +1,7 @@
+error[P0224]: this call needs an Alive permission for its lifetime
+ --> app/main.prvb:6:5
+  |
+6 |     r.get()
+  |     ^^^^^^^ no matching permission in scope
+
+the core checker accepts the program

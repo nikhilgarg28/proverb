@@ -8,6 +8,22 @@ use std::collections::BTreeSet;
 
 type Result<T> = std::result::Result<T, String>;
 
+pub fn check_scope_pair(program: &Program, enter: &CallTarget, exit: &CallTarget) -> Result<()> {
+    let (CallTarget::Function(enter, _, _), CallTarget::Function(exit, _, _)) = (enter, exit)
+    else {
+        return Err("a scope instance requires two registered function declarations".into());
+    };
+    if program
+        .scopes
+        .iter()
+        .any(|(start, finish)| start == enter && finish == exit)
+    {
+        Ok(())
+    } else {
+        Err("the enter and exit instances belong to different scopes".into())
+    }
+}
+
 /// This identity is retained alongside the signature. A generated signature
 /// does not authorize a different implementation body or intrinsic binding.
 #[derive(Clone, Debug)]

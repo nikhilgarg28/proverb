@@ -25,6 +25,8 @@ fn later_branches_compose_every_predecessor_without_losing_old_captures() {
         proof: c("True.intro"),
     };
     let function = FnDecl {
+        trusted: None,
+        intrinsic: None,
         name: "branchAgain".into(),
         linkage: Default::default(),
         params: ["choice", "other"]

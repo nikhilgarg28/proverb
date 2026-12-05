@@ -166,6 +166,8 @@ pub enum Kind {
     /// the generic parameter with this position among the parameters in
     /// scope (an `impl`'s, then its function's)
     Param(u32),
+    /// An opaque key introduced by a checked using binding in this body.
+    ScopedIndex(u32, ItemId),
     /// `!`
     Never,
     /// an inference variable of the body being checked
