@@ -25,7 +25,7 @@ struct Lower<'a, 'p> {
     checked: &'a LoweringInput<'p>,
     decl: &'p c::FnDecl,
     /// For a generated layout callback, the output parameter for each selected field.
-    projection_outputs: Option<&'a [Vec<usize>]>,
+    projection_outputs: Option<&'a dictionary::ProjectionOutputs>,
     locals: Vec<Local>,
     slots: FxMap<(&'p str, TypeId), LocalId>,
     env: FxMap<&'p str, Binding>,
@@ -542,6 +542,22 @@ impl<'a, 'p> Lower<'a, 'p> {
         })
     }
 
+    fn projection_store(&self, parameter: usize, address: LocalId) -> Result<Stmt> {
+        let output = self
+            .decl
+            .params
+            .get(parameter)
+            .ok_or_else(|| Error::new("missing projection output parameter"))?;
+        let target = self.local(&output.name)?;
+        Ok(Stmt::Assign(
+            Place::Local(target),
+            Value::PointerCast(
+                Operand::Read(Place::Local(address)),
+                self.locals[target.0].ty,
+            ),
+        ))
+    }
+
     /// The bool is fallthrough, so dead code (which the core checker does
     /// not inspect) never reaches code generation.
     fn stmt(&mut self, s: &'p c::Stmt) -> Result<(StmtId, bool)> {
@@ -672,7 +688,11 @@ impl<'a, 'p> Lower<'a, 'p> {
                 let mut exit = None;
                 let mut seen = vec![false; decl.variants.len()];
                 let outputs = if matches!(tag_place, Some((c::CaseAccess::ShareBound, _))) {
-                    self.projection_outputs.take()
+                    match self.projection_outputs.take() {
+                        Some(dictionary::ProjectionOutputs::Case(arms)) => Some(arms),
+                        Some(_) => return Err(Error::new("expected case projection outputs")),
+                        None => None,
+                    }
                 } else {
                     None
                 };
@@ -716,17 +736,9 @@ impl<'a, 'p> Lower<'a, 'p> {
                         }
                         let mut code = vec![body];
                         for (&field, &parameter) in binds.iter().zip(&outputs[index]) {
-                            let output =
-                                self.decl.params.get(parameter).ok_or_else(|| {
-                                    Error::new("missing projection output parameter")
-                                })?;
-                            let target = self.local(&output.name)?;
-                            let raw = self.locals[target.0].ty;
+                            let store = self.projection_store(parameter, field)?;
                             code.push(StmtId(self.statements.len()));
-                            self.statements.push(Stmt::Assign(
-                                Place::Local(target),
-                                Value::PointerCast(Operand::Read(Place::Local(field)), raw),
-                            ));
+                            self.statements.push(store);
                         }
                         body = StmtId(self.statements.len());
                         self.statements.push(Stmt::Block(code));
@@ -802,18 +814,30 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
             c::Stmt::Hold(name, _, p) => {
                 let p = self.borrow_place(p)?;
-                match p {
-                    Place::Local(_) | Place::Deref(_) => {
-                        self.bind(name, Some(Binding::Alias(p)));
-                        empty()
-                    }
-                    _ => {
-                        // Keep the address reached at this hold. A later projection
-                        // starts from it, even if an index local has since changed.
-                        let ty = self.pointer_type(self.place_ty(p));
-                        let pointer = self.slot(name, ty);
-                        self.bind(name, Some(Binding::Alias(Place::Deref(pointer))));
-                        (Stmt::Assign(Place::Local(pointer), Value::Address(p)), true)
+                if let Some(dictionary::ProjectionOutputs::Hold(parameter)) =
+                    self.projection_outputs
+                {
+                    self.projection_outputs = None;
+                    let ty = self.pointer_type(self.place_ty(p));
+                    let pointer = self.slot(name, ty);
+                    self.pending.push(StmtId(self.statements.len()));
+                    self.statements
+                        .push(Stmt::Assign(Place::Local(pointer), Value::Address(p)));
+                    (self.projection_store(*parameter, pointer)?, true)
+                } else {
+                    match p {
+                        Place::Local(_) | Place::Deref(_) => {
+                            self.bind(name, Some(Binding::Alias(p)));
+                            empty()
+                        }
+                        _ => {
+                            // Keep the address reached at this hold. A later projection
+                            // starts from it, even if an index local has since changed.
+                            let ty = self.pointer_type(self.place_ty(p));
+                            let pointer = self.slot(name, ty);
+                            self.bind(name, Some(Binding::Alias(Place::Deref(pointer))));
+                            (Stmt::Assign(Place::Local(pointer), Value::Address(p)), true)
+                        }
                     }
                 }
             }
@@ -972,7 +996,7 @@ impl<'a, 'p> Lower<'a, 'p> {
 pub(super) fn function<'p>(
     checked: &LoweringInput<'p>,
     f: &'p c::FnDecl,
-    projection_outputs: Option<&[Vec<usize>]>,
+    projection_outputs: Option<&dictionary::ProjectionOutputs>,
 ) -> Result<(Function, Vec<Type>)> {
     let mut l = Lower {
         checked,

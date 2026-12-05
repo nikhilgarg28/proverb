@@ -25,7 +25,8 @@ fn first<T: Copy>(p: &Pair<T>) -> (r: T) gives(@(model!(r) === model!(p).left)) 
 
 fn main() -> u32 {
     let p = Pair { left: 42u32, right: 7u32 };
-    if left(&p) == 42u32 && ordered(&p) == 42u32 {
+    let flags = Pair { left: true, right: false };
+    if first<u32>(&p) == 42u32 && first<bool>(&flags) && left(&p) == 42u32 && ordered(&p) == 42u32 {
         sibling(Pair { left: 7u32, right: 0u32 })
     } else { 0u32 }
 }

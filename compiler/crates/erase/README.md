@@ -47,6 +47,11 @@ exactly equal. Different type parameters or logical indices do not become the
 same type because an instance has equal layouts. Repeated local names with
 different core types remain explicitly unsupported by dictionary lowering.
 
+A whole-local hold in a shared development body reuses the current slot
+address. A field hold asks the instance's layout callback for the address of
+the field. Release restores the slot's home address. Nested holds therefore
+read and write the original storage, including across calls.
+
 Bindings use an undo journal across branches and loops. Only changes are
 saved for a control-flow exit; the local table is not copied at branches.
 The output order is the declaration order regardless of thread scheduling.
