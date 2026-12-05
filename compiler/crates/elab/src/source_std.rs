@@ -1,13 +1,14 @@
 //! Source declarations of `std` used by this compilation.
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
 use proverb_syntax::Kind as K;
-use proverb_types::{Checked, FnId};
+use proverb_types::{Checked, FnId, ImplId};
 use std::collections::HashSet;
 
 pub(crate) struct Selection {
     pub functions: Vec<bool>,
     pub types: HashSet<ItemId>,
     pub traits: HashSet<ItemId>,
+    pub implementations: HashSet<ImplId>,
     pub logical_traits: HashSet<ItemId>,
     pub logical_props: HashSet<ItemId>,
 }
@@ -15,6 +16,7 @@ pub(crate) struct Selection {
 enum Dependency {
     Function(FnId),
     TypeDeclaration(ItemId),
+    Implementation(ImplId),
 }
 
 pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
@@ -23,6 +25,7 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
         functions: vec![false; sigs.fns.len()],
         types: HashSet::new(),
         traits: HashSet::new(),
+        implementations: HashSet::new(),
         logical_traits: HashSet::new(),
         logical_props: HashSet::new(),
     };
@@ -74,19 +77,32 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
             }
         }
     }
-    let inherent_callees = |body: &proverb_types::Body, pending: &mut Vec<Dependency>| {
-        pending.extend(body.calls.values().filter_map(|call| {
+    let body_dependencies = |body: &proverb_types::Body, pending: &mut Vec<Dependency>| {
+        pending.extend(
+            body.implementations
+                .iter()
+                .copied()
+                .map(Dependency::Implementation),
+        );
+        for call in body.calls.values() {
             let f = &sigs.fns[call.function.0 as usize];
-            let owner = f.owner?;
-            (w.in_std(w.file(f.file).module) && sigs.impls[owner.0 as usize].interface.is_none())
-                .then_some(Dependency::Function(call.function))
-        }));
+            if !w.in_std(w.file(f.file).module) {
+                continue;
+            }
+            if let Some(owner) = f.owner {
+                if sigs.impls[owner.0 as usize].interface.is_some() {
+                    pending.push(Dependency::Implementation(owner));
+                } else {
+                    pending.push(Dependency::Function(call.function));
+                }
+            }
+        }
     };
     for (i, body) in checked.bodies.iter().enumerate() {
         if !w.in_std(w.file(sigs.fns[i].file).module)
             && let Some(body) = body
         {
-            inherent_callees(body, &mut pending);
+            body_dependencies(body, &mut pending);
         }
     }
     let mut shared = false;
@@ -119,6 +135,24 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
         .find_map(|(&item, &f)| w.is_std_item(item, "ops", "assert").then_some(f));
     while let Some(dependency) = pending.pop() {
         let (file_id, declaration) = match dependency {
+            Dependency::Implementation(id) => {
+                let implementation = &sigs.impls[id.0 as usize];
+                let file = w.file(implementation.file);
+                if !w.in_std(file.module) || !selected.implementations.insert(id) {
+                    continue;
+                }
+                pending.extend(
+                    implementation
+                        .methods
+                        .iter()
+                        .copied()
+                        .map(Dependency::Function),
+                );
+                (
+                    implementation.file,
+                    file.parsed.tree.node(implementation.node),
+                )
+            }
             Dependency::TypeDeclaration(id) => {
                 let item = w.item(id);
                 (item.file, w.file(item.file).parsed.tree.node(item.node))
@@ -128,8 +162,6 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                 let file = w.file(f.file);
                 if selected.functions[id.0 as usize]
                     || !w.in_std(file.module)
-                    || f.owner
-                        .is_some_and(|owner| sigs.impls[owner.0 as usize].interface.is_some())
                     || Some(id) == runtime_assert
                 {
                     continue;
@@ -140,13 +172,16 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                         .child(K::Block)
                         .is_none_or(proverb_resolve::to_come)
                         && f.trait_owner.is_none()
+                        && !f
+                            .owner
+                            .is_some_and(|owner| selected.implementations.contains(&owner))
                         && declaration.child(K::TrustedNote).is_none()
                 {
                     continue;
                 }
                 selected.functions[id.0 as usize] = true;
                 if let Some(body) = &checked.bodies[id.0 as usize] {
-                    inherent_callees(body, &mut pending);
+                    body_dependencies(body, &mut pending);
                 }
                 (f.file, declaration)
             }
