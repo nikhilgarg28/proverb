@@ -1,0 +1,31 @@
+enum Parcel<T: ?Discard> { Empty, Item(T) }
+
+fn keep<T: ?Discard>(p: Parcel<T>) -> Parcel<T> {
+    match p {
+        empty: Parcel::Empty => { prove(p === Parcel<T>::Empty) by empty; },
+        Parcel::Item(_) => {}
+    }
+    p
+}
+
+fn observe_twice(p: &Parcel<u32>) -> u32 {
+    let tag = match p { Parcel::Empty => 0, Parcel::Item(_) => 1 };
+    match p {
+        Parcel::Item(_) if tag == 1 => 42,
+        _ => 0
+    }
+}
+
+fn next(calls: &mut u32) -> Parcel<u32> {
+    if calls == 0 { calls = 1; } else { calls = 2; }
+    Parcel::Empty
+}
+
+fn main() -> u32 {
+    let mut calls = 0u32;
+    let empty = match next(&mut calls) { Parcel::Empty => true, Parcel::Item(_) => false };
+    let p = keep(Parcel::Item(42u32));
+    if empty && calls == 1 && observe_twice(&p) == 42 {
+        match p { Parcel::Empty => 0, Parcel::Item(n) => n }
+    } else { 0 }
+}

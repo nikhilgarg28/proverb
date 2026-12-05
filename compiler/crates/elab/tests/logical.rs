@@ -4617,3 +4617,24 @@ fn borrowed_constructor_proofs_describe_the_value_at_dispatch() {
         assert!(diagnostics.contains("P0200"), "{diagnostics}");
     }
 }
+
+#[test]
+fn tag_only_value_matches_preserve_places_and_check_access() {
+    let source = include_str!("enum-tag-keeps-place.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let bind_through_shared = source.replace("Parcel::Item(_) => 1", "Parcel::Item(n) => n");
+    let (_, diagnostics) = elaborate(&bind_through_shared);
+    assert!(diagnostics.contains("P0308"), "{diagnostics}");
+
+    let read_after_move = source.replace(
+        "let p = keep(Parcel::Item(42u32));",
+        "let old = Parcel::Item(42u32); let p = keep(old); match old { _ => {} }",
+    );
+    let (core, diagnostics) = elaborate(&read_after_move);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&core.program).unwrap_err();
+    assert!(error.contains("requires a whole place"), "{error}");
+}
