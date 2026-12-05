@@ -885,7 +885,11 @@ pub fn derive(
             return Err("proof loop trace: duplicate parameter".into());
         }
     }
+    if function.params.iter().any(|p| p.mode == Mode::Mut) {
+        return Err("typed loop: mutable final models are not represented".into());
+    }
     let d = Derivation {
+        function_params: &function.params,
         functions: &program.fns,
         generic_functions: &program.generics.functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,

@@ -166,7 +166,12 @@ An old reader that ignores this field has not validated the program's laws.
 A function may contain `typed_postcondition` with optional `models` (an array
 of runtime types, empty by default) and `condition` and `proof`, both
 using the explicit proof-term schema from `PROOF_KERNEL.md`. The condition is a
-closed predicate of the entry parameter models followed by the result model.
+closed predicate of the entry parameter models, the final model of each mutable
+parameter in declaration order, and the result model. At return the final
+models are read from the current parameters. At a direct call the checker
+captures the inputs, introduces fresh final models for the mutable actuals,
+then assigns the result to its destination. A call with no guarantee also
+invalidates the old value of each mutable actual.
 The checker derives the exact certificate obligation from the actual body;
 the frontend supplies no assumed verification condition. Boolean branch facts
 and typed callee guarantees are bound in that obligation with fresh results.
@@ -183,7 +188,8 @@ shares the guarantee's model and evidence arguments, which are instantiated at
 the selected call and discharged again before release specialization removes the
 generic declarations. Unrelated declarations need no certificate. A function
 with a typed requirement needs a checked internal loop-free body. Scope hooks,
-trait members, mixed permission contracts and mutable finals remain open.
+trait member requirements, mixed permission contracts, mutable projections and
+accessor restoration still need certificates.
 Executable entry points cannot require a proof from the host.
 
 Ordinary generic certificates quantify abstract model types. `models` applies
