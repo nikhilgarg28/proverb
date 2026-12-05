@@ -72,3 +72,13 @@ std/result/result.prvb:
   60:40 b: T, held by `&`
   61:17 a: E, held by `&`
   61:70 b: E, held by `&`
+std/test/test.prvb:
+  21:15 self: ()
+  25:26 self: TestFailure
+  29:26 self: u32
+  33:15 self: Result<T, E>
+  35:16 value: T
+  36:17 error: E
+  50:24 report: Report
+  53:24 failure: TestFailure
+  58:15 condition: bool

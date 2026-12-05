@@ -15,8 +15,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "no public dependency path to dep"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0006 module/re-export grammar awaits implementation; paper case."
   }
 }

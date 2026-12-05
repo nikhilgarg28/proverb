@@ -306,7 +306,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         declaration(p, TypeId(i), &mut state, &mut out)?;
     }
     for (i, s) in p.statics.iter().enumerate() {
-        if p.zero_sized(s.ty) {
+        if !prepared.emits_static(i) || p.zero_sized(s.ty) {
             continue;
         }
         let init = s
@@ -334,34 +334,34 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     }
     foreign::type_aliases(p, &mut out);
     foreign::published_aliases(p, &mut out);
-    let called = prepared.called();
     for (id, f) in p.functions.iter().enumerate() {
-        if f.body.is_some() || called.contains(&id) {
+        if prepared.emits(id) {
             writeln!(out, "static inline {};", prototype(p, f, &c_function(id))).unwrap();
         }
     }
     let bodies = map_items(p.functions.len(), options.threads, |id| {
         let f = &p.functions[id];
-        if f.body.is_some() {
+        if !prepared.emits(id) {
+            Ok(String::new())
+        } else if f.body.is_some() {
             Ok(emit::function(p, id))
-        } else if called.contains(&id) {
+        } else {
             let binding = options
                 .bindings
                 .get(&f.name)
                 .ok_or_else(|| format!("{}: no trusted runtime binding was supplied", f.name))?;
             trusted(p, id, binding, has_wide_integer)
-        } else {
-            Ok(String::new())
         }
     });
     for body in bodies {
         out.push_str(&body?);
     }
-    foreign::definitions(p, &mut out);
+    foreign::definitions(prepared, &mut out);
     Ok(namespace_types(p, &out))
 }
 
-pub(crate) fn field_name(p: &Program, id: usize, field: usize) -> String {
+/// Field spelling in an emitted struct, for host code using the internal ABI.
+pub fn field_name(p: &Program, id: usize, field: usize) -> String {
     let d = &p.structs[id];
     if d.linkage.is_internal() {
         format!("f{field}")

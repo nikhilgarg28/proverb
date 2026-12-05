@@ -1484,17 +1484,7 @@ impl Traits {
             .copied()
             .filter(|(_, fid)| {
                 let f = &cx.checked.sigs.fns[fid.0 as usize];
-                let here = world.file(cx.file).module;
-                let there = world.file(f.visibility_file).module;
-                f.visibility_file == cx.file
-                    || match f.vis {
-                        proverb_resolve::Vis::File => false,
-                        proverb_resolve::Vis::Module => here == there,
-                        proverb_resolve::Vis::Package => {
-                            world.module(here).package == world.module(there).package
-                        }
-                        proverb_resolve::Vis::Public => true,
-                    }
+                world.visibility_permits(f.vis, f.visibility_file, cx.file)
             })
             .collect();
         if visible.is_empty() && !candidates.is_empty() {

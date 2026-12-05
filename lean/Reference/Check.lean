@@ -253,6 +253,27 @@ def isPatternKind (k : String) : Bool :=
 /-- The first segment's and the last segment's tokens of a path. -/
 def pathToks (f : SFile) (n : Nat) : Array Nat := (segments f n).1
 
+/-- Read the trait application arguments without choosing a receiver. -/
+def traitArguments (w : World) (sc : TyScope) (key : String) (qualifier : Nat)
+    (written : Option Nat) : B (Option (Array Ty)) := do
+  let f ← file
+  let given := (written.map f.nodes).getD #[]
+  let expected := (w.locate key).map
+    (fun (fi,decl) => (genericsIn w.files[fi]!.src decl).size) |>.getD 0
+  if given.size != expected then
+    report "P0201" qualifier
+    return none
+  let mut arguments := #[]
+  for argument in given do
+    if !isType (f.kind argument) then
+      report "P0209" argument
+      arguments := arguments.push .error
+    else
+      for (code,pos) in typeErrors w sc.file argument (some sc) do report code pos
+      arguments := arguments.push (readTy w sc argument)
+  return some arguments
+
+
 mutual
 
 /-- An expression against what it is expected to be. -/
@@ -897,20 +918,9 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     let sc := (← read).sc
     for (code,pos) in typeErrors w (← read).fi receiver (some sc) do report code pos
     let receiver := readTy w sc receiver
-    let given := (((segments f traitPath).2.map f.nodes).getD #[])
-    let expected := (w.locate key).map (fun (fi,decl) => (genericsIn w.files[fi]!.src decl).size) |>.getD 0
-    if given.size != expected then
-      report "P0201" traitPath
+    let some arguments ← traitArguments w sc key traitPath (segments f traitPath).2 | do
       unknownArgs n
       return .error
-    let mut arguments := #[]
-    for a in given do
-      if !isType (f.kind a) then
-        report "P0209" a
-        arguments := arguments.push .error
-      else
-        for (code,pos) in typeErrors w (← read).fi a (some sc) do report code pos
-        arguments := arguments.push (readTy w sc a)
     let app : TraitApplication := {key,receiver,arguments}
     let explicit := (← read).sig.bounds.contains app
     let candidates := w.instances.filter fun inst =>
@@ -968,6 +978,31 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     | .member =>
       -- `Type::f(..)`: a declared associated function; a primitive's
       -- concrete trait implementations participate in the same lookup.
+      if toks.size >= 2 then
+        let qualifier := toks[toks.size - 2]!
+        if let .item key ← nameOf qualifier then
+          if w.kinds[key]? == some "TraitItem" then
+            let some member := ((w.traitMembers[key]?).getD #[]).find?
+                (fun i => w.fns[i]!.name == f.text last) | do
+              report "P0203" last
+              unknownArgs n
+              return .error
+            let sig := w.fns[member]!
+            if sig.receiver.isNone then
+              report "P0203" last
+              unknownArgs n
+              return .error
+            let parts := (f.nodes callee).filter (fun c => f.kind c == "PathSeg")
+            let segment := parts[toks.size - 2]!
+            let sc := (← read).sc
+            let some arguments ← traitArguments w sc key segment (f.child segment "GenericArgs") | do
+              unknownArgs n
+              return .error
+            checkVisibility sig.vis sig.visFile last
+            -- The ordinary argument checker fixes Self from the explicit
+            -- receiver. The function's requirements then check the evidence.
+            let receiver ← fresh
+            return ← callSig n sig true exp (#[receiver] ++ arguments)
       if toks.size == 2 then
         if f.text last == "from" then
           if let .builtin "prim" "char" := ← nameOf toks[0]! then

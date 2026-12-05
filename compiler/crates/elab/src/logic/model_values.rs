@@ -352,17 +352,7 @@ impl Context<'_> {
             .find(|f| f.name == name.text(self.text))
             .ok_or_else(|| unsupported(name, "this structural model field"))?;
         let world = &self.resolved.world;
-        let here = world.file(self.file).module;
-        let there = world.file(adt.file).module;
-        let visible = adt.file == self.file
-            || match field.vis {
-                proverb_resolve::Vis::File => false,
-                proverb_resolve::Vis::Module => here == there,
-                proverb_resolve::Vis::Package => {
-                    world.module(here).package == world.module(there).package
-                }
-                proverb_resolve::Vis::Public => true,
-            };
+        let visible = world.visibility_permits(field.vis, adt.file, self.file);
         if !visible {
             return Err(Box::new(
                 Diagnostic::new(
@@ -371,7 +361,7 @@ impl Context<'_> {
                         "the field `{}` of `{}` is visible only in {}",
                         field.name,
                         adt.name,
-                        field.vis.reach()
+                        world.visibility_reach(field.vis, adt.file)
                     ),
                     name.span(),
                     "used here, outside it",

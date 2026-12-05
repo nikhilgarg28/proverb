@@ -77,7 +77,8 @@ impl P<'_> {
             Ident, Int, Float, Str, Char, Underscore, LParen, LBrace, LBracket, Minus, Bang, Star,
             Amp, Pipe, DotDot, True, False, If, Match, While, Loop, For, Return, Break, Continue,
             Move, Forall, Exists, Prove, Unfold, Using, SelfLower, SelfUpper, Lt,
-        ])
+        ]) || (self.explicit_modules
+            && (self.at_attribute() || self.at(ColonColon) && self.nth(1) == Ident))
     }
 
     /// An expression that is complete at its closing brace when it starts a
@@ -107,6 +108,12 @@ impl P<'_> {
     }
 
     fn expr_bp(&mut self, min: u8) -> Option<Closed> {
+        if self.explicit_modules && self.at_attribute() {
+            let attributed = self.open();
+            self.attributes();
+            self.expr_bp(min);
+            return Some(self.close(attributed, AttributedForm));
+        }
         let mut lhs = self.prefix_expr()?;
         let mut compared: Option<Span> = None;
         while let Some(op) = self.infix() {
@@ -361,6 +368,53 @@ impl P<'_> {
                 self.bump();
                 Hole
             }
+            Ident if self.at_word(0, "cfg") && self.nth(1) == Bang => {
+                self.bump();
+                self.bump();
+                if self.expect(LParen, "`(` and a configuration predicate") {
+                    let start = self.prev_end();
+                    let mut end = start;
+                    let mut depth = 1;
+                    while depth > 0 && !self.at(Eof) {
+                        match self.nth(0) {
+                            LParen => depth += 1,
+                            RParen => {
+                                depth -= 1;
+                                end = self.tok(0).start;
+                            }
+                            _ => {}
+                        }
+                        self.bump();
+                    }
+                    if depth > 0 {
+                        self.expected("`)` after the configuration predicate");
+                    } else if let Err(message) = crate::configuration::parse_cfg_arguments(
+                        &self.text[start as usize..end as usize],
+                    ) {
+                        self.report(|_| {
+                            Diagnostic::new(
+                                codes::BAD_CONFIGURATION,
+                                message,
+                                Span::new(start, end),
+                                "invalid configuration predicate",
+                            )
+                        });
+                    }
+                }
+                CfgExpr
+            }
+            Ident if self.nth(1) == Bang && self.at_word(0, "abort") => {
+                self.bump();
+                self.bump();
+                if self.expect(LParen, "`(` after `abort!`") {
+                    self.expect(RParen, "`)` because `abort!()` takes no arguments");
+                }
+                AbortExpr
+            }
+            ColonColon if self.explicit_modules && self.nth(1) == Ident => {
+                self.bump();
+                return Some(self.path_expr(m));
+            }
             Ident | SelfLower | SelfUpper => return Some(self.path_expr(m)),
             Lt => {
                 self.qualified_path();
@@ -541,7 +595,7 @@ impl P<'_> {
             if self.eat(RBrace) {
                 break;
             }
-            if !self.at_pat_start() {
+            if !self.at_pat_start() && !self.at_attribute() {
                 if self.at(Eof) || self.at_any(ITEM_START) {
                     self.unclosed(open, "the match");
                     break;
@@ -552,6 +606,7 @@ impl P<'_> {
             }
             let m = self.open();
             let trouble = self.trouble;
+            self.attributes();
             self.pat();
             if self.eat(If) {
                 self.expr();
@@ -614,14 +669,21 @@ impl P<'_> {
 
     /// `|x, y: T|`, with the current token the first `|`.
     fn closure_params(&mut self) {
-        self.list(Pipe, Params, "the parameters", P::at_pat_start, |p| {
-            let m = p.open();
-            p.pat();
-            if p.eat(Colon) {
-                p.ty();
-            }
-            p.close(m, ClosureParam);
-        });
+        self.list(
+            Pipe,
+            Params,
+            "the parameters",
+            |p| p.at_pat_start() || p.at_attribute(),
+            |p| {
+                let m = p.open();
+                p.attributes();
+                p.pat();
+                if p.eat(Colon) {
+                    p.ty();
+                }
+                p.close(m, ClosureParam);
+            },
+        );
     }
 
     /// A path, then perhaps the fields of a struct literal.
@@ -655,6 +717,7 @@ impl P<'_> {
         let fields = !self.no_struct
             && self.at(LBrace)
             && (self.nth(1) == RBrace
+                || (self.nth(1) == Hash && self.nth(2) == LBracket)
                 || (self.nth(1) == Ident && matches!(self.nth(2), Colon | Comma | RBrace)));
         if !fields {
             return path;
@@ -663,10 +726,11 @@ impl P<'_> {
         self.list_here(
             RBrace,
             "the fields",
-            |p| p.at(Ident),
+            |p| p.at(Ident) || p.at_attribute(),
             |p| {
                 let m = p.open();
-                p.bump();
+                p.attributes();
+                p.expect(Ident, "the field name");
                 if p.eat(Colon) {
                     p.expr();
                 }
@@ -748,11 +812,12 @@ impl P<'_> {
         if self.eat(Semi) {
             return;
         }
-        if self.at_item_in_block() || (self.at(Hash) && self.nth(1) == LBracket) {
+        if self.at_item_in_block() || self.attribute_precedes_item() {
             self.item();
             return;
         }
         let m = self.open();
+        self.attributes();
         match self.nth(0) {
             Let => {
                 self.bump();

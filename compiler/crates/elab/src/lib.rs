@@ -20,11 +20,13 @@ mod logic;
 pub mod logical_access;
 mod lower;
 mod permissions;
+mod replay;
 mod source_std;
 
 use proverb_core::{EnumDecl, Linkage, Program, StructDecl};
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::{Diagnostic, Kind as SyntaxKind, Source};
+use proverb_types::replay::{Reuse, SourceCache};
 use proverb_types::ty::FastMap;
 use proverb_types::{AdtKind, Checked, FnId, Kind};
 
@@ -213,6 +215,65 @@ fn logical_parameters(ps: &[proverb_types::Generic]) -> Vec<String> {
 /// `checked` kept, on `threads` threads (0: as many as the machine has).
 /// `checked` must come from `check_with_locals`.
 pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elaborated {
+    run(resolved, checked, threads, None).0
+}
+
+/// Replay individual lowering results. Integration of declarations,
+/// certificates and source scopes still runs against the current program.
+pub fn elaborate_with_cache(
+    resolved: &Resolved,
+    checked: &Checked,
+    threads: usize,
+    cache: &dyn SourceCache,
+) -> (Elaborated, SourceReuse) {
+    run(resolved, checked, threads, Some(cache))
+}
+
+pub struct SourceReuse {
+    pub bodies: Reuse,
+    pub proofs: Reuse,
+}
+
+/// The driver inventories imported assumptions even when the selected source
+/// never refers to the functions. Such declarations have no Core or runtime
+/// binding. A use of one still reaches the ordinary unsupported-binding error.
+fn unused_c_imports(resolved: &Resolved, checked: &Checked) -> std::collections::HashSet<FnId> {
+    if resolved
+        .files
+        .iter()
+        .all(|file| file.trusted_c_imports.is_empty())
+    {
+        return Default::default();
+    }
+    let mut unused: std::collections::HashSet<_> = checked
+        .sigs
+        .fn_of_item
+        .keys()
+        .copied()
+        .filter(|id| {
+            let item = resolved.world.item(*id);
+            resolved.files[item.file.0 as usize]
+                .trusted_c_imports
+                .contains(&item.node)
+        })
+        .collect();
+    for use_ in resolved.files.iter().flat_map(|file| &file.uses) {
+        if let proverb_resolve::Def::Item(id) = use_.def {
+            unused.remove(&id);
+        }
+    }
+    unused
+        .into_iter()
+        .map(|id| checked.sigs.fn_of_item[&id])
+        .collect()
+}
+
+fn run(
+    resolved: &Resolved,
+    checked: &Checked,
+    threads: usize,
+    cache: Option<&dyn SourceCache>,
+) -> (Elaborated, SourceReuse) {
     let sigs = &checked.sigs;
     let mut diags = Vec::new();
     let source_std = source_std::select(resolved, checked);
@@ -228,15 +289,38 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         mutable_scope: None,
     };
     let modules: Vec<String> = resolved.world.modules.iter().map(|m| m.shown()).collect();
-    // the standard library is declared, and translated only where it is
-    // written (`mod.std.pending`)
-    let in_std = |file: FileId| resolved.world.in_std(resolved.world.file(file).module);
-    let emit_function = |i: usize| !in_std(sigs.fns[i].file) || source_std.functions[i];
+    // Keep the checked reporting module only in programs that name it.
+    // Its Result methods use the enum declaration; other std bodies remain
+    // outside this elaboration slice.
+    let test_module = resolved.world.std_module("test").filter(|module| {
+        resolved.files.iter().enumerate().any(|(i, file)| {
+            !resolved.world.in_std(resolved.world.files[i].module)
+                && file.uses.iter().any(|name| match name.def {
+                    proverb_resolve::Def::Item(id) | proverb_resolve::Def::Variant(id, _) => {
+                        resolved.world.item(id).module == *module
+                    }
+                    proverb_resolve::Def::Module(target) => target == *module,
+                    _ => false,
+                })
+        })
+    });
+    let unlowered_std = |file: FileId| {
+        let module = resolved.world.file(file).module;
+        resolved.world.in_std(module) && Some(module) != test_module
+    };
+    let unused_imports = unused_c_imports(resolved, checked);
+    let emit_function = |i: usize| {
+        (!unlowered_std(sigs.fns[i].file) || source_std.functions[i])
+            && !unused_imports.contains(&FnId(i as u32))
+    };
     let mut adts: Vec<(&ItemId, &proverb_types::AdtSig)> = sigs.adts.iter().collect();
     adts.sort_by_key(|(id, _)| id.0);
     let mut logical_definitions = Vec::new();
     for (id, adt) in &adts {
-        if in_std(adt.file) && !source_std.types.contains(id) {
+        if unlowered_std(adt.file)
+            && !source_std.types.contains(id)
+            && !(test_module.is_some() && resolved.world.is_std_item(**id, "result", "Result"))
+        {
             continue;
         }
         if let Some(definition) = logic::opaque_type(resolved, &checked.sigs, adt) {
@@ -249,7 +333,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             .insert(**id, item_name(resolved, &modules, **id));
     }
     for (&id, tr) in &sigs.traits {
-        if !in_std(tr.file) || source_std.logical_traits.contains(&id) {
+        if !unlowered_std(tr.file) || source_std.logical_traits.contains(&id) {
             names.items.insert(id, item_name(resolved, &modules, id));
         }
     }
@@ -580,7 +664,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         .items
         .iter()
         .enumerate()
-        .filter(|(_, it)| !in_std(it.file))
+        .filter(|(_, it)| !unlowered_std(it.file))
     {
         if let Some(ty) = sigs.foreign_aliases.get(&ItemId(i as u32)) {
             let lw = lower::Types {
@@ -626,6 +710,14 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             proverb_resolve::ItemKind::Interface => continue,
             proverb_resolve::ItemKind::Prop => continue,
             proverb_resolve::ItemKind::Perm => "a permission",
+            proverb_resolve::ItemKind::Type
+                if resolved
+                    .world
+                    .is_std_item(ItemId(i as u32), "test", "TestResult") =>
+            {
+                // Signatures already contain the expanded alias.
+                continue;
+            }
             proverb_resolve::ItemKind::Type => "a type alias",
             _ => continue,
         };
@@ -635,13 +727,19 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         ));
     }
     // each function on its own, on whichever thread takes it
-    let typed_contracts = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
-        emit_function(i).then(|| logic::typed_postcondition(resolved, checked, FnId(i as u32)))
-    });
+    let local_names = cache.map(|_| replay::local_names(checked, &names));
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
-        if !emit_function(i) || (f.logic && !f.resource_step) {
-            return None;
+        if !emit_function(i) {
+            return (None, None, None);
+        }
+        let id = FnId(i as u32);
+        if f.logic && !f.resource_step {
+            return (
+                Some(logic::typed_postcondition(resolved, checked, id)),
+                None,
+                None,
+            );
         }
         let empty = proverb_types::Body::default();
         let body = checked.bodies.get(i).and_then(|b| b.as_ref()).or_else(|| {
@@ -650,28 +748,54 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                 .then_some(&empty)
         });
         let Some(body) = body else {
-            return Some(Err(Box::new(codes::not_yet(
-                f.name_span,
-                "declared here",
-                "a function whose body is not checked",
-            ))));
+            let typed = logic::typed_postcondition(resolved, checked, id);
+            return (
+                Some(typed),
+                Some(Err(Box::new(codes::not_yet(
+                    f.name_span,
+                    "declared here",
+                    "a function whose body is not checked",
+                )))),
+                None,
+            );
         };
-        Some(lower::function(
-            resolved,
-            checked,
-            &names,
-            FnId(i as u32),
-            f,
-            body,
-            typed_contracts[i].unwrap_or(false),
-        ))
+        let cached = cache.zip(local_names).and_then(|(cache, local_names)| {
+            let revision = checked.revisions.get(i).copied().flatten()?;
+            Some((
+                cache,
+                replay::lowered_key(revision, local_names, id, body, &names),
+            ))
+        });
+        let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+        if let Some((cache, key)) = cached
+            && let Some(wire) = cache.read("lowered-body", f.file.0 as usize, i, key)
+            && let Some((typed, lowered)) = replay::decode_lowered(&wire, decl)
+        {
+            return (Some(typed), Some(Ok(lowered)), Some(true));
+        }
+        let typed = logic::typed_postcondition(resolved, checked, id);
+        let lowered = lower::function(resolved, checked, &names, id, f, body, typed);
+        if let Some((cache, key)) = cached
+            && let Ok(lowered) = &lowered
+            && let Some(wire) = replay::encode_lowered(typed, lowered, decl)
+        {
+            cache.write("lowered-body", f.file.0 as usize, i, key, wire);
+        }
+        (Some(typed), Some(lowered), cached.map(|_| false))
     });
     let mut trait_members: HashMap<ItemId, Vec<proverb_core::GenericFnDecl>> = HashMap::default();
     let mut impl_members: HashMap<proverb_types::ImplId, Vec<proverb_core::GenericFnDecl>> =
         HashMap::default();
     let mut proof_sites = HashMap::default();
     let mut source_scopes = Vec::new();
-    for (i, (f, r)) in sigs.fns.iter().zip(lowered).enumerate() {
+    let mut typed_contracts = Vec::with_capacity(lowered.len());
+    let mut reuse = Reuse::default();
+    for (i, (f, (typed, r, status))) in sigs.fns.iter().zip(lowered).enumerate() {
+        typed_contracts.push(typed);
+        if let Some(hit) = status {
+            reuse.reused += usize::from(hit);
+            reuse.recomputed += usize::from(!hit);
+        }
         match r {
             Some(Ok(lowered)) => {
                 let decl = lowered.definition;
@@ -743,7 +867,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     let mut traits: Vec<_> = sigs.traits.iter().collect();
     traits.sort_by_key(|(id, _)| id.0);
     'traits: for (&id, tr) in traits {
-        if in_std(tr.file) {
+        if unlowered_std(tr.file) {
             continue;
         }
         let decl = resolved.world.file(tr.file).parsed.tree.node(tr.node);
@@ -871,7 +995,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         });
     }
     'implementations: for (i, d) in sigs.impls.iter().enumerate() {
-        if in_std(d.file) {
+        if unlowered_std(d.file) {
             continue;
         }
         let Some((interface, _)) = &d.interface else {
@@ -1012,14 +1136,15 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                 .unwrap_or_default(),
         });
     }
+    let mut proof_cache = cache.map(replay::ProofCache::new);
     logic::elaborate(
         resolved,
         checked,
         &names,
-        &proof_sites,
-        &typed_contracts,
+        (&proof_sites, &typed_contracts),
         &mut program,
         &mut diags,
+        proof_cache.as_mut(),
     );
     let bodies: Vec<_> = program
         .generics
@@ -1158,12 +1283,18 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         })
         .chain(scoped_sources)
         .collect();
-    Elaborated {
-        program,
-        diags,
-        sources,
-        fact_scopes,
-    }
+    (
+        Elaborated {
+            program,
+            diags,
+            sources,
+            fact_scopes,
+        },
+        SourceReuse {
+            bodies: reuse,
+            proofs: proof_cache.map(|cache| cache.reuse).unwrap_or_default(),
+        },
+    )
 }
 
 /// Function named in a Core bounds-check failure. Raw Core input does not
@@ -1269,7 +1400,23 @@ pub fn character_proof_diagnostic(
 /// where in the source it is cannot be said yet, so it is reported at the
 /// function the checker names, or at the start of the first file.
 pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileId, Diagnostic)> {
-    let err = if elaborated.fact_scopes.is_empty() {
+    check_core_with_memo(resolved, elaborated, 0, None)
+}
+
+pub fn check_core_with_memo(
+    resolved: &Resolved,
+    elaborated: &Elaborated,
+    threads: usize,
+    memo: Option<&mut proverb_core::check_memo::CheckMemo>,
+) -> Option<(FileId, Diagnostic)> {
+    let err = if let Some(memo) = memo {
+        proverb_core::source_fact_scope::check_program_with_memo(
+            &elaborated.program,
+            &elaborated.fact_scopes,
+            threads,
+            memo,
+        )
+    } else if elaborated.fact_scopes.is_empty() {
         proverb_core::check_program(&elaborated.program)
     } else {
         proverb_core::source_fact_scope::check_program(&elaborated.program, &elaborated.fact_scopes)

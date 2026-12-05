@@ -7,6 +7,7 @@
 //! once (`store`). The checker is compared with the Lean model in `lean/`.
 
 pub mod check;
+pub mod check_memo;
 pub mod decls;
 pub mod foreign;
 pub mod generics;

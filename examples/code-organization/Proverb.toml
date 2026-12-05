@@ -1,0 +1,6 @@
+[package]
+name = "module_example"
+
+[features]
+default = ["trace"]
+trace = []

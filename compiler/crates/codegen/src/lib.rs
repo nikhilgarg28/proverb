@@ -64,52 +64,63 @@ pub struct Prepared<'p> {
     program: &'p Program,
     options: &'p Options,
     called: BTreeSet<usize>,
+    selected: Option<BTreeSet<usize>>,
+    statics: Option<BTreeSet<usize>>,
 }
 impl<'p> Prepared<'p> {
     pub fn new(program: &'p Program, options: &'p Options) -> Result<Self> {
+        Self::prepare(program, options, None)
+    }
+
+    /// Verify the runtime program before selecting executable roots. Keep
+    /// original IDs so different selections can share backend artifacts.
+    pub fn for_roots(program: &'p Program, options: &'p Options, roots: &[usize]) -> Result<Self> {
+        Self::prepare(program, options, Some(roots))
+    }
+
+    fn prepare(
+        program: &'p Program,
+        options: &'p Options,
+        roots: Option<&[usize]>,
+    ) -> Result<Self> {
         Interface::new(program, options.threads)?;
         let mut called = BTreeSet::new();
-        let operand = |o: &Operand, called: &mut BTreeSet<usize>| {
-            if let Operand::Function(id) = o {
-                called.insert(*id);
+        let mut statics = roots.map(|_| BTreeSet::new());
+        let selected = if let Some(roots) = roots {
+            let mut todo = roots.to_vec();
+            let mut selected = BTreeSet::new();
+            while let Some(id) = todo.pop() {
+                if !selected.insert(id) {
+                    continue;
+                }
+                let function = program
+                    .functions
+                    .get(id)
+                    .ok_or("compiler bug: invalid executable root")?;
+                references(function, |referenced| match referenced {
+                    Reference::Function(id) => {
+                        called.insert(id);
+                        todo.push(id);
+                    }
+                    Reference::Static(id) => {
+                        statics
+                            .as_mut()
+                            .expect("selected roots have a static set")
+                            .insert(id);
+                    }
+                });
             }
+            Some(selected)
+        } else {
+            for function in &program.functions {
+                references(function, |referenced| {
+                    if let Reference::Function(id) = referenced {
+                        called.insert(id);
+                    }
+                });
+            }
+            None
         };
-        for s in program.functions.iter().flat_map(|f| &f.statements) {
-            if let Stmt::Assign(_, Value::Call(id, _)) = s {
-                called.insert(*id);
-            }
-            match s {
-                Stmt::Assign(_, Value::Call(_, args) | Value::CallPtr(_, args)) => {
-                    for a in args {
-                        if let Arg::Value(o) = a {
-                            operand(o, &mut called);
-                        }
-                    }
-                    if let Stmt::Assign(_, Value::CallPtr(o, _)) = s {
-                        operand(o, &mut called);
-                    }
-                }
-                Stmt::Assign(_, Value::Use(o))
-                | Stmt::Return(o)
-                | Stmt::Store(_, o)
-                | Stmt::Assert(o)
-                | Stmt::If(o, ..)
-                | Stmt::Case(o, _) => operand(o, &mut called),
-                Stmt::Assign(
-                    _,
-                    Value::Array(os) | Value::Struct(_, os) | Value::Enum(_, _, os),
-                ) => {
-                    for o in os {
-                        operand(o, &mut called);
-                    }
-                }
-                Stmt::Assign(_, Value::Prim(_, a, b)) => {
-                    operand(a, &mut called);
-                    operand(b, &mut called);
-                }
-                _ => (),
-            }
-        }
         for &id in &called {
             let f = &program.functions[id];
             if f.body.is_none() {
@@ -123,6 +134,8 @@ impl<'p> Prepared<'p> {
             program,
             options,
             called,
+            selected,
+            statics,
         })
     }
     pub fn program(&self) -> &'p Program {
@@ -138,6 +151,91 @@ impl<'p> Prepared<'p> {
     }
     pub fn called(&self) -> &BTreeSet<usize> {
         &self.called
+    }
+
+    pub fn emits(&self, id: usize) -> bool {
+        self.selected.as_ref().is_none_or(|ids| ids.contains(&id))
+            && (self.program.functions[id].body.is_some() || self.called.contains(&id))
+    }
+
+    pub fn emits_static(&self, id: usize) -> bool {
+        self.statics.as_ref().is_none_or(|ids| ids.contains(&id))
+    }
+}
+
+pub enum Reference {
+    Function(usize),
+    Static(usize),
+}
+
+/// All function addresses, direct calls and statics visible to a runtime body.
+/// An indirect call can reach any address retained by this walk.
+pub fn references(function: &Function, mut visit: impl FnMut(Reference)) {
+    fn place(p: &Place, visit: &mut impl FnMut(Reference)) {
+        if let Place::Static(id) | Place::StaticElement(id, _) = p {
+            visit(Reference::Static(*id));
+        }
+    }
+    fn operand(o: &Operand, visit: &mut impl FnMut(Reference)) {
+        match o {
+            Operand::Function(id) => visit(Reference::Function(*id)),
+            Operand::Read(p) => place(p, visit),
+            _ => {}
+        }
+    }
+    fn arguments(args: &[Arg], visit: &mut impl FnMut(Reference)) {
+        for argument in args {
+            match argument {
+                Arg::Value(o) => operand(o, visit),
+                Arg::Shared(p) | Arg::Mutable(p) => place(p, visit),
+            }
+        }
+    }
+    for stmt in &function.statements {
+        match stmt {
+            Stmt::Assign(destination, value) => {
+                place(destination, &mut visit);
+                match value {
+                    Value::Call(id, args) => {
+                        visit(Reference::Function(*id));
+                        arguments(args, &mut visit);
+                    }
+                    Value::CallPtr(o, args) => {
+                        operand(o, &mut visit);
+                        arguments(args, &mut visit);
+                    }
+                    Value::Use(o)
+                    | Value::CharConversion(o)
+                    | Value::FloatBitConversion(o)
+                    | Value::PointerCast(o, _)
+                    | Value::ArrayRepeat(o) => operand(o, &mut visit),
+                    Value::Array(os) | Value::Struct(_, os) | Value::Enum(_, _, os) => {
+                        for o in os {
+                            operand(o, &mut visit);
+                        }
+                    }
+                    Value::Prim(_, a, b) => {
+                        operand(a, &mut visit);
+                        operand(b, &mut visit);
+                    }
+                    Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
+                        place(p, &mut visit);
+                    }
+                    Value::Load(_) => {}
+                }
+            }
+            Stmt::Return(o)
+            | Stmt::Store(_, o)
+            | Stmt::Assert(o)
+            | Stmt::If(o, ..)
+            | Stmt::Case(o, _) => operand(o, &mut visit),
+            Stmt::Block(_)
+            | Stmt::Loop(..)
+            | Stmt::Break(_)
+            | Stmt::Continue(_)
+            | Stmt::Abort
+            | Stmt::End(_) => {}
+        }
     }
 }
 

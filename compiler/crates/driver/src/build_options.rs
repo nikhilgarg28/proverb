@@ -14,6 +14,18 @@ Aliases: b = build, c = check, r = run.
                               all except exe are libraries with no host launcher
   -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
   --core                      read core JSON instead of source (explicit file required)
+  --loose                     read explicitly selected legacy source directories
+  --manifest-path <path>      select an exact Proverb.toml
+  --locked                    require an existing, sufficient Proverb.lock
+  --offline                   resolve and build from available local sources
+  --frozen                    combine --locked and --offline
+  --toolchain <name>          select a pinned Linux C toolchain for build or run
+  -p, --package <name>         select a workspace package (repeatable)
+  --workspace                 select every workspace package
+  --lib / --bin <name>         select a manifest crate target
+  --cfg <option>              select a declared exact flag/value
+  --features <names>          enable package features (comma or space separated)
+  --no-default-features       opt out of the root package's default features
   --std <directory>           replace the built-in standard library
   --pointer-width 32|64       selected target pointer width (default: host)
   --endian little|big          selected target byte order (default: host)
@@ -26,7 +38,7 @@ Aliases: b = build, c = check, r = run.
   --json                      render compiler diagnostics as JSON
   -h, --help                  show this help
 
-Source paths default to the current directory (.), without searching parents.
+With no source path, search from the current directory for Proverb.toml.
 `check` checks source through elaboration, core and runtime IR, without codegen
 or linking. `typecheck` retains the earlier source name/type-only command.
 `run` builds an executable and returns its process status; program arguments
@@ -84,14 +96,32 @@ impl Emit {
         }
     }
 }
+#[derive(Clone)]
 pub struct Options {
     pub mode: Mode,
     pub target: proverb_target::Target,
     pub target_given: bool,
     pub paths: Vec<PathBuf>,
+    pub default_source_path: bool,
+    pub loose: bool,
+    pub manifest: Option<PathBuf>,
+    pub locked: bool,
+    pub offline: bool,
+    pub refresh_sources: bool,
+    pub toolchain: Option<String>,
+    pub packages: Vec<String>,
+    pub workspace: bool,
+    pub lib: bool,
+    pub bin: Option<String>,
+    pub integration: Option<String>,
+    pub cfg: Vec<String>,
+    pub features: Vec<String>,
+    pub default_features: bool,
+    pub test_build: bool,
     pub release: bool,
     pub backend: Backend,
     pub emit: Emit,
+    pub emit_given: bool,
     pub output: Option<PathBuf>,
     pub core: bool,
     pub standard: Option<PathBuf>,
@@ -120,9 +150,26 @@ impl Options {
             target: proverb_target::Target::host(),
             target_given: false,
             paths: vec![],
+            default_source_path: false,
+            loose: false,
+            manifest: None,
+            locked: false,
+            offline: false,
+            refresh_sources: false,
+            toolchain: None,
+            packages: vec![],
+            workspace: false,
+            lib: false,
+            bin: None,
+            integration: None,
+            cfg: vec![],
+            features: vec![],
+            default_features: true,
+            test_build: false,
             release: false,
             backend: Backend::C,
             emit: Emit::Exe,
+            emit_given: false,
             output: None,
             core: false,
             standard: None,
@@ -135,7 +182,6 @@ impl Options {
             json: false,
         };
         let mut backend = None;
-        let mut emit_given = false;
         let mut i = 0;
         while i < args.len() {
             let a = &args[i];
@@ -146,6 +192,13 @@ impl Options {
                     .ok_or_else(|| format!("{a} needs a value"))
             };
             match a.as_str() {
+                "--locked" => result.locked = true,
+                "--offline" => result.offline = true,
+                "--frozen" => {
+                    result.locked = true;
+                    result.offline = true;
+                }
+
                 "--pointer-width" => {
                     result.target_given = true;
                     result.target.pointer_width = value()?
@@ -195,10 +248,29 @@ impl Options {
                             ));
                         }
                     };
-                    emit_given = true;
+                    result.emit_given = true;
                 }
                 "-o" | "--output" => result.output = Some(value()?.into()),
                 "--std" => result.standard = Some(value()?.into()),
+                "--manifest-path" => result.manifest = Some(value()?.into()),
+                "--toolchain" => {
+                    let name = value()?;
+                    if name.is_empty() || result.toolchain.replace(name.into()).is_some() {
+                        return Err("--toolchain needs one record name".into());
+                    }
+                }
+                "-p" | "--package" => result.packages.push(value()?.into()),
+                "--workspace" => result.workspace = true,
+                "--lib" => result.lib = true,
+                "--bin" => result.bin = Some(value()?.into()),
+                "--cfg" => result.cfg.push(value()?.into()),
+                "--features" => result.features.extend(
+                    value()?
+                        .split(|c: char| c == ',' || c.is_whitespace())
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned),
+                ),
+                "--no-default-features" => result.default_features = false,
                 "--threads" => {
                     result.threads = value()?
                         .parse()
@@ -207,6 +279,7 @@ impl Options {
                 "--timings-json" => result.timings_json = Some(value()?.into()),
                 "--trust-report" => result.trust_report = Some(value()?.into()),
                 "--core" => result.core = true,
+                "--loose" => result.loose = true,
                 "--executable" => result.executable_check = true,
                 "--types" => result.types = true,
                 "--timings" => result.timings = true,
@@ -223,11 +296,47 @@ impl Options {
             }
             i += 1;
         }
+        if result.lib && result.bin.is_some() {
+            return Err("select --lib or --bin, not both".into());
+        }
+        if result.workspace && !result.packages.is_empty() {
+            return Err("select packages with --workspace or --package".into());
+        }
+        if result.manifest.is_some() && (!result.paths.is_empty() || result.loose) {
+            return Err("--manifest-path cannot be combined with loose source paths".into());
+        }
+        if result.toolchain.is_some() {
+            if mode == Mode::Check || result.core || result.loose || result.standard.is_some() {
+                return Err("--toolchain requires a manifest build or run with the built-in standard library".into());
+            }
+            if backend.is_some_and(|backend| backend != Backend::C)
+                || matches!(result.emit, Emit::Clif | Emit::LlvmIr)
+            {
+                return Err("--toolchain currently supports only the C backend".into());
+            }
+            backend = Some(Backend::C);
+        }
+        if result.core
+            && (result.loose
+                || result.manifest.is_some()
+                || result.locked
+                || result.offline
+                || result.workspace
+                || !result.packages.is_empty()
+                || result.lib
+                || result.bin.is_some()
+                || !result.cfg.is_empty()
+                || !result.features.is_empty()
+                || !result.default_features)
+        {
+            return Err("package options cannot be combined with --core".into());
+        }
         if result.paths.is_empty() {
             if result.core {
                 return Err("--core requires an explicit JSON file path".into());
             }
             result.paths.push(".".into());
+            result.default_source_path = true;
         }
         if result.core && result.target_given {
             return Err("core input already carries target assumptions; select the target when compiling source".into());
@@ -237,7 +346,7 @@ impl Options {
                 "--core takes one JSON file and cannot be combined with --std or --types".into(),
             );
         }
-        if mode != Mode::Build && (emit_given || result.output.is_some()) {
+        if mode != Mode::Build && (result.emit_given || result.output.is_some()) {
             return Err(
                 "--emit and --output belong to build; run always builds an executable".into(),
             );

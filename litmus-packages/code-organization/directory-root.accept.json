@@ -10,9 +10,5 @@
     "app/src/lib.prvb": "mod a;\n",
     "app/src/a/mod.prvb": "mod b;\n",
     "app/src/a/b.prvb": "fn value() {}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source.",
-    "app/src/a/mod.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
   }
 }

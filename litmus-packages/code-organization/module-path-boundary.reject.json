@@ -14,8 +14,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "module source is outside its package"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0006 module/import/attribute syntax awaits implementation; paper source."
   }
 }

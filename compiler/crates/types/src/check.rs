@@ -205,7 +205,7 @@ pub struct BodyCall {
     pub arguments: Vec<Ty>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct BodyLocal {
     pub ty: Ty,
     /// owned, or held by `&` or `&mut`
@@ -731,9 +731,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn mismatch(&mut self, n: Node<'r>, exp: &Exp<'r>, found: Ty) {
         let (want, got) = (self.show(exp.ty), self.show(found));
+        let (kw, kg) = (self.kind(exp.ty), self.kind(found));
+        let mismatched_items = match (&kw, &kg) {
+            (Kind::Adt(want, _), Kind::Adt(got, _)) if want != got => {
+                let world = &self.cx.reader.resolved.world;
+                let (want, got) = (world.item(*want), world.item(*got));
+                let differing_crates =
+                    world.module(want.module).package != world.module(got.module).package;
+                (!world.crate_edges.is_empty() && differing_crates && want.name == got.name)
+                    .then_some((want, got))
+            }
+            _ => None,
+        };
+        let message = if let Some((_, got)) = mismatched_items {
+            format!(
+                "{} belongs to a different resolved package instance",
+                got.name
+            )
+        } else {
+            format!("expected `{want}`, found `{got}`")
+        };
         let mut d = Diagnostic::new(
             codes::MISMATCH,
-            format!("expected `{want}`, found `{got}`"),
+            message,
             n.span(),
             format!("this is `{got}`"),
         );
@@ -741,7 +761,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let text = why.reason.text(&want);
             d = self.point(d, why.file, why.span, text);
         }
-        let (kw, kg) = (self.kind(exp.ty), self.kind(found));
+        if let Some((want, got)) = mismatched_items {
+            d = self.point(
+                d,
+                want.file,
+                want.name_span,
+                "expected type declared here".into(),
+            );
+            d = self.point(
+                d,
+                got.file,
+                got.name_span,
+                "provided type declared here".into(),
+            );
+        }
         if let (Kind::Int(to), Kind::Int(from)) = (kw, kg) {
             d = self.int_help(d, n, from, to);
         }
@@ -1946,6 +1979,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 self.never()
             }
+            K::AbortExpr => self.never(),
             K::ReturnExpr => {
                 let f = self.f;
                 let exp = Exp {
@@ -2345,6 +2379,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.mk(Kind::Adt(id, l))
             }
             Some(Def::Member) => {
+                if let [.., qualifier, _] = names.as_slice()
+                    && let Some(Def::Item(interface)) =
+                        self.cx.reader.def(self.file, qualifier.index())
+                    && self.cx.sigs.traits.contains_key(&interface)
+                    && let Some(segment) = callee
+                        .children()
+                        .filter(|n| n.kind() == K::PathSeg)
+                        .nth(names.len() - 2)
+                {
+                    return self.short_trait_call(n, segment, last, interface, &args);
+                }
+
                 // `Type::f(..)`: an associated function of a type of the program
                 let base = names
                     .iter()
@@ -2525,6 +2571,62 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    fn short_trait_call(
+        &mut self,
+        n: Node<'r>,
+        qualifier: Node<'r>,
+        name: Node<'r>,
+        interface: ItemId,
+        args: &[Node<'r>],
+    ) -> Ty {
+        let tr = &self.cx.sigs.traits[&interface];
+        let Some(fid) = tr
+            .methods
+            .iter()
+            .copied()
+            .find(|f| self.cx.sigs.fns[f.0 as usize].name == name.text(self.text))
+        else {
+            self.report(Diagnostic::new(
+                codes::NO_MEMBER,
+                format!("the trait has no member `{}`", name.text(self.text)),
+                name.span(),
+                "not declared by this trait",
+            ));
+            self.unchecked_args(args);
+            return self.error_ty();
+        };
+        if self.cx.sigs.fns[fid.0 as usize].receiver.is_none() {
+            self.report(
+                Diagnostic::new(
+                    codes::NO_MEMBER,
+                    format!(
+                        "this trait member `{}` has no receiver argument",
+                        name.text(self.text)
+                    ),
+                    name.span(),
+                    "the implementing type must be named",
+                )
+                .help("Write `<Type as Trait>::member(...)` to select the implementing type."),
+            );
+            self.unchecked_args(args);
+            return self.error_ty();
+        }
+        let Some(arguments) = self.trait_arguments(
+            qualifier,
+            qualifier.child(K::GenericArgs),
+            tr.generics.len(),
+        ) else {
+            self.unchecked_args(args);
+            return self.error_ty();
+        };
+        // The explicit first argument supplies Self through the ordinary
+        // argument checker. The member's bound checks the inferred application.
+        let actual: Vec<_> = std::iter::once(self.fresh(VarKind::Any))
+            .chain(arguments)
+            .collect();
+        self.call_trait_member(n, name, fid, args, &actual)
+    }
+
     fn qualified_call(&mut self, n: Node<'r>, callee: Node<'r>, args: &[Node<'r>]) -> Ty {
         let types = callee
             .children()
@@ -2559,38 +2661,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.error_ty();
         };
         let receiver = self.lower(*receiver);
-        let arguments = last_args(*trait_path)
-            .into_iter()
-            .flat_map(|a| a.children())
-            .filter(|a| !a.is_token())
-            .map(|a| {
-                if is_type_node(a.kind()) {
-                    self.lower(a)
-                } else {
-                    self.report(Diagnostic::new(
-                        codes::NOT_A_VALUE,
-                        "a trait type argument must be a type",
-                        a.span(),
-                        "a value in a type position",
-                    ));
-                    self.error_ty()
-                }
-            })
-            .collect::<Vec<_>>();
-        if arguments.len() != tr.generics.len() {
-            self.report(Diagnostic::new(
-                codes::WRONG_COUNT,
-                format!(
-                    "this trait takes {} type arguments, and {} are given",
-                    tr.generics.len(),
-                    arguments.len()
-                ),
-                trait_path.span(),
-                "wrong number of trait arguments",
-            ));
+        let Some(arguments) =
+            self.trait_arguments(*trait_path, last_args(*trait_path), tr.generics.len())
+        else {
             self.unchecked_args(args);
             return self.error_ty();
-        }
+        };
         let explicit = self.f.bounds.iter().any(|b| {
             b.interface == interface && b.receiver == receiver && b.arguments == arguments
         });
@@ -2600,10 +2676,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let list = self.tys.mk_list(&actual);
         let actual_tuple = self.mk(Kind::Tuple(list));
         let mut candidates = 0;
-        for imp in &self.cx.sigs.impls {
-            if !matches!(&imp.interface,Some((Def::Item(id),_)) if *id==interface) {
-                continue;
-            }
+        for id in self
+            .cx
+            .sigs
+            .impls_of_trait
+            .get(&interface)
+            .into_iter()
+            .flatten()
+        {
+            let imp = &self.cx.sigs.impls[id.0 as usize];
             let Some(arguments) = &imp.interface_args else {
                 continue;
             };
@@ -2641,7 +2722,56 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.unchecked_args(args);
             return self.error_ty();
         }
-        let fid = member.unwrap();
+        self.call_trait_member(n, name, member.unwrap(), args, &actual)
+    }
+
+    fn trait_arguments(
+        &mut self,
+        qualifier: Node<'r>,
+        written: Option<Node<'r>>,
+        expected: usize,
+    ) -> Option<Vec<Ty>> {
+        let arguments = written
+            .into_iter()
+            .flat_map(|a| a.children())
+            .filter(|a| !a.is_token())
+            .map(|a| {
+                if is_type_node(a.kind()) {
+                    self.lower(a)
+                } else {
+                    self.report(Diagnostic::new(
+                        codes::NOT_A_VALUE,
+                        "a trait type argument must be a type",
+                        a.span(),
+                        "a value in a type position",
+                    ));
+                    self.error_ty()
+                }
+            })
+            .collect::<Vec<_>>();
+        if arguments.len() == expected {
+            return Some(arguments);
+        }
+        self.report(Diagnostic::new(
+            codes::WRONG_COUNT,
+            format!(
+                "this trait takes {expected} type arguments, and {} are given",
+                arguments.len()
+            ),
+            qualifier.span(),
+            "wrong number of trait arguments",
+        ));
+        None
+    }
+
+    fn call_trait_member(
+        &mut self,
+        n: Node<'r>,
+        name: Node<'r>,
+        fid: FnId,
+        args: &[Node<'r>],
+        actual: &[Ty],
+    ) -> Ty {
         let f = &self.cx.sigs.fns[fid.0 as usize];
         if !self.visible(f.vis, f.visibility_file) {
             self.report(Diagnostic::new(
@@ -2651,7 +2781,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "used outside its visibility",
             ));
         }
-        self.call_signature(n, fid, name, args, None, Some(&actual))
+        self.call_signature(n, fid, name, args, None, Some(actual))
     }
 
     fn call_value(&mut self, callee: Node<'r>, at: Node<'r>, args: &[Node<'r>]) -> Ty {
@@ -2986,12 +3116,36 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Method {
         let receiver = receiver.map(|t| self.zonk(t));
         let sigs = self.cx.sigs;
+        let resolved = self.cx.reader.resolved;
+        let organized = resolved
+            .world
+            .organized_modules
+            .contains_key(&resolved.world.file(self.file).module);
+        let mut missing_trait = None;
         let mut found = vec![];
         for &iid in sigs.impls_of.get(&adt).into_iter().flatten() {
             let implementation = &sigs.impls[iid.0 as usize];
             if receiver.is_some_and(|r| {
                 !crate::coherence::receiver_may_match(sigs, &self.tys, implementation.self_ty, r)
             }) {
+                continue;
+            }
+            if organized
+                && let Some((Def::Item(trait_id), _)) = &implementation.interface
+                && !resolved.trait_in_scope(self.file, at.span(), *trait_id)
+                && !self
+                    .f
+                    .bounds
+                    .iter()
+                    .any(|bound| bound.interface == *trait_id && receiver == Some(bound.receiver))
+            {
+                if sigs.traits.get(trait_id).is_some_and(|tr| {
+                    tr.methods
+                        .iter()
+                        .any(|f| sigs.fns[f.0 as usize].name == name)
+                }) {
+                    missing_trait.get_or_insert(*trait_id);
+                }
                 continue;
             }
             if let Some((Def::Item(trait_id), _)) = &implementation.interface
@@ -3017,8 +3171,45 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         let a = &sigs.adts[&adt];
+        if organized {
+            let inherent = |(id, owner): &(FnId, Option<ImplId>)| {
+                owner.is_none()
+                    && sigs.fns[id.0 as usize]
+                        .owner
+                        .is_some_and(|id| sigs.impls[id.0 as usize].interface.is_none())
+            };
+            let visible_inherent = |candidate: &(FnId, Option<ImplId>)| {
+                let sig = &sigs.fns[candidate.0.0 as usize];
+                inherent(candidate)
+                    && self.visible(sig.vis, sig.visibility_file)
+                    && (associated || sig.receiver.is_some())
+            };
+            if found.iter().any(visible_inherent) {
+                found.retain(visible_inherent);
+            } else if found.iter().any(|candidate| !inherent(candidate)) {
+                found.retain(|candidate| !inherent(candidate));
+            }
+        }
         match found.as_slice() {
             [] => {
+                if let Some(id) = missing_trait {
+                    let tr = resolved.world.item(id);
+                    let d = Diagnostic::new(
+                        codes::NO_MEMBER,
+                        format!("trait {} is not in scope for method `{name}`", tr.name),
+                        at.span(),
+                        "the trait supplying this method needs to be in scope",
+                    )
+                    .help("Import the trait or qualify the call through the trait.");
+                    let d = self.point(
+                        d,
+                        tr.file,
+                        tr.name_span,
+                        "the trait is declared here".into(),
+                    );
+                    self.report(d);
+                    return Method::Missing;
+                }
                 // a default body of a trait it implements, or a method
                 // of a standard trait, whose functions are not declared
                 // to this stage
@@ -3099,7 +3290,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         format!(
                             "the method `{name}` of `{}` is visible only in {}",
                             a.name,
-                            f.vis.reach()
+                            self.cx
+                                .reader
+                                .resolved
+                                .world
+                                .visibility_reach(f.vis, f.visibility_file)
                         ),
                         at.span(),
                         "used here, outside it",
@@ -3200,7 +3395,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 format!(
                     "the method `{name}` of `{}` is visible only in {}",
                     shown,
-                    f.vis.reach()
+                    self.cx
+                        .reader
+                        .resolved
+                        .world
+                        .visibility_reach(f.vis, f.visibility_file)
                 ),
                 at.span(),
                 "used here, outside it",
@@ -3424,14 +3623,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// used here.
     fn visible(&self, vis: Vis, file: FileId) -> bool {
         let w = &self.cx.reader.resolved.world;
-        let (here, there) = (w.file(self.file).module, w.file(file).module);
-        file == self.file
-            || match vis {
-                Vis::File => false,
-                Vis::Module => here == there,
-                Vis::Package => w.module(here).package == w.module(there).package,
-                Vis::Public => true,
-            }
+        w.visibility_permits(vis, file, self.file)
     }
 
     fn field_not_visible(&mut self, at: Node<'r>, adt: &AdtSig, field: usize) {
@@ -3442,12 +3634,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "the field `{}` of `{}` is visible only in {}",
                 f.name,
                 adt.name,
-                f.vis.reach()
+                self.cx
+                    .reader
+                    .resolved
+                    .world
+                    .visibility_reach(f.vis, adt.file)
             ),
             at.span(),
             "used here, outside it",
         );
         let label = match f.vis {
+            Vis::File
+                if self
+                    .cx
+                    .reader
+                    .resolved
+                    .world
+                    .organized_modules
+                    .contains_key(&self.cx.reader.resolved.world.file(adt.file).module) =>
+            {
+                "declared private to its module and descendants".into()
+            }
             Vis::File => "declared with no visibility, so for its file alone".to_string(),
             v => format!("declared {}", v.written()),
         };

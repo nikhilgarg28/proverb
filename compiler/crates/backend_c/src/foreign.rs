@@ -49,9 +49,10 @@ pub(super) fn published_aliases(p: &Program, out: &mut String) {
         .unwrap();
     }
 }
-pub(super) fn definitions(p: &Program, out: &mut String) {
+pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut String) {
+    let p = prepared.program();
     for (id, f) in p.functions.iter().enumerate() {
-        if f.body.is_none() || f.linkage.is_internal() {
+        if !prepared.emits(id) || f.body.is_none() || f.linkage.is_internal() {
             continue;
         }
         let (prefix, name) = match &f.linkage {

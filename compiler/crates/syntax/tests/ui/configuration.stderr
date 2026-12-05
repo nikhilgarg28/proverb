@@ -1,0 +1,6 @@
+error[P0018]: not takes exactly one configuration predicate
+ --> configuration.prvb:1:27
+  |
+1 | fn value() -> bool { cfg!(not(true, false)) }
+  |                           ^^^^^^^^^^^^^^^^ invalid configuration predicate
+

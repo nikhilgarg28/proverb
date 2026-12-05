@@ -288,6 +288,7 @@ struct Cx<'a, 'p> {
     search: &'a mut Search,
     scope: &'a Scope<'p>,
     lists: &'a Lists,
+    function_lookups: Option<&'a mut Vec<Name>>,
     /// how many names the checker has made
     fresh: u32,
     /// states that left a loop by `break`, the earliest first
@@ -1005,9 +1006,16 @@ impl<'a, 'p> Cx<'a, 'p> {
     }
 
     #[inline]
-    fn sig_of(&self, f: Name) -> Chk<&'a Sig> {
-        self.d
-            .fn_(f)
+    fn lookup_function(&mut self, f: Name) -> Option<&'a Sig> {
+        if let Some(lookups) = &mut self.function_lookups {
+            lookups.push(f);
+        }
+        self.d.fn_(f)
+    }
+
+    #[inline]
+    fn sig_of(&mut self, f: Name) -> Chk<&'a Sig> {
+        self.lookup_function(f)
             .ok_or_else(|| format!("unknown function {}", self.n(f)))
     }
 
@@ -3071,7 +3079,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                         self.n(x)
                     ));
                 }
-                let Some(ex) = self.d.fn_(f).and_then(|d| d.exit) else {
+                let Some(ex) = self.lookup_function(f).and_then(|d| d.exit) else {
                     return Err(format!(
                         "enter: {} does not implement Scope::enter",
                         self.n(f)
@@ -3265,14 +3273,15 @@ impl<'a, 'p> Cx<'a, 'p> {
 impl<'p> Worker<'p> {
     /// A function definition.
     pub fn check_fn(&mut self, d: &Decls<'p>, f: &'p FnDecl, sig: &Sig) -> Chk<()> {
-        self.check_fn_with_source(d, f, sig, None)
+        self.check_fn_with_context(d, f, sig, None, None)
     }
-    pub(crate) fn check_fn_with_source(
+    fn check_fn_with_context(
         &mut self,
         d: &Decls<'p>,
         f: &'p FnDecl,
         sig: &Sig,
         source: Option<&'p crate::source_fact_scope::Code>,
+        function_lookups: Option<&mut Vec<Name>>,
     ) -> Chk<()> {
         if let Some(code) = source {
             if f.typed_postcondition.is_some() {
@@ -3375,6 +3384,7 @@ impl<'p> Worker<'p> {
             search: &mut self.search,
             scope: &self.scope,
             lists: &self.lists,
+            function_lookups,
             fresh: 0,
             breaks: Vec::new(),
             conts: Vec::new(),
@@ -3423,12 +3433,32 @@ fn weight(f: &FnDecl) -> usize {
 /// machine has. The answer does not depend on the number: if functions are
 /// rejected, the error is that of the first in the program's order.
 pub fn check_program_on(prog: &Program, threads: usize) -> Chk<()> {
-    check_program_with_sources(prog, threads, &[])
+    check_program_impl(prog, threads, &[], None)
 }
+
 pub(crate) fn check_program_with_sources(
     prog: &Program,
     threads: usize,
     sources: &[crate::source_fact_scope::ScopedFunction],
+    memo: Option<&mut crate::check_memo::CheckMemo>,
+) -> Chk<()> {
+    check_program_impl(prog, threads, sources, memo)
+}
+
+/// Revalidate declarations and check bodies whose receipts cannot be replayed.
+pub fn check_program_with_memo(
+    prog: &Program,
+    threads: usize,
+    memo: &mut crate::check_memo::CheckMemo,
+) -> Chk<()> {
+    check_program_impl(prog, threads, &[], Some(memo))
+}
+
+fn check_program_impl(
+    prog: &Program,
+    threads: usize,
+    sources: &[crate::source_fact_scope::ScopedFunction],
+    mut memo: Option<&mut crate::check_memo::CheckMemo>,
 ) -> Chk<()> {
     let mut source_ids = std::collections::BTreeSet::new();
     for source in sources {
@@ -3596,7 +3626,7 @@ pub(crate) fn check_program_with_sources(
                 _ => Err("source fact scope: template in an ordinary program".to_string()),
             })
             .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
-        check_prepared(prog, threads, &[], &[], &Default::default(), &scoped)
+        check_prepared(prog, threads, &[], &[], &Default::default(), &scoped, memo)
     } else {
         for prepared in crate::generics::prepare::prepare(prog)? {
             let mut scoped = std::collections::BTreeMap::new();
@@ -3620,6 +3650,7 @@ pub(crate) fn check_program_with_sources(
                 &prepared.discard_types,
                 &prepared.shape_slots,
                 &scoped,
+                memo.as_deref_mut(),
             )?;
         }
         Ok(())
@@ -3633,6 +3664,7 @@ fn check_prepared(
     discard_types: &[(String, bool)],
     shape_slots: &std::collections::BTreeMap<String, Vec<String>>,
     sources: &std::collections::BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
+    mut memo: Option<&mut crate::check_memo::CheckMemo>,
 ) -> Chk<()> {
     crate::generics::declarations::target_widths(prog)?;
     let d = Decls::with_generic_evidence(prog, abstract_types, discard_types, shape_slots);
@@ -3650,8 +3682,15 @@ fn check_prepared(
         }
     }
     let foreign = crate::foreign::Interface::new(prog);
-    let n = prog.fns.len();
-    let work: usize = prog.fns.iter().map(weight).sum();
+    let plan = memo
+        .as_deref_mut()
+        .map(|memo| memo.plan(prog, abstract_types, discard_types, shape_slots, sources));
+    let pending = plan.as_ref().map(|plan| &plan.pending);
+    let n = pending.map_or(prog.fns.len(), Vec::len);
+    let work: usize = match pending {
+        Some(pending) => pending.iter().map(|&i| weight(&prog.fns[i])).sum(),
+        None => prog.fns.iter().map(weight).sum(),
+    };
     let threads = match threads {
         0 => std::thread::available_parallelism().map_or(1, |t| t.get()),
         t => t,
@@ -3668,25 +3707,43 @@ fn check_prepared(
     let error: Mutex<Option<(usize, String)>> = Mutex::new(None);
     let work = || {
         let mut worker = Worker::default();
+        let mut lookups = Vec::new();
+        let mut receipts = Vec::new();
         loop {
             let start = next.fetch_add(batch, Ordering::Relaxed);
             if start >= n {
                 break;
             }
-            for i in start..(start + batch).min(n) {
+            for slot in start..(start + batch).min(n) {
+                let i = pending.map_or(slot, |items| items[slot]);
                 // a function after one already rejected cannot be the first
                 if i > first_bad.load(Ordering::Relaxed) {
                     continue;
                 }
-                let result = foreign.check_definition(&prog.fns[i]).and_then(|()| {
-                    worker.check_fn_with_source(
-                        &d,
-                        &prog.fns[i],
-                        &d.fns[i],
-                        sources.get(&i).map(|(_, code)| code),
-                    )
-                });
+                let source = sources.get(&i).map(|(_, code)| code);
+                let result =
+                    foreign.check_definition(&prog.fns[i]).and_then(|()| {
+                        if let Some(plan) = &plan {
+                            worker.check_fn_with_context(
+                                &d,
+                                &prog.fns[i],
+                                &d.fns[i],
+                                source,
+                                Some(&mut lookups),
+                            )?;
+                            lookups.sort_unstable_by_key(|n| n.index());
+                            lookups.dedup();
+                            receipts.push(plan.receipt(
+                                i,
+                                lookups.drain(..).map(|n| worker.scope.show(&d.names, n)),
+                            ));
+                            Ok(())
+                        } else {
+                            worker.check_fn_with_context(&d, &prog.fns[i], &d.fns[i], source, None)
+                        }
+                    });
                 if let Err(e) = result {
+                    lookups.clear();
                     first_bad.fetch_min(i, Ordering::Relaxed);
                     let mut slot = error.lock().unwrap_or_else(|p| p.into_inner());
                     if slot.as_ref().is_none_or(|(j, _)| i < *j) {
@@ -3695,12 +3752,18 @@ fn check_prepared(
                 }
             }
         }
+        receipts
     };
-    std::thread::scope(|scope| {
+    let receipts = std::thread::scope(|scope| {
+        let mut workers = Vec::new();
         for _ in 1..threads {
-            scope.spawn(work);
+            workers.push(scope.spawn(work));
         }
-        work();
+        let mut receipts = work();
+        for worker in workers {
+            receipts.extend(worker.join().unwrap());
+        }
+        receipts
     });
     match error.into_inner().unwrap_or_else(|p| p.into_inner()) {
         Some((i, e)) => Err(format!(
@@ -3709,6 +3772,11 @@ fn check_prepared(
                 .get(&i)
                 .map_or(prog.fns[i].name.as_str(), |(name, _)| name.as_str())
         )),
-        None => Ok(()),
+        None => {
+            if let Some(memo) = memo {
+                memo.record(receipts);
+            }
+            Ok(())
+        }
     }
 }

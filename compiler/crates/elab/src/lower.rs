@@ -35,7 +35,7 @@ pub(crate) use proof_sites::Markers as SourceMarkers;
 
 /// Erased source statements are checked at the boundary where runtime lowering
 /// encountered them. This map is private compiler data, not core evidence.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ProofEvent {
     Statement(u32),
     Export {
@@ -66,7 +66,7 @@ pub(crate) enum ProofEvent {
     Locate(u32),
     EndLocation(u32),
 }
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ProofSites {
     pub events: Vec<(
         proverb_core::typed_postcondition::control::Boundary,
@@ -76,6 +76,7 @@ pub(crate) struct ProofSites {
     pub origins: Vec<(std::ops::Range<usize>, Span)>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct LoweredFunction {
     pub definition: FnDecl,
     pub literals: Vec<proverb_core::StaticDecl>,
@@ -797,11 +798,15 @@ pub(crate) fn function(
         .and_then(|note| note.child(K::Str))
         .and_then(|reason| proverb_syntax::lex::string_value(reason.text(&file.text)));
     if trusted.is_some() != intrinsic.is_some() {
-        return Err(ny(
-            f.name_span,
-            "trusted declaration",
-            "a standard declaration without a validated runtime binding",
-        ));
+        let unsupported = if resolved.files[f.file.0 as usize]
+            .trusted_c_imports
+            .contains(&f.node)
+        {
+            "a trusted C import without a validated runtime binding"
+        } else {
+            "a standard declaration without a validated runtime binding"
+        };
+        return Err(ny(f.name_span, "trusted declaration", unsupported));
     }
     if block.is_none() && f.trait_owner.is_none() && trusted.is_none() {
         return Err(ny(f.name_span, "no body", "a function with no body"));
@@ -2424,9 +2429,20 @@ impl<'a> Lw<'a> {
             .children()
             .filter(|n| n.kind() == K::PathSeg)
             .collect();
+        let checked_call = self.body.calls.get(&e.index());
+        let trait_owner = checked_call
+            .and_then(|call| self.checked.sigs.fns[call.function.0 as usize].trait_owner);
         if path_segments.iter().enumerate().any(|(i, n)| {
-            n.child(K::GenericArgs).is_some()
-                && (i + 1 != path_segments.len() || !self.body.calls.contains_key(&e.index()))
+            if n.child(K::GenericArgs).is_none() {
+                return false;
+            }
+            let member = i + 1 == path_segments.len();
+            let trait_prefix = i + 2 == path_segments.len()
+                && trait_owner.is_some_and(|id| {
+                    n.child(K::Ident)
+                        .is_some_and(|name| self.def(name) == Some(Def::Item(id)))
+                });
+            checked_call.is_none() || !(member || trait_prefix)
         }) {
             return Err(ny(
                 callee.span(),
@@ -3259,7 +3275,7 @@ impl<'a> Lw<'a> {
                 self.emit(marker);
                 Ok(true)
             }
-            K::FnItem => Ok(true),
+            K::FnItem | K::UseItem => Ok(true),
             K::UsingStmt if let Some(&lend) = self.body.lends.get(&s.index()) => {
                 let node = self
                     .resolved
@@ -3271,10 +3287,7 @@ impl<'a> Lw<'a> {
                 self.lending_scope(s, node, lend.mode)?;
                 Ok(true)
             }
-            K::LetStmt => {
-                self.let_stmt(s)?;
-                Ok(true)
-            }
+            K::LetStmt => self.let_stmt(s),
             K::ExprStmt => match first_expr(s) {
                 Some(e) => {
                     self.effect(e)?;
@@ -3287,7 +3300,7 @@ impl<'a> Lw<'a> {
         }
     }
 
-    fn let_stmt(&mut self, s: Node<'a>) -> R<()> {
+    fn let_stmt(&mut self, s: Node<'a>) -> R<bool> {
         let pat = s.children().find(|c| {
             matches!(
                 c.kind(),
@@ -3298,10 +3311,16 @@ impl<'a> Lw<'a> {
             .children()
             .skip_while(|c| c.kind() != K::Eq)
             .find(|c| is_expr_kind(c.kind()));
+        if let Some(init) = init.filter(|e| e.kind() != K::RefExpr)
+            && matches!(self.tys.kind(self.ty_of(init)?), Kind::Never)
+        {
+            self.effect(init)?;
+            return Ok(false);
+        }
         if let (Some(pat), Some(init)) = (pat, init)
             && pat.kind() == K::StructPat
         {
-            return self.let_struct(pat, init);
+            return self.let_struct(pat, init).map(|()| true);
         }
         let Some(pat) = pat.filter(|p| p.kind() == K::IdentPat) else {
             return Err(ny(
@@ -3311,7 +3330,7 @@ impl<'a> Lw<'a> {
             ));
         };
         if let Some(init) = init.filter(|i| i.kind() == K::RefExpr) {
-            return self.bind_alias(pat, init);
+            return self.bind_alias(pat, init).map(|()| true);
         }
         let name_tok = pat
             .child(K::Ident)
@@ -3330,7 +3349,7 @@ impl<'a> Lw<'a> {
             .expect("a scope is open")
             .push(x.clone());
         match init {
-            Some(e) => self.compute_into(e, Place::Loc(x)),
+            Some(e) => self.compute_into(e, Place::Loc(x))?,
             None => {
                 if local.mutable {
                     return Err(ny(s.span(), "here", "a `let mut` with no value"));
@@ -3338,14 +3357,18 @@ impl<'a> Lw<'a> {
                 self.deferred.insert(name_tok.index(), Given::No);
                 self.deferred_depth
                     .insert(name_tok.index(), self.loops.len());
-                Ok(())
             }
-        }
+        };
+        Ok(true)
     }
 
     /// An expression for what it does, its value dropped.
     fn effect(&mut self, e: Node<'a>) -> R<()> {
         match e.kind() {
+            K::AbortExpr => {
+                self.emit(Stmt::Abort);
+                Ok(())
+            }
             K::ParenExpr if exprs(e).len() == 1 => self.effect(exprs(e)[0]),
             K::AssignExpr => self.assign(e),
             K::IfExpr => self.if_expr(e, None),
@@ -3411,7 +3434,13 @@ impl<'a> Lw<'a> {
             }
             K::ReturnExpr => {
                 let (v, ty) = match first_expr(e) {
-                    Some(v) => (self.operand(v)?, self.ty_of(v)?),
+                    Some(v) => {
+                        let ty = self.ty_of(v)?;
+                        if matches!(self.tys.kind(ty), Kind::Never) {
+                            return self.effect(v);
+                        }
+                        (self.operand(v)?, ty)
+                    }
                     None => (Operand::Unit, self.ty_of(e)?),
                 };
                 self.ret(v, ty, e.span())

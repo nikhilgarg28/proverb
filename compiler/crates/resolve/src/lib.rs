@@ -11,7 +11,10 @@
 //! once, and files are then resolved in parallel against the tables.
 
 pub mod codes;
+mod exposure;
+mod imports;
 pub mod names;
+pub mod organization;
 pub mod package;
 mod resolve;
 
@@ -20,7 +23,8 @@ pub use package::{
 };
 pub use resolve::{Def, Local, LocalKind, Use, to_come};
 
-use proverb_syntax::{Diagnostic, Parsed, Source};
+use proverb_syntax::{Diagnostic, Parsed, Source, Span};
+use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -30,6 +34,12 @@ pub struct FileNames {
     /// Function declaration nodes inside blocks, in source order. Resolution
     /// already visits them; signature collection need not walk bodies again.
     pub local_functions: Vec<u32>,
+    /// Trusted C declarations that still need a supported runtime binding.
+    pub trusted_c_imports: Vec<u32>,
+    block_traits: Vec<(Span, HashSet<ItemId>)>,
+    signature_uses: Vec<exposure::SignatureUse>,
+    public_impls: Vec<exposure::Implementation>,
+    foreign_methods: Vec<u32>,
     /// each name used, in the order of the text
     pub uses: Vec<Use>,
     /// the file's errors, syntax errors included, in the order of the text
@@ -84,10 +94,10 @@ pub fn in_parallel<T: Send>(n: usize, threads: usize, work: impl Fn(usize) -> T 
 pub fn parse_all(sources: &[PackageSource], threads: usize) -> Vec<Parsed> {
     let built_in = |p: &PackageSource| {
         p.standard
-            && p.files.len() == proverb_std::FILES.len()
+            && p.files.len() == legacy_std_files().count()
             && p.files
                 .iter()
-                .zip(proverb_std::FILES)
+                .zip(legacy_std_files())
                 .all(|((a, x), (b, y))| a == b && x == y)
     };
     let texts: Vec<&str> = sources
@@ -112,8 +122,7 @@ pub fn parse_all(sources: &[PackageSource], threads: usize) -> Vec<Parsed> {
 fn std_parsed() -> &'static [Parsed] {
     static PARSED: std::sync::OnceLock<Vec<Parsed>> = std::sync::OnceLock::new();
     PARSED.get_or_init(|| {
-        proverb_std::FILES
-            .iter()
+        legacy_std_files()
             .map(|(_, text)| proverb_syntax::parse(text))
             .collect()
     })
@@ -125,19 +134,81 @@ pub fn resolve_parsed(
     parsed: Vec<Parsed>,
     threads: usize,
 ) -> Resolved {
-    let world = World::new(sources, parsed);
+    resolve_world(World::new(sources, parsed), threads)
+}
+
+/// Direct manifest aliases of a crate. The Boolean carries public exposure
+/// authorization for this edge, independently of source visibility.
+#[derive(Default)]
+pub struct CrateEdges {
+    pub library: bool,
+    pub aliases: std::collections::BTreeMap<String, (PackageId, bool)>,
+}
+
+/// Resolve module-indexed sources whose configuration was already selected.
+pub fn resolve_organized(
+    sources: Vec<PackageSource>,
+    parsed: Vec<Parsed>,
+    organization: Vec<Option<organization::ModuleInput>>,
+    edges: Vec<CrateEdges>,
+    threads: usize,
+) -> Resolved {
+    let mut world = World::with_organizations(sources, parsed, organization);
+    world.crate_edges = edges;
+    resolve_world(world, threads)
+}
+
+fn resolve_world(mut world: World, threads: usize) -> Resolved {
+    let import_files = if world.organized_modules.is_empty() {
+        Vec::new()
+    } else {
+        let (imports, files) = imports::ImportIndex::build(&world);
+        world.imports = imports;
+        files
+    };
     let across = resolve::across_files(&world);
     let mut files: Vec<FileNames> = in_parallel(world.files.len(), threads, |i| {
         resolve::file(&world, FileId(i as u32))
     });
+    for (output, imports) in files.iter_mut().zip(import_files) {
+        output.uses.extend(imports.uses);
+        output.uses.sort_by_key(|use_| use_.at);
+        output.diags.extend(imports.diags);
+    }
     for (file, d) in across {
         files[file.0 as usize].diags.push(d);
     }
+    exposure::report(&world, &mut files);
     for (names, file) in files.iter_mut().zip(&world.files) {
         names.diags.extend(file.parsed.diags.iter().cloned());
         names.diags.sort_by_key(|d| d.primary.span.start);
     }
     Resolved { world, files }
+}
+
+fn legacy_std_files() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    proverb_std::FILES
+        .iter()
+        .filter(|(path, _)| !proverb_std::explicit_layout_file(path))
+}
+
+pub fn organized_standard(target: proverb_target::Target) -> organization::OrganizedCrate {
+    use proverb_target::{Endian, PointerWidth};
+    static VARIANTS: [std::sync::OnceLock<organization::OrganizedCrate>; 4] =
+        [const { std::sync::OnceLock::new() }; 4];
+    let index = usize::from(target.pointer_width == PointerWidth::W64)
+        + 2 * usize::from(target.endian == Endian::Big);
+    VARIANTS[index]
+        .get_or_init(|| {
+            let mut files: Vec<_> = proverb_std::FILES
+                .iter()
+                .map(|(path, text)| (path.to_string(), text.to_string()))
+                .collect();
+            proverb_std::specialize(&mut files, target);
+            organization::read_embedded_standard(files, &Default::default())
+                .expect("the compiler embeds a complete standard module tree")
+        })
+        .clone()
 }
 
 /// The standard library the compiler was built with (`mod.std`).
@@ -146,8 +217,7 @@ pub fn standard() -> PackageSource {
         name: "std".to_string(),
         standard: true,
         shown_under: "std".to_string(),
-        files: proverb_std::FILES
-            .iter()
+        files: legacy_std_files()
             .map(|(path, text)| (path.to_string(), text.to_string()))
             .collect(),
     }
@@ -173,6 +243,12 @@ pub fn with_std_for_target(
         sources.push(standard());
     }
     for p in sources.iter_mut().filter(|p| p.standard) {
+        if p.files.iter().any(|(path, text)| {
+            path == "lib.prvb" && text.starts_with("// Module roots of the standard crate.")
+        }) {
+            p.files
+                .retain(|(path, _)| !proverb_std::explicit_layout_file(path));
+        }
         proverb_std::specialize(&mut p.files, target);
     }
     sources
@@ -187,6 +263,47 @@ pub fn resolve(sources: Vec<PackageSource>) -> Resolved {
 }
 
 impl Resolved {
+    /// Explicit trait imports that can affect method lookup inside
+    /// `within`. Module imports have no local span.
+    pub fn trait_imports(
+        &self,
+        file: FileId,
+        within: Span,
+        mut visit: impl FnMut(Option<Span>, &HashSet<ItemId>),
+    ) {
+        let module = self.world.file(file).module;
+        if let Some(traits) = self.world.imports.method_traits.get(&module) {
+            visit(None, traits);
+        }
+        for (block, traits) in &self.files[file.0 as usize].block_traits {
+            if block.start <= within.end && within.start <= block.end {
+                visit(Some(*block), traits);
+            }
+        }
+    }
+
+    pub fn trait_in_scope(&self, file: FileId, at: Span, trait_id: ItemId) -> bool {
+        let world = &self.world;
+        let module = world.file(file).module;
+        !world.organized_modules.contains_key(&module)
+            || world.item(trait_id).module == module
+            || world
+                .prelude
+                .values()
+                .any(|def| *def == Def::Item(trait_id))
+            || world
+                .imports
+                .method_traits
+                .get(&module)
+                .is_some_and(|ids| ids.contains(&trait_id))
+            || self.files[file.0 as usize]
+                .block_traits
+                .iter()
+                .any(|(block, traits)| {
+                    block.start <= at.start && at.end <= block.end && traits.contains(&trait_id)
+                })
+    }
+
     /// Every error, as text, in the order of the files.
     pub fn render(&self) -> String {
         let mut out = String::new();

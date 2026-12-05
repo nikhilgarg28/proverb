@@ -9,8 +9,5 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n",
     "app/src/lib.prvb": "mod child;\n",
     "app/src/child.prvb": "pub fn value() {}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0006 module/re-export grammar awaits implementation; paper case."
   }
 }

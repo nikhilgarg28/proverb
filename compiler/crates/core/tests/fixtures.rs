@@ -1,6 +1,8 @@
 //! The core checker against the litmus programs exported from the Lean model.
 
-use proverb_core::syntax::{FnDecl, Stmt};
+use proverb_core::check::check_program_with_memo;
+use proverb_core::check_memo::CheckMemo;
+use proverb_core::syntax::{FnDecl, Stmt, Term};
 use proverb_core::{Fixture, check_program, check_program_on};
 use std::fs;
 use std::path::PathBuf;
@@ -73,6 +75,33 @@ fn a_fixture_survives_a_round_trip() {
         let back: proverb_core::Program = serde_json::from_str(&text).unwrap();
         assert_eq!(back, f.program, "{file}");
     }
+}
+
+#[test]
+fn replay_checks_the_signature_of_a_function_whose_address_was_taken() {
+    let mut program = Fixture::from_json(include_str!(
+        "../../../../litmus-core/a-call-through-a-function-pointer.accept.json"
+    ))
+    .unwrap()
+    .program;
+    let context = [0; 32];
+    let mut cold = CheckMemo::new(context, Vec::new());
+    check_program_with_memo(&program, 1, &mut cold).unwrap();
+
+    program.fns.reverse();
+    let mut warm = CheckMemo::new(context, cold.receipts());
+    check_program_with_memo(&program, 1, &mut warm).unwrap();
+    assert_eq!(warm.reused, program.fns.len());
+
+    let double = program.fns.iter_mut().find(|f| f.name == "double").unwrap();
+    double.needs_p.push(Term::Bool(true));
+    let error = check_program(&program).unwrap_err();
+    assert!(error.contains("the address of double"), "{error}");
+    let mut edited = CheckMemo::new(context, warm.receipts());
+    assert_eq!(
+        check_program_with_memo(&program, 1, &mut edited),
+        Err(error)
+    );
 }
 
 /// A program of `n` copies of an accepted function, named `f0`, `f1`, ...

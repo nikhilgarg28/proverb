@@ -5,6 +5,7 @@
 //! grammar accepted is written out in `GRAMMAR.md`.
 
 pub mod codes;
+pub mod configuration;
 pub mod diag;
 mod exprs;
 mod items;
@@ -28,10 +29,102 @@ pub struct Parsed {
     pub comments: Vec<Span>,
 }
 
+impl Parsed {
+    /// Clean parse trees are independent of the subsequent cfg selection.
+    pub fn encode_clean(&self) -> Option<Vec<u8>> {
+        if !self.diags.is_empty() || self.tree.is_empty() {
+            return None;
+        }
+        let mut bytes = Vec::with_capacity(4 + 13 * self.tree.len() + 8 * self.comments.len());
+        bytes.extend((self.tree.len() as u32).to_le_bytes());
+        for elem in &self.tree.elems {
+            bytes.push(elem.kind as u8);
+            bytes.extend(elem.start.to_le_bytes());
+            bytes.extend(elem.end.to_le_bytes());
+            bytes.extend(elem.next.to_le_bytes());
+        }
+        for comment in &self.comments {
+            bytes.extend(comment.start.to_le_bytes());
+            bytes.extend(comment.end.to_le_bytes());
+        }
+        Some(bytes)
+    }
+
+    /// Validate offsets and tree nesting before accepting cached syntax.
+    pub fn decode_clean(text: &str, bytes: &[u8]) -> Option<Self> {
+        fn word(bytes: &[u8]) -> u32 {
+            u32::from_le_bytes(bytes[..4].try_into().expect("one encoded word"))
+        }
+        let (count, bytes) = bytes.split_at_checked(4)?;
+        let count = word(count);
+        let (nodes, comments) = bytes.split_at_checked((count as usize).checked_mul(13)?)?;
+        let mut elems = Vec::with_capacity(count as usize);
+        let mut ends = vec![count];
+        for (i, node) in nodes.as_chunks::<13>().0.iter().enumerate() {
+            let i = i as u32;
+            while ends.last() == Some(&i) {
+                ends.pop();
+            }
+            let kind = Kind::from_tag(node[0])?;
+            let start = word(&node[1..5]);
+            let end = word(&node[5..9]);
+            let next = word(&node[9..13]);
+            if !(i < next && next <= *ends.last()?)
+                || start > end
+                || !text.is_char_boundary(start as usize)
+                || !text.is_char_boundary(end as usize)
+                || (kind.is_token() && next != i + 1)
+                || (i == 0 && (kind != Kind::File || next != count))
+            {
+                return None;
+            }
+            if next > i + 1 {
+                ends.push(next);
+            }
+            elems.push(tree::Elem {
+                kind,
+                start,
+                end,
+                next,
+            });
+        }
+        let (comments, rest) = comments.as_chunks::<8>();
+        if elems.is_empty() || !rest.is_empty() {
+            return None;
+        }
+        let comments = comments
+            .iter()
+            .map(|span| {
+                let start = word(span);
+                let end = word(&span[4..]);
+                (start <= end
+                    && text.is_char_boundary(start as usize)
+                    && text.is_char_boundary(end as usize))
+                .then(|| Span::new(start, end))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            tree: Tree { elems },
+            diags: vec![],
+            comments,
+        })
+    }
+}
+
 /// Parse one source file.
 pub fn parse(text: &str) -> Parsed {
+    parse_file(text, false)
+}
+
+/// Parse a manifest crate's source, including explicit module declarations.
+pub fn parse_module(text: &str) -> Parsed {
+    parse_file(text, true)
+}
+
+fn parse_file(text: &str, explicit_modules: bool) -> Parsed {
     let lexed = lex::lex(text);
     let mut p = parser::P::new(text, &lexed.toks, lexed.diags);
+    p.explicit_modules = explicit_modules;
     p.file();
     let (tree, mut diags) = p.finish();
     diags.sort_by_key(|d| d.primary.span.start);

@@ -10,20 +10,23 @@ use crate::resolve::Def;
 use proverb_syntax::{Kind, Node, Parsed, Span};
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PackageId(pub u32);
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ModuleId(pub u32);
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FileId(pub u32);
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ItemId(pub u32);
 
 /// Where a declaration can be used from (`mod.vis`), narrowest first.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize, serde::Deserialize,
+)]
 pub enum Vis {
     File,
     Module,
+    Ancestor(usize),
     Package,
     Public,
 }
@@ -34,6 +37,7 @@ impl Vis {
         match self {
             Vis::File => "no keyword",
             Vis::Module => "`pub(mod)`",
+            Vis::Ancestor(_) => "`pub(in ...)`",
             Vis::Package => "`pub(pkg)`",
             Vis::Public => "`pub`",
         }
@@ -44,6 +48,7 @@ impl Vis {
         match self {
             Vis::File => "its file",
             Vis::Module => "its module",
+            Vis::Ancestor(_) => "its specified ancestor module",
             Vis::Package => "its package",
             Vis::Public => "every package",
         }
@@ -55,14 +60,55 @@ impl Vis {
             None => Vis::File,
             Some(v) => match v.child(Kind::Ident).map(|i| i.text(text)) {
                 Some("mod") => Vis::Module,
-                Some("pkg") => Vis::Package,
+                Some("pkg" | "crate") => Vis::Package,
+                _ if v.child(Kind::SelfLower).is_some() => Vis::File,
                 _ => Vis::Public,
             },
         }
     }
+
+    /// Resolve a modifier in an explicit crate. The path excludes the crate name.
+    pub(crate) fn in_module(modifier: Node<'_>, text: &str, path: &[String]) -> Option<Self> {
+        if modifier.child(Kind::LParen).is_none() {
+            return Some(Self::Public);
+        }
+
+        let mut names = modifier
+            .children()
+            .filter(|n| matches!(n.kind(), Kind::Ident | Kind::SelfLower))
+            .map(|n| n.text(text))
+            .peekable();
+        let base = match names.next()? {
+            "crate" => 0,
+            "self" => path.len(),
+            "super" => {
+                let mut levels = 1;
+                while names.next_if_eq(&"super").is_some() {
+                    levels += 1;
+                }
+                path.len().checked_sub(levels)?
+            }
+            _ => return None,
+        };
+        let mut depth = base;
+        for name in names {
+            if path.get(depth).is_none_or(|segment| segment != name) {
+                return None;
+            }
+            depth += 1;
+        }
+
+        Some(if depth == 0 {
+            Self::Package
+        } else if depth == path.len() {
+            Self::File
+        } else {
+            Self::Ancestor(path.len() - depth)
+        })
+    }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum ItemKind {
     Fn,
     Struct,
@@ -304,6 +350,10 @@ impl PackageSource {
 
 #[derive(Default)]
 pub struct World {
+    pub crate_edges: Vec<crate::CrateEdges>,
+    pub(crate) imports: crate::imports::ImportIndex,
+    /// Organized module declarations carry visibility at their parent binding.
+    pub organized_modules: HashMap<ModuleId, Vis>,
     pub packages: Vec<Package>,
     pub modules: Vec<Module>,
     pub files: Vec<File>,
@@ -341,6 +391,86 @@ impl World {
             .map(|i| PackageId(i as u32))
     }
 
+    pub fn package_named_from(&self, from: ModuleId, name: &str) -> Option<PackageId> {
+        let source = self.module(from).package;
+        if let Some(edges) = self.crate_edges.get(source.0 as usize) {
+            if name == "std" {
+                return self.std;
+            }
+            edges.aliases.get(name).map(|edge| edge.0)
+        } else if self.organized_modules.contains_key(&from) {
+            if name == "std" { self.std } else { None }
+        } else {
+            self.package_named(name)
+        }
+    }
+
+    pub fn public_path(&self, from: PackageId, to: PackageId) -> bool {
+        if Some(to) == self.std {
+            return true;
+        }
+        let mut pending = vec![from];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = pending.pop() {
+            if id == to {
+                return true;
+            }
+            if seen.insert(id)
+                && let Some(edges) = self.crate_edges.get(id.0 as usize)
+            {
+                pending.extend(
+                    edges
+                        .aliases
+                        .values()
+                        .filter_map(|&(target, public)| public.then_some(target)),
+                );
+            }
+        }
+        false
+    }
+
+    pub(crate) fn crate_display_name(&self, id: PackageId) -> &str {
+        let name = &self.packages[id.0 as usize].name;
+        // Manifest crate names are source identifiers. A suffix distinguishes
+        // cache and lowering identities of otherwise equally named instances.
+        name.split_once('#').map_or(name, |(name, _)| name)
+    }
+
+    /// Shortest manifest path, including private edges, for an exposure error.
+    pub(crate) fn dependency_path(
+        &self,
+        from: PackageId,
+        to: PackageId,
+    ) -> Option<Vec<(PackageId, &str, bool)>> {
+        let mut queue = std::collections::VecDeque::from([from]);
+        let mut previous = HashMap::new();
+        while let Some(source) = queue.pop_front() {
+            if source == to {
+                let mut path = Vec::new();
+                let mut target = to;
+                while target != from {
+                    let edge: (PackageId, &str, bool) = previous[&target];
+                    path.push(edge);
+                    target = edge.0;
+                }
+                path.reverse();
+                return Some(path);
+            }
+            if let Some(edges) = self.crate_edges.get(source.0 as usize) {
+                for (alias, &(target, public)) in &edges.aliases {
+                    if target != from
+                        && let std::collections::hash_map::Entry::Vacant(slot) =
+                            previous.entry(target)
+                    {
+                        slot.insert((source, alias.as_str(), public));
+                        queue.push_back(target);
+                    }
+                }
+            }
+        }
+        None
+    }
+
     fn add_module(&mut self, package: PackageId, path: Vec<String>) -> ModuleId {
         self.modules.push(Module {
             package,
@@ -354,10 +484,14 @@ impl World {
 
     /// The module for a directory of a package, made with those above it if
     /// this is the first file seen there.
-    fn module_at(&mut self, package: PackageId, dirs: &[&str]) -> ModuleId {
+    fn module_at<'a>(
+        &mut self,
+        package: PackageId,
+        dirs: impl Iterator<Item = &'a str>,
+    ) -> ModuleId {
         let mut at = self.packages[package.0 as usize].root;
         for dir in dirs {
-            at = match self.module(at).children.get(*dir) {
+            at = match self.module(at).children.get(dir) {
                 Some(&child) => child,
                 None => {
                     let mut path = self.module(at).path.clone();
@@ -375,7 +509,16 @@ impl World {
 
     /// Build the world from parsed files. `parsed` has one entry per file,
     /// in the order of the sources.
-    pub fn new(sources: Vec<PackageSource>, mut parsed: Vec<Parsed>) -> World {
+    pub fn new(sources: Vec<PackageSource>, parsed: Vec<Parsed>) -> World {
+        Self::with_organizations(sources, parsed, Vec::new())
+    }
+
+    pub(crate) fn with_organizations(
+        sources: Vec<PackageSource>,
+        mut parsed: Vec<Parsed>,
+        organization: Vec<Option<crate::organization::ModuleInput>>,
+    ) -> World {
+        let mut organization = organization.into_iter();
         let mut world = World::default();
         parsed.reverse();
         for source in sources {
@@ -390,9 +533,18 @@ impl World {
             });
             let under = source.shown_under;
             for (path, text) in source.files {
-                let mut dirs: Vec<&str> = path.split('/').collect();
-                dirs.pop();
-                let module = world.module_at(package, &dirs);
+                let module = if let Some(Some(input)) = organization.next() {
+                    let module =
+                        world.module_at(package, input.logical_path.iter().map(String::as_str));
+                    world.organized_modules.insert(module, input.visibility);
+                    module
+                } else {
+                    let dirs = path
+                        .rsplit_once('/')
+                        .into_iter()
+                        .flat_map(|(parent, _)| parent.split('/'));
+                    world.module_at(package, dirs)
+                };
                 let id = FileId(world.files.len() as u32);
                 world.modules[module.0 as usize].files.push(id);
                 let shown = if under.is_empty() {
@@ -451,11 +603,24 @@ impl World {
     /// A name of a module of `std` that is declared with no source: by
     /// rule (`mod.std.builtin`), or provisionally.
     pub fn std_by_rule(&self, module: ModuleId, name: &str) -> Option<Def> {
+        type Rules = HashMap<(&'static str, &'static str), Def>;
+        static RULES: std::sync::OnceLock<Rules> = std::sync::OnceLock::new();
         let m = self.std_module_name(module)?;
-        if let Some(i) = names::find_in(names::BUILTIN, m, name) {
-            return Some(Def::Builtin(i as u16));
-        }
-        names::find_in(names::PLANNED, m, name).map(|i| Def::Planned(i as u16))
+        let rules = RULES.get_or_init(|| {
+            let mut rules = HashMap::new();
+            for (index, &(name, module, _)) in names::BUILTIN.iter().enumerate() {
+                rules
+                    .entry((module, name))
+                    .or_insert(Def::Builtin(index as u16));
+            }
+            for (index, &(name, module, _)) in names::PLANNED.iter().enumerate() {
+                rules
+                    .entry((module, name))
+                    .or_insert(Def::Planned(index as u16));
+            }
+            rules
+        });
+        rules.get(&(m, name)).copied()
     }
 
     /// What each name of the prelude refers to: a declaration of its
@@ -532,7 +697,7 @@ impl World {
             let item = Item {
                 name: name.text(&file.text).to_string(),
                 kind,
-                vis: Vis::of(n, &file.text),
+                vis: self.visibility_of(id, n),
                 module,
                 file: id,
                 node,
@@ -553,16 +718,143 @@ impl World {
         }
     }
 
-    /// Whether an item can be named from a file (`mod.vis`).
-    pub fn visible(&self, item: &Item, from: FileId) -> bool {
-        let here = self.file(from).module;
-        item.file == from
-            || match item.vis {
-                Vis::File => false,
-                Vis::Module => item.module == here,
-                Vis::Package => self.module(item.module).package == self.module(here).package,
-                Vis::Public => true,
+    pub fn is_descendant(&self, ancestor: ModuleId, child: ModuleId) -> bool {
+        let ancestor = self.module(ancestor);
+        let child = self.module(child);
+        ancestor.package == child.package && child.path.starts_with(&ancestor.path)
+    }
+
+    pub fn parent_module(&self, id: ModuleId) -> Option<ModuleId> {
+        let module = self.module(id);
+        let (_, path) = module.path.split_first()?;
+        let (_, ancestors) = path.split_last()?;
+        let mut parent = self.packages[module.package.0 as usize].root;
+        for name in ancestors {
+            parent = *self.module(parent).children.get(name)?;
+        }
+        Some(parent)
+    }
+
+    pub fn module_visible(&self, id: ModuleId, from: ModuleId) -> bool {
+        let Some(&visibility) = self.organized_modules.get(&id) else {
+            return true;
+        };
+        self.parent_module(id)
+            .is_none_or(|parent| self.module_scope_permits(visibility, parent, from))
+    }
+
+    /// Describe a declaration's audience using the vocabulary of its input mode.
+    pub fn visibility_reach(&self, vis: Vis, file: FileId) -> &'static str {
+        if self.organized_modules.contains_key(&self.file(file).module) {
+            match vis {
+                Vis::File | Vis::Module => "its module and descendants",
+                Vis::Ancestor(_) => "its specified ancestor module and descendants",
+                Vis::Package => "its crate",
+                Vis::Public => "every crate",
             }
+        } else {
+            vis.reach()
+        }
+    }
+
+    pub(crate) fn visibility_written(&self, vis: Vis, file: FileId) -> &'static str {
+        if vis == Vis::Package && self.organized_modules.contains_key(&self.file(file).module) {
+            "`pub(crate)`"
+        } else {
+            vis.written()
+        }
+    }
+
+    pub fn visibility_of(&self, file: FileId, item: Node<'_>) -> Vis {
+        let f = self.file(file);
+        if self.organized_modules.contains_key(&f.module) {
+            item.child(Kind::Vis)
+                .and_then(|modifier| {
+                    Vis::in_module(modifier, &f.text, &self.module(f.module).path[1..])
+                })
+                .unwrap_or(Vis::File)
+        } else {
+            Vis::of(item, &f.text)
+        }
+    }
+
+    fn module_scope_permits(&self, vis: Vis, declared: ModuleId, from: ModuleId) -> bool {
+        let owner = self.module(declared);
+        let caller = self.module(from);
+        match vis {
+            Vis::Public => true,
+            Vis::Package => owner.package == caller.package,
+            Vis::Ancestor(levels) => {
+                owner.package == caller.package
+                    && caller
+                        .path
+                        .starts_with(&owner.path[..owner.path.len() - levels])
+            }
+            Vis::File | Vis::Module => self.is_descendant(declared, from),
+        }
+    }
+
+    /// Whether a visibility declared in one source scope permits another.
+    pub fn visibility_permits(&self, visibility: Vis, declared: FileId, from: FileId) -> bool {
+        let here = self.file(from).module;
+        let there = self.file(declared).module;
+        if self.organized_modules.contains_key(&there) {
+            return self.module_scope_permits(visibility, there, here);
+        }
+
+        declared == from
+            || match visibility {
+                Vis::File => false,
+                Vis::Module => there == here,
+                Vis::Package => self.module(there).package == self.module(here).package,
+                Vis::Public => true,
+                Vis::Ancestor(_) => unreachable!("ancestor visibility requires an explicit module"),
+            }
+    }
+
+    /// Whether the referenced declaration admits all callers of the signature.
+    pub fn visibility_covers(&self, referenced: &Item, signature: Vis, file: FileId) -> bool {
+        let declaring = self.file(file).module;
+        let other = self.organized_modules.contains_key(&referenced.module);
+        if !self.organized_modules.contains_key(&declaring) || !other {
+            return referenced.vis >= signature;
+        }
+
+        let mut path = self.module(declaring).path.as_slice();
+        match signature {
+            Vis::Public => return referenced.vis == Vis::Public,
+            Vis::Package => path = &path[..1],
+            Vis::Ancestor(levels) => path = &path[..path.len() - levels],
+            Vis::Module | Vis::File => {}
+        }
+        let caller = self.module_at_path(self.module(declaring).package, &path[1..]);
+        self.module_scope_permits(referenced.vis, referenced.module, caller)
+    }
+
+    fn module_at_path(&self, package: PackageId, path: &[String]) -> ModuleId {
+        let root = self.packages[package.0 as usize].root;
+        path.iter()
+            .fold(root, |parent, name| self.module(parent).children[name])
+    }
+
+    pub fn exported_module(&self, mut id: ModuleId) -> bool {
+        loop {
+            if self
+                .organized_modules
+                .get(&id)
+                .is_some_and(|&vis| vis != Vis::Public)
+            {
+                return false;
+            }
+            let Some(parent) = self.parent_module(id) else {
+                return true;
+            };
+            id = parent;
+        }
+    }
+
+    pub fn visible(&self, item: &Item, from: FileId) -> bool {
+        self.visibility_permits(item.vis, item.file, from)
     }
 }
 

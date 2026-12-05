@@ -17,8 +17,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "no direct dependency alias dep"
-  },
-  "unparsed": {
-    "api/src/lib.prvb": "RFC 0006 module/re-export grammar awaits implementation; paper case."
   }
 }

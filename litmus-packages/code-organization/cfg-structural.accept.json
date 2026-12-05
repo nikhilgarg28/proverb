@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "[package]\nname=\"app\"\n",
     "app/src/lib.prvb": "struct S { #[cfg(false)] omitted: Missing, value: u32 }\nfn f() -> S { #[cfg(false)] missing(); S { #[cfg(false)] omitted: missing(), value: 0u32 } }\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC cfg or test syntax awaits implementation."
   }
 }

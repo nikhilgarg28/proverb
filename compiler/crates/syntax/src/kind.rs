@@ -15,6 +15,11 @@ macro_rules! kinds {
         }
 
         impl Kind {
+            pub(crate) fn from_tag(tag: u8) -> Option<Self> {
+                const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*];
+                ALL.get(usize::from(tag)).copied()
+            }
+
             /// The keyword a word is, if it is one.
             pub fn keyword(word: &str) -> Option<Kind> {
                 match word {
@@ -162,8 +167,13 @@ kinds! {
 
         // items
         Attr,
+        CfgExpr,
+        AttributedForm,
+        AbortExpr,
+        ModItem,
         Vis,
         UseItem,
+        UseTree,
         ImportList,
         ForeignBlock,
         FnItem,
@@ -278,5 +288,23 @@ kinds! {
         WithPerms,
         WitnessExpr,
         Args,
+    }
+}
+
+impl Kind {
+    pub fn is_type_node(self) -> bool {
+        matches!(
+            self,
+            Self::PathType
+                | Self::RefType
+                | Self::ProofType
+                | Self::ArrayType
+                | Self::SliceType
+                | Self::TupleType
+                | Self::FnType
+                | Self::ClosureType
+                | Self::ArrowType
+                | Self::QualifiedType
+        )
     }
 }

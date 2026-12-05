@@ -10,6 +10,7 @@ name = "proverb"
 path = "src/main.rs"
 
 [dependencies]
+proverb-package = { path = "../package" }
 proverb-target = { path = "../target_config" }
 proverb-codegen = { path = "../codegen" }
 proverb-backend-cranelift = { path = "../backend_cranelift" }
@@ -21,4 +22,13 @@ proverb-core = { path = "../core" }
 proverb-erase = { path = "../erase" }
 proverb-backend-c = { path = "../backend_c" }
 serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+blake3 = "1"
+toml = "1.2.3"
+toml_edit = "0.25.21"
+semver = "1"
+glob = "0.3"
 proverb-backend-llvm = { path = "../backend_llvm" }
+
+[dev-dependencies]
+proverb-testkit = { path = "../testkit" }

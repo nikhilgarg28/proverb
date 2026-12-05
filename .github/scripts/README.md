@@ -25,3 +25,20 @@ open PR's `compile-time-change` label, just as a pull-request event does. It
 requires the same repository, branch, commit and main base; absent approval
 runs the gate and a failed API read fails the job. Tests reject missing labels,
 stale commits, other branches/repositories and closed PRs.
+
+## Reproduce a Linux C executable
+
+After building `proverb-driver`, run the check on an x86-64 Linux Docker host.
+
+```sh
+python3 .github/scripts/reproduce_linux_c.py compiler/target/debug/proverb
+```
+
+The check writes a `Proverb.toolchain.toml` pinning the compiler and the
+Linux/amd64 GCC image, then selects it with `--toolchain release`. It uses
+one `Proverb.lock` to build a small two-package program in two clean source
+trees at different paths. The native compiler and linker run with networking
+disabled, the package builds use `--frozen`, and an invalid ambient `CC`
+would catch a fallback. The check executes both programs and compares their
+executable bytes and lockfiles. The result records the toolchain image,
+compiler, lockfile and executable digests.

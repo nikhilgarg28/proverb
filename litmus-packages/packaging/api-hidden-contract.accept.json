@@ -11,8 +11,5 @@
     "app/src/lib.prvb": "mod internal { pub fn keep(n: u32) -> (r: u32) needs(@(facts::ok(n))) gives(@(facts::ok(r))) { n } }\n",
     "facts/Proverb.toml": "[package]\nname=\"facts\"\n",
     "facts/src/lib.prvb": "pub logic fn ok(n: Nat) -> Prop { n > 0 }\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0006 inline module syntax awaits implementation; paper source."
   }
 }

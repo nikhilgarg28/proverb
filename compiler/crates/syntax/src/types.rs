@@ -26,7 +26,28 @@ impl P<'_> {
     pub(crate) fn at_type_start(&self) -> bool {
         self.at_any(&[
             Ident, SelfUpper, Amp, At, LBracket, LParen, Fn, Extern, Pipe, Lt,
-        ])
+        ]) || self.anchored_type()
+    }
+
+    pub(crate) fn at_type_element(&self) -> bool {
+        self.at_type_start() || (self.explicit_modules && self.at_attribute())
+    }
+
+    pub(crate) fn type_element(&mut self) {
+        if self.explicit_modules && self.at_attribute() {
+            let attributed = self.open();
+            self.attributes();
+            self.ty();
+            self.close(attributed, AttributedForm);
+        } else {
+            self.ty();
+        }
+    }
+
+    fn anchored_type(&self) -> bool {
+        self.explicit_modules
+            && ((self.at(ColonColon) && self.nth(1) == Ident)
+                || (self.at(SelfLower) && self.nth(1) == ColonColon))
     }
 
     /// A type. `A -> B`, the type of a logic function, binds loosest.
@@ -55,7 +76,7 @@ impl P<'_> {
                 self.bump();
                 if self.at(LParen) {
                     self.paren_expr();
-                } else if self.at(Ident) {
+                } else if self.at(Ident) || self.anchored_type() {
                     self.path_type();
                 } else {
                     self.expected("a proposition after `@`");
@@ -78,14 +99,24 @@ impl P<'_> {
                 kind
             }
             LParen => {
-                self.list_here(RParen, "the types of a tuple", P::at_type_start, P::ty);
+                self.list_here(
+                    RParen,
+                    "the types of a tuple",
+                    P::at_type_element,
+                    P::type_element,
+                );
                 TupleType
             }
             Fn | Extern => {
                 self.eat(Extern);
                 self.expect(Fn, "`fn`");
                 if self.at(LParen) {
-                    self.list_here(RParen, "the parameter types", P::at_type_start, P::ty);
+                    self.list_here(
+                        RParen,
+                        "the parameter types",
+                        P::at_type_element,
+                        P::type_element,
+                    );
                 } else {
                     self.expected("`(` and the parameter types");
                 }
@@ -99,9 +130,10 @@ impl P<'_> {
                 self.list_here(
                     Pipe,
                     "the closure's parameter types",
-                    P::at_type_start,
+                    P::at_type_element,
                     |p| {
                         let m = p.open();
+                        p.attributes();
                         if p.at(Ident) && p.nth(1) == Colon {
                             p.bump();
                             p.bump();
@@ -118,6 +150,10 @@ impl P<'_> {
             Lt => {
                 self.qualified_path();
                 QualifiedType
+            }
+            ColonColon | SelfLower if self.anchored_type() => {
+                self.path_type_here();
+                PathType
             }
             Ident | SelfUpper => {
                 self.path_type_here();
@@ -140,6 +176,9 @@ impl P<'_> {
     /// `a::B<T>::C(t, u)`: a path, each part with its type arguments, then
     /// the logical indices of a permission or dependent type.
     fn path_type_here(&mut self) {
+        if self.explicit_modules {
+            self.eat(ColonColon);
+        }
         loop {
             let seg = self.open();
             self.bump();

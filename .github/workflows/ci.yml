@@ -47,6 +47,17 @@ jobs:
           if [ "$ALLOW_EXPECTATION_CHANGES" = true ]; then args+=(--allow-expectation-changes); fi
           cargo xtask pr-check --base origin/${{ github.base_ref || 'main' }} "${args[@]}"
 
+  reproducible-linux-c:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Proverb
+        working-directory: compiler
+        run: cargo build --locked --package proverb-driver
+      - name: Compare cold Linux C executables
+        run: python3 .github/scripts/reproduce_linux_c.py compiler/target/debug/proverb
+
   model:
     runs-on: ubuntu-latest
     steps:
@@ -98,10 +109,14 @@ jobs:
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
           (cd lean && lake build reference)
-          (cd lean && lake build Reference.TypeDecisionsTests && lake env lean Reference/LetDivergenceTests.lean)
+          (cd lean && lake build Reference.TypeDecisionsTests Reference.GenericCallsTests && lake env lean Reference/LetDivergenceTests.lean)
           cd compiler
+          cargo xtask lean-compare configuration
           cargo xtask lean-compare resolve
           cargo xtask lean-compare types
+      - name: Compare manifest module rules and dependency exposure with Lean
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
+        run: cargo test -p proverb-driver --test organization -- --ignored
       - name: Install LLVM runtime
         run: sudo apt-get update && sudo apt-get install -y libllvm19
       - name: C (sanitized), Cranelift and LLVM execution against the model

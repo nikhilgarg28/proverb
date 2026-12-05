@@ -2,9 +2,10 @@
 //! These checks validate the design artifacts, not the proposed semantics.
 
 use crate::{Report, repo};
+use proverb_testkit::package_fixture::{SyntaxExpectation, observe_syntax, safe_path};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Component, Path};
+use std::path::Path;
 
 pub const BASELINE: &str = "design/rfcs/legacy-rules.txt";
 const TEMPLATE: &str = "design/rfcs/0000-template.md";
@@ -214,18 +215,6 @@ struct Example {
     outcome: Option<repo::Outcome>,
 }
 
-fn safe_path(path: &str) -> bool {
-    !path.is_empty()
-        && !path.contains('\\')
-        && !path.contains(':')
-        && Path::new(path)
-            .components()
-            .all(|c| matches!(c, Component::Normal(_)))
-        && path
-            .split('/')
-            .all(|p| !p.is_empty() && p != "." && p != "..")
-}
-
 /// Cases describe a virtual multi-package tree. No files are materialized,
 /// dependencies resolved, or acceptance verdicts run by this checker.
 fn packages(root: &Path, report: &mut Report) -> Vec<Example> {
@@ -300,6 +289,7 @@ fn packages(root: &Path, report: &mut Report) -> Vec<Example> {
             );
             continue;
         };
+        let explicit_modules = files.keys().any(|file| file.ends_with("/Proverb.toml"));
         let unparsed = value.get("unparsed").and_then(|v| v.as_object());
         if value.get("unparsed").is_some() && unparsed.is_none_or(|o| o.is_empty()) {
             report.error(&path, "unparsed must map source paths to nonempty reasons");
@@ -337,32 +327,16 @@ fn packages(root: &Path, report: &mut Report) -> Vec<Example> {
             }
             if file.ends_with(".prvb") {
                 let text = contents.as_str().unwrap();
-                let parsed = proverb_syntax::parse(text);
-                if syntax_file == Some(file.as_str()) {
-                    match parsed.diags.first() {
-                        None => report.error(
-                            &path,
-                            format!("{file}: parses, and the case expects a syntax error"),
-                        ),
-                        Some(d) if !d.message.contains(expected) => report.error(
-                            &path,
-                            format!(
-                                "{file}: the syntax error is `{}`, not one containing `{expected}`",
-                                d.message
-                            ),
-                        ),
-                        Some(_) => {}
-                    }
+                let expectation = if syntax_file == Some(file.as_str()) {
+                    SyntaxExpectation::Rejects(expected)
                 } else if unparsed.is_some_and(|o| o.contains_key(file)) {
                     unparsed_count += 1;
-                    if parsed.diags.is_empty() {
-                        report.error(
-                            &path,
-                            format!("{file}: now parses; remove its unparsed entry"),
-                        );
-                    }
-                } else if let Some(d) = parsed.diags.first() {
-                    report.error(&path, format!("{file}: does not parse: {}", d.message));
+                    SyntaxExpectation::Pending
+                } else {
+                    SyntaxExpectation::Parses
+                };
+                if let Err(message) = observe_syntax(text, explicit_modules, expectation) {
+                    report.error(&path, format!("{file}: {message}"));
                 }
             }
         }
@@ -424,6 +398,12 @@ pub fn package_note(root: &Path, path: &str) -> &'static str {
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
     if value.as_ref().and_then(|v| v.get("unparsed")).is_some() {
         "paper RFC case; pending syntax, verdict not executed"
+    } else if value
+        .as_ref()
+        .and_then(|v| v["files"].as_object())
+        .is_some_and(|files| files.keys().any(|file| file.ends_with("/Proverb.toml")))
+    {
+        "manifest package case; this command checks syntax only"
     } else {
         "paper package case; verdict not executed"
     }

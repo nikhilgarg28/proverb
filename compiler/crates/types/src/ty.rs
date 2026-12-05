@@ -9,11 +9,23 @@
 use proverb_resolve::ItemId;
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, Default)]
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Debug,
+    PartialOrd,
+    Ord,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub struct Ty(pub(crate) u32);
 
 /// A list of types: a run in the list arena of an interner.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct List {
     start: u32,
     len: u32,
@@ -21,7 +33,7 @@ pub struct List {
 
 const LOCAL: u32 = 1 << 31;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum IntTy {
     I8,
     I16,
@@ -121,7 +133,7 @@ impl IntTy {
 
 /// The types of the standard library that are written out in the
 /// specification, and so known without a declaration.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Std {
     /// `Ptr<T>`: non-null, `Copy`, grants nothing (`types.ptr`), declared
     /// by rule in `std::mem` (`mod.std.builtin`)
@@ -142,7 +154,7 @@ impl Std {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Int(IntTy),
     /// `f32` or `f64`, by width
@@ -220,11 +232,13 @@ impl FastHasher {
 
 pub type FastMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<FastHasher>>;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Interner {
     kinds: Vec<Kind>,
+    #[serde(skip)]
     map: FastMap<Kind, u32>,
     lists: Vec<Ty>,
+    #[serde(skip)]
     list_map: FastMap<Vec<Ty>, List>,
 }
 
@@ -286,29 +300,41 @@ impl Interner {
     /// The same type, made in this interner from one made in `from`.
     /// `memo` holds what was moved before, by `from`'s number.
     pub fn import(&mut self, from: &Interner, t: Ty, memo: &mut FastMap<u32, Ty>) -> Ty {
-        if let Some(&done) = memo.get(&t.0) {
-            return done;
-        }
-        let list = |s: &mut Self, l: List, memo: &mut FastMap<u32, Ty>| {
-            let parts: Vec<Ty> = from
-                .list(l)
-                .iter()
-                .map(|t| s.import(from, *t, memo))
-                .collect();
-            s.mk_list(&parts)
-        };
-        let kind = match from.kind(t) {
-            Kind::Tuple(l) => Kind::Tuple(list(self, l, memo)),
-            Kind::Array(e, n) => Kind::Array(self.import(from, e, memo), n),
-            Kind::Slice(e) => Kind::Slice(self.import(from, e, memo)),
-            Kind::Adt(id, l) => Kind::Adt(id, list(self, l, memo)),
-            Kind::Std(s, l) => Kind::Std(s, list(self, l, memo)),
-            Kind::Associated(id, m, l) => Kind::Associated(id, m, list(self, l, memo)),
-            k => k,
-        };
-        let moved = self.mk(kind);
-        memo.insert(t.0, moved);
-        moved
+        import_type(
+            self,
+            View {
+                global: from,
+                local: from,
+            },
+            t,
+            memo,
+        )
+    }
+
+    pub(crate) fn contains(&self, ty: Ty) -> bool {
+        (ty.0 as usize) < self.kinds.len()
+    }
+
+    /// A disk snapshot contains only a standalone arena. Reject invalid
+    /// references and cycles before any of its types can be imported.
+    pub(crate) fn standalone(&self) -> bool {
+        let in_scope = |ty: Ty, bound: usize| (ty.0 as usize) < bound;
+        self.kinds.iter().enumerate().all(|(i, kind)| {
+            let list = |list: List| {
+                let start = list.start as usize;
+                start
+                    .checked_add(list.len as usize)
+                    .and_then(|end| self.lists.get(start..end))
+                    .is_some_and(|list| list.iter().all(|ty| in_scope(*ty, i)))
+            };
+            match *kind {
+                Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
+                    list(l)
+                }
+                Kind::Array(ty, _) | Kind::Slice(ty) => in_scope(ty, i),
+                _ => true,
+            }
+        })
     }
 }
 
@@ -385,6 +411,44 @@ impl View<'_> {
             self.global.list(l)
         }
     }
+}
+
+/// Copy a structural type between stores, including across two builds'
+/// declaration interners. Memo keys are scoped to the source view.
+pub(crate) fn import_type(
+    into: &mut impl Store,
+    from: View<'_>,
+    ty: Ty,
+    memo: &mut FastMap<u32, Ty>,
+) -> Ty {
+    if let Some(&done) = memo.get(&ty.0) {
+        return done;
+    }
+    fn list(
+        into: &mut impl Store,
+        from: View<'_>,
+        list: List,
+        memo: &mut FastMap<u32, Ty>,
+    ) -> List {
+        let parts: Vec<_> = from
+            .list(list)
+            .iter()
+            .map(|ty| import_type(into, from, *ty, memo))
+            .collect();
+        into.mk_list(&parts)
+    }
+    let kind = match from.kind(ty) {
+        Kind::Tuple(l) => Kind::Tuple(list(into, from, l, memo)),
+        Kind::Array(e, n) => Kind::Array(import_type(into, from, e, memo), n),
+        Kind::Slice(e) => Kind::Slice(import_type(into, from, e, memo)),
+        Kind::Adt(id, l) => Kind::Adt(id, list(into, from, l, memo)),
+        Kind::Std(s, l) => Kind::Std(s, list(into, from, l, memo)),
+        Kind::Associated(id, m, l) => Kind::Associated(id, m, list(into, from, l, memo)),
+        k => k,
+    };
+    let moved = into.mk(kind);
+    memo.insert(ty.0, moved);
+    moved
 }
 
 /// Where types are made: the declarations' interner, or a body's.

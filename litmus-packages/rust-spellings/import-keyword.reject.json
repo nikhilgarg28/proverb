@@ -6,11 +6,12 @@
   "rfc": "0004",
   "entry": "app",
   "files": {
-    "app/math/ops.prvb": "pub(pkg) fn one() -> u32 { 1 }\n",
-    "app/main.prvb": "import app::math;\n\nfn two() -> u32 { math::one() + math::one() }\n"
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "mod math;\nimport crate::math;\n\nfn two() -> u32 { math::one() + math::one() }\n",
+    "app/src/math.prvb": "pub(crate) fn one() -> u32 { 1 }\n"
   },
   "error": {
-    "path": "app/main.prvb",
+    "path": "app/src/lib.prvb",
     "contains": "an import is written with `use`",
     "stage": "syntax"
   }

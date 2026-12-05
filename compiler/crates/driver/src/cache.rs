@@ -1,0 +1,371 @@
+//! Local, versioned build artifacts. Failed computations leave no receipt.
+use crate::build::Scratch;
+use crate::build_options::Options;
+use crate::manifest::{Resolution, Selected};
+use crate::timings::Timings;
+use proverb_core::check_memo::CheckMemo;
+use proverb_resolve::CrateEdges;
+use proverb_syntax::{Parsed, parse_module};
+use serde::{Serialize, de::DeserializeOwned};
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::Read;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+type Digest = [u8; 32];
+
+pub struct TargetCache {
+    directory: PathBuf,
+    context: Digest,
+    source: Mutex<BTreeMap<(&'static str, usize), SourceArchive>>,
+}
+
+fn compiler() -> Option<Digest> {
+    static EXECUTABLE_DIGEST: OnceLock<Option<Digest>> = OnceLock::new();
+    *EXECUTABLE_DIGEST.get_or_init(|| {
+        let mut hash = blake3::Hasher::new();
+        hash.update_reader(File::open(std::env::current_exe().ok()?).ok()?)
+            .ok()?;
+        Some(*hash.finalize().as_bytes())
+    })
+}
+
+pub fn encode(hash: &mut blake3::Hasher, data: &impl Serialize) {
+    serde_json::to_writer(hash, data).expect("cache input can be serialized");
+}
+
+pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
+    let Some(compiler) = compiler() else {
+        return (parse_module(source), false);
+    };
+    let mut key = blake3::Hasher::new();
+    key.update(&compiler);
+    key.update(file.as_os_str().as_encoded_bytes());
+    let path = root
+        .join("parsed-v1")
+        .join(key.finalize().to_hex().as_str());
+    let digest = blake3::hash(source.as_bytes());
+    if let Some(stored) = read(&path)
+        && let Some((key, tree)) = stored.split_at_checked(32)
+        && key == digest.as_bytes()
+        && let Some(parsed) = Parsed::decode_clean(source, tree)
+    {
+        return (parsed, true);
+    }
+    let parsed = parse_module(source);
+    if let Some(tree) = parsed.encode_clean() {
+        let mut bytes = Vec::with_capacity(32 + tree.len());
+        bytes.extend_from_slice(digest.as_bytes());
+        bytes.extend(tree);
+        write(&path, &bytes);
+    }
+    (parsed, false)
+}
+
+impl TargetCache {
+    pub fn source_memo(&self) -> CheckMemo {
+        CheckMemo::new(
+            self.context,
+            self.read("source-core.json").unwrap_or_default(),
+        )
+    }
+
+    pub fn save_source_memo(&self, memo: CheckMemo) {
+        if memo.checked != 0 {
+            self.write("source-core.json", &memo.receipts());
+        }
+    }
+
+    pub fn new(
+        resolution: &Resolution,
+        units: &[&Selected],
+        edges: &[CrateEdges],
+        options: &Options,
+    ) -> Option<Self> {
+        let mut hash = blake3::Hasher::new();
+        hash.update(&compiler()?);
+        encode(
+            &mut hash,
+            &(options.target, options.test_build, options.needs_entry()),
+        );
+        encode(&mut hash, &units.len());
+        for (unit, edges) in units.iter().zip(edges) {
+            // Use encoded path bytes to preserve all supported local path names.
+            encode(
+                &mut hash,
+                &(
+                    unit.manifest.as_os_str().as_encoded_bytes(),
+                    unit.root.as_os_str().as_encoded_bytes(),
+                    &unit.name,
+                    unit.library,
+                    unit.test_build,
+                ),
+            );
+            for atoms in [&unit.configuration.declared, &unit.configuration.enabled] {
+                encode(&mut hash, &atoms.len());
+                for atom in atoms {
+                    use proverb_syntax::configuration::Atom;
+                    match atom {
+                        Atom::Flag(flag) => encode(&mut hash, &(flag,)),
+                        Atom::Value(key, value) => encode(&mut hash, &(key, value)),
+                    }
+                }
+            }
+            encode(&mut hash, &(edges.library, edges.aliases.len()));
+            for (alias, (id, public)) in &edges.aliases {
+                encode(&mut hash, &(alias, id.0, public));
+            }
+        }
+        let context = *hash.finalize().as_bytes();
+        let directory = resolution
+            .cache_root
+            .join("v1")
+            .join(blake3::Hash::from(context).to_hex().as_str());
+        Some(Self {
+            directory,
+            context,
+            source: Mutex::default(),
+        })
+    }
+
+    pub fn checked<'a>(
+        &self,
+        program: &'a proverb_core::Program,
+        threads: usize,
+        timings: &mut Timings,
+    ) -> Result<proverb_erase::Checked<'a>, proverb_erase::Error> {
+        let mut memo = CheckMemo::new(self.context, self.read("core.json").unwrap_or_default());
+        let result = timings.measure("core-check+erase-prepare", || {
+            proverb_erase::Checked::with_memo(program, threads, &mut memo)
+        });
+        timings.reuse("core-check", memo.reused, memo.checked);
+        if result.is_ok() && memo.checked != 0 {
+            self.write("core.json", &memo.receipts());
+        }
+        result
+    }
+
+    pub fn read<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
+        serde_json::from_slice(&read(&self.directory.join(name))?).ok()
+    }
+
+    pub fn write(&self, name: &str, value: &impl Serialize) {
+        if let Ok(bytes) = serde_json::to_vec(value) {
+            write(&self.directory.join(name), &bytes);
+        }
+    }
+
+    pub fn read_keyed<T: DeserializeOwned>(&self, name: &str, key: Digest) -> Option<T> {
+        let mut file = File::open(self.directory.join(name)).ok()?;
+        let mut stored = [0; 32];
+        file.read_exact(&mut stored).ok()?;
+        if stored != key {
+            return None;
+        }
+        let mut wire = Vec::with_capacity(usize::try_from(file.metadata().ok()?.len()).ok()?);
+        wire.extend_from_slice(&stored);
+        file.read_to_end(&mut wire).ok()?;
+        let verified = verify(wire)?;
+        serde_json::from_slice(verified.get(key.len()..)?).ok()
+    }
+
+    pub fn write_keyed(&self, name: &str, key: Digest, value: &impl Serialize) {
+        let mut wire = key.to_vec();
+        if serde_json::to_writer(&mut wire, value).is_ok() {
+            write(&self.directory.join(name), &wire);
+        }
+    }
+
+    pub fn object(&self, key: blake3::Hash) -> PathBuf {
+        self.directory.join(format!("{}.o", key.to_hex()))
+    }
+
+    pub fn test_artifact(&self, key: blake3::Hash) -> PathBuf {
+        self.directory
+            .join("test-artifacts")
+            .join(key.to_hex().as_str())
+    }
+
+    fn source_archive(&self, stage: &str, module: usize) -> PathBuf {
+        self.directory.join(stage).join(module.to_string())
+    }
+
+    pub fn publish_source_artifacts(&self) {
+        let mut groups = self.source.lock().unwrap();
+        if groups.values().all(|archive| archive.pending.is_empty()) {
+            groups.clear();
+            return;
+        }
+        let Ok(scratch) = Scratch::new(&self.directory.join("source-archives")) else {
+            return;
+        };
+        let temporary = scratch.path.join("archive");
+        for (&(stage, module), archive) in groups.iter_mut() {
+            if archive.pending.is_empty() {
+                continue;
+            }
+            let mut entries = Vec::new();
+            for (slot, (revision, range)) in &archive.entries {
+                if !archive.pending.contains_key(slot) {
+                    entries.push((*slot, *revision, &archive.bytes[range.clone()]));
+                }
+            }
+            entries.extend(
+                archive
+                    .pending
+                    .iter()
+                    .map(|(slot, (key, bytes))| (*slot, *key, bytes.as_slice())),
+            );
+            let size = entries.iter().map(|(_, _, bytes)| 48 + bytes.len()).sum();
+            let mut wire = Vec::with_capacity(size);
+            for (slot, key, bytes) in entries {
+                wire.extend_from_slice(&(slot as u64).to_le_bytes());
+                wire.extend_from_slice(&key);
+                wire.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                wire.extend_from_slice(bytes);
+            }
+            let path = self.source_archive(stage, module);
+            if fs::create_dir_all(self.directory.join(stage)).is_ok()
+                && write_checked_file(&temporary, &wire).is_ok()
+            {
+                let _ = fs::rename(&temporary, path);
+            }
+        }
+        let _ = fs::remove_dir_all(scratch.path);
+        groups.clear();
+    }
+}
+
+pub struct NativeStencils<'a> {
+    pub cache: &'a TargetCache,
+    pub module: usize,
+}
+
+impl proverb_backend_cranelift::FunctionCache for NativeStencils<'_> {
+    fn read(&self, slot: usize, key: &[u8]) -> Option<Vec<u8>> {
+        proverb_types::replay::SourceCache::read(
+            self.cache,
+            "native-functions",
+            self.module,
+            slot,
+            *blake3::hash(key).as_bytes(),
+        )
+    }
+
+    fn write(&self, slot: usize, key: &[u8], bytes: &[u8]) {
+        proverb_types::replay::SourceCache::write(
+            self.cache,
+            "native-functions",
+            self.module,
+            slot,
+            *blake3::hash(key).as_bytes(),
+            bytes.to_vec(),
+        );
+    }
+}
+
+impl proverb_types::replay::SourceCache for TargetCache {
+    fn read(
+        &self,
+        stage: &'static str,
+        module: usize,
+        slot: usize,
+        revision: Digest,
+    ) -> Option<Vec<u8>> {
+        let mut groups = self.source.lock().unwrap();
+        let archive = groups.entry((stage, module)).or_insert_with(|| {
+            read(&self.source_archive(stage, module))
+                .and_then(SourceArchive::decode)
+                .unwrap_or_default()
+        });
+        let (key, range) = archive.entries.get(&slot)?;
+        (*key == revision).then(|| archive.bytes[range.clone()].to_vec())
+    }
+
+    fn write(
+        &self,
+        stage: &'static str,
+        module: usize,
+        slot: usize,
+        revision: Digest,
+        bytes: Vec<u8>,
+    ) {
+        self.source
+            .lock()
+            .unwrap()
+            .entry((stage, module))
+            .or_default()
+            .pending
+            .insert(slot, (revision, bytes));
+    }
+}
+
+/// One atomic archive per module and stage. Payloads are decoded by their
+/// owning stage, and unrelated entries stay in their original wire form.
+#[derive(Default)]
+struct SourceArchive {
+    bytes: Vec<u8>,
+    entries: BTreeMap<usize, (Digest, Range<usize>)>,
+    pending: BTreeMap<usize, (Digest, Vec<u8>)>,
+}
+
+impl SourceArchive {
+    fn decode(bytes: Vec<u8>) -> Option<Self> {
+        let mut entries = BTreeMap::new();
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let header = bytes.get(offset..offset + 48)?;
+            let slot = usize::try_from(u64::from_le_bytes(header[..8].try_into().ok()?)).ok()?;
+            let revision = header[8..40].try_into().ok()?;
+            let length = usize::try_from(u64::from_le_bytes(header[40..].try_into().ok()?)).ok()?;
+            let start = offset + 48;
+            let end = start
+                .checked_add(length)
+                .filter(|end| *end <= bytes.len())?;
+            if entries.insert(slot, (revision, start..end)).is_some() {
+                return None;
+            }
+            offset = end;
+        }
+        Some(Self {
+            bytes,
+            entries,
+            pending: BTreeMap::new(),
+        })
+    }
+}
+
+/// The checksum also rejects partial writes and corrupt artifacts on disk.
+pub fn read(path: &Path) -> Option<Vec<u8>> {
+    verify(fs::read(path).ok()?)
+}
+
+fn verify(mut file: Vec<u8>) -> Option<Vec<u8>> {
+    let offset = file.len().checked_sub(32)?;
+    let (bytes, checksum) = file.split_at(offset);
+    if blake3::hash(bytes).as_bytes() != checksum {
+        return None;
+    }
+    file.truncate(offset);
+    Some(file)
+}
+
+pub fn write(path: &Path, bytes: &[u8]) {
+    let Ok(scratch) = Scratch::new(path) else {
+        return;
+    };
+    let pending = scratch.path.join("data");
+    if write_checked_file(&pending, bytes).is_ok() {
+        let _ = fs::rename(&pending, path);
+    }
+    let _ = fs::remove_dir_all(scratch.path);
+}
+
+fn write_checked_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut stream = File::create(path)?;
+    stream.write_all(bytes)?;
+    stream.write_all(blake3::hash(bytes).as_bytes())
+}

@@ -75,7 +75,16 @@ pub struct ScopedFunction {
 /// Ordinary core admission and optional source-scope checking share declaration
 /// preparation. The metadata can only remove source proof availability.
 pub fn check_program(program: &crate::Program, sources: &[ScopedFunction]) -> Result<(), String> {
-    crate::check::check_program_with_sources(program, 0, sources)
+    crate::check::check_program_with_sources(program, 0, sources, None)
+}
+
+pub fn check_program_with_memo(
+    program: &crate::Program,
+    sources: &[ScopedFunction],
+    threads: usize,
+    memo: &mut crate::check_memo::CheckMemo,
+) -> Result<(), String> {
+    crate::check::check_program_with_sources(program, threads, sources, Some(memo))
 }
 pub fn check(program: &crate::Program, name: &str, code: &Code) -> Result<(), String> {
     let matches = program
@@ -95,10 +104,11 @@ pub fn check(program: &crate::Program, name: &str, code: &Code) -> Result<(), St
             diagnostic_name: name.into(),
             code: code.clone(),
         }],
+        None,
     )
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub enum Code {
     Leaf(Stmt),
     Block(Vec<Code>),
@@ -108,7 +118,7 @@ pub enum Code {
     Scope(u32, Box<Code>),
     Located(u32, Box<Code>),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Case {
     pub variant: String,
     pub binds: Vec<String>,

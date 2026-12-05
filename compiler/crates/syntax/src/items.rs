@@ -112,6 +112,30 @@ impl P<'_> {
         ]) || (self.at(Logic) && self.nth(1) == Fn)
     }
 
+    /// An explicit-module visibility modifier, shared by declarations and fields.
+    fn module_visibility(&mut self) {
+        let v = self.open();
+        self.bump();
+        if self.eat(LParen) {
+            if self.eat(In) {
+                if self.at_word(0, "crate") || self.at_word(0, "super") || self.at(SelfLower) {
+                    self.bump();
+                    while self.eat(ColonColon) {
+                        self.expect(Ident, "a module in the visibility path");
+                    }
+                } else {
+                    self.expected("`crate`, `self` or `super`");
+                }
+            } else if self.at_word(0, "crate") || self.at_word(0, "super") || self.at(SelfLower) {
+                self.bump();
+            } else {
+                self.expected("`crate`, `self`, `super` or `in` and an ancestor module path");
+            }
+            self.expect(RParen, "`)`");
+        }
+        self.close(v, Vis);
+    }
+
     /// One declaration, with the current token one that starts one.
     pub(crate) fn item(&mut self) {
         let m = self.open();
@@ -136,7 +160,9 @@ impl P<'_> {
             }
         }
         let vis = self.at(Pub);
-        if vis {
+        if vis && self.explicit_modules {
+            self.module_visibility();
+        } else if vis {
             let v = self.open();
             self.bump();
             if self.at(LParen) {
@@ -177,7 +203,7 @@ impl P<'_> {
         }
         let kind = match self.nth(0) {
             Use => {
-                if vis {
+                if vis && (!self.explicit_modules || self.nth(1) == Str) {
                     self.report(|p| {
                         Diagnostic::new(
                             codes::EXPECTED,
@@ -215,6 +241,16 @@ impl P<'_> {
                 self.implementation()
             }
             Ident if self.at_word(0, "perm") && self.nth(1) == Ident => self.proposition(),
+            Ident if self.explicit_modules && self.at_word(0, "mod") => {
+                self.bump();
+                self.expect(Ident, "the module name");
+                if self.at(LBrace) {
+                    self.item_list();
+                } else {
+                    self.expect(Semi, "`;` or a module body");
+                }
+                ModItem
+            }
             Ident if self.word_from_rust().is_some() => self.rust_word(),
             _ => {
                 // attributes or `pub` with no declaration after them
@@ -255,6 +291,39 @@ impl P<'_> {
                 Error
             }
         }
+    }
+
+    pub(crate) fn at_attribute(&self) -> bool {
+        self.at(Hash) && self.nth(1) == LBracket
+    }
+
+    pub(crate) fn attributes(&mut self) {
+        while self.at_attribute() {
+            self.attr();
+        }
+    }
+
+    pub(crate) fn attribute_precedes_item(&self) -> bool {
+        let mut offset = 0;
+        while self.nth(offset) == Hash && self.nth(offset + 1) == LBracket {
+            offset += 2;
+            let mut depth = 1;
+            while depth > 0 {
+                match self.nth(offset) {
+                    LBracket => depth += 1,
+                    RBracket => depth -= 1,
+                    Eof => return true,
+                    _ => {}
+                }
+                offset += 1;
+            }
+        }
+        offset != 0
+            && (ITEM_START.contains(&self.nth(offset))
+                || matches!(
+                    self.nth(offset),
+                    Type | Const | Extern | OldInterface | OldImport
+                ))
     }
 
     /// `#[...]`: its contents are kept as tokens.
@@ -328,6 +397,11 @@ impl P<'_> {
             }
             return ForeignBlock;
         }
+        if self.explicit_modules {
+            self.use_tree(0, false);
+            self.expect_after(Semi, "after a `use`");
+            return UseItem;
+        }
         self.expect(Ident, "the name of a module");
         while self.at(ColonColon) {
             self.bump();
@@ -355,6 +429,65 @@ impl P<'_> {
         }
         self.expect_after(Semi, "after a `use`");
         UseItem
+    }
+
+    fn use_tree(&mut self, depth: usize, has_parent: bool) {
+        let m = self.open();
+        if depth >= 128 {
+            self.expected("a use tree nested fewer than 128 levels deep");
+            self.skip_until(|p| p.at_any(&[Comma, Semi, RBrace]));
+            self.close(m, Error);
+            return;
+        }
+        if self.at(ColonColon) && has_parent {
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "`::` can anchor an import only at the start of its path",
+                    p.tok(0).span(),
+                    "a dependency anchor after an existing path",
+                )
+            });
+        }
+        let mut has_prefix = has_parent || self.at(ColonColon);
+        self.eat(ColonColon);
+        while self.at_any(&[Ident, SelfLower]) {
+            has_prefix = true;
+            self.bump();
+            if !self.eat(ColonColon) {
+                if self.eat(As) && !self.eat(Underscore) {
+                    self.expect(Ident, "an import alias or `_`");
+                }
+                self.close(m, UseTree);
+                return;
+            }
+        }
+        if self.at(LBrace) {
+            self.list(
+                RBrace,
+                ImportList,
+                "the names imported",
+                |p| p.at_any(&[Ident, SelfLower, ColonColon, LBrace, Star]),
+                |p| p.use_tree(depth + 1, has_prefix),
+            );
+            if self.at(As) {
+                let invalid = self.open();
+                self.report(|p| {
+                    Diagnostic::new(
+                        codes::EXPECTED,
+                        "an alias after an import list is not allowed",
+                        p.tok(0).span(),
+                        "rename a single entry instead",
+                    )
+                });
+                self.bump();
+                self.eat(Ident);
+                self.close(invalid, Error);
+            }
+        } else if !self.eat(Star) {
+            self.expected("a name, `*` or a list of imports");
+        }
+        self.close(m, UseTree);
     }
 
     /// `{ declarations }`, with the current token the `{`.
@@ -416,6 +549,30 @@ impl P<'_> {
         loop {
             if self.at(Where) {
                 self.where_clause();
+            } else if self.explicit_modules
+                && self.at_attribute()
+                && (self.at_word(2, "cfg") || self.at_word(2, "cfg_attr"))
+            {
+                let saved = self.save();
+                let start = self.tok(0).start;
+                self.attributes();
+                if !self.at_word(0, "needs") && !self.at_word(0, "gives") {
+                    self.restore(saved);
+                    break;
+                }
+                let span = Span::new(start, self.prev_end());
+                self.report(|_| {
+                    Diagnostic::new(
+                        codes::BAD_CONFIGURATION,
+                        "cfg is not allowed on a contract clause",
+                        span,
+                        "this configuration attribute gates a contract clause",
+                    )
+                    .help(
+                        "Put the attribute on the function and check its whole signature together.",
+                    )
+                });
+                self.contract();
             } else if self.nth(1) == LParen
                 && (self.at_word(0, "needs") || self.at_word(0, "gives"))
             {
@@ -512,9 +669,10 @@ impl P<'_> {
             close,
             Params,
             "the parameters",
-            |p| p.at_any(&[Ident, SelfLower, Amp, Mut]),
+            |p| p.at_any(&[Ident, SelfLower, Amp, Mut]) || p.at_attribute(),
             |p| {
                 let m = p.open();
+                p.attributes();
                 if p.at(Amp) {
                     p.bump();
                     p.eat(Mut);
@@ -544,9 +702,10 @@ impl P<'_> {
             Gt,
             Generics,
             "the generic parameters",
-            |p| p.at_any(&[Ident, Const]),
+            |p| p.at_any(&[Ident, Const]) || p.at_attribute(),
             |p| {
                 let m = p.open();
+                p.attributes();
                 if p.eat(Const) {
                     p.expect(Ident, "the name of the constant parameter");
                     p.expect(Colon, "`:` and the parameter's type");
@@ -651,7 +810,9 @@ impl P<'_> {
                 while p.at(Hash) {
                     p.attr();
                 }
-                if p.at(Pub) {
+                if p.at(Pub) && p.explicit_modules {
+                    p.module_visibility();
+                } else if p.at(Pub) {
                     let v = p.open();
                     p.bump();
                     if p.eat(LParen) {
@@ -684,17 +845,18 @@ impl P<'_> {
                 RBrace,
                 VariantList,
                 "the variants",
-                |p| p.at(Ident),
+                |p| p.at(Ident) || p.at_attribute(),
                 |p| {
                     let m = p.open();
-                    p.bump();
+                    p.attributes();
+                    p.expect(Ident, "the variant name");
                     if p.at(LParen) {
                         p.list(
                             RParen,
                             TupleType,
                             "the variant's contents",
-                            P::at_type_start,
-                            P::ty,
+                            P::at_type_element,
+                            P::type_element,
                         );
                     }
                     p.close(m, Variant);

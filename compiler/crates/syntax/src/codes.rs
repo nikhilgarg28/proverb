@@ -16,6 +16,7 @@ pub const CHAINED_COMPARISON: Code = Code(14);
 pub const TURBOFISH: Code = Code(15);
 pub const WORD_FROM_RUST: Code = Code(16);
 pub const OLD_SPELLING: Code = Code(17);
+pub const BAD_CONFIGURATION: Code = Code(18);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -33,4 +34,5 @@ pub const ALL: &[Code] = &[
     TURBOFISH,
     WORD_FROM_RUST,
     OLD_SPELLING,
+    BAD_CONFIGURATION,
 ];

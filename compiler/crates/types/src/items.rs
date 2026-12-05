@@ -4,12 +4,13 @@
 //! name resolution found; then only read.
 
 use crate::codes;
+use crate::replay::{Reuse, Revisions, SourceCache};
 use crate::ty::{FastMap, IntTy, Interner, Kind, Std, Store, Ty};
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, LocalKind, Resolved, Vis};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Mode {
     Val,
     Shr,
@@ -26,7 +27,7 @@ impl Mode {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum GenericKind {
     Type,
     /// a logical parameter: `k: Lifetime`, `a: AllocId`
@@ -34,7 +35,7 @@ pub enum GenericKind {
     Const,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Generic {
     /// the token that declares it
     pub decl: u32,
@@ -49,7 +50,7 @@ pub struct Generic {
     pub bound_nodes: Vec<u32>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FieldSig {
     pub name: String,
     pub ty: Ty,
@@ -61,21 +62,21 @@ pub struct FieldSig {
     pub proof: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct VariantSig {
     pub name: String,
     pub payload: Vec<Ty>,
     pub span: Span,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum AdtKind {
     Struct,
     Enum,
     Union,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AdtSig {
     pub foreign: bool,
     pub item: ItemId,
@@ -94,7 +95,7 @@ pub struct AdtSig {
     pub class_span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ParamSig {
     pub name: String,
     pub decl: u32,
@@ -106,19 +107,19 @@ pub struct ParamSig {
     pub mutable: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FnId(pub u32);
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ImplId(pub u32);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TraitApplication {
     pub interface: ItemId,
     pub receiver: Ty,
     pub arguments: Vec<Ty>,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AssociatedSig {
     pub name: String,
     pub node: u32,
@@ -130,7 +131,7 @@ pub struct AssociatedSig {
     pub value: Option<Ty>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct TraitSig {
     pub file: FileId,
     pub node: u32,
@@ -141,7 +142,7 @@ pub struct TraitSig {
     pub associated: Vec<AssociatedSig>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FnSig {
     pub name: String,
     pub file: FileId,
@@ -172,7 +173,7 @@ pub struct FnSig {
     pub bounds: Vec<TraitApplication>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ImplSig {
     pub file: FileId,
     pub node: u32,
@@ -205,36 +206,65 @@ impl ImplSig {
 /// A public declaration and, for concrete trait selection, its implementation.
 pub type SelectedMethod = (FnId, Option<ImplId>);
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Sigs {
+    #[serde(skip)]
     pub(crate) invalid_associated_traits: std::collections::HashSet<ItemId>,
+    #[serde(skip)]
     pub(crate) short_heads: std::sync::Arc<crate::associated::HeadIndex>,
     pub target: proverb_target::Target,
     /// Resolved targets of nongeneric extern aliases, for checking/publication.
+    #[serde(skip)]
     pub foreign_aliases: FastMap<ItemId, Ty>,
     pub interner: Interner,
     pub adts: FastMap<ItemId, AdtSig>,
     pub fns: Vec<FnSig>,
     pub traits: FastMap<ItemId, TraitSig>,
     pub fn_of_item: FastMap<ItemId, FnId>,
+    #[serde(with = "local_functions")]
     pub local_fns: FastMap<(FileId, u32), FnId>,
     pub impls: Vec<ImplSig>,
     /// Parameter kinds are declaration facts, read once per collection shard.
+    #[serde(skip)]
     pub(crate) coherence_parameters: FastMap<ItemId, Vec<GenericKind>>,
     /// constants and statics
     pub values: FastMap<ItemId, Ty>,
     /// the impls whose type is an ADT of the program, by the ADT
+    #[serde(skip)]
     pub impls_of: FastMap<ItemId, Vec<ImplId>>,
     /// Every implementation of a resolved trait, including unsupported heads.
     /// Query construction must not scan unrelated packages or discard candidates.
+    #[serde(skip)]
     pub(crate) impls_of_trait: FastMap<ItemId, Vec<ImplId>>,
+    #[serde(skip)]
     pub primitive_methods: FastMap<Kind, FastMap<String, Vec<SelectedMethod>>>,
     /// the names of the functions each trait of the program declares
     pub interface_fns: FastMap<ItemId, Vec<String>>,
     /// each type alias, by where it is declared
+    #[serde(skip)]
     pub aliases: FastMap<ItemId, (FileId, u32)>,
     /// the errors found in declarations, with their files
+    #[serde(skip)]
     pub diags: Vec<(FileId, Diagnostic)>,
+}
+
+mod local_functions {
+    use super::*;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        functions: &FastMap<(FileId, u32), FnId>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(functions.iter())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<FastMap<(FileId, u32), FnId>, D::Error> {
+        Vec::<((FileId, u32), FnId)>::deserialize(deserializer)
+            .map(|values| values.into_iter().collect())
+    }
 }
 
 /// The logical types of the standard library: a generic parameter bounded
@@ -1154,19 +1184,7 @@ pub(crate) fn mode_of(n: Node<'_>) -> (Mode, Option<Node<'_>>) {
 }
 
 pub(crate) fn is_type_node(k: K) -> bool {
-    matches!(
-        k,
-        K::PathType
-            | K::RefType
-            | K::ProofType
-            | K::ArrayType
-            | K::SliceType
-            | K::TupleType
-            | K::FnType
-            | K::ClosureType
-            | K::ArrowType
-            | K::QualifiedType
-    )
+    k.is_type_node()
 }
 
 /// Whether a type node is logical: a proof, or a name of a logical type.
@@ -1203,6 +1221,14 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
 /// on its own, on `threads` threads, then put together in the order of the
 /// files.
 pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
+    collect_with_cache(resolved, threads, None).0
+}
+
+pub(crate) fn collect_with_cache(
+    resolved: &Resolved,
+    threads: usize,
+    cache: Option<(&dyn SourceCache, &Revisions)>,
+) -> (Sigs, Reuse) {
     let world = &resolved.world;
     let heads = std::sync::Arc::new(crate::associated::HeadIndex::new(&Reader { resolved }));
     let aliases: FastMap<ItemId, (FileId, u32)> = world
@@ -1223,19 +1249,51 @@ pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
         t => t,
     };
     let runs = (threads * 4).min(world.files.len()).max(1);
-    let per = world.files.len().div_ceil(runs).max(1);
-    let parts = proverb_resolve::in_parallel(runs, threads, |r| {
+    let per = if cache.is_some() {
+        1
+    } else {
+        world.files.len().div_ceil(runs).max(1)
+    };
+    let parts = proverb_resolve::in_parallel(world.files.len().div_ceil(per), threads, |r| {
+        let start = r * per;
+        let end = (start + per).min(world.files.len());
         let mut sigs = Sigs {
             short_heads: heads.clone(),
             ..Default::default()
         };
-        let start = (r * per).min(world.files.len());
+        let cached = cache.map(|(cache, revisions)| (cache, revisions.signature_shard(start, end)));
+        if let Some((cache, key)) = cached
+            && let Some(bytes) = cache.read("module-signatures", r, 0, key)
+            && let Ok(mut previous) = postcard::from_bytes::<Sigs>(&bytes)
+            && previous.interner.standalone()
+        {
+            for index in start..end {
+                check_class_arguments(&mut previous, &Reader { resolved }, FileId(index as u32));
+            }
+            return (previous, true);
+        }
         for (i, items) in items_of.iter().enumerate().skip(start).take(per) {
             collect_file(&mut sigs, resolved, &aliases, items, FileId(i as u32));
         }
-        sigs
+        if let Some((cache, key)) = cached
+            && sigs.diags.is_empty()
+            && let Ok(bytes) = postcard::to_allocvec(&sigs)
+        {
+            cache.write("module-signatures", r, 0, key, bytes);
+        }
+        for index in start..end {
+            check_class_arguments(&mut sigs, &Reader { resolved }, FileId(index as u32));
+        }
+        (sigs, false)
     });
-    let mut sigs = merge(parts, aliases);
+    let mut reuse = Reuse::default();
+    let mut sigs = merge(
+        parts.into_iter().map(|(sigs, hit)| {
+            reuse.record(hit);
+            sigs
+        }),
+        aliases,
+    );
     sigs.short_heads = heads;
     let reader = Reader { resolved };
     let mut ids: Vec<_> = sigs.aliases.keys().copied().collect();
@@ -1266,20 +1324,10 @@ pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
         let target = lower.ty(target);
         sigs.foreign_aliases.insert(id, target);
     }
-    sigs
+    (sigs, reuse)
 }
 
-/// Add the signatures of one file to `sigs`.
-fn collect_file(
-    sigs: &mut Sigs,
-    resolved: &Resolved,
-    aliases: &FastMap<ItemId, (FileId, u32)>,
-    items: &[ItemId],
-    file_id: FileId,
-) {
-    let reader = Reader { resolved };
-    let world = &resolved.world;
-
+fn check_class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId) {
     // Classes have no arguments. Do this once per written bound, before any
     // source bound becomes a Copy/Discard flag shared by member signatures.
     for bound in reader.tree(file_id).all().filter(|n| n.kind() == K::Bound) {
@@ -1315,6 +1363,19 @@ fn collect_file(
             ));
         }
     }
+}
+
+/// Add the signatures of one file to `sigs`.
+fn collect_file(
+    sigs: &mut Sigs,
+    resolved: &Resolved,
+    aliases: &FastMap<ItemId, (FileId, u32)>,
+    items: &[ItemId],
+    file_id: FileId,
+) {
+    let reader = Reader { resolved };
+    let world = &resolved.world;
+
     // structs, enums and unions
     for &id in items {
         let item = world.item(id);
@@ -1365,7 +1426,7 @@ fn collect_file(
                         fields.push(FieldSig {
                             name: name.text(text).to_string(),
                             ty: lower.ty(tnode),
-                            vis: Vis::of(f, text),
+                            vis: reader.resolved.world.visibility_of(file, f).min(item.vis),
                             span: name.span(),
                             logical,
                             proof: tnode.kind() == K::ProofType,
@@ -1607,7 +1668,7 @@ fn collect_file(
 /// The signatures of the files, in their order, as one: each file's types
 /// moved into one interner, and its functions and `impl` blocks numbered
 /// after those of the files before it.
-fn merge(parts: Vec<Sigs>, aliases: FastMap<ItemId, (FileId, u32)>) -> Sigs {
+fn merge(parts: impl IntoIterator<Item = Sigs>, aliases: FastMap<ItemId, (FileId, u32)>) -> Sigs {
     let mut out = Sigs::default();
     for part in parts {
         let fn_base = out.fns.len() as u32;
@@ -2068,7 +2129,7 @@ fn function(
         file,
         node: n.index(),
         name_span: name.map_or(n.span(), |n| n.span()),
-        vis: Vis::of(n, text),
+        vis: reader.resolved.world.visibility_of(file, n),
         visibility_file: file,
         generics,
         logical_results,
