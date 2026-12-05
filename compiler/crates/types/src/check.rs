@@ -3421,10 +3421,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         Method::Fn(fid, owner)
     }
 
-    /// A short generic path is selected from declared evidence, independently
-    /// of any expected return type. Duplicate bounds name one application.
-    fn bound_methods(&mut self, rty: Ty, name: &str) -> Vec<(FnId, TraitApplication)> {
-        let actual = self.zonk(rty);
+    fn available_method_bounds(&mut self, receiver: Ty) -> Vec<TraitApplication> {
+        let actual = self.zonk(receiver);
         let mut available = self.f.bounds.clone();
         if let Kind::Associated(owner, member, args) = self.kind(actual) {
             let args = self.tys.list(args).to_vec();
@@ -3458,11 +3456,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             return vec![];
         }
+        available.retain(|b| b.receiver == actual);
+        available
+    }
+
+    /// A short generic path is selected from declared evidence, independently
+    /// of any expected return type. Duplicate bounds name one application.
+    fn bound_methods(&mut self, rty: Ty, name: &str) -> Vec<(FnId, TraitApplication)> {
         let mut candidates = vec![];
-        for bound in &available {
-            if bound.receiver != actual {
-                continue;
-            }
+        for bound in &self.available_method_bounds(rty) {
             if let Some(tr) = self.cx.sigs.traits.get(&bound.interface) {
                 for &fid in &tr.methods {
                     if self.cx.sigs.fns[fid.0 as usize].name == name
@@ -3894,29 +3896,38 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .any(|i| matches!(&sigs.impls[i.0 as usize].interface, Some((Def::Item(id), _)) if self.cx.reader.resolved.world.is_std_item(*id, "cmp", iface)))
     }
 
-    fn comparable(&self, t: Ty, ordered: bool) -> bool {
+    fn comparable(&mut self, t: Ty, ordered: bool) -> bool {
         match self.kind(t) {
             Kind::Int(_) | Kind::Float(_) | Kind::Char => true,
             Kind::Bool => true,
             Kind::Str => !ordered,
-            Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) | Kind::Param(_) => true,
+            Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) => true,
             Kind::Std(Std::Ptr, _) => true,
-            Kind::Associated(..) | Kind::ScopedIndex(..) => false,
-            Kind::Tuple(l) => self
-                .tys
-                .list(l)
-                .iter()
-                .all(|t| self.comparable(*t, ordered)),
+            Kind::Param(_) | Kind::Associated(..) => {
+                let names = if ordered {
+                    ["PartialOrd", "Ord"]
+                } else {
+                    ["PartialEq", "Eq"]
+                };
+                let bounds = self.available_method_bounds(t);
+                let world = &self.cx.reader.resolved.world;
+                bounds.iter().any(|b| {
+                    names
+                        .iter()
+                        .any(|n| world.is_std_item(b.interface, "cmp", n))
+                })
+            }
+            Kind::ScopedIndex(..) => false,
+            Kind::Tuple(l) => {
+                (0..self.tys.list(l).len()).all(|i| self.comparable(self.tys.at(l, i), ordered))
+            }
             Kind::Adt(id, args) => {
                 let world = &self.cx.reader.resolved.world;
                 let standard_aggregate = world.is_std_item(id, "option", "Option")
                     || world.is_std_item(id, "result", "Result");
                 if standard_aggregate
-                    && !self
-                        .tys
-                        .list(args)
-                        .iter()
-                        .all(|t| self.comparable(*t, ordered))
+                    && !(0..self.tys.list(args).len())
+                        .all(|i| self.comparable(self.tys.at(args, i), ordered))
                 {
                     return false;
                 }

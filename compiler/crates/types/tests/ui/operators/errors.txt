@@ -92,3 +92,35 @@ error[P0213]: `==>` is an operator of the logic, not of runtime code
    = `===`, `!==`, `==>` and `<==>` are written in contracts and proofs; at run time, `==` compares values
 help: write the condition with `&&`, `||` and `!`
 
+error[P0206]: `==` is not defined for `T`
+  --> app/main.prvb:30:41
+   |
+30 | fn unbounded<T>(a: T, b: T) -> bool { a == b }
+   |                                         ^^ `==` on `T`
+   |
+   = equality is defined on primitive types, and on types that implement `PartialEq`
+
+error[P0206]: `<` is not defined for `T`
+  --> app/main.prvb:31:57
+   |
+31 | fn equality_only<T: CanCompare>(a: T, b: T) -> bool { a < b }
+   |                                                         ^ `<` on `T`
+   |
+   = ordering is defined on numbers and characters, and on types that implement `PartialOrd`
+
+error[P0206]: `==` is not defined for `T`
+  --> app/main.prvb:32:51
+   |
+32 | fn namesake<T: PartialEq>(a: T, b: T) -> bool { a == b }
+   |                                                   ^^ `==` on `T`
+   |
+   = equality is defined on primitive types, and on types that implement `PartialEq`
+
+error[P0206]: `==` is not defined for `(T, bool)`
+  --> app/main.prvb:35:58
+   |
+35 | fn components<T>(a: (T, bool), b: (T, bool)) -> bool { a == b }
+   |                                                          ^^ `==` on `(T, bool)`
+   |
+   = equality is defined on primitive types, and on types that implement `PartialEq`
+
