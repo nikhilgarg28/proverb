@@ -24,7 +24,37 @@ private def rejected (name : String) (p : Program) (reason : String) : IO Unit :
   | .error e => unless e.contains reason do throw (IO.userError s!"{name}: {e}")
   | .ok _ => throw (IO.userError s!"{name}: unexpectedly accepted")
 
+/-- A reborrow retains the original storage, every enclosing field and the
+extent of a slice. Its index is the one evaluated when it was borrowed. -/
+private def projectedPlaces : IO Unit := do
+  let state := ({} : MState).bind "record" (.own (.struct [
+    ("pair", .struct [("data", .arr [.int 3,.int 7,.int 9]), ("keep", .int 5)])]))
+  let run : Run Bool := do
+    let pair ← argPlace state (.field "record" "pair")
+    let st := {state with stack := state.stack.push [("p", .ref pair)]}
+    let array ← argPlace st (.field "p" "data")
+    let st := st.bind "a" (.ref array)
+    let slice ← argPlace st (.range (.loc "a") (.lit 1) (.lit 2))
+    let st := (st.bind "s" (.ref slice)).bind "i" (.own (.int 0))
+    let idx ← argPlace st (.loc "i")
+    let st := st.bind "idx" (.ref idx)
+    let cell ← argPlace st (.elem (.loc "s") (.loc "idx"))
+    let st := st.bind "cell" (.ref cell)
+    let st ← writePlace st (.loc "i") (.int 2)
+    let st ← writePlace st (.loc "cell") (.int 42)
+    let .arr values ← readPlace st (.field "p" "data") | return false
+    let .int keep ← readPlace st (.field "p" "keep") | return false
+    let outOfBounds := readPlace st (.elem (.loc "s") (.lit 1))
+    let oversize := argPlace st (.range (.loc "s") (.lit 0) (.lit 2))
+    let empty ← argPlace st (.range (.loc "s") (.lit 1) (.lit 1))
+    let st := st.bind "empty" (.ref empty)
+    return values.map Val.show == ["3","42","9"] && keep == 5 &&
+      (← lenOfPlace st (.loc "empty")) == 0 && !outOfBounds.isOk && !oversize.isOk &&
+      !(writePlace st (.elem (.loc "empty") (.lit 0)) (.int 1)).isOk
+  unless run.toOption == some true do throw (IO.userError "projected storage or slice extent changed")
+
 def main : IO Unit := do
+  projectedPlaces
   let assign (n : Nat) := Stmt.assign (.loc "seen") (.use (.nat n))
   let first := dispatch .shr (assign 1) (assign 2)
   let second := dispatch .mut (assign 3) (assign 42)

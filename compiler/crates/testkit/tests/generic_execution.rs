@@ -549,6 +549,11 @@ fn a_failed_guard_keeps_outer_writes_and_discards_mutations_to_its_binding() {
 }
 
 #[test]
+fn nested_field_reborrows_update_the_original_storage_across_a_call() {
+    assert_source_returns_42(include_str!("../../elab/tests/projected-storage.prvb"));
+}
+
+#[test]
 fn a_nested_linear_match_preserves_the_whole_value_on_its_fallback() {
     assert_source_returns_42(include_str!("../../elab/tests/nested-linear-match.prvb"));
 }

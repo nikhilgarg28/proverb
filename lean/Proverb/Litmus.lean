@@ -645,6 +645,12 @@ def partTests : List Test := [
 ]
 
 def elementTests : List Test := [
+  { name := "a held array element retains its original index", rule := "core.check.hold", accept := true,
+    run := some (.returned "1"), prog := withCore u32 [
+      arr3, letv "i" u32 (.use (.nat 0)),
+      .hold "cell" .shr (el "a" (.loc "i")),
+      .drop (.loc "i"), .assign (.loc "i") (.use (.nat 2)),
+      letv "result" u32 (.use (cp "cell")), .release "cell", .ret (mv "result") [] ] },
   { name := "a target width array index proved by the length", rule := "core.check.element", accept := true,
     run := some (.returned "2"), prog := { (prog u32 [
       arr3,

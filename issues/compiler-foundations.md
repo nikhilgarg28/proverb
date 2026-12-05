@@ -462,3 +462,12 @@ only on tags with payload bindings. A fallback that binds the whole inner
 enum retains it. The generic execution fixture transfers a !Discard ticket
 by each path. A competing guard on the moving tag still needs a later move
 point; the current elaborator rejects that case.
+
+The Lean interpreter now retains the complete storage address of a hold
+across a projection and a call. Taking a second field through an alias of
+the first field used to stop interpretation of admitted Core. Actual field
+writes now reach the original record. Element and slice reborrows retain
+their original bounds and captured indices. Rust erasure captures the address
+at a projected hold so that subsequent field accesses and calls reach the
+same storage. Borrowing an enum payload needs an address for the selected
+constructor field and corresponding Core authority.
