@@ -445,6 +445,14 @@ impl Intrinsic {
 }
 
 impl FnDecl {
+    pub fn requires_caller_proof(&self) -> bool {
+        !self.needs_p.is_empty()
+            || self
+                .typed_postcondition
+                .as_ref()
+                .is_some_and(|p| p.requirement.is_some())
+    }
+
     pub(crate) fn check_trust(&self) -> Result<(), String> {
         if let Some(reason) = &self.trusted {
             if reason.trim().is_empty() || self.body.is_some() || self.typed_postcondition.is_some()

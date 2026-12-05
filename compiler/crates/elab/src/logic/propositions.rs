@@ -528,6 +528,21 @@ impl Context<'_> {
             return Ok(None);
         }
         let value = self.expr(source)?;
+        if node.child(K::MatchArm).is_none() && self.check(value.clone(), c("False")) {
+            let goal = expected.ok_or_else(|| {
+                unsupported(
+                    node,
+                    "an empty logical match without a declared result type",
+                )
+            })?;
+            let Term::Sort { level } = self.infer(goal.clone(), node)? else {
+                return Err(self.mismatch(node));
+            };
+            return Ok(Some(apps(
+                cu("False.elim", vec![level]),
+                [goal.clone(), value],
+            )));
+        }
         let ty = self.infer(value.clone(), source)?;
         let Some((id, parameters)) = self.prop_application(&ty) else {
             return Ok(None);

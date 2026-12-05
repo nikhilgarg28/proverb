@@ -258,8 +258,58 @@ impl Replay<'_, '_> {
             .collect();
         cx.visible_facts = Some((depth, facts));
     }
+    fn bind_proof_inputs(&self, cx: &mut Context<'_>, state: &PointState) {
+        let f = &cx.checked.sigs.fns[cx.function_id().0 as usize];
+        if !crate::has_proof_inputs(f) {
+            return;
+        }
+        let Some((position, binder)) = state.binders.iter().enumerate().find(|(_, binder)| {
+            binder.origin == proverb_core::typed_postcondition::control::Origin::EntryRequirement
+        }) else {
+            return;
+        };
+        let index = (state.binders.len() - 1 - position) as u32;
+        let mut witness = Term::Bound { index };
+        let mut ty = runtime::substitute_binders(&traits::shifted(&binder.domain, index + 1, 0));
+        // The declaration conjoins proof arguments in order, followed by any
+        // written requirement. Peel only these outer pairs: a parameter's
+        // own proposition may itself be a conjunction.
+        let decl = cx.resolved.world.file(f.file).parsed.tree.node(f.node);
+        let proofs = f
+            .params
+            .iter()
+            .filter(|p| p.proof_type.is_some())
+            .rev()
+            .map(|p| Some(p.decl));
+        let needs = decl.child(K::Needs).is_some_and(needs_proof);
+        let mut components = needs.then_some(None).into_iter().chain(proofs).peekable();
+        while let Some(name) = components.next() {
+            let proof = if components.peek().is_some() {
+                let (head, parts) = spine(&ty);
+                let [left, right] = parts.as_slice() else {
+                    return;
+                };
+                if *head != c("And") {
+                    return;
+                }
+                let args = [left.clone(), right.clone(), witness];
+                witness = apps(c("And.left"), args.clone());
+                ty = left.clone();
+                apps(c("And.right"), args)
+            } else {
+                witness.clone()
+            };
+            if let Some(name) = name {
+                cx.runtime_values.insert(
+                    name,
+                    sequence::RuntimeValue::Available(proof, cx.parameters.len()),
+                );
+            }
+        }
+    }
     fn runtime(&self, cx: &mut Context<'_>, state: &PointState) {
         cx.runtime_values.clear();
+        self.bind_proof_inputs(cx, state);
         // Several source patterns can test the same tag and bind different
         // proof names. Resolution keeps their scopes distinct. At this point
         // they denote exactly the equation introduced by the checked split.

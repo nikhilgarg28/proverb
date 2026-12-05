@@ -1,0 +1,11 @@
+fn keep(n: u32, h: @(n === 42)) -> (r: u32) gives(@(r === 42)) {
+    prove(n === 42) by h;
+    n
+}
+fn both(n: u32, a: @(n === 42), b: @(0 === 0)) -> (r: u32)
+    needs(@(1 === 1)) gives(@(r === 42)) {
+    prove(n === 42) by a;
+    prove(0 === 0) by b;
+    keep(n, _)
+}
+fn main() -> u32 { both(42, _, _) }

@@ -216,6 +216,16 @@ fn logical_parameters(ps: &[proverb_types::Generic]) -> Vec<String> {
         .collect()
 }
 
+/// Direct source calls supply these erased inputs through the typed call
+/// requirement. Trait and implementation signatures still use their own ABI.
+fn has_proof_inputs(f: &proverb_types::FnSig) -> bool {
+    !f.logic
+        && !f.resource_step
+        && f.owner.is_none()
+        && f.trait_owner.is_none()
+        && f.params.iter().any(|p| p.proof_type.is_some())
+}
+
 /// Elaborate every function whose body was checked, against the types
 /// `checked` kept, on `threads` threads (0: as many as the machine has).
 /// `checked` must come from `check_with_locals`.
@@ -745,14 +755,15 @@ fn run(
         .map(|(i, typed)| {
             let f = &sigs.fns[i];
             *typed == Some(true)
-                && resolved
-                    .world
-                    .file(f.file)
-                    .parsed
-                    .tree
-                    .node(f.node)
-                    .child(SyntaxKind::Needs)
-                    .is_some_and(logic::needs_proof)
+                && (has_proof_inputs(f)
+                    || resolved
+                        .world
+                        .file(f.file)
+                        .parsed
+                        .tree
+                        .node(f.node)
+                        .child(SyntaxKind::Needs)
+                        .is_some_and(logic::needs_proof))
         })
         .collect();
     if requirements.iter().any(|&needed| needed) {

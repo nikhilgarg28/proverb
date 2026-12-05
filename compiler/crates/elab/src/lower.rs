@@ -759,7 +759,12 @@ pub(crate) fn function(
             ty,
         });
     }
+    let erase_proofs =
+        typed_contract && crate::has_proof_inputs(f) && decl.child(K::Block).is_some();
     for p in &f.params {
+        if erase_proofs && p.proof_type.is_some() {
+            continue;
+        }
         let ty = lw.core_ty(p.ty, p.span)?;
         let name = lw.declare(p.decl, &p.name);
         match p.mode {
@@ -2326,14 +2331,32 @@ impl<'a> Lw<'a> {
         })
     }
 
-    fn args(&mut self, call: Node<'a>, modes: &[Mode]) -> R<Vec<Arg>> {
-        let args: Vec<Node<'a>> = call.child(K::Args).map(exprs).unwrap_or_default();
-        let mut out = Vec::new();
-        for (i, a) in args.into_iter().enumerate() {
-            let mode = modes.get(i).copied().unwrap_or(Mode::Val);
-            out.push(self.arg(a, mode)?);
+    fn args(&mut self, call: Node<'a>, f: &FnSig) -> R<Vec<Arg>> {
+        let written = call.child(K::Args).map(exprs).unwrap_or_default();
+        if written.len() != f.params.len() && crate::has_proof_inputs(f) {
+            return Err(ny(call.span(), "called here", "this proof argument list"));
         }
-        Ok(out)
+        let mut formals = f
+            .receiver
+            .iter()
+            .map(|(mode, _)| (*mode, None))
+            .chain(f.params.iter().map(|p| (p.mode, p.proof_type)));
+        let mut runtime = Vec::with_capacity(written.len());
+        for argument in written {
+            let (mode, proof) = formals.next().unwrap_or((Mode::Val, None));
+            if proof.is_some() && crate::has_proof_inputs(f) {
+                if argument.kind() != K::Hole {
+                    return Err(ny(
+                        argument.span(),
+                        "this proof argument",
+                        "an explicit witness at a runtime call",
+                    ));
+                }
+            } else {
+                runtime.push(self.arg(argument, mode)?);
+            }
+        }
+        Ok(runtime)
     }
 
     fn arg(&mut self, a: Node<'a>, mode: Mode) -> R<Arg> {
@@ -2438,14 +2461,6 @@ impl<'a> Lw<'a> {
             ));
         }
         Ok(())
-    }
-
-    fn modes_of(f: &FnSig) -> Vec<Mode> {
-        f.receiver
-            .map(|(m, _)| m)
-            .into_iter()
-            .chain(f.params.iter().map(|p| p.mode))
-            .collect()
     }
 
     fn call(&mut self, e: Node<'a>) -> R<RVal> {
@@ -2576,8 +2591,7 @@ impl<'a> Lw<'a> {
                 "a runtime call inside a resource step",
             ));
         }
-        let modes = Self::modes_of(f);
-        let args = self.args(e, &modes)?;
+        let args = self.args(e, f)?;
         let permissions = self.lifetime_arguments(fid, e)?;
         if !f.generics.is_empty()
             || f.trait_owner.is_some()
