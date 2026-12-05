@@ -1635,17 +1635,6 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     }) {
         return true;
     }
-    if decl.child(K::Needs).is_some_and(|needs| {
-        children(needs)
-            .iter()
-            .all(|item| item.child(K::ProofType).is_some())
-            && logical_use(needs)
-    }) {
-        return true;
-    }
-    let Some(gives) = decl.child(K::Gives) else {
-        return false;
-    };
     fn typed_capture(
         n: Node<'_>,
         resolved: &Resolved,
@@ -1663,9 +1652,6 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
                 .filter(|n| !n.is_token())
                 .any(|n| typed_capture(n, resolved, file, shared))
     }
-    if supports_typed_capture && typed_capture(gives, resolved, f.file, &shared_model_eq) {
-        return true;
-    }
     // An equality between aggregate/generic captures must use their real model
     // types even when there is no explicit proof statement in the body. Routing
     // follows resolved declaration identity, not the spelling of a variable.
@@ -1675,19 +1661,34 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
             proverb_types::Kind::Adt(..) | proverb_types::Kind::Param(_)
         )
     };
-    if (f.params.iter().any(|p| requires_model(p.ty))
-        || requires_model(f.ret)
-        || f.self_ty.is_some_and(requires_model))
-        && any_descendant(gives, &mut |n| {
-            n.kind() == K::BinExpr
-                && n.children()
-                    .any(|t| t.is_token() && t.text(&file.text) == "===")
-                && !shared_model_eq(n)
-                && children(n)
-                    .into_iter()
-                    .filter_map(|n| capture_ty(n, false))
-                    .any(requires_model)
-        })
+    let model_equality = |clause| {
+        (f.params.iter().any(|p| requires_model(p.ty))
+            || requires_model(f.ret)
+            || f.self_ty.is_some_and(requires_model))
+            && any_descendant(clause, &mut |n| {
+                n.kind() == K::BinExpr
+                    && n.children()
+                        .any(|t| t.is_token() && t.text(&file.text) == "===")
+                    && !shared_model_eq(n)
+                    && children(n)
+                        .into_iter()
+                        .filter_map(|n| capture_ty(n, false))
+                        .any(requires_model)
+            })
+    };
+    if decl.child(K::Needs).is_some_and(|needs| {
+        children(needs)
+            .iter()
+            .all(|item| item.child(K::ProofType).is_some())
+            && (logical_use(needs) || model_equality(needs))
+    }) {
+        return true;
+    }
+    let Some(gives) = decl.child(K::Gives) else {
+        return false;
+    };
+    if model_equality(gives)
+        || (supports_typed_capture && typed_capture(gives, resolved, f.file, &shared_model_eq))
     {
         return true;
     }
@@ -2461,12 +2462,10 @@ fn postcondition(
             .collect();
         proverb_core::runtime_model::model_type(Some(&cx.traits.model_program), &models, ty).ok()
     };
-    if decl.child(K::Needs).is_some()
-        && (!generic.is_empty() || f.trait_owner.is_some() || f.owner.is_some())
-    {
+    if decl.child(K::Needs).is_some() && (f.trait_owner.is_some() || f.owner.is_some()) {
         return Err(unsupported(
             decl,
-            "this typed requirement with generic or member evidence",
+            "a typed requirement on a member declaration",
         ));
     }
     if core

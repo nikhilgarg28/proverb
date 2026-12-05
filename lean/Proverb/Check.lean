@@ -1505,19 +1505,20 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
     let some env := kernelEnvironment | err "runtime model metadata requires the proof kernel environment"
     RuntimeModel.validate env prog
 
-  let genericDecls := prog.genericFns ++ prog.traits.flatMap (·.members) ++ prog.impls.flatMap (·.members)
-  if genericDecls.any (fun g => (g.definition.typedPostcondition.bind (·.requirement)).isSome) then
-    err "typed requirements: generic requirements are not represented yet"
+  let members := prog.traits.flatMap (·.members) ++ prog.impls.flatMap (·.members)
+  if members.any (fun g => (g.definition.typedPostcondition.bind (·.requirement)).isSome) then
+    err "typed requirements on trait members are not represented yet"
   if prog.fns.any (fun f => (f.typedPostcondition.bind (·.requirement)).isSome) then
     let names := prog.fns.map (·.name)
     unless names.eraseDups.length == names.length do err "typed requirements: duplicate function name"
-  for f in prog.fns do
+  for f in prog.fns ++ prog.genericFns.map (·.definition) do
     if (f.typedPostcondition.bind (·.requirement)).isSome then
       if prog.isEnter f.name || prog.isExit f.name then
         err "typed requirements on scope entry or exit require a scope certificate"
       unless f.linkage == .internal && f.body.isSome && !f.body.any containsTypedLoop &&
           f.trusted.isNone && f.intrinsic.isNone && !f.resourceStep do
         err "typed requirements need a checked internal loop-free declaration"
+  for f in prog.fns do
     if f.typedPostcondition.isSome then
       let some env := kernelEnvironment | err "typed postconditions require the proof kernel environment"
       checkTypedBody env prog f [] []

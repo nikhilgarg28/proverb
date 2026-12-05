@@ -71,6 +71,21 @@ impl Declarations<'_> {
     ) -> Result<Term> {
         self.apply_arguments(models, evidence, &post.models, &post.evidence, term)
     }
+    fn requirement(
+        &self,
+        models: &Models,
+        evidence: &Evidence,
+        post: &TypedPostcondition,
+        inputs: &[Term],
+    ) -> Result<Option<Term>> {
+        post.requirement
+            .as_ref()
+            .map(|predicate| {
+                let predicate = self.apply(models, evidence, post, predicate)?;
+                Ok(inputs.iter().cloned().fold(predicate, app))
+            })
+            .transpose()
+    }
     fn apply_arguments(
         &self,
         models: &Models,
@@ -633,10 +648,12 @@ impl Derivation<'_> {
                     return Ok(pi(result_type, goal));
                 }
                 let contract = contract.unwrap();
-                let required = contract
-                    .requirement
-                    .as_ref()
-                    .map(|predicate| arguments.iter().cloned().fold(predicate.clone(), app));
+                let required = self.declarations.requirement(
+                    &self.models,
+                    &self.evidence,
+                    contract,
+                    &arguments,
+                )?;
                 // A call's own result and guarantee enter only the right side
                 // of the conjunction. The requirement is proved in the caller.
                 let call_start = if TRACE && required.is_some() {
@@ -1203,10 +1220,8 @@ fn obligation_scoped(
         evidence,
         declarations,
     };
-    let entry_premise = post
-        .requirement
-        .as_ref()
-        .map(|pred| inputs.iter().cloned().fold(pred.clone(), app));
+    let entry_premise =
+        declarations.requirement(&derivation.models, &derivation.evidence, post, &inputs)?;
     let goal = if let Some(trace) = trace.as_mut() {
         trace.start(scope.domains.iter().chain(&domains).cloned().collect());
         let code = match code {
@@ -1263,12 +1278,21 @@ pub(crate) fn check(
         return Ok(());
     };
     if let Some(requirement) = &post.requirement {
-        let (_, domains, _, _) = contract_scope(program.into(), function, parameters, bounds)?;
+        let declarations = Declarations {
+            parameters,
+            bounds,
+            ..program.into()
+        };
+        let (scope, domains, _, _) = contract_scope(declarations, function, parameters, bounds)?;
         let signature = domains
             .into_iter()
             .rev()
             .fold(Term::Sort { level: 0 }, |body, domain| pi(domain, body));
-        environment.check(requirement.clone(), signature)?;
+        let requirement = declarations.apply(&scope.models, &scope.evidence, post, requirement)?;
+        environment.check(
+            scope.close(requirement, true),
+            scope.close(signature, false),
+        )?;
     }
     let (signature, goal) = obligation_in(program, function, post, parameters, bounds)?;
     let (condition, proof) = instantiated_terms_in(program, parameters, bounds, post)?;
@@ -1287,25 +1311,26 @@ pub(crate) fn check_requirement_coverage(program: &crate::Program) -> Result<()>
     };
     let generic = &program.generics;
     if generic
-        .functions
+        .traits
         .iter()
-        .chain(generic.traits.iter().flat_map(|t| &t.members))
+        .flat_map(|t| &t.members)
         .chain(generic.impls.iter().flat_map(|i| &i.members))
         .any(|g| has_requirement(&g.definition))
     {
-        return Err("typed requirements: generic requirements are not represented yet".into());
+        return Err("typed requirements on trait members are not represented yet".into());
     }
-    if !program.fns.iter().any(has_requirement) {
-        return Ok(());
-    }
-    let mut names = std::collections::HashSet::new();
-    for f in &program.fns {
-        if !names.insert(&f.name) {
+    if program.fns.iter().any(has_requirement) {
+        let mut names = std::collections::HashSet::new();
+        if program.fns.iter().any(|f| !names.insert(&f.name)) {
             return Err("typed requirements: duplicate function name".into());
         }
-        if !has_requirement(f) {
-            continue;
-        }
+    }
+    for f in program
+        .fns
+        .iter()
+        .chain(generic.functions.iter().map(|g| &g.definition))
+        .filter(|f| has_requirement(f))
+    {
         if program.is_enter(&f.name) || program.is_exit(&f.name) {
             return Err(
                 "typed requirements on scope entry or exit require a scope certificate".into(),
@@ -1343,7 +1368,12 @@ pub(crate) fn discharge_evidence(
     }
     let (condition, proof) = instantiated_terms_in(program, &[], &[], post)?;
     Ok(TypedPostcondition {
-        requirement: post.requirement.clone(),
+        requirement: Declarations::from(program).requirement(
+            &Models::new(),
+            &Evidence::new(),
+            post,
+            &[],
+        )?,
         models: vec![],
         evidence: vec![],
         proof_arguments: None,
