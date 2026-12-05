@@ -363,6 +363,9 @@ pub struct TypedPostcondition {
     /// equality never substitutes for declaration/application identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<TraitApplication>,
+    /// Optional closed requirement over entry parameter models.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirement: Option<crate::proof_kernel::Term>,
     /// Closed predicate over entry parameter models and then the result model.
     pub condition: crate::proof_kernel::Term,
     /// Proof of the obligation derived independently from the actual body.
