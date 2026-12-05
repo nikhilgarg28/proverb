@@ -153,6 +153,8 @@ that exist), P0114 and P0115. Trust diagnostics also compare the exact byte
 offsets of the site and its enclosing trust marker, when it has one. P0105, P0106, P0107 and P0109 are included rather than
 filtered out. Multi-namespace import tokens compare both bindings. The
 independent type reference also checks P0204 for fields and methods.
+Top-level C header declarations are collected in the surrounding module.
+Their contract expressions have no enclosing trusted source body.
 These are executable comparisons, not a proof of source-to-core preservation.
 
 [proposition-namespace-qualification](../../../issues/proposition-namespace-qualification.md)

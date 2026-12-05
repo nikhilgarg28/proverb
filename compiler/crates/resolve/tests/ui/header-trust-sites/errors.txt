@@ -1,0 +1,38 @@
+error[P0115]: `assume!` requires an explicitly trusted function body
+ --> app/main.prvb:3:54
+  |
+3 |     trusted "external promise" fn reported() needs(@(assume!(true)));
+  |                                                      ^^^^^^^^^^^^^ this site has no enclosing trust declaration for its body
+
+error[P0115]: a trusted declaration ends in `;` and cannot have a body
+ --> app/main.prvb:4:5
+  |
+4 |     trusted "no body in a header" fn with_body() { let h = assume!(_); }
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ trusted declaration
+
+error[P0115]: `assume!` requires an explicitly trusted function body
+ --> app/main.prvb:4:60
+  |
+4 |     trusted "no body in a header" fn with_body() { let h = assume!(_); }
+  |                                                            ^^^^^^^^^^ this site has no enclosing trust declaration for its body
+
+error[P0115]: a trusted declaration needs a nonempty reason
+ --> app/main.prvb:5:5
+  |
+5 |     trusted "\t" fn blank();
+  |     ^^^^^^^^^^^^ trusted declaration
+
+error[P0115]: this compiler cannot yet admit a trusted proof assumption
+ --> app/main.prvb:9:13
+  |
+8 | trusted "source body" fn caller() -> u32 {
+  | --------------------- the enclosing function declares its trust here
+9 |     let h = assume!(_);
+  |             ^^^^^^^^^^ no checked Core assumption site is available
+
+error[P0115]: a trusted declaration outside a C import is allowed only in `std`
+  --> app/main.prvb:12:1
+   |
+12 | trusted "outside the header" fn invented();
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ trusted declaration
+
