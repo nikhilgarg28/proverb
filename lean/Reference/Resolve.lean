@@ -55,7 +55,7 @@ def prelude : List (String × String) :=
 /-- The error codes this reference reports. The comparison leaves out the
 others. -/
 def codes : List String :=
-  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114"]
+  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115"]
 
 def itemKinds : List String :=
   ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
@@ -410,6 +410,10 @@ structure St where
   fieldVis : Array (Nat × Vis) := #[]
   signature : Option Vis := none
   memberVis : Option Vis := none
+  /-- The trust marker of the current function body, indexed in this file's tree. -/
+  trustedBody : Option Nat := none
+  /-- P0115 sites and the byte offset of the marker that owns each assumption. -/
+  trustSites : Array (Nat × Option Nat) := #[]
   imports : Array (String × Def) := #[]
   uses : Array (Nat × Def) := #[]
   errors : Array (String × Nat) := #[]
@@ -422,6 +426,40 @@ abbrev M := ReaderT Ctx (StateM St)
 def report (code : String) (tok : Nat) : M Unit := do
   let f := (← read).f
   modify fun s => { s with errors := s.errors.push (code, f.line tok) }
+
+def trustError (site : Nat) (owner : Option Nat := none) : M Unit := do
+  let f := (← read).f
+  let start := fun (n : Nat) => f.elems[n]!.start
+  report "P0115" site
+  modify fun s => { s with trustSites := s.trustSites.push (start site, owner.map start) }
+
+/-- Unicode White_Space used when trimming a decoded trust reason. -/
+def reasonSpace (n : Nat) : Bool :=
+  (9 ≤ n && n ≤ 13) || (0x2000 ≤ n && n ≤ 0x200a) ||
+    [32, 0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000].contains n
+
+/-- Hex digits in a lexer-validated literal escape. -/
+def reasonHex (cs : List Char) : Nat :=
+  cs.foldl (fun n c => if c == '_' then n else
+    16 * n + (if c.isDigit then c.toNat - 48 else c.toLower.toNat - 87)) 0
+
+/-- This reference takes well-formed parse trees. Raw string contents are
+literal; an ordinary reason is tested after decoding its escapes. -/
+partial def reasonHasText : List Char → Bool
+  | [] => false
+  | '\\' :: 'x' :: a :: b :: rest =>
+    !reasonSpace (reasonHex [a, b]) || reasonHasText rest
+  | '\\' :: 'u' :: '{' :: rest =>
+    let digits := rest.takeWhile (· != '}')
+    !reasonSpace (reasonHex digits) || reasonHasText (rest.drop (digits.length + 1))
+  | '\\' :: c :: rest => !['n', 'r', 't'].contains c || reasonHasText rest
+  | c :: rest => !reasonSpace c.toNat || reasonHasText rest
+
+def validTrustReason (s : String) : Bool :=
+  match s.toList with
+  | 'r' :: '"' :: cs => cs.dropLast.any fun c => !reasonSpace c.toNat
+  | '"' :: cs => reasonHasText cs.dropLast
+  | _ => false
 
 def unsupported (what : String) : M Unit :=
   modify fun s => if s.unsupported.contains what then s
@@ -720,6 +758,13 @@ partial def contract (n : Nat) (kind : String) : M Unit := do
 partial def function (n : Nat) : M Unit := do
   let c ← read
   let f := c.f
+  let note := f.child n "TrustedNote"
+  let standard := c.w.pkgs[c.w.files[c.fi]!.pkg]!.standard
+  if let some t := note then
+    let badBody := if standard then f.has n "Block" else !f.has n "Block"
+    if badBody ||
+        !((f.child t "Str").any fun tok => validTrustReason (f.text tok)) then
+      trustError t
   push
   generics n
   if let some ps := f.child n "Params" then params ps "param"
@@ -744,11 +789,11 @@ partial def function (n : Nat) : M Unit := do
     contract gv "held"
     pop
   if let some b := f.child n "Block" then
-    if !c.w.pkgs[c.w.files[c.fi]!.pkg]!.standard && toCome f b then report "P0111" b
+    if !standard && toCome f b then report "P0111" b
     let sig := (← get).signature
-    modify fun s => { s with signature := none }
+    modify fun s => { s with signature := none, trustedBody := note }
     visit b
-    modify fun s => { s with signature := sig }
+    modify fun s => { s with signature := sig, trustedBody := none }
   pop
 
 /-- A body written `{ .. }` (`mod.std.pending`). -/
@@ -776,12 +821,13 @@ partial def itemList (n : Nat) : M Unit := do
 partial def item (n : Nat) : M Unit := do
   let f := (← read).f
   let old := (← get).signature
+  let surroundingBody := (← get).trustedBody
   let inherited := (← get).memberVis
   let vis := inherited.getD (visOf f n)
-  modify fun s => { s with signature := if vis == .file then none else some vis, memberVis := none }
+  modify fun s => { s with signature := if vis == .file then none else some vis, memberVis := none, trustedBody := none }
   if inherited.isSome && f.has n "Vis" then report "P0112" ((f.child n "Vis").get!)
   itemContents n vis
-  modify fun s => { s with signature := old, memberVis := inherited }
+  modify fun s => { s with signature := old, memberVis := inherited, trustedBody := surroundingBody }
 
 partial def itemContents (n : Nat) (vis : Vis) : M Unit := do
   let c ← read
@@ -955,7 +1001,15 @@ partial def visit (n : Nat) : M Unit := do
   | "LetStmt" => letStmt n
   | "UsingStmt" => usingIn n false
   | "UsingExpr" => usingIn n true
-  | "ClosureExpr" | "QuantExpr" => closure n
+  | "AssumeExpr" =>
+    trustError n (← get).trustedBody
+    for c in f.nodes n do visit c
+  | "ClosureExpr" =>
+    let owner := (← get).trustedBody
+    modify fun s => { s with trustedBody := none }
+    closure n
+    modify fun s => { s with trustedBody := owner }
+  | "QuantExpr" => closure n
   | "FieldInit" =>
     match (f.nodes n).toList with
     | [] =>
@@ -1147,6 +1201,7 @@ def duplicates (w : World) : Array (Nat × String × Nat) := Id.run do
   return out
 
 structure FileResult where
+  trustSites : Array (Nat × Option Nat)
   pkg : String
   path : String
   uses : Array (Nat × String)
@@ -1163,7 +1218,7 @@ def resolveFile (w : World) (pre : List (String × Def)) (fi : Nat) : FileResult
   let ((), st) := (run ctx).run {}
   ({ pkg := w.pkgs[w.files[fi]!.pkg]!.name, path := f.path,
      uses := st.uses.map (fun (t, d) => (t, w.render d)),
-     errors := st.errors }, st.unsupported)
+     errors := st.errors, trustSites := st.trustSites }, st.unsupported)
 
 /-- Resolve every file. The result is for each file of the packages that
 are not `std`, or of `std` when it is the only package. -/

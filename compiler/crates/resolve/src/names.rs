@@ -154,7 +154,6 @@ pub const PLANNED: &[(&str, &str, Standing)] = &[
     ("Scope", "lifetime", Standing::Trait),
     ("Iterate", "iter", Standing::Trait),
     ("IterateMut", "iter", Standing::Trait),
-    ("unreachable", "ops", Standing::Function),
     ("Deref", "ops", Standing::Trait),
     ("DerefMut", "ops", Standing::Trait),
     ("Hash", "hash", Standing::Trait),
