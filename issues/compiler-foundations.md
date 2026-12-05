@@ -145,3 +145,10 @@ boundary of both forms of `assume!`. Reference comparison checks each P0115
 site's byte offset and its owning marker, including the absence of a marker
 in a contract, an ordinary nested function or a closure. The resolver still
 rejects all such sites pending checked Core admission and RFC 0011.
+
+Resolution now distinguishes a trusted C header declaration from a source
+function with a checked body. Top-level imported declarations bind names in
+their enclosing module. Their trust reason applies to the external contract
+and supplies no lexical authority for a source proof assumption. Rust and
+Lean compare those bindings and diagnostics. Executable C import binding
+and its downstream trust report remain separate from this name check.

@@ -1,0 +1,12 @@
+use "sensor.h" {
+    trusted "calibration protocol" fn read_sensor(n: u32) -> u32;
+    trusted "external promise" fn reported() needs(@(assume!(true)));
+    trusted "no body in a header" fn with_body() { let h = assume!(_); }
+    trusted "\t" fn blank();
+}
+
+trusted "source body" fn caller() -> u32 {
+    let h = assume!(_);
+    read_sensor(42)
+}
+trusted "outside the header" fn invented();

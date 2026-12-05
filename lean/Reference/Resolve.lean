@@ -187,6 +187,18 @@ def moduleAt (w : World) (pkg : Nat) (dirs : List String) : World × Nat := Id.r
       m := c
   return (w, m)
 
+/-- Imported C declarations belong to the surrounding module. The header
+itself introduces neither a module nor a source function body. -/
+partial def fileDecls (f : SFile) (root : Nat) : Array Nat := Id.run do
+  let nodes := f.nodes root
+  if !nodes.any (fun n => f.kind n == "ForeignBlock") then return nodes
+  let mut out := #[]
+  for n in nodes do
+    if f.kind n == "ForeignBlock" then
+      if let some l := f.child n "ItemList" then out := out ++ fileDecls f l
+    else out := out.push n
+  return out
+
 def build (pkgs : Array SPackage) (planned : Array (String × String)) : World := Id.run do
   let mut w : World := { pkgs, roots := #[], modules := #[], files := #[], items := #[],
                          std := none, planned }
@@ -202,7 +214,7 @@ def build (pkgs : Array SPackage) (planned : Array (String × String)) : World :
       let fi := w.files.size
       let wf : WFile := { pkg := pi, module := m, src := f }
       w := { w with files := w.files.push wf }
-      for c in f.nodes 0 do
+      for c in fileDecls f 0 do
         if itemKinds.contains (f.kind c) then
           if let some n := nameTokOf f c then
             let vs := variantsOf f c
@@ -755,13 +767,13 @@ partial def contract (n : Nat) (kind : String) : M Unit := do
       if let some tok := f.child item "Ident" then declare (f.text tok) (.loc tok kind)
     else visit item
 
-partial def function (n : Nat) : M Unit := do
+partial def function (n : Nat) (imported : Bool) : M Unit := do
   let c ← read
   let f := c.f
   let note := f.child n "TrustedNote"
   let standard := c.w.pkgs[c.w.files[c.fi]!.pkg]!.standard
   if let some t := note then
-    let badBody := if standard then f.has n "Block" else !f.has n "Block"
+    let badBody := if standard || imported then f.has n "Block" else !f.has n "Block"
     if badBody ||
         !((f.child t "Str").any fun tok => validTrustReason (f.text tok)) then
       trustError t
@@ -791,7 +803,7 @@ partial def function (n : Nat) : M Unit := do
   if let some b := f.child n "Block" then
     if !standard && toCome f b then report "P0111" b
     let sig := (← get).signature
-    modify fun s => { s with signature := none, trustedBody := note }
+    modify fun s => { s with signature := none, trustedBody := if imported then none else note }
     visit b
     modify fun s => { s with signature := sig, trustedBody := none }
   pop
@@ -818,7 +830,7 @@ partial def itemList (n : Nat) : M Unit := do
         typeLocal tok (f.kind c == "TypeItem")
   for c in f.nodes l do visit c
 
-partial def item (n : Nat) : M Unit := do
+partial def item (n : Nat) (imported : Bool := false) : M Unit := do
   let f := (← read).f
   let old := (← get).signature
   let surroundingBody := (← get).trustedBody
@@ -826,15 +838,15 @@ partial def item (n : Nat) : M Unit := do
   let vis := inherited.getD (visOf f n)
   modify fun s => { s with signature := if vis == .file then none else some vis, memberVis := none, trustedBody := none }
   if inherited.isSome && f.has n "Vis" then report "P0112" ((f.child n "Vis").get!)
-  itemContents n vis
+  itemContents n vis imported
   modify fun s => { s with signature := old, memberVis := inherited, trustedBody := surroundingBody }
 
-partial def itemContents (n : Nat) (vis : Vis) : M Unit := do
+partial def itemContents (n : Nat) (vis : Vis) (imported : Bool) : M Unit := do
   let c ← read
   let f := c.f
   let skip := ["Generics", "Vis", "Attr"]
   match f.kind n with
-  | "FnItem" => function n
+  | "FnItem" => function n imported
   | "StructItem" =>
     push
     generics n
@@ -919,7 +931,7 @@ partial def itemContents (n : Nat) (vis : Vis) : M Unit := do
     for x in f.children n do
       if f.kind x == "Eq" then modify fun s => { s with signature := none }
       else if !f.isToken x then visit x
-  | "ForeignBlock" => unsupported "an import of a C header"
+  | "ForeignBlock" => unsupported "a block-local C header import"
   | "UseItem" => pure ()
   | _ =>
     push
@@ -1180,7 +1192,7 @@ def namedStd (w : World) : Array (Nat × String × Nat) := Id.run do
       let files := (List.range w.files.size).filter (fun fi => w.files[fi]!.pkg == pi)
       let first := files.findSome? fun fi =>
         let src := w.files[fi]!.src
-        ((src.nodes 0).find? (fun c => itemKinds.contains (src.kind c) || src.kind c == "ImplItem"))
+        ((fileDecls src 0).find? (fun c => itemKinds.contains (src.kind c) || src.kind c == "ImplItem"))
           |>.map fun c => (fi, (nameTokOf src c).getD c)
       match first with
       | some (fi, tok) => out := out.push (fi, "P0110", tok)
@@ -1212,7 +1224,12 @@ def resolveFile (w : World) (pre : List (String × Def)) (fi : Nat) : FileResult
   let ctx : Ctx := { w, fi, f, prelude := pre }
   let run : M Unit := do
     imports
-    for c in f.nodes 0 do visit c
+    for c in f.nodes 0 do
+      if f.kind c == "ForeignBlock" then
+        if let some l := f.child c "ItemList" then
+          for d in fileDecls f l do
+            if itemKinds.contains (f.kind d) || f.kind d == "ImplItem" then item d true
+      else visit c
     let s ← get
     for (_, tok) in s.missing do report "P0100" tok
   let ((), st) := (run ctx).run {}

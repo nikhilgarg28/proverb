@@ -826,7 +826,9 @@ pub(crate) fn function(
         .and_then(|note| note.child(K::Str))
         .and_then(|reason| proverb_syntax::lex::string_value(reason.text(&file.text)));
     if trusted.is_some() != intrinsic.is_some() {
-        let unsupported = if resolved.files[f.file.0 as usize]
+        let unsupported = if trusted.is_none() {
+            "a runtime binding without its required trust declaration"
+        } else if resolved.files[f.file.0 as usize]
             .trusted_c_imports
             .contains(&f.node)
         {
