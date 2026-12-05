@@ -465,7 +465,12 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
         };
         let mut params: Vec<String> = Vec::new();
         if let Some((m, _)) = f.receiver {
-            params.push(format!("{}self", mode_text(m)));
+            let mut receiver = format!("{}self", mode_text(m));
+            if let Some(ty) = f.written_receiver {
+                receiver.push(':');
+                receiver.push_str(&ty_text(v, w, ty));
+            }
+            params.push(receiver);
         }
         for p in &f.params {
             params.push(format!("{}{}", mode_text(p.mode), ty_text(v, w, p.ty)));

@@ -5509,3 +5509,22 @@ fn main() -> u32 { let x = Reading::Sample(42); view(&x) }
     let (_, diagnostics) = elaborate(&source.replace("Sample(n)) by h", "Sample(0)) by h"));
     assert!(diagnostics.contains("P0200"), "{diagnostics}");
 }
+
+#[test]
+fn explicit_receiver_never_lowers_as_an_argument_of_the_method_owner() {
+    let source = r#"
+struct Bag {}
+struct Handle {}
+impl Bag { fn identity(self: Self) -> Bag { self } }
+fn main() -> u32 { let b = Bag::identity(Bag {}); 42 }
+"#;
+    let (accepted, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&accepted.program).unwrap();
+
+    let wrapped = source
+        .replace("self: Self) -> Bag", "self: Handle) -> Handle")
+        .replace("identity(Bag {})", "identity(Handle {})");
+    let (_, diagnostics) = elaborate(&wrapped);
+    assert!(diagnostics.contains("Deref target"), "{diagnostics}");
+}

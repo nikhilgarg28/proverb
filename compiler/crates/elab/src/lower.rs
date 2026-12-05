@@ -779,7 +779,14 @@ pub(crate) fn function(
         Mode::Shr => proverb_core::Mode::Shr,
         Mode::Mut => proverb_core::Mode::Mut,
     };
-    if let (Some((mode, tok)), Some(ty)) = (f.receiver, f.self_ty) {
+    if let (Some((mode, tok)), Some(ty)) = (f.receiver, f.written_receiver.or(f.self_ty)) {
+        if f.written_receiver.is_some() && Some(ty) != f.self_ty {
+            return Err(ny(
+                tree.node(tok).span(),
+                "this receiver",
+                "checking the Deref target of an explicitly typed receiver",
+            ));
+        }
         let span = tree.node(tok).span();
         let ty = lw.core_ty(ty, span)?;
         let name = lw.declare(tok, "self");

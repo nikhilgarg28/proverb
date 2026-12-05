@@ -159,6 +159,8 @@ pub struct FnSig {
     pub logical_results: Vec<Generic>,
     /// `self`, `&self` or `&mut self`, and the token of `self`
     pub receiver: Option<(Mode, u32)>,
+    /// The argument in an explicit `self: T` receiver. The method owner stays `Self`.
+    pub written_receiver: Option<Ty>,
     pub params: Vec<ParamSig>,
     /// the result's type, whatever mode it is returned with: an accessor's
     /// body ends in a place of that type
@@ -1706,6 +1708,7 @@ fn merge(parts: impl IntoIterator<Item = Sigs>, aliases: FastMap<ItemId, (FileId
             }
             f.ret = mv(f.ret);
             f.self_ty = f.self_ty.map(&mut mv);
+            f.written_receiver = f.written_receiver.map(&mut mv);
             for b in &mut f.bounds {
                 b.receiver = mv(b.receiver);
                 for t in &mut b.arguments {
@@ -2031,6 +2034,7 @@ fn function(
         short_queries: vec![],
     };
     let mut receiver = None;
+    let mut written_receiver = None;
     let mut params = Vec::new();
     if let Some(ps) = n.child(K::Params) {
         for p in ps.children() {
@@ -2047,6 +2051,10 @@ fn function(
                     };
                     if let Some(s) = p.child(K::SelfLower) {
                         receiver = Some((mode, s.index()));
+                        written_receiver = p
+                            .children()
+                            .find(|n| is_type_node(n.kind()))
+                            .map(|n| lower.ty(n));
                     }
                 }
                 K::Param => {
@@ -2139,6 +2147,7 @@ fn function(
         generics,
         logical_results,
         receiver,
+        written_receiver,
         params,
         ret,
         ret_mode,
