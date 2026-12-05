@@ -87,6 +87,14 @@ fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
 }
 
 #[test]
+fn using_block_with_semicolon_requires_a_discardable_result() {
+    let source = r#"#[derive(!Discard)] struct Ticket { n: u32 }
+        fn bad(n: u32) { using (key, r) = n.lend() { Ticket { n: r.get() } }; }"#;
+    let (_, diagnostics) = elaborate(source);
+    assert!(diagnostics.contains("P0320"), "{diagnostics}");
+}
+
+#[test]
 fn shared_permission_tuples_check_each_leaf_and_preserve_proof_requirements() {
     let source = include_str!("shared-permission-tuples.prvb");
     let (core, diagnostics) = elaborate(source);

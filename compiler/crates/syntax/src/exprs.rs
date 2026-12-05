@@ -902,8 +902,10 @@ impl P<'_> {
                 if self.at(LBrace) {
                     // the block form: the scope lasts for the block
                     self.block();
-                    self.close(m, UsingExpr);
-                    let _ = self.eat(Semi);
+                    let scope = self.close(m, UsingExpr);
+                    let stmt = self.open_before(scope);
+                    self.eat(Semi);
+                    self.close(stmt, ExprStmt);
                 } else {
                     self.end_of_stmt("after a `using`");
                     self.close(m, UsingStmt);
