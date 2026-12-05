@@ -202,3 +202,9 @@ taking its parent witness from another std implementation retains both
 declarations. Both Core checkers reject a saved program with the parent
 removed. Qualified lookup is covered in both frontend references.
 Short lookup of inherited members and Self class prerequisites remain open.
+
+Resolution now preserves the exact expression, owning function declaration
+and written marker of each candidate assumption in its source file. Ordinary
+nested functions, closures and contracts acquire no such entry. The independent
+Lean resolver derives the three syntax nodes as well. This supplies source
+identity for later typed elaboration. A candidate entry grants no proof.

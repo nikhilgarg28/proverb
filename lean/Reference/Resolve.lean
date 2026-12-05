@@ -422,8 +422,9 @@ structure St where
   fieldVis : Array (Nat × Vis) := #[]
   signature : Option Vis := none
   memberVis : Option Vis := none
-  /-- The trust marker of the current function body, indexed in this file's tree. -/
-  trustedBody : Option Nat := none
+  /-- The declaration and marker of this body in the current file's tree. -/
+  trustedBody : Option (Nat × Nat) := none
+  ownedAssumptions : Array (Array Nat) := #[]
   /-- P0115 sites and the byte offset of the marker that owns each assumption. -/
   trustSites : Array (Nat × Option Nat) := #[]
   imports : Array (String × Def) := #[]
@@ -778,7 +779,7 @@ partial def function (n : Nat) (imported : Bool) : M Unit := do
     if badBody ||
         !((f.child t "Str").any fun tok => validTrustReason (f.text tok)) then
       trustError t
-    else if f.has n "Block" then owner := some t
+    else if f.has n "Block" then owner := some (n,t)
   push
   generics n
   if let some ps := f.child n "Params" then params ps "param"
@@ -1016,7 +1017,10 @@ partial def visit (n : Nat) : M Unit := do
   | "UsingStmt" => usingIn n false
   | "UsingExpr" => usingIn n true
   | "AssumeExpr" =>
-    trustError n (← get).trustedBody
+    let owner := (← get).trustedBody
+    if let some (decl,marker) := owner then
+      modify fun s => {s with ownedAssumptions := s.ownedAssumptions.push #[n,decl,marker]}
+    trustError n (owner.map Prod.snd)
     for c in f.nodes n do visit c
   | "ClosureExpr" =>
     let owner := (← get).trustedBody
@@ -1215,6 +1219,7 @@ def duplicates (w : World) : Array (Nat × String × Nat) := Id.run do
   return out
 
 structure FileResult where
+  ownedAssumptions : Array (Array Nat)
   trustSites : Array (Nat × Option Nat)
   pkg : String
   path : String
@@ -1237,7 +1242,7 @@ def resolveFile (w : World) (pre : List (String × Def)) (fi : Nat) : FileResult
   let ((), st) := (run ctx).run {}
   ({ pkg := w.pkgs[w.files[fi]!.pkg]!.name, path := f.path,
      uses := st.uses.map (fun (t, d) => (t, w.render d)),
-     errors := st.errors, trustSites := st.trustSites }, st.unsupported)
+     errors := st.errors, trustSites := st.trustSites, ownedAssumptions := st.ownedAssumptions }, st.unsupported)
 
 /-- Resolve every file. The result is for each file of the packages that
 are not `std`, or of `std` when it is the only package. -/
