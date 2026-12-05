@@ -172,8 +172,7 @@ impl<'a> Lw<'a> {
                     place
                 }
                 Operand::Copy(place @ Place::Field(..))
-                    if scrutinee.child(K::Mut).is_none()
-                        && subject.kind() == K::FieldExpr
+                    if subject.kind() == K::FieldExpr
                         && first_expr(subject).is_some_and(|base| base.kind() == K::PathExpr) =>
                 {
                     place

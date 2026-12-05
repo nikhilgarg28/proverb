@@ -5761,3 +5761,15 @@ fn indexed_match_borrows_require_bounds_and_exclude_overlapping_access() {
         elaborate(&source.replace("cell => { cell = 42u32; }", "cell => { a[i] = 42u32; }"));
     assert!(conflict.contains("error[P0307]"), "{conflict}");
 }
+
+#[test]
+fn mutable_field_match_arms_check_access_until_release() {
+    let source = include_str!("mutable-field-match.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for access in ["p.value = 1u32;", "let snapshot = p;"] {
+        let (_, conflict) = elaborate(&source.replace("value = 21u32;", access));
+        assert!(conflict.contains("error[P0307]"), "{conflict}");
+    }
+}
