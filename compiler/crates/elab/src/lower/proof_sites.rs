@@ -6,12 +6,16 @@ use super::*;
 pub(super) fn boundary(
     body: &Stmt,
     mut path: Vec<usize>,
+    call: Option<&RVal>,
 ) -> Result<proverb_core::typed_postcondition::control::Boundary, String> {
     use proverb_core::typed_postcondition::control::{Boundary, Phase};
     let mut node = body;
     for (depth, index) in path.iter().enumerate() {
         node = match node {
             Stmt::Block(code) if *index == code.len() && depth + 1 == path.len() => {
+                if call.is_some() {
+                    return Err("a call witness has no following call".into());
+                }
                 path.pop();
                 return Ok(Boundary {
                     path,
@@ -29,6 +33,11 @@ pub(super) fn boundary(
             _ => None,
         }
         .ok_or("a source proof boundary has no exact core statement")?;
+    }
+    if let Some(expected) = call
+        && !matches!(node, Stmt::Assign(_, actual) if actual == expected)
+    {
+        return Err("a call witness no longer precedes its original call".into());
     }
     Ok(Boundary {
         path,
@@ -244,6 +253,7 @@ impl Markers {
                                     }
                                     ProofEvent::Return => {}
                                     ProofEvent::MatchNames(_)
+                                    | ProofEvent::CallProofs { .. }
                                     | ProofEvent::Statement(_)
                                     | ProofEvent::Export { .. }
                                     | ProofEvent::Fork(_)
@@ -525,10 +535,10 @@ mod tests {
                 },
             ],
         );
-        let first_end = boundary(&body, vec![0, 1]).unwrap();
+        let first_end = boundary(&body, vec![0, 1], None).unwrap();
         assert_eq!(first_end.path, vec![0]);
         assert_eq!(first_end.phase, Phase::After);
-        assert!(boundary(&body, vec![1, 1]).is_err());
-        assert!(boundary(&body, vec![2]).is_err());
+        assert!(boundary(&body, vec![1, 1], None).is_err());
+        assert!(boundary(&body, vec![2], None).is_err());
     }
 }

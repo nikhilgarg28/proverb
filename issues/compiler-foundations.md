@@ -111,3 +111,15 @@ The ordinary source body of `std::ops::unreachable(p: @False) -> !` now
 eliminates its actual argument. The typed Core terminator requires a proof
 of the built-in `False` at that point, even in saved Core. A direct call can
 supply a checked proof hole. The argument erases in both build profiles.
+
+Ordinary direct calls now accept explicit proof expressions, including
+`unreachable(p)`. Each written witness checks against its component of the
+callee's requirement instantiated with the actual Core arguments. Holes and
+a separate written requirement are still discharged individually. A wrong
+witness rejects even if the caller holds the correct proof under another
+name. Coverage includes named entry proofs, proof expressions, selected
+branches, a shared join and a loop exit. Proof arguments erase in both
+profiles. An immutable entry witness keeps its original proposition across
+later argument evaluation. For other expressions, retaining their proof
+across an intervening runtime computation still requires capturing the
+witness at its source evaluation point. These calls currently reject.

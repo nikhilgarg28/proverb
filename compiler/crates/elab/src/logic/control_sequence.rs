@@ -394,6 +394,62 @@ impl Replay<'_, '_> {
             cx.runtime_values.insert(*token, value);
         }
     }
+    /// The direct call's Core transition has already substituted the actual
+    /// argument models into its premise. Split exactly the conjunctions
+    /// introduced by the declaration, preserving conjunction-valued inputs.
+    fn call_proof(
+        &self,
+        cx: &mut Context<'_>,
+        goal: &Term,
+        arguments: &[u32],
+        needs: bool,
+    ) -> Result<Term> {
+        let mut left = runtime::substitute_binders(goal);
+        let mut pairs = vec![];
+        let mut slots = arguments
+            .iter()
+            .copied()
+            .map(Some)
+            .chain(needs.then_some(None))
+            .rev();
+        let mut slot = slots
+            .next()
+            .ok_or_else(|| unsupported(self.block, "an empty call proof list"))?;
+        for next in slots {
+            let (head, parts) = spine(&left);
+            let [a, b] = parts.as_slice() else {
+                return Err(unsupported(
+                    self.block,
+                    "a call requirement with the wrong proof inputs",
+                ));
+            };
+            if *head != c("And") {
+                return Err(unsupported(
+                    self.block,
+                    "a call requirement with the wrong proof inputs",
+                ));
+            }
+            pairs.push((a.clone(), b.clone(), slot));
+            left = a.clone();
+            slot = next;
+        }
+        let mut witness = |argument: Option<u32>, goal: &Term| {
+            if let Some(node) = argument {
+                let source = cx.resolved.world.file(cx.file).parsed.tree.node(node);
+                cx.logical_value(source, goal, source)
+            } else {
+                cx.proof(goal)
+                    .ok_or_else(|| unsupported(self.block, "an unproved written call requirement"))
+            }
+        };
+        let mut proof = witness(slot, &left)?;
+        for (a, b, slot) in pairs.into_iter().rev() {
+            let right = witness(slot, &b)?;
+            proof = apps(c("And.intro"), [a, b, proof, right]);
+        }
+        Ok(proof)
+    }
+
     fn steps(
         &mut self,
         cx: &mut Context<'_>,
@@ -409,7 +465,14 @@ impl Replay<'_, '_> {
         let mut frames = vec![];
         let mut result = None;
         let mut shared_return = None;
+        let mut pending_call = None;
         for step in steps.iter() {
+            if pending_call.is_some() && !matches!(step, Step::Split(..)) {
+                return Err(unsupported(
+                    self.block,
+                    "explicit witnesses without a matching call requirement",
+                ));
+            }
             match step {
                 Step::Intro(binder) => {
                     cx.parameters.push((
@@ -538,6 +601,14 @@ impl Replay<'_, '_> {
                                     "arithmetic proof code in a typed proof plan",
                                 ));
                             }
+                            ProofEvent::CallProofs { proofs, .. } => {
+                                if pending_call.replace((proofs, shared)).is_some() {
+                                    return Err(unsupported(
+                                        self.block,
+                                        "two sets of witnesses for the same call",
+                                    ));
+                                }
+                            }
                             ProofEvent::Return => shared_return = shared,
                             ProofEvent::Fork(_)
                             | ProofEvent::Arm(..)
@@ -576,7 +647,34 @@ impl Replay<'_, '_> {
                 }
                 Step::Split(yes, no) => {
                     let saved = Saved::new(cx);
-                    let left = self.steps(cx, yes, view.clone(), scopes.clone())?;
+                    let left = if let Some((proofs, shared)) = pending_call.take() {
+                        let mut premise = yes.iter();
+                        let (Some(Step::Goal(goal)), None) = (premise.next(), premise.next())
+                        else {
+                            return Err(unsupported(
+                                self.block,
+                                "explicit witnesses on a non-call split",
+                            ));
+                        };
+                        let proof = if let Some(hole) = shared {
+                            self.shared[hole].goal = Some(goal.clone());
+                            Recipe::Hole(hole)
+                        } else {
+                            self.visible(cx, &view);
+                            Recipe::Value(self.call_proof(
+                                cx,
+                                goal,
+                                &proofs.arguments,
+                                proofs.written_requirement,
+                            )?)
+                        };
+                        Certificate {
+                            goal: goal.clone(),
+                            proof,
+                        }
+                    } else {
+                        self.steps(cx, yes, view.clone(), scopes.clone())?
+                    };
                     saved.restore(cx);
                     let right = self.steps(cx, no, view.clone(), scopes.clone())?;
                     saved.restore(cx);
@@ -718,6 +816,12 @@ impl Replay<'_, '_> {
                     });
                 }
             }
+        }
+        if pending_call.is_some() {
+            return Err(unsupported(
+                self.block,
+                "a witness after the last checked call",
+            ));
         }
         let mut certificate = result
             .ok_or_else(|| unsupported(self.block, "a source proof path without a return"))?;
@@ -1147,7 +1251,10 @@ impl Replay<'_, '_> {
                     cx.local_values.truncate(values);
                     cx.rewrites.truncate(rewrites);
                 }
-                ProofEvent::Statement(_) | ProofEvent::Export { .. } | ProofEvent::Return => {
+                ProofEvent::Statement(_)
+                | ProofEvent::Export { .. }
+                | ProofEvent::CallProofs { .. }
+                | ProofEvent::Return => {
                     let (equations, conditions) = self.join_equations(&current.joined)?;
                     cx.join_rewrites = equations;
                     cx.join_conditions = Some((depth, conditions));
@@ -1179,7 +1286,7 @@ impl Replay<'_, '_> {
                                 }
                             })
                         }
-                        ProofEvent::Return => {
+                        ProofEvent::Return | ProofEvent::CallProofs { .. } => {
                             let goals = sites
                                 .iter()
                                 .map(|s| {
@@ -1198,13 +1305,23 @@ impl Replay<'_, '_> {
                                         "a shared return with an unrepresented result",
                                     )
                                 })?;
-                            cx.proof(&goal).map(|proof| (goal, proof)).ok_or_else(|| {
-                                Box::new(codes::postcondition_proof(
-                                    self.gives.span(),
-                                    self.gives.text(cx.text),
-                                    self.block.span(),
-                                ))
-                            })
+                            if let ProofEvent::CallProofs { proofs, .. } = event {
+                                self.call_proof(
+                                    cx,
+                                    &goal,
+                                    &proofs.arguments,
+                                    proofs.written_requirement,
+                                )
+                                .map(|proof| (goal, proof))
+                            } else {
+                                cx.proof(&goal).map(|proof| (goal, proof)).ok_or_else(|| {
+                                    Box::new(codes::postcondition_proof(
+                                        self.gives.span(),
+                                        self.gives.text(cx.text),
+                                        self.block.span(),
+                                    ))
+                                })
+                            }
                         }
                         _ => unreachable!(),
                     };

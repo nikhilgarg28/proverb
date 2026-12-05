@@ -4738,3 +4738,34 @@ fn runtime_empty_proof_match_checks_its_actual_subject() {
         assert!(!diagnostics.is_empty(), "{bad}");
     }
 }
+
+#[test]
+fn runtime_calls_check_each_written_witness_against_the_actual_input() {
+    let source = include_str!("explicit-call-witness.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for wrong in [
+        source.replace("sink(h)", "sink(prove(0 === 0))"),
+        source.replacen("f(n, h, _)", "f(n, z, _)", 1),
+        source.replace("f(n, _, z)", "f(n, _, h)"),
+        source.replace(
+            "let copy = if flag { n } else { n };",
+            "let copy = if flag { 41u32 } else { n };",
+        ),
+        source.replace("loop { break; }", "let n = 41u32; loop { break; }"),
+    ] {
+        let (_, diagnostic) = elaborate(&wrong);
+        assert!(!diagnostic.is_empty(), "{wrong}");
+    }
+    // This proof expression would be re-evaluated after computing the later argument.
+    let delayed = source.replace(
+        "proof_first(h, id(42))",
+        "proof_first(prove(0 === 0), id(42))",
+    );
+    let (_, diagnostic) = elaborate(&delayed);
+    assert!(
+        diagnostic.contains("after an explicit proof argument"),
+        "{diagnostic}"
+    );
+}
