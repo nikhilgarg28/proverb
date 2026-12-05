@@ -171,6 +171,7 @@ atom        = literal | `_` | path
             | `using` pattern `=` expr block
             | `continue`
             | `prove` `(` expr `)` (`by` expr)?
+            | `assume` `!` `(` expr `)`
 path        = (name | `self` | `Self`) generic-args? (`::` (name | `Self`) generic-args?)*
 ```
 

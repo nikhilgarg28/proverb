@@ -250,3 +250,43 @@ fn explicit_package_name_survives_relocation_and_rejects_invalid_metadata() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn assumptions_belong_only_to_the_innermost_explicitly_trusted_body() {
+    let source = r#"
+trusted "sensor" fn sample(n: u32) needs(@(assume!(true))) {
+    { let outer = assume!(_); }
+    fn nested() { let inner = assume!(_); }
+    let callback = |x| assume!(x);
+    let again = assume!(_);
+}
+fn caller() { sample(7); let h = assume!(_); }
+"#;
+    let parsed = proverb_syntax::parse(source);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let resolved = resolve(PackageSource::from_example(source));
+    let mut sites: Vec<_> = resolved
+        .files
+        .iter()
+        .flat_map(|file| &file.diags)
+        .filter(|d| d.code == codes::TRUSTED_DECLARATION)
+        .map(|d| (d.primary.span.start, !d.secondary.is_empty()))
+        .collect();
+    sites.sort();
+    let starts: Vec<_> = source
+        .match_indices("assume!(")
+        .map(|(i, _)| i as u32)
+        .collect();
+    assert_eq!(starts.len(), 6);
+    // Both forms remain rejected until Core can admit a scoped proof site.
+    // Only the two uses directly inside sample refer to its trust marker.
+    assert_eq!(
+        sites,
+        starts
+            .into_iter()
+            .zip([false, true, false, false, true, false])
+            .collect::<Vec<_>>(),
+        "{}",
+        resolved.render()
+    );
+}

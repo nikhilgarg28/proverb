@@ -368,6 +368,14 @@ impl P<'_> {
                 self.bump();
                 Hole
             }
+            Ident if self.nth(1) == Bang && self.at_word(0, "assume") => {
+                self.bump_n(2);
+                if self.expect(LParen, "`(` before the assumed proposition") {
+                    self.expr_in_brackets();
+                    self.expect(RParen, "`)` after the assumed proposition");
+                }
+                AssumeExpr
+            }
             Ident if self.at_word(0, "cfg") && self.nth(1) == Bang => {
                 self.bump();
                 self.bump();
