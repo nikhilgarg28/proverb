@@ -1753,6 +1753,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.expect(n, t, exp);
                 t
             }
+            K::ProveExpr | K::UnfoldExpr | K::AssumeExpr => {
+                // The logical checker verifies which proposition the proof
+                // inhabits. Concrete runtime contexts can already reject it.
+                if let Some(exp) = exp
+                    && !matches!(
+                        self.kind(exp.ty),
+                        Kind::Unknown
+                            | Kind::Error
+                            | Kind::Var(_)
+                            | Kind::Param(_)
+                            | Kind::Associated(..)
+                            | Kind::ScopedIndex(..)
+                    )
+                {
+                    let expected = self.show(exp.ty);
+                    self.report(Diagnostic::new(
+                        codes::MISMATCH,
+                        format!("expected `{expected}`, found a proof"),
+                        n.span(),
+                        "this expression yields a proof",
+                    ));
+                    return self.error_ty();
+                }
+                self.unknown()
+            }
             _ => {
                 let t = self.infer(n);
                 self.expect(n, t, exp);
@@ -2016,12 +2041,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.unknown()
             }
             // logical code and closures: not this stage's
-            K::ClosureExpr
-            | K::QuantExpr
-            | K::ProveExpr
-            | K::UnfoldExpr
-            | K::TakeExpr
-            | K::Hole => self.unknown(),
+            K::ClosureExpr | K::QuantExpr | K::TakeExpr | K::Hole => self.unknown(),
             _ => self.unknown(),
         }
     }

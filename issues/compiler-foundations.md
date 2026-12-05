@@ -564,3 +564,9 @@ whole linear scrutinee. The compiler releases temporary field holds after
 capturing the inner tag and before running a guard. A failed guard may
 replace the parent; later candidates match the captured tags and their
 bodies see the replacement. Consuming the parent twice still rejects.
+
+A trusted function returning a runtime reading cannot return
+`assume!(valid(reading))` in its place. Both frontend checkers now diagnose
+that type mismatch at the expression, including `assume!(_)` with a concrete
+runtime annotation. The same check applies to ordinary proof and unfolding
+expressions. Source admission of a local assumption still depends on RFC 0011.
