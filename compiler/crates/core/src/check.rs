@@ -3684,7 +3684,7 @@ fn check_prepared(
     let foreign = crate::foreign::Interface::new(prog);
     let plan = memo
         .as_deref_mut()
-        .map(|memo| memo.plan(prog, abstract_types, discard_types, sources));
+        .map(|memo| memo.plan(prog, abstract_types, discard_types, shape_slots, sources));
     let pending = plan.as_ref().map(|plan| &plan.pending);
     let n = pending.map_or(prog.fns.len(), Vec::len);
     let work: usize = match pending {

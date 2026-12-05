@@ -663,7 +663,10 @@ pub fn command(mode: Mode, args: &[String]) -> ExitCode {
         Err(error) => return fail(error),
     };
     if roots.len() > 1
-        && (mode == Mode::Run || options.output.is_some() || options.timings_json.is_some() || options.trust_report.is_some())
+        && (mode == Mode::Run
+            || options.output.is_some()
+            || options.timings_json.is_some()
+            || options.trust_report.is_some())
     {
         return fail(Failure::new(
             903,

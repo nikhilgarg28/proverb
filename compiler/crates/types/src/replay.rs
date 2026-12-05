@@ -2,9 +2,9 @@
 //! selected graph before replay, so changed and newly missing bindings are
 //! observable even when the function's text is identical.
 
-use crate::check::{Body, BodyCall, BodyLocal, FnResult};
+use crate::check::{Body, BodyCall, BodyLocal, FnResult, Lending};
 use crate::ty::{FastMap, Interner, Ty, Types, View, import_type};
-use crate::{FnId, FnSig, Sigs};
+use crate::{FnId, FnSig, Mode, Sigs};
 use blake3::Hasher;
 use proverb_resolve::{Def, ItemId, ItemKind, Resolved, Use};
 use proverb_syntax::{Kind, Node, Span};
@@ -358,6 +358,8 @@ struct CheckedBody {
     exprs: Vec<(u32, Ty)>,
     locals: Vec<(u32, BodyLocal)>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
+    call_input_indices: Vec<(u32, Vec<usize>)>,
+    lends: Vec<(u32, u32, Mode)>,
     summaries: Vec<(Span, String, String)>,
 }
 
@@ -408,6 +410,16 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
         })
         .collect::<Option<_>>()?;
     let start = decl.span().start;
+    let call_input_indices = body
+        .call_input_indices
+        .iter()
+        .map(|(&index, inputs)| Some((node(index)?, inputs.clone())))
+        .collect::<Option<_>>()?;
+    let lends = body
+        .lends
+        .iter()
+        .map(|(&index, lending)| Some((node(index)?, node(lending.place)?, lending.mode)))
+        .collect::<Option<_>>()?;
     let summaries = checked
         .locals
         .iter()
@@ -424,6 +436,8 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
         exprs,
         locals,
         calls,
+        call_input_indices,
+        lends,
         summaries,
     })
     .ok()
@@ -435,6 +449,8 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
         exprs,
         locals,
         calls,
+        call_input_indices,
+        lends,
         summaries,
     } = postcard::from_bytes(wire).ok()?;
     if !arena.standalone() {
@@ -487,6 +503,22 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
         })
         .collect::<Option<_>>()?;
     let start = decl.span().start;
+    let call_input_indices = call_input_indices
+        .into_iter()
+        .map(|(index, inputs)| Some((node(index)?, inputs)))
+        .collect::<Option<_>>()?;
+    let lends = lends
+        .into_iter()
+        .map(|(index, place, mode)| {
+            Some((
+                node(index)?,
+                Lending {
+                    place: node(place)?,
+                    mode,
+                },
+            ))
+        })
+        .collect::<Option<_>>()?;
     let summaries = summaries
         .into_iter()
         .map(|(span, name, ty)| {
@@ -500,6 +532,8 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
             exprs,
             locals,
             calls,
+            call_input_indices,
+            lends,
         }),
         locals: summaries,
         diags: vec![],

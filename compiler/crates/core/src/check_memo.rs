@@ -43,6 +43,7 @@ impl CheckMemo {
         program: &'p Program,
         abstract_types: &[TypeParameter],
         discard_types: &[(String, bool)],
+        shape_slots: &BTreeMap<String, Vec<String>>,
         sources: &BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
     ) -> CheckPlan<'p> {
         let mut environment = blake3::Hasher::new();
@@ -73,6 +74,7 @@ impl CheckMemo {
                 statics,
                 abstract_types,
                 discard_types,
+                shape_slots,
             ),
         );
         let mut plan = CheckPlan {
@@ -157,6 +159,9 @@ impl CheckPlan<'_> {
 fn signature(f: &FnDecl) -> Revision {
     let FnDecl {
         name,
+        trusted,
+        intrinsic,
+        resource_step,
         linkage,
         params,
         lparams,
@@ -175,6 +180,9 @@ fn signature(f: &FnDecl) -> Revision {
         &mut hash,
         &(
             name,
+            trusted,
+            intrinsic,
+            resource_step,
             linkage,
             params,
             lparams,
