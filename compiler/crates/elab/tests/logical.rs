@@ -4427,3 +4427,29 @@ fn trait_members_enforce_typed_requirements_at_concrete_and_abstract_calls() {
         );
     }
 }
+
+#[test]
+fn loop_entry_and_repeated_call_requirements_follow_place_versions() {
+    let source = include_str!("loop-call-requirement.prvb");
+    let no_explicit_proof = source.replace("        prove(key(n) === key(42));\n", "");
+    for good in [source, &no_explicit_proof] {
+        let (core, diagnostics) = elaborate(good);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+    let missing = no_explicit_proof.replace(
+        "    needs(@(key(n) === key(42))) gives(@(key(r) === key(42))) {\n    loop",
+        "    gives(@(key(r) === key(42))) {\n    loop",
+    );
+    let stale = no_explicit_proof
+        .replace("fn relay(n:", "fn relay(mut n:")
+        .replace("repeat = false;", "n = 41; repeat = false;");
+    for bad in [
+        missing,
+        stale,
+        source.replace("relay(42, true)", "relay(41, true)"),
+    ] {
+        let (_, diagnostics) = elaborate(&bad);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}
