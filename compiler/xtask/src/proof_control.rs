@@ -693,6 +693,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
         for source in [
             include_str!("../../crates/elab/tests/generic-enum-matches.prvb"),
             include_str!("../../crates/elab/tests/open-record-branch.prvb"),
+            include_str!("../../crates/elab/tests/open-record-comparison.prvb"),
         ] {
             let resolved =
                 proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));

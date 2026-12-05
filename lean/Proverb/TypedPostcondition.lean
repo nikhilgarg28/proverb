@@ -299,13 +299,14 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
     unless types.lookup x == some .bool do throw "typed postcondition: comparison destination must be bool"
     let ty ← operandType types a p models
     unless ty == (← operandType types b p models) do throw "typed postcondition: comparison operand types differ"
-    let left ← value locals a p models types
-    let right ← value locals b p models types
+    let read (o : Operand) := value locals o p models types
+    let (left,edit) ← RecordEdit.observeOperand edit a read
+    let (right,edit) ← RecordEdit.observeOperand edit b read
     let result := ProofKernel.Term.bound 0
     let facts ← comparisonFacts op ty (shift 1 left) (shift 1 right) result
     let next := (x,some result)::(shiftLocals locals).filter (fun p => p.1 != x)
     let goal ← body holds finalNames p context (shiftModels 2 models) (shiftEvidence 2 evidence) types (shiftLocals next)
-      (inputs.map (shift 2)) (shift 2 post) rest
+      (inputs.map (shift 2)) (shift 2 post) rest (edit.map (RecordEdit.OpenRecord.underBinders 2))
     return .pi (c "Bool") (.pi facts goal)
   | .assign (.loc x) call :: rest => do
     if (locals.lookup x).isNone then throw s!"typed postcondition: undeclared local {x}"
@@ -375,10 +376,10 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
       | .cons "true" [] a (.cons "false" [] b .nil) => pure (a,b)
       | .cons "false" [] b (.cons "true" [] a .nil) => pure (a,b)
       | _ => throw "typed postcondition: only complete boolean branches are represented"
-    let (test,edit) ← RecordEdit.branchOperand edit o (fun op => value locals op p models types)
+    let (test,edit) ← RecordEdit.observeOperand edit o (fun op => value locals op p models types)
     let branch (b : Bool) (code : Stmt) := do
       let premise := eqBool test (c (if b then "Bool.true" else "Bool.false"))
-      let goal ← body holds finalNames p context (shiftModels 1 models) (shiftEvidence 1 evidence) types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) (code::rest) (edit.map RecordEdit.OpenRecord.enterBranch)
+      let goal ← body holds finalNames p context (shiftModels 1 models) (shiftEvidence 1 evidence) types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) (code::rest) (edit.map (RecordEdit.OpenRecord.underBinders 1))
       pure (ProofKernel.Term.pi premise goal)
     return .app (.app (c "And") (← branch true yes)) (← branch false no)
   | _ => .error "typed postcondition: this runtime statement is not represented"
@@ -578,6 +579,12 @@ private def consumeOperand (p : Program) (s : PointState) : Operand → Except S
     return (s.assign x none)
   | o => do discard <| value s.symbols o p s.models s.types; return s
 
+private def consumeObserved (edit : Option RecordEdit.OpenRecord) (p : Program) (s : PointState)
+    (operand : Operand) : Except String PointState :=
+  match edit,operand with
+  | some _,.copy (.field ..) | some _,.move (.field ..) => pure s
+  | _,_ => consumeOperand p s operand
+
 /-- Optional proof-site traversal. The separate symbolic obligation still
 decides what must be proved. P1 deliberately does not expose path facts past
 source joins: branches, loops and their lexical source scopes await P2. -/
@@ -637,17 +644,17 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
         after (consumed.assign x (some captured)) post
       | .assign (.loc x) (.prim op a b) => do
         unless s.types.lookup x == some .bool do throw "proof-site plan: comparison destination is not bool"
-        let ty ← operandType s.types a
-        unless ty == (← operandType s.types b) do throw "proof-site plan: comparison operand types differ"
-        let left ← value s.symbols a p s.models s.types
-        let right ← value s.symbols b p s.models s.types
-        let consumed ← consumeOperand p (← consumeOperand p s a) b
+        let ty ← operandType s.types a p s.models
+        unless ty == (← operandType s.types b p s.models) do throw "proof-site plan: comparison operand types differ"
+        let (left,edit) ← RecordEdit.observeOperand edit a read
+        let (right,edit) ← RecordEdit.observeOperand edit b read
+        let consumed ← consumeObserved edit p (← consumeObserved edit p s a) b
         let result : PlanBinder := {origin := .comparisonResult path x,domain := c "Bool"}
         let first := (consumed.enter result).assign x (some (.bound 0))
         let fact : PlanBinder := {
           origin := .comparisonFacts path
           domain := ← comparisonFacts op ty (shift 1 left) (shift 1 right) (.bound 0)}
-        let next ← after (first.enter fact) (shift 2 post)
+        let next ← after (first.enter fact) (shift 2 post) (edit.map (RecordEdit.OpenRecord.underBinders 2))
         pure (.intro result (.intro fact next))
       | .assign (.loc x) call => do
         if (s.locals.find? (·.name == x)).isNone then throw "proof-site plan: undeclared destination"
@@ -740,17 +747,15 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
             | .cons "true" [] a (.cons "false" [] b .nil) => pure (a,b)
             | .cons "false" [] b (.cons "true" [] a .nil) => pure (a,b)
             | _ => throw "proof-control plan: Boolean branches must be complete"
-          let (test,edit) ← RecordEdit.branchOperand edit operand (fun op => value s.symbols op p s.models s.types)
-          let consumed ← match edit,operand with
-            | some _,.copy (.field ..) | some _,.move (.field ..) => pure s
-            | _,_ => consumeOperand p s operand
+          let (test,edit) ← RecordEdit.observeOperand edit operand (fun op => value s.symbols op p s.models s.types)
+          let consumed ← consumeObserved edit p s operand
           let branch (tag : Bool) (code : Stmt) := do
             let binder : PlanBinder := {
               origin := .branchGuard path tag
               domain := eqBool test (c (if tag then "Bool.true" else "Bool.false"))}
             let name := if tag then "true" else "false"
             let branchPlan ← planBody finalNames control p context (consumed.enter binder) (shift 1 post)
-              ((path ++ [.arm name],some code) :: rest) (edit.map RecordEdit.OpenRecord.enterBranch)
+              ((path ++ [.arm name],some code) :: rest) (edit.map (RecordEdit.OpenRecord.underBinders 1))
             return Plan.intro binder branchPlan
           pure (.split (← branch true yes) (← branch false no))
       | .loop .. | .brk .. | .cont .. =>

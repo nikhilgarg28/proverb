@@ -190,7 +190,10 @@ model. In a straight-line edit of an unpacked record, an exclusive hold
 takes that field's value. Release puts its latest value back into the
 same field. Multiple readers can hold one field while a writer updates a
 disjoint sibling. A Boolean branch checks the open fields separately on
-each path. Packing requires every field to be available on that path.
+each path. Primitive comparisons in a guard read the current operand values,
+including writes to disjoint fields. Releasing an unchanged field projection
+can restore the original record model across a failed guard. Packing requires
+every field to be available on that path.
 Typed element models, enum branches within an open edit and ordered binds
 through temporary accessors remain open.
 

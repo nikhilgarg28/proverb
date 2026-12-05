@@ -672,3 +672,11 @@ preserves an earlier sibling write and an untouched field, and uses an
 arm-local proof. The development dictionary reads a projected Boolean
 through its layout callback. Enum decisions and loops inside an open edit
 remain open.
+
+A scalar comparison during an open record edit now introduces evidence about
+the operands' current values. Rust and Lean both carry the field slots and
+readers under the result and proof binders. In the source fixture a guard on
+a rewritten sibling proves what was written. An ordered mutable field match
+also proves the same final value after all three arms rejoin. Releasing an
+unchanged projection after a failed guard preserves the original slot. This
+lets the joined proof retain the original model of untouched siblings.
