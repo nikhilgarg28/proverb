@@ -19,7 +19,7 @@ pub fn contains_loop(code: &Stmt) -> bool {
         _ => false,
     }
 }
-fn shifts(t: &Term, n: usize) -> Result<Term> {
+pub(super) fn shifts(t: &Term, n: usize) -> Result<Term> {
     (0..n).try_fold(t.clone(), |term, _| shift(&term, 0))
 }
 fn applied(t: Term, args: impl IntoIterator<Item = Term>) -> Term {
@@ -91,9 +91,12 @@ fn effects(code: &Stmt) -> Result<Effects> {
                         match arg {
                             crate::Arg::Val(o) => consumed(o, &mut writes)?,
                             crate::Arg::Shr(_) => {}
+                            crate::Arg::Mut(Place::Loc(name)) => {
+                                writes.insert(name.clone());
+                            }
                             crate::Arg::Mut(_) => {
                                 return Err(
-                                    "typed loop: mutable call effects are not represented".into()
+                                    "typed loop: projected mutable call effects are not represented".into()
                                 );
                             }
                         }
@@ -218,6 +221,32 @@ impl State {
             order: self.order.clone(),
         })
     }
+    fn call(
+        &mut self,
+        d: &Derivation<'_>,
+        name: &str,
+        call: &crate::RVal,
+    ) -> Result<calls::Transition> {
+        let ty = self
+            .locals
+            .get(name)
+            .ok_or("typed loop: missing call destination")?
+            .ty
+            .clone();
+        let transition = d.call_transition(name, &ty, call, |operand, expected| {
+            let actual = if *operand == Operand::Unit {
+                Ty::Unit
+            } else {
+                d.operand_type(&self.locals, operand)?
+            };
+            if &actual != expected {
+                return Err("typed loop: call argument type mismatch".into());
+            }
+            self.consume(d, operand)
+        })?;
+        transition.update_places(&mut self.locals)?;
+        Ok(transition)
+    }
     fn consume(&mut self, d: &Derivation<'_>, operand: &Operand) -> Result<Term> {
         let term = d.value(&self.locals, operand)?;
         if let Operand::Move(Place::Loc(name) | Place::Field(name, _)) = operand {
@@ -318,7 +347,7 @@ pub fn exists_invariant(ty: Term, property: Term) -> Result<Term> {
         ),
     ))
 }
-fn shift_derivation<'a>(d: &Derivation<'a>, n: usize) -> Result<Derivation<'a>> {
+pub(super) fn shift_derivation<'a>(d: &Derivation<'a>, n: usize) -> Result<Derivation<'a>> {
     let mut result = d.shifted()?;
     for _ in 1..n {
         result = result.shifted()?;
@@ -452,79 +481,25 @@ fn walk<'a>(
                 return Ok(pi(c("Bool"), pi(fact, goal)));
             }
             Stmt::Assign(Place::Loc(name), call) => {
-                let (callee, args) = d.callee(call)?;
-                contract_shape(&callee)?;
-                if args.len() != callee.params.len()
-                    || state
-                        .locals
-                        .get(name)
-                        .is_none_or(|local| local.ty != callee.ret)
-                {
-                    return Err("typed loop: call signature mismatch".into());
-                }
-                let mut values = vec![];
-                for (arg, parameter) in args.iter().zip(&callee.params) {
-                    let o = match (arg, parameter.mode) {
-                        (crate::Arg::Val(o), Mode::Val) => o.clone(),
-                        (crate::Arg::Shr(Place::Loc(name)), Mode::Shr) => {
-                            Operand::Copy(Place::Loc(name.clone()))
-                        }
-                        _ => return Err("typed loop: call argument mode not represented".into()),
-                    };
-                    let ty = if o == Operand::Unit {
-                        Ty::Unit
-                    } else {
-                        d.operand_type(&state.locals, &o)?
-                    };
-                    if ty != parameter.ty {
-                        return Err("typed loop: call argument type mismatch".into());
-                    }
-                    values.push(state.consume(d, &o)?);
-                }
-                let domain = d.declarations.model(&d.models, &callee.ret)?;
-                let mut next = state.shifted(1)?;
-                next.locals.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
-                if let Some(post) = &callee.typed_postcondition {
-                    let pred =
-                        d.declarations
-                            .apply(&d.models, &d.evidence, post, &post.condition)?;
-                    let fact = applied(
-                        shift(&pred, 0)?,
-                        values
-                            .iter()
-                            .map(|v| shift(v, 0))
-                            .collect::<Result<Vec<_>>>()?
-                            .into_iter()
-                            .chain([Term::Bound { index: 0 }]),
-                    );
-                    let goal = walk(
-                        &shift_derivation(d, 2)?,
-                        result_ty,
-                        next.shifted(1)?,
-                        shift_inputs(2)?,
-                        &shifted_frames(frames, 2)?,
-                        rest,
-                    )?;
-                    let continuation = pi(domain, pi(fact, goal));
-                    let required =
-                        d.declarations
-                            .requirement(&d.models, &d.evidence, post, &values)?;
-                    return Ok(match required {
-                        Some(required) => conjunction(required, continuation),
-                        None => continuation,
-                    });
-                }
-                return Ok(pi(
-                    domain,
-                    walk(
-                        &d.shifted()?,
-                        result_ty,
-                        next,
-                        shift_inputs(1)?,
-                        &shifted_frames(frames, 1)?,
-                        rest,
-                    )?,
-                ));
+                let transition = state.call(d, name, call)?;
+                let count = transition.binders.len();
+                let tail = walk(
+                    &shift_derivation(d, count)?,
+                    result_ty,
+                    state,
+                    shift_inputs(count)?,
+                    &shifted_frames(frames, count)?,
+                    rest,
+                )?;
+                let goal = transition
+                    .binders
+                    .into_iter()
+                    .rev()
+                    .fold(tail, |g, (_, domain)| pi(domain, g));
+                return Ok(match transition.requirement {
+                    Some(premise) => conjunction(premise, goal),
+                    None => goal,
+                });
             }
             Stmt::Drop(Place::Loc(name)) => {
                 state
@@ -546,10 +521,7 @@ fn walk<'a>(
                 if &ty != result_ty {
                     return Err("typed loop: return type mismatch".into());
                 }
-                return Ok(app(
-                    applied(d.post.clone(), inputs),
-                    d.value(&state.locals, o)?,
-                ));
+                return d.return_goal(&state.locals, &inputs, o);
             }
             Stmt::Ite(test, yes, no) => {
                 return branch(d, result_ty, state, inputs, frames, test, [yes, no], rest);

@@ -222,6 +222,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
         let mut requests = (0..count).map(generated).collect::<Vec<_>>();
         for source in [
             include_str!("../../crates/elab/tests/loop-call-requirement.prvb"),
+            include_str!("../../crates/elab/tests/loop-mutable-finals.prvb"),
             include_str!("../../crates/elab/tests/generic-struct-models.prvb"),
             include_str!("../../crates/elab/tests/generic-enum-models.prvb"),
             include_str!("../../crates/elab/tests/generic-enum-matches.prvb"),
