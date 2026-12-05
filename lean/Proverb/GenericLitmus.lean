@@ -140,6 +140,19 @@ private def enumChoice : Program := {
       [.val (mv "absent"),.val (.bool true)] [] []))
       (ite (cp "enabled") (.ret (mv "answer") []) (.ret (.nat 0) []))))))}] }
 
+private def borrowedTag : Program := {
+  genericEnums := enumChoice.genericEnums
+  genericFns := [{parameters := [{name := "T"}],definition := {
+    name := "inspect", params := [⟨"value", .shr, .apply "Choice" [.param "T"] []⟩], ret := u32,
+    body := some (.casePlace .shr (.loc "value") (.cons "Value" [] (.ret (.nat 42) [])
+      (.cons "Empty" [] (.ret (.nat 0) []) .nil)))}}]
+  fns := [mainFn u32 [
+    letv "empty" (.apply "Choice" [.unit] []) (.variant (.apply "Choice" [.unit] []) "Empty" []),
+    letv "present" (.apply "Choice" [u32] []) (.variant (.apply "Choice" [u32] []) "Value" [.nat 7]),
+    letv "a" u32 (.instance (.function "inspect" [.unit] []) [.shr (.loc "empty")] [] []),
+    letv "b" u32 (.instance (.function "inspect" [u32] []) [.shr (.loc "present")] [] []),
+    letv "zero" .bool (.prim "eq" (cp "a") (.nat 0)), ite (cp "zero") (.ret (mv "b") []) (.ret (.nat 1) [])]] }
+
 private def binderCapture : Program := {
   structs := [{name := "S",fields := [],plain := true}]
   traits := [{
@@ -704,6 +717,8 @@ def tests : List Test := ([32,64].flatMap fun width => [
     accept := true,prog := defaultContract,run := some (.returned "42")},
   {name := "generic enum branches retain their payload and fallback",rule := "core.check.case",
     accept := true,prog := enumChoice,run := some (.returned "42")},
+  {name := "generic borrowed enum inspection handles distinct payload layouts",rule := "core.check.case",
+    accept := true,prog := borrowedTag,run := some (.returned "42")},
   {name := "a concrete generic function address uses one callable entry",rule := "core.check.fn-address",
     accept := true,prog := genericAddress,run := some (.returned "42")},
   {name := "function and implementation member retain distinct declaration identities",rule := "core.check.instance",

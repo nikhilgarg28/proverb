@@ -154,7 +154,11 @@ impl Code {
             (Self::Leaf(a), b) => {
                 !matches!(
                     a,
-                    Stmt::Block(_) | Stmt::Ite(..) | Stmt::CaseE(..) | Stmt::Loop(..)
+                    Stmt::Block(_)
+                        | Stmt::Ite(..)
+                        | Stmt::CaseE(..)
+                        | Stmt::CasePlace(..)
+                        | Stmt::Loop(..)
                 ) && a == b
             }
             (Self::Block(a), Stmt::Block(b)) => {
@@ -175,7 +179,13 @@ impl Code {
     pub fn validate(&self) -> Result<(), String> {
         fn go(code: &Code, active: &mut Vec<u32>) -> Result<(), String> {
             match code {
-                Code::Leaf(Stmt::Block(_) | Stmt::Ite(..) | Stmt::CaseE(..) | Stmt::Loop(..)) => {
+                Code::Leaf(
+                    Stmt::Block(_)
+                    | Stmt::Ite(..)
+                    | Stmt::CaseE(..)
+                    | Stmt::CasePlace(..)
+                    | Stmt::Loop(..),
+                ) => {
                     return Err("source fact scope: a leaf hides nested control".into());
                 }
                 Code::Leaf(_) => {}
@@ -218,7 +228,11 @@ impl Code {
             (Self::Leaf(_), body)
                 if !matches!(
                     body,
-                    Stmt::Block(_) | Stmt::Ite(..) | Stmt::CaseE(..) | Stmt::Loop(..)
+                    Stmt::Block(_)
+                        | Stmt::Ite(..)
+                        | Stmt::CaseE(..)
+                        | Stmt::CasePlace(..)
+                        | Stmt::Loop(..)
                 ) =>
             {
                 Self::Leaf(body.clone())

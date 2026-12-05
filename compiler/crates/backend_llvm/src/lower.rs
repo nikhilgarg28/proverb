@@ -572,10 +572,17 @@ impl Lower<'_> {
                 }
                 self.label(&join);
             }
-            Stmt::Case(o, arms) => {
-                let o = self.operand(o);
-                let saved = self.stack(o.ty);
-                self.store(&saved, &o);
+            Stmt::Case(_, arms) | Stmt::CasePlace(_, arms) => {
+                let (saved, ty) = match self.f.statements[id.0] {
+                    Stmt::Case(o, _) => {
+                        let value = self.operand(o);
+                        let slot = self.stack(value.ty);
+                        self.store(&slot, &value);
+                        (slot, value.ty)
+                    }
+                    Stmt::CasePlace(p, _) => self.place(p),
+                    _ => unreachable!(),
+                };
                 let tag = self.expr(format!("load i32, ptr {saved}, align 4"));
                 let join = self.id();
                 let invalid = self.id();
@@ -593,7 +600,7 @@ impl Lower<'_> {
                 for (a, b) in arms.iter().zip(&blocks) {
                     self.label(b);
                     for (i, l) in a.binds.iter().enumerate() {
-                        let p = self.offset(&saved, self.layouts[o.ty.0].variants[a.variant][i]);
+                        let p = self.offset(&saved, self.layouts[ty.0].variants[a.variant][i]);
                         let v = self.load(&p, self.f.locals[l.0].ty);
                         self.store(&self.locals[l.0].clone(), &v);
                     }

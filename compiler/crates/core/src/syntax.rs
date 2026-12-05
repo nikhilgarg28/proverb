@@ -246,6 +246,8 @@ pub enum Stmt {
     Pack(String),
     Ite(Operand, Box<Stmt>, Box<Stmt>),
     CaseE(Operand, Vec<Arm>),
+    /// Inspect a borrowed enum discriminator without taking its payload.
+    CasePlace(Mode, Place, Vec<Arm>),
     Loop(String, Box<Stmt>),
     Brk(String),
     Cont(String),

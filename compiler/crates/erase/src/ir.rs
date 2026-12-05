@@ -163,6 +163,8 @@ pub enum Stmt {
     Assign(Place, Value),
     If(Operand, StmtId, StmtId),
     Case(Operand, Vec<Arm>),
+    /// Load only the tag. The verifier requires empty payload bindings.
+    CasePlace(Place, Vec<Arm>),
     Loop(usize, StmtId),
     Break(usize),
     Continue(usize),

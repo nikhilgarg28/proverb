@@ -22,7 +22,9 @@ use crate::intern::{
     MUL, NE, NONE, Name, RESULT, SHL32, SHR32, SLICE, SPLICE, STATE, SUB, Scope, TRUE, UNIT,
     UPDATE,
 };
-use crate::ir::{IArg, IArm, IIx, IOperand, IPlace, IRVal, IRoot, IStmt, Lists, Lower, Part};
+use crate::ir::{
+    IArg, IArm, ICaseInput, IIx, IOperand, IPlace, IRVal, IRoot, IStmt, Lists, Lower, Part,
+};
 use crate::search::Search;
 use crate::store::{Binds, G, Node, Store, TY_BOOL, TY_U32, TY_UNIT, TermId, TyId, TyNode, find};
 use crate::syntax::{FnDecl, Mode, Program, Stmt};
@@ -2645,10 +2647,34 @@ impl<'a, 'p> Cx<'a, 'p> {
                     (false, false) => Ok(false),
                 }
             }
-            IStmt::Case(o, arms) => {
-                let (c, ty) = self.eval_op(s, *o)?;
+            IStmt::Case(input, arms) => {
+                let borrowed = matches!(input, ICaseInput::Place(..));
+                let (c, ty) = match input {
+                    ICaseInput::Value(o) => self.eval_op(s, *o)?,
+                    ICaseInput::Place(mode, place) => {
+                        if *mode == Mode::Val {
+                            return Err("a borrowed case requires & or &mut".into());
+                        }
+                        if *mode == Mode::Mut
+                            && (matches!(lists.root(*place), IRoot::Stat(_))
+                                || self.root_mode(s, *place) == Some(Mode::Shr))
+                        {
+                            return Err(
+                                "a mutable case requires an exclusively accessible place".into()
+                            );
+                        }
+                        self.hold_check(s, *place, *mode == Mode::Shr)?;
+                        let FC::Whole(value) = self.read_fc(s, *place)? else {
+                            return Err("a borrowed case requires a whole place".into());
+                        };
+                        (value, self.place_ty(s, *place)?)
+                    }
+                };
                 let arms = lists.arms(*arms);
                 if self.st.ty_node(ty) == TyNode::Bool {
+                    if borrowed {
+                        return Err("a borrowed case requires an enum".into());
+                    }
                     // a branch on a bool: each arm knows c, or not c
                     let names_ok = arms.len() == 2
                         && arms
@@ -2713,7 +2739,13 @@ impl<'a, 'p> Cx<'a, 'p> {
                         ));
                     }
                     let binds = lists.names(*binds);
-                    if tys.len() != binds.len() {
+                    if borrowed && !binds.is_empty() {
+                        return Err(format!(
+                            "borrowed case arm {}: payload aliases are not represented",
+                            self.n(*variant)
+                        ));
+                    }
+                    if !borrowed && tys.len() != binds.len() {
                         return Err(format!("arm {}: wrong number of names", self.n(*variant)));
                     }
                     let mut arm = s.clone();
