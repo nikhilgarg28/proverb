@@ -441,7 +441,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
 
 partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B Ty := do
   let f ← file
-  let some tok := (f.children n)[0]? | return .error
+  let tokens := f.children n
+  let some tok := tokens.back? | return .error
   let t ← match f.kind tok with
     | "Int" => match suffix (f.text tok) with
       | some s => pure (if s.startsWith "f" then Ty.float (if s == "f32" then 32 else 64) else .int s)
@@ -452,7 +453,11 @@ partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B T
       | none => fresh .float
     | "True" | "False" => pure Ty.bool
     | "Char" => pure (if (f.text tok).startsWith "b'" then .int "u8" else .char)
-    | "Str" => pure Ty.str
+    | "Str" =>
+      let spelling := f.text tok
+      if spelling.startsWith "b\"" then pure (Ty.slice (.int "u8"))
+      else if spelling.startsWith "\"" || spelling.startsWith "r\"" then pure Ty.str
+      else pure Ty.unknown
     | _ => pure Ty.unknown
   expect n t exp
   if f.kind tok == "Int" then
@@ -1452,10 +1457,10 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
       for sub in f.nodes n do pattern sub t mode
   | "WildPat" | "RestPat" => pure ()
   | "LitPat" =>
-    let lt ← match (f.nodes n)[0]? with
-      | some l => expr l none
-      | none => pure Ty.unknown
-    if !(← unify lt t) then report "P0200" n
+    let negative := f.has n "Minus"
+    let lt ← literal n (some t) negative
+    if negative then
+      modify fun s => { s with negations := s.negations.push (n, lt) }
   | "TuplePat" =>
     let subs := f.nodes n
     match ← shallow t with

@@ -1,0 +1,10 @@
+fn signed(n: i8) -> bool { match n { -128 => true, 127 => true, _ => false } }
+fn unsigned(n: u8) -> bool { match n { 255 => true, _ => false } }
+fn character(n: char) -> bool { match n { '🙂' => true, _ => false } }
+fn byte(n: u8) -> bool { match n { b'A' => true, _ => false } }
+fn negative_zero(n: u8) -> bool { match n { -0 => true, _ => false } }
+fn negative_unsigned(n: u32) -> bool { match n { -1u32 => true, _ => false } }
+fn below_minimum(n: i8) -> bool { match n { -129 => true, _ => false } }
+fn above_maximum(n: u8) -> bool { match n { 256 => true, _ => false } }
+fn wrong_bool(n: u32) -> bool { match n { false => true, _ => false } }
+fn wrong_char(n: u32) -> bool { match n { 'x' => true, _ => false } }
