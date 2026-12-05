@@ -176,16 +176,7 @@ fn scalar(t: &c::Ty) -> bool {
     )
 }
 
-// Canonical local names make a dictionary entry an operation on layouts,
-// independent of which statement or declaration requested it.
-fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)> {
-    let rename = |n: &str| {
-        names
-            .iter()
-            .position(|x| x == n)
-            .map(|i| format!("r{i}"))
-            .ok_or_else(|| err("unknown operation root"))
-    };
+fn callback_place(p: &c::Place, f: &impl Fn(&str) -> Result<String>) -> Result<c::Place> {
     fn ix(i: &c::Ix, f: &impl Fn(&str) -> Result<String>) -> Result<c::Ix> {
         Ok(match i {
             c::Ix::Loc(n) => c::Ix::Loc(f(n)?),
@@ -198,21 +189,31 @@ fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)
             _ => r.clone(),
         })
     }
-    fn place(p: &c::Place, f: &impl Fn(&str) -> Result<String>) -> Result<c::Place> {
-        Ok(match p {
-            c::Place::Loc(n) => c::Place::Loc(f(n)?),
-            c::Place::Field(n, k) => c::Place::Field(f(n)?, k.clone()),
-            c::Place::Elem(r, i) => c::Place::Elem(root(r, f)?, ix(i, f)?),
-            c::Place::Range(r, a, b) => c::Place::Range(root(r, f)?, ix(a, f)?, ix(b, f)?),
-            _ => p.clone(),
-        })
-    }
+    Ok(match p {
+        c::Place::Loc(n) => c::Place::Loc(f(n)?),
+        c::Place::Field(n, k) => c::Place::Field(f(n)?, k.clone()),
+        c::Place::Elem(r, i) => c::Place::Elem(root(r, f)?, ix(i, f)?),
+        c::Place::Range(r, a, b) => c::Place::Range(root(r, f)?, ix(a, f)?, ix(b, f)?),
+        _ => p.clone(),
+    })
+}
+
+// Canonical local names make a dictionary entry an operation on layouts,
+// independent of which statement or declaration requested it.
+fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)> {
+    let rename = |n: &str| {
+        names
+            .iter()
+            .position(|x| x == n)
+            .map(|i| format!("r{i}"))
+            .ok_or_else(|| err("unknown operation root"))
+    };
     fn operand(o: &c::Operand, f: &impl Fn(&str) -> Result<String>) -> Result<c::Operand> {
         Ok(match o {
             // Ownership was checked on the original body. Both operations
             // read identical runtime bytes; the helper creates no new right
             // to use the source again and is never checked as source core.
-            c::Operand::Move(p) | c::Operand::Copy(p) => c::Operand::Copy(place(p, f)?),
+            c::Operand::Move(p) | c::Operand::Copy(p) => c::Operand::Copy(callback_place(p, f)?),
             _ => o.clone(),
         })
     }
@@ -221,8 +222,8 @@ fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)
             .map(|a| {
                 Ok(match a {
                     c::Arg::Val(o) => c::Arg::Val(operand(o, f)?),
-                    c::Arg::Shr(p) => c::Arg::Shr(place(p, f)?),
-                    c::Arg::Mut(p) => c::Arg::Mut(place(p, f)?),
+                    c::Arg::Shr(p) => c::Arg::Shr(callback_place(p, f)?),
+                    c::Arg::Mut(p) => c::Arg::Mut(callback_place(p, f)?),
                 })
             })
             .collect()
@@ -241,9 +242,9 @@ fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)
             mutable(&dst);
             let view = "$range descriptor".to_owned();
             c::Stmt::Block(vec![
-                c::Stmt::Hold(view.clone(), c::Mode::Shr, place(source, &rename)?),
+                c::Stmt::Hold(view.clone(), c::Mode::Shr, callback_place(source, &rename)?),
                 c::Stmt::Assign(
-                    place(&dst, &rename)?,
+                    callback_place(&dst, &rename)?,
                     c::RVal::Use(c::Operand::Copy(c::Place::Loc(view.clone()))),
                 ),
                 c::Stmt::Release(view),
@@ -251,7 +252,7 @@ fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)
         }
         c::Stmt::Drop(p) => {
             mutable(p);
-            c::Stmt::Drop(place(p, &rename)?)
+            c::Stmt::Drop(callback_place(p, &rename)?)
         }
         c::Stmt::Assign(p, r) => {
             mutable(p);
@@ -313,10 +314,10 @@ fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)
                 ),
                 c::RVal::EmptyArray(t) => c::RVal::EmptyArray(t.clone()),
                 c::RVal::ArrayRepeat(o, n) => c::RVal::ArrayRepeat(operand(o, &rename)?, *n),
-                c::RVal::Len(p) => c::RVal::Len(place(p, &rename)?),
+                c::RVal::Len(p) => c::RVal::Len(callback_place(p, &rename)?),
                 c::RVal::Deref(n, k) => c::RVal::Deref(rename(n)?, k.clone()),
             };
-            c::Stmt::Assign(place(p, &rename)?, r)
+            c::Stmt::Assign(callback_place(p, &rename)?, r)
         }
         _ => return Err(err("unsupported dictionary operation recipe")),
     };
@@ -691,9 +692,13 @@ impl Plan {
                     slots(program, p, b)?;
                 }
                 c::Stmt::Loop(_, b) => slots(program, p, b)?,
-                c::Stmt::Hold(name, _, source @ (c::Place::Loc(_) | c::Place::Field(..)))
-                    if !p.descriptors.contains_key(name) =>
-                {
+                c::Stmt::Hold(
+                    name,
+                    _,
+                    source @ (c::Place::Loc(_)
+                    | c::Place::Field(..)
+                    | c::Place::Elem(c::Root::Loc(_), _)),
+                ) if !p.descriptors.contains_key(name) => {
                     let ty = p.operand_type(program, &c::Operand::Copy(source.clone()))?;
                     slots(program, p, &c::Stmt::Var(name.clone(), ty))?;
                     p.mark_projection(name);
@@ -831,6 +836,10 @@ impl Plan {
             .ok_or_else(|| err("unknown enum slot"))?;
         match p {
             c::Place::Loc(_) => Ok(ty),
+            c::Place::Elem(c::Root::Loc(_), _) => match ty {
+                c::Ty::Array(item, _) | c::Ty::Slice(item) => Ok(*item),
+                _ => Err(err("element hold requires an array or slice")),
+            },
             c::Place::Field(_, field) => {
                 let (fields, subst) = match &ty {
                     c::Ty::Named(n) => (
@@ -991,30 +1000,42 @@ impl Plan {
                 roots_place(source, &mut roots);
                 self.operation(c::Stmt::Hold(capture, c::Mode::Shr, source.clone()), roots)?
             }
-            c::Stmt::Hold(name, mode, source @ (c::Place::Loc(_) | c::Place::Field(..))) => {
+            c::Stmt::Hold(
+                name,
+                mode,
+                source @ (c::Place::Loc(_)
+                | c::Place::Field(..)
+                | c::Place::Elem(c::Root::Loc(_), _)),
+            ) => {
                 let slot = |name: &str| {
                     self.slots
                         .iter()
                         .position(|(n, _)| n == name)
                         .ok_or_else(|| err(format!("missing dictionary hold slot {name}")))
                 };
-                let destination = slot(name)?;
-                let parent = slot(source.root())?;
-                let field = match source {
-                    c::Place::Loc(_) => {
-                        return Ok(Control::AliasSlot {
-                            destination,
-                            source: parent,
-                        });
-                    }
-                    c::Place::Field(_, field) => field,
-                    _ => unreachable!(),
-                };
-                let place = c::Place::Field("r1".into(), field.clone());
+                if let c::Place::Loc(parent) = source {
+                    return Ok(Control::AliasSlot {
+                        destination: slot(name)?,
+                        source: slot(parent)?,
+                    });
+                }
+                let mut inputs = vec![name.clone()];
+                roots_place(source, &mut inputs);
+                let place = callback_place(source, &|n| {
+                    inputs
+                        .iter()
+                        .position(|input| input == n)
+                        .map(|i| format!("r{i}"))
+                        .ok_or_else(|| err("unknown hold callback input"))
+                })?;
+                let roots = inputs.iter().map(|n| slot(n)).collect::<Result<Vec<_>>>()?;
+                let mut modes = vec![c::Mode::Shr; roots.len()];
+                modes[0] = c::Mode::Mut;
+                modes[1] = *mode;
                 let op = self.operations.len();
                 self.operations.push(Operation {
-                    roots: vec![destination, parent],
-                    modes: vec![c::Mode::Mut, *mode],
+                    roots,
+                    modes,
                     body: c::Stmt::Hold("$held place".into(), *mode, place),
                     projected_outputs: Some(ProjectionOutputs::Hold(0)),
                 });

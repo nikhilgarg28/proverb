@@ -164,6 +164,13 @@ impl<'a> Lw<'a> {
             let subject = first_expr(scrutinee).expect("checked match scrutinee");
             let place = match input {
                 Operand::Copy(place @ Place::Loc(_)) if subject.kind() == K::PathExpr => place,
+                // index_place already saved a dynamic index in a fresh temporary.
+                Operand::Copy(place @ Place::Elem(proverb_core::Root::Loc(_), _))
+                    if subject.kind() == K::IndexExpr
+                        && first_expr(subject).is_some_and(|base| base.kind() == K::PathExpr) =>
+                {
+                    place
+                }
                 Operand::Copy(place @ Place::Field(..))
                     if scrutinee.child(K::Mut).is_none()
                         && subject.kind() == K::FieldExpr
