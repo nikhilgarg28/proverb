@@ -3,7 +3,7 @@ use crate::{Commit, Repository, TreeMode};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Read};
 use std::path::{Component, Path};
 
 struct File {
@@ -17,6 +17,12 @@ pub struct SourceTree {
 
 pub fn sha256(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
+}
+
+pub fn sha256_reader(mut reader: impl Read) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    io::copy(&mut reader, &mut hash)?;
+    Ok(format!("sha256:{:x}", hash.finalize()))
 }
 
 impl SourceTree {

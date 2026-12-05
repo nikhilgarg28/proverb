@@ -4,8 +4,10 @@ use crate::{
     package_graph::PackageGraph,
     pipeline::{self, Failure, Loaded, PackageInput, Result},
     timings::Timings,
+    toolchain::Toolchain,
 };
 use std::{
+    ffi::OsStr,
     fs,
     path::{Component, Path, PathBuf},
     process::{Command, ExitCode},
@@ -111,7 +113,7 @@ pub(crate) fn tool(command: &mut Command, stage: &str) -> Result<()> {
         Failure::new(
             903,
             format!("cannot start {stage}: {e}"),
-            format!("Check CC and the installed toolchain. Command: {command:?}"),
+            format!("Check the installed toolchain. Command: {command:?}"),
         )
     })?;
     if !output.status.success() {
@@ -129,7 +131,12 @@ pub(crate) fn tool(command: &mut Command, stage: &str) -> Result<()> {
     }
     Ok(())
 }
-fn build(loaded: &Loaded, options: &Options, timings: &mut Timings) -> Result<Option<PathBuf>> {
+fn build(
+    loaded: &Loaded,
+    options: &Options,
+    timings: &mut Timings,
+    toolchain: Option<&Toolchain>,
+) -> Result<Option<PathBuf>> {
     let specialized = if options.release && !loaded.program.generics.is_empty() {
         Some(
             timings
@@ -263,7 +270,26 @@ fn build(loaded: &Loaded, options: &Options, timings: &mut Timings) -> Result<Op
                     proverb_codegen::Prepared::new(ir, &bindings)
                 })
                 .map_err(backend_error)?;
-            let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+            let gcc = |flags: &[&str], input: &Path, output: &Path, stage| {
+                let paths = if toolchain.is_some() {
+                    [input.file_name().unwrap(), output.file_name().unwrap()]
+                } else {
+                    [input.as_os_str(), output.as_os_str()]
+                };
+                let args: Vec<_> = flags
+                    .iter()
+                    .map(OsStr::new)
+                    .chain([paths[0], OsStr::new("-o"), paths[1]])
+                    .collect();
+                match toolchain {
+                    Some(pin) => pin.gcc(&scratch.path, &args, stage),
+                    None => {
+                        let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+                        tool(Command::new(cc).args(args), stage)
+                    }
+                }
+            };
+            let pinned_exe = toolchain.is_some() && options.emit == Emit::Exe;
             let object = match options.backend {
                 Backend::C => {
                     let source = timings
@@ -279,23 +305,30 @@ fn build(loaded: &Loaded, options: &Options, timings: &mut Timings) -> Result<Op
                     if options.emit == Emit::C {
                         source
                     } else {
-                        let object = scratch.path.join("program.o");
-                        timings.measure("c-compile", || {
-                            tool(
-                                Command::new(&cc)
-                                    .args([
-                                        "-std=c11",
-                                        if options.release { "-O2" } else { "-O0" },
-                                        "-fPIC",
-                                        "-c",
-                                    ])
-                                    .arg(&source)
-                                    .arg("-o")
-                                    .arg(&object),
-                                "C compilation",
-                            )
-                        })?;
-                        object
+                        let optimize = if options.release { "-O2" } else { "-O0" };
+                        if pinned_exe {
+                            let executable = scratch.path.join("program");
+                            timings.measure("c-compile-and-link", || {
+                                gcc(
+                                    &["-std=c11", optimize, "-fPIC"],
+                                    &source,
+                                    &executable,
+                                    "C compilation and linking",
+                                )
+                            })?;
+                            executable
+                        } else {
+                            let object = scratch.path.join("program.o");
+                            timings.measure("c-compile", || {
+                                gcc(
+                                    &["-std=c11", optimize, "-fPIC", "-c"],
+                                    &source,
+                                    &object,
+                                    "C compilation",
+                                )
+                            })?;
+                            object
+                        }
                     }
                 }
                 Backend::Llvm => {
@@ -342,14 +375,9 @@ fn build(loaded: &Loaded, options: &Options, timings: &mut Timings) -> Result<Op
                     timings.measure("write-artifact", || scratch.write(name, bytes))?
                 }
             };
-            if options.emit == Emit::Exe {
+            if options.emit == Emit::Exe && !pinned_exe {
                 let exe = scratch.path.join("program");
-                timings.measure("link", || {
-                    tool(
-                        Command::new(&cc).arg(&object).arg("-o").arg(&exe),
-                        "linking",
-                    )
-                })?;
+                timings.measure("link", || gcc(&[], &object, &exe, "linking"))?;
                 exe
             } else {
                 object
@@ -535,6 +563,9 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
         return ExitCode::FAILURE;
     }
     let mut inputs = options.paths.clone();
+    let toolchain = package
+        .as_ref()
+        .and_then(|input| input.resolution.toolchain.as_ref());
     let loaded = pipeline::load(options, &mut timings, &mut inputs, package);
     // Even a failed source check must not replace a source file with its timing
     // report. The loader records inputs before parsing or checking them.
@@ -545,7 +576,7 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
         }
     }
     let result = match &loaded {
-        Ok(loaded) => build(loaded, options, &mut timings),
+        Ok(loaded) => build(loaded, options, &mut timings, toolchain),
         Err(_) => Err(Failure {
             code: 0,
             message: String::new(),

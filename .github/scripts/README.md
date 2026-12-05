@@ -34,10 +34,11 @@ After building `proverb-driver`, run the check on an x86-64 Linux Docker host.
 python3 .github/scripts/reproduce_linux_c.py compiler/target/debug/proverb
 ```
 
-The check pins the GCC, linker, headers and sysroot through the Linux/amd64
-image's manifest digest. It uses one hashed Proverb executable and one
-`Proverb.lock` to build a small two-package program in two clean source trees
-at different paths. The containers have networking disabled and the builds
-use `--frozen`. The check executes both programs and compares their executable
-bytes and lockfiles. The result records the toolchain image, compiler, lockfile
-and executable digests.
+The check writes a `Proverb.toolchain.toml` pinning the compiler and the
+Linux/amd64 GCC image, then selects it with `--toolchain release`. It uses
+one `Proverb.lock` to build a small two-package program in two clean source
+trees at different paths. The native compiler and linker run with networking
+disabled, the package builds use `--frozen`, and an invalid ambient `CC`
+would catch a fallback. The check executes both programs and compares their
+executable bytes and lockfiles. The result records the toolchain image,
+compiler, lockfile and executable digests.

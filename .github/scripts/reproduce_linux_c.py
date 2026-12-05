@@ -18,26 +18,16 @@ TOOLCHAIN = (
     "docker.io/library/gcc@sha256:"
     "f375269b730513536aa99b37f5386a39592e45e6e3fa7d29de3aa4d7610290b1"
 )
-COMPILER = "/tools/proverb"
 
 
 def docker(*arguments, **kwargs):
     return subprocess.run(["docker", *arguments], check=True, **kwargs)
 
 
-def in_toolchain(compiler, project, checkout, command, *arguments):
-    docker(
-        "run", "--rm", "--pull=never", "--platform", PLATFORM,
-        "--network=none", "--read-only", "--tmpfs", "/tmp:mode=1777",
-        "--cap-drop=ALL", "--security-opt=no-new-privileges",
-        "--user", f"{os.getuid()}:{os.getgid()}",
-        "--env", "CC=/usr/local/bin/gcc", "--env", "LC_ALL=C",
-        "--env", "TZ=UTC", "--env", "SOURCE_DATE_EPOCH=1",
-        "--env", "HOME=/tmp", "--env", "TMPDIR=/tmp",
-        "--mount", f"type=bind,source={compiler},target={COMPILER},readonly",
-        "--mount", f"type=bind,source={project},target={checkout}",
-        "--workdir", checkout, "--entrypoint", command,
-        TOOLCHAIN, *arguments, stdout=sys.stderr,
+def proverb(compiler, project, *arguments):
+    return subprocess.run(
+        [compiler, *arguments], cwd=project, check=True, stdout=sys.stderr,
+        env={**os.environ, "CC": "/ambient-cc-must-not-be-used"},
     )
 
 
@@ -70,20 +60,28 @@ def reproduce(compiler, directory):
     pinned_compiler = directory / "proverb"
     shutil.copy2(compiler, pinned_compiler)
     compiler_digest = file_hash(pinned_compiler)
+    toolchain_file = (
+        'version = 1\n\n[toolchains.release]\n'
+        f'target = "{PLATFORM}"\nbackend = "c"\n'
+        f'compiler-sha256 = "sha256:{compiler_digest}"\n'
+        f'image = "{TOOLCHAIN}"\n'
+    )
 
     seed = directory / "seed"
     write_fixture(seed)
-    in_toolchain(pinned_compiler, seed, "/lock-source", COMPILER, "check", "--offline")
+    proverb(pinned_compiler, seed, "check", "--offline")
     lock = seed / "Proverb.lock"
     artifacts = []
-    for index, checkout in enumerate(("/work/repo", "/another/worktree/deeper/repo")):
-        project = directory / f"checkout-{index}"
+    for checkout in ("work/repo", "another/worktree/deeper/repo"):
+        project = directory / checkout
         write_fixture(project)
         shutil.copyfile(lock, project / lock.name)
-        in_toolchain(
-            pinned_compiler, project, checkout, "/bin/sh", "-ec",
-            f"{COMPILER} build --frozen --backend c --profile release --output app\n./app",
+        (project / "Proverb.toolchain.toml").write_text(toolchain_file, encoding="utf-8")
+        proverb(
+            pinned_compiler, project, "build", "--frozen", "--toolchain", "release",
+            "--profile", "release", "--output", "app",
         )
+        subprocess.run([project / "app"], cwd=project, check=True)
         if (project / lock.name).read_bytes() != lock.read_bytes():
             raise ValueError(f"frozen build changed {checkout}/{lock.name}")
         artifacts.append((project / "app").read_bytes())

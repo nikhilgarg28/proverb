@@ -19,6 +19,7 @@ Aliases: b = build, c = check, r = run.
   --locked                    require an existing, sufficient Proverb.lock
   --offline                   resolve and build from available local sources
   --frozen                    combine --locked and --offline
+  --toolchain <name>          select a pinned Linux C toolchain for build or run
   -p, --package <name>         select a workspace package (repeatable)
   --workspace                 select every workspace package
   --lib / --bin <name>         select a manifest crate target
@@ -107,6 +108,7 @@ pub struct Options {
     pub locked: bool,
     pub offline: bool,
     pub refresh_sources: bool,
+    pub toolchain: Option<String>,
     pub packages: Vec<String>,
     pub workspace: bool,
     pub lib: bool,
@@ -154,6 +156,7 @@ impl Options {
             locked: false,
             offline: false,
             refresh_sources: false,
+            toolchain: None,
             packages: vec![],
             workspace: false,
             lib: false,
@@ -250,6 +253,12 @@ impl Options {
                 "-o" | "--output" => result.output = Some(value()?.into()),
                 "--std" => result.standard = Some(value()?.into()),
                 "--manifest-path" => result.manifest = Some(value()?.into()),
+                "--toolchain" => {
+                    let name = value()?;
+                    if name.is_empty() || result.toolchain.replace(name.into()).is_some() {
+                        return Err("--toolchain needs one record name".into());
+                    }
+                }
                 "-p" | "--package" => result.packages.push(value()?.into()),
                 "--workspace" => result.workspace = true,
                 "--lib" => result.lib = true,
@@ -295,6 +304,17 @@ impl Options {
         }
         if result.manifest.is_some() && (!result.paths.is_empty() || result.loose) {
             return Err("--manifest-path cannot be combined with loose source paths".into());
+        }
+        if result.toolchain.is_some() {
+            if mode == Mode::Check || result.core || result.loose || result.standard.is_some() {
+                return Err("--toolchain requires a manifest build or run with the built-in standard library".into());
+            }
+            if backend.is_some_and(|backend| backend != Backend::C)
+                || matches!(result.emit, Emit::Clif | Emit::LlvmIr)
+            {
+                return Err("--toolchain currently supports only the C backend".into());
+            }
+            backend = Some(Backend::C);
         }
         if result.core
             && (result.loose

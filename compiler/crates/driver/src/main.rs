@@ -7,6 +7,7 @@ mod package_graph;
 mod pipeline;
 mod testing;
 mod timings;
+mod toolchain;
 
 // The `proverb` command. So far it reads source and says what is wrong with
 // its syntax, its names and its types; each later stage of the compiler

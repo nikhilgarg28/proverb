@@ -12,13 +12,17 @@ use super::{
     sources::Sources,
 };
 use crate::build_options::Options;
-use crate::pipeline::{Failure, Result};
+use crate::{
+    pipeline::{Failure, Result},
+    toolchain::Toolchain,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub struct Resolution {
     pub inputs: BTreeSet<PathBuf>,
     pub cache_root: PathBuf,
+    pub toolchain: Option<Toolchain>,
     entry: PathBuf,
     members: BTreeMap<PathBuf, Member>,
     defaults: BTreeSet<PathBuf>,
@@ -176,6 +180,7 @@ impl Resolution {
                 || !options.default_features
                 || options.locked
                 || options.offline
+                || options.toolchain.is_some()
             {
                 return Err(bad(
                     Path::new("Proverb.toml"),
@@ -200,6 +205,11 @@ impl Resolution {
         let lock_root = root_manifest
             .parent()
             .expect("root manifest has a directory");
+        let toolchain = options
+            .toolchain
+            .as_deref()
+            .map(|name| Toolchain::load(lock_root, name, options))
+            .transpose()?;
         let cache_root = lock_root.join("target").join("proverb-cache");
         let lock = Lock::read(lock_root, &cache_root, options.locked)?;
         let workspace_data;
@@ -246,6 +256,7 @@ impl Resolution {
         patches.report_unused(chosen.values().filter_map(|source| source.patch.as_ref()));
         let mut inputs = BTreeSet::from([lock.path.clone()]);
         inputs.extend(workspace_path.map(Path::to_path_buf));
+        inputs.extend(toolchain.as_ref().map(|pin| pin.path.clone()));
         let mut members = BTreeMap::new();
         let mut snapshots = BTreeMap::new();
         for (path, metadata) in graph.packages {
@@ -262,6 +273,7 @@ impl Resolution {
         Ok(Some(Self {
             inputs,
             cache_root,
+            toolchain,
             entry,
             members,
             defaults,

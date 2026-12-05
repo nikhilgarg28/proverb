@@ -92,6 +92,30 @@ compilation and linking, separately from program execution. See the
 [CLI guide](compiler/crates/driver/README.md) for artifacts, profiles, failure
 handling and current limits. `typecheck` retains the name/type-only check.
 
+### Pinned Linux C builds
+
+Place `Proverb.toolchain.toml` beside your workspace manifest or standalone
+package manifest. Name your records under `toolchains` and select one with
+`proverb build --frozen --toolchain release`:
+
+```toml
+version = 1
+
+[toolchains.release]
+target = "linux/amd64"
+backend = "c"
+compiler-sha256 = "sha256:<SHA-256 of the proverb executable>"
+image = "docker.io/library/gcc@sha256:<Linux amd64 image digest>"
+```
+
+Prepare the image locally with `docker pull --platform linux/amd64 IMAGE`.
+The selected record uses the built-in standard library and runs the image's
+`/usr/local/bin/gcc` with no network and a fixed `SOURCE_DATE_EPOCH`. Only
+the C build's intermediate files are mounted. `Proverb.lock` still owns
+package source selection. See
+[`reproduce_linux_c.py`](.github/scripts/reproduce_linux_c.py) for an
+executable two-checkout example.
+
 ## Name
 
 A proverb is a short saying that is true. A checked contract is the same
