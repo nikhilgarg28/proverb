@@ -268,54 +268,6 @@ pub(crate) fn cycles(
             })
         }
     }
-    fn components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
-        let mut seen = vec![false; edges.len()];
-        let mut order = Vec::new();
-        for first in 0..edges.len() {
-            let mut stack = vec![(first, false)];
-            while let Some((node, done)) = stack.pop() {
-                if done {
-                    order.push(node);
-                    continue;
-                }
-                if seen[node] {
-                    continue;
-                }
-                seen[node] = true;
-                stack.push((node, true));
-                stack.extend(edges[node].iter().rev().map(|n| (*n, false)));
-            }
-        }
-        let mut reverse = vec![Vec::new(); edges.len()];
-        for (i, es) in edges.iter().enumerate() {
-            for &j in es {
-                reverse[j].push(i);
-            }
-        }
-        seen.fill(false);
-        let mut result = Vec::new();
-        for node in order.into_iter().rev() {
-            if seen[node] {
-                continue;
-            }
-            let mut group = Vec::new();
-            let mut stack = vec![node];
-            while let Some(i) = stack.pop() {
-                if seen[i] {
-                    continue;
-                }
-                seen[i] = true;
-                group.push(i);
-                stack.extend(&reverse[i]);
-            }
-            if group.len() > 1 || edges[node].contains(&node) {
-                group.sort_unstable();
-                result.push(group);
-            }
-        }
-        result.sort_by_key(|g| g[0]);
-        result
-    }
     fn cycle_path(edges: &[Vec<usize>], group: &[usize]) -> Vec<usize> {
         let first = group[0];
         let members: HashSet<_> = group.iter().copied().collect();
@@ -387,7 +339,7 @@ pub(crate) fn cycles(
             closed.definition(i);
         }
         let edges = closed.edges;
-        let groups = components(&edges);
+        let groups = proverb_core::generics::size_change::cyclic_components(&edges);
         if groups.is_empty() {
             continue;
         } // Generic/class-only provenance is not represented yet.

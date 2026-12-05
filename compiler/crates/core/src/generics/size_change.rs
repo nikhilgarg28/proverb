@@ -51,6 +51,57 @@ fn compose(arities: &[usize], first: &Edge, next: &Edge) -> Option<Edge> {
     })
 }
 
+/// Strongly connected components that contain a directed cycle, including a
+/// single vertex with a self edge. All destinations must be vertex indices.
+pub fn cyclic_components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut seen = vec![false; edges.len()];
+    let mut order = Vec::new();
+    for first in 0..edges.len() {
+        let mut stack = vec![(first, false)];
+        while let Some((node, done)) = stack.pop() {
+            if done {
+                order.push(node);
+                continue;
+            }
+            if seen[node] {
+                continue;
+            }
+            seen[node] = true;
+            stack.push((node, true));
+            stack.extend(edges[node].iter().rev().map(|n| (*n, false)));
+        }
+    }
+    let mut reverse = vec![Vec::new(); edges.len()];
+    for (i, es) in edges.iter().enumerate() {
+        for &j in es {
+            reverse[j].push(i);
+        }
+    }
+    seen.fill(false);
+    let mut result = Vec::new();
+    for node in order.into_iter().rev() {
+        if seen[node] {
+            continue;
+        }
+        let mut group = Vec::new();
+        let mut stack = vec![node];
+        while let Some(i) = stack.pop() {
+            if seen[i] {
+                continue;
+            }
+            seen[i] = true;
+            group.push(i);
+            stack.extend(&reverse[i]);
+        }
+        if group.len() > 1 || edges[node].contains(&node) {
+            group.sort_unstable();
+            result.push(group);
+        }
+    }
+    result.sort_by_key(|g| g[0]);
+    result
+}
+
 /// Every idempotent self graph must contain a strict diagonal. Looking only
 /// for a decrease on each original edge incorrectly accepts growth/reset and
 /// alternating branches with incompatible descending threads.
@@ -63,7 +114,36 @@ pub fn terminates(arities: &[usize], edges: &[Edge]) -> bool {
     }) {
         return false;
     }
-    let mut known: BTreeSet<Edge> = edges.iter().cloned().collect();
+    if edges.is_empty() {
+        return true;
+    }
+    // Every path from a vertex back to itself lies entirely inside its SCC.
+    // Edges between components cannot contribute an idempotent self graph.
+    let mut outgoing = vec![Vec::new(); arities.len()];
+    for edge in edges {
+        outgoing[edge.from].push(edge.to);
+    }
+    let groups = cyclic_components(&outgoing);
+    let mut membership = vec![None; arities.len()];
+    for (id, nodes) in groups.iter().enumerate() {
+        for &node in nodes {
+            membership[node] = Some(id);
+        }
+    }
+    let mut seeds = vec![BTreeSet::new(); groups.len()];
+    for edge in edges {
+        if let Some(id) = membership[edge.from]
+            && membership[edge.to] == Some(id)
+        {
+            seeds[id].insert(edge.clone());
+        }
+    }
+    seeds
+        .into_iter()
+        .all(|seed| component_terminates(arities, seed))
+}
+
+fn component_terminates(arities: &[usize], mut known: BTreeSet<Edge>) -> bool {
     let mut pending: VecDeque<Edge> = known.iter().cloned().collect();
     while let Some(edge) = pending.pop_front() {
         let mut new = Vec::new();
@@ -113,6 +193,26 @@ mod tests {
             matrix: matrix.to_vec(),
         }
     }
+    #[test]
+    fn splitting_components_preserves_the_full_closure_verdict() {
+        // All digraphs on three vertices, with several assignments of
+        // strict, weak, and missing descent on each present edge.
+        for mask in 0..512 {
+            for offset in 0..3 {
+                let edges: Vec<_> = (0..9)
+                    .filter(|bit| mask & (1 << bit) != 0)
+                    .map(|bit| e(bit / 3, bit % 3, &[[U, W, S][(bit + offset) % 3]]))
+                    .collect();
+                let full = component_terminates(&[1; 3], edges.iter().cloned().collect());
+                assert_eq!(
+                    terminates(&[1; 3], &edges),
+                    full,
+                    "mask {mask}, offset {offset}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn complete_cycles_not_local_decreases() {
         assert!(terminates(&[2], &[e(0, 0, &[S, U, U, W])]));
