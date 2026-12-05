@@ -269,3 +269,14 @@ This fragment supports borrowed input and no output permissions. Source
 End still needs checked linear inputs and the bridge to a returned typed
 proof. Source Token operations, general permission signatures and
 reclaiming the executable owned loan remain open.
+
+### 2026-12-05, death fact at scoped End
+
+The two standard cleanup declarations now establish `Dead(k)` on
+consuming their `Alive(k)`. Both Core checkers validate the guarantee
+against the exact key of the consumed token. The model checks that the
+fact becomes available after End and rejects claims before End or for a
+different key. The fact erases with the cleanup operation. Source
+scoped lending still binds the key only within the scope. Turning an
+End event into a first-class proof for callers outside scoped cleanup
+remains part of the owned lending and permission-transfer work.

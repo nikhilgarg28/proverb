@@ -76,17 +76,19 @@ tracks the rest of the library.
 `r.deref_mut()` yields a mutable place, and `r.freeze()` consumes the
 exclusive reference and returns a shared one of the same lifetime.
 The updated referent stays in the owner's storage. The checker forgets
-stale facts about its original value. This source path supports scoped
-mutable lending. Pure logical functions can carry a proof of
-`Dead(k)` they already have. Owned lending, reclaiming and producing a
-death witness through a source resource step remain tracked in the
-lifetime task.
+stale facts about its original value. Scoped cleanup consumes `Alive(k)`
+and establishes `Dead(k)` for the same key while the place is still held.
+Pure logical functions can carry a proof of `Dead(k)` they receive. Owned
+lending, reclaiming and returning a first-class death proof remain tracked
+in the lifetime task.
 
 `std::perm::Resource` lets a source implementation prove the laws of its
 logical type, including `valid_empty`. Generic pure logical functions can
 call those laws through a `Resource` bound. `Loc<R>` retains its carrier
 type in logical signatures. Source token operations and permission wrappers
-still need integration with these witnesses.
+still need integration with these witnesses. A source resource step with
+only borrowed `Alive` requirements erases at its call site. Its caller
+fixes each lifetime key before looking for a permission of the exact type.
 
 ## Type/numeric reconciliation status
 

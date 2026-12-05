@@ -467,6 +467,7 @@ private def genericSharedLifetime (wrongKey : Bool) : Program :=
 
 private inductive MutableScopeCase
   | write | sharedParent | aliasAnchor | staleProof | copyReference | freeze | rekeyFreeze
+  | afterDeath | beforeDeath | wrongDeathKey | falseEndContract
   deriving BEq
 
 private def mutableLifetime (test : MutableScopeCase) : Program :=
@@ -479,7 +480,9 @@ private def mutableLifetime (test : MutableScopeCase) : Program :=
     params := held, lresults := ["k"], ret := refTy, gives := [("alive",alive)] }
   let finish : FnDecl := {
     name := "scope_finish_mut", trusted := some "End", intrinsic := some .endMutableLifetime
-    params := held, lparams := ["k"], needs := [{name := "alive", mode := .val, ty := alive}] }
+    params := held, lparams := ["k"], needs := [{name := "alive", mode := .val, ty := alive}]
+    givesP := if [.afterDeath, .beforeDeath, .wrongDeathKey, .falseEndContract].contains test then
+      [deadLifetime (if test == .falseEndContract then .const "other" else key)] else [] }
   let openRef : FnDecl := {
     name := "open_ref_mut", trusted := some "Open", intrinsic := some .borrowMutableRef
     params := [{name := "r", mode := .mut, ty := refTy}], lparams := ["k"],
@@ -519,7 +522,10 @@ private def mutableLifetime (test : MutableScopeCase) : Program :=
         .assign (.loc "access") (.use (.nat 42)),
         .release "access"] ++ freezeBody ++ [
         .end_ "r",
+        if test == .beforeDeath then prove (deadLifetime (tv "key")) else .skip,
         letv "done" .unit (.call finish.name [.shr (.loc "anchor")] [.own "alive"] []),
+        if test == .afterDeath then prove (deadLifetime (tv "key"))
+        else if test == .wrongDeathKey then prove (deadLifetime (.const "other")) else .skip,
         .release "anchor", .release "parent",
         if test == .staleProof then prove (eq (tv "x") (.nat 5)) else .skip,
         .ret (mv (if test == .freeze then "read_back" else "x")) []])) }] }
@@ -799,6 +805,14 @@ def tests : List Test := ([32,64].flatMap fun width => [
     accept := true, prog := mutableLifetime .freeze, run := some (.returned "42") },
   { name := "freezing cannot change a lifetime key", rule := "life.one-lifetime",
     accept := false, prog := mutableLifetime .rekeyFreeze },
+  { name := "ending the scope establishes death of its own key", rule := "life.rules",
+    accept := true, prog := mutableLifetime .afterDeath, run := some (.returned "42") },
+  { name := "a live scope cannot establish death of its key", rule := "life.rules",
+    accept := false, prog := mutableLifetime .beforeDeath },
+  { name := "ending one scope does not establish death of another key", rule := "life.rules",
+    accept := false, prog := mutableLifetime .wrongDeathKey },
+  { name := "the End binding cannot claim death of a different key", rule := "life.rules",
+    accept := false, prog := mutableLifetime .falseEndContract },
   { name := "a shared accessor reads a field of a non-Copy referent", rule := "life.alive-explicit",
     accept := true, prog := sharedAccessor true, run := some (.returned "42") },
   { name := "an accessor keeps the lifetime capability borrowed", rule := "core.check.hold", accept := false,

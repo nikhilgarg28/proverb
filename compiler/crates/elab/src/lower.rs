@@ -3510,7 +3510,10 @@ impl<'a> Lw<'a> {
             }
             let prop = item
                 .child(K::ProofType)
-                .and_then(first_expr)
+                .and_then(|proof| {
+                    first_expr(proof)
+                        .or_else(|| proof.child(K::PathType).filter(|p| self.is_dead(*p)))
+                })
                 .ok_or_else(|| ny(item.span(), "here", "a permission in a contract"))?;
             self.conjuncts(prop, out)?;
         }
@@ -3522,6 +3525,20 @@ impl<'a> Lw<'a> {
         call.kind() == K::CallExpr
             && first_expr(call).is_some_and(|target| {
                 crate::logic::capture_builtin(self.resolved, self.file, target) == Some("final")
+            })
+    }
+
+    fn is_dead(&self, node: Node<'_>) -> bool {
+        let path = match node.kind() {
+            K::PathType => Some(node),
+            K::CallExpr => first_expr(node).filter(|target| target.kind() == K::PathExpr),
+            _ => None,
+        };
+        path.and_then(|target| segments(target).last().copied())
+            .and_then(|name| self.def(name))
+            .is_some_and(|def| {
+                matches!(def, Def::Item(id)
+                if self.resolved.world.is_std_item(id, "lifetime", "Dead"))
             })
     }
 
@@ -3768,6 +3785,34 @@ impl<'a> Lw<'a> {
                     ));
                 }
                 Ok(Term::Var(format!("final {x}")))
+            }
+            K::PathType | K::CallExpr if self.is_dead(e) => {
+                let arguments = e
+                    .child(K::Args)
+                    .or_else(|| e.child(K::ValueArgs))
+                    .map(exprs)
+                    .unwrap_or_default();
+                let [key] = arguments.as_slice() else {
+                    return Err(ny(e.span(), "here", "Dead without one lifetime key"));
+                };
+                let parameter = segments(*key)
+                    .last()
+                    .and_then(|name| self.def(*name))
+                    .and_then(|def| match def {
+                        Def::Local(local) if key.kind() == K::PathExpr => {
+                            self.tys.parameters.iter().find(|parameter| {
+                                parameter.decl == local.decl
+                                    && parameter.opaque_index.is_some_and(|ty| {
+                                        self.resolved.world.is_std_item(ty, "lifetime", "Lifetime")
+                                    })
+                            })
+                        }
+                        _ => None,
+                    })
+                    .ok_or_else(|| ny(key.span(), "here", "Dead without a Lifetime parameter"))?;
+                Ok(proverb_core::intrinsics::dead_lifetime(Term::Var(
+                    parameter.name.clone(),
+                )))
             }
             K::PrefixExpr if self.operator(e) == "!" => {
                 let inner = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this `!`"))?;
