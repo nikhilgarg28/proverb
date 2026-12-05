@@ -4200,3 +4200,27 @@ fn a_failed_enum_guard_preserves_the_constructor_and_the_observed_guard() {
         assert!(diagnostics.contains(expected), "{diagnostics}");
     }
 }
+
+#[test]
+fn typed_requirements_are_checked_at_source_calls_and_available_at_entry() {
+    let source = include_str!("typed-call-requirement.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let reader = core.program.fns.iter().find(|f| f.name == "read").unwrap();
+    assert!(
+        reader
+            .typed_postcondition
+            .as_ref()
+            .unwrap()
+            .requirement
+            .is_some()
+    );
+    for invalid in [
+        source.replace("read(7)", "read(8)"),
+        source.replace("    x\n", "    8\n"),
+    ] {
+        let (_, diagnostics) = elaborate(&invalid);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}

@@ -1635,6 +1635,14 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     }) {
         return true;
     }
+    if decl.child(K::Needs).is_some_and(|needs| {
+        children(needs)
+            .iter()
+            .all(|item| item.child(K::ProofType).is_some())
+            && logical_use(needs)
+    }) {
+        return true;
+    }
     let Some(gives) = decl.child(K::Gives) else {
         return false;
     };
@@ -2357,6 +2365,27 @@ fn function(cx: &mut Context<'_>, decl: Node<'_>, name: String) -> Result<(Defin
     ))
 }
 
+fn contract_proposition(cx: &mut Context<'_>, clause: Node<'_>) -> Result<Term> {
+    let mut propositions = Vec::new();
+    for item in children(clause) {
+        if item.child(K::If).is_some() {
+            return Err(unsupported(item, "a conditional typed contract"));
+        }
+        let proof = item
+            .child(K::ProofType)
+            .ok_or_else(|| unsupported(item, "a permission in this typed contract"))?;
+        propositions.push(cx.expr(one(proof)?)?);
+    }
+    let proposition = propositions
+        .into_iter()
+        .reduce(|a, b| apps(c("And"), [a, b]))
+        .unwrap_or_else(|| c("True"));
+    if !cx.check(proposition.clone(), Term::Sort { level: 0 }) {
+        return Err(cx.mismatch(clause));
+    }
+    Ok(proposition)
+}
+
 fn postcondition(
     cx: &mut Context<'_>,
     decl: Node<'_>,
@@ -2432,8 +2461,13 @@ fn postcondition(
             .collect();
         proverb_core::runtime_model::model_type(Some(&cx.traits.model_program), &models, ty).ok()
     };
-    if decl.child(K::Needs).is_some() {
-        return Err(unsupported(decl, "a typed contract with requirements"));
+    if decl.child(K::Needs).is_some()
+        && (!generic.is_empty() || f.trait_owner.is_some() || f.owner.is_some())
+    {
+        return Err(unsupported(
+            decl,
+            "this typed requirement with generic or member evidence",
+        ));
     }
     if core
         .params
@@ -2460,6 +2494,13 @@ fn postcondition(
     }
     let gives = decl.child(K::Gives).unwrap_or(decl);
     let mut post = if declaration_only {
+        let requirement = decl
+            .child(K::Needs)
+            .map(|needs| -> Result<Term> {
+                let proposition = contract_proposition(cx, needs)?;
+                Ok(cx.close(proposition, true))
+            })
+            .transpose()?;
         let result = decl
             .child(K::Ret)
             .and_then(|n| n.child(K::NamedRet))
@@ -2483,27 +2524,14 @@ fn postcondition(
             .ok_or_else(|| unsupported(result.unwrap_or(decl), "this runtime result snapshot"))?;
         cx.parameters
             .push((result.map_or(u32::MAX, |n| n.index()), result_ty));
-        let mut propositions = vec![];
-        for item in decl.child(K::Gives).map(children).unwrap_or_default() {
-            if item.child(K::If).is_some() {
-                return Err(unsupported(item, "a conditional typed contract"));
-            }
-            let prop = item
-                .child(K::ProofType)
-                .ok_or_else(|| unsupported(item, "a permission in this typed contract"))?;
-            propositions.push(cx.expr(one(prop)?)?);
-        }
-        let proposition = propositions
-            .into_iter()
-            .reduce(|a, b| apps(c("And"), [a, b]))
-            .unwrap_or_else(|| c("True"));
-        if !cx.check(proposition.clone(), Term::Sort { level: 0 }) {
-            return Err(cx.mismatch(gives));
-        }
+        let proposition = match decl.child(K::Gives) {
+            Some(clause) => contract_proposition(cx, clause)?,
+            None => c("True"),
+        };
         let condition = cx.close(proposition, true);
         cx.parameters.pop();
         TypedPostcondition {
-            requirement: None,
+            requirement,
             proof_arguments: None,
             evidence,
             models: generic.iter().map(|p| Ty::Param(p.name.clone())).collect(),
@@ -2545,7 +2573,23 @@ fn postcondition(
     let (_, goal) =
         proverb_core::typed_postcondition::obligation_in(program, core, &post, generic, bounds)
             .map_err(|_| unsupported(decl, "this runtime body in a typed postcondition"))?;
-    let proof = if let Some(sites) = proof_sites.filter(|sites| !sites.events.is_empty()) {
+    // A single return boundary has no intervening proof statements, lexical
+    // scopes or joins. Its complete certificate can use the derived goal directly.
+    let at_single_return = proof_sites.is_some_and(|sites| {
+        matches!(
+            sites.events.as_slice(),
+            [(_, crate::lower::ProofEvent::Return)]
+        )
+    });
+    let typed_requirements = post.requirement.is_some()
+        || program.fns.iter().any(|f| {
+            f.typed_postcondition
+                .as_ref()
+                .is_some_and(|p| p.requirement.is_some())
+        });
+    let proof = if let Some(sites) = proof_sites
+        .filter(|sites| !sites.events.is_empty() && !(at_single_return && typed_requirements))
+    {
         let points = sites
             .events
             .iter()
