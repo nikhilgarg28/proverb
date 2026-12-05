@@ -8,6 +8,7 @@ use proverb_resolve::ItemId;
 struct VariantPath<'a> {
     binds: Vec<String>,
     candidates: Vec<Candidate<'a>>,
+    keeps_whole_field: bool,
     inner: Option<Box<TagBranches<'a>>>,
 }
 
@@ -41,6 +42,7 @@ impl<'a> VariantPath<'a> {
             }
         } else {
             let prefix = VariantPath {
+                keeps_whole_field: !self.candidates.is_empty(),
                 candidates: std::mem::take(&mut self.candidates),
                 ..Default::default()
             };
@@ -64,6 +66,7 @@ impl<'a> VariantPath<'a> {
             let mut reached = false;
             for path in paths {
                 if path.open() {
+                    path.keeps_whole_field |= tag.is_none();
                     path.candidates.push(candidate);
                     reached = true;
                 }
@@ -448,16 +451,11 @@ impl<'a> Lw<'a> {
                 let slot = &path.binds[field];
                 let place = Place::Loc(slot.clone());
                 let subject = if move_contents {
-                    // Moving the field before a fallible guard would also consume
-                    // it on the path to a later arm. Commit the move only on a
-                    // tag whose unique remaining candidate is unconditional.
+                    // Candidates for this tag can inspect the same bound payload
+                    // across guards. A candidate for the whole field may need the
+                    // original enum on failure, so it cannot share an eager move.
                     for path in &paths {
-                        if !path.binds.is_empty()
-                            && !matches!(
-                                path.candidates.as_slice(),
-                                [Candidate { guard: None, .. }]
-                            )
-                        {
+                        if !path.binds.is_empty() && path.keeps_whole_field {
                             let guard = path.candidates.iter().find_map(|arm| arm.guard);
                             return Err(ny(
                                 guard.map_or(expr.span(), |g| g.span()),

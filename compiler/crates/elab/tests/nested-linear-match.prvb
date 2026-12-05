@@ -23,10 +23,26 @@ fn shadowed(x: Envelope<u32>, first: bool) -> u32 {
     }
 }
 
+fn matches(t: &Ticket, seat: u32) -> bool { t.seat == seat }
+
+fn choose(e: Envelope<Ticket>, seat: u32) -> Ticket {
+    match { e } {
+        Envelope::Item(Reading::Ready(t)) if matches(&t, seat) => {
+            let Ticket { seat: original } = t;
+            Ticket { seat: 10 }
+        },
+        Envelope::Item(Reading::Ready(next)) => next,
+        Envelope::Item(rest) => finish(rest),
+    }
+}
+
 fn main() -> u32 {
+    let Ticket { seat: failed } = choose(Envelope::Item(Reading::Ready(Ticket { seat: 7 })), 42);
+    let Ticket { seat: passed } = choose(Envelope::Item(Reading::Ready(Ticket { seat: 9 })), 9);
+    let Ticket { seat: later } = choose(Envelope::Item(Reading::Later(Ticket { seat: 11 })), 0);
     let Ticket { seat } = open(Envelope::Item(Reading::Ready(Ticket { seat: 42 })));
     let Ticket { seat: other } = open(Envelope::Item(Reading::Later(Ticket { seat: 7 })));
-    if other == 7 && shadowed(Envelope::Item(Reading::Ready(9)), false) == 2 &&
+    if failed == 7 && passed == 10 && later == 11 && other == 7 && shadowed(Envelope::Item(Reading::Ready(9)), false) == 2 &&
        shadowed(Envelope::Item(Reading::Ready(9)), true) == 1 &&
        shadowed(Envelope::Item(Reading::Later(7)), false) == 7 { seat } else { 0 }
 }

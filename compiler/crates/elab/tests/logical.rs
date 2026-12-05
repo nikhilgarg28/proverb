@@ -5423,14 +5423,11 @@ fn a_nested_value_binding_checks_the_actual_payload_and_guarded_copy_evidence() 
         "Container::Item(Reading::Value(n)) => n,",
         "Container::Item(Reading::Value(n)) if n == 0 => n, Container::Item(Reading::Value(m)) => m,",
     );
-    let (_, diagnostic) = elaborate(&format!("{inner}\n{guarded}"));
-    assert!(
-        diagnostic.contains("nested non-Copy enum payload across a guard"),
-        "{diagnostic}"
-    );
-    let (program, diagnostic) = elaborate(&format!("#[derive(Copy)] {inner}\n{guarded}"));
-    assert!(diagnostic.is_empty(), "{diagnostic}");
-    proverb_core::check_program(&program.program).unwrap();
+    for prefix in ["", "#[derive(Copy)] "] {
+        let (program, diagnostic) = elaborate(&format!("{prefix}{inner}\n{guarded}"));
+        assert!(diagnostic.is_empty(), "{diagnostic}");
+        proverb_core::check_program(&program.program).unwrap();
+    }
 }
 
 #[test]
@@ -5461,6 +5458,13 @@ fn a_nested_linear_match_transfers_its_payload_exactly_once() {
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
+    // Failure would still need the original Reading for finish(rest).
+    let (_, diagnostics) =
+        elaborate(&source.replace("Envelope::Item(Reading::Ready(next)) => next,", ""));
+    assert!(
+        diagnostics.contains("nested non-Copy enum payload across a guard"),
+        "{diagnostics}"
+    );
     let (bad, diagnostics) =
         elaborate(&source.replace("Ready(t)) => t,", "Ready(t)) => { let other = t; t },"));
     assert!(diagnostics.is_empty(), "{diagnostics}");
