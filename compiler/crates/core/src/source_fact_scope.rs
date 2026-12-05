@@ -2,7 +2,7 @@
 //! not serialized core syntax or evidence. The ordinary checker remains the
 //! admission boundary; source scopes only remove ambient proof availability.
 use crate::store::TermId;
-use crate::{Arm, Mode, Operand, Place, Stmt};
+use crate::{Arm, CaseAccess, Operand, Place, Stmt};
 
 /// Source declaration identity survives generic preparation and member aliases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -114,7 +114,7 @@ pub enum Code {
     Block(Vec<Code>),
     Ite(Operand, Box<Code>, Box<Code>),
     Case(Operand, Vec<Case>),
-    CasePlace(Mode, Place, Vec<Case>),
+    CasePlace(CaseAccess, Place, Vec<Case>),
     Loop(String, Box<Code>),
     Scope(u32, Box<Code>),
     Located(u32, Box<Code>),

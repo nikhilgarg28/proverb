@@ -966,6 +966,23 @@ def borrowedCaseDecl (env : Env) (s : Sym) (mode : Mode) (p : Place) : Chk EnumD
   let some d := Generics.enumInfo env.prog ty | err "a borrowed case requires an enum"
   return d
 
+/-- Decide ownership for this arm after selecting its tag. Value case operands
+were already evaluated. A place case may move the original only here. -/
+def enumArmState (env : Env) (s : Sym) (subject : Option (CaseAccess × Place))
+    (tag : String) (binds : List String) (fields : List Ty) : Chk Sym := do
+  match subject with
+  | some (.borrow _, _) =>
+      unless binds.isEmpty do err s!"borrowed case arm {tag}: payload aliases are not represented"
+      return s
+  | some (.moveBound, place) =>
+      if binds.isEmpty then return s
+      unless binds.length == fields.length do err s!"arm {tag}: wrong number of names"
+      let (_, _, moved) ← evalOp env s (.move place)
+      return moved
+  | none =>
+      unless binds.length == fields.length do err s!"arm {tag}: wrong number of names"
+      return s
+
 /-- The arm names of a `case`; an arm that binds names is not an arm of a
 branch on a bool. -/
 def armNames : Arms → List String
@@ -1177,12 +1194,12 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       | _ =>
           match Generics.enumInfo env.prog ty with
           | some d =>
-              let (outs, a1) ← checkArms env heads d .val [] arms s0 a
+              let (outs, a1) ← checkArms env heads d none [] arms s0 a
               joinAll env "case" outs a1
           | none => err "case on a value that is not an enum or a bool"
   | .casePlace mode p arms, s, a => do
-      let d ← borrowedCaseDecl env s mode p
-      let (outs, a1) ← checkArms env heads d mode [] arms s a
+      let d ← borrowedCaseDecl env s mode.inspection p
+      let (outs, a1) ← checkArms env heads d (some (mode,p)) [] arms s a
       joinAll env "case" outs a1
   | .loop l body, s, a => do
       -- First pass: find the locals the body changes.
@@ -1299,22 +1316,21 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       checkEnter env s a v x {call.signature with lparams := []} finish binds
 
 /-- Each declared variant must occur exactly once among the arms of a `case`. -/
-def checkArms (env : Env) (heads : List (String × Sym)) (d : EnumDecl) (mode : Mode) (seen : List String) :
+def checkArms (env : Env) (heads : List (String × Sym)) (d : EnumDecl) (subject : Option (CaseAccess × Place)) (seen : List String) :
     Arms → Sym → Aux → Chk (List Sym × Aux)
   | .nil, _, a => if seen.length == d.variants.length then pure ([], a) else err s!"case on {d.name}: a variant has no arm"
   | .cons v binds body rest, s, a => do
       let some tys := d.variants.lookup v | err s!"{d.name} has no variant {v}"
       if seen.contains v then err s!"case on {d.name}: duplicate arm {v}" else
-      if mode != .val && !binds.isEmpty then err s!"borrowed case arm {v}: payload aliases are not represented" else
-      if mode == .val && tys.length != binds.length then err s!"arm {v}: wrong number of names" else
+      let selected ← enumArmState env s subject v binds tys
       let rec bind : List String → List Ty → Sym → Aux → Sym × Aux
         | x :: xs, t :: ts, s, a =>
             let (tv, a') := freshT a
             bind xs ts { s with G := s.G ++ [(x, t, .flat (.whole tv))] } a'
         | _, _, s, a => (s, a)
-      let (s1, a1) := bind binds tys s a
+      let (s1, a1) := bind binds tys selected a
       let (r, a2) ← checkStmt env heads body s1 a1
-      let (others, a3) ← checkArms env heads d mode (v :: seen) rest s a2
+      let (others, a3) ← checkArms env heads d subject (v :: seen) rest s a2
       pure (r.toList ++ others, a3)
 
 /-- The arms of a branch on a bool whose value is `c`. -/

@@ -404,10 +404,14 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
             | some ([], body) => exec prog n body st
             | _ => stuck s!"no arm for {b}"
         | _ => stuck "branch on a value that is not a tag"
-    | .casePlace _ p arms => do
-        let .enum variant _ ← readPlace st p | stuck "borrowed case on a non-enum"
-        let some ([], body) := findArm arms variant | stuck s!"no tag-only arm for {variant}"
-        exec prog n body st
+    | .casePlace access p arms => do
+        let .enum variant fields ← readPlace st p | stuck "place case on a non-enum"
+        let some (names, body) := findArm arms variant | stuck s!"no arm for {variant}"
+        if names.isEmpty then exec prog n body st else
+          unless access == .moveBound && names.length == fields.length do stuck "invalid payload bindings for place case"
+          let st ← writePlace st p .empty
+          let slots := (names.zip fields).map fun (name, value) => (name, Slot.own value)
+          exec prog n body {st with stack := st.stack.modify st.cur fun frame => slots ++ frame}
     | .loop l body => do
         match ← exec prog n body st with
         | (.next, st1) => exec prog n (.loop l body) st1

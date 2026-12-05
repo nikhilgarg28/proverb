@@ -346,6 +346,18 @@ def loweringTests : List Test := [
           (.cons "Ok" [] .abort .nil)),
         .caseE (mv "r") (.cons "Ok" [] .abort (.cons "Err" ["kept"] (blk [.destruct "kept", .end_ "kept"]) .nil)),
         .ret (cp "seen") []]]} },
+  { name := "a selected enum arm transfers its linear payload", rule := "core.check.case", accept := true,
+    run := some (.returned "42"), prog := {
+      structs := [{name := "Ticket", fields := [], linear := true}],
+      enums := [{name := "Res", variants := [("Ok",[]),("Err",[Ticket])]}],
+      fns := [mainFn u32 [
+        letv "t" Ticket (.struct "Ticket" []), letv "r" Res (.enum "Res" "Err" [mv "t"]),
+        .casePlace .moveBound (.loc "r") (.cons "Ok" [] .abort (.cons "Err" ["t1"]
+          (blk [.destruct "t1", .end_ "t1", .ret (.nat 42) []]) .nil))]]} },
+  { name := "an enum payload move makes its parent unavailable", rule := "core.check.case", accept := false,
+    prog := prog u32 [letv "t" Ticket (call "mint" []), letv "r" Res (.enum "Res" "Err" [mv "t"]),
+      .casePlace .moveBound (.loc "r") (.cons "Ok" [] .abort (.cons "Err" ["t1"]
+        (.casePlace .shr (.loc "r") (.cons "Ok" [] .abort (.cons "Err" [] .abort .nil))) .nil))] },
   { name := "a borrowed enum case cannot bind a linear payload by value", rule := "core.check.case", accept := false,
     prog := prog u32 [letv "t" Ticket (.struct "Ticket" []), letv "r" Res (.enum "Res" "Err" [mv "t"]),
       .casePlace .shr (.loc "r") (.cons "Ok" [] .abort (.cons "Err" ["forged"] .abort .nil))] },

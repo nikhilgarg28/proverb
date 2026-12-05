@@ -176,12 +176,12 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
         unless (← state.operandType operand program) == state.resultType do throw "proof loop trace: return type mismatch"
         pure {goal := ← TypedPostcondition.returnGoal program state.models state.types state.locals state.finalNames inputs post operand}
       | subject@(.caseE ..) | subject@(.casePlace ..) => do
-        let some (operand,arms,borrowed) := EnumBranch.observation subject | throw "proof loop trace: missing case"
+        let some (operand,arms,access) := EnumBranch.observation subject | throw "proof loop trace: missing case"
         let ty ← state.operandType operand program
-        if borrowed || ty != .bool then
-          let branches ← EnumBranch.derive program state.models ty (← state.read operand program) arms borrowed
-          let consumed ← state.consume operand program
+        if access.isSome || ty != .bool then
+          let branches ← EnumBranch.derive program state.models ty (← state.read operand program) arms access
           let reports ← branches.mapM fun branch => do
+            let consumed ← state.consume (EnumBranch.branchOperand subject operand branch.names) program
             unless branch.names.all (fun name => (state.types.lookup name).isNone) do
               throw "proof loop trace: payload binding shadows an existing place"
             let count := branch.domains.length+1

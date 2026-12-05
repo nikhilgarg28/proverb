@@ -199,6 +199,17 @@ fn diagnoses_runtime_types_places_and_pointer_operations() {
         "unknown variant",
     );
     statement(
+        Stmt::CaseMove(
+            Place::Local(LocalId(3)),
+            vec![Arm {
+                variant: 0,
+                binds: vec![LocalId(0), LocalId(1)],
+                body: StmtId(0),
+            }],
+        ),
+        "case binding count differs from variant",
+    );
+    statement(
         Stmt::CasePlace(
             Place::Local(LocalId(3)),
             vec![Arm {

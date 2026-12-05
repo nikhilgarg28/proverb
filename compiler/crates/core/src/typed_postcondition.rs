@@ -659,11 +659,11 @@ impl Derivation<'_> {
                     trace,
                 );
             }
-            Stmt::CasePlace(_, place, arms) => {
+            Stmt::CasePlace(access, place, arms) => {
                 return self.enum_branches::<TRACE>(
                     locals,
                     inputs,
-                    enum_branches::Subject::Place(place),
+                    enum_branches::Subject::Place(*access, place),
                     arms,
                     rest,
                     trace,
@@ -753,6 +753,11 @@ impl Derivation<'_> {
             } else {
                 None
             };
+            if let Some(child) = &mut child
+                && let Some(moved) = subject.arm_move(branch.arm)
+            {
+                child.operand(&moved)?;
+            }
             for (index, (ty, domain)) in branch.types.iter().zip(&branch.domains).enumerate() {
                 let name = branch.arm.binds.get(index);
                 next = next.shifted()?;

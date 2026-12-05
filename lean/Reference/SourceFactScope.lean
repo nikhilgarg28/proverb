@@ -82,7 +82,7 @@ private partial def code (j raw : Json) : Except String Code := do
         let body ← code (← arm.getObjVal? "body") rawBody
         return (variant,binds,body)
       let cases := arms.foldr (fun (v,bs,body) rest => Cases.cons v bs body rest) .nil
-      if borrowed then return .casePlace (← ProofPlan.decodeMode a[0]!) (← ProofPlan.decodePlace a[1]!) cases
+      if borrowed then return .casePlace (← ProofPlan.decodeCaseAccess a[0]!) (← ProofPlan.decodePlace a[1]!) cases
       return .caseE (← ProofPlan.decodeOperand a[0]!) cases
   | ("Assert",operand) =>
       unless (← coreTag raw).1 == "Assert" do throw "invalid: assertion metadata does not match a core assertion"

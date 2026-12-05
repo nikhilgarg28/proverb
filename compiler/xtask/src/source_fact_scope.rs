@@ -371,6 +371,7 @@ fn source_core_cases(root: &Path) -> Result<Vec<ComparisonCase>, String> {
         "generic-enum-matches.prvb",
         "generic-enum-loops.prvb",
         "generic-enum-joins.prvb",
+        "enum-arm-move.prvb",
         "generic-bare-model-contracts.prvb",
         "generic-logical-if.prvb",
         "generic-logical-match.prvb",
@@ -431,10 +432,10 @@ fn source_core_cases(root: &Path) -> Result<Vec<ComparisonCase>, String> {
                 else {
                     return Err("source fixture did not emit a borrowed case".into());
                 };
-                *mode = if *mode == Mode::Shr {
-                    Mode::Mut
+                *mode = if *mode == proverb_core::CaseAccess::Borrow(Mode::Shr) {
+                    proverb_core::CaseAccess::Borrow(Mode::Mut)
                 } else {
-                    Mode::Shr
+                    proverb_core::CaseAccess::Borrow(Mode::Shr)
                 };
                 cases.push((
                     elaborated.program.clone(),

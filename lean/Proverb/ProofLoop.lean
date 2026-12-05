@@ -150,9 +150,10 @@ private def effects : Stmt → Except String Effects
       if exit == .normal then
         paths := mergeEffects paths (second.map fun (e,more) => (e,(names ++ more).eraseDups))
     return paths
-  | .casePlace _ _ arms => armEffects arms
+  | .casePlace .moveBound p arms => armEffects arms (some p)
+  | .casePlace _ _ arms => armEffects arms none
   | .caseE operand arms => do
-    let branches ← armEffects arms
+    let branches ← armEffects arms none
     let used ← consumed operand
     return branches.map fun (exit,names) => (exit,(used ++ names).eraseDups)
   | .loop label body => do
@@ -170,9 +171,15 @@ private def effects : Stmt → Except String Effects
       | .returned => paths := mergeEffects paths [(exit,(repeated ++ names).eraseDups)]
     return paths
   | _ => throw "proof loop: statement effects are not represented"
-private def armEffects : Arms → Except String Effects
-  | .nil => pure []
-  | .cons _ _ body rest => return mergeEffects (← effects body) (← armEffects rest)
+private def armEffects : Arms → Option Place → Except String Effects
+  | .nil, _ => pure []
+  | .cons _ names body rest, place => do
+    let mut paths ← effects body
+    if let some p := place then
+      unless names.isEmpty do
+        let used ← consumed (.move p)
+        paths := paths.map fun (exit,writes) => (exit,(used ++ writes).eraseDups)
+    return mergeEffects paths (← armEffects rest place)
 end
 
 /-- Carry exactly the entry places whose contents or availability can change
@@ -456,12 +463,12 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
       throw "proof loop: return has the wrong runtime type"
     TypedPostcondition.returnGoal program state.models state.types state.locals state.finalNames inputs post operand
   | subject@(.caseE ..) :: rest | subject@(.casePlace ..) :: rest => do
-    let some (operand,arms,borrowed) := EnumBranch.observation subject | throw "typed loop: missing case"
+    let some (operand,arms,access) := EnumBranch.observation subject | throw "typed loop: missing case"
     let ty ← state.operandType operand program
-    if borrowed || ty != .bool then
-      let branches ← EnumBranch.derive program state.models ty (← state.read operand program) arms borrowed
-      let consumed ← state.consume operand program
+    if access.isSome || ty != .bool then
+      let branches ← EnumBranch.derive program state.models ty (← state.read operand program) arms access
       let goals ← branches.mapM fun branch => do
+        let consumed ← state.consume (EnumBranch.branchOperand subject operand branch.names) program
         unless branch.names.all (fun name => (state.types.lookup name).isNone) do
           throw "proof loop: payload binding shadows an existing place"
         let count := branch.domains.length+1

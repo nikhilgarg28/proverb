@@ -626,9 +626,9 @@ impl<'a, 'p> Lower<'a, 'p> {
             c::Stmt::CaseE(_, arms) | c::Stmt::CasePlace(_, _, arms) => {
                 let (o, tag_place) = match s {
                     c::Stmt::CaseE(o, _) => (self.operand(o)?, None),
-                    c::Stmt::CasePlace(_, p, _) => {
+                    c::Stmt::CasePlace(access, p, _) => {
                         let place = self.place(p)?;
-                        (Operand::Read(place), Some(place))
+                        (Operand::Read(place), Some((*access, place)))
                     }
                     _ => unreachable!(),
                 };
@@ -701,7 +701,8 @@ impl<'a, 'p> Lower<'a, 'p> {
                     self.replay(e);
                 }
                 let case = match tag_place {
-                    Some(place) => Stmt::CasePlace(place, out),
+                    Some((c::CaseAccess::MoveBound, place)) => Stmt::CaseMove(place, out),
+                    Some((c::CaseAccess::Borrow(_), place)) => Stmt::CasePlace(place, out),
                     None => Stmt::Case(o, out),
                 };
                 (case, exit.is_some())

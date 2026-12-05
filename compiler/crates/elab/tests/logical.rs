@@ -4638,3 +4638,30 @@ fn tag_only_value_matches_preserve_places_and_check_access() {
     let error = proverb_core::check_program(&core.program).unwrap_err();
     assert!(error.contains("requires a whole place"), "{error}");
 }
+
+#[test]
+fn mixed_value_match_moves_only_in_the_binding_arm() {
+    let source = include_str!("enum-arm-move.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    assert!(
+        core.program
+            .generics
+            .functions
+            .iter()
+            .any(|f| f.definition.name == "choose" && f.definition.typed_postcondition.is_some())
+    );
+    proverb_core::check_program(&core.program).unwrap();
+
+    for invalid in [
+        source.replace("return Parcel::Keep(value);", "return p;"),
+        source.replace("prove(value === value);", "prove(p === p);"),
+        source.replace("return p;", "return Parcel<T>::Empty;"),
+    ] {
+        let (core, diagnostics) = elaborate(&invalid);
+        assert!(
+            !diagnostics.is_empty() || proverb_core::check_program(&core.program).is_err(),
+            "invalid mixed match was admitted: {invalid}"
+        );
+    }
+}

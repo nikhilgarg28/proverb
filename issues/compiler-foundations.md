@@ -74,3 +74,13 @@ A borrowed enum arm can now name the equation for the value observed at dispatch
 A trusted marker on a source body now preserves its typed requirements and guarantees. The caller must prove the requirement and the body must prove the guarantee. Only a bodyless trusted binding takes the separately validated intrinsic path. This fixes contract checking for existing marked functions and introduces no trusted proof site.
 
 A by-value match on an enum place now reads the tag when every arm binds no payload. This preserves a generic linear input across the match, even when an arm names the constructor proof. A value-producing scrutinee still evaluates exactly once. A moved place cannot be inspected, and binding a payload by value through a shared parameter still rejects. Mixed arms that move a place only on some paths, borrowed payload aliases and nested patterns remain open.
+
+Flat unguarded value matches can transfer a non-Copy enum place in a binding
+arm and keep it in another. Rust and Lean check the move on the selected
+arm, then apply their ordinary join and return checks. A constructor proof
+name does not move the subject. A generic source loop checks both retained
+and moved paths, including a rejected proof that reads the original after
+the move. Mixed guarded patterns, nested matches within patterns, and
+borrowed payload aliases remain open.
+Mixed matches with a named fieldless constructor retain their existing
+lowering pending [the fieldless constructor decision](nullary-enum-pattern-consumption.md).
