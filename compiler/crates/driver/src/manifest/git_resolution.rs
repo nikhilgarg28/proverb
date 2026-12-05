@@ -23,6 +23,12 @@ pub(super) struct Request {
     pub edge: Edge,
     pub features: Vec<String>,
     pub spec: Git,
+    pub host_binary: Option<String>,
+}
+
+// Private solver predicates are disjoint from user-declarable feature names.
+pub(super) fn target_request(binary: Option<&str>) -> String {
+    binary.map_or_else(|| "\0library".into(), |name| format!("\0binary:{name}"))
 }
 
 impl Request {
@@ -210,7 +216,14 @@ fn select_snapshot(
 }
 
 fn check_snapshot_features(request: &Request, metadata: &Metadata, path: &Path) -> Result<()> {
-    if !metadata.accepts(&request.features) {
+    if !metadata.accepts(request.host_binary.as_deref(), &[]) {
+        let message = request.host_binary.as_ref().map_or_else(
+            || "Git dependency has no library target".into(),
+            |name| format!("Git host tool has no binary target `{name}`"),
+        );
+        return Err(bad(path, message));
+    }
+    if !metadata.accepts(request.host_binary.as_deref(), &request.features) {
         return Err(bad(
             path,
             format!(
@@ -248,7 +261,15 @@ fn select_releases(
         indexes: BTreeMap::new(),
     };
     let mut demands = Vec::new();
-    for range in ranges {
+    let required: Vec<_> = ranges
+        .iter()
+        .map(|range| {
+            let mut names = range.request.features.clone();
+            names.push(target_request(range.request.host_binary.as_deref()));
+            names
+        })
+        .collect();
+    for (range, names) in ranges.iter().zip(&required) {
         let mut locked = None;
         if !options.refresh_sources
             && let Some((edge, prior)) = range.request.prior(lock)
@@ -286,9 +307,7 @@ fn select_releases(
                 };
                 if let Some(id) = candidate
                     && catalogue.candidates[id].source == prior.id()
-                    && range
-                        .request
-                        .features
+                    && names
                         .iter()
                         .all(|name| catalogue.candidates[id].features.contains(name))
                 {
@@ -298,7 +317,7 @@ fn select_releases(
         }
         demands.push(Demand {
             version: &range.requirement,
-            features: &range.request.features,
+            features: names,
             locked,
         });
     }
@@ -421,7 +440,7 @@ impl ReleaseCatalogue<'_> {
             version: release.version,
             source: metadata.lock_record.id(),
             description: release.tag,
-            features: metadata.feature_names(),
+            features: metadata.candidate_capabilities(),
             content: self
                 .sources
                 .record(&path)
@@ -471,9 +490,6 @@ impl ReleaseCatalogue<'_> {
                 format!("Git patch version must match `{assertion}`"),
             ));
         }
-        if !metadata.accepts(&[]) {
-            return Err(bad(&path, "patch candidate has no library target"));
-        }
         if let Some((prior, lock)) = expected
             && prior.source.is_some()
             && prior.id() == record.id()
@@ -499,7 +515,7 @@ impl ReleaseCatalogue<'_> {
             version,
             source,
             description: format!("patch {}", pin.label),
-            features: metadata.feature_names(),
+            features: metadata.candidate_capabilities(),
             content: record.checksum.clone(),
             patched: true,
         });
@@ -561,8 +577,5 @@ fn inspect(
         ));
     }
     let metadata = Metadata::candidate(&path, options, sources, Path::new(""))?;
-    if !metadata.accepts(&[]) {
-        return Err(bad(&path, "Git dependency has no library target"));
-    }
     Ok((path, metadata))
 }

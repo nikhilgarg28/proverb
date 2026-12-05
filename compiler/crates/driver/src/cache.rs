@@ -75,12 +75,13 @@ impl TargetCache {
         );
         encode(&mut hash, &units.len());
         for (unit, edges) in units.iter().zip(edges) {
+            let root = unit.root.source()?;
             // Use encoded path bytes to preserve all supported local path names.
             encode(
                 &mut hash,
                 &(
                     unit.manifest.as_os_str().as_encoded_bytes(),
-                    unit.root.as_os_str().as_encoded_bytes(),
+                    root.as_os_str().as_encoded_bytes(),
                     &unit.name,
                     unit.library,
                     unit.test_build,

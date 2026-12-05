@@ -116,6 +116,31 @@ package source selection. See
 [`reproduce_linux_c.py`](.github/scripts/reproduce_linux_c.py) for an
 executable two-checkout example.
 
+### Declaring host task dependencies
+
+`proverb update` resolves and locks tools declared by a package. A tool
+requirement names a binary target and uses a local or Git package source.
+An ordinary crate in the package can still be checked without executing
+the declared tool.
+
+```toml
+[[bin]]
+name = "generated"
+path = { task = "schema", output = "out/main.prvb" }
+
+[build.tasks.schema]
+tool = { path = "../schema-tool", bin = "generate" }
+args = ["schema.txt"]
+inputs = ["schema.txt"]
+env = ["LANGUAGE"]
+outputs = ["out/main.prvb"]
+```
+
+The driver validates generated target references during resolution. Checking
+or building a selected generated target requires an enforcing executor.
+The executor and its task I/O interface are a separate
+[decision](issues/host-task-execution.md).
+
 ## Name
 
 A proverb is a short saying that is true. A checked contract is the same
