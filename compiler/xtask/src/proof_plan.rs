@@ -145,9 +145,9 @@ fn generated(seed: usize) -> Value {
         code.push(Stmt::Drop(Place::Loc("comparison".into())));
         code.push(Stmt::End("comparison".into()));
     }
+    let place = |name: &str| Place::Loc(name.to_owned());
     if seed.is_multiple_of(4) {
         // Compare every boundary across a reborrow and its writebacks.
-        let place = |name: &str| Place::Loc(name.to_owned());
         code.extend([
             Stmt::Hold("outer".into(), proverb_core::Mode::Mut, place("current")),
             Stmt::Hold("inner".into(), proverb_core::Mode::Mut, place("outer")),
@@ -155,6 +155,14 @@ fn generated(seed: usize) -> Value {
             Stmt::Assign(place("inner"), RVal::Use(copy("input"))),
             Stmt::Release("inner".into()),
             Stmt::Release("outer".into()),
+        ]);
+    }
+    if seed % 4 == 1 {
+        code.extend([
+            Stmt::Hold("reader".into(), proverb_core::Mode::Shr, place("current")),
+            Stmt::Hold("other".into(), proverb_core::Mode::Shr, place("current")),
+            Stmt::Release("reader".into()),
+            Stmt::Release("other".into()),
         ]);
     }
     let invalid = seed.is_multiple_of(11);

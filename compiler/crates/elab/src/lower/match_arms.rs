@@ -100,6 +100,45 @@ impl<'a> Lw<'a> {
         Ok(())
     }
 
+    /// A binding of the whole borrowed subject is a lexical place alias. It
+    /// needs no discriminant, and its hold survives until the arm exits.
+    pub(super) fn irrefutable_borrow_arm(
+        &mut self,
+        expression: Node<'a>,
+        scrutinee: Node<'a>,
+        dst: Option<Place>,
+        returning: bool,
+    ) -> R<bool> {
+        let mut arms = expression.children().filter(|n| n.kind() == K::MatchArm);
+        let Some(arm) = arms.next() else {
+            return Ok(false);
+        };
+        if arm.child(K::If).is_some() || arm.child(K::Ident).is_some() {
+            return Ok(false);
+        }
+        let Some(pattern) = arm.child(K::IdentPat) else {
+            return Ok(false);
+        };
+        if crate::pattern_binding(self.resolved, self.file, pattern).is_none() {
+            return Ok(false);
+        }
+        for later in arms {
+            reject_unvisited_proofs(self.resolved, self.checked, self.body, self.file, &[later])?;
+        }
+        let body =
+            first_expr(arm).ok_or_else(|| ny(arm.span(), "expected a body", "this match arm"))?;
+        self.open();
+        self.bind_alias(pattern, scrutinee)?;
+        let (result, ended) = self.match_result(body, dst, returning)?;
+        self.emit(result);
+        if !ended {
+            self.release(self.scopes.len(), last_token(arm), true)?;
+        }
+        let block = self.end_branch(ended);
+        self.emit(block);
+        Ok(true)
+    }
+
     fn owned_scalar_binding(&self, scrutinee: Node<'_>, pattern: Node<'_>) -> bool {
         scrutinee.kind() != K::RefExpr
             && crate::pattern_binding(self.resolved, self.file, pattern).is_some()
@@ -431,7 +470,17 @@ impl<'a> Lw<'a> {
         returning: bool,
     ) -> R<(Stmt, bool)> {
         if !returning {
-            return self.branch(body, dst);
+            if self.proof_root.is_none() || body.kind() == K::Block {
+                return self.branch(body, dst);
+            }
+            // A single expression is still an arm. Its unnamed call facts
+            // leave scope even if dispatch has only one possible successor.
+            self.open();
+            let entered = self.proof_enter(body)?;
+            let (result, ended) = self.branch(body, dst)?;
+            self.emit(result);
+            self.proof_leave(body, entered, ended)?;
+            return Ok((self.close(ended), ended));
         }
         self.open();
         self.return_expr(body)?;

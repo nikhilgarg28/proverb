@@ -435,7 +435,7 @@ impl Engine<'_> {
                         && !state
                             .locals
                             .get(name)
-                            .is_some_and(|l| matches!(l.origin, LocalOrigin::SharedPayload))
+                            .is_some_and(|l| matches!(l.origin, LocalOrigin::SharedHold))
                     {
                         return Err("typed release requires a selected shared payload".into());
                     }

@@ -256,9 +256,11 @@ impl Trace {
                     self.unavailable.remove(name);
                 }
             }
-            Stmt::Hold(alias, crate::Mode::Mut, Place::Loc(parent)) => {
+            Stmt::Hold(alias, mode @ (crate::Mode::Mut | crate::Mode::Shr), Place::Loc(parent)) => {
                 self.read(parent)?;
-                self.remove(parent);
+                if *mode == crate::Mode::Mut {
+                    self.remove(parent);
+                }
                 self.readable.insert(alias.clone());
                 self.unavailable.remove(alias);
             }

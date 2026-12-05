@@ -323,13 +323,16 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
   | .drop (.loc x) :: rest => do
     if (locals.lookup x).isNone then throw "typed postcondition: undeclared disposed local"
     body holds finalNames p context models evidence types ((x,none)::locals.filter (fun p => p.1 != x)) inputs post rest
-  | .hold alias .mut (.loc parent) :: rest => do
+  | .hold alias mode (.loc parent) :: rest => do
+    if mode == .val then throw "typed hold requires a borrow mode"
     if (types.lookup alias).isSome then throw "typed hold shadows an existing place"
     let ty ← operandType types (.copy (.loc parent)) p models
     let current ← value locals (.copy (.loc parent)) p models types
-    let next := (alias,some current)::(parent,none)::locals.filter (fun b => b.1 != parent)
-    body {holds with parents := (alias,parent)::holds.parents} finalNames p context models evidence
-      ((alias,ty)::types) next inputs post rest
+    let (active, remaining) := if mode == .mut then
+      ({holds with parents := (alias,parent)::holds.parents}, (parent,none)::locals.filter (fun b => b.1 != parent))
+      else ({holds with shared := alias::holds.shared}, locals)
+    body active finalNames p context models evidence ((alias,ty)::types)
+      ((alias,some current)::remaining) inputs post rest
   | .release x :: rest => do
     if let some parent := holds.parents.lookup x then
       let current ← value locals (.copy (.loc x)) p models types
@@ -502,7 +505,7 @@ structure LocalModel where
   deriving BEq, Repr, Inhabited
 structure PointState where
   exclusiveParents : List (String × String) := []
-  sharedPayloads : List String := []
+  sharedHolds : List String := []
   telescope : List PlanBinder
   models : Models
   evidence : Evidence
@@ -668,13 +671,15 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
       | .drop (.loc x) => do
         if (s.locals.find? (·.name == x)).isNone then throw "proof-site plan: undeclared disposed local"
         after (s.assign x none) post
-      | .hold alias .mut (.loc parent) => do
+      | .hold alias mode (.loc parent) => do
+        if mode == .val then throw "proof-site plan: invalid hold mode"
         if (s.types.lookup alias).isSome then throw "proof-site plan: duplicate hold"
         let current ← s.capture parent
         let ty ← operandType s.types (.copy (.loc parent)) p s.models
-        let next := s.assign parent none
+        let next := if mode == .mut then
+          {s.assign parent none with exclusiveParents := (alias,parent)::s.exclusiveParents}
+          else {s with sharedHolds := alias::s.sharedHolds}
         after {next with
-          exclusiveParents := (alias,parent)::s.exclusiveParents
           locals := {name := alias, ty, value := some current}::next.locals
           readable := alias::next.readable} post
       | .release x => do
@@ -685,9 +690,9 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
             locals := next.locals.filter (·.name != x)
             readable := next.readable.erase x} post
         else
-          unless s.sharedPayloads.contains x do throw "typed release requires an active hold"
-          after {s with sharedPayloads := s.sharedPayloads.erase x, locals := s.locals.filter (·.name != x), readable := s.readable.erase x} post
-      | .end_ x => after {s with sharedPayloads := s.sharedPayloads.erase x, locals := s.locals.filter (·.name != x),readable := s.readable.filter (· != x)} post
+          unless s.sharedHolds.contains x do throw "typed release requires an active hold"
+          after {s with sharedHolds := s.sharedHolds.erase x, locals := s.locals.filter (·.name != x), readable := s.readable.erase x} post
+      | .end_ x => after {s with sharedHolds := s.sharedHolds.erase x, locals := s.locals.filter (·.name != x),readable := s.readable.filter (· != x)} post
       | .eliminateFalse => pure (.goal (.constant "False" []))
       | .ret o [] => do
         discard <| consumeOperand p s o
@@ -703,7 +708,7 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
             let consumed ← consumeOperand p s (EnumBranch.branchOperand subject operand branch.names)
             unless branch.names.all (fun name => (s.types.lookup name).isNone) do
               throw "proof-control plan: payload binding shadows an existing place"
-            let mut state := if access == some .shareBound then {consumed with sharedPayloads := branch.names ++ consumed.sharedPayloads} else consumed
+            let mut state := if access == some .shareBound then {consumed with sharedHolds := branch.names ++ consumed.sharedHolds} else consumed
             let mut binders := []
             for ((ty,domain),i) in (branch.types.zip branch.domains).zipIdx do
               let name := branch.names[i]?

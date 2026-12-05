@@ -566,6 +566,7 @@ fn a_nested_linear_match_preserves_the_whole_value_on_its_fallback() {
 #[test]
 fn scalar_match_arms_bind_the_captured_value() {
     assert_source_returns_42(include_str!("../../elab/tests/scalar-arm-bindings.prvb"));
+    assert_source_returns_42(include_str!("../../elab/tests/borrowed-match-binding.prvb"));
 }
 
 #[test]

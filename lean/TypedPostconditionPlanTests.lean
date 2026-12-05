@@ -29,6 +29,17 @@ def main : IO Unit := do
   let env ← Lean.importModules #[{module := `Init}] {}
   let identity := TypedPostconditionLitmus.identity
   let post := identity.typedPostcondition.get!
+  let shares := [Stmt.hold "first" .shr (.loc "n"), .hold "second" .shr (.loc "n"),
+    .release "first", .release "second", .ret (.copy (.loc "n")) []]
+  let reader := {identity with body := some (blk shares)}
+  let sharedPlan ← checked (obligationPlan [reader] reader post)
+  let sharedGoal ← checked (obligation [reader] reader post)
+  assertThat "shared holds preserve the ordinary identity certificate"
+    (sharedPlan.plan.erase == sharedGoal.2 && (ProofKernel.check env {term := post.proof, type := sharedGoal.2}).isOk)
+  let afterFirst ← pointAt sharedPlan (path 2 shares.length) .after
+  assertThat "only the released shared alias stops being readable"
+    ((afterFirst.capture "n").toOption == some (.bound 0) &&
+     (afterFirst.capture "second").toOption == some (.bound 0) && !(afterFirst.capture "first").isOk)
   let writes := [Stmt.hold "outer" .mut (.loc "n"), .hold "inner" .mut (.loc "outer"),
     .drop (.loc "inner"), .assign (.loc "inner") (.use (.nat 42)),
     .release "inner", .release "outer", .ret (.copy (.loc "n")) []]
