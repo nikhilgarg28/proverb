@@ -65,6 +65,17 @@ private def mutableCall (written expected : Nat) (overwrite : Bool := false) : P
       proof := .lam n (.lam n (.lam (eq42 (.bound 1)) (.bound 0)))}}
   return {fns := [setter,main]}
 
+private def borrowedRequirement (argument key : Nat) (lend : Bool) : Program := Id.run do
+  let need (k : Nat) : Param := ⟨"ticket", .shr, .perm "Ticket" (.nat k)⟩
+  let contract := reader.typedPostcondition.map fun post => {post with requirement := some pre}
+  let checked := {reader with needs := [need 0], typedPostcondition := contract}
+  let loan := if lend then [LArg.shr "ticket"] else []
+  let client := {caller argument with name := "client", needs := [need key], body := some (blk [
+    .var "r" (.int 32), .assign (.loc "r") (.call "read" [.val (.nat argument)] loan []),
+    .ret (.copy (.loc "r")) []])}
+  let main : FnDecl := {name := "main",ret := .int 32,body := some (.ret (.nat 0) [])}
+  return {perms := [("Ticket",false)],fns := [checked,client,main]}
+
 def tests : List Litmus.Test := Id.run do
   let checked := {reader with typedPostcondition := reader.typedPostcondition.map fun p => {p with requirement := some pre}}
   let altered := {checked with body := some (.seq (.assign (.loc "x") (.use (.nat 8))) (.ret (.copy (.loc "x")) []))}
@@ -72,6 +83,14 @@ def tests : List Litmus.Test := Id.run do
   let untyped := {caller 8 with typedPostcondition := none}
   let independent : FnDecl := {name := "unrelated",ret := .int 32,body := some (.ret (.nat 19) [])}
   return [
+    {name := "borrowed ticket and typed proof both reach a direct call", rule := "core.check.call", accept := true,
+     prog := borrowedRequirement 7 0 true},
+    {name := "typed proof cannot replace a missing borrowed ticket", rule := "core.check.call", accept := false,
+     prog := borrowedRequirement 7 0 false},
+    {name := "typed proof cannot change the index of a borrowed ticket", rule := "core.check.call", accept := false,
+     prog := borrowedRequirement 7 1 true},
+    {name := "borrowing a ticket does not discharge the typed proof", rule := "core.check.call", accept := false,
+     prog := borrowedRequirement 8 0 true},
     {name := "caller uses the checked final model after a mutable call",rule := "fn.contract.final",accept := true,
      prog := mutableCall 42 42,run := some (.returned "42")},
     {name := "mutable contract rejects the wrong final store",rule := "fn.contract.final",accept := false,
