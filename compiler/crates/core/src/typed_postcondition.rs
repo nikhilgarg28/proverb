@@ -637,11 +637,17 @@ impl Derivation<'_> {
                     .requirement
                     .as_ref()
                     .map(|predicate| arguments.iter().cloned().fold(predicate.clone(), app));
-                if TRACE && required.is_some() {
-                    return Err(
-                        "typed requirements: call proof planning is not represented yet".into(),
-                    );
-                }
+                // A call's own result and guarantee enter only the right side
+                // of the conjunction. The requirement is proved in the caller.
+                let call_start = if TRACE && required.is_some() {
+                    let control = trace
+                        .as_ref()
+                        .and_then(|t| t.control.as_ref())
+                        .ok_or("typed call requirements need a conjunction in the proof plan")?;
+                    Some(control.steps.len())
+                } else {
+                    None
+                };
                 let arguments = arguments
                     .iter()
                     .map(|t| shift(t, 0))
@@ -681,8 +687,16 @@ impl Derivation<'_> {
                     &mut shifted(&next)?,
                     &inputs,
                     rest,
-                    trace,
+                    trace.as_deref_mut(),
                 )?;
+                if let (Some(start), Some(premise)) = (call_start, &required) {
+                    let control = trace.unwrap().control.as_mut().unwrap();
+                    let continuation = control.steps.split_off(start);
+                    control.steps.push(control::Step::Split(
+                        vec![control::Step::Goal(premise.clone())],
+                        continuation,
+                    ));
+                }
                 let continuation = pi(result_type, pi(guarantee, goal));
                 return Ok(match required {
                     Some(premise) => conjunction(premise, continuation),
@@ -1193,25 +1207,38 @@ fn obligation_scoped(
         .requirement
         .as_ref()
         .map(|pred| inputs.iter().cloned().fold(pred.clone(), app));
-    if trace.is_some() && entry_premise.is_some() {
-        return Err("typed requirements: entry proof planning is not represented yet".into());
-    }
     let goal = if let Some(trace) = trace.as_mut() {
         trace.start(scope.domains.iter().chain(&domains).cloned().collect());
         let code = match code {
             Stmt::Block(statements) => statements.iter().collect::<Vec<_>>(),
             _ => vec![code],
         };
-        derivation.body::<true>(&mut locals, &inputs, &code, Some(trace))?
-    } else if loops::contains_loop(code) {
-        loops::body(&derivation, function, locals, inputs, code)?
+        if let Some(premise) = entry_premise {
+            trace.intro(premise.clone(), control::Origin::EntryRequirement);
+            let inner_inputs = inputs
+                .iter()
+                .map(|t| shift(t, 0))
+                .collect::<Result<Vec<_>>>()?;
+            let goal = derivation.shifted()?.body::<true>(
+                &mut shifted(&locals)?,
+                &inner_inputs,
+                &code,
+                Some(trace),
+            )?;
+            pi(premise, goal)
+        } else {
+            derivation.body::<true>(&mut locals, &inputs, &code, Some(trace))?
+        }
     } else {
-        derivation.body::<false>(&mut locals, &inputs, &[code], None)?
-    };
-    let goal = if let Some(premise) = entry_premise {
-        implies(premise, goal)?
-    } else {
-        goal
+        let goal = if loops::contains_loop(code) {
+            loops::body(&derivation, function, locals, inputs, code)?
+        } else {
+            derivation.body::<false>(&mut locals, &inputs, &[code], None)?
+        };
+        match entry_premise {
+            Some(premise) => implies(premise, goal)?,
+            None => goal,
+        }
     };
     let close = |term| {
         scope.close(

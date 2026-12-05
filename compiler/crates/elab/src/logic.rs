@@ -2487,23 +2487,7 @@ fn postcondition(
     let (_, goal) =
         proverb_core::typed_postcondition::obligation_in(program, core, &post, generic, bounds)
             .map_err(|_| unsupported(decl, "this runtime body in a typed postcondition"))?;
-    // A single return boundary has no intervening proof statements, lexical
-    // scopes or joins. Its complete certificate can use the derived goal directly.
-    let at_single_return = proof_sites.is_some_and(|sites| {
-        matches!(
-            sites.events.as_slice(),
-            [(_, crate::lower::ProofEvent::Return)]
-        )
-    });
-    let typed_requirements = post.requirement.is_some()
-        || program.fns.iter().any(|f| {
-            f.typed_postcondition
-                .as_ref()
-                .is_some_and(|p| p.requirement.is_some())
-        });
-    let proof = if let Some(sites) = proof_sites
-        .filter(|sites| !sites.events.is_empty() && !(at_single_return && typed_requirements))
-    {
+    let proof = if let Some(sites) = proof_sites.filter(|sites| !sites.events.is_empty()) {
         let points = sites
             .events
             .iter()

@@ -31,6 +31,7 @@ pub enum Origin {
         ordinal: usize,
     },
     CallResult(String),
+    EntryRequirement,
     CallGuarantee,
     ComparisonResult(String),
     ComparisonFacts,
@@ -576,6 +577,7 @@ impl SourceContext {
             rewrite.proof = shift(&rewrite.proof, 0)?;
         }
         let category = match binder.origin {
+            Origin::EntryRequirement => Some("requirement"),
             Origin::CallGuarantee => Some("call"),
             Origin::ComparisonFacts => Some("comparison"),
             Origin::BranchGuard(_) => Some("guard"),
