@@ -484,3 +484,9 @@ hold on an index permits that read through the held name. Using the
 original index local directly while exclusively held rejects, even if the
 array itself is freely accessible. A borrowed record field can supply an
 index. The runtime IR loads its integer value through the held address.
+
+Nested arms for the same constructor can share a moved non-Copy payload
+across guards. Each guard using the linear binding receives a shared hold,
+and the selected body takes ownership. A different constructor can retain
+its whole value. A guard followed by an arm that needs the same constructor
+whole still needs a borrowed projection before the ownership decision.
