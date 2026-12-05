@@ -1,5 +1,23 @@
 // Permissions (chapter 8 of the specification).
 //
-// Still to be written here: `Token`, the one primitive permission type, and
-// `Resource`. Until then the compiler finds these names here with no
-// declaration (`issues/compiler-reads-std.md`).
+use std::class::{Copy, Logical};
+use std::logical::Nat;
+
+pub trait Resource: Logical {
+    logic fn join(a: Self, b: Self) -> Self;
+    logic fn valid(a: Self) -> Prop;
+    logic fn empty() -> Self;
+
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a));
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c)));
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a);
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a));
+    logic fn valid_empty() -> @(Self::valid(Self::empty()));
+}
+
+#[derive(Logical, Copy)]
+pub struct Loc<R: ?Discard + Resource> { key: Nat }
+
+// Token and its resource steps still need source lowering.

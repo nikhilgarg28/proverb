@@ -15,7 +15,8 @@ names need no import is the table of `mod.prelude`.
 | `lifetime` | Opaque `Lifetime`, shared `Ref`, borrowed `Alive`, copy reads and shared accessors |
 | `ops` | `assert` |
 | `prim` | The methods of the integer types, one file per type |
-| `mem`, `alloc`, `vec`, `boxed`, `text`, `iter`, `hash`, `fmt`, `perm` | Nothing yet: a file that says what the module will declare |
+| `perm` | Checked laws for `Resource` and opaque resource locations |
+| `mem`, `alloc`, `vec`, `boxed`, `text`, `iter`, `hash`, `fmt` | Nothing yet: a file that says what the module will declare |
 
 `Ptr`, `size_of` and `align_of` in `mem` are declared by
 `mod.std.builtin`. What the other modules will declare waits on the
@@ -70,6 +71,12 @@ the capability and key. Use
 `proverb build --trust-report assumptions.json` to inspect the trusted
 declarations used by the build. The [lifetime task](../issues/std-lifetime-build.md)
 tracks the rest of the library.
+
+`std::perm::Resource` lets a source implementation prove the laws of its
+logical type, including `valid_empty`. Generic pure logical functions can
+call those laws through a `Resource` bound. `Loc<R>` retains its carrier
+type in logical signatures. Source token operations and permission wrappers
+still need integration with these witnesses.
 
 ## Type/numeric reconciliation status
 

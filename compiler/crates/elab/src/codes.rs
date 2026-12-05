@@ -17,6 +17,7 @@ pub const USED_MOVED: Code = Code(310);
 pub const PROOF_NOT_FOUND: Code = Code(312);
 pub const UNFOLD_ACCESS: Code = Code(319);
 pub const DISCARD_REQUIRED: Code = Code(320);
+pub const UNDETERMINED_NEED: Code = Code(321);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -35,6 +36,7 @@ pub const ALL: &[Code] = &[
     PROOF_NOT_FOUND,
     UNFOLD_ACCESS,
     DISCARD_REQUIRED,
+    UNDETERMINED_NEED,
 ];
 
 /// A construct elaboration does not cover yet. `what` names it in the

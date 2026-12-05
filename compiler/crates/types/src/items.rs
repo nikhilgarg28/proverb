@@ -971,6 +971,9 @@ fn logical_bound(reader: &Reader<'_>, mut def: Def) -> bool {
                 }
                 seen.push(id);
                 let it = reader.resolved.world.item(id);
+                if it.kind == ItemKind::Interface {
+                    return false;
+                }
                 if it.kind != ItemKind::Type {
                     return declared_class(reader, id).2;
                 }

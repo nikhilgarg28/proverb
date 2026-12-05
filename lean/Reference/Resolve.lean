@@ -359,6 +359,7 @@ def logicalType (w : World) (d : Def) : Bool :=
     ["Nat", "Int", "Prop", "Seq", "Set", "Lifetime", "AllocId", "Addr", "Loc", "Bool"].contains n
   | .item i =>
     let it := w.items[i]!
+    if it.kind == "TraitItem" then false else
     let f := w.files[it.file]!.src
     ((f.child it.node "Bounds").map fun bs => (f.nodes bs).any fun b =>
       (f.nodes b).any fun p => w.headerName it.file (headerSegments f p) == some (.builtin "class" "Logical")).getD false

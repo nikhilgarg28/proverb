@@ -1,0 +1,5 @@
+use std::lifetime::{Alive, Lifetime};
+fn touch<k: Lifetime>() needs(&Alive(k)) {}
+fn example() {
+    touch();
+}

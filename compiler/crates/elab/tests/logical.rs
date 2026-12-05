@@ -2,6 +2,104 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn source_resource_laws_are_checked_and_available_to_generic_code() {
+    let source = include_str!("resource-laws.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let definitions = &core.program.logical_definitions;
+    assert!(
+        definitions
+            .iter()
+            .any(|law| law.name == "$source logical concrete")
+    );
+    assert!(
+        definitions
+            .iter()
+            .any(|law| law.name.starts_with("$source logical witness"))
+    );
+
+    // Making valid false keeps the implication law provable from its proof
+    // parameter. The otherwise complete implementation fails just at empty.
+    let invalid = source
+        .lines()
+        .filter(|line| !line.starts_with("logic fn concrete()"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace("(0 === 0)", "(0 === 1)");
+    let (_, diagnostics) = elaborate(&invalid);
+    assert_eq!(diagnostics.matches("error[").count(), 1, "{diagnostics}");
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("Self::valid(Self::empty())"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn resource_locations_retain_their_carrier() {
+    let source = r#"
+        use std::perm::{Loc, Resource};
+        logic fn preserve<R: ?Discard + Resource, S: ?Discard + Resource>(slot: Loc<R>)
+            -> Loc<R> { slot }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let (_, diagnostics) = elaborate(&source.replace("-> Loc<R>", "-> Loc<S>"));
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+
+#[test]
+fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+        fn touch<k: Lifetime>() needs(&Alive(k)) {}
+        fn multiple<k: Lifetime>() needs(first: &Alive(k), &Alive(k), last: &Alive(k)) {
+            touch<k>();
+        }
+        fn example(n: u32) {
+            using (key, reference) = n.lend();
+            multiple<key>();
+        }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let caller = core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|f| f.definition.name == "multiple")
+        .unwrap();
+    let preferred = &caller.definition.needs[1].name;
+    let body = serde_json::to_value(&caller.definition.body)
+        .unwrap()
+        .to_string();
+    assert!(body.contains(&format!(r#""Shr":"{preferred}""#)), "{body}");
+
+    let (_, diagnostics) = elaborate(&source.replace("multiple<key>();", "multiple();"));
+    assert!(
+        diagnostics.contains("P0321") && diagnostics.contains("call does not fix the lifetime key"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn an_expected_result_cannot_choose_the_lifetime_in_needs() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime, Ref};
+        fn keep<k: Lifetime>() -> Ref<k, u32> needs(&Alive(k)) { keep<k>() }
+        fn caller<k: Lifetime>() -> Ref<k, u32> needs(&Alive(k)) { keep() }
+    "#;
+    let (_, diagnostics) = elaborate(source);
+    assert!(diagnostics.contains("P0321"), "{diagnostics}");
+    let (_, diagnostics) = elaborate(&source.replace("{ keep() }", "{ keep<k>() }"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+}
+
+#[test]
 fn runtime_lifetime_value_arguments_keep_their_binders() {
     let source = include_str!("runtime-lifetime-parameters.prvb");
     let (core, diagnostics) = elaborate(source);

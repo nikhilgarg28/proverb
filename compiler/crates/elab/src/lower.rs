@@ -2448,23 +2448,38 @@ impl<'a> Lw<'a> {
             return Ok(vec![]);
         };
         let signature = &self.checked.sigs.fns[target.0 as usize];
-        let applied = self.body.calls.get(&call.index()).ok_or_else(|| {
-            ny(
-                call.span(),
-                "called here",
-                "a lifetime permission without a determined key",
-            )
-        })?;
-        let (_, indices) = self
-            .tys
-            .arguments(&signature.generics, &applied.arguments)
-            .ok_or_else(|| {
-                ny(
+        let Some((_, indices)) = self
+            .body
+            .calls
+            .get(&call.index())
+            .filter(|_| {
+                needs.iter().all(|need| {
+                    let Some(key) = crate::permissions::lifetime_key(&need.ty) else {
+                        return false;
+                    };
+                    self.body
+                        .call_input_indices
+                        .get(&call.index())
+                        .is_some_and(|indices| {
+                            indices.iter().any(|&i| signature.generics[i].name == key)
+                        })
+                })
+            })
+            .and_then(|applied| self.tys.arguments(&signature.generics, &applied.arguments))
+        else {
+            return Err(Box::new(
+                Diagnostic::new(
+                    crate::codes::UNDETERMINED_NEED,
+                    format!(
+                        "cannot determine the lifetime that `{}` needs",
+                        signature.name
+                    ),
                     call.span(),
-                    "called here",
-                    "a lifetime permission without a determined key",
+                    "the call does not fix the lifetime key",
                 )
-            })?;
+                .help("write the lifetime as a generic argument"),
+            ));
+        };
         let subst = proverb_core::generics::substitute::Substitution {
             indices: crate::logical_parameters(&signature.generics)
                 .into_iter()
@@ -2483,22 +2498,27 @@ impl<'a> Lw<'a> {
             .iter()
             .map(|need| {
                 let expected = subst.ty(&need.ty);
-                let mut candidates = available
+                // Alive records only its key, so shared borrows of the same
+                // exact capability are interchangeable. Prefer the newest
+                // unnamed capability, including those introduced by scopes.
+                let in_scope = self
+                    .aliases
                     .iter()
-                    .filter(|token| token.ty == expected)
-                    .map(|token| &token.name)
-                    .chain(
-                        self.aliases
-                            .iter()
-                            .filter_map(|alias| alias.lifetime.as_ref())
-                            .filter(|scope| {
-                                proverb_core::intrinsics::alive(Term::Var(scope.key.clone()))
-                                    == expected
-                            })
-                            .map(|scope| &scope.token),
-                    );
-
-                let Some(candidate) = candidates.next() else {
+                    .rev()
+                    .filter_map(|alias| alias.lifetime.as_ref())
+                    .find(|scope| {
+                        proverb_core::intrinsics::alive(Term::Var(scope.key.clone())) == expected
+                    })
+                    .map(|scope| &scope.token);
+                let supplied = available.iter().rev().filter(|token| token.ty == expected);
+                let candidate = in_scope.or_else(|| {
+                    supplied
+                        .clone()
+                        .find(|token| token.name.starts_with("$alive "))
+                        .or_else(|| supplied.clone().next())
+                        .map(|token| &token.name)
+                });
+                let Some(candidate) = candidate else {
                     return Err(Box::new(Diagnostic::new(
                         crate::codes::PERMISSION_NOT_IN_SCOPE,
                         "this call needs an Alive permission for its lifetime",
@@ -2506,14 +2526,6 @@ impl<'a> Lw<'a> {
                         "no matching permission in scope",
                     )));
                 };
-                if candidates.next().is_some() {
-                    return Err(Box::new(Diagnostic::new(
-                        crate::codes::PERMISSION_NOT_IN_SCOPE,
-                        "more than one Alive permission matches this call",
-                        call.span(),
-                        "pass the required permission explicitly",
-                    )));
-                }
                 Ok(proverb_core::LArg::Shr(candidate.clone()))
             })
             .collect()

@@ -7,6 +7,7 @@ use std::collections::HashSet;
 pub(crate) struct Selection {
     pub functions: Vec<bool>,
     pub types: HashSet<ItemId>,
+    pub logical_traits: HashSet<ItemId>,
 }
 
 pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
@@ -14,6 +15,7 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
     let mut selected = Selection {
         functions: vec![false; sigs.fns.len()],
         types: HashSet::new(),
+        logical_traits: HashSet::new(),
     };
     if resolved.world.std.is_none() {
         return selected;
@@ -22,6 +24,9 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
     let mut observe =
         |file: FileId, def: Def, out: &mut Vec<FnId>| match def {
             Def::Item(id) if w.in_std(w.item(id).module) => {
+                if sigs.traits.contains_key(&id) && w.is_std_item(id, "perm", "Resource") {
+                    selected.logical_traits.insert(id);
+                }
                 if sigs.adts.get(&id).is_some_and(|a| {
                     a.logical || a.generics.iter().any(|p| p.opaque_index.is_some())
                 }) {

@@ -1,0 +1,8 @@
+error[P0321]: cannot determine the lifetime that `touch` needs
+ --> app/main.prvb:4:5
+  |
+4 |     touch();
+  |     ^^^^^^^ the call does not fix the lifetime key
+help: write the lifetime as a generic argument
+
+the core checker accepts the program
