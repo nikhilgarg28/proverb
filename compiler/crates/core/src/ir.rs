@@ -211,6 +211,12 @@ pub struct IArm {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub enum ICaseInput {
+    Value(IOperand),
+    Place(Mode, IPlace),
+}
+
+#[derive(Clone, Copy, Debug)]
 pub enum IStmt {
     UnpreparedInstance,
     Skip,
@@ -227,7 +233,7 @@ pub enum IStmt {
     Destruct(Name),
     Pack(Name),
     Ite(IOperand, StmtId, StmtId),
-    Case(IOperand, Run),
+    Case(ICaseInput, Run),
     Loop(Name, StmtId),
     Brk(Name),
     Cont(Name),
@@ -316,7 +322,7 @@ impl<'p> Lower<'_, 'p> {
                     .arms
                     .extend(self.lists.pending_arms.drain(base..));
                 IStmt::Case(
-                    o,
+                    ICaseInput::Value(o),
                     Run {
                         at,
                         len: arms.len() as u32,
@@ -558,6 +564,25 @@ impl<'p> Lower<'_, 'p> {
         StmtId(self.lists.stmts.len() as u32 - 1)
     }
 
+    fn case_arms(&mut self, arms: &'p [crate::syntax::Arm]) -> Run {
+        let base = self.lists.pending_arms.len();
+        for a in arms {
+            let arm = IArm {
+                variant: self.name(&a.variant),
+                binds: self.names(&a.binds),
+                body: self.stmt(&a.body),
+            };
+            self.lists.pending_arms.push(arm);
+        }
+        let at = self.lists.arms.len() as u32;
+        let lists = &mut *self.lists;
+        lists.arms.extend(lists.pending_arms.drain(base..));
+        Run {
+            at,
+            len: arms.len() as u32,
+        }
+    }
+
     pub fn stmt(&mut self, s: &'p Stmt) -> IStmt {
         match s {
             Stmt::Skip => IStmt::Skip,
@@ -597,27 +622,12 @@ impl<'p> Lower<'_, 'p> {
                 IStmt::Ite(o, self.place_stmt(t), self.place_stmt(e))
             }
             Stmt::CaseE(o, arms) => {
-                let o = self.operand(o);
-                let base = self.lists.pending_arms.len();
-                for a in arms {
-                    let arm = IArm {
-                        variant: self.name(&a.variant),
-                        binds: self.names(&a.binds),
-                        body: self.stmt(&a.body),
-                    };
-                    self.lists.pending_arms.push(arm);
-                }
-                let at = self.lists.arms.len() as u32;
-                let lists = &mut *self.lists;
-                lists.arms.extend(lists.pending_arms.drain(base..));
-                IStmt::Case(
-                    o,
-                    Run {
-                        at,
-                        len: arms.len() as u32,
-                    },
-                )
+                IStmt::Case(ICaseInput::Value(self.operand(o)), self.case_arms(arms))
             }
+            Stmt::CasePlace(mode, p, arms) => IStmt::Case(
+                ICaseInput::Place(*mode, self.place(p)),
+                self.case_arms(arms),
+            ),
             Stmt::Loop(l, b) => IStmt::Loop(self.name(l), self.place_stmt(b)),
             Stmt::Brk(l) => IStmt::Brk(self.name(l)),
             Stmt::Cont(l) => IStmt::Cont(self.name(l)),

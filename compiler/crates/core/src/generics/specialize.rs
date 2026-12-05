@@ -557,6 +557,17 @@ impl<'p> Builder<'p> {
             _ => r.clone(),
         })
     }
+    fn case_arms(&mut self, arms: &[Arm]) -> Result<Vec<Arm>> {
+        arms.iter()
+            .map(|a| {
+                Ok(Arm {
+                    body: self.statement(&a.body)?,
+                    ..a.clone()
+                })
+            })
+            .collect::<Result<_>>()
+    }
+
     fn statement(&mut self, s: &Stmt) -> Result<Stmt> {
         Ok(match s {
             Stmt::Block(ss) => Stmt::Block(
@@ -571,17 +582,10 @@ impl<'p> Builder<'p> {
                 Box::new(self.statement(a)?),
                 Box::new(self.statement(b)?),
             ),
-            Stmt::CaseE(o, arms) => Stmt::CaseE(
-                self.operand(o)?,
-                arms.iter()
-                    .map(|a| {
-                        Ok(Arm {
-                            body: self.statement(&a.body)?,
-                            ..a.clone()
-                        })
-                    })
-                    .collect::<Result<_>>()?,
-            ),
+            Stmt::CaseE(o, arms) => Stmt::CaseE(self.operand(o)?, self.case_arms(arms)?),
+            Stmt::CasePlace(mode, p, arms) => {
+                Stmt::CasePlace(*mode, p.clone(), self.case_arms(arms)?)
+            }
             Stmt::Loop(n, b) => Stmt::Loop(n.clone(), Box::new(self.statement(b)?)),
             Stmt::Ret(o, gs) => Stmt::Ret(self.operand(o)?, gs.clone()),
             Stmt::Assert(o) => Stmt::Assert(self.operand(o)?),

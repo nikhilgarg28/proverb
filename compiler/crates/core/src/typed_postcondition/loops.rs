@@ -15,7 +15,9 @@ pub fn contains_loop(code: &Stmt) -> bool {
         Stmt::Loop(..) => true,
         Stmt::Block(xs) => xs.iter().any(contains_loop),
         Stmt::Ite(_, a, b) => contains_loop(a) || contains_loop(b),
-        Stmt::CaseE(_, arms) => arms.iter().any(|arm| contains_loop(&arm.body)),
+        Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
+            arms.iter().any(|arm| contains_loop(&arm.body))
+        }
         _ => false,
     }
 }

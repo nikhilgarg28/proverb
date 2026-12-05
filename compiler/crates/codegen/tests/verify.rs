@@ -198,6 +198,17 @@ fn diagnoses_runtime_types_places_and_pointer_operations() {
         Stmt::Assign(Place::Local(LocalId(3)), Value::Enum(0, 1, vec![])),
         "unknown variant",
     );
+    statement(
+        Stmt::CasePlace(
+            Place::Local(LocalId(3)),
+            vec![Arm {
+                variant: 0,
+                binds: vec![LocalId(0)],
+                body: StmtId(0),
+            }],
+        ),
+        "case binding count differs from variant",
+    );
     statement(Stmt::Case(Operand::U32(1), vec![]), "case requires an enum");
     statement(
         Stmt::Case(Operand::Read(Place::Local(LocalId(3))), vec![]),
