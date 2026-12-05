@@ -1500,10 +1500,9 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     }
     let file = resolved.world.file(f.file);
     let decl = file.parsed.tree.node(f.node);
-    // Executable trusted bindings carry ordinary Core contracts. Their
-    // declaration identity and exact permitted propositions are checked
-    // separately before the bindings may supply any facts.
-    if decl.child(K::TrustedNote).is_some() {
+    // A bodyless trusted binding has a separately validated Core contract.
+    // A marked source body still establishes its own typed guarantees.
+    if decl.child(K::TrustedNote).is_some() && decl.child(K::Block).is_none() {
         return false;
     }
     let supports_typed_capture = decl.child(K::Needs).is_none()
