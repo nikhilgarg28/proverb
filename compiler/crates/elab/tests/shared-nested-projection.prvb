@@ -1,0 +1,17 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+enum Slot<T> { Empty, Full(T) }
+struct Packet<T> { slot: Slot<T> }
+struct Envelope<T> { packet: Packet<T> }
+fn read<k: Lifetime, T: Copy>(r: Ref<k, Envelope<T>>, fallback: &T) -> T
+    needs(&Alive(k))
+{
+    match &r.deref().packet.slot {
+        Slot::Empty => fallback,
+        Slot::Full(x) => x,
+    }
+}
+fn main() -> u32 {
+    let e = Envelope { packet: Packet { slot: Slot::Full(42u32) } };
+    using r = e.lend();
+    let miss = 7u32; read(r, &miss)
+}

@@ -19,6 +19,12 @@ pub(super) enum ProjectionOutputs {
     Hold(usize),
 }
 
+struct LayoutCallback {
+    body: c::Stmt,
+    modes: Vec<c::Mode>,
+    projected_outputs: Option<ProjectionOutputs>,
+}
+
 #[derive(Clone)]
 struct Operation {
     roots: Vec<usize>,
@@ -53,6 +59,7 @@ enum Control {
     Assert(c::Operand),
 }
 struct BorrowRecipe {
+    pointee: c::Ty,
     capture: String,
     target: c::CallTarget,
     mode: c::Mode,
@@ -741,6 +748,7 @@ impl Plan {
                         return Err(err("a shared accessor capture collides with a value slot"));
                     }
                     let recipe = BorrowRecipe {
+                        pointee: substitution.ty(&declaration.definition.ret),
                         capture: capture.clone(),
                         target: target.clone(),
                         mode: declaration
@@ -833,6 +841,7 @@ impl Plan {
             .iter()
             .find(|(n, _)| n == p.root())
             .map(|(_, t)| t.clone())
+            .or_else(|| self.borrows.get(p.root()).map(|b| b.pointee.clone()))
             .ok_or_else(|| err("unknown enum slot"))?;
         match p {
             c::Place::Loc(_) => Ok(ty),
@@ -903,9 +912,26 @@ impl Plan {
         {
             return Ok(Control::Primitive(body));
         }
+        self.layout_operation(&roots, |names| {
+            let (body, modes) = canonical(&body, names)?;
+            Ok(LayoutCallback {
+                body,
+                modes,
+                projected_outputs: None,
+            })
+        })
+    }
+
+    // A source accessor has no value slot. All callbacks reopen its captured
+    // reference, including callbacks that produce a subplace address.
+    fn layout_operation(
+        &mut self,
+        roots: &[String],
+        build: impl FnOnce(&[String]) -> Result<LayoutCallback>,
+    ) -> Result<Control> {
         let mut inputs = Vec::new();
         let mut borrows = Vec::new();
-        for root in &roots {
+        for root in roots {
             let input = if let Some(borrow) = self.borrows.get(root) {
                 borrows.push((root, borrow));
                 &borrow.capture
@@ -919,7 +945,11 @@ impl Plan {
         let ordinary = inputs.len();
         let mut names = inputs.clone();
         names.extend(borrows.iter().map(|(root, _)| (*root).clone()));
-        let (mut body, mut modes) = canonical(&body, &names)?;
+        let LayoutCallback {
+            mut body,
+            mut modes,
+            projected_outputs,
+        } = build(&names)?;
         modes.truncate(ordinary);
         if !borrows.is_empty() {
             let mut holds = Vec::new();
@@ -966,7 +996,7 @@ impl Plan {
             roots,
             modes,
             body,
-            projected_outputs: None,
+            projected_outputs,
         });
         Ok(Control::Operation(i))
     }
@@ -1013,7 +1043,9 @@ impl Plan {
                         .position(|(n, _)| n == name)
                         .ok_or_else(|| err(format!("missing dictionary hold slot {name}")))
                 };
-                if let c::Place::Loc(parent) = source {
+                if let c::Place::Loc(parent) = source
+                    && !self.borrows.contains_key(parent)
+                {
                     return Ok(Control::AliasSlot {
                         destination: slot(name)?,
                         source: slot(parent)?,
@@ -1021,25 +1053,23 @@ impl Plan {
                 }
                 let mut inputs = vec![name.clone()];
                 roots_place(source, &mut inputs);
-                let place = callback_place(source, &|n| {
-                    inputs
-                        .iter()
-                        .position(|input| input == n)
-                        .map(|i| format!("r{i}"))
-                        .ok_or_else(|| err("unknown hold callback input"))
-                })?;
-                let roots = inputs.iter().map(|n| slot(n)).collect::<Result<Vec<_>>>()?;
-                let mut modes = vec![c::Mode::Shr; roots.len()];
-                modes[0] = c::Mode::Mut;
-                modes[1] = *mode;
-                let op = self.operations.len();
-                self.operations.push(Operation {
-                    roots,
-                    modes,
-                    body: c::Stmt::Hold("$held place".into(), *mode, place),
-                    projected_outputs: Some(ProjectionOutputs::Hold(0)),
-                });
-                Control::Operation(op)
+                self.layout_operation(&inputs, |names| {
+                    let parameter = |n: &str| {
+                        names
+                            .iter()
+                            .position(|name| name == n)
+                            .ok_or_else(|| err("unknown hold callback input"))
+                    };
+                    let place = callback_place(source, &|n| Ok(format!("r{}", parameter(n)?)))?;
+                    let mut modes = vec![c::Mode::Shr; names.len()];
+                    modes[0] = c::Mode::Mut;
+                    modes[parameter(source.root())?] = *mode;
+                    Ok(LayoutCallback {
+                        body: c::Stmt::Hold("$held place".into(), *mode, place),
+                        modes,
+                        projected_outputs: Some(ProjectionOutputs::Hold(0)),
+                    })
+                })?
             }
             c::Stmt::HoldCallInstance(name, _, args, _, _) => {
                 let reference = match args.as_slice() {
@@ -1103,7 +1133,6 @@ impl Plan {
                 if self.slots.iter().any(|(n, _)| *n == tag) {
                     return Err(err("dictionary case slot collision"));
                 }
-                let tag_id = self.slots.len();
                 self.slots.push((tag.clone(), c::Ty::Int(32)));
                 let mut roots = vec![tag.clone()];
                 match s {
@@ -1118,93 +1147,86 @@ impl Plan {
                         }
                     }
                 }
-                // A layout callback extracts only the active payload and writes
-                // a branch ordinal. Each actual branch body is compiled once.
-                let rename = |n: &str| {
-                    roots
-                        .iter()
-                        .position(|r| r == n)
-                        .map(|i| format!("r{i}"))
-                        .ok_or_else(|| err("missing enum root"))
-                };
-                let read = |o: &c::Operand| -> Result<c::Operand> {
-                    Ok(match o {
-                        c::Operand::Bool(_) => o.clone(),
-                        c::Operand::Copy(c::Place::Loc(n)) | c::Operand::Move(c::Place::Loc(n)) => {
-                            c::Operand::Copy(c::Place::Loc(rename(n)?))
-                        }
-                        c::Operand::Copy(c::Place::Field(n, k))
-                        | c::Operand::Move(c::Place::Field(n, k)) => {
-                            c::Operand::Copy(c::Place::Field(rename(n)?, k.clone()))
-                        }
-                        _ => return Err(err("unsupported enum operand")),
-                    })
-                };
-                let mut modes = vec![c::Mode::Shr; roots.len()];
-                modes[0] = c::Mode::Mut;
-                let mut recipes = vec![];
-                let mut projected_outputs =
-                    matches!(s, c::Stmt::CasePlace(c::CaseAccess::ShareBound, ..)).then(Vec::new);
-                for (i, a) in arms.iter().enumerate() {
-                    let mut body = vec![c::Stmt::Assign(
-                        c::Place::Loc("r0".into()),
-                        c::RVal::Use(c::Operand::Nat(i as u64)),
-                    )];
-                    let mut binds = vec![];
-                    let mut outputs = Vec::new();
-                    for (j, n) in a.binds.iter().enumerate() {
-                        let bound = format!("$payload {i} {j}");
-                        binds.push(bound.clone());
-                        let parameter = roots.iter().position(|r| r == n).unwrap();
-                        modes[parameter] = c::Mode::Mut;
-                        if projected_outputs.is_some() {
-                            outputs.push(parameter);
-                        } else {
-                            body.push(c::Stmt::Assign(
-                                c::Place::Loc(rename(n)?),
-                                c::RVal::Use(c::Operand::Move(c::Place::Loc(bound))),
-                            ));
-                        }
-                    }
-                    if let Some(arms) = &mut projected_outputs {
-                        arms.push(outputs);
-                    }
-                    recipes.push(c::Arm {
-                        variant: a.variant.clone(),
-                        binds,
-                        body: c::Stmt::Block(body),
-                    });
-                }
-                let body = match s {
-                    c::Stmt::CaseE(o, _) => c::Stmt::CaseE(read(o)?, recipes),
-                    c::Stmt::CasePlace(access, p, _) => {
-                        // The checked source case determines which callback outputs receive fields.
-                        let c::Operand::Copy(place) = read(&c::Operand::Copy(p.clone()))? else {
-                            return Err(err("a borrowed case requires an enum place"));
-                        };
-                        c::Stmt::CasePlace(*access, place, recipes)
-                    }
-                    _ => unreachable!(),
-                };
-                let roots = roots
-                    .iter()
-                    .map(|n| {
-                        self.slots
+                let operation = self.layout_operation(&roots, |roots| {
+                    // A layout callback extracts only the active payload and writes
+                    // a branch ordinal. Each actual branch body is compiled once.
+                    let rename = |n: &str| {
+                        roots
                             .iter()
-                            .position(|(s, _)| s == n)
-                            .ok_or_else(|| err("unknown enum slot"))
+                            .position(|r| r == n)
+                            .map(|i| format!("r{i}"))
+                            .ok_or_else(|| err("missing enum root"))
+                    };
+                    let read = |o: &c::Operand| -> Result<c::Operand> {
+                        Ok(match o {
+                            c::Operand::Bool(_) => o.clone(),
+                            c::Operand::Copy(c::Place::Loc(n))
+                            | c::Operand::Move(c::Place::Loc(n)) => {
+                                c::Operand::Copy(c::Place::Loc(rename(n)?))
+                            }
+                            c::Operand::Copy(c::Place::Field(n, k))
+                            | c::Operand::Move(c::Place::Field(n, k)) => {
+                                c::Operand::Copy(c::Place::Field(rename(n)?, k.clone()))
+                            }
+                            _ => return Err(err("unsupported enum operand")),
+                        })
+                    };
+                    let mut modes = vec![c::Mode::Shr; roots.len()];
+                    modes[0] = c::Mode::Mut;
+                    let mut recipes = vec![];
+                    let mut projected_outputs =
+                        matches!(s, c::Stmt::CasePlace(c::CaseAccess::ShareBound, ..))
+                            .then(Vec::new);
+                    for (i, a) in arms.iter().enumerate() {
+                        let mut body = vec![c::Stmt::Assign(
+                            c::Place::Loc("r0".into()),
+                            c::RVal::Use(c::Operand::Nat(i as u64)),
+                        )];
+                        let mut binds = vec![];
+                        let mut outputs = Vec::new();
+                        for (j, n) in a.binds.iter().enumerate() {
+                            let bound = format!("$payload {i} {j}");
+                            binds.push(bound.clone());
+                            let parameter = roots.iter().position(|r| r == n).unwrap();
+                            modes[parameter] = c::Mode::Mut;
+                            if projected_outputs.is_some() {
+                                outputs.push(parameter);
+                            } else {
+                                body.push(c::Stmt::Assign(
+                                    c::Place::Loc(rename(n)?),
+                                    c::RVal::Use(c::Operand::Move(c::Place::Loc(bound))),
+                                ));
+                            }
+                        }
+                        if let Some(arms) = &mut projected_outputs {
+                            arms.push(outputs);
+                        }
+                        recipes.push(c::Arm {
+                            variant: a.variant.clone(),
+                            binds,
+                            body: c::Stmt::Block(body),
+                        });
+                    }
+                    let body = match s {
+                        c::Stmt::CaseE(o, _) => c::Stmt::CaseE(read(o)?, recipes),
+                        c::Stmt::CasePlace(access, p, _) => {
+                            // The checked source case determines which callback outputs receive fields.
+                            let c::Operand::Copy(place) = read(&c::Operand::Copy(p.clone()))?
+                            else {
+                                return Err(err("a borrowed case requires an enum place"));
+                            };
+                            c::Stmt::CasePlace(*access, place, recipes)
+                        }
+                        _ => unreachable!(),
+                    };
+                    Ok(LayoutCallback {
+                        body,
+                        modes,
+                        projected_outputs: projected_outputs.map(ProjectionOutputs::Case),
                     })
-                    .collect::<Result<Vec<_>>>()?;
-                debug_assert_eq!(roots[0], tag_id);
-                let op = self.operations.len();
-                self.operations.push(Operation {
-                    roots,
-                    modes,
-                    body,
-                    projected_outputs: projected_outputs.map(ProjectionOutputs::Case),
-                });
+                })?;
                 Control::Block(vec![
-                    Control::Operation(op),
+                    operation,
                     Control::Select(
                         tag,
                         arms.iter()

@@ -697,3 +697,13 @@ for truth, equality, natural order, conjunction and disjunction after
 reduction. Local facts or opaque definitions alone cannot supply that proof.
 An ordinary function call `by compute(n)` still resolves normally.
 Named linear arithmetic remains open.
+
+A nested field path rooted at a shared borrow can be matched without copying
+its intermediate records. For example, a generic function taking a
+`Ref<k, Envelope<T>>` and `&Alive(k)` can match
+`&r.deref().packet.slot` and read the active variant's payload. Development
+dictionary callbacks obtain the address from the captured accessor receiver.
+Both Core checkers reject a saved accessor call with its permission removed.
+The Lean reader now decodes direct and generic accessor holds. Returning
+the projected payload as a first-class reference with the original lifetime
+still requires a checked Project operation.

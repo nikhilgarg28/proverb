@@ -5899,3 +5899,17 @@ fn explicit_computation_uses_conversion_and_the_opened_definitions_only() {
         assert!(diagnostics.contains("by compute"), "{diagnostics}");
     }
 }
+
+#[test]
+fn borrowing_a_nested_enum_through_a_reference_requires_its_capability() {
+    let source = include_str!("shared-nested-projection.prvb");
+    let (good, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&good.program).unwrap();
+
+    let (_, diagnostics) = elaborate(&source.replace("needs(&Alive(k))", ""));
+    assert!(
+        !diagnostics.is_empty() && diagnostics.contains("Alive"),
+        "{diagnostics}"
+    );
+}
