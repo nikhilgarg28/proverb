@@ -464,6 +464,50 @@ fn standard_propositions_follow_resolved_families_and_check_their_helpers() {
 }
 
 #[test]
+fn standard_aggregate_selection_follows_field_types_and_constructor_owners() {
+    let app = "use std::boards::Packet as Envelope;
+        use std::cmp::Ordering;
+        fn value(p: Envelope) -> u32 { let reading = p.reading; reading.value }
+        fn direction() -> u32 {
+            match Ordering::Greater { Ordering::Less => 0, Ordering::Equal => 1, Ordering::Greater => 42 }
+        }";
+    let mut packages = proverb_resolve::with_std(PackageSource::from_example(app));
+    let std = packages.iter_mut().find(|p| p.standard).unwrap();
+    std.files.push((
+        "boards/types.prvb".into(),
+        "pub struct Sample<T> { pub value: T }
+         pub struct Packet { pub reading: Sample<u32> }
+         pub struct Unused { pub extra: Sample<u32> }"
+            .into(),
+    ));
+    let resolved = resolve(packages);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elab = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(elab.diags.is_empty(), "{}", elab.render(&resolved));
+    proverb_core::check_program(&elab.program).unwrap();
+    assert!(
+        !elab
+            .program
+            .structs
+            .iter()
+            .any(|s| s.name.ends_with("::Unused"))
+    );
+    let mut wrong = elab.program;
+    let packet = wrong
+        .structs
+        .iter_mut()
+        .find(|s| s.name == "std::boards::Packet")
+        .unwrap();
+    let proverb_core::Ty::Apply(_, arguments, _) = &mut packet.fields[0].1 else {
+        panic!("a Packet contains Sample<u32>");
+    };
+    arguments[0] = proverb_core::Ty::Bool;
+    assert!(proverb_core::check_program(&wrong).is_err());
+}
+
+#[test]
 fn declared_propositions_construct_and_match_checked_proofs() {
     let source = include_str!("generic-proposition-proofs.prvb");
     let (core, diagnostics) = elaborate(source);

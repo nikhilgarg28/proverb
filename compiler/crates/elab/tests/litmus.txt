@@ -210,7 +210,7 @@ types-param/linear-in-unmarked-param.reject.prvb: 1 left out
 types-param/param-used-twice.reject.prvb: 1 left out
 types-primitive/number-fixed-by-use.accept.prvb: core accepts
 types-primitive/unfixed-number-is-i32.accept.prvb: 1 left out
-values-alias/alias-as-accessor-result.accept.prvb: 3 left out
+values-alias/alias-as-accessor-result.accept.prvb: 2 left out
 values-alias/alias-index-frozen.accept.prvb: core accepts
 values-alias/alias-left-moved-out.reject.prvb: P0309
 values-alias/alias-read-keeps-root-readable.accept.prvb: 1 left out

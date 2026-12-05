@@ -494,6 +494,31 @@ fn explicit_models_execute_in_both_profiles_and_all_backends() {
     }
 }
 
+fn assert_source_returns_42(source: &str) {
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
+}
+
+#[test]
+fn standard_aggregates_keep_generic_field_types_across_both_profiles() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/standard-aggregate-fields.prvb"
+    ));
+}
+
 #[test]
 fn divergence_and_erased_proof_inputs_execute_in_both_profiles_and_all_backends() {
     for source in [
@@ -505,22 +530,7 @@ fn divergence_and_erased_proof_inputs_execute_in_both_profiles_and_all_backends(
         include_str!("../../elab/tests/transitive-proof-requirement.prvb"),
         include_str!("../../elab/tests/typed-model-final-requirements.prvb"),
     ] {
-        let resolved =
-            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-        let checked = proverb_types::check_with_locals(&resolved, 1);
-        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-        let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-        assert!(
-            elaborated.diags.is_empty(),
-            "{}",
-            elaborated.render(&resolved)
-        );
-        let profiles = ExecutionProfiles::new(&elaborated.program);
-        for (program, release) in profiles.cases() {
-            assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-            assert_eq!(run_native(program, release).unwrap(), "returns 42");
-        }
+        assert_source_returns_42(source);
     }
 }
 

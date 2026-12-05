@@ -163,3 +163,11 @@ types and predicates bring in the propositions and logical helper bodies
 they reference. The ordinary proposition and proof checks validate that
 closure. Sealed `Dead` follows the same selection rule. Unused library
 proofs are outside this compilation.
+
+Standard-library structs, enums and their variant constructors now select
+their resolved declarations, including field and payload type dependencies.
+An ordinary aggregate containing an applied generic type uses the same
+prepared type for its fields, enum payloads and local variables in Rust Core.
+A source fixture reads both kinds of payload in a generic function and
+dispatches on the shipped `std::cmp::Ordering`. Selecting std trait
+implementations and their supertrait evidence is still open.

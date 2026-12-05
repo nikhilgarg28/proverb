@@ -8,6 +8,7 @@ use crate::syntax::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Result<T> = std::result::Result<T, String>;
+#[derive(Clone)]
 pub(crate) struct Prepared {
     pub program: Program,
     pub abstract_types: Vec<TypeParameter>,
@@ -528,29 +529,53 @@ pub(crate) fn prepare(program: &Program) -> Result<Vec<Prepared>> {
         serde_json::to_value(program).map_err(|e| e.to_string())?,
         &mut names,
     );
-    let new_builder = || {
-        let mut prepared = program.clone();
-        prepared.generics = GenericDeclarations::default();
-        prepared.fns.clear();
-        Builder {
-            env: Environment::new(program),
-            out: Prepared {
-                program: prepared,
-                abstract_types: vec![],
-                discard_types: vec![],
-                shape_slots: BTreeMap::new(),
-                calls: vec![],
-                bodies: vec![],
-            },
-            names: names.clone(),
-            serial: 0,
-            shapes: vec![],
-            projections: vec![],
-        }
+    let mut prepared = program.clone();
+    prepared.generics = GenericDeclarations::default();
+    prepared.fns.clear();
+    let mut base = Builder {
+        env: Environment::new(program),
+        out: Prepared {
+            program: prepared,
+            abstract_types: vec![],
+            discard_types: vec![],
+            shape_slots: BTreeMap::new(),
+            calls: vec![],
+            bodies: vec![],
+        },
+        names,
+        serial: 0,
+        shapes: vec![],
+        projections: vec![],
     };
-    let mut b = new_builder();
     let scope = Scope::default();
     let rename = Substitution::default();
+    // A closed declaration can contain a generic application. Its field and
+    // every use of that field must refer to the same prepared shape.
+    for (i, decl) in program.structs.iter().enumerate() {
+        for (j, (_, ty)) in decl.fields.iter().enumerate() {
+            let ty = base.ty(&scope, &rename, ty)?;
+            base.out.program.structs[i].fields[j].1 = ty;
+        }
+    }
+    for (i, decl) in program.enums.iter().enumerate() {
+        for (j, (_, fields)) in decl.variants.iter().enumerate() {
+            for (k, ty) in fields.iter().enumerate() {
+                let ty = base.ty(&scope, &rename, ty)?;
+                base.out.program.enums[i].variants[j].1[k] = ty;
+            }
+        }
+    }
+    // Each abstract body starts with the same closed declarations and shape
+    // identities. Its abstract parameters and call evidence stay private.
+    let new_builder = || Builder {
+        env: Environment::new(program),
+        out: base.out.clone(),
+        names: base.names.clone(),
+        serial: base.serial,
+        shapes: base.shapes.clone(),
+        projections: base.projections.clone(),
+    };
+    let mut b = new_builder();
     for (index, f) in program.fns.iter().enumerate() {
         let mut f = b.signature(&scope, &rename, f)?;
         f.body = f
