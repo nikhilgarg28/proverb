@@ -1,0 +1,7 @@
+fn leaf(n: u32, h: @(n === 42)) -> u32 { n }
+fn outer(n: u32) -> u32 needs(@(n === 42)) { middle(n) }
+fn middle(n: u32) -> u32 needs(@(n === 42)) { through(n, true) }
+fn through(n: u32, done: bool) -> u32 needs(@(n === 42)) {
+    if done { leaf(n, _) } else { outer(n) }
+}
+fn main() -> u32 { outer(42) }
