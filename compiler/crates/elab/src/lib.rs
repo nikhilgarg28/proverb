@@ -1058,7 +1058,11 @@ fn run(
         });
     }
     'implementations: for (i, d) in sigs.impls.iter().enumerate() {
-        if unlowered_std(d.file) {
+        if unlowered_std(d.file)
+            && !source_std
+                .implementations
+                .contains(&proverb_types::ImplId(i as u32))
+        {
             continue;
         }
         let Some((interface, _)) = &d.interface else {

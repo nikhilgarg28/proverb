@@ -185,3 +185,12 @@ supplies its own signature and member guarantees. A wrong result in the
 package implementation rejects in Core. The optional-equality litmus still
 requires supertraits, Model and operator lowering. Selecting its actual std
 declarations exposes those unsupported forms.
+
+When a generic call needs a concrete std dictionary, type checking records
+the chosen source implementations, including dictionaries that discharge
+their bounds. Elaboration follows these declarations from reachable bodies
+and checks their methods. For example, Read for Wrap<Device> can use Raw for
+Device without compiling Raw for an unrelated type. Core independently
+resolves each requirement again. Removing the Raw implementation from saved
+Core rejects in both checkers. Qualified calls and inherited default method
+bodies follow the same checked source declarations.
