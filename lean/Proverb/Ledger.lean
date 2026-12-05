@@ -113,6 +113,21 @@ theorem validate_two {led : Ledger R} (h : Inv led) {l : Nat} {a b : R} {rest : 
   have : valid (join (join a b) (sum rest)) := by rw [assoc]; exact hv
   exact valid_part _ _ this
 
+/-- A wrapper proves agreement when equal contributions imply equal
+snapshots and a valid join of the two contributions also implies agreement.
+Only unequal contributions require evidence of two separate tokens. -/
+theorem borrowed_snapshot_agreement {S : Type} {x y : S}
+    {led : Ledger R} (h : Inv led) {l : Nat} {a b : R}
+    (same_piece : a = b → x = y)
+    (compatible : valid (join a b) → x = y)
+    (different : a ≠ b → ∃ rest, (led l).Perm (a :: b :: rest)) :
+    x = y := by
+  classical
+  by_cases same : a = b
+  · exact same_piece same
+  · obtain ⟨rest, pair⟩ := different same
+    exact compatible (validate_two h pair)
+
 /-- The invariant holds along any sequence of token rules. -/
 inductive Steps : Ledger R → Ledger R → Prop
   | refl (led : Ledger R) : Steps led led

@@ -23,6 +23,15 @@ pub(crate) fn alive_item(resolved: &Resolved, id: proverb_resolve::ItemId) -> bo
     resolved.world.is_std_item(id, "lifetime", "Alive")
 }
 
+pub(crate) fn lifetime_key(ty: &proverb_core::Ty) -> Option<&str> {
+    if let proverb_core::Ty::Perm(_, Term::App(_, key)) = ty
+        && let Term::Var(name) = &**key
+    {
+        return Some(name);
+    }
+    None
+}
+
 pub(crate) fn contract(
     resolved: &Resolved,
     signature: &FnSig,

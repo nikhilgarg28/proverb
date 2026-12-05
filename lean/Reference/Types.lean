@@ -683,8 +683,9 @@ def logicalBound (w : World) (d : RDef) (fuel : Nat) : Bool :=
     match w.locate key with
     | none => false
     | some (fi, n) =>
-      if hasClass w fi n "Logical" then true else
       let tf := w.files[fi]!
+      if tf.src.kind n == "TraitItem" then false else
+      if hasClass w fi n "Logical" then true else
       if tf.src.kind n != "TypeItem" then false else
       match tf.src.child n "PathType" with
       | none => false

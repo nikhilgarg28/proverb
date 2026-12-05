@@ -5,6 +5,7 @@ import Proverb.Litmus
 import Proverb.GenericLitmus
 import Proverb.TypedPostconditionLitmus
 import Proverb.Ledger
+import Proverb.LifetimeResource
 import Proverb.AuthSet
 import Proverb.Memory
 import Proverb.Fuzz

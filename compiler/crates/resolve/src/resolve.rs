@@ -510,6 +510,9 @@ impl<'w> R<'w> {
                 Def::Local(l) => l.kind == LocalKind::Generic,
                 Def::Item(id) => {
                     let it = self.w.item(id);
+                    if it.kind == ItemKind::Interface {
+                        continue;
+                    }
                     let f = self.w.file(it.file);
                     f.parsed.tree.node(it.node).child(Kind::Bounds).is_some_and(|bs| {
                         let mut r = Self::imported_file(self.w, it.file);

@@ -63,6 +63,16 @@ impl Context<'_> {
             return None;
         };
         let token = segment.child(K::Ident)?;
+        if let Some(Def::Item(id)) = resolved_at(self.resolved, self.file, token.index())
+            && self
+                .checked
+                .sigs
+                .adts
+                .get(&id)
+                .is_some_and(|adt| adt.logical)
+        {
+            return self.traits.receiver(self, annotation).ok();
+        }
         if !matches!(resolved_at(self.resolved, self.file, token.index()),
             Some(Def::Planned(i)) if proverb_resolve::names::PLANNED[i as usize].0 == "ModelOf")
         {

@@ -36,14 +36,25 @@ fn c(name: &str) -> Term {
 /// A copyable, opaque logical struct with one scalar field has the field's
 /// representation inside its checked type definition. Clients see a distinct
 /// opaque type, and source construction and projections require their own rules.
-pub(crate) fn opaque_type(resolved: &Resolved, adt: &proverb_types::AdtSig) -> Option<Definition> {
+pub(crate) fn opaque_type(
+    resolved: &Resolved,
+    sigs: &proverb_types::Sigs,
+    adt: &proverb_types::AdtSig,
+) -> Option<Definition> {
     let [field] = adt.fields.as_slice() else {
         return None;
     };
+    let location_family = resolved.world.is_std_item(adt.item, "perm", "Loc")
+        && adt.generics.len() == 1
+        && adt.generics[0].kind == proverb_types::GenericKind::Type
+        && matches!(adt.bounds.as_slice(), [bound]
+            if resolved.world.is_std_item(bound.interface, "perm", "Resource")
+                && sigs.interner.global_kind(bound.receiver) == proverb_types::Kind::Param(0)
+                && bound.arguments.is_empty());
     if !adt.logical
         || !adt.copy
         || adt.not_discard
-        || !adt.generics.is_empty()
+        || !adt.generics.is_empty() && !location_family
         || adt.foreign
         || adt.kind != proverb_types::AdtKind::Struct
         || field.vis != proverb_resolve::Vis::File
@@ -93,10 +104,21 @@ pub(crate) fn opaque_type(resolved: &Resolved, adt: &proverb_types::AdtSig) -> O
         "Int" => c("Int"),
         _ => return None,
     };
+    let universe = Term::Sort { level: 1 };
+    let (r#type, value) = if location_family {
+        // The erased carrier remains opaque. Resource arguments distinguish
+        // location types even though their private representation is shared.
+        (
+            pi(universe.clone(), universe.clone()),
+            lam(universe, representation),
+        )
+    } else {
+        (universe, representation)
+    };
     Some(Definition {
         name: format!("$source opaque type {}", adt.item.0),
-        r#type: Term::Sort { level: 1 },
-        value: representation,
+        r#type,
+        value,
         opaque_body: true,
     })
 }
@@ -887,6 +909,35 @@ impl<'a> Context<'a> {
                         resolved_at(self.resolved, self.file, token.index())
                     && let Some(name) = self.names.logical_types.get(&id)
                 {
+                    if self.resolved.world.is_std_item(id, "perm", "Loc") {
+                        if n.child(K::ValueArgs).is_some() {
+                            return Err(unsupported(n, "value arguments to a resource location"));
+                        }
+                        let arguments = last
+                            .and_then(|s| s.child(K::GenericArgs))
+                            .map(children)
+                            .unwrap_or_default();
+                        let [resource] = arguments.as_slice() else {
+                            return Err(unsupported(
+                                n,
+                                "a resource location without one resource type",
+                            ));
+                        };
+                        let resource = *resource;
+                        let receiver = self.traits.receiver(self, resource)?;
+                        let resource_trait = self
+                            .traits
+                            .interfaces
+                            .keys()
+                            .copied()
+                            .find(|id| self.resolved.world.is_std_item(*id, "perm", "Resource"))
+                            .ok_or_else(|| {
+                                unsupported(resource, "a location with no checked Resource bound")
+                            })?;
+                        self.traits
+                            .witness(self, &receiver, resource_trait, resource)?;
+                        return Ok(app(c(name), self.ty(resource)?));
+                    }
                     if n.child(K::ValueArgs).is_some()
                         || n.children().any(|s| s.child(K::GenericArgs).is_some())
                     {
@@ -896,6 +947,58 @@ impl<'a> Context<'a> {
                         ));
                     }
                     return Ok(c(name));
+                }
+                if let Some(segment) = last
+                    && Some(segment.index()) == n.child(K::PathSeg).map(|s| s.index())
+                    && let Some(token) = segment.child(K::SelfUpper)
+                    && let Some(scope) = self.scope()
+                    && let Some(interface) = scope.trait_owner.or_else(|| {
+                        let implementation = &self.checked.sigs.impls[scope.owner?.0 as usize];
+                        match implementation.interface.as_ref()?.0 {
+                            Def::Item(trait_id) => Some(trait_id),
+                            _ => None,
+                        }
+                    })
+                    && self
+                        .traits
+                        .interfaces
+                        .get(&interface)
+                        .is_some_and(|i| i.logical_carrier)
+                {
+                    let receiver = self.traits.receiver_token(self, token)?;
+                    return self
+                        .model(&receiver)
+                        .ok_or_else(|| unsupported(n, "this logical Self carrier type"));
+                }
+                if let Some(token) = last.and_then(|s| s.child(K::Ident))
+                    && let Some(Def::Item(id)) =
+                        resolved_at(self.resolved, self.file, token.index())
+                    && self.checked.sigs.adts.get(&id).is_some_and(|a| a.logical)
+                {
+                    let receiver = self.traits.receiver(self, n)?;
+                    self.model_requirements(&receiver, n)?;
+                    return self
+                        .model(&receiver)
+                        .ok_or_else(|| unsupported(n, "this logical data type"));
+                }
+                if let Some(token) = last.and_then(|s| s.child(K::Ident))
+                    && let Some(Def::Local(local)) =
+                        resolved_at(self.resolved, self.file, token.index())
+                    && let Some(scope) = self.scope()
+                    && let Some(index) = scope.generics.iter().position(|p| p.decl == local.decl)
+                    && scope.bounds.iter().any(|bound| {
+                        self.checked.sigs.interner.global_kind(bound.receiver)
+                            == proverb_types::Kind::Param(index as u32)
+                            && self
+                                .traits
+                                .interfaces
+                                .get(&bound.interface)
+                                .is_some_and(|i| i.logical_carrier)
+                    })
+                {
+                    return self
+                        .model(&Receiver::Local(local.decl))
+                        .ok_or_else(|| unsupported(n, "this logical resource type parameter"));
                 }
                 self.path(n)
             }

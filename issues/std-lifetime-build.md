@@ -181,3 +181,40 @@ separate typed proof-certificate path for named proof values and rewrites
 inside lending scopes still needs a model of the new scope operations.
 Independent Lean Core checks cover the obligations. The Lean frontend
 comparison still excludes the relevant scope and permission forms.
+
+### 2026-12-05, source resource laws and exact shared needs
+
+Source code can implement the standard `Resource` interface for a represented
+logical carrier and use its checked laws through generic logical calls. A
+resource whose validity predicate is false fails at `valid_empty`. Lean's
+ledger has a theorem for checking a wrapper's snapshot agreement from the
+validity of two contributions and the wrapper's resource-specific law.
+
+The contract policy requested by the owner comes from the first part of
+[RFC 0003](https://github.com/nikhilgarg28/proverb/pull/46). The first source
+application is borrowed `Alive`: a call fixes its key before lookup, and
+multiple borrows of that exact capability can satisfy a need. This slice
+does not move the rest of RFC 0003 into the specification. `Resource`
+supplies the ledger laws. Fungibility concerns the permission presented
+by a wrapper and may use the resource's laws to prove snapshot agreement.
+
+Logical `Loc<R>` signatures now retain the resource carrier. The next
+implementation steps are source `Token` identity, admission of the checked resource witness for token operations, logical
+permission wrappers and resource steps, and arbitrary permission transfer
+through `needs`, `gives`, ordinary parameters, fields and returns. Exact
+signature determination, explicit contract arguments and checked `Fungible`
+evidence then need coverage beyond `Alive`. Mutable and owned lending must
+preserve exclusivity and restore the final referent on every exit. `Dead`
+must come from consuming the matching `Alive` and be usable to reclaim only
+the matching `Lent`.
+
+The Lean lifetime resource model proves that End preserves every valid frame,
+that the same location cannot have both a live and an ended contribution,
+and that a frame-preserving update cannot reverse End. The model does not
+provide source lifetime handles.
+
+The two decided resource-empty examples still use unqualified logical
+member calls and unbound proposition names. The resolver now also checks
+their public trait signatures against the private carrier types they name.
+Their programs and expected language outcomes are unchanged. The source-law
+compiler tests use qualified calls and check the empty law directly.

@@ -189,6 +189,8 @@ pub struct Body {
     pub locals: FastMap<u32, BodyLocal>,
     /// Resolved declaration and inferred arguments retained for elaboration.
     pub calls: FastMap<u32, BodyCall>,
+    /// Opaque argument positions fixed before unifying the call's result.
+    pub call_input_indices: FastMap<u32, Vec<usize>>,
     pub shared_lends: FastMap<u32, u32>,
 }
 
@@ -238,6 +240,7 @@ struct Fcx<'c, 'r> {
     /// the type of each expression checked, when they are kept
     exprs: Vec<(u32, Ty)>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
+    call_input_indices: FastMap<u32, Vec<usize>>,
     shared_lends: FastMap<u32, u32>,
     lending_blocks: FastMap<u32, Span>,
     named_scope_keys: FastMap<u32, (u32, ItemId)>,
@@ -384,6 +387,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         result: false,
         exprs: Vec::new(),
         calls: Vec::new(),
+        call_input_indices: FastMap::default(),
         shared_lends: FastMap::default(),
         lending_blocks: FastMap::default(),
         named_scope_keys: FastMap::default(),
@@ -1047,6 +1051,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 exprs,
                 locals,
                 calls,
+                call_input_indices: self.call_input_indices,
                 shared_lends: self.shared_lends,
             }),
         }
@@ -2888,6 +2893,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
+        if self.cx.locals {
+            for (i, (parameter, &ty)) in f.generics.iter().zip(&targs).enumerate() {
+                if parameter.opaque_index.is_some()
+                    && matches!(self.kind(ty), Kind::Param(_) | Kind::ScopedIndex(..))
+                {
+                    self.call_input_indices
+                        .entry(n.index())
+                        .or_default()
+                        .push(i);
+                }
+            }
+        }
         if self.cx.locals || !f.generics.is_empty() {
             self.calls.push((n.index(), fid, targs.clone()));
         }

@@ -27,6 +27,7 @@ pub(super) struct Member {
 #[derive(Clone)]
 pub(super) struct Interface {
     pub self_model: bool,
+    pub logical_carrier: bool,
     pub members: Vec<Member>,
     pub ty: Term,
 }
@@ -221,6 +222,59 @@ pub(super) fn projection(members: &[Member], at: usize, mut value: Term) -> Term
             [domain, family, value],
         );
         preceding.push(first);
+    }
+    unreachable!("validated member position")
+}
+
+/// Keep each intermediate projection bound once. Deep projections of a
+/// dependent witness otherwise copy earlier projections throughout later
+/// field types, including every preceding field.
+fn dependent_projection(members: &[Member], at: usize, mut value: Term) -> Term {
+    let mut bindings = Vec::new();
+    let mut preceding = Vec::new();
+    for (index, member) in members.iter().enumerate().take(at + 1) {
+        let tail = &members[index + 1..];
+        let universe = tail.iter().map(|m| m.level).max().unwrap_or(0);
+        let universe = if tail.is_empty() { 0 } else { universe.max(1) };
+        let introduced = bindings.len() as u32;
+        let prefix = preceding.len() as u32;
+        let domain = instantiate(&shifted(&member.ty, introduced, prefix), &preceding, 0);
+        let family = lam(
+            domain.clone(),
+            instantiate(
+                &shifted(&tuple_type(tail), introduced, prefix + 1),
+                &preceding,
+                1,
+            ),
+        );
+        let first = apps(
+            cu("PSigma.fst", vec![member.level, universe]),
+            [domain.clone(), family.clone(), value.clone()],
+        );
+        if index == at {
+            return bindings
+                .into_iter()
+                .rev()
+                .fold(first, |body, (ty, value)| Term::LetE {
+                    r#type: Box::new(ty),
+                    value: Box::new(value),
+                    body: Box::new(body),
+                });
+        }
+        let next = apps(
+            cu("PSigma.snd", vec![member.level, universe]),
+            [domain.clone(), family.clone(), value],
+        );
+        bindings.push((domain, first));
+        bindings.push((
+            app(shifted(&family, 1, 0), Term::Bound { index: 0 }),
+            shifted(&next, 1, 0),
+        ));
+        for old in &mut preceding {
+            *old = shifted(old, 2, 0);
+        }
+        preceding.push(Term::Bound { index: 1 });
+        value = Term::Bound { index: 0 };
     }
     unreachable!("validated member position")
 }
@@ -527,6 +581,17 @@ impl Traits {
             }
             let file = resolved.world.file(tr.file);
             let decl = file.parsed.tree.node(tr.node);
+            let logical_carrier = decl.child(K::Bounds).is_some_and(|bounds| {
+                bounds.children().filter(|b| b.kind() == K::Bound).any(|bound| {
+                    bound.child(K::PathType)
+                        .and_then(|p| p.children().filter(|n| n.kind() == K::PathSeg).last())
+                        .and_then(|s| s.child(K::Ident))
+                        .is_some_and(|token| {
+                            matches!(resolved_at(resolved, tr.file, token.index()), Some(Def::Builtin(i))
+                                if proverb_resolve::names::BUILTIN[i as usize].0 == "Logical")
+                        })
+                })
+            });
             fn uses_model(resolved: &Resolved, file: FileId, n: Node<'_>) -> bool {
                 if n.kind() == K::Block {
                     return false;
@@ -546,17 +611,19 @@ impl Traits {
                     .filter(|n| !n.is_token())
                     .any(|n| uses_model(resolved, file, n))
             }
-            let self_model = methods.iter().any(|fid| {
-                uses_model(
-                    resolved,
-                    tr.file,
-                    file.parsed.tree.node(checked.sigs.fns[fid.0 as usize].node),
-                )
-            });
+            let self_model = logical_carrier
+                || methods.iter().any(|fid| {
+                    uses_model(
+                        resolved,
+                        tr.file,
+                        file.parsed.tree.node(checked.sigs.fns[fid.0 as usize].node),
+                    )
+                });
             result.interfaces.insert(
                 id,
                 Interface {
                     self_model,
+                    logical_carrier,
                     members: vec![],
                     ty: c("True"),
                 },
@@ -712,6 +779,20 @@ impl Traits {
                 ));
                 continue;
             };
+            if interface.logical_carrier
+                && !matches!(&receiver, Receiver::Item(id) | Receiver::Applied(id, _)
+                    if checked.sigs.adts.get(id).is_some_and(|d| d.logical))
+            {
+                let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
+                diags.push((
+                    imp.file,
+                    *unsupported(
+                        decl,
+                        "a resource carrier without a represented logical type",
+                    ),
+                ));
+                continue;
+            }
             if interface.self_model && result.concrete_model(&receiver).is_none() {
                 let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
                 diags.push((
@@ -1495,18 +1576,20 @@ impl Traits {
             )));
         }
         let value = self.witness(cx, &receiver, *tr, path)?;
-        Ok(Some(projection(
-            &self.interfaces[tr].members_at(if self.interfaces[tr].self_model {
-                Some(
-                    cx.model(&receiver)
-                        .ok_or_else(|| unsupported(path, "this logical member model"))?,
-                )
-            } else {
-                None
-            }),
-            *member,
-            value,
-        )))
+        let interface = &self.interfaces[tr];
+        let members = interface.members_at(if interface.self_model {
+            Some(
+                cx.model(&receiver)
+                    .ok_or_else(|| unsupported(path, "this logical member model"))?,
+            )
+        } else {
+            None
+        });
+        Ok(Some(if interface.logical_carrier {
+            dependent_projection(&members, *member, value)
+        } else {
+            projection(&members, *member, value)
+        }))
     }
     pub fn expected_member_type(&self, id: u32) -> Option<Term> {
         self.implementations.iter().find_map(|i| {

@@ -235,7 +235,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         if in_std(adt.file) && !source_std.types.contains(id) {
             continue;
         }
-        if let Some(definition) = logic::opaque_type(resolved, adt) {
+        if let Some(definition) = logic::opaque_type(resolved, &checked.sigs, adt) {
             names.logical_types.insert(**id, definition.name.clone());
             logical_definitions.push(definition);
             continue;
@@ -245,7 +245,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             .insert(**id, item_name(resolved, &modules, **id));
     }
     for (&id, tr) in &sigs.traits {
-        if !in_std(tr.file) {
+        if !in_std(tr.file) || source_std.logical_traits.contains(&id) {
             names.items.insert(id, item_name(resolved, &modules, id));
         }
     }
@@ -891,6 +891,11 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             ));
             continue;
         };
+        // The pure resource interface and its law witnesses are checked in
+        // the logical environment. It has no runtime dispatch table.
+        if source_std.logical_traits.contains(tr) {
+            continue;
+        }
         let Some(name) = names.items.get(tr) else {
             diags.push((
                 d.file,

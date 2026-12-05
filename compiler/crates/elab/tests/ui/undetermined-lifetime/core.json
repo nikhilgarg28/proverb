@@ -1,0 +1,92 @@
+{
+  "logical_definitions": [
+    {
+      "name": "$source opaque type 9",
+      "type": {
+        "sort": {
+          "level": 1
+        }
+      },
+      "value": {
+        "constant": {
+          "name": "Nat",
+          "levels": []
+        }
+      },
+      "opaqueBody": true
+    }
+  ],
+  "generics": {
+    "functions": [
+      {
+        "parameters": [],
+        "bounds": [],
+        "equalities": [],
+        "definition": {
+          "name": "touch",
+          "params": [],
+          "lparams": [
+            "k"
+          ],
+          "needs": [
+            {
+              "name": "$alive 34",
+              "mode": "Shr",
+              "ty": {
+                "Perm": [
+                  "Token",
+                  {
+                    "App": [
+                      {
+                        "Const": "std::lifetime::exclusive contribution"
+                      },
+                      {
+                        "Var": "k"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "needs_p": [],
+          "ret": "Unit",
+          "gives": [],
+          "gives_p": [],
+          "body": {
+            "Block": [
+              {
+                "Ret": [
+                  "Unit",
+                  []
+                ]
+              }
+            ]
+          },
+          "lresults": [],
+          "ret_mode": "Val"
+        },
+        "logical": false
+      }
+    ],
+    "structs": [],
+    "enums": [],
+    "traits": [],
+    "impls": []
+  },
+  "target": {
+    "pointer_width": "W64",
+    "endian": "Little"
+  },
+  "structs": [],
+  "enums": [],
+  "perms": [
+    [
+      "Token",
+      true
+    ]
+  ],
+  "fns": [],
+  "scopes": [],
+  "statics": []
+}
