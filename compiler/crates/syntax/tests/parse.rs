@@ -408,3 +408,27 @@ fn capture_forms_are_bare_bang_expressions_with_one_operand() {
         check(&source, &parsed);
     }
 }
+
+#[test]
+fn using_block_retains_its_statement_and_terminator() {
+    let text = "fn f() { using x = { a } { x }; using y = b; using z = c { z } }";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let statements: Vec<_> = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::ExprStmt && n.child(Kind::UsingExpr).is_some())
+        .collect();
+    assert_eq!(statements.len(), 2);
+    assert!(statements[0].child(Kind::Semi).is_some());
+    assert!(statements[1].child(Kind::Semi).is_none());
+    assert_eq!(
+        parsed
+            .tree
+            .all()
+            .filter(|n| n.kind() == Kind::UsingStmt)
+            .count(),
+        1
+    );
+}

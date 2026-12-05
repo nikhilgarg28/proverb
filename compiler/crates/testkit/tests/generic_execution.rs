@@ -1918,3 +1918,8 @@ fn shared_permission_tuples_erase_in_both_profiles() {
 fn character_models_and_arm_proofs_erase_in_both_profiles() {
     assert_source_returns_42(include_str!("../../elab/tests/character-match-proofs.prvb"));
 }
+
+#[test]
+fn using_blocks_keep_their_effects_and_return_values() {
+    assert_source_returns_42(include_str!("../../elab/tests/using-block-results.prvb"));
+}

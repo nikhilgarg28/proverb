@@ -1,0 +1,13 @@
+fn scoped(n: u32) -> u32 {
+    using (key, r) = n.lend() { r.get() }
+}
+fn effect(n: u32) -> u32 {
+    let mut answer: u32 = 1;
+    using (key, r) = n.lend() { answer = r.get(); }
+    answer
+}
+fn early(n: u32) -> u32 {
+    using (key, r) = n.lend() { return r.get(); }
+    0
+}
+fn main() -> u32 { if scoped(42) == 42 && early(42) == 42 { effect(42) } else { 0 } }

@@ -359,3 +359,9 @@ fixture checks that the shadowing body binder has the associated item type.
 The generic using fallback now checks a block-valued head and its distinct
 body. Two independent type errors in these blocks are both visible. The
 general entry and yielded pattern types still need the Scope protocol.
+
+The parser now preserves a braced using in statement position as an
+expression statement, including its optional semicolon. A final using can
+return the block value. A non-final one runs its body and cleanup, including
+on an early return. A semicolon must dispose of the result lawfully. The
+execution fixture exercises the existing shared lifetime implementation.
