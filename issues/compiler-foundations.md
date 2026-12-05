@@ -208,3 +208,10 @@ and written marker of each candidate assumption in its source file. Ordinary
 nested functions, closures and contracts acquire no such entry. The independent
 Lean resolver derives the three syntax nodes as well. This supplies source
 identity for later typed elaboration. A candidate entry grants no proof.
+
+Short static and receiver calls now follow the named supertraits of declared
+bounds. Reaching the same application along both sides of a diamond gives
+one candidate. Reaching Raw<u32> and Raw<bool> gives two, even with a known
+result type. Both frontends check termination of the reachable trait headers
+before expanding applications. The source execution fixture passes a borrowed
+receiver through the inherited dictionary in development and release builds.

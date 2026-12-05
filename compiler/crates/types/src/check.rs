@@ -3249,6 +3249,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
         }
+        if crate::queries::extend_method_bounds(
+            &self.cx.reader,
+            self.cx.sigs,
+            &mut self.tys,
+            &mut available,
+        )
+        .is_err()
+        {
+            return vec![];
+        }
         let mut candidates = vec![];
         for bound in &available {
             if bound.receiver != actual {

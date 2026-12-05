@@ -513,7 +513,7 @@ fn assert_source_returns_42(source: &str) {
 }
 
 #[test]
-fn qualified_supertrait_calls_execute_in_both_profiles() {
+fn inherited_static_and_receiver_calls_execute_in_both_profiles() {
     assert_source_returns_42(include_str!(
         "../../types/tests/ui/inherited-qualifier/app/main.prvb"
     ));
