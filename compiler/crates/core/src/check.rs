@@ -113,6 +113,8 @@ struct Hold {
     /// for a hold of a path: the path, which a hold of mode `&mut` writes
     /// back at its release
     path: Option<IPlace>,
+    /// The selected constructor and field must agree at control-flow joins.
+    payload: Option<(Name, usize)>,
     /// for a hold of an accessor call: its `final` facts
     finals: Vec<TermId>,
     entered: bool,
@@ -660,6 +662,33 @@ impl<'a, 'p> Cx<'a, 'p> {
                     .ok_or_else(|| format!("the index {} is not whole", self.n(y)))
             }
         }
+    }
+
+    fn hold_place(
+        &mut self,
+        s: &mut Sym,
+        name: Name,
+        mode: Mode,
+        place: IPlace,
+        payload: Option<(Name, usize)>,
+    ) -> Chk<()> {
+        let keeps = vec![(place, mode)];
+        let indices = self.capture_indices(s, &keeps)?;
+        s.holds.push(Hold {
+            name,
+            mode,
+            keeps,
+            indices,
+            path: payload.is_none().then_some(place),
+            payload,
+            permissions: Vec::new(),
+            finals: Vec::new(),
+            entered: false,
+            mutable_loan: false,
+            token: None,
+            logical_results: Vec::new(),
+        });
+        Ok(())
     }
 
     fn capture_indices(&mut self, s: &Sym, keeps: &[(IPlace, Mode)]) -> Chk<Vec<(Name, TermId)>> {
@@ -2722,7 +2751,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     ICaseInput::Place(access, place) => {
                         let mode = match access {
                             CaseAccess::Borrow(mode) => *mode,
-                            CaseAccess::MoveBound => Mode::Shr,
+                            CaseAccess::MoveBound | CaseAccess::ShareBound => Mode::Shr,
                         };
                         if mode == Mode::Val {
                             return Err("a borrowed case requires & or &mut".into());
@@ -2828,9 +2857,18 @@ impl<'a, 'p> Cx<'a, 'p> {
                     {
                         self.eval_op(&mut arm, IOperand::Move(*place))?;
                     }
-                    for (x, t) in binds.iter().zip(tys) {
+                    for (field, (x, t)) in binds.iter().zip(tys).enumerate() {
                         let v = self.fresh()?;
-                        if arm.has_local(*x) {
+                        if let ICaseInput::Place(CaseAccess::ShareBound, p) = input {
+                            if arm.has_local(*x) {
+                                return Err(format!(
+                                    "arm {}: payload hold {} is already declared",
+                                    self.n(*variant),
+                                    self.n(*x)
+                                ));
+                            }
+                            self.hold_place(&mut arm, *x, Mode::Shr, *p, Some((*variant, field)))?;
+                        } else if arm.has_local(*x) {
                             arm.shadowed = true;
                         }
                         arm.g.push(Local {
@@ -3050,20 +3088,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     ty,
                     c: Content::Flat(FC::Whole(t)),
                 });
-                let indices = self.capture_indices(s, &[(p, m)])?;
-                s.holds.push(Hold {
-                    indices,
-                    name: x,
-                    mode: m,
-                    keeps: vec![(p, m)],
-                    permissions: Vec::new(),
-                    path: Some(p),
-                    finals: Vec::new(),
-                    entered: false,
-                    mutable_loan: false,
-                    token: None,
-                    logical_results: Vec::new(),
-                });
+                self.hold_place(s, x, m, p, None)?;
                 Ok(true)
             }
             IStmt::HoldCall {
@@ -3108,6 +3133,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     keeps,
                     permissions,
                     path: None,
+                    payload: None,
                     finals,
                     entered: false,
                     mutable_loan: false,

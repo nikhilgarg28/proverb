@@ -259,7 +259,7 @@ impl<'a> Lw<'a> {
         returning: bool,
     ) -> R<()> {
         let adt = &self.checked.sigs.adts[&id];
-        let borrowed = matches!(subject, Subject::Borrow(..));
+        let shared = matches!(subject, Subject::Borrow(Mode::Shr, _));
         let mut paths = vec![VariantPath::default(); adt.variants.len()];
         let mut names_by_variant = Vec::new();
         for arm in expr.children().filter(|c| c.kind() == K::MatchArm) {
@@ -302,7 +302,7 @@ impl<'a> Lw<'a> {
                 let variant = &adt.variants[idx];
                 let extract = match subject {
                     Subject::Value(_) => true,
-                    Subject::Borrow(..) => false,
+                    Subject::Borrow(..) => shared && !tag_pattern(pattern),
                     Subject::MoveBound(..) => !tag_pattern(pattern),
                 };
                 if extract && path.binds.is_empty() {
@@ -316,7 +316,9 @@ impl<'a> Lw<'a> {
                     if fields.len() != variant.payload.len() {
                         return Err(ny(pattern.span(), "here", "this variant payload pattern"));
                     }
-                    if borrowed && fields.iter().any(|p| p.kind() != K::WildPat) {
+                    if matches!(subject, Subject::Borrow(Mode::Mut, _))
+                        && fields.iter().any(|p| p.kind() != K::WildPat)
+                    {
                         return Err(ny(
                             pattern.span(),
                             "here",
@@ -325,7 +327,7 @@ impl<'a> Lw<'a> {
                     }
                     for (field, pat) in fields.into_iter().enumerate() {
                         if let Some((owner, index)) = self.payload_tag(pat) {
-                            if !matches!(subject, Subject::Value(_)) {
+                            if !shared && !matches!(subject, Subject::Value(_)) {
                                 return Err(ny(
                                     pat.span(),
                                     "here",
@@ -346,7 +348,7 @@ impl<'a> Lw<'a> {
                                 inner,
                                 index,
                                 pat,
-                                guard,
+                                if shared { None } else { guard },
                                 variant.payload[field],
                                 arguments,
                             )?;
@@ -356,7 +358,11 @@ impl<'a> Lw<'a> {
 
                         match pat.kind() {
                             K::WildPat => {}
-                            K::IdentPat => self.name_payload(pat, &path.binds[field], guard)?,
+                            K::IdentPat => self.name_payload(
+                                pat,
+                                &path.binds[field],
+                                if shared { None } else { guard },
+                            )?,
                             _ => {
                                 return Err(ny(
                                     pat.span(),
@@ -429,6 +435,8 @@ impl<'a> Lw<'a> {
         let mut states = Vec::new();
         let mut opens = Vec::new();
         let mut cases = Vec::new();
+        let share_fields = matches!(subject, Subject::Borrow(Mode::Shr, _))
+            && paths.iter().any(|path| !path.binds.is_empty());
         for (variant, path) in adt.variants.iter().zip(paths) {
             self.open();
             if let Subject::MoveBound(place, Some((ty, at))) = &subject
@@ -436,10 +444,27 @@ impl<'a> Lw<'a> {
             {
                 self.place_operand(place.clone(), *ty, *at)?;
             }
-            self.scopes
-                .last_mut()
-                .expect("open")
-                .extend(path.binds.iter().cloned());
+            if let Subject::Borrow(Mode::Shr, parent) = &subject {
+                for name in &path.binds {
+                    self.aliases.push(Alias {
+                        core: name.clone(),
+                        place: parent.clone(),
+                        mode: Mode::Shr,
+                        depth: self.scopes.len(),
+                        name: self.source_name(name),
+                        shown: self.source_name(parent.root()),
+                        at: expr.span(),
+                        lifetime: None,
+                        temporary: false,
+                        guard_binding: false,
+                    });
+                }
+            } else {
+                self.scopes
+                    .last_mut()
+                    .expect("open")
+                    .extend(path.binds.iter().cloned());
+            }
             let ended = if let Some(inner) = path.inner {
                 let TagBranches {
                     field,
@@ -450,7 +475,9 @@ impl<'a> Lw<'a> {
                 } = *inner;
                 let slot = &path.binds[field];
                 let place = Place::Loc(slot.clone());
-                let subject = if move_contents {
+                let subject = if share_fields {
+                    Subject::Borrow(Mode::Shr, place)
+                } else if move_contents {
                     // Candidates for this tag can inspect the same bound payload
                     // across guards. A candidate for the whole field may need the
                     // original enum on failure, so it cannot share an eager move.
@@ -494,6 +521,9 @@ impl<'a> Lw<'a> {
                 self.emit(body);
                 ended
             };
+            if share_fields && !ended {
+                self.release(self.scopes.len(), expr.span(), true)?;
+            }
             let body = self.end_branch(ended);
             let state = std::mem::replace(&mut self.deferred, before.clone());
             let open = std::mem::replace(&mut self.opened, opened.clone());
@@ -514,6 +544,9 @@ impl<'a> Lw<'a> {
             expr,
             |arms| match subject {
                 Subject::Value(value) => Stmt::CaseE(value, arms),
+                Subject::Borrow(_, place) if share_fields => {
+                    Stmt::CasePlace(proverb_core::CaseAccess::ShareBound, place, arms)
+                }
                 Subject::Borrow(mode, place) => Stmt::CasePlace(
                     proverb_core::CaseAccess::Borrow(if mode == Mode::Mut {
                         proverb_core::Mode::Mut

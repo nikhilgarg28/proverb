@@ -46,7 +46,7 @@ def derive (p : Program) (models : RuntimeModel.Models) (ty : Ty) (value : Term)
       throw "enum proof branch: missing declared variant"
     let arityOK := match access with
       | some (.borrow _) => names.isEmpty
-      | some .moveBound => names.isEmpty || names.length == fields.length
+      | some .moveBound | some .shareBound => names.isEmpty || names.length == fields.length
       | none => names.length == fields.length
     unless arityOK && names.eraseDups.length == names.length do
       throw "enum proof branch: payload bindings must match the declared fields"

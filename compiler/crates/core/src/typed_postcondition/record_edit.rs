@@ -118,6 +118,7 @@ impl OpenRecord {
                 locals.insert(
                     x.clone(),
                     Local {
+                        shared_payload: false,
                         ty: ty.clone(),
                         value: None,
                     },

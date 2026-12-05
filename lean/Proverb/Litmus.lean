@@ -536,8 +536,24 @@ def squares : StaticDecl := {
   init := [Term.nat 0, .nat 1, .nat 4, .nat 9].foldl Term.app (.const "arr") }
 def countMut : StaticDecl := { name := "COUNT", ty := u32, init := .nat 0, isMut := true }
 
+private def sharedEnvelope (names : List String) (selected : Stmt) : Program :=
+  let ty := Ty.named "Envelope"
+  { (withCore u32 [
+      letv "value" ty (.enum "Envelope" "Pair" [.nat 3, .nat 42]),
+      .casePlace .shareBound (.loc "value") (.cons "Empty" [] (.ret (.nat 0) []) (.cons "Pair" names selected .nil))])
+    with enums := base.enums ++ [{name := "Envelope", plain := true, variants := [("Empty", []), ("Pair", [u32, u32])]}] }
+
 /-- The forms of the core revision (design/core-contents.md). -/
 def holdTests : List Test := [
+  {name := "a shared enum case reads the selected second field", rule := "core.check.case", accept := true,
+   run := some (.returned "42"), prog := sharedEnvelope ["a", "b"] (blk [
+     letv "answer" u32 (.use (cp "b")), .release "b", .release "a", .ret (mv "answer") []])},
+  {name := "a shared enum case cannot move even a Copy payload through its alias", rule := "core.check.case", accept := false,
+   prog := sharedEnvelope ["a", "b"] (blk [letv "taken" u32 (.use (mv "b")), .abort])},
+  {name := "shared enum fields cannot bind the same hold twice", rule := "core.check.case", accept := false,
+   prog := sharedEnvelope ["first", "first"] .abort},
+  {name := "the whole enum cannot change while a shared payload is held", rule := "core.check.hold", accept := false,
+   prog := sharedEnvelope ["a", "b"] (blk [.drop (.loc "value"), .abort])},
   { name := "a hold of &mut writes back at its release", rule := "core.check.release", accept := true,
     run := some (.returned "7"), prog := withCore u32 [
       letv "x" u32 (.use (.nat 1)),

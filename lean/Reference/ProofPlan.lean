@@ -143,6 +143,7 @@ private def rval (j : Json) : Except String RVal := do
 
 def decodeCaseAccess (j : Json) : Except String CaseAccess := do
   if (← j.getStr?) == "MoveBound" then return .moveBound
+  if (← j.getStr?) == "ShareBound" then return .shareBound
   return .borrow (← mode j)
 
 private partial def statement (j : Json) : Except String Stmt := do

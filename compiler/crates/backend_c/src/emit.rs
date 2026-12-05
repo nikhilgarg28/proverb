@@ -361,7 +361,10 @@ impl Emit<'_> {
                 self.depth -= 1;
                 self.line("}");
             }
-            Stmt::Case(_, arms) | Stmt::CasePlace(_, arms) | Stmt::CaseMove(_, arms) => {
+            Stmt::Case(_, arms)
+            | Stmt::CasePlace(_, arms)
+            | Stmt::CaseMove(_, arms)
+            | Stmt::CaseShared(_, arms) => {
                 let tmp = self.next;
                 self.next += 1;
                 self.line("{");
@@ -375,7 +378,9 @@ impl Emit<'_> {
                         ));
                         format!("pv_case{tmp}")
                     }
-                    Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) => format!("({})", self.place(*p)),
+                    Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
+                        format!("({})", self.place(*p))
+                    }
                     _ => unreachable!(),
                 };
                 self.line(format!("switch ({source}.tag) {{"));
@@ -389,11 +394,20 @@ impl Emit<'_> {
                         .enumerate()
                         .filter(|(_, id)| !self.p.zero_sized(self.f.locals[id.0].ty))
                     {
-                        self.line(format!(
-                            "{} = {source}.payload.v{}.f{field};",
-                            self.local(*id),
-                            arm.variant
-                        ));
+                        let member = format!("{source}.payload.v{}.f{field}", arm.variant);
+                        let value = if matches!(s, Stmt::CaseShared(..)) {
+                            let Type::Pointer(ty) = self.p.types[self.f.locals[id.0].ty.0] else {
+                                unreachable!()
+                            };
+                            if self.p.zero_sized(ty) {
+                                "((void *)0)".into()
+                            } else {
+                                format!("&({member})")
+                            }
+                        } else {
+                            member
+                        };
+                        self.line(format!("{} = {value};", self.local(*id)));
                     }
                     self.stmt(arm.body);
                     self.line("break;");

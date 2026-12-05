@@ -18,6 +18,7 @@ type Result<T> = std::result::Result<T, String>;
 type Models = HashMap<String, Term>;
 #[derive(Clone)]
 struct Local {
+    shared_payload: bool,
     ty: Ty,
     value: Option<Term>,
 }
@@ -240,6 +241,7 @@ fn shifted(locals: &Locals) -> Result<Locals> {
             Ok((
                 n.clone(),
                 Local {
+                    shared_payload: local.shared_payload,
                     ty: local.ty.clone(),
                     value: local.value.as_ref().map(|t| shift(t, 0)).transpose()?,
                 },
@@ -585,6 +587,7 @@ impl Derivation<'_> {
                 locals.insert(
                     name.clone(),
                     Local {
+                        shared_payload: false,
                         ty: ty.clone(),
                         value: None,
                     },
@@ -668,7 +671,12 @@ impl Derivation<'_> {
                     .ok_or("typed postcondition: undeclared disposed local")?
                     .value = None;
             }
-            Stmt::End(name) => {
+            Stmt::End(name) | Stmt::Release(name) => {
+                if matches!(statement, Stmt::Release(_))
+                    && !locals.get(name).is_some_and(|l| l.shared_payload)
+                {
+                    return Err("typed release requires a selected shared payload".into());
+                }
                 locals.remove(name);
             }
             Stmt::EliminateFalse => {
@@ -806,6 +814,10 @@ impl Derivation<'_> {
                     locals.insert(
                         name.clone(),
                         Local {
+                            shared_payload: matches!(
+                                subject,
+                                enum_branches::Subject::Place(crate::CaseAccess::ShareBound, _)
+                            ),
                             ty: ty.clone(),
                             value: Some(Term::Bound { index: 0 }),
                         },
@@ -1220,6 +1232,7 @@ fn obligation_scoped(
             .insert(
                 p.name.clone(),
                 Local {
+                    shared_payload: false,
                     ty: p.ty.clone(),
                     value: Some(term.clone()),
                 },

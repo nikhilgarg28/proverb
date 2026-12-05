@@ -490,3 +490,15 @@ across guards. Each guard using the linear binding receives a shared hold,
 and the selected body takes ownership. A different constructor can retain
 its whole value. A guard followed by an arm that needs the same constructor
 whole still needs a borrowed projection before the ownership decision.
+
+A shared enum match can now bind the selected payload by reference, including
+a nested constructor. Each binder is a checked shared hold on the observed
+parent and variant field. A guard can read a linear payload. Releasing the
+holds makes the original value available to its owner. A named constructor
+proof describes the observed field value. Core rejects moving the held
+payload, an exclusive reborrow, replacing the parent, and joining holds
+from different variants. Development dictionaries and specialized code
+take the address of the selected field using its actual layout. The tests
+cover linear, scalar, padded and zero-sized payloads. Mutable payload
+aliases, place-valued match results and a guarded owned payload with a
+fallback that needs the original whole constructor still require work.

@@ -17,11 +17,21 @@ struct Operation {
     roots: Vec<usize>,
     modes: Vec<c::Mode>,
     body: c::Stmt,
+    /// Callback parameter positions receiving the selected fields' addresses, by arm.
+    projected_outputs: Option<Vec<Vec<usize>>>,
+}
+impl Operation {
+    fn outputs_address(&self, parameter: usize) -> bool {
+        self.projected_outputs
+            .as_ref()
+            .is_some_and(|arms| arms.iter().any(|out| out.contains(&parameter)))
+    }
 }
 #[derive(Clone)]
 enum Control {
     Block(Vec<Control>),
     Operation(usize),
+    RestoreSlot(usize),
     Primitive(c::Stmt),
     If(c::Operand, Box<Control>, Box<Control>),
     Select(String, Vec<Control>),
@@ -46,6 +56,8 @@ struct Plan {
     operations: Vec<Operation>,
     borrows: BTreeMap<String, BorrowRecipe>,
     descriptors: BTreeMap<String, String>,
+    // Slots rebound by a shared case, with their original frame addresses saved in this order.
+    projection_slots: Vec<usize>,
     control: Control,
     result: usize,
 }
@@ -624,6 +636,7 @@ impl Plan {
             borrows: BTreeMap::new(),
             descriptors: BTreeMap::new(),
             control: Control::Return,
+            projection_slots: Vec::new(),
             result: 0,
         };
         let body = plan
@@ -725,7 +738,12 @@ impl Plan {
                         slots(program, p, &arm.body)?;
                     }
                 }
-                c::Stmt::CaseE(_, arms) | c::Stmt::CasePlace(c::CaseAccess::MoveBound, _, arms) => {
+                c::Stmt::CaseE(_, arms)
+                | c::Stmt::CasePlace(
+                    c::CaseAccess::MoveBound | c::CaseAccess::ShareBound,
+                    _,
+                    arms,
+                ) => {
                     let ty = match s {
                         c::Stmt::CaseE(o, _) => p.operand_type(program, o)?,
                         c::Stmt::CasePlace(_, place, _) => {
@@ -746,6 +764,16 @@ impl Plan {
                         }
                         for (n, t) in a.binds.iter().zip(&payload.1) {
                             slots(program, p, &c::Stmt::Var(n.clone(), t.clone()))?;
+                            if matches!(s, c::Stmt::CasePlace(c::CaseAccess::ShareBound, ..)) {
+                                let slot = p
+                                    .slots
+                                    .iter()
+                                    .position(|(name, _)| name == n)
+                                    .expect("declared payload slot");
+                                if !p.projection_slots.contains(&slot) {
+                                    p.projection_slots.push(slot);
+                                }
+                            }
                         }
                         slots(program, p, &a.body)?;
                     }
@@ -906,10 +934,23 @@ impl Plan {
             })
             .collect::<Result<_>>()?;
         let i = self.operations.len();
-        self.operations.push(Operation { roots, modes, body });
+        self.operations.push(Operation {
+            roots,
+            modes,
+            body,
+            projected_outputs: None,
+        });
         Ok(Control::Operation(i))
     }
     fn control(&mut self, s: &c::Stmt) -> Result<Control> {
+        if let c::Stmt::Release(name) = s
+            && let Some(home) = self
+                .projection_slots
+                .iter()
+                .position(|&slot| self.slots[slot].0 == *name)
+        {
+            return Ok(Control::RestoreSlot(home));
+        }
         Ok(match s {
             c::Stmt::Block(ss) => {
                 Control::Block(ss.iter().map(|s| self.control(s)).collect::<Result<_>>()?)
@@ -1033,20 +1074,31 @@ impl Plan {
                 let mut modes = vec![c::Mode::Shr; roots.len()];
                 modes[0] = c::Mode::Mut;
                 let mut recipes = vec![];
+                let mut projected_outputs =
+                    matches!(s, c::Stmt::CasePlace(c::CaseAccess::ShareBound, ..)).then(Vec::new);
                 for (i, a) in arms.iter().enumerate() {
                     let mut body = vec![c::Stmt::Assign(
                         c::Place::Loc("r0".into()),
                         c::RVal::Use(c::Operand::Nat(i as u64)),
                     )];
                     let mut binds = vec![];
+                    let mut outputs = Vec::new();
                     for (j, n) in a.binds.iter().enumerate() {
                         let bound = format!("$payload {i} {j}");
                         binds.push(bound.clone());
-                        modes[roots.iter().position(|r| r == n).unwrap()] = c::Mode::Mut;
-                        body.push(c::Stmt::Assign(
-                            c::Place::Loc(rename(n)?),
-                            c::RVal::Use(c::Operand::Move(c::Place::Loc(bound))),
-                        ));
+                        let parameter = roots.iter().position(|r| r == n).unwrap();
+                        modes[parameter] = c::Mode::Mut;
+                        if projected_outputs.is_some() {
+                            outputs.push(parameter);
+                        } else {
+                            body.push(c::Stmt::Assign(
+                                c::Place::Loc(rename(n)?),
+                                c::RVal::Use(c::Operand::Move(c::Place::Loc(bound))),
+                            ));
+                        }
+                    }
+                    if let Some(arms) = &mut projected_outputs {
+                        arms.push(outputs);
                     }
                     recipes.push(c::Arm {
                         variant: a.variant.clone(),
@@ -1076,7 +1128,12 @@ impl Plan {
                     .collect::<Result<Vec<_>>>()?;
                 debug_assert_eq!(roots[0], tag_id);
                 let op = self.operations.len();
-                self.operations.push(Operation { roots, modes, body });
+                self.operations.push(Operation {
+                    roots,
+                    modes,
+                    body,
+                    projected_outputs,
+                });
                 Control::Block(vec![
                     Control::Operation(op),
                     Control::Select(
@@ -1292,6 +1349,7 @@ impl<'p> Builder<'p> {
         Ok(f)
     }
     fn run(mut self, threads: usize) -> Result<Program> {
+        let mut projection_helpers = FxMap::default();
         let roots = &self.env.program.fns;
         // Entry admission and foreign interfaces use the original function
         // ordinals. Instantiating an intrinsic must append outside that prefix.
@@ -1346,11 +1404,15 @@ impl<'p> Builder<'p> {
                     .map(|(j, &i)| c::Param {
                         name: format!("r{j}"),
                         mode: op.modes[j],
-                        ty: slots[i].clone(),
+                        ty: if op.outputs_address(j) {
+                            c::Ty::Ptr(Box::new(c::Ty::Unit))
+                        } else {
+                            slots[i].clone()
+                        },
                     })
                     .collect();
-                let key =
-                    serde_json::to_string(&(&params, &body)).map_err(|e| err(e.to_string()))?;
+                let key = serde_json::to_string(&(&params, &body, &op.projected_outputs))
+                    .map_err(|e| err(e.to_string()))?;
                 if let Some(i) = self.helper_cache.get(&key) {
                     helpers.push(*i);
                     continue;
@@ -1376,6 +1438,9 @@ impl<'p> Builder<'p> {
                         c::Stmt::Ret(c::Operand::Unit, vec![]),
                     ])),
                 };
+                if let Some(outputs) = op.projected_outputs {
+                    projection_helpers.insert(self.functions.len(), outputs);
+                }
                 self.helper_cache.insert(key, self.functions.len());
                 helpers.push(self.functions.len());
                 self.functions.push(helper);
@@ -1392,7 +1457,7 @@ impl<'p> Builder<'p> {
         let checked = LoweringInput::prepare(&layouts)?;
         // Skeletons have no return and no effects. They are replaced below;
         // neither core checking nor backend verification consumes them.
-        let mut out = erase_monomorphic(&checked, threads)?;
+        let mut out = erase_monomorphic(&checked, threads, &projection_helpers)?;
         let mut runtime = Runtime {
             program: &mut out,
             shims: FxMap::default(),
@@ -1491,7 +1556,7 @@ impl Runtime<'_> {
         let unit = self.intern(Type::Unit);
         let (frame, frame_ty) = self.record(
             format!("{:?} frame", plan.identity),
-            vec![raw; plan.slots.len()],
+            vec![raw; plan.slots.len() + plan.projection_slots.len()],
         );
         let mut callbacks = vec![];
         for op in &plan.operations {
@@ -1501,7 +1566,16 @@ impl Runtime<'_> {
         let (dictionary, dict_ty) =
             self.record(format!("{:?} dictionary", plan.identity), callbacks);
         let mut f = self.function(format!("{:?} shared body", plan.identity), unit);
-        Self::parameter(&mut f, "frame", frame_ty, Mode::Shared);
+        Self::parameter(
+            &mut f,
+            "frame",
+            frame_ty,
+            if plan.projection_slots.is_empty() {
+                Mode::Shared
+            } else {
+                Mode::Mutable
+            },
+        );
         Self::parameter(&mut f, "dictionary", dict_ty, Mode::Shared);
         let body = self.control(plan, &mut f, &plan.control, &mut BTreeMap::new(), &mut 0)?;
         f.body = Some(body);
@@ -1682,20 +1756,48 @@ impl Runtime<'_> {
                     .map(|s| self.control(plan, f, s, loops, next_loop))
                     .collect::<Result<_>>()?,
             ),
+            Control::RestoreSlot(home) => Stmt::Assign(
+                Place::Field(LocalId(0), plan.projection_slots[*home]),
+                Value::Use(Operand::Read(Place::Field(
+                    LocalId(0),
+                    plan.slots.len() + *home,
+                ))),
+            ),
             Control::Operation(i) => {
                 let unit = self.intern(Type::Unit);
                 let local = Self::local(f, "operation", unit);
-                Stmt::Assign(
+                let op = &plan.operations[*i];
+                let mut args = Vec::with_capacity(op.roots.len());
+                let mut code = Vec::new();
+                for (position, &root) in op.roots.iter().enumerate() {
+                    let field = Place::Field(LocalId(0), root);
+                    let value = if op.outputs_address(position) {
+                        let raw = self.raw();
+                        let pointer = self.intern(Type::Pointer(raw));
+                        let addr = Self::local(f, "projection destination", pointer);
+                        code.push(Self::assign(f, addr, Value::Address(field)));
+                        let erased = Self::local(f, "erased projection destination", raw);
+                        code.push(Self::assign(
+                            f,
+                            erased,
+                            Value::PointerCast(Operand::Read(Place::Local(addr)), raw),
+                        ));
+                        Operand::Read(Place::Local(erased))
+                    } else {
+                        Operand::Read(field)
+                    };
+                    args.push(Arg::Value(value));
+                }
+                let call = Stmt::Assign(
                     Place::Local(local),
-                    Value::CallPtr(
-                        Operand::Read(Place::Field(LocalId(1), *i)),
-                        plan.operations[*i]
-                            .roots
-                            .iter()
-                            .map(|i| Arg::Value(Operand::Read(Place::Field(LocalId(0), *i))))
-                            .collect(),
-                    ),
-                )
+                    Value::CallPtr(Operand::Read(Place::Field(LocalId(1), *i)), args),
+                );
+                if code.is_empty() {
+                    call
+                } else {
+                    code.push(Self::stmt(f, call));
+                    Stmt::Block(code)
+                }
             }
             Control::Primitive(s) => return self.primitive(plan, f, s),
             Control::If(o, a, b) => {
@@ -1841,6 +1943,9 @@ impl Runtime<'_> {
             ));
             pointers.push(Operand::Read(Place::Local(erased)));
         }
+        for &slot in &plan.projection_slots {
+            pointers.push(pointers[slot]);
+        }
         let frame_ty = self.intern(Type::Struct(shared.frame));
         let frame = Self::local(&mut f, "frame", frame_ty);
         ss.push(Self::assign(
@@ -1867,7 +1972,11 @@ impl Runtime<'_> {
             Value::Call(
                 shared.function,
                 vec![
-                    Arg::Shared(Place::Local(frame)),
+                    if plan.projection_slots.is_empty() {
+                        Arg::Shared(Place::Local(frame))
+                    } else {
+                        Arg::Mutable(Place::Local(frame))
+                    },
                     Arg::Shared(Place::Local(dictionary)),
                 ],
             ),

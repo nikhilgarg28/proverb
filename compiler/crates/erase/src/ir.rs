@@ -166,6 +166,8 @@ pub enum Stmt {
     /// Load only the tag. The verifier requires empty payload bindings.
     CasePlace(Place, Vec<Arm>),
     CaseMove(Place, Vec<Arm>),
+    /// Store addresses of the selected fields in the arm's pointer locals.
+    CaseShared(Place, Vec<Arm>),
     Loop(usize, StmtId),
     Break(usize),
     Continue(usize),

@@ -107,7 +107,7 @@ fn effects(code: &Stmt) -> Result<Effects> {
                 _ => return Err("typed loop: value effects are not represented".into()),
             }
         }
-        Stmt::Drop(Place::Loc(name)) | Stmt::End(name) => {
+        Stmt::Drop(Place::Loc(name)) | Stmt::End(name) | Stmt::Release(name) => {
             writes.insert(name.clone());
         }
         Stmt::EliminateFalse | Stmt::Ret(..) => {
@@ -230,6 +230,10 @@ impl State {
             next.locals.insert(
                 name.clone(),
                 Local {
+                    shared_payload: matches!(
+                        subject,
+                        enum_branches::Subject::Place(crate::CaseAccess::ShareBound, _)
+                    ),
                     ty: ty.clone(),
                     value: Some(Term::Bound {
                         index: u32::try_from(count - index)
@@ -443,6 +447,7 @@ fn walk<'a>(
                 state.locals.insert(
                     name.clone(),
                     Local {
+                        shared_payload: false,
                         ty: ty.clone(),
                         value: None,
                     },
@@ -534,7 +539,12 @@ fn walk<'a>(
                     .ok_or("typed loop: unknown disposed place")?
                     .value = None;
             }
-            Stmt::End(name) => {
+            Stmt::End(name) | Stmt::Release(name) => {
+                if matches!(statement, Stmt::Release(_))
+                    && !state.locals.get(name).is_some_and(|l| l.shared_payload)
+                {
+                    return Err("typed release requires a selected shared payload".into());
+                }
                 state.locals.remove(name);
                 state.order.retain(|n| n != name);
             }

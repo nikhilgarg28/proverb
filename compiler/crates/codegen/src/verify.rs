@@ -601,11 +601,16 @@ impl Verify<'_> {
                         child(*b)?;
                         child(*a)?;
                     }
-                    Stmt::Case(_, arms) | Stmt::CasePlace(_, arms) | Stmt::CaseMove(_, arms) => {
+                    Stmt::Case(_, arms)
+                    | Stmt::CasePlace(_, arms)
+                    | Stmt::CaseMove(_, arms)
+                    | Stmt::CaseShared(_, arms) => {
                         let (ty, tag_only) = match s {
                             Stmt::Case(o, _) => (self.operand(*o)?, false),
                             Stmt::CasePlace(p, _) => (self.place(*p)?, true),
-                            Stmt::CaseMove(p, _) => (self.place(*p)?, false),
+                            Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
+                                (self.place(*p)?, false)
+                            }
                             _ => unreachable!(),
                         };
                         let Type::Enum(e) = self.p.types[ty.0] else {
@@ -619,7 +624,8 @@ impl Verify<'_> {
                                 return Err("duplicate case variant".into());
                             }
                             matched[arm.variant] = true;
-                            let hidden = matches!(s, Stmt::CaseMove(..)) && arm.binds.is_empty();
+                            let hidden = matches!(s, Stmt::CaseMove(..) | Stmt::CaseShared(..))
+                                && arm.binds.is_empty();
                             let bind_count = if tag_only || hidden {
                                 0
                             } else {
@@ -633,7 +639,12 @@ impl Verify<'_> {
                                 if !binds.insert(l) {
                                     return Err("duplicate case binding".into());
                                 }
-                                self.expect(self.local(l)?, t)?;
+                                let field = if matches!(s, Stmt::CaseShared(..)) {
+                                    self.pointee(l)?
+                                } else {
+                                    self.local(l)?
+                                };
+                                self.expect(field, t)?;
                             }
                             child(arm.body)?;
                         }
