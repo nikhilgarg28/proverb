@@ -657,6 +657,21 @@ impl P<'_> {
                     break;
                 }
             }
+            if self.nth(1) == Bang && self.at_word(0, "assume") {
+                self.report(|p| {
+                    Diagnostic::new(
+                        codes::EXPECTED,
+                        "the proof expression `assume!` cannot be qualified",
+                        p.tok(0).span(),
+                        "the bang form is a bare name",
+                    )
+                });
+                self.bump_n(2);
+                if self.at(LParen) {
+                    self.paren_expr();
+                }
+                return self.close(m, Error);
+            }
             if !self.at_any(&[Ident, SelfUpper]) {
                 self.expected("a name");
                 break;
