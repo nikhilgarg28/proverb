@@ -265,6 +265,7 @@ impl Markers {
                                     }
                                     ProofEvent::Return => {}
                                     ProofEvent::MatchNames(_)
+                                    | ProofEvent::CaptureArgument(_)
                                     | ProofEvent::CallProofs { .. }
                                     | ProofEvent::Statement(_)
                                     | ProofEvent::Export { .. }
