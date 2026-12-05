@@ -162,7 +162,7 @@ type-numeric/match-replace.accept.prvb: core accepts
 type-numeric/match-replace.reject.prvb: 1 left out
 type-numeric/native-byte-roundtrip.accept.prvb: 1 left out
 type-numeric/no-saturating-shift.accept.prvb: 1 left out
-type-numeric/optional-bound.accept.prvb: 1 left out
+type-numeric/optional-bound.accept.prvb: 4 left out
 type-numeric/permission-field.accept.prvb: 2 left out
 type-numeric/permission-field.reject.prvb: 2 left out
 type-numeric/pointer-identity.accept.prvb: 1 left out
@@ -223,7 +223,7 @@ values-alias/alias-shared-moved-out.reject.prvb: P0308
 values-alias/alias-shared-root-changed.reject.prvb: P0307
 values-alias/alias-slice.accept.prvb: 1 left out
 values-alias/alias-twice.reject.prvb: P0307
-values-drop/drop-wraps-linear.accept.prvb: 2 left out
+values-drop/drop-wraps-linear.accept.prvb: 1 left out
 values-element/assign-element.accept.prvb: core accepts
 values-element/assign-linear-element.reject.prvb: 1 left out
 values-element/fact-about-old-version-kept.accept.prvb: 1 left out

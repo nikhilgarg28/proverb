@@ -178,3 +178,10 @@ private helper in the same module. Uncalled methods remain outside the
 selected program. The source regression makes an invalid method reachable
 through a public wrapper and checks that its own false guarantee is diagnosed.
 Trait implementations and supertrait evidence still require separate work.
+
+Packages can implement a selected standard trait under an import alias and
+call its checked member through an abstract type bound. The selected trait
+supplies its own signature and member guarantees. A wrong result in the
+package implementation rejects in Core. The optional-equality litmus still
+requires supertraits, Model and operator lowering. Selecting its actual std
+declarations exposes those unsupported forms.

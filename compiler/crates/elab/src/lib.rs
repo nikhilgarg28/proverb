@@ -349,7 +349,10 @@ fn run(
             .insert(**id, item_name(resolved, &modules, **id));
     }
     for (&id, tr) in &sigs.traits {
-        if !unlowered_std(tr.file) || source_std.logical_traits.contains(&id) {
+        if !unlowered_std(tr.file)
+            || source_std.traits.contains(&id)
+            || source_std.logical_traits.contains(&id)
+        {
             names.items.insert(id, item_name(resolved, &modules, id));
         }
     }
@@ -927,7 +930,7 @@ fn run(
     let mut traits: Vec<_> = sigs.traits.iter().collect();
     traits.sort_by_key(|(id, _)| id.0);
     'traits: for (&id, tr) in traits {
-        if unlowered_std(tr.file) {
+        if unlowered_std(tr.file) && !source_std.traits.contains(&id) {
             continue;
         }
         let decl = resolved.world.file(tr.file).parsed.tree.node(tr.node);
