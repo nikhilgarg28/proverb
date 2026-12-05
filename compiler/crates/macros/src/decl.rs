@@ -20,6 +20,8 @@ pub struct Decl {
     /// a function's: its signature as written from its name to its body,
     /// its parameters as the arguments of a call, and its body
     pub sig: Option<Sig>,
+    /// its type parameters, each name and where it is written
+    pub generics: Vec<(String, Span)>,
 }
 
 /// A function's signature (`macro.value.sig`), as written.
@@ -111,7 +113,21 @@ pub fn of_item(item: Node, text: &str) -> Option<Decl> {
         vis,
         span: item.span(),
         sig: None,
+        generics: generics(item, text),
     })
+}
+
+/// The type parameters an item declares.
+fn generics(item: Node, text: &str) -> Vec<(String, Span)> {
+    item.child(Kind::Generics)
+        .map(|g| {
+            g.children()
+                .filter(|c| c.kind() == Kind::GenericParam)
+                .filter_map(|p| p.child(Kind::Ident))
+                .map(|i| (i.text(text).to_string(), i.span()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// A function's declaration value: its parameters are its parts.
@@ -170,6 +186,7 @@ fn function(item: Node, text: &str) -> Option<Decl> {
         attrs: attrs(item, text),
         vis,
         span: item.span(),
+        generics: generics(item, text),
         sig: Some(Sig {
             rest: rest.to_string(),
             args: args.join(", "),

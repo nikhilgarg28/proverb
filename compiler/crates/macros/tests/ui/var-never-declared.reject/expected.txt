@@ -8,7 +8,7 @@
 
 fn oddꞏdef() -> u32 { (nꞏv + 1u32) }
 == reported
-error[P0100]: nothing named `n` is in scope
+error[P0100]: `n` is placed where it is not declared
  --> app/main.prvb:5:5
   |
 5 |     `$n + 1u32`

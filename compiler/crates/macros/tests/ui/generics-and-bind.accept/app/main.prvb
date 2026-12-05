@@ -1,0 +1,40 @@
+// A declaration's type parameters (`s.generics`), placed in the head of an
+// implementation with the bounds it writes; a requirement on a field of a
+// parameter's type is checked under them (`macro.require`). A variant bound
+// (`v.bind()`) gives a pattern and an expression for each field.
+use macros::{Struct, Enum, TraitImpl, Impl, Var, Generics, Stmts, Arms};
+
+trait Same { fn same(&self, other: &Self) -> bool; }
+impl Same for u32 { fn same(&self, other: &Self) -> bool { true } }
+
+macro fn same<S>(s: Struct<S>) -> TraitImpl<S, Same> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let mut gens: Generics = ``;
+    for g in s.generics { gens += `$g: Same,`; }
+    let mut body: Stmts = ``;
+    for f in s.fields {
+        f.ty.require(Same);
+        body += `if !$me.$f.same(&$other.$f) { return false; }`;
+    }
+    `impl<$gens> Same for S { fn same(&$me, $other: &Self) -> bool { $body true } }`
+}
+
+derive Same using same;
+
+#[derive(Same)]
+struct Wrap<T> { inner: T }
+
+macro fn counted<S>(e: Enum<S>) -> Impl<S> {
+    let mut arms: Arms = ``;
+    for v in e.variants {
+        let b = v.bind();
+        arms += `$(b.pat) => $(b.fields.len()),`;
+    }
+    `impl S { fn count(self) -> usize { match self { $arms } } }`
+}
+
+#[counted]
+enum Shape { Dot, Pair(u32, u32) }
+
+fn f(s: Shape) -> usize { s.count() }

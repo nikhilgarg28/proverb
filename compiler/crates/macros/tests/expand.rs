@@ -76,7 +76,13 @@ fn run_saying(sources: Vec<PackageSource>) -> (String, Vec<proverb_syntax::Code>
             said.push_str(&says(d));
         }
     }
-    out.push_str(&resolved.render());
+    let rendered = resolved.render();
+    // a message as it is shown, which may say more than it was made with
+    for l in rendered.lines().filter(|l| l.starts_with("error[")) {
+        said.push_str(l);
+        said.push('\n');
+    }
+    out.push_str(&rendered);
     if resolved.errors() > 0 {
         return (out, codes, said);
     }
@@ -85,6 +91,11 @@ fn run_saying(sources: Vec<PackageSource>) -> (String, Vec<proverb_syntax::Code>
     // the notes a rendering adds, such as what a macro's requirement says
     // where generated code is shown, are said too; its source lines are not
     for l in rendered.lines() {
+        // a message as it is shown, which may say more than it was made with
+        if l.starts_with("error[") {
+            said.push_str(l);
+            said.push('\n');
+        }
         if let Some(note) = l.trim_start().strip_prefix("= ") {
             said.push_str(note);
             said.push('\n');

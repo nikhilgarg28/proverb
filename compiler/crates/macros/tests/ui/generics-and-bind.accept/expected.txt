@@ -1,0 +1,52 @@
+== expanded app/main.prvb
+// A declaration's type parameters (`s.generics`), placed in the head of an
+// implementation with the bounds it writes; a requirement on a field of a
+// parameter's type is checked under them (`macro.require`). A variant bound
+// (`v.bind()`) gives a pattern and an expression for each field.
+
+
+trait Same { fn same(&self, other: &Self) -> bool; }
+impl Same for u32 { fn same(&self, other: &Self) -> bool { true } }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+struct Wrap<T> { inner: T }
+impl<T: Sameꞏd254710,> Sameꞏd254710 for Wrapꞏd917980<T> { fn same(&self, otherꞏ1: &Self) -> bool { if !self.inner.same(&otherꞏ1.inner) { return false; } true } }
+fn ꞏneeds1x0<T: Sameꞏd254710>(x: &T) {}
+fn ꞏcheck1x0<T: Sameꞏd254710>(x: &T) { ꞏneeds1x0(&x) }
+
+
+
+
+
+
+
+
+
+
+
+
+enum Shape { Dot, Pair(u32, u32) }
+impl Shapeꞏd910877 { fn count(self) -> usize { match self { Shape::Dot => 0usize,Shape::Pair(b0ꞏ2ꞏ2, b1ꞏ2ꞏ2) => 2usize, } } }
+
+fn f(s: Shape) -> usize { s.count() }
+
+use app::Same as Sameꞏd254710;
+use app::Wrap as Wrapꞏd917980;
+use app::Shape as Shapeꞏd910877;
+== reported
+the core checker accepts the program

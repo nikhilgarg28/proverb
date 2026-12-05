@@ -236,3 +236,45 @@ Package cases: 54 pass, 26 not yet, 41 fail, 7 await syntax, as before the rebas
 - `lean-compare resolve`: 0 disagreements.
 - `lean-compare types`: `derive.accept` (above), and `types/tests/ui/let-divergence`, which this branch does not touch.
 - `diff-core`: 0 disagreements on 20000 random questions. Its signed-model export fails here.
+
+### 2026-12-04, rules of macro code, and more of the `macros` library
+
+**Checked where the macro is declared (P0419, new page):**
+- Assigning a part of a declaration value; for a function taken by `&mut`, its body may be assigned.
+- Comparing types: the types checker's P0206 on `Type` is said as `macro.stage` says it.
+- Reading a function's body (`f.body.source`, `f.body.ty`).
+- Reading code's structure: P0203 on `Expr`, `Pat`, `Type` or `Prop`.
+- A name a template uses as a variable that it does not declare and that is not declared where the macro is. A template declares a name with `let`, a parameter or a pattern.
+
+**Checked when the macro runs, from the value placed and the text around the splice (`place.rs`)** — each is the macro's error (P0412):
+- a type where an expression is expected;
+- a fragment in a sequence of another kind ("`Fields` cannot be placed where statements are expected");
+- a string that is not an identifier, placed as a name;
+- a `Var<T>` placed as a parameter of another type;
+- an implementation given to `add_impl` for another declaration.
+
+**Variables and their templates:**
+- A variable placed where no template declaring it reaches is said as such, both where the macro is declared (a template check's P0100 on a `ꞏv` name) and when the macro runs (when code is flattened).
+- A declaration of one statement reaches the statements after it in the same sequence.
+
+**Parts of the library added:**
+- `generics`, on structs, enums and functions: `ConstArray<Type>`.
+- The `Generics` fragment.
+- A generic item's `ty` with its parameters.
+- Requirements, checked under the bounds of the generated implementation's head. Without one, under the item's parameters alone.
+- `Variant::bind()`: `pat`, and `fields` as expressions.
+- `Any` written in macro code.
+- Code arguments of attribute uses.
+- `Expr.source`. The source of code the macro made is not known.
+- `ConstArray::new` and `concat`.
+
+`Generics` and the type of `generics` are this build's reading of the RFC's fragment table; the spec's chapter does not name them yet.
+
+The case runner now matches messages as they are shown: a resolution or type error in generated code, after it is mapped back.
+
+Package cases: 69 pass, 23 not yet, 29 fail, 7 await syntax. The cases still failing for a macro reason:
+- `assume-index`: a template in a plain function that a macro calls.
+- `placed-twice`: wording of the core's ownership error.
+- `size-*`: `Type::size`.
+
+Those `ConstArray::map`/`filter` and `Attrs::get(..).map` need wait on closures and `Option`, which elaboration does not translate yet.
