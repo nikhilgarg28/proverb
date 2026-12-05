@@ -180,6 +180,51 @@ fn weaken_natural_order() -> Term {
 }
 
 impl Context<'_> {
+    /// Explicit computation proposes constructors from the reduced goal.
+    /// It uses definitional conversion and active rewrites, without searching
+    /// hypotheses or opening an opaque source definition.
+    pub(super) fn compute_proof(&mut self, goal: &Term) -> Option<Term> {
+        let (reduced, _) = self.rewrite_steps(goal)?;
+        let candidate = self.compute_reduced(&reduced)?;
+        self.convert(candidate, goal)
+    }
+
+    fn compute_reduced(&mut self, goal: &Term) -> Option<Term> {
+        let (head, arguments) = spine(goal);
+        let Term::Constant { name, levels } = head else {
+            return None;
+        };
+        let candidate = match (name.as_str(), arguments.as_slice()) {
+            ("True", []) => c("True.intro"),
+            ("Eq", [model, left, _]) => apps(
+                cu("Eq.refl", levels.clone()),
+                [(*model).clone(), (*left).clone()],
+            ),
+            ("Nat.le", [left, right]) if left == right => app(c("Nat.le.refl"), (*left).clone()),
+            ("Nat.le", [left, right]) => numeral_order(left, right)?,
+            ("And", [left, right]) => apps(
+                c("And.intro"),
+                [
+                    (*left).clone(),
+                    (*right).clone(),
+                    self.compute_reduced(left)?,
+                    self.compute_reduced(right)?,
+                ],
+            ),
+            ("Or", [left, right]) => {
+                let (ctor, proof) = if let Some(proof) = self.compute_reduced(left) {
+                    ("Or.inl", proof)
+                } else {
+                    ("Or.inr", self.compute_reduced(right)?)
+                };
+                apps(c(ctor), [(*left).clone(), (*right).clone(), proof])
+            }
+            _ => return None,
+        };
+        self.check(candidate.clone(), goal.clone())
+            .then_some(candidate)
+    }
+
     /// Rigid type heads cannot become definitionally equal by conversion.
     /// With active rewrites, retain the ordinary transport path instead.
     pub(super) fn possible_bound_candidate(&self, value: &Term, goal: &Term) -> bool {

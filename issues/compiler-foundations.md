@@ -687,3 +687,13 @@ expression. A failed comparison can contradict an implication premise. The
 elaborator builds a proof of False from the comparison and the premises
 visible on that path, then uses ordinary elimination. Passing the wrong
 integer or Boolean at a call, or changing the compared literal, rejects.
+
+Runtime and logical bodies accept the RFC 0006 spelling `prove!(P)`,
+including an explicit proof expression after `by`. Both spellings use
+the same proof term and scope. The compiler rejects qualified bang forms.
+The two RFC package fixtures now run through the driver. It accepts
+reflexive equality and rejects the attempt to prove false at the proposition. Bare `by compute` uses checked constructors
+for truth, equality, natural order, conjunction and disjunction after
+reduction. Local facts or opaque definitions alone cannot supply that proof.
+An ordinary function call `by compute(n)` still resolves normally.
+Named linear arithmetic remains open.

@@ -1007,6 +1007,7 @@ partial def closure (n : Nat) : M Unit := do
 partial def visit (n : Nat) : M Unit := do
   let f := (← read).f
   match f.kind n with
+  | "ComputeProof" => pure ()
   | "PathExpr" => segPath n
   | "PathType" => segPath n true
   | "QualifiedExpr" | "QualifiedType" =>

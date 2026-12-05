@@ -9,9 +9,6 @@
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "logic fn calibrated(n: Nat) -> Prop { n === 12 }\ntrusted \"the sensor initially reports its calibration value\"\nfn read(mut n: u32) -> u32 {\n    let h = assume!(calibrated(n));\n    n = 13;\n    prove!(calibrated(n)) by h;\n    n\n}\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "The parser on main does not recognize the RFC 0011 assumption expression."
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "calibrated"

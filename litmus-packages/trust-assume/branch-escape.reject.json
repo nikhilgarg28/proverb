@@ -9,9 +9,6 @@
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "logic fn ready(n: Nat) -> Prop { n === 12 }\ntrusted \"the initial calibration is valid when enabled\"\nfn read(b: bool, n: u32) -> u32 {\n    if b { let h = assume!(ready(n)); prove!(ready(n)) by h; };\n    prove!(ready(n));\n    n\n}\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "The parser on main does not recognize the RFC 0011 assumption expression."
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "cannot prove"

@@ -432,3 +432,40 @@ fn using_block_retains_its_statement_and_terminator() {
         1
     );
 }
+
+#[test]
+fn proof_bang_takes_a_proposition_and_an_optional_witness() {
+    let text = "fn f(n: u32) { let h = prove!(n === n); prove!(n === n) by h; }";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let proofs: Vec<_> = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::ProveExpr)
+        .map(|n| (n.text(text), n.child(Kind::ParenExpr).unwrap().text(text)))
+        .collect();
+    assert_eq!(
+        proofs,
+        [
+            ("prove!(n === n)", "(n === n)"),
+            ("prove!(n === n) by h", "(n === n)"),
+        ]
+    );
+    for bad in [
+        "self::prove!(true)",
+        "proofs::prove!(true)",
+        "prove!(true, false)",
+        "prove!()",
+        "prove! true",
+    ] {
+        let text = format!("fn f() {{ {bad}; }}");
+        let parsed = parse(&text);
+        assert!(!parsed.diags.is_empty(), "{bad}");
+        if bad.contains("::") {
+            assert_eq!(parsed.diags.len(), 1, "{bad}: {:?}", parsed.diags);
+            assert!(!parsed.tree.all().any(|n| n.kind() == Kind::ProveExpr));
+        }
+        check(&text, &parsed);
+    }
+}

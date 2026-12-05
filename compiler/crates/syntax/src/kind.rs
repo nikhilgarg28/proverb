@@ -293,6 +293,7 @@ kinds! {
         WithPerms,
         WitnessExpr,
         Args,
+        ComputeProof,
     }
 }
 
