@@ -414,7 +414,7 @@ fn shared_scope_recipes(
                 scan(program, a, scopes);
                 scan(program, b, scopes);
             }
-            c::Stmt::CaseE(_, arms) => {
+            c::Stmt::CaseE(_, arms) | c::Stmt::CasePlace(_, _, arms) => {
                 for arm in arms {
                     scan(program, &arm.body, scopes);
                 }
@@ -433,7 +433,7 @@ fn shared_scope_recipes(
                 value_slots(a, names);
                 value_slots(b, names);
             }
-            c::Stmt::CaseE(_, arms) => {
+            c::Stmt::CaseE(_, arms) | c::Stmt::CasePlace(_, _, arms) => {
                 for arm in arms {
                     names.extend(arm.binds.iter().map(String::as_str));
                     value_slots(&arm.body, names);
@@ -468,6 +468,18 @@ fn shared_scope_recipes(
             ),
             c::Stmt::CaseE(o, arms) => c::Stmt::CaseE(
                 o,
+                arms.into_iter()
+                    .map(|a| {
+                        Ok(c::Arm {
+                            body: recipe(program, a.body, scopes, &mut held.clone())?,
+                            ..a
+                        })
+                    })
+                    .collect::<Result<_>>()?,
+            ),
+            c::Stmt::CasePlace(mode, p, arms) => c::Stmt::CasePlace(
+                mode,
+                p,
                 arms.into_iter()
                     .map(|a| {
                         Ok(c::Arm {
@@ -706,6 +718,11 @@ impl Plan {
                         return Err(err("shared accessors require distinct dictionary names"));
                     }
                     p.slots.push((capture, captured));
+                }
+                c::Stmt::CasePlace(_, _, arms) => {
+                    for arm in arms {
+                        slots(program, p, &arm.body)?;
+                    }
                 }
                 c::Stmt::CaseE(o, arms) => {
                     let ty = p.operand_type(program, o)?;
@@ -962,7 +979,7 @@ impl Plan {
                 Box::new(self.control(a)?),
                 Box::new(self.control(b)?),
             ),
-            c::Stmt::CaseE(o, arms) => {
+            c::Stmt::CaseE(_, arms) | c::Stmt::CasePlace(_, _, arms) => {
                 let tag = format!("$case tag {}", self.slots.len());
                 if self.slots.iter().any(|(n, _)| *n == tag) {
                     return Err(err("dictionary case slot collision"));
@@ -970,7 +987,11 @@ impl Plan {
                 let tag_id = self.slots.len();
                 self.slots.push((tag.clone(), c::Ty::Int(32)));
                 let mut roots = vec![tag.clone()];
-                roots_operand(o, &mut roots);
+                match s {
+                    c::Stmt::CaseE(o, _) => roots_operand(o, &mut roots),
+                    c::Stmt::CasePlace(_, p, _) => roots_place(p, &mut roots),
+                    _ => unreachable!(),
+                }
                 for a in arms {
                     for n in &a.binds {
                         if !roots.contains(n) {
@@ -987,16 +1008,18 @@ impl Plan {
                         .map(|i| format!("r{i}"))
                         .ok_or_else(|| err("missing enum root"))
                 };
-                let operand = match o {
-                    c::Operand::Bool(_) => o.clone(),
-                    c::Operand::Copy(c::Place::Loc(n)) | c::Operand::Move(c::Place::Loc(n)) => {
-                        c::Operand::Copy(c::Place::Loc(rename(n)?))
-                    }
-                    c::Operand::Copy(c::Place::Field(n, k))
-                    | c::Operand::Move(c::Place::Field(n, k)) => {
-                        c::Operand::Copy(c::Place::Field(rename(n)?, k.clone()))
-                    }
-                    _ => return Err(err("unsupported enum operand")),
+                let read = |o: &c::Operand| -> Result<c::Operand> {
+                    Ok(match o {
+                        c::Operand::Bool(_) => o.clone(),
+                        c::Operand::Copy(c::Place::Loc(n)) | c::Operand::Move(c::Place::Loc(n)) => {
+                            c::Operand::Copy(c::Place::Loc(rename(n)?))
+                        }
+                        c::Operand::Copy(c::Place::Field(n, k))
+                        | c::Operand::Move(c::Place::Field(n, k)) => {
+                            c::Operand::Copy(c::Place::Field(rename(n)?, k.clone()))
+                        }
+                        _ => return Err(err("unsupported enum operand")),
+                    })
                 };
                 let mut modes = vec![c::Mode::Shr; roots.len()];
                 modes[0] = c::Mode::Mut;
@@ -1022,6 +1045,17 @@ impl Plan {
                         body: c::Stmt::Block(body),
                     });
                 }
+                let body = match s {
+                    c::Stmt::CaseE(o, _) => c::Stmt::CaseE(read(o)?, recipes),
+                    c::Stmt::CasePlace(_, p, _) => {
+                        // The dictionary callback observes only the tag, including for a mutable source match.
+                        let c::Operand::Copy(place) = read(&c::Operand::Copy(p.clone()))? else {
+                            return Err(err("a borrowed case requires an enum place"));
+                        };
+                        c::Stmt::CasePlace(c::Mode::Shr, place, recipes)
+                    }
+                    _ => unreachable!(),
+                };
                 let roots = roots
                     .iter()
                     .map(|n| {
@@ -1033,11 +1067,7 @@ impl Plan {
                     .collect::<Result<Vec<_>>>()?;
                 debug_assert_eq!(roots[0], tag_id);
                 let op = self.operations.len();
-                self.operations.push(Operation {
-                    roots,
-                    modes,
-                    body: c::Stmt::CaseE(operand, recipes),
-                });
+                self.operations.push(Operation { roots, modes, body });
                 Control::Block(vec![
                     Control::Operation(op),
                     Control::Select(
@@ -1191,6 +1221,18 @@ impl<'p> Builder<'p> {
             ),
             c::Stmt::CaseE(o, arms) => c::Stmt::CaseE(
                 self.operand(o)?,
+                arms.iter()
+                    .map(|a| {
+                        Ok(c::Arm {
+                            body: self.statement(&a.body)?,
+                            ..a.clone()
+                        })
+                    })
+                    .collect::<Result<_>>()?,
+            ),
+            c::Stmt::CasePlace(mode, p, arms) => c::Stmt::CasePlace(
+                *mode,
+                p.clone(),
                 arms.iter()
                     .map(|a| {
                         Ok(c::Arm {

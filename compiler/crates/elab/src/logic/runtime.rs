@@ -280,7 +280,9 @@ pub(super) fn dependencies(
         match statement {
             Stmt::Block(statements) => pending.extend(statements),
             Stmt::Ite(_, yes, no) => pending.extend([yes.as_ref(), no.as_ref()]),
-            Stmt::CaseE(_, arms) => pending.extend(arms.iter().map(|a| &a.body)),
+            Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
+                pending.extend(arms.iter().map(|a| &a.body))
+            }
             Stmt::Loop(_, body) => pending.push(body),
             Stmt::Assign(_, RVal::Instance(CallTarget::Member(application, name, ..), ..)) => {
                 require(&application.name, name)

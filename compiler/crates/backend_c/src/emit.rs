@@ -360,17 +360,24 @@ impl Emit<'_> {
                 self.depth -= 1;
                 self.line("}");
             }
-            Stmt::Case(o, arms) => {
+            Stmt::Case(_, arms) | Stmt::CasePlace(_, arms) => {
                 let tmp = self.next;
                 self.next += 1;
                 self.line("{");
                 self.depth += 1;
-                self.line(format!(
-                    "{} pv_case{tmp} = {};",
-                    c_type(self.operand_ty(*o)),
-                    self.operand(*o)
-                ));
-                self.line(format!("switch (pv_case{tmp}.tag) {{"));
+                let tag = match s {
+                    Stmt::Case(o, _) => {
+                        self.line(format!(
+                            "{} pv_case{tmp} = {};",
+                            c_type(self.operand_ty(*o)),
+                            self.operand(*o)
+                        ));
+                        format!("pv_case{tmp}.tag")
+                    }
+                    Stmt::CasePlace(p, _) => format!("({}).tag", self.place(*p)),
+                    _ => unreachable!(),
+                };
+                self.line(format!("switch ({tag}) {{"));
                 self.depth += 1;
                 for arm in arms {
                     self.line(format!("case {}:", arm.variant));
