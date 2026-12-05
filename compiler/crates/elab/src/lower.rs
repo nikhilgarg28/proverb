@@ -828,7 +828,11 @@ pub(crate) fn function(
         return Err(ny(
             f.name_span,
             "trusted declaration",
-            "a standard declaration without a validated runtime binding",
+            if trusted.is_some() {
+                "a trusted declaration without a validated runtime binding"
+            } else {
+                "a runtime binding without its required trust declaration"
+            },
         ));
     }
     if block.is_none() && f.trait_owner.is_none() && trusted.is_none() {

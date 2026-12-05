@@ -2325,6 +2325,24 @@ fn runtime_postconditions_export_a_checked_certificate_of_the_actual_body() {
 }
 
 #[test]
+fn a_header_trust_marker_alone_does_not_supply_an_executable_binding() {
+    let (_, diagnostics) = elaborate(
+        r#"
+        use "sensor.h" {
+            trusted "calibration protocol" fn read_sensor(n: u32) -> u32;
+        }
+        fn main() -> u32 { read_sensor(42) }
+    "#,
+    );
+    assert!(diagnostics.contains("P0300"), "{diagnostics}");
+    assert!(
+        diagnostics.contains("a trusted declaration without a validated runtime binding"),
+        "{diagnostics}"
+    );
+    assert!(!diagnostics.contains("P0115"), "{diagnostics}");
+}
+
+#[test]
 fn a_trust_marker_on_a_body_preserves_its_typed_contract_obligations() {
     let source = include_str!("loop-call-requirement.prvb")
         .replace("fn checked(", r#"trusted "hardware wrapper" fn checked("#);

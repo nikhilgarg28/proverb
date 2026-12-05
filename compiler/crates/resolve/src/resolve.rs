@@ -179,6 +179,13 @@ struct Missing<'w> {
     gone: Option<Local>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeclarationSite {
+    ModuleOrMember,
+    Header,
+    Block,
+}
+
 struct R<'w> {
     w: &'w World,
     id: FileId,
@@ -410,7 +417,7 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
         r.import(import);
     }
     for item in root.children() {
-        r.top(item);
+        r.top(item, DeclarationSite::ModuleOrMember);
     }
     r.report_missing();
     r.uses.sort_by_key(|u| u.at);
@@ -1560,11 +1567,11 @@ impl<'w> R<'w> {
     // ---- declarations --------------------------------------------------
 
     /// A declaration at the top of a file or of a C import.
-    fn top(&mut self, n: Node<'w>) {
+    fn top(&mut self, n: Node<'w>, site: DeclarationSite) {
         if n.kind() == Kind::ForeignBlock {
             if let Some(list) = n.child(Kind::ItemList) {
                 for item in list.children() {
-                    self.top(item);
+                    self.top(item, DeclarationSite::Header);
                 }
             }
             return;
@@ -1584,13 +1591,12 @@ impl<'w> R<'w> {
         self.gone.clear();
         let quiet = self.quiet;
         self.quiet = quiet || broken;
-        self.declaration(n, true);
+        self.declaration(n, site);
         self.quiet = quiet;
     }
 
-    /// Any declaration. `checked`: whether what its signature mentions is
-    /// held to its visibility.
-    fn declaration(&mut self, n: Node<'w>, checked: bool) {
+    /// Resolve a declaration using the visibility and trust rules of its site.
+    fn declaration(&mut self, n: Node<'w>, site: DeclarationSite) {
         let scope = self.locals.len();
         let outer = (
             self.signature.take(),
@@ -1613,13 +1619,14 @@ impl<'w> R<'w> {
             );
         }
         let name = name_of(n).map_or("", |i| self.text(i));
-        self.signature = (checked && vis > Vis::File).then(|| (vis, format!("`{name}`")));
+        self.signature =
+            (site != DeclarationSite::Block && vis > Vis::File).then(|| (vis, format!("`{name}`")));
         match n.kind() {
             Kind::FnItem => {
                 if self.in_block {
                     self.local_functions.push(n.index());
                 }
-                self.function(n);
+                self.function(n, site);
             }
             Kind::StructItem => self.structure(n, vis),
             Kind::TraitItem | Kind::ImplItem => self.container(n),
@@ -1669,14 +1676,14 @@ impl<'w> R<'w> {
         self.member_visibility = inherited;
     }
 
-    fn function(&mut self, n: Node<'w>) {
+    fn function(&mut self, n: Node<'w>, site: DeclarationSite) {
         let trust_marker = n.child(Kind::TrustedNote);
         if let Some(note) = trust_marker {
             let in_std = self.w.in_std(self.f.module);
             let has_body = n.child(Kind::Block).is_some();
-            let err = if !in_std && !has_body {
+            let err = if site != DeclarationSite::Header && !in_std && !has_body {
                 Some("a trusted declaration outside a C import is allowed only in `std`")
-            } else if in_std && has_body {
+            } else if (site == DeclarationSite::Header || in_std) && has_body {
                 Some("a trusted declaration ends in `;` and cannot have a body")
             } else if !note
                 .child(Kind::Str)
@@ -1728,7 +1735,9 @@ impl<'w> R<'w> {
                     self.leave(scope);
                 }
                 Kind::Block => {
-                    self.trusted_body = trust_marker.map(|note| note.span());
+                    self.trusted_body = trust_marker
+                        .filter(|_| site != DeclarationSite::Header)
+                        .map(|note| note.span());
                     self.signature = None;
                     if to_come(c) && !self.w.in_std(self.f.module) {
                         self.error(
@@ -2061,7 +2070,7 @@ impl<'w> R<'w> {
                     }
                     for member in c.children() {
                         if ItemKind::of(member.kind()).is_some() {
-                            self.declaration(member, true);
+                            self.declaration(member, DeclarationSite::ModuleOrMember);
                         }
                     }
                     self.member_visibility = None;
@@ -2146,7 +2155,7 @@ impl<'w> R<'w> {
             Kind::Block => self.block(n),
             k if ItemKind::of(k).is_some() || k == Kind::ImplItem => {
                 // a declaration inside a block
-                self.declaration(n, false);
+                self.declaration(n, DeclarationSite::Block);
             }
             Kind::QualifiedExpr | Kind::QualifiedType => {
                 for child in n.children() {
