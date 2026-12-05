@@ -4,6 +4,7 @@ fn read(x: u32) -> (r: u32)
     needs(@(key(x) === key(7)))
     gives(@(key(r) === key(7)))
 {
+    prove(key(x) === key(7));
     x
 }
 

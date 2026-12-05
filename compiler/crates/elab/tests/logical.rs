@@ -4224,3 +4224,29 @@ fn typed_requirements_are_checked_at_source_calls_and_available_at_entry() {
         assert!(diagnostics.contains("P0312"), "{diagnostics}");
     }
 }
+
+#[test]
+fn implicit_call_proofs_follow_source_scope() {
+    let library = r#"
+        logic fn P()->Prop { 0 === 0 }
+        fn learn()->u32 gives(@(P())) {
+            rewrite P() => 0 === 0 using unfold!(P());
+            7
+        }
+        fn need()->u32 needs(@(P())) { prove(P()); 7 }
+    "#;
+    for (body, accepted) in [
+        ("learn(); need()", true),
+        ("need()", false),
+        ("{ learn(); }; need()", false),
+        ("if b { learn(); } else { learn(); }; need()", false),
+        ("if b { learn(); need() } else { 0 }", true),
+    ] {
+        let source = format!("{library} fn call(b:bool)->u32 {{ {body} }}");
+        let (core, diagnostics) = elaborate(&source);
+        assert_eq!(diagnostics.is_empty(), accepted, "{body}: {diagnostics}");
+        if accepted {
+            proverb_core::check_program(&core.program).unwrap();
+        }
+    }
+}

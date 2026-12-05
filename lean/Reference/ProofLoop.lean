@@ -53,6 +53,7 @@ private def ordinaryOrigin (origin : TypedPostcondition.BinderOrigin) : Json :=
   | .logicalEvidence application => tagged "evidence" [("application",writeApplication application)]
   | .parameter name ty => tagged "parameter" [("name",.str name),("type",writeTy ty)]
   | .callResult site name ty => tagged "callResult" [("path",path site),("name",.str name),("type",writeTy ty)]
+  | .entryRequirement => tagged "entryRequirement" []
   | .callGuarantee site => tagged "callGuarantee" [("path",path site)]
   | .comparisonResult site name => tagged "comparisonResult" [("path",path site),("name",.str name)]
   | .comparisonFacts site => tagged "comparisonFacts" [("path",path site)]

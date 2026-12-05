@@ -89,6 +89,7 @@ impl Paths {
                 Origin::Entry(i) if *i<entry_count-f.params.len()=>json!({"kind":"evidence","application":s.evidence[*i-parameters.len()].0}),
                 Origin::Entry(i)=>{let p=&f.params[*i-(entry_count-f.params.len())];json!({"kind":"parameter","name":p.name,"type":p.ty})},
                 Origin::CallResult(name)=>json!({"kind":"callResult","path":path()?,"name":name,"type":self.types.get(name).ok_or("trace comparison: missing call result type")?}),
+                Origin::EntryRequirement=>json!({"kind":"entryRequirement"}),
                 Origin::CallGuarantee=>json!({"kind":"callGuarantee","path":path()?}),
                 Origin::ComparisonResult(name)=>json!({"kind":"comparisonResult","path":path()?,"name":name}),
                 Origin::ComparisonFacts=>json!({"kind":"comparisonFacts","path":path()?}),
