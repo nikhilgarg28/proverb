@@ -2689,6 +2689,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     .enum_(n)
                     .ok_or_else(|| format!("{} is not an enum", self.n(n)))?;
                 let indices = self.shape_args(ty, &decl.slots)?;
+                let mut covered = vec![false; decl.variants.len()];
                 let mut outs = Vec::new();
                 for IArm {
                     variant,
@@ -2696,13 +2697,21 @@ impl<'a, 'p> Cx<'a, 'p> {
                     body,
                 } in arms
                 {
-                    let (_, tys) = decl
+                    let (index, (_, tys)) = decl
                         .variants
                         .iter()
-                        .find(|(v, _)| v == variant)
+                        .enumerate()
+                        .find(|(_, (v, _))| v == variant)
                         .ok_or_else(|| {
                             format!("{} has no variant {}", self.n(decl.name), self.n(*variant))
                         })?;
+                    if std::mem::replace(&mut covered[index], true) {
+                        return Err(format!(
+                            "case on {}: duplicate arm {}",
+                            self.n(decl.name),
+                            self.n(*variant)
+                        ));
+                    }
                     let binds = lists.names(*binds);
                     if tys.len() != binds.len() {
                         return Err(format!("arm {}: wrong number of names", self.n(*variant)));
@@ -2723,8 +2732,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                         outs.push(arm);
                     }
                 }
-                // each arm is taken to cover a variant not yet covered
-                if arms.len() < decl.variants.len() {
+                if covered.contains(&false) {
                     return Err(format!(
                         "case on {}: a variant has no arm",
                         self.n(decl.name)

@@ -334,6 +334,15 @@ def loweringTests : List Test := [
       letv "r" Res (.enum "Res" "Ok" []),
       .caseE (mv "r") (.cons "Ok" [] (.ret (.nat 7) [])
         (.cons "Err" ["ticket"] (blk [letv "u" .unit (call "redeem" [.val (mv "ticket")]), .ret (.nat 9) []]) .nil))] },
+  { name := "a duplicate enum case cannot cover a missing variant", rule := "core.check.case", accept := false,
+    prog := prog u32 [letv "t" Ticket (call "mint" []), letv "r" Res (.enum "Res" "Err" [mv "t"]),
+      .caseE (mv "r") (.cons "Ok" [] (.ret (.nat 7) [])
+        (.cons "Ok" [] (.ret (.nat 8) []) .nil))] },
+  { name := "an exhaustive enum case rejects an additional duplicate arm", rule := "core.check.case", accept := false,
+    prog := prog u32 [letv "r" Res (.enum "Res" "Ok" []),
+      .caseE (mv "r") (.cons "Ok" [] (.ret (.nat 7) [])
+        (.cons "Err" ["ticket"] (blk [letv "u" .unit (call "redeem" [.val (mv "ticket")]), .ret (.nat 9) []])
+          (.cons "Ok" [] (.ret (.nat 8) []) .nil)))] },
   { name := "nested references retain their runtime addresses", rule := "life.lend", accept := true,
     run := some (.returned "5"), prog := withLife lifeRef (scopesFor "Ref_u32") u32 ([
       letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
