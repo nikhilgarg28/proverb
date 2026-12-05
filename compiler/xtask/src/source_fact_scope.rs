@@ -74,6 +74,9 @@ fn wire(code: &Code) -> Value {
         Code::Ite(o, a, b) => {
             json!({"Case":[o,[{"variant":"true","binds":[],"body":wire(a)},{"variant":"false","binds":[],"body":wire(b)}]]})
         }
+        Code::CasePlace(m, p, arms) => {
+            json!({"CasePlace":[m,p,arms.iter().map(|a|json!({"variant":a.variant,"binds":a.binds,"body":wire(&a.body)})).collect::<Vec<_>>()]})
+        }
         Code::Case(o, arms) => {
             json!({"Case":[o,arms.iter().map(|a|json!({"variant":a.variant,"binds":a.binds,"body":wire(&a.body)})).collect::<Vec<_>>()]})
         }
@@ -243,7 +246,9 @@ fn generic_case(seed: usize) -> (Program, source_fact_scope::Declaration, Code, 
                 calls(a, parameter);
                 calls(b, parameter);
             }
-            Code::Case(_, arms) => arms.iter_mut().for_each(|a| calls(&mut a.body, parameter)),
+            Code::Case(_, arms) | Code::CasePlace(_, _, arms) => {
+                arms.iter_mut().for_each(|a| calls(&mut a.body, parameter))
+            }
             _ => {}
         }
     }
@@ -331,12 +336,24 @@ fn source_core_cases(root: &Path) -> Result<Vec<ComparisonCase>, String> {
                     })
                     .collect(),
             ),
+            Stmt::CasePlace(m, p, arms) => Code::CasePlace(
+                *m,
+                p.clone(),
+                arms.iter()
+                    .map(|a| source_fact_scope::Case {
+                        variant: a.variant.clone(),
+                        binds: a.binds.clone(),
+                        body: plain(&a.body),
+                    })
+                    .collect(),
+            ),
             Stmt::Loop(label, body) => Code::Loop(label.clone(), Box::new(plain(body))),
             _ => Code::Leaf(stmt.clone()),
         }
     }
     let mut cases = vec![];
     for fixture in [
+        "borrowed-enum-match.prvb",
         "generic-proof-join.prvb",
         "generic-proof-forks.prvb",
         "generic-kept-proofs.prvb",
@@ -380,6 +397,54 @@ fn source_core_cases(root: &Path) -> Result<Vec<ComparisonCase>, String> {
         let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
         if !elaborated.diags.is_empty() {
             return Err(format!("{fixture}: {}", elaborated.render(&resolved)));
+        }
+        if fixture == "borrowed-enum-match.prvb" {
+            for name in ["observe", "replace"] {
+                let (index, function) = elaborated
+                    .program
+                    .fns
+                    .iter()
+                    .enumerate()
+                    .find(|(_, f)| f.name == name)
+                    .ok_or_else(|| format!("{fixture}: missing {name}"))?;
+                let code = plain(
+                    function
+                        .body
+                        .as_ref()
+                        .ok_or("missing borrowed match body")?,
+                );
+                let id = source_fact_scope::Declaration::Ordinary(index);
+                let target = json!({"function":name});
+                cases.push((
+                    elaborated.program.clone(),
+                    id,
+                    scope(29, code.clone()),
+                    target.clone(),
+                    true,
+                ));
+                let Code::Block(mut statements) = code else {
+                    return Err("missing source match block".into());
+                };
+                let Some(Code::CasePlace(mode, _, _)) = statements
+                    .iter_mut()
+                    .find(|s| matches!(s, Code::CasePlace(..)))
+                else {
+                    return Err("source fixture did not emit a borrowed case".into());
+                };
+                *mode = if *mode == Mode::Shr {
+                    Mode::Mut
+                } else {
+                    Mode::Shr
+                };
+                cases.push((
+                    elaborated.program.clone(),
+                    id,
+                    Code::Block(statements),
+                    target,
+                    false,
+                ));
+            }
+            continue;
         }
         let (index, main) = elaborated
             .program
