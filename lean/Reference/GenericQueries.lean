@@ -510,6 +510,21 @@ def normalize (w : World) (scope : TyScope) (declared : Array TraitApplication) 
     scope.generics[0]?.any (·.name == "Self"))
   decode traitScope result
 
+/-- A missing protocol permits looking for the owning conversion. If its
+evidence exists but the associated value cannot be normalized, keep the
+query error instead of selecting a different protocol. -/
+def protocolMember (w : World) (scope : TyScope) (bounds : Array TraitApplication)
+    (key member : String) (receiver : Ty) : Except String (Option Ty) := do
+  let (p,s,ts,_) ← build w [.assoc key member [receiver]] scope bounds
+  let projection := ts.head!
+  let .assoc name actual args indices _ _ := projection | throw "expected a protocol member"
+  if !(Proverb.Generics.evidence p s {name,receiver := actual,types := args,indices}).isOk then
+    return none
+  let result ← Proverb.Generics.normalize p s projection
+  let traitScope := scope.traitContext.any (fun a => a.receiver == .param 0 &&
+    scope.generics[0]?.any (·.name == "Self"))
+  return some (← decode traitScope result)
+
 /-- For short method lookup, compare all ancestor applications in the validated
 trait graph. Keep the type arguments that distinguish two instances. -/
 private partial def methodHeaders (w : World) (pending seen : List String) : Build Unit := do

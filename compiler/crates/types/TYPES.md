@@ -54,9 +54,14 @@ Inside a body, types are inferred: what an expression is expected to be
 is passed down, and what it is found to be is unified with that. A number
 without a suffix has the type its uses in the body give it, and is an
 `i32` or an `f64` if nothing fixes one (`types.primitive`). A number
-written directly under `as` takes the type it is converted to, as in Rust. The variable of a `for` over a range is an integer of the type of the
-range's ends (`ops.for`); over anything else it has a type this stage
-does not know, as the iterator's items do.
+written directly under `as` takes the type it is converted to, as in Rust.
+
+A range loop binds an integer of the type of its ends. An owned iterator
+binds its declared `Iterator::Item`. An owned collection binds the item of
+`Consume::IntoIter`. The checker selects the standard traits by declaration
+identity and checks the bounds of the selected implementation. A missing
+protocol on a represented head gives P0225. Borrowed heads and unsupported
+generic queries still produce an unknown item type.
 
 ## What is checked
 

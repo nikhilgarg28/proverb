@@ -1,0 +1,56 @@
+error[P0200]: expected `bool`, found `<I as Iterator>::Item`
+  --> app/main.prvb:21:80
+   |
+21 | fn wrong_generic<I: Step>(source: I) { for value in source { let wrong: bool = value; } }
+   |                                                                         ---- annotated as `bool`
+   |                                                                                ^^^^^ this is `<I as Iterator>::Item`
+
+error[P0200]: expected `bool`, found `<<C as Consume>::IntoIter as Iterator>::Item`
+  --> app/main.prvb:22:90
+   |
+22 | fn wrong_converted<C: IntoIterator>(source: C) { for value in source { let wrong: bool = value; } }
+   |                                                                                   ---- annotated as `bool`
+   |                                                                                          ^^^^^ this is `<<C as Consume>::IntoIter as Iterator>::Item`
+
+error[P0200]: expected `bool`, found `u32`
+  --> app/main.prvb:25:77
+   |
+25 | fn wrong_concrete(source: Values) { for value in source { let wrong: bool = value; } }
+   |                                                                      ---- annotated as `bool`
+   |                                                                             ^^^^^ this is `u32`
+
+error[P0200]: expected `u32`, found `bool`
+  --> app/main.prvb:38:74
+   |
+38 | fn wrong_priority(source: Both) { for value in source { let wrong: u32 = value; } }
+   |                                                                    --- annotated as `u32`
+   |                                                                          ^^^^^ this is `bool`
+
+error[P0200]: expected `bool`, found `u32`
+  --> app/main.prvb:39:78
+   |
+39 | fn block_head(source: Numbers) { for value in { source } { let wrong: bool = value; } }
+   |                                                                       ---- annotated as `bool`
+   |                                                                              ^^^^^ this is `u32`
+
+error[P0225]: cannot iterate over `NoIteration`
+  --> app/main.prvb:42:48
+   |
+42 | fn missing(source: NoIteration) { for value in source {} }
+   |                                                ^^^^^^ this loop needs an iterator or a value that converts into one
+help: implement `std::iter::Iterator` or `std::iter::Consume` for the loop head
+
+error[P0225]: cannot iterate over `I`
+  --> app/main.prvb:44:53
+   |
+44 | fn unrelated<I: Iterator>(source: I) { for value in source {} }
+   |                                                     ^^^^^^ this loop needs an iterator or a value that converts into one
+help: implement `std::iter::Iterator` or `std::iter::Consume` for the loop head
+
+error[P0225]: cannot iterate over `Conditional<NoIteration>`
+  --> app/main.prvb:56:59
+   |
+56 | fn unmet(source: Conditional<NoIteration>) { for value in source {} }
+   |                                                           ^^^^^^ this loop needs an iterator or a value that converts into one
+help: implement `std::iter::Iterator` or `std::iter::Consume` for the loop head
+
