@@ -3691,14 +3691,6 @@ impl<'a> Lw<'a> {
         Ok(())
     }
 
-    /// Whether a call is of `final`, of `std::logical`.
-    fn is_final(&self, call: Node<'_>) -> bool {
-        call.kind() == K::CallExpr
-            && first_expr(call).is_some_and(|target| {
-                crate::logic::capture_builtin(self.resolved, self.file, target) == Some("final")
-            })
-    }
-
     fn is_dead(&self, node: Node<'_>) -> bool {
         let path = match node.kind() {
             K::PathType => Some(node),
@@ -3916,15 +3908,15 @@ impl<'a> Lw<'a> {
                 }
                 Err(ny(e.span(), "here", "this method in a proposition"))
             }
-            K::CallExpr
-                if first_expr(e).is_some_and(|target| {
-                    crate::logic::capture_builtin(self.resolved, self.file, target) == Some("model")
-                }) =>
+            K::ModelExpr | K::CallExpr
+                if crate::logic::capture_form(self.resolved, self.file, e) == Some("model") =>
             {
-                let target = first_expr(e).expect("checked in the match guard");
-                let argument = crate::logic::model_argument(e, target)?;
+                let argument = crate::logic::model_argument(e)?;
                 crate::logic::model_place(self.resolved, self.file, argument)?;
-                if argument.kind() != K::PathExpr && !self.is_final(argument) {
+                if argument.kind() != K::PathExpr
+                    && crate::logic::capture_form(self.resolved, self.file, argument)
+                        != Some("final")
+                {
                     return Err(ny(
                         argument.span(),
                         "captured here",
@@ -3934,12 +3926,10 @@ impl<'a> Lw<'a> {
                 self.term(argument)
             }
             // `final(x)`: what the `&mut` parameter `x` holds at the end
-            K::CallExpr if self.is_final(e) => {
-                let arguments = e.child(K::Args).map(exprs).unwrap_or_default();
-                let [arg] = arguments.as_slice() else {
-                    return Err(ny(e.span(), "here", "`final` without exactly one place"));
-                };
-                let arg = *arg;
+            K::FinalExpr | K::CallExpr
+                if crate::logic::capture_form(self.resolved, self.file, e) == Some("final") =>
+            {
+                let arg = crate::logic::final_operand(e)?;
                 let decl = self.local_of(arg).ok_or_else(|| {
                     ny(
                         arg.span(),

@@ -351,6 +351,36 @@ fn explicit_models_use_the_resolved_place_and_current_version() {
 }
 
 #[test]
+fn model_forms_respect_place_identity_and_scope() {
+    let (_, diagnostics) = elaborate(
+        "logic fn model(x:Nat)->Nat { x+1 } logic fn keep(x:Nat)->@(model!(x) === x) { _ } logic fn other(x:Nat)->@(model(x) === x+1) { rewrite model(x) => (x+1) using unfold!(model(x)); _ }",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let stale_final = include_str!("generic-explicit-model.prvb")
+        .replace("model!(final!(x)).flag", "model!(x).flag");
+    let (_, diagnostics) = elaborate(&stale_final);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    for (invalid, reason) in [
+        ("logic fn bad(n:Nat)->@(model!(n+1) === n+1) { _ }", "P0220"),
+        (
+            "fn gate(x:u32) needs(@(model!(x) === 3)) {} fn g(){gate(4);}",
+            "P0312",
+        ),
+        (
+            "fn gate(x:&mut bool) needs(@(model!(final!(x)) === true)) {}",
+            "final outside a mutable parameter",
+        ),
+        (
+            "// file: library/store/value.prvb\npub struct Value { flag: bool }\n// file: library/client.prvb\nuse library::store::Value; fn bad(x:Value) needs(@(model!(x).flag === true)) {}",
+            "P0204",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(invalid);
+        assert!(diagnostics.contains(reason), "{invalid}: {diagnostics}");
+    }
+}
+
+#[test]
 fn diverging_initializers_preserve_control_independently_of_binding_types() {
     let source = include_str!("generic-diverging-initializers.prvb");
     let (core, diagnostics) = elaborate(source);

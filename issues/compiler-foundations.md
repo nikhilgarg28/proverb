@@ -279,3 +279,13 @@ value in a requirement, in an ordinary proof in the body, or from a shared
 formal rejects. The existing resolved function spelling still works on this
 branch. Final snapshots inherit the currently implemented scalar snapshot
 types and range-evidence limits.
+
+The built-in expression `model!(place)` uses the same current place model as
+implicit capture. A source helper named `model` can coexist with the bang
+form. Typed requirements, guarantees and local proofs use this expression on
+generic values, visible fields and mutable finals. Field lookup on
+`model!(final!(x))` uses the original aggregate declaration for visibility and
+the final value for projection. A whole-record replacement is covered. The
+typed runtime-body checker still needs to reconstruct the containing model for
+an assignment to an individual field. A private field, computed non-place
+or stale proof remains unusable.

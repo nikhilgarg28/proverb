@@ -368,11 +368,13 @@ impl P<'_> {
                 self.bump();
                 Hole
             }
-            Ident if self.nth(1) == Bang && matches!(self.text_of(0), "snap" | "final") => {
-                let form = if self.at_word(0, "snap") {
-                    SnapExpr
-                } else {
-                    FinalExpr
+            Ident
+                if self.nth(1) == Bang && matches!(self.text_of(0), "snap" | "final" | "model") =>
+            {
+                let form = match self.text_of(0) {
+                    "snap" => SnapExpr,
+                    "final" => FinalExpr,
+                    _ => ModelExpr,
                 };
                 self.bump_n(2);
                 if self.expect(LParen, "`(` before the captured place") {
@@ -732,9 +734,12 @@ impl P<'_> {
                     break;
                 }
             }
-            if self.nth(1) == Bang && matches!(self.text_of(0), "assume" | "snap" | "final") {
+            if self.nth(1) == Bang
+                && matches!(self.text_of(0), "assume" | "snap" | "final" | "model")
+            {
                 let message = match self.text_of(0) {
                     "snap" => "the snapshot expression `snap!` cannot be qualified",
+                    "model" => "the model expression `model!` cannot be qualified",
                     "final" => "the final-value expression `final!` cannot be qualified",
                     _ => "the proof expression `assume!` cannot be qualified",
                 };
