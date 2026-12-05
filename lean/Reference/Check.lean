@@ -253,26 +253,6 @@ def isPatternKind (k : String) : Bool :=
 /-- The first segment's and the last segment's tokens of a path. -/
 def pathToks (f : SFile) (n : Nat) : Array Nat := (segments f n).1
 
-/-- Read the trait application arguments without choosing a receiver. -/
-def traitArguments (w : World) (sc : TyScope) (key : String) (qualifier : Nat)
-    (written : Option Nat) : B (Option (Array Ty)) := do
-  let f ← file
-  let given := (written.map f.nodes).getD #[]
-  let expected := (w.locate key).map
-    (fun (fi,decl) => (genericsIn w.files[fi]!.src decl).size) |>.getD 0
-  if given.size != expected then
-    report "P0201" qualifier
-    return none
-  let mut arguments := #[]
-  for argument in given do
-    if !isType (f.kind argument) then
-      report "P0209" argument
-      arguments := arguments.push .error
-    else
-      for (code,pos) in typeErrors w sc.file argument (some sc) do report code pos
-      arguments := arguments.push (readTy w sc argument)
-  return some arguments
-
 /-- An unguarded binding, or a product made solely of such bindings,
 covers its whole input. A named constant or variant tests a value. -/
 partial def wholePattern (f : SFile) (p : Nat) : B Bool := do
@@ -344,6 +324,27 @@ def checkCoverage (n : Nat) (subject : Ty) (arms : Array Nat) : B Unit := do
         if covered.size == a.variants.size then return
   | _ => pure ()
   report "P0214" n
+
+/-- Read the trait application arguments without choosing a receiver. -/
+def traitArguments (w : World) (sc : TyScope) (key : String) (qualifier : Nat)
+    (written : Option Nat) : B (Option (Array Ty)) := do
+  let f ← file
+  let given := (written.map f.nodes).getD #[]
+  let expected := (w.locate key).map
+    (fun (fi,decl) => (genericsIn w.files[fi]!.src decl).size) |>.getD 0
+  if given.size != expected then
+    report "P0201" qualifier
+    return none
+  let mut arguments := #[]
+  for argument in given do
+    if !isType (f.kind argument) then
+      report "P0209" argument
+      arguments := arguments.push .error
+    else
+      for (code,pos) in typeErrors w sc.file argument (some sc) do report code pos
+      arguments := arguments.push (readTy w sc argument)
+  return some arguments
+
 
 mutual
 

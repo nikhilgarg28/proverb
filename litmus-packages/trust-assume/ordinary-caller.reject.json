@@ -16,9 +16,6 @@
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "trusted \"the board supplies zero\"\nfn reading() -> u32 { 0 }\nfn ordinary() -> u32 {\n    let r = reading();\n    let h = assume!(r === 0);\n    r\n}\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "The parser on main does not recognize the RFC 0011 assumption expression."
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "requires an explicitly trusted function"

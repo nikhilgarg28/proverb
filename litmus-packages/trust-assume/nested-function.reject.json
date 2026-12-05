@@ -9,9 +9,6 @@
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "trusted \"outer board operation\"\nfn outer() -> u32 {\n    fn inner() -> u32 {\n        let h = assume!(0 === 0);\n        0\n    }\n    inner()\n}\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "The parser on main does not recognize the RFC 0011 assumption expression."
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "requires an explicitly trusted function"

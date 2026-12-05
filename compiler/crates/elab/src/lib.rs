@@ -498,6 +498,7 @@ fn run(
             continue;
         }
         let lw = lower::Types {
+            never_type_used: &names.never_type_used,
             sigs,
             names: &names,
             local: None,
@@ -703,6 +704,7 @@ fn run(
     {
         if let Some(ty) = sigs.foreign_aliases.get(&ItemId(i as u32)) {
             let lw = lower::Types {
+                never_type_used: &names.never_type_used,
                 sigs,
                 names: &names,
                 local: None,
@@ -762,7 +764,6 @@ fn run(
         ));
     }
     // each function on its own, on whichever thread takes it
-    let local_names = cache.map(|_| replay::local_names(checked, &names));
     let mut typed_contracts = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         emit_function(i).then(|| logic::typed_postcondition(resolved, checked, FnId(i as u32)))
     });
@@ -825,18 +826,15 @@ fn run(
             }
         }
     }
+    let local_names = cache.map(|_| replay::local_names(checked, &names));
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
-        if !emit_function(i) {
-            return (None, None, None);
-        }
+        let Some(typed) = typed_contracts[i] else {
+            return (None, None);
+        };
         let id = FnId(i as u32);
         if f.logic && !f.resource_step {
-            return (
-                Some(logic::typed_postcondition(resolved, checked, id)),
-                None,
-                None,
-            );
+            return (None, None);
         }
         let empty = proverb_types::Body::default();
         let body = checked.bodies.get(i).and_then(|b| b.as_ref()).or_else(|| {
@@ -845,9 +843,7 @@ fn run(
                 .then_some(&empty)
         });
         let Some(body) = body else {
-            let typed = logic::typed_postcondition(resolved, checked, id);
             return (
-                Some(typed),
                 Some(Err(Box::new(codes::not_yet(
                     f.name_span,
                     "declared here",
@@ -866,11 +862,11 @@ fn run(
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         if let Some((cache, key)) = cached
             && let Some(wire) = cache.read("lowered-body", f.file.0 as usize, i, key)
-            && let Some((typed, lowered)) = replay::decode_lowered(&wire, decl)
+            && let Some((previous_typed, lowered)) = replay::decode_lowered(&wire, decl)
+            && previous_typed == typed
         {
-            return (Some(typed), Some(Ok(lowered)), Some(true));
+            return (Some(Ok(lowered)), Some(true));
         }
-        let typed = logic::typed_postcondition(resolved, checked, id);
         let lowered = lower::function(resolved, checked, &names, id, f, body, typed);
         if let Some((cache, key)) = cached
             && let Ok(lowered) = &lowered
@@ -878,23 +874,24 @@ fn run(
         {
             cache.write("lowered-body", f.file.0 as usize, i, key, wire);
         }
-        (Some(typed), Some(lowered), cached.map(|_| false))
+        (Some(lowered), cached.map(|_| false))
     });
     let mut trait_members: HashMap<ItemId, Vec<proverb_core::GenericFnDecl>> = HashMap::default();
     let mut impl_members: HashMap<proverb_types::ImplId, Vec<proverb_core::GenericFnDecl>> =
         HashMap::default();
     let mut proof_sites = HashMap::default();
     let mut source_scopes = Vec::new();
-    let mut typed_contracts = Vec::with_capacity(lowered.len());
     let mut reuse = Reuse::default();
-    for (i, (f, (typed, r, status))) in sigs.fns.iter().zip(lowered).enumerate() {
-        typed_contracts.push(typed);
+    for (i, (f, (r, status))) in sigs.fns.iter().zip(lowered).enumerate() {
         if let Some(hit) = status {
             reuse.reused += usize::from(hit);
             reuse.recomputed += usize::from(!hit);
         }
         match r {
             Some(Ok(lowered)) => {
+                if lowered.uses_never {
+                    names.never_type_used.get_or_init(|| ());
+                }
                 let decl = lowered.definition;
                 program.statics.extend(lowered.literals);
                 if let Some(markers) = lowered.source_scopes {
@@ -904,6 +901,7 @@ fn run(
                     proof_sites.insert(FnId(i as u32), lowered.proofs);
                 }
                 let lw = lower::Types {
+                    never_type_used: &names.never_type_used,
                     sigs,
                     names: &names,
                     local: None,
@@ -1032,6 +1030,7 @@ fn run(
         }];
         outer.extend(tr.generics.clone());
         let lw = lower::Types {
+            never_type_used: &names.never_type_used,
             sigs,
             names: &names,
             local: None,
@@ -1186,6 +1185,7 @@ fn run(
             continue;
         }
         let lw = lower::Types {
+            never_type_used: &names.never_type_used,
             sigs,
             names: &names,
             local: None,

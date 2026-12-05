@@ -1942,11 +1942,11 @@ impl<'w> R<'w> {
     }
 
     fn function(&mut self, n: Node<'w>, site: DeclarationSite) {
-        let in_c_import = self.c_import == Some(n.index()) && site == DeclarationSite::Header;
         let mut body_owner = None;
         if let Some(note) = n.child(Kind::TrustedNote) {
             let in_std = self.w.in_std(self.f.module);
             let has_body = n.child(Kind::Block).is_some();
+            let in_c_import = self.c_import == Some(n.index()) && site == DeclarationSite::Header;
             let err = if in_c_import && n.child(Kind::Logic).is_some() {
                 Some("a trusted C import must declare a runtime function")
             } else if site != DeclarationSite::Header && !in_std && !has_body {
@@ -1969,10 +1969,10 @@ impl<'w> R<'w> {
                     note.span(),
                     "trusted declaration",
                 ));
-            } else if in_c_import && self.organized {
-                self.trusted_c_imports.push(n.index());
             } else if has_body && !self.quiet {
                 body_owner = Some((n.index(), note.index()));
+            } else if in_c_import && self.organized {
+                self.trusted_c_imports.push(n.index());
             }
         }
         let mut results: Vec<Node<'w>> = Vec::new();

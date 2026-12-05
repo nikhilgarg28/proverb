@@ -9,9 +9,6 @@
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "trusted \"the board supplies a calibration reading\"\nfn reading() -> u32 {\n    let h = assume!(_);\n    12\n}\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "The parser on main does not recognize the RFC 0011 assumption expression."
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "expected proof type"

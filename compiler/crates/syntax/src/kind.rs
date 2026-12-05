@@ -308,7 +308,8 @@ impl Kind {
                 | Self::TupleType
                 | Self::FnType
                 | Self::ClosureType
-                | Self::NeverType | Self::ArrowType
+                | Self::NeverType
+                | Self::ArrowType
                 | Self::QualifiedType
         )
     }
