@@ -429,3 +429,9 @@ The telescope identifies the captured field and the version selected by the
 match. Replacing an equal-typed sibling, claiming another tag or using the
 equation about an overwritten place rejects. Both levels of case and the
 transport are checked by the existing Core rules.
+
+The Lean runtime type reference now visits the rest of a function containing
+either form of `assume!`. Both frontends report a wrong runtime return type
+after an assumption. Proof typing and lexical authorization are separate
+checks. The resolver continues to reject both sites in the source regression
+pending RFC 0011 admission.

@@ -503,7 +503,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     for p in parts do let _ ← expr p (some .unknown)
     return .unknown
   -- logical code is not this stage's (TYPES.md), nor are closures
-  | "Hole" | "ClosureExpr" | "ProveExpr" | "QuantExpr" | "TakeExpr" => return .unknown
+  | "Hole" | "ClosureExpr" | "ProveExpr" | "AssumeExpr" | "QuantExpr" | "TakeExpr" => return .unknown
   -- `e # (p, q)`: the call, with what the logic passes it
   | "WithPerms" => expr parts[0]! exp
   | k =>

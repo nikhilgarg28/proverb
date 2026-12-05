@@ -285,6 +285,14 @@ def run : IO Unit := do
   let (indexedFiles, _) := checkAll #[sourceFile [indexed, sigOnly]] false
   assertThat "logical-index declaration signature explicitly skipped"
     ((indexedFiles[0]!.skipped.any (fun (_, _, _, _, _, root) => root)) && indexedFiles[0]!.uses.isEmpty)
+  -- The proof stage checks the proposition. The runtime type comparison
+  -- must still visit the function containing either source form.
+  for premise in [path "P", node "Hole" [tok "Underscore" "_"]] do
+    let site := node "AssumeExpr" [tok "Ident" "assume", tok "Bang" "!", premise]
+    check "ordinary result after an assumption expression"
+      [fnTree (some (ty "u32")) [letTree "h" site, stmt (lit "42u32")]] []
+    check "wrong runtime result after an assumption expression"
+      [fnTree (some (ty "bool")) [letTree "h" site, stmt (lit "42u32")]] ["P0200"]
   let unsupportedBody := checkAll #[sourceFile [fnTree none [stmt (node "UnknownExpr" [])]]] false
   assertThat "body-only skip retains signature coverage"
     (unsupportedBody.1[0]!.uses.size == 1 && unsupportedBody.1[0]!.skipped.any (fun (_, _, _, _, _, root) => !root))
