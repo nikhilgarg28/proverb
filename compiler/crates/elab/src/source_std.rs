@@ -13,7 +13,7 @@ pub(crate) struct Selection {
 
 enum Dependency {
     Function(FnId),
-    Proposition(ItemId),
+    TypeDeclaration(ItemId),
 }
 
 pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
@@ -28,36 +28,31 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
         return selected;
     }
     let w = &resolved.world;
-    let mut observe =
-        |file: FileId, def: Def, out: &mut Vec<Dependency>| match def {
-            Def::Item(id) | Def::Variant(id, _)
-                if w.item(id).kind == ItemKind::Prop && w.in_std(w.item(id).module) =>
-            {
-                if selected.logical_props.insert(id) {
-                    out.push(Dependency::Proposition(id));
-                }
+    let mut observe = |file: FileId, def: Def, out: &mut Vec<Dependency>| match def {
+        Def::Item(id) | Def::Variant(id, _) if w.in_std(w.item(id).module) => {
+            let first_use = match w.item(id).kind {
+                ItemKind::Prop => selected.logical_props.insert(id),
+                ItemKind::Struct | ItemKind::Enum | ItemKind::Union => selected.types.insert(id),
+                _ => false,
+            };
+            if first_use {
+                out.push(Dependency::TypeDeclaration(id));
             }
-            Def::Item(id) if w.in_std(w.item(id).module) => {
-                if sigs.traits.contains_key(&id) && w.is_std_item(id, "perm", "Resource") {
-                    selected.logical_traits.insert(id);
-                }
-                if sigs.adts.get(&id).is_some_and(|a| {
-                    a.logical || a.generics.iter().any(|p| p.opaque_index.is_some())
-                }) {
-                    selected.types.insert(id);
-                }
-                out.extend(sigs.fn_of_item.get(&id).copied().map(Dependency::Function));
+            if sigs.traits.contains_key(&id) && w.is_std_item(id, "perm", "Resource") {
+                selected.logical_traits.insert(id);
             }
-            Def::Local(local) if w.in_std(w.file(file).module) => {
-                out.extend(
-                    sigs.local_fns
-                        .get(&(file, local.decl))
-                        .copied()
-                        .map(Dependency::Function),
-                );
-            }
-            _ => {}
-        };
+            out.extend(sigs.fn_of_item.get(&id).copied().map(Dependency::Function));
+        }
+        Def::Local(local) if w.in_std(w.file(file).module) => {
+            out.extend(
+                sigs.local_fns
+                    .get(&(file, local.decl))
+                    .copied()
+                    .map(Dependency::Function),
+            );
+        }
+        _ => {}
+    };
     let mut pending = Vec::new();
     for (i, file) in w.files.iter().enumerate() {
         if w.in_std(file.module) {
@@ -117,7 +112,7 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
         .find_map(|(&item, &f)| w.is_std_item(item, "ops", "assert").then_some(f));
     while let Some(dependency) = pending.pop() {
         let (file_id, declaration) = match dependency {
-            Dependency::Proposition(id) => {
+            Dependency::TypeDeclaration(id) => {
                 let item = w.item(id);
                 (item.file, w.file(item.file).parsed.tree.node(item.node))
             }

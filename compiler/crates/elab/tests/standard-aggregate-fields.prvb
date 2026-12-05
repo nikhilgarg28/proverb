@@ -1,0 +1,22 @@
+use std::cmp::Ordering as Comparison;
+
+struct Sample<T> { value: T }
+struct Packet { reading: Sample<u32> }
+enum Event { Ready(Sample<u32>), Empty }
+
+fn inspect<T>(p: Packet, event: Event, order: Comparison, extra: T) -> u32 {
+    let prior = p.reading;
+    match event {
+        Event::Ready(reading) => match order {
+            Comparison::Greater => reading.value,
+            _ => prior.value,
+        },
+        Event::Empty => prior.value,
+    }
+}
+
+fn main() -> u32 {
+    let packet = Packet { reading: Sample { value: 7u32 } };
+    let reading = Sample { value: 42u32 };
+    inspect<u32>(packet, Event::Ready(reading), Comparison::Greater, 0u32)
+}
