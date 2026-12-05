@@ -1,0 +1,22 @@
+fn preserve(n: u32) -> (r: u32) gives(@((n === 7) ==> (r === 7))) {
+    n
+}
+fn require(n: u32, b: bool) -> (r: u32)
+    needs(@((b === true) ==> (n === 42)), @(b === true))
+    gives(@(r === 42)) {
+    n
+}
+fn choose(n: u32) -> (r: u32) gives(@((n === 7) ==> r === 42)) {
+    if n == 7u32 { 42u32 } else { 12u32 }
+}
+fn check_local(n: u32) {
+    prove((n === 7) ==> (n === 7));
+}
+fn main() -> u32 {
+    let n = preserve(7u32);
+    prove(n === 7);
+    check_local(n);
+    let selected = choose(n);
+    prove(selected === 42);
+    if choose(6u32) == 12u32 { require(selected, true) } else { 0u32 }
+}

@@ -3669,6 +3669,8 @@ fn implication_and_branch_facts_produce_checked_proofs() {
         "logic fn compatible(b: bool,t: @(b === true),f: @(b === true)) -> @False { _ }",
         "logic fn different(a: bool,b: bool,t: @(a === true),f: @(b === false)) -> @False { _ }",
         "logic fn same_constructor(h: @(true === true)) -> @False { _ }",
+        "logic fn missing_premise(p: Prop,q: Prop,h: @(p ==> q ==> False),hp: @p) -> @False { _ }",
+        "logic fn no_instantiation(n: Nat,h: Nat -> @False) -> @False { _ }",
     ] {
         let (core, diagnostics) = elaborate(&format!("use std::logical::False; {source}"));
         assert_eq!(core.diags.len(), 1, "{diagnostics}");
@@ -5848,5 +5850,30 @@ fn field_comparisons_use_the_current_sibling_and_check_each_match_write() {
     ] {
         let (_, diagnostics) = elaborate(&stale);
         assert!(diagnostics.contains("error[P0312]"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn implications_in_scalar_contracts_and_local_proofs_reach_the_kernel() {
+    let source = include_str!("implication-contracts.prvb");
+    let (elab, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&elab.program).unwrap();
+    for invalid in [
+        source.replace("if n == 7u32", "if n == 8u32"),
+        source.replace("require(selected, true)", "require(6u32, true)"),
+        source.replace("require(selected, true)", "require(selected, false)"),
+        source.replace(
+            "prove((n === 7) ==> (n === 7))",
+            "prove((n === 8) ==> (n === 7))",
+        ),
+    ] {
+        let (elab, diagnostics) = elaborate(&invalid);
+        assert!(
+            elab.diags
+                .iter()
+                .any(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+            "{diagnostics}"
+        );
     }
 }

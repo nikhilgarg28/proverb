@@ -302,6 +302,48 @@ impl Context<'_> {
         }
         self.proof_closure(goal, &mut facts, original_count)
     }
+    /// A failed comparison supplies a negation under its Boolean guard.
+    /// Apply such an implication only to proof facts already in scope. Each
+    /// application removes a binder, and the kernel checks the resulting term.
+    fn contradiction_from_premises(
+        &mut self,
+        function: &Term,
+        ty: &Term,
+        facts: &[(Term, Term)],
+        keys: &[Option<Term>],
+        goal: &Term,
+    ) -> Option<Term> {
+        let mut conclusion = ty;
+        while let Term::Pi { body, .. } = conclusion {
+            conclusion = body;
+        }
+        if !matches!(conclusion, Term::Constant { name, levels } if name == "False" && levels.is_empty())
+        {
+            return None;
+        }
+        let mut applied = function.clone();
+        let mut remaining = ty.clone();
+        while let Term::Pi { domain, body } = remaining {
+            if uses_binder(&body, 0) {
+                return None;
+            }
+            let key = self.rewrite_steps(&domain)?.0;
+            let (proof, _) = facts
+                .iter()
+                .zip(keys)
+                .find_map(|(fact, k)| (k.as_ref() == Some(&key)).then_some(fact))?;
+            if !self.check((*domain).clone(), Term::Sort { level: 0 }) {
+                return None;
+            }
+            let argument = self.convert(proof.clone(), &domain)?;
+            remaining = traits::instantiate(&body, std::slice::from_ref(&argument), 0);
+            applied = app(applied, argument);
+        }
+        self.convert(
+            apps(cu("False.elim", vec![0]), [goal.clone(), applied]),
+            goal,
+        )
+    }
     fn proof_closure(
         &mut self,
         goal: &Term,
@@ -400,14 +442,13 @@ impl Context<'_> {
         }
         let mut equations = vec![];
         for (proof, ty) in facts.iter() {
-            if let Some(answer) = self.weaken_order_fact(proof.clone(), ty, goal, &goal_key) {
+            if let Some(answer) =
+                self.contradiction_from_premises(proof, ty, facts, &fact_keys, goal)
+            {
                 return Some(answer);
             }
-            if ty == &c("False") {
-                let value = apps(cu("False.elim", vec![0]), [goal.clone(), proof.clone()]);
-                if let Some(answer) = self.convert(value, goal) {
-                    return Some(answer);
-                }
+            if let Some(answer) = self.weaken_order_fact(proof.clone(), ty, goal, &goal_key) {
+                return Some(answer);
             }
             let (head, args) = spine(ty);
             if let (Term::Constant { name, levels }, [ty, left, right]) = (head, args.as_slice())

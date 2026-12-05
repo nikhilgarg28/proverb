@@ -680,3 +680,10 @@ a rewritten sibling proves what was written. An ordered mutable field match
 also proves the same final value after all three arms rejoin. Releasing an
 unchanged projection after a failed guard preserves the original slot. This
 lets the joined proof retain the original model of untouched siblings.
+
+An implication over scalar captures in a runtime requirement, guarantee or
+local proof now uses a typed proposition even without an explicit model
+expression. A failed comparison can contradict an implication premise. The
+elaborator builds a proof of False from the comparison and the premises
+visible on that path, then uses ordinary elimination. Passing the wrong
+integer or Boolean at a call, or changing the compared literal, rejects.

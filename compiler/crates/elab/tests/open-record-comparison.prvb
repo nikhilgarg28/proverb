@@ -1,7 +1,8 @@
 struct Pair { first: u32, second: u32, keep: u32 }
 fn select(p: &mut Pair, n: u32)
     gives(@(model!(final!(p)).second === model!(n)),
-          @(model!(final!(p)).keep === model!(p).keep)) {
+          @(model!(final!(p)).keep === model!(p).keep),
+          @((n === 7) ==> model!(final!(p)).first === 42)) {
     let out = &mut p.first;
     { let other = &mut p.second; other = n; }
     if p.second == 7u32 {
