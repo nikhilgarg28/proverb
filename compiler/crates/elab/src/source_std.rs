@@ -67,20 +67,20 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
             }
         }
     }
-    let source_reference_method = |id: FnId| {
-        let f = &sigs.fns[id.0 as usize];
-        f.owner.is_some_and(|i| {
-            let owner = &sigs.impls[i.0 as usize];
-            owner.interface.is_none()
-                && matches!(sigs.interner.global_kind(owner.self_ty),
-                    proverb_types::Kind::Adt(item, _) if w.is_std_item(item, "lifetime", "Ref")
-                        || w.is_std_item(item, "lifetime", "RefMut"))
-        })
-    };
-    for body in checked.bodies.iter().flatten() {
+    let inherent_callees = |body: &proverb_types::Body, pending: &mut Vec<Dependency>| {
         pending.extend(body.calls.values().filter_map(|call| {
-            source_reference_method(call.function).then_some(Dependency::Function(call.function))
+            let f = &sigs.fns[call.function.0 as usize];
+            let owner = f.owner?;
+            (w.in_std(w.file(f.file).module) && sigs.impls[owner.0 as usize].interface.is_none())
+                .then_some(Dependency::Function(call.function))
         }));
+    };
+    for (i, body) in checked.bodies.iter().enumerate() {
+        if !w.in_std(w.file(sigs.fns[i].file).module)
+            && let Some(body) = body
+        {
+            inherent_callees(body, &mut pending);
+        }
     }
     let mut shared = false;
     let mut mutable = false;
@@ -121,7 +121,8 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                 let file = w.file(f.file);
                 if selected.functions[id.0 as usize]
                     || !w.in_std(file.module)
-                    || f.owner.is_some() && !source_reference_method(id)
+                    || f.owner
+                        .is_some_and(|owner| sigs.impls[owner.0 as usize].interface.is_some())
                     || f.trait_owner.is_some()
                     || Some(id) == runtime_assert
                 {
@@ -137,6 +138,9 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                     continue;
                 }
                 selected.functions[id.0 as usize] = true;
+                if let Some(body) = &checked.bodies[id.0 as usize] {
+                    inherent_callees(body, &mut pending);
+                }
                 (f.file, declaration)
             }
         };
