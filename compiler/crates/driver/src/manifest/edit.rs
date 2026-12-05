@@ -25,6 +25,7 @@ or a snapshot selector, a new Git dependency tracks the repository default branc
   --no-default-features | --default-features
   --optional | --no-optional   control feature activation
   --public | --no-public       control dependency visibility
+  --trusted REQUIREMENT        approve trusted assumptions for this version requirement
   --dev                        edit development dependencies
   --target SELECTOR            edit a platform dependency table
   -p, --package NAME           edit a named workspace member
@@ -92,6 +93,7 @@ struct Arguments {
     default_features: Option<bool>,
     optional: Option<bool>,
     public: Option<bool>,
+    trusted: Option<String>,
     dev: bool,
     platform: Option<String>,
     dry_run: bool,
@@ -146,6 +148,7 @@ impl Arguments {
                         arg,
                     )?;
                 }
+                "--trusted" if add => result.trusted = Some(next()?.into()),
                 "--optional" | "--no-optional" if add => {
                     set_switch(&mut result.optional, arg == "--optional", arg)?;
                 }
@@ -408,6 +411,9 @@ impl AddEntry<'_> {
                     format!("--path selects package {name:?}; use --rename to set the alias"),
                 ));
             }
+            if entry.get("path").and_then(Item::as_str) != Some(relative) {
+                entry.remove("trusted");
+            }
             clear_git(entry);
             entry.remove("workspace");
             entry.insert("path", value(relative.as_str()));
@@ -426,12 +432,9 @@ impl AddEntry<'_> {
                     })?
                     .to_owned()
             };
-            if entry
-                .get("package")
-                .and_then(Item::as_str)
-                .is_some_and(|prior| prior != identity)
-            {
+            if entry.get("package").and_then(Item::as_str) != Some(identity.as_str()) {
                 clear_git(entry);
+                entry.remove("trusted");
             }
             entry.remove("workspace");
             entry.remove("path");
@@ -479,6 +482,9 @@ impl AddEntry<'_> {
             if let Some(enabled) = enabled {
                 entry.insert(key, value(enabled));
             }
+        }
+        if let Some(requirement) = &self.args.trusted {
+            entry.insert("trusted", value(requirement.as_str()));
         }
         if !self.args.features.is_empty() {
             if !entry.contains_key("features") {

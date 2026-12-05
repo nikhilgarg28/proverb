@@ -30,6 +30,7 @@ pub struct Resolution {
     workspace_root: bool,
     selected_edges: BTreeMap<EdgeKey, PathBuf>,
     snapshots: BTreeMap<PathBuf, PathBuf>,
+    versions: BTreeMap<PathBuf, String>,
 }
 
 struct Member {
@@ -336,7 +337,11 @@ impl Resolution {
         inputs.extend(toolchain.as_ref().map(|pin| pin.path.clone()));
         let mut members = BTreeMap::new();
         let mut snapshots = BTreeMap::new();
+        let mut versions = BTreeMap::new();
         for (path, metadata) in graph.packages {
+            if let Some(version) = metadata.lock_record.version {
+                versions.insert(path.clone(), version);
+            }
             inputs.insert(path.clone());
             inputs.extend(metadata.workspace);
             if roots.contains(&path) {
@@ -357,6 +362,7 @@ impl Resolution {
             workspace_root,
             selected_edges,
             snapshots,
+            versions,
         }))
     }
 
@@ -373,6 +379,10 @@ impl Resolution {
                     ),
                 )
             })
+    }
+
+    pub fn version(&self, path: &Path) -> Option<&str> {
+        self.versions.get(path).map(String::as_str)
     }
 
     pub fn snapshot(&self, path: &Path) -> Option<&Path> {

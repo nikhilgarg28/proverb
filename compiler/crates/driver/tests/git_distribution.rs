@@ -661,3 +661,44 @@ fn dependency_editor_resolves_git_packages_and_keeps_existing_locks_on_failure()
         manifest
     );
 }
+
+#[test]
+fn a_git_release_approval_checks_the_selected_version_even_with_a_lock() {
+    let f = Fixture::new();
+    f.release(CODEC, "1.4.2", 42, false);
+    write(
+        &f.repo,
+        "codec/src/lib.prvb",
+        r#"
+use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+pub fn value() -> u32 { 42u32 }
+"#,
+    );
+    f.commit();
+    f.git(&["tag", "codec/v1.4.2"]);
+    f.manifest(&format!(
+        "codec = {{ package = {CODEC:?}, version = \"^1.4\", trusted = \"=1.4.2\" }}"
+    ));
+    write(
+        &f.app,
+        "src/lib.prvb",
+        "pub fn value() -> u32 { codec::value() }",
+    );
+    ok(f.run(&["check"], false));
+    ok(f.run(&["check", "--frozen"], true));
+
+    write(
+        &f.repo,
+        "codec/Proverb.toml",
+        format!("[package]\nname = \"codec\"\nidentity = {CODEC:?}\nversion = \"1.4.3\"\n"),
+    );
+    f.commit();
+    f.git(&["tag", "codec/v1.4.3"]);
+    ok(f.run(&["update"], false));
+    fails(
+        f.run(&["check", "--frozen"], true),
+        "does not cover resolved version 1.4.3",
+    );
+    ok(f.run(&["add", "codec", "--trusted", "^1.4", "--offline"], true));
+    ok(f.run(&["check", "--frozen"], true));
+}

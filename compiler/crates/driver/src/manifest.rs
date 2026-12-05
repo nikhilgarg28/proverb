@@ -47,6 +47,7 @@ pub struct Dependency {
     pub features: Vec<String>,
     pub default_features: bool,
     pub optional: bool,
+    pub trusted: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -926,6 +927,7 @@ fn dependencies(
                     | "cfg"
                     | "public"
                     | "optional"
+                    | "trusted"
                     | "features"
                     | "default-features"
                     | "package"
@@ -945,6 +947,14 @@ fn dependencies(
                     .ok_or_else(|| bad(path, format!("dependency `{key}` needs Boolean `{name}`")))
             })
         };
+        let trusted = string(entry, "trusted", path)?
+            .map(|requirement| {
+                semver::VersionReq::parse(requirement).map_err(|error| {
+                    bad(path, format!("invalid `trusted` version requirement on dependency `{key}` in [{table}]: {error}"))
+                })?;
+                Ok::<_, Failure>(requirement.to_owned())
+            })
+            .transpose()?;
         let optional = bool_field("optional", false)?;
         let public = bool_field("public", false)?;
         if development && (optional || public) {
@@ -1017,6 +1027,7 @@ fn dependencies(
                 features,
                 default_features,
                 optional,
+                trusted,
             });
         }
     }

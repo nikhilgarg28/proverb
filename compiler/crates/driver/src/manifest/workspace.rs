@@ -336,6 +336,14 @@ impl Workspace {
             .and_then(Value::as_table)
             .cloned()
             .ok_or_else(|| bad(path, format!("workspace dependency `{key}` is not defined")))?;
+        if base.contains_key("trusted") {
+            return Err(bad(
+                &self.manifest,
+                format!(
+                    "workspace dependency `{key}` cannot approve trust; put `trusted` on the member's dependency entry"
+                ),
+            ));
+        }
         for key in ["public", "optional"] {
             if let Some(value) = base.remove(key)
                 && value.as_bool() != Some(false)
@@ -369,7 +377,7 @@ impl Workspace {
                         Value::Array(inherited.into_iter().map(Value::String).collect()),
                     );
                 }
-                "default-features" | "public" | "optional" => {
+                "default-features" | "public" | "optional" | "trusted" => {
                     base.insert(field.clone(), value.clone());
                 }
                 _ => eprintln!(

@@ -234,6 +234,40 @@ pub struct SourceReuse {
     pub proofs: Reuse,
 }
 
+/// The driver inventories imported assumptions even when the selected source
+/// never refers to the functions. Such declarations have no Core or runtime
+/// binding. A use of one still reaches the ordinary unsupported-binding error.
+fn unused_c_imports(resolved: &Resolved, checked: &Checked) -> std::collections::HashSet<FnId> {
+    if resolved
+        .files
+        .iter()
+        .all(|file| file.trusted_c_imports.is_empty())
+    {
+        return Default::default();
+    }
+    let mut unused: std::collections::HashSet<_> = checked
+        .sigs
+        .fn_of_item
+        .keys()
+        .copied()
+        .filter(|id| {
+            let item = resolved.world.item(*id);
+            resolved.files[item.file.0 as usize]
+                .trusted_c_imports
+                .contains(&item.node)
+        })
+        .collect();
+    for use_ in resolved.files.iter().flat_map(|file| &file.uses) {
+        if let proverb_resolve::Def::Item(id) = use_.def {
+            unused.remove(&id);
+        }
+    }
+    unused
+        .into_iter()
+        .map(|id| checked.sigs.fn_of_item[&id])
+        .collect()
+}
+
 fn run(
     resolved: &Resolved,
     checked: &Checked,
@@ -274,7 +308,11 @@ fn run(
         let module = resolved.world.file(file).module;
         resolved.world.in_std(module) && Some(module) != test_module
     };
-    let emit_function = |i: usize| !unlowered_std(sigs.fns[i].file) || source_std.functions[i];
+    let unused_imports = unused_c_imports(resolved, checked);
+    let emit_function = |i: usize| {
+        (!unlowered_std(sigs.fns[i].file) || source_std.functions[i])
+            && !unused_imports.contains(&FnId(i as u32))
+    };
     let mut adts: Vec<(&ItemId, &proverb_types::AdtSig)> = sigs.adts.iter().collect();
     adts.sort_by_key(|(id, _)| id.0);
     let mut logical_definitions = Vec::new();

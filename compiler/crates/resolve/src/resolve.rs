@@ -224,6 +224,8 @@ struct R<'w> {
     signature: Option<(Vis, String)>,
     signature_owner: Option<Owner>,
     foreign_signature: Option<Owner>,
+    c_import: Option<u32>,
+    trusted_c_imports: Vec<u32>,
     foreign_methods: Vec<u32>,
     implementation_header: bool,
     public_impls: Vec<Implementation>,
@@ -448,6 +450,7 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
     r.local_functions.sort_unstable();
     FileNames {
         local_functions: r.local_functions,
+        trusted_c_imports: r.trusted_c_imports,
         block_traits: r.block_traits,
         signature_uses: r.signature_uses,
         public_impls: r.public_impls,
@@ -483,6 +486,8 @@ impl<'w> R<'w> {
             signature: None,
             signature_owner: None,
             foreign_signature: None,
+            c_import: None,
+            trusted_c_imports: Vec::new(),
             foreign_methods: Vec::new(),
             implementation_header: false,
             public_impls: Vec::new(),
@@ -1791,9 +1796,12 @@ impl<'w> R<'w> {
     fn top(&mut self, n: Node<'w>) {
         if n.kind() == Kind::ForeignBlock {
             if let Some(list) = n.child(Kind::ItemList) {
+                let prior = self.c_import;
                 for item in list.children() {
+                    self.c_import = Some(item.index());
                     self.top(item);
                 }
+                self.c_import = prior;
             }
             return;
         }
@@ -1917,10 +1925,13 @@ impl<'w> R<'w> {
     }
 
     fn function(&mut self, n: Node<'w>) {
+        let in_c_import = self.c_import == Some(n.index());
         if let Some(note) = n.child(Kind::TrustedNote)
-            && (self.w.in_std(self.f.module) || n.child(Kind::Block).is_none())
+            && (in_c_import || self.w.in_std(self.f.module) || n.child(Kind::Block).is_none())
         {
-            let err = if !self.w.in_std(self.f.module) {
+            let err = if in_c_import && n.child(Kind::Logic).is_some() {
+                Some("a trusted C import must declare a runtime function")
+            } else if !in_c_import && !self.w.in_std(self.f.module) {
                 Some("a trusted declaration outside a C import is allowed only in `std`")
             } else if n.child(Kind::Block).is_some() {
                 Some("a trusted declaration ends in `;` and cannot have a body")
@@ -1940,6 +1951,8 @@ impl<'w> R<'w> {
                     note.span(),
                     "trusted declaration",
                 ));
+            } else if in_c_import && self.organized {
+                self.trusted_c_imports.push(n.index());
             }
         }
         let mut results: Vec<Node<'w>> = Vec::new();

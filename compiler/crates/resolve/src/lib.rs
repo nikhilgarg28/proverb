@@ -34,6 +34,8 @@ pub struct FileNames {
     /// Function declaration nodes inside blocks, in source order. Resolution
     /// already visits them; signature collection need not walk bodies again.
     pub local_functions: Vec<u32>,
+    /// Trusted C declarations that still need a supported runtime binding.
+    pub trusted_c_imports: Vec<u32>,
     block_traits: Vec<(Span, HashSet<ItemId>)>,
     signature_uses: Vec<exposure::SignatureUse>,
     public_impls: Vec<exposure::Implementation>,

@@ -12,6 +12,27 @@ use std::path::{Path, PathBuf};
 pub struct PackageGraph {
     pub units: Vec<Selected>,
     pub edges: Vec<CrateEdges>,
+    active_optional: Vec<BTreeSet<usize>>,
+}
+
+pub struct Reachable<'a> {
+    pub units: Vec<&'a Selected>,
+    pub edges: Vec<CrateEdges>,
+    ids: Vec<usize>,
+    graph: &'a PackageGraph,
+}
+
+impl Reachable<'_> {
+    pub fn declarations(&self, id: usize) -> impl Iterator<Item = &manifest::Dependency> {
+        let active_optional = &self.graph.active_optional[self.ids[id]];
+        self.units[id]
+            .dependencies
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| {
+                (!entry.optional || active_optional.contains(&index)).then_some(entry)
+            })
+    }
 }
 
 #[derive(Default)]
@@ -38,6 +59,7 @@ impl PackageGraph {
             graph: Self {
                 units: vec![],
                 edges: vec![],
+                active_optional: vec![],
             },
             packages: BTreeMap::new(),
             pending: BTreeSet::new(),
@@ -80,7 +102,7 @@ impl PackageGraph {
     }
 
     /// The reachable graph for one artifact, using the context-wide cfg union.
-    pub fn reachable(&self, root: usize) -> (Vec<&Selected>, Vec<CrateEdges>) {
+    pub fn reachable(&self, root: usize) -> Reachable<'_> {
         let mut reached = BTreeSet::from([root]);
         let mut pending = vec![root];
         while let Some(id) = pending.pop() {
@@ -115,7 +137,12 @@ impl PackageGraph {
                 }
             })
             .collect();
-        (units, edges)
+        Reachable {
+            units,
+            edges,
+            ids,
+            graph: self,
+        }
     }
 
     fn check_cycles(&self) -> Result<()> {
@@ -187,6 +214,7 @@ impl Selection<'_> {
             aliases: BTreeMap::new(),
         });
         self.graph.units.push(unit);
+        self.graph.active_optional.push(BTreeSet::new());
         id
     }
 
@@ -232,8 +260,11 @@ impl Selection<'_> {
 
         let mut active = Vec::new();
         for id in units {
-            for entry in &self.graph.units[id].dependencies {
+            for (index, entry) in self.graph.units[id].dependencies.iter().enumerate() {
                 if !entry.optional || projection.activated.contains(entry.key.as_str()) {
+                    if entry.optional {
+                        self.graph.active_optional[id].insert(index);
+                    }
                     let forwarded = projection
                         .forwarded
                         .get(entry.key.as_str())

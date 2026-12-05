@@ -798,11 +798,15 @@ pub(crate) fn function(
         .and_then(|note| note.child(K::Str))
         .and_then(|reason| proverb_syntax::lex::string_value(reason.text(&file.text)));
     if trusted.is_some() != intrinsic.is_some() {
-        return Err(ny(
-            f.name_span,
-            "trusted declaration",
-            "a standard declaration without a validated runtime binding",
-        ));
+        let unsupported = if resolved.files[f.file.0 as usize]
+            .trusted_c_imports
+            .contains(&f.node)
+        {
+            "a trusted C import without a validated runtime binding"
+        } else {
+            "a standard declaration without a validated runtime binding"
+        };
+        return Err(ny(f.name_span, "trusted declaration", unsupported));
     }
     if block.is_none() && f.trait_owner.is_none() && trusted.is_none() {
         return Err(ny(f.name_span, "no body", "a function with no body"));
