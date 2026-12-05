@@ -324,11 +324,18 @@ impl Types<'_> {
     }
     /// Whether a value of the type is used by value any number of times.
     fn copy(&self, t: Ty) -> bool {
+        self.copy_with(t, &|i| {
+            self.parameters.get(i as usize).is_some_and(|p| p.copy)
+        })
+    }
+
+    /// Evaluate Copy for a declaration type in its own parameter environment.
+    fn copy_with(&self, t: Ty, parameter: &impl Fn(u32) -> bool) -> bool {
         match self.kind(t) {
             Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Never => true,
             Kind::Tuple(l) => self.list_empty(l),
-            Kind::Array(elem, _) => self.copy(elem),
-            Kind::Param(i) => self.parameters.get(i as usize).is_some_and(|p| p.copy),
+            Kind::Array(elem, _) => self.copy_with(elem, parameter),
+            Kind::Param(i) => parameter(i),
             Kind::Associated(id, token, _) => self
                 .sigs
                 .traits
@@ -342,7 +349,7 @@ impl Types<'_> {
                         .list(l)
                         .into_iter()
                         .zip(&adt.generics)
-                        .all(|(t, p)| !p.copy || self.copy(t))
+                        .all(|(t, p)| !p.copy || self.copy_with(t, parameter))
             }
             _ => false,
         }
@@ -4481,7 +4488,7 @@ impl<'a> Lw<'a> {
         if matches!(self.tys.kind(sty), Kind::Int(_) | Kind::Char) {
             return self.scalar_match(e, scrut, sty, dst, returning);
         }
-        let Kind::Adt(id, _) = self.tys.kind(sty) else {
+        let Kind::Adt(id, arguments) = self.tys.kind(sty) else {
             return Err(ny(
                 scrut.span(),
                 "here",
@@ -4500,7 +4507,7 @@ impl<'a> Lw<'a> {
             return self.ordered_enum_match(
                 e,
                 match_enum::Subject::Borrow(mode, place),
-                id,
+                (id, arguments),
                 dst,
                 returning,
             );
@@ -4518,7 +4525,7 @@ impl<'a> Lw<'a> {
             return self.ordered_enum_match(
                 e,
                 match_enum::Subject::Value(value),
-                id,
+                (id, arguments),
                 dst,
                 returning,
             );
@@ -4532,7 +4539,7 @@ impl<'a> Lw<'a> {
             return self.ordered_enum_match(
                 e,
                 match_enum::Subject::MoveBound(place, sty, scrut.span()),
-                id,
+                (id, arguments),
                 dst,
                 returning,
             );

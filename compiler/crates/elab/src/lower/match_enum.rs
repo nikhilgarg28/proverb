@@ -117,7 +117,7 @@ pub(super) fn names_fieldless_variant(arm: Node<'_>) -> bool {
 
 impl<'a> Lw<'a> {
     fn payload_tag(&self, pattern: Node<'_>) -> Option<(ItemId, usize)> {
-        if !tag_pattern(pattern) || pattern.kind() == K::WildPat {
+        if !matches!(pattern.kind(), K::IdentPat | K::PathPat | K::TupleStructPat) {
             return None;
         }
         let token = pattern
@@ -135,6 +135,77 @@ impl<'a> Lw<'a> {
         }
     }
 
+    fn payload_slots(&mut self, count: usize) -> Vec<String> {
+        (0..count)
+            .map(|_| {
+                let bind = format!("$match payload {}", self.next);
+                self.next += 1;
+                self.taken.insert(bind.clone());
+                bind
+            })
+            .collect()
+    }
+
+    fn name_payload(&mut self, pat: Node<'_>, slot: &str) -> R<()> {
+        let name = crate::pattern_binding(self.resolved, self.file, pat).ok_or_else(|| {
+            ny(
+                pat.span(),
+                "here",
+                "a nested constant or constructor pattern",
+            )
+        })?;
+        self.names.insert(name.index(), slot.to_owned());
+        self.shown
+            .insert(slot.to_owned(), name.text(self.text).into());
+        Ok(())
+    }
+
+    /// A tag-only case borrows its captured field. Once an arm needs the
+    /// contents, a value case on a copy keeps the whole field for fallback arms.
+    fn nested_bindings(
+        &mut self,
+        inner: &mut TagBranches<'a>,
+        tag: usize,
+        pat: Node<'_>,
+        field_ty: Ty,
+        arguments: proverb_types::List,
+    ) -> R<()> {
+        let variant = &self.checked.sigs.adts[&inner.owner].variants[tag];
+        let fields = || pat.children().filter(|p| !p.is_token());
+        if fields().count() != variant.payload.len() {
+            return Err(ny(
+                pat.span(),
+                "here",
+                "this nested variant payload pattern",
+            ));
+        }
+        if fields().all(|p| p.kind() == K::WildPat) {
+            return Ok(());
+        }
+        let args = self.tys.list(arguments);
+        if !self.tys.copy_with(field_ty, &|i| {
+            args.get(i as usize).is_some_and(|&ty| self.tys.copy(ty))
+        }) {
+            return Err(ny(
+                pat.span(),
+                "here",
+                "binding the contents of a nested non-Copy enum",
+            ));
+        }
+        let slots = &mut inner.paths[tag].binds;
+        if slots.is_empty() {
+            *slots = self.payload_slots(variant.payload.len());
+        }
+        for (field, slot) in fields().zip(slots) {
+            match field.kind() {
+                K::WildPat => {}
+                K::IdentPat if field.child(K::Mut).is_none() => self.name_payload(field, slot)?,
+                _ => return Err(ny(field.span(), "here", "this nested payload pattern")),
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn nested_tag_arm(&self, arm: Node<'_>) -> bool {
         arm_pattern(arm)
             .is_some_and(|p| p.children().any(|field| self.payload_tag(field).is_some()))
@@ -144,7 +215,7 @@ impl<'a> Lw<'a> {
         &mut self,
         expr: Node<'a>,
         subject: Subject,
-        id: proverb_resolve::ItemId,
+        (id, arguments): (ItemId, proverb_types::List),
         dst: Option<Place>,
         returning: bool,
     ) -> R<()> {
@@ -196,12 +267,7 @@ impl<'a> Lw<'a> {
                     Subject::MoveBound(..) => !tag_pattern(pattern),
                 };
                 if extract && path.binds.is_empty() {
-                    for _ in &variant.payload {
-                        let bind = format!("$match payload {}", self.next);
-                        self.next += 1;
-                        self.taken.insert(bind.clone());
-                        path.binds.push(bind);
-                    }
+                    path.binds = self.payload_slots(variant.payload.len());
                 }
                 if selected.is_some() {
                     let fields = pattern
@@ -233,25 +299,20 @@ impl<'a> Lw<'a> {
                                 self.checked.sigs.adts[&owner].variants.len(),
                                 pat.span(),
                             )?;
+                            self.nested_bindings(
+                                path.inner.as_mut().expect("nested tag split"),
+                                index,
+                                pat,
+                                variant.payload[field],
+                                arguments,
+                            )?;
                             inner_tag = Some(index);
                             continue;
                         }
 
                         match pat.kind() {
                             K::WildPat => {}
-                            K::IdentPat => {
-                                let name = crate::pattern_binding(self.resolved, self.file, pat)
-                                    .ok_or_else(|| {
-                                        ny(
-                                            pat.span(),
-                                            "here",
-                                            "a nested constant or constructor pattern",
-                                        )
-                                    })?;
-                                let slot = &path.binds[field];
-                                self.names.insert(name.index(), slot.clone());
-                                self.shown.insert(slot.clone(), name.text(self.text).into());
-                            }
+                            K::IdentPat => self.name_payload(pat, &path.binds[field])?,
                             _ => {
                                 return Err(ny(
                                     pat.span(),
@@ -339,12 +400,26 @@ impl<'a> Lw<'a> {
                 let TagBranches {
                     field,
                     owner,
-                    paths,
+                    mut paths,
                     names,
                 } = *inner;
                 let slot = &path.binds[field];
+                let place = Place::Loc(slot.clone());
+                let subject = if paths.iter().any(|path| !path.binds.is_empty()) {
+                    for (path, variant) in paths
+                        .iter_mut()
+                        .zip(&self.checked.sigs.adts[&owner].variants)
+                    {
+                        if path.binds.is_empty() {
+                            path.binds = self.payload_slots(variant.payload.len());
+                        }
+                    }
+                    Subject::Value(Operand::Copy(place))
+                } else {
+                    Subject::Borrow(Mode::Shr, place)
+                };
                 let dispatch = EnumDispatch {
-                    subject: Subject::Borrow(Mode::Shr, Place::Loc(slot.clone())),
+                    subject,
                     owner,
                     paths,
                     names: (!names.is_empty()).then(|| PatternNames::NestedCases {

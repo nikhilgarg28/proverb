@@ -5406,3 +5406,19 @@ fn a_nested_arm_equation_refines_only_the_captured_payload_and_version() {
         assert!(diagnostics.contains("error[P0200]"), "{diagnostics}");
     }
 }
+
+#[test]
+fn a_nested_value_binding_needs_the_actual_payload_and_copy_evidence() {
+    let source = include_str!("nested-constructor-match.prvb");
+    let (_, diagnostic) = elaborate(&source.replace(
+        "prove(x === Message::Packet(i, Reading::Value(b))) by hit",
+        "prove(x === Message::Packet(b, Reading::Value(i))) by hit",
+    ));
+    assert!(diagnostic.contains("error[P0200]"), "{diagnostic}");
+
+    let start = source.find("enum Container<T>").unwrap();
+    let end = source.find("fn main()").unwrap();
+    let inner = "enum Reading { Value(u32), Missing }";
+    let (_, diagnostic) = elaborate(&format!("{inner}\n{}", &source[start..end]));
+    assert!(diagnostic.contains("nested non-Copy enum"), "{diagnostic}");
+}
