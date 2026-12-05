@@ -54,14 +54,14 @@ for a different rule.
 verdict comment: `// accept` or `// reject: rule.id`. The `litmus/` directory
 holds the same kind of program as separate files.
 
-**What is trusted.** The specification separates three things: the core
+**What is trusted.** The specification identifies the core
 rules (which a kernel checks against), the trusted rule sets of chapters 8
-to 10 (each a short list, stated in full), and trusted C declarations
-(chapter 11). Everything else is derived and checked.
+to 10 (each a short list, stated in full), and trusted C declarations and explicit assumptions admitted in
+checked trusted bodies (chapter 11). Everything else is derived and checked.
 
 ## Structure of the definition
 
 The surface language of these chapters is defined by elaboration into a
-small core calculus. Only the core, the trusted rule sets and the trusted C
-declarations are trusted. A model of the core as an executable interpreter
+small core calculus. Only the core, the trusted rule sets, trusted C declarations and
+admitted source assumptions are trusted. A model of the core as an executable interpreter
 is the reference against which the litmus corpus is run.

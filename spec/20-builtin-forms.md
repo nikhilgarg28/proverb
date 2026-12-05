@@ -17,6 +17,11 @@ as an ordinary function call. The library assert remains an ordinary function. u
 opening, authority and proof rules of chapter 22; this spelling inventory does
 not extend them. cfg! uses the selection rules in cfg.helpers.
 
+[RFC 0011](../design/rfcs/0011-local-proof-assumptions.md) proposes the bare
+form `assume!(P)`, with `assume!(_)` for an expected proof type. Its authority
+comes from the enclosing trusted function body under `trust.assume.local`.
+An ordinary function named `assume` is called as `assume(...)`.
+
 r[builtin.assert]
 assert!(condition[, message]) and assert_eq!(left, right[, message]) lower to
 ordinary checked comparisons, branches, diagnostic code and the library assert
