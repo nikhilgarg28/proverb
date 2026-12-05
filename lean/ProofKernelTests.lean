@@ -121,6 +121,21 @@ def main : IO Unit := do
     unless result.isOk == expected do
       throw (IO.userError s!"{name}: expected {expected}, got {repr result}")
   IO.println s!"{unitCases.length} actual-kernel unit universe/eta/recursor boundaries passed"
+  -- A bounded unsigned snapshot contains its own range witness. Plain Nat
+  -- and a snapshot checked at a different width cannot fill this type.
+  let bounded (max : Nat) := Term.lam (c "Nat") (le (.bound 0) (n max))
+  let snapTy (max : Nat) := a (cu "PSigma" [1,0]) [c "Nat",bounded max]
+  let pack (max value : Nat) (h : Term) := a (cu "PSigma.mk" [1,0])
+    [c "Nat",bounded max,n value,h]
+  for bits in [8,16,32,64,128] do
+    let max := 2^bits-1
+    let reflLe := a (c "Nat.le.refl") [n max]
+    for (value,ty,expected) in [(pack max max reflLe,snapTy max,true),
+        (pack max (max+1) reflLe,snapTy max,false), (n max,snapTy max,false),
+        (pack max max reflLe,snapTy (max+1),false)] do
+      unless (check env {term := value, type := ty}).isOk == expected do
+        throw (IO.userError s!"unsigned snapshot kernel boundary at width {bits}")
+  IO.println "20 checked unsigned snapshot range and type boundaries passed"
   let beta := Term.lam (c "Nat") (eq (.bound 0) (.bound 0))
   let pairTy := a (cu "PSigma" [1,0]) [c "Nat",beta]
   let pair := a (cu "PSigma.mk" [1,0]) [c "Nat",beta,n 42,refl (n 42)]

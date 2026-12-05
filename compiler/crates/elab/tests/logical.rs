@@ -2402,6 +2402,52 @@ fn logical_indices_on_explicit_type_arguments_are_not_dropped() {
 }
 
 #[test]
+fn snapshots_retain_their_source_type_and_range_in_logical_signatures() {
+    let (core, diagnostics) = elaborate(include_str!("snapshot-signatures.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    for source in [
+        "logic fn bad(n: Nat) -> Snap<u8> { n }",
+        "logic fn bad(x: Snap<u16>) -> Snap<u8> { x }",
+        "logic fn bad(x: Snap<u64>) -> Nat { x }",
+        "logic fn bad(x: Snap<u8>) -> Snap<u8> { x + x }",
+        "logic fn bad(x: Snap<@(7)>) -> Nat { x }",
+        "logic fn bad<T: Copy>(x: Snap<T>) -> T { x }",
+    ] {
+        let (core, diagnostics) = elaborate(source);
+        assert!(!core.diags.is_empty(), "accepted {source}: {diagnostics}");
+    }
+}
+
+#[test]
+fn unsigned_pointer_snapshot_uses_the_selected_target_width() {
+    for width in [32, 64] {
+        for fixed in [32, 64] {
+            let source = format!("logic fn width(x: Snap<usize>) -> Snap<u{fixed}> {{ x }}");
+            let resolved = resolve(PackageSource::from_example(&source));
+            assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+            let target = proverb_target::Target {
+                pointer_width: proverb_target::PointerWidth::from_bits(width).unwrap(),
+                ..proverb_target::Target::host()
+            };
+            let checked = proverb_types::check_for_target(&resolved, 1, true, target);
+            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+            let core = proverb_elab::elaborate(&resolved, &checked, 1);
+            assert_eq!(
+                core.diags.is_empty(),
+                width == fixed,
+                "{}",
+                core.render(&resolved)
+            );
+            if width == fixed {
+                proverb_core::check_program(&core.program).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
 fn proof_type_arguments_report_the_universe_gap_without_collapsing_sorts() {
     let (core, diagnostics) = elaborate(
         "logic fn identity<A: Logical + Copy>(value: A) -> A { value }\nlogic fn client(p: Prop, h: @p) -> @p { identity<@p>(h) }",

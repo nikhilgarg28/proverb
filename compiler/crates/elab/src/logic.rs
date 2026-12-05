@@ -916,14 +916,103 @@ impl<'a> Context<'a> {
             _ => Err(unsupported(n, "this logical builtin")),
         }
     }
+    /// Translate a snapshot annotation without going through the source type's
+    /// replaceable Model implementation.
+    fn snapshot_type(&mut self, path: Node<'_>, segment: Node<'_>) -> Result<Term> {
+        if path.child(K::ValueArgs).is_some()
+            || path.children().any(|part| {
+                part.child(K::ValueArgs).is_some()
+                    || part.index() != segment.index() && part.child(K::GenericArgs).is_some()
+            })
+        {
+            return Err(unsupported(
+                path,
+                "indices or qualifier arguments on a snapshot type",
+            ));
+        }
+        let arguments = segment
+            .child(K::GenericArgs)
+            .map(children)
+            .unwrap_or_default();
+        let [arg] = arguments.as_slice() else {
+            return Err(unsupported(path, "a snapshot without one type argument"));
+        };
+        if arg.kind() == K::ProofType {
+            let proposition = self.ty(*arg)?;
+            if !self.check(proposition.clone(), Term::Sort { level: 0 }) {
+                return Err(self.mismatch(*arg));
+            }
+            return Ok(proposition);
+        }
+        let arg_segment = arg.children().filter(|n| n.kind() == K::PathSeg).last();
+        let def = arg_segment
+            .and_then(|seg| seg.child(K::Ident))
+            .and_then(|name| resolved_at(self.resolved, self.file, name.index()));
+        match def {
+            Some(Def::Builtin(i)) => {
+                let name = proverb_resolve::names::BUILTIN[i as usize].0;
+                if name == "Snap" {
+                    return self.ty(*arg);
+                }
+                if arg.child(K::ValueArgs).is_none()
+                    && !arg.children().any(|part| {
+                        part.child(K::GenericArgs).is_some() || part.child(K::ValueArgs).is_some()
+                    })
+                {
+                    if matches!(name, "bool" | "Int" | "Nat" | "Prop") {
+                        return self.builtin(*arg, name);
+                    }
+                    if let Some(integer) = proverb_types::IntTy::ALL
+                        .into_iter()
+                        .find(|integer| !integer.signed() && integer.name() == name)
+                    {
+                        let max = integer.max(self.checked.sigs.target);
+                        let bound = apps(
+                            c("Nat.le"),
+                            [
+                                Term::Bound { index: 0 },
+                                Term::Nat {
+                                    value: max.to_string(),
+                                },
+                            ],
+                        );
+                        return Ok(apps(
+                            cu("PSigma", vec![1, 0]),
+                            [c("Nat"), lam(c("Nat"), bound)],
+                        ));
+                    }
+                }
+            }
+            Some(Def::Local(local))
+                if self.scope().is_some_and(|scope| {
+                    scope.generics.iter().any(|p| {
+                        p.decl == local.decl
+                            && p.copy
+                            && logical_carrier(self.resolved, scope.file, p)
+                    })
+                }) =>
+            {
+                return self.ty(*arg);
+            }
+            _ => {}
+        }
+        Err(unsupported(*arg, "the structural snapshot of this type"))
+    }
     fn ty(&mut self, n: Node<'_>) -> Result<Term> {
         match n.kind() {
             K::ProofType => self.expr(one(n)?),
             K::PathType => {
                 let last = n.children().filter(|s| s.kind() == K::PathSeg).last();
-                if let Some(token) = last.and_then(|s| s.child(K::Ident))
-                    && let Some(Def::Item(id)) =
-                        resolved_at(self.resolved, self.file, token.index())
+                let definition = last
+                    .and_then(|seg| seg.child(K::Ident))
+                    .and_then(|name| resolved_at(self.resolved, self.file, name.index()));
+                if let Some(segment) = last
+                    && matches!(definition,
+                        Some(Def::Builtin(i)) if proverb_resolve::names::BUILTIN[i as usize].0 == "Snap")
+                {
+                    return self.snapshot_type(n, segment);
+                }
+                if let Some(Def::Item(id)) = definition
                     && let Some(name) = self.names.logical_types.get(&id)
                 {
                     if self.resolved.world.is_std_item(id, "perm", "Loc") {
@@ -987,9 +1076,7 @@ impl<'a> Context<'a> {
                         .model(&receiver)
                         .ok_or_else(|| unsupported(n, "this logical Self carrier type"));
                 }
-                if let Some(token) = last.and_then(|s| s.child(K::Ident))
-                    && let Some(Def::Item(id)) =
-                        resolved_at(self.resolved, self.file, token.index())
+                if let Some(Def::Item(id)) = definition
                     && self.checked.sigs.adts.get(&id).is_some_and(|a| a.logical)
                 {
                     let receiver = self.traits.receiver(self, n)?;
@@ -998,9 +1085,7 @@ impl<'a> Context<'a> {
                         .model(&receiver)
                         .ok_or_else(|| unsupported(n, "this logical data type"));
                 }
-                if let Some(token) = last.and_then(|s| s.child(K::Ident))
-                    && let Some(Def::Local(local)) =
-                        resolved_at(self.resolved, self.file, token.index())
+                if let Some(Def::Local(local)) = definition
                     && let Some(scope) = self.scope()
                     && let Some(index) = scope.generics.iter().position(|p| p.decl == local.decl)
                     && scope.bounds.iter().any(|bound| {
