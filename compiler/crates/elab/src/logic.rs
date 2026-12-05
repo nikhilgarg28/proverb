@@ -1505,6 +1505,9 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     if decl.child(K::TrustedNote).is_some() && decl.child(K::Block).is_none() {
         return false;
     }
+    if crate::has_proof_inputs(f) && decl.child(K::Block).is_some() {
+        return true;
+    }
     let supports_typed_capture = decl.child(K::Needs).is_none()
         && f.params
             .iter()
@@ -2509,11 +2512,12 @@ fn postcondition(
             .collect();
         proverb_core::runtime_model::model_type(Some(&cx.traits.model_program), &models, ty).ok()
     };
-    let source_parameters = f
-        .receiver
-        .iter()
-        .map(|(_, decl)| *decl)
-        .chain(f.params.iter().map(|p| p.decl));
+    let source_parameters = f.receiver.iter().map(|(_, decl)| *decl).chain(
+        f.params
+            .iter()
+            .filter(|p| p.proof_type.is_none())
+            .map(|p| p.decl),
+    );
     if source_parameters.clone().count() != core.params.len() {
         return Err(unsupported(decl, "this runtime parameter telescope"));
     }
@@ -2524,14 +2528,25 @@ fn postcondition(
     }
     let gives = decl.child(K::Gives).unwrap_or(decl);
     let mut post = if declaration_only {
-        let requirement = decl
-            .child(K::Needs)
-            .map(|needs| -> Result<Option<Term>> {
-                let proposition = contract_proposition(cx, needs)?;
-                Ok(needs_proof(needs).then(|| cx.close(proposition, true)))
-            })
-            .transpose()?
-            .flatten();
+        let mut requirements = Vec::new();
+        for proof in f.params.iter().filter_map(|p| p.proof_type) {
+            let proof = cx.resolved.world.file(f.file).parsed.tree.node(proof);
+            let proposition = cx.expr(one(proof)?)?;
+            if !cx.check(proposition.clone(), Term::Sort { level: 0 }) {
+                return Err(cx.mismatch(proof));
+            }
+            requirements.push(proposition);
+        }
+        if let Some(needs) = decl.child(K::Needs) {
+            let proposition = contract_proposition(cx, needs)?;
+            if needs_proof(needs) {
+                requirements.push(proposition);
+            }
+        }
+        let requirement = requirements
+            .into_iter()
+            .reduce(|a, b| apps(c("And"), [a, b]))
+            .map(|proposition| cx.close(proposition, true));
         let entry_count = cx.parameters.len();
         for (source, parameter) in source_parameters.zip(&core.params) {
             if parameter.mode == proverb_core::Mode::Mut {

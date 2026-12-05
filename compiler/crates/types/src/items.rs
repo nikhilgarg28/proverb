@@ -101,6 +101,8 @@ pub struct ParamSig {
     pub decl: u32,
     pub mode: Mode,
     pub ty: Ty,
+    /// Source type node for a by-value proof parameter.
+    pub proof_type: Option<u32>,
     /// where the parameter's type is written
     pub span: Span,
     /// declared `mut`
@@ -2065,6 +2067,7 @@ fn function(
                         mode,
                         ty,
                         span: tnode.span(),
+                        proof_type: (tnode.kind() == K::ProofType).then_some(tnode.index()),
                         mutable: p.child(K::Mut).is_some(),
                     });
                 }
