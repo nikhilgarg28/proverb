@@ -508,3 +508,11 @@ helper. Both models check a conjunction over a captured call result: selecting
 its first conjunct proves the requested result; selecting its second fails.
 CI now executes the Lean proof-control suite that checks this boundary.
 The checked term still requires its premise.
+
+An unguarded nested match can consume a non-Copy local directly. The
+elaborator applies the existing Core move rule separately to each outer
+variant. For example, a Boxed arm may move a nested ticket while a Direct
+fallback can still pass the original delivery to a second match. Reading
+the whole delivery in the consuming arm rejects. Retaining the whole
+place on some inner tags of the same outer variant needs later projection
+before the ownership decision.
