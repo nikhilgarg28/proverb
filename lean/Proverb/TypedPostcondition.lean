@@ -297,14 +297,15 @@ private partial def body (finalNames : List String) (p : Program) (context : Gen
     body finalNames p context models evidence types ((x,none)::locals.filter (fun p => p.1 != x)) inputs post rest
   | .end_ x :: rest => body finalNames p context models evidence (types.filter (fun p => p.1 != x)) (locals.filter (fun p => p.1 != x)) inputs post rest
   | .ret o [] :: _ => returnGoal p models types locals finalNames inputs post o
-  | .caseE o arms :: rest => do
+  | subject@(.caseE ..) :: rest | subject@(.casePlace ..) :: rest => do
+    let some (o,arms,borrowed) := EnumBranch.observation subject | throw "typed match: missing case"
     let ty ← operandType types o p models
-    if ty != .bool then
-      let branches ← EnumBranch.derive p models ty (← value locals o p models types) arms
+    if borrowed || ty != .bool then
+      let branches ← EnumBranch.derive p models ty (← value locals o p models types) arms borrowed
       let goals ← branches.mapM fun branch => do
         unless branch.names.all (fun name => (types.lookup name).isNone) do
           throw "typed postcondition: payload binding shadows an existing place"
-        let count := branch.names.length + 1
+        let count := branch.domains.length + 1
         let nextTypes := branch.names.zip branch.types ++ types
         let nextLocals := (branch.names.zip (branch.values.map some)) ++
           locals.map (fun (name,value) => (name,value.map (shift count)))
@@ -437,7 +438,7 @@ inductive BinderOrigin where
   | comparisonResult (site : StatementPath) (name : String)
   | comparisonFacts (site : StatementPath)
   | branchGuard (site : StatementPath) (value : Bool)
-  | enumPayload (site : StatementPath) (variant name : String) (ty : Ty)
+  | enumPayload (site : StatementPath) (variant : String) (name : Option String) (ty : Ty)
   | enumGuard (site : StatementPath) (variant : String)
   | sourceJoinFact (site : Nat) (index : Nat)
   | sourceJoinChoice (site : Nat) (name : String) (arm : Bool)
@@ -609,28 +610,31 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
       | .ret o [] => do
         discard <| consumeOperand p s o
         pure (.goal (← returnGoal p s.models s.types s.symbols finalNames (s.entryInputs.map Prod.snd) post o))
-      | .caseE operand arms => do
+      | subject@(.caseE ..) | subject@(.casePlace ..) => do
+        let some (operand,arms,borrowed) := EnumBranch.observation subject | throw "typed match: missing case"
         unless control do throw "proof-site plan: source branch, join and loop scopes are not represented"
         let ty ← operandType s.types operand p s.models
-        if ty != .bool then
+        if borrowed || ty != .bool then
           let value ← value s.symbols operand p s.models s.types
           let consumed ← consumeOperand p s operand
-          let branches ← EnumBranch.derive p s.models ty value arms
+          let branches ← EnumBranch.derive p s.models ty value arms borrowed
           let plans ← branches.mapM fun branch => do
             unless branch.names.all (fun name => (s.types.lookup name).isNone) do
               throw "proof-control plan: payload binding shadows an existing place"
             let mut state := consumed
             let mut binders := []
-            for ((name,ty),domain) in (branch.names.zip branch.types).zip branch.domains do
+            for ((ty,domain),i) in (branch.types.zip branch.domains).zipIdx do
+              let name := branch.names[i]?
               let binder : PlanBinder := {origin := .enumPayload path branch.tag name ty,domain}
               state := state.enter binder
-              state := {state with
-                locals := {name,ty,value := some (.bound 0)} :: state.locals
-                readable := name :: state.readable}
+              if let some name := name then
+                state := {state with
+                  locals := {name,ty,value := some (.bound 0)} :: state.locals
+                  readable := name :: state.readable}
               binders := binders ++ [binder]
             let guard : PlanBinder := {origin := .enumGuard path branch.tag,domain := branch.equation}
             state := state.enter guard
-            let result ← planBody finalNames control p context state (shift (branch.names.length+1) post)
+            let result ← planBody finalNames control p context state (shift (branch.domains.length+1) post)
               ((path ++ [.arm branch.tag],some branch.body) :: rest)
             return (binders ++ [guard]).foldr Plan.intro result
           return plans.foldr (fun plan rest => if let some rest := rest then some (.split plan rest) else some plan) none

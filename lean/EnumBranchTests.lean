@@ -25,6 +25,16 @@ def main : IO Unit := do
       term := .lam (.sort 1) (.lam model proposition)
       type := .pi (.sort 1) (.pi model (.sort 0))}).isOk
     require "payload names and types have exact arity" (branch.names.length == branch.types.length)
+  let borrowedArms := Arms.cons "One" [] (.ret .unit [])
+    (.cons "Two" [] (.ret .unit []) (.cons "None" [] (.ret .unit []) .nil))
+  let .ok borrowed := EnumBranch.derive p models ty (.bound 0) borrowedArms true |
+    throw (IO.userError "borrowed branches did not derive")
+  for (branch,owned) in borrowed.zip branches do
+    require "borrowed branch introduces no runtime payload binding" (branch.names.isEmpty && branch.values.isEmpty)
+    require "hidden field domains and constructor equation match the owned branch"
+      (branch.domains == owned.domains && branch.equation == owned.equation)
+  require "tag inspection cannot bind a runtime payload" (!(EnumBranch.derive p models ty (.bound 0) arms true).isOk)
+  require "owned case cannot omit its payload bindings" (!(EnumBranch.derive p models ty (.bound 0) borrowedArms).isOk)
   for malformed in [Arms.nil,
       .cons "None" [] (.ret .unit []) (.cons "None" [] (.ret .unit []) (.cons "Two" ["a","b"] (.ret .unit []) .nil)),
       .cons "None" [] (.ret .unit []) (.cons "One" [] (.ret .unit []) (.cons "Two" ["a","b"] (.ret .unit []) .nil)),

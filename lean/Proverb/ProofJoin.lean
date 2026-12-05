@@ -823,9 +823,9 @@ def FlowState.enterEnumBranch (flow : FlowState) (env : Lean.Environment)
     let mut names := []
     for binder in suffix.dropLast do
       let .enumPayload actual variant name _ := binder.origin | throw "proof join: match entry contains a non-payload binder"
-      unless actual == path && variant == tag && !names.contains name do
+      unless actual == path && variant == tag && (name.all fun n => !names.contains n) do
         throw "proof join: match payload origins differ or repeat"
-      names := name :: names
+      if let some n := name then names := n :: names
   flow.advanceRuntime env definitions next true
 
 /-- Proof/binding/rewrite events are checked once in the shared source context;

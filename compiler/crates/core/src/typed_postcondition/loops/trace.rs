@@ -458,10 +458,29 @@ impl Engine<'_> {
                     [(0, yes), (1, no)],
                     &after,
                 )?,
+                Stmt::CasePlace(_, p, arms) => self.enum_match(
+                    d,
+                    state,
+                    inputs,
+                    frames,
+                    binders,
+                    path,
+                    enum_branches::Subject::Place(p),
+                    arms,
+                    &after,
+                )?,
                 Stmt::CaseE(test, arms) => {
                     if d.operand_type(&state.locals, test)? != Ty::Bool {
                         self.enum_match(
-                            d, state, inputs, frames, binders, path, test, arms, &after,
+                            d,
+                            state,
+                            inputs,
+                            frames,
+                            binders,
+                            path,
+                            enum_branches::Subject::Value(test),
+                            arms,
+                            &after,
                         )?
                     } else {
                         if arms.len() != 2 || arms.iter().any(|a| !a.binds.is_empty()) {
@@ -656,7 +675,7 @@ impl Engine<'_> {
         frames: &[Frame<'a>],
         binders: &[Binder],
         path: &[usize],
-        test: &Operand,
+        subject: enum_branches::Subject<'_>,
         arms: &'a [crate::Arm],
         rest: &[Work<'a>],
     ) -> Result<Report> {
@@ -664,25 +683,20 @@ impl Engine<'_> {
             .declarations
             .program
             .ok_or("proof loop trace: missing enum declarations")?;
-        let ty = d.operand_type(&state.locals, test)?;
-        let value = state.consume(d, test)?;
-        let branches = enum_branches::derive(program, &d.models, &ty, &value, arms)?;
+        let test = subject.observation();
+        let ty = d.operand_type(&state.locals, &test)?;
+        let value = state.consume(d, &test)?;
+        let branches = enum_branches::derive(program, &d.models, &ty, &value, arms, &subject)?;
         let mut reports = Vec::new();
         for branch in branches {
             let mut bs = binders.to_vec();
-            for ((name, ty), domain) in branch
-                .arm
-                .binds
-                .iter()
-                .zip(&branch.types)
-                .zip(&branch.domains)
-            {
+            for (index, (ty, domain)) in branch.types.iter().zip(&branch.domains).enumerate() {
                 bs.push(Binder {
                     path: path.to_vec(),
                     domain: domain.clone(),
                     origin: Origin::EnumPayload {
                         variant: branch.arm.variant.clone(),
-                        name: name.clone(),
+                        name: branch.arm.binds.get(index).cloned(),
                         ty: ty.clone(),
                     },
                 });

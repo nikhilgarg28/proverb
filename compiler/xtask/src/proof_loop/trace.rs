@@ -46,7 +46,7 @@ impl Paths {
                     child(0, vec![json!({"arm":"true"})], a);
                     child(1, vec![json!({"arm":"false"})], b);
                 }
-                Stmt::CaseE(_, arms) => {
+                Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
                     for (i, a) in arms.iter().enumerate() {
                         child(i, vec![json!({"arm":a.variant})], &a.body);
                     }

@@ -131,13 +131,6 @@ impl<'a> Lw<'a> {
                     }
                 }
                 if let Some(name) = arm.child(K::Ident) {
-                    if borrowed {
-                        return Err(ny(
-                            name.span(),
-                            "here",
-                            "a named proof on a borrowed enum pattern",
-                        ));
-                    }
                     if selected.is_none() {
                         return Err(ny(
                             pattern.span(),

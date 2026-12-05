@@ -136,8 +136,10 @@ fn effects(code: &Stmt) -> Result<Effects> {
             }
             return Ok(paths);
         }
-        Stmt::CaseE(test, arms) => {
-            consumed(test, &mut writes)?;
+        Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
+            if let Stmt::CaseE(test, _) = code {
+                consumed(test, &mut writes)?;
+            }
             let mut paths = Effects::new();
             for arm in arms {
                 merge_effects(&mut paths, effects(&arm.body)?);
@@ -199,7 +201,7 @@ impl State {
         {
             return Err("typed loop: payload binding shadows an existing place".into());
         }
-        let count = branch.arm.binds.len();
+        let count = branch.domains.len();
         let mut next = self.shifted(count + 1)?;
         for (index, (name, ty)) in branch.arm.binds.iter().zip(&branch.types).enumerate() {
             next.order.push(name.clone());
@@ -528,9 +530,30 @@ fn walk<'a>(
             Stmt::Ite(test, yes, no) => {
                 return branch(d, result_ty, state, inputs, frames, test, [yes, no], rest);
             }
+            Stmt::CasePlace(_, p, arms) => {
+                return enum_match(
+                    d,
+                    result_ty,
+                    state,
+                    inputs,
+                    frames,
+                    enum_branches::Subject::Place(p),
+                    arms,
+                    rest,
+                );
+            }
             Stmt::CaseE(test, arms) => {
                 if d.operand_type(&state.locals, test)? != Ty::Bool {
-                    return enum_match(d, result_ty, state, inputs, frames, test, arms, rest);
+                    return enum_match(
+                        d,
+                        result_ty,
+                        state,
+                        inputs,
+                        frames,
+                        enum_branches::Subject::Value(test),
+                        arms,
+                        rest,
+                    );
                 }
                 if arms.len() != 2 || arms.iter().any(|arm| !arm.binds.is_empty()) {
                     return Err("typed loop: only Boolean cases are represented".into());
@@ -690,7 +713,7 @@ fn enum_match<'a>(
     mut state: State,
     inputs: Vec<Term>,
     frames: &[Frame<'a>],
-    test: &Operand,
+    subject: enum_branches::Subject<'_>,
     arms: &'a [crate::Arm],
     rest: &[&'a Stmt],
 ) -> Result<Term> {
@@ -698,9 +721,10 @@ fn enum_match<'a>(
         .declarations
         .program
         .ok_or("typed loop: missing enum declarations")?;
-    let ty = d.operand_type(&state.locals, test)?;
-    let value = state.consume(d, test)?;
-    let branches = enum_branches::derive(program, &d.models, &ty, &value, arms)?;
+    let test = subject.observation();
+    let ty = d.operand_type(&state.locals, &test)?;
+    let value = state.consume(d, &test)?;
+    let branches = enum_branches::derive(program, &d.models, &ty, &value, arms, &subject)?;
     let mut goals = Vec::new();
     for branch in branches {
         let count = branch.domains.len() + 1;
