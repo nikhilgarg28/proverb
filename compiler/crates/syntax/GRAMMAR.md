@@ -84,7 +84,7 @@ perm        = `perm` name generics? (`(` list(param) `)`)? `;`
 
 ```
 type        = type1 (`->` type)?                       -- of a logic function
-type1       = path-type
+type1       = path-type | `!`
             | `&` `mut`? type1
             | `@` ( `(` expr `)` | path-type )         -- proofs of a proposition
             | `[` type `]` | `[` type `;` expr `]`

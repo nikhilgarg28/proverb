@@ -203,6 +203,7 @@ kinds! {
 
         // types
         PathType,
+        NeverType,
         RefType,
         ProofType,
         ArrayType,

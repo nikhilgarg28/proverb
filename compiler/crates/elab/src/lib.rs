@@ -63,11 +63,16 @@ impl Elaborated {
     }
 }
 
+// Source identifiers cannot contain a dollar sign. No source declaration
+// can introduce a constructor for this empty Core enum.
+const NEVER_ENUM: &str = "$never";
+
 /// The names of the program's declarations in the core: a declaration of
 /// the root module of the first package by its name, any other by its
 /// module's path and its name, `a::b::name`. A method is its type's name
 /// and its own, `Type::name`.
 pub(crate) struct Names {
+    never_type_used: std::sync::OnceLock<()>,
     items: HashMap<ItemId, String>,
     fns: HashMap<FnId, String>,
     logical_types: HashMap<ItemId, String>,
@@ -217,6 +222,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     let mut diags = Vec::new();
     let source_std = source_std::select(resolved, checked);
     let mut names = Names {
+        never_type_used: Default::default(),
         items: HashMap::default(),
         fns: HashMap::default(),
         logical_types: HashMap::default(),
@@ -1041,6 +1047,16 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             members: impl_members
                 .remove(&proverb_types::ImplId(i as u32))
                 .unwrap_or_default(),
+        });
+    }
+    if names.never_type_used.get().is_some() {
+        program.enums.push(EnumDecl {
+            name: NEVER_ENUM.into(),
+            linkage: proverb_core::syntax::Linkage::Internal,
+            model_origin: None,
+            variants: vec![],
+            copy: true,
+            plain: true,
         });
     }
     logic::elaborate(

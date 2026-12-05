@@ -345,6 +345,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     pub fn ty(&mut self, n: Node<'r>) -> Ty {
         let text = self.reader.text(self.file);
         match n.kind() {
+            K::NeverType => self.mk(Kind::Never),
             K::PathType => self.path(n),
             K::QualifiedType => self.qualified_type(n),
             K::TupleType => {
@@ -472,6 +473,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .filter(|c| !c.is_token())
                 .map(|c| match c.kind() {
                     K::PathType
+                    | K::NeverType
                     | K::TupleType
                     | K::ArrayType
                     | K::SliceType
@@ -1164,6 +1166,7 @@ pub(crate) fn is_type_node(k: K) -> bool {
             | K::TupleType
             | K::FnType
             | K::ClosureType
+            | K::NeverType
             | K::ArrowType
             | K::QualifiedType
     )

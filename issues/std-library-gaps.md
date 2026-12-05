@@ -179,3 +179,9 @@ The independent mathematical integer model exercises these contracts at
 their contracts or runtime bodies: generic core, proof checking, intrinsic
 dispatch and RFC 0003 conversion declarations/calls remain prerequisites.
 The wider library gaps and this issue remain open.
+
+### 2026-12-05, written empty result
+
+The parser and both frontend checkers recognize `!`. Core validates it as
+an empty enum, including when calls returning it compose. Item 6 still needs
+checked elimination of a proof argument in the source body of `unreachable`.
