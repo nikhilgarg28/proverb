@@ -2687,30 +2687,24 @@ impl<'w> R<'w> {
                     }
                 }
             }
-            Kind::UsingStmt => {
-                for c in n.children().filter(|c| !is_pattern(c.kind())) {
-                    self.walk(c);
-                }
-                let group = self.locals.len();
-                for c in n.children().filter(|c| is_pattern(c.kind())) {
-                    self.pattern(c, group);
-                }
-            }
-            Kind::UsingExpr | Kind::ForExpr => {
-                // the pattern is in scope in the body, not in the value
-                for c in n.children() {
-                    if !is_pattern(c.kind()) && c.kind() != Kind::Block {
-                        self.walk(c);
-                    }
+            Kind::UsingStmt | Kind::UsingExpr | Kind::ForExpr => {
+                // Only the body sees this pattern. The head can be a block too.
+                let mut expressions = n
+                    .children()
+                    .filter(|c| !c.is_token() && !is_pattern(c.kind()));
+                if let Some(head) = expressions.next() {
+                    self.walk(head);
                 }
                 let scope = self.locals.len();
-                for c in n.children().filter(|c| is_pattern(c.kind())) {
-                    self.pattern(c, scope);
+                for pattern in n.children().filter(|c| is_pattern(c.kind())) {
+                    self.pattern(pattern, scope);
                 }
-                for c in n.children().filter(|c| c.kind() == Kind::Block) {
-                    self.walk(c);
+                for body in expressions {
+                    self.walk(body);
                 }
-                self.leave(scope);
+                if n.kind() != Kind::UsingStmt {
+                    self.leave(scope);
+                }
             }
             Kind::MatchArm => {
                 let scope = self.locals.len();

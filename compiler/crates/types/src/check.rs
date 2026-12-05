@@ -1986,16 +1986,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.error_ty()
             }
             K::UsingExpr => {
-                for e in exprs(n).into_iter().filter(|e| e.kind() != K::Block) {
-                    let t = self.check(e, None);
+                let mut expressions = n.children().filter(|c| is_expr(c.kind()));
+                if let Some(head) = expressions.next() {
+                    let t = self.check(head, None);
                     self.absorb(t);
                 }
                 for p in n.children().filter(|c| is_pattern(c.kind())) {
                     let u = self.unknown();
                     self.pattern(p, u, Mode::Val);
                 }
-                if let Some(b) = n.child(K::Block) {
-                    self.block(b, None, false);
+                if let Some(body) = expressions.next() {
+                    self.block(body, None, false);
                 }
                 self.unknown()
             }

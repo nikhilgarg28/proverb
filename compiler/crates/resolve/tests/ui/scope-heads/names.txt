@@ -1,0 +1,21 @@
+app/main.prvb:
+  1:5 std = module std
+  1:10 iter = module std::iter
+  1:16 Iterator = trait std::iter::Iterator
+  3:18 Iterator = trait std::iter::Iterator
+  3:35 I = generic parameter at 3:15
+  4:20 items = parameter at 3:28
+  4:30 items = local at 4:9
+  5:5 items = parameter at 3:28
+  8:23 u32 = built-in std::prim::u32
+  9:28 place = parameter at 8:16
+  9:45 place = local at 9:17
+  9:52 key = local at 9:12
+  10:5 place = parameter at 8:16
+  13:27 u32 = built-in std::prim::u32
+  14:28 place = parameter at 13:20
+  15:5 place = local at 14:17
+  19:22 element = ?
+  19:34 element = local at 19:9
+  20:32 reference = ?
+  20:53 reference = local at 20:17

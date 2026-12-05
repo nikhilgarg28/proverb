@@ -1,0 +1,21 @@
+use std::iter::Iterator;
+
+fn loop_scope<I: Iterator>(items: I) {
+    for items in { items } { items; }
+    items;
+}
+
+fn block_scope(place: u32) {
+    using (key, place) = { place.lend() } { place; key; }
+    place;
+}
+
+fn statement_scope(place: u32) {
+    using (key, place) = { place.lend() };
+    place;
+}
+
+fn missing() {
+    for element in { element } { element; }
+    using (key, reference) = { reference.lend() } { reference; }
+}
