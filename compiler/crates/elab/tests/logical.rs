@@ -5392,3 +5392,17 @@ fn a_nested_constructor_cannot_be_elaborated_as_a_fresh_binding() {
     let (_, diagnostics) = elaborate(&shadowed);
     assert!(diagnostics.is_empty(), "{diagnostics}");
 }
+
+#[test]
+fn a_nested_arm_equation_refines_only_the_captured_payload_and_version() {
+    let source = include_str!("nested-constructor-match.prvb");
+    let statement = "prove(p === Pair::Both(a, Signal::Off)) by h";
+    for invalid in [
+        "prove(p === Pair::Both(Signal::Off, a)) by h",
+        "prove(current === Pair::Both(a, Signal::Off)) by h",
+        "prove(p === Pair::Both(a, Signal::On)) by h",
+    ] {
+        let (_, diagnostics) = elaborate(&source.replace(statement, invalid));
+        assert!(diagnostics.contains("error[P0200]"), "{diagnostics}");
+    }
+}

@@ -21,10 +21,31 @@ fn prelude(x: Envelope) -> u32 {
 
 fn full(x: Message, flag: bool) -> u32 {
     match x {
-        Message::Packet(_, Reading::Missing) if flag => 7,
-        Message::Packet(n, Reading::Missing) => { prove(flag === false); n },
+        early: Message::Packet(n, Reading::Missing) if {
+            prove(x === Message::Packet(n, Reading::Missing)) by early;
+            flag
+        } => 7,
+        hit: Message::Packet(n, Reading::Missing) => {
+            prove(x === Message::Packet(n, Reading::Missing)) by hit;
+            prove(flag === false);
+            n
+        },
         Message::Packet(n, Reading::Value(_)) => n,
         Message::Empty => 0,
+    }
+}
+
+#[derive(Copy)] enum Signal { On, Off }
+#[derive(Copy)] enum Pair { Both(Signal, Signal) }
+fn captured(p: Pair) -> u32 {
+    let mut current = p;
+    match current {
+        h: Pair::Both(a, Signal::Off) => {
+            current = Pair::Both(Signal::Off, Signal::On);
+            prove(p === Pair::Both(a, Signal::Off)) by h;
+            42
+        },
+        _ => 7,
     }
 }
 
@@ -36,5 +57,7 @@ fn main() -> u32 {
        choose(Message::Empty, true) == 1 &&
        full(Message::Packet(42, Reading::Missing), false) == 42 &&
        full(Message::Packet(42, Reading::Value(1)), true) == 42 &&
+       captured(Pair::Both(Signal::On, Signal::Off)) == 42 &&
+       captured(Pair::Both(Signal::Off, Signal::On)) == 7 &&
        prelude(Envelope::Payload(None)) == 7 { prelude(Envelope::Payload(Some(1u32))) } else { 0 }
 }

@@ -16,6 +16,7 @@ struct TagBranches<'a> {
     field: usize,
     owner: ItemId,
     paths: Vec<VariantPath<'a>>,
+    names: Vec<(String, u32)>,
 }
 
 impl<'a> VariantPath<'a> {
@@ -46,6 +47,7 @@ impl<'a> VariantPath<'a> {
                 field,
                 owner,
                 paths: vec![prefix; count],
+                names: vec![],
             }));
         }
         Ok(())
@@ -76,7 +78,7 @@ struct EnumDispatch<'a> {
     subject: Subject,
     owner: ItemId,
     paths: Vec<VariantPath<'a>>,
-    names: Vec<(String, u32)>,
+    names: Option<PatternNames>,
 }
 
 fn arm_pattern(arm: Node<'_>) -> Option<Node<'_>> {
@@ -225,13 +227,6 @@ impl<'a> Lw<'a> {
                                     "inspecting a nested enum through a place",
                                 ));
                             }
-                            if arm.child(K::Ident).is_some() {
-                                return Err(ny(
-                                    pat.span(),
-                                    "here",
-                                    "a named proof for a nested constructor pattern",
-                                ));
-                            }
                             path.split(
                                 field,
                                 owner,
@@ -279,7 +274,13 @@ impl<'a> Lw<'a> {
                             "a named proof on a wildcard enum pattern",
                         ));
                     }
-                    names_by_variant.push((variant.name.clone(), name.index()));
+                    if let Some(tag) = inner_tag {
+                        let inner = path.inner.as_mut().expect("nested tag split");
+                        let tag_name = &self.checked.sigs.adts[&inner.owner].variants[tag].name;
+                        inner.names.push((tag_name.clone(), name.index()));
+                    } else {
+                        names_by_variant.push((variant.name.clone(), name.index()));
+                    }
                 }
             }
             if !reached {
@@ -293,7 +294,8 @@ impl<'a> Lw<'a> {
                 subject,
                 owner: id,
                 paths,
-                names: names_by_variant,
+                names: (!names_by_variant.is_empty())
+                    .then_some(PatternNames::Cases(names_by_variant)),
             },
             dst,
             returning,
@@ -334,12 +336,21 @@ impl<'a> Lw<'a> {
                 .expect("open")
                 .extend(path.binds.iter().cloned());
             let ended = if let Some(inner) = path.inner {
-                let slot = Place::Loc(path.binds[inner.field].clone());
+                let TagBranches {
+                    field,
+                    owner,
+                    paths,
+                    names,
+                } = *inner;
+                let slot = &path.binds[field];
                 let dispatch = EnumDispatch {
-                    subject: Subject::Borrow(Mode::Shr, slot),
-                    owner: inner.owner,
-                    paths: inner.paths,
-                    names: vec![],
+                    subject: Subject::Borrow(Mode::Shr, Place::Loc(slot.clone())),
+                    owner,
+                    paths,
+                    names: (!names.is_empty()).then(|| PatternNames::NestedCases {
+                        payload: slot.clone(),
+                        names,
+                    }),
                 };
                 !self.emit_dispatch(expr, dispatch, dst.clone(), returning)?
             } else {

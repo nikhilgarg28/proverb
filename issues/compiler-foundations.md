@@ -421,3 +421,11 @@ coverage of that field, including a generic field instantiated with an enum.
 Tags in different fields or rows requiring a guard do not establish coverage.
 Borrowed payload projection, binding the contents of an inner constructor,
 and composing its equation for a named arm remain open.
+
+A name on a represented nested runtime arm now denotes the refined outer
+equation. It can be used in the guard or body. The elaborator transports
+the outer constructor equation along the checked inner equation with Eq.rec.
+The telescope identifies the captured field and the version selected by the
+match. Replacing an equal-typed sibling, claiming another tag or using the
+equation about an overwritten place rejects. Both levels of case and the
+transport are checked by the existing Core rules.
