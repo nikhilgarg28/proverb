@@ -207,3 +207,28 @@ Found while writing them, each still open:
   [closure-interface-family](closure-interface-family.md)), so
   `unwrap_or_default`, `?` with error conversion and storable callbacks
   have no declaration yet.
+
+### 2026-12-05, Option and Result reach the core
+
+Elaboration now translates the `std` structs and enums a program names and
+the inherent `std` methods it calls. `Option`/`Result` values, constructors
+and `match` run end to end. With contracts removed, the by-value method
+bodies run too (`unwrap_or`, `or`, `and`, `xor`, `flatten`, `ok_or`, `ok`,
+`Result::unwrap_or`, `Result::and`); with the contracts as written, every
+method is rejected. What blocks them, each still open:
+
+- A `needs` is translated by the plain-term path: no constructor paths,
+  `match` or logic fn calls, so `unwrap`/`get` cannot state their
+  precondition.
+- A `gives` with a `match` reaches proof search, which does not establish
+  it; the explicit unfold/rewrite style works only for `Copy` payloads,
+  because after a by-value `match` moves `self` a proof cannot name it.
+- `match` on a borrow is not translated, so no `&self` method (`is_some`,
+  `is_ok`, `PartialEq`) can inspect the value.
+- Closures are not translated (`map`, `and_then`, `unwrap_or_else`, ...).
+- `std` cannot call `replace` (a provisional prelude name `std::mem` does
+  not declare), so `take`/`replace` keep `{ .. }` bodies.
+- Trait impls of `std` types are not selected (`==` on options), and `?`
+  is not elaborated.
+- `Ref<k, Option<T>>::as_ref` (the Project rule for a variant payload)
+  needs a core intrinsic; see [shared-ref-projection-api](shared-ref-projection-api.md).

@@ -1,0 +1,24 @@
+// file: app/main.prvb
+use std::choice::Choice;
+
+fn pick(x: u32) -> Choice<u32> { if x > 2 { Choice::Kept(x) } else { Choice::Dropped } }
+
+fn main() -> u32 {
+    let c = pick(7);
+    let n = match c { Choice::Kept(v) => v, Choice::Dropped => 0 };
+    n + pick(1).or(5)
+}
+
+// file: std/choice/lib.prvb
+use std::class::Discard;
+
+pub enum Choice<T: ?Discard> { Kept(T), Dropped }
+
+impl<T> Choice<T> {
+    pub fn or(self, d: T) -> T { match self { Choice::Kept(v) => v, Choice::Dropped => d } }
+    // never called: a closure the compiler cannot translate yet
+    pub fn or_else(self, f: || -> T) -> T { match self { Choice::Kept(v) => v, Choice::Dropped => f() } }
+}
+
+// file: std/class/main.prvb
+// The specification declares Discard in this module.
