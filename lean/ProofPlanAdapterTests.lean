@@ -19,6 +19,18 @@ def run : IO Unit := do
     .var "answer" (.int 32),.assign (.loc "answer") (.call "identity" [.val (.move (.loc "n"))] [] []),
     .var "later" (.int 32),.assign (.loc "later") (.use (.nat 7)),.ret (.move (.loc "answer")) []])}
   let declarations : Program := {fns := [identity,caller]}
+  for bits in [32, 64] do
+    let size := Ty.targetInt bits false
+    let length : FnDecl := {name := "length", params := [], ret := size, body := some (blk [
+      .var "xs" (.array (.int 32) 2), .assign (.loc "xs") (.array [.nat 7,.nat 42]),
+      .hold "second" .shr (.elem (.loc "xs") (.lit 1)), .release "second",
+      .hold "tail" .shr (.range (.loc "xs") (.lit 1) (.lit 2)),
+      .var "n" size, .assign (.loc "n") (.len (.loc "tail")), .release "tail",
+      .ret (.move (.loc "n")) []])}
+    let encoded ← checked (Json.parse (Export.program {fns := [length], pointerBits := some bits}))
+    let parsed ← checked (Reference.ProofPlan.decodeProgram encoded)
+    require "the program retains its target width" (parsed.pointerBits == some bits)
+    checked (checkProgram parsed)
   let fnJson ← checked (Json.parse (Export.fnDecl caller))
   let pJson ← checked (Json.parse (Export.program declarations))
   let request := Json.mkObj [("program",pJson),("function",fnJson),("parameters",toJson ([] : List Json)),

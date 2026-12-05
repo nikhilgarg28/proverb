@@ -628,3 +628,10 @@ address. Shared reads and exclusive writes run through nested reborrows,
 including an aggregate field and a zero-sized field. Specialization and
 dictionary calls both execute the typed generic field-read certificate.
 This covers local and field places; general indexed holds remain open.
+
+Ordered scalar bindings can borrow an array or slice element of a local.
+Dispatch and later arms use the same saved index, even if a failed literal
+guard changes the source index. Bounds and exclusive access still need to
+check. Development dictionaries capture the element address when a generic
+hold executes; changing its source index cannot redirect later writes.
+Typed element models and arbitrary accessor projections remain open.

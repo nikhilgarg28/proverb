@@ -48,8 +48,8 @@ same type because an instance has equal layouts. Repeated local names with
 different core types remain explicitly unsupported by dictionary lowering.
 
 A whole-local hold in a shared development body reuses the current slot
-address. A field hold asks the instance's layout callback for the address of
-the field. Release restores the slot's home address. Nested holds therefore
+address. Field and element holds ask the instance's layout callback for the
+address. An element hold evaluates its index when the hold is made. Release restores the slot's home address. Nested holds therefore
 read and write the original storage, including across calls.
 
 Bindings use an undo journal across branches and loops. Only changes are

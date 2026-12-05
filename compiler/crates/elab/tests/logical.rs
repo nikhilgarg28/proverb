@@ -5742,3 +5742,22 @@ fn main() -> u32 { let b = Bag::identity(Bag {}); 42 }
     let (_, diagnostics) = elaborate(&wrapped);
     assert!(diagnostics.contains("Deref target"), "{diagnostics}");
 }
+
+#[test]
+fn indexed_match_borrows_require_bounds_and_exclude_overlapping_access() {
+    let source = include_str!("indexed-match-holds.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let (unbounded, diagnostics) = elaborate(&source.replace("index < items.len()", "true"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let missing_bound = proverb_core::check_program(&unbounded.program).unwrap_err();
+    assert!(
+        format!("{missing_bound:?}").contains("bound"),
+        "{missing_bound:?}"
+    );
+    let (_, conflict) =
+        elaborate(&source.replace("cell => { cell = 42u32; }", "cell => { a[i] = 42u32; }"));
+    assert!(conflict.contains("error[P0307]"), "{conflict}");
+}

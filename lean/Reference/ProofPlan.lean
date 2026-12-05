@@ -95,11 +95,23 @@ private def target (j : Json) : Except String CallTarget := do
   | ("Function",v) => let a ← args v 3; return .function (← a[0]!.getStr?) (← list ty a[1]!) (← list legacy a[2]!)
   | ("Member",v) => let a ← args v 4; return .member (← application a[0]!) (← a[1]!.getStr?) (← list ty a[2]!) (← list legacy a[3]!)
   | _ => throw "invalid: unknown call target"
+private def placeRoot (j : Json) : Except String Root := do
+  match ← tag j with
+  | ("Loc",v) => return .loc (← v.getStr?)
+  | ("Stat",v) => return .stat (← v.getStr?)
+  | _ => throw "invalid: unknown place root"
+private def placeIndex (j : Json) : Except String Ix := do
+  match ← tag j with
+  | ("Loc",v) => return .loc (← v.getStr?)
+  | ("Lit",v) => return .lit (← v.getNat?)
+  | _ => throw "invalid: unknown place index"
 private def place (j : Json) : Except String Place := do
   match ← tag j with
   | ("Loc",v) => return .loc (← v.getStr?)
   | ("Field",v) => let a ← args v 2; return .field (← a[0]!.getStr?) (← a[1]!.getStr?)
   | ("Stat",v) => return .stat (← v.getStr?)
+  | ("Elem",v) => let a ← args v 2; return .elem (← placeRoot a[0]!) (← placeIndex a[1]!)
+  | ("Range",v) => let a ← args v 3; return .range (← placeRoot a[0]!) (← placeIndex a[1]!) (← placeIndex a[2]!)
   | (name,_) => throw s!"unsupported: place constructor {name}"
 private def operand (j : Json) : Except String Operand := do
   match ← tag j with
@@ -132,6 +144,10 @@ private def larg (j : Json) : Except String LArg := do
 private def rval (j : Json) : Except String RVal := do
   match ← tag j with
   | ("Use",v) => return .use (← operand v)
+  | ("Array",v) => return .array (← list operand v)
+  | ("EmptyArray",v) => return .emptyArray (← ty v)
+  | ("ArrayRepeat",v) => let a ← args v 2; return .arrayRepeat (← operand a[0]!) (← a[1]!.getNat?)
+  | ("Len",v) => return .len (← place v)
   | ("Struct",v) => let a ← args v 2; return .struct (← a[0]!.getStr?) (← list (pair Json.getStr? operand) a[1]!)
   | ("Construct",v) => let a ← args v 2; return .construct (← ty a[0]!) (← list (pair Json.getStr? operand) a[1]!)
   | ("Enum",v) => let a ← args v 3; return .enum (← a[0]!.getStr?) (← a[1]!.getStr?) (← list operand a[2]!)
@@ -325,15 +341,17 @@ private def program (j : Json) : Except String Program := do
   requireEmpty j ["type_exports","statics"]
   let generic := field j "generics" (Json.mkObj [])
   fields generic ["functions","structs","enums","traits","impls"]
-  -- Target-independent logical models use the already concrete Ty widths.
-  -- Validate the observational target metadata instead of dropping unknowns.
-  if !(field j "target").isNull then
-    let target := field j "target"
+  let target := field j "target"
+  let pointerBits ← if target.isNull then pure none else do
     fields target ["pointer_width","endian"]
-    unless ["W32","W64"].contains (← (← target.getObjVal? "pointer_width").getStr?) &&
-        ["Little","Big"].contains (← (← target.getObjVal? "endian").getStr?) do
-      throw "invalid: unknown resolved target metadata"
+    unless ["Little","Big"].contains (← (← target.getObjVal? "endian").getStr?) do
+      throw "invalid: unknown target endianness"
+    match ← (← target.getObjVal? "pointer_width").getStr? with
+    | "W32" => pure (some 32)
+    | "W64" => pure (some 64)
+    | _ => throw "invalid: unknown target pointer width"
   return {
+    pointerBits := pointerBits
     perms := ← items (pair Json.getStr? Json.getBool?) j "perms"
     scopes := ← items (pair Json.getStr? Json.getStr?) j "scopes"
     structs := ← items structDecl j "structs"
