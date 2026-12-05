@@ -9,6 +9,7 @@ struct VariantPath<'a> {
     binds: Vec<String>,
     candidates: Vec<Candidate<'a>>,
     keeps_whole_field: bool,
+    retains_subject: bool,
     inner: Option<Box<TagBranches<'a>>>,
 }
 
@@ -245,6 +246,14 @@ impl<'a> Lw<'a> {
         Ok(())
     }
 
+    fn binds_value(&self, pat: Node<'_>) -> bool {
+        crate::pattern_binding(self.resolved, self.file, pat).is_some()
+            || pat
+                .children()
+                .filter(|p| !p.is_token())
+                .any(|p| self.binds_value(p))
+    }
+
     pub(super) fn nested_tag_arm(&self, arm: Node<'_>) -> bool {
         arm_pattern(arm)
             .is_some_and(|p| p.children().any(|field| self.payload_tag(field).is_some()))
@@ -291,6 +300,8 @@ impl<'a> Lw<'a> {
                 }
                 Some(index as usize)
             };
+            let retains_subject =
+                matches!(subject, Subject::MoveBound(_, Some(_))) && !self.binds_value(pattern);
             let mut reached = false;
             let indices = selected.map_or(0..paths.len(), |index| index..index + 1);
             'variant: for idx in indices {
@@ -327,13 +338,6 @@ impl<'a> Lw<'a> {
                     }
                     for (field, pat) in fields.into_iter().enumerate() {
                         if let Some((owner, index)) = self.payload_tag(pat) {
-                            if !shared && !matches!(subject, Subject::Value(_)) {
-                                return Err(ny(
-                                    pat.span(),
-                                    "here",
-                                    "inspecting a nested enum through a place",
-                                ));
-                            }
                             path.split(
                                 field,
                                 owner,
@@ -376,6 +380,7 @@ impl<'a> Lw<'a> {
                 if !path.push(inner_tag, Candidate { guard, body }) {
                     continue;
                 }
+                path.retains_subject |= retains_subject;
                 reached = true;
                 if let Some(name) = arm.child(K::Ident) {
                     if selected.is_none() {
@@ -397,6 +402,16 @@ impl<'a> Lw<'a> {
             if !reached {
                 reject_unvisited_proofs(self.resolved, self.checked, self.body, self.file, &[arm])?;
             }
+        }
+        if paths
+            .iter()
+            .any(|path| path.retains_subject && !path.binds.is_empty())
+        {
+            return Err(ny(
+                expr.span(),
+                "here",
+                "inspecting a nested payload while another arm needs the whole non-Copy place",
+            ));
         }
         self.settle();
         self.emit_dispatch(

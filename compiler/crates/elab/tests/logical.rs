@@ -5466,6 +5466,18 @@ fn a_nested_linear_match_transfers_its_payload_exactly_once() {
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
+    let arm = "Delivery::Boxed(Reading::Later(t)) => t,";
+    let (moved, diagnostics) =
+        elaborate(&source.replace(arm, "Delivery::Boxed(Reading::Later(t)) => unpack(d),"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&moved.program).unwrap_err();
+    assert!(error.to_string().contains("not whole: d"), "{error}");
+    let (_, diagnostics) =
+        elaborate(&source.replace(arm, "Delivery::Boxed(Reading::Later(_)) => unpack(d),"));
+    assert!(
+        diagnostics.contains("needs the whole non-Copy place"),
+        "{diagnostics}"
+    );
     // Failure would still need the original Reading for finish(rest).
     let (_, diagnostics) =
         elaborate(&source.replace("Envelope::Item(Reading::Ready(next)) => next,", ""));
