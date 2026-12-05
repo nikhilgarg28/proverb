@@ -273,6 +273,7 @@ kinds! {
         QuantExpr,
         ProveExpr,
         UnfoldExpr,
+        AssumeExpr,
         TakeExpr,
         PrefixExpr,
         RefExpr,
