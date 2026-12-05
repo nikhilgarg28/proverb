@@ -423,3 +423,27 @@ fn pointer_sized_identity_cannot_supply_fixed_width_trait_evidence() {
         );
     }
 }
+
+#[test]
+fn never_result_has_no_core_constructor() {
+    let core = elaborate(include_str!("never-result.prvb"));
+    proverb_core::check_program(&core.program).unwrap();
+    let spin = core.program.fns.iter().find(|f| f.name == "spin").unwrap();
+    let proverb_core::Ty::Named(never) = &spin.ret else {
+        panic!("return type was {:?}", spin.ret)
+    };
+    assert!(
+        core.program
+            .enums
+            .iter()
+            .any(|e| e.name == *never && e.variants.is_empty())
+    );
+    let mut forged = core.program;
+    forged
+        .fns
+        .iter_mut()
+        .find(|f| f.name == "spin")
+        .unwrap()
+        .body = Some(proverb_core::Stmt::Ret(proverb_core::Operand::Unit, vec![]));
+    assert!(proverb_core::check_program(&forged).is_err());
+}

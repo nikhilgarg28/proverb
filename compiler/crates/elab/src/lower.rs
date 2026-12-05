@@ -244,7 +244,10 @@ impl Types<'_> {
             Kind::Char => Some(CTy::Char),
             Kind::Float(w) => Some(CTy::Float(u32::from(w))),
             Kind::Tuple(l) if self.list_empty(l) => Some(CTy::Unit),
-            Kind::Never => Some(CTy::Unit),
+            Kind::Never => {
+                self.names.never_type_used.get_or_init(|| ());
+                Some(CTy::Named(crate::NEVER_ENUM.into()))
+            }
             Kind::Param(i) => self
                 .parameters
                 .get(i as usize)
@@ -537,6 +540,7 @@ fn is_expr_kind(k: K) -> bool {
                 | K::TupleType
                 | K::FnType
                 | K::ClosureType
+                | K::NeverType
                 | K::ArrowType
                 | K::QualifiedType
         )
@@ -3475,7 +3479,16 @@ impl<'a> Lw<'a> {
                 let ty = self.ty_of(e)?;
                 let core = self.core_ty(ty, e.span())?;
                 let t = self.temp(core);
-                self.emit(Stmt::Assign(Place::Loc(t), r));
+                let result = Place::Loc(t);
+                self.emit(Stmt::Assign(result.clone(), r));
+                if self.tys.kind(ty) == Kind::Never {
+                    self.emit(Stmt::CaseE(Operand::Move(result), vec![]));
+                }
+                Ok(())
+            }
+            _ if self.is_place(e) && self.tys.kind(self.ty_of(e)?) == Kind::Never => {
+                let value = self.operand(e)?;
+                self.emit(Stmt::CaseE(value, vec![]));
                 Ok(())
             }
             K::ProveExpr => self.prove(e),
@@ -4344,6 +4357,27 @@ impl<'a> Lw<'a> {
             scrut
         };
         let sty = self.ty_of(subject)?;
+        if self.tys.kind(sty) == Kind::Never && e.child(K::MatchArm).is_none() {
+            if scrut.kind() == K::RefExpr {
+                let mode = if scrut.child(K::Mut).is_some() {
+                    Mode::Mut
+                } else {
+                    Mode::Shr
+                };
+                let place = self.borrowed_argument_place(subject, mode)?;
+                self.emit(Stmt::CasePlace(
+                    proverb_core::CaseAccess::Borrow(if mode == Mode::Mut {
+                        proverb_core::Mode::Mut
+                    } else {
+                        proverb_core::Mode::Shr
+                    }),
+                    place,
+                    vec![],
+                ));
+                return Ok(());
+            }
+            return self.effect(subject);
+        }
         if self.tys.kind(sty) == Kind::Bool {
             return self.bool_match(e, scrut, dst, returning);
         }

@@ -213,6 +213,7 @@ kinds! {
 
         // types
         PathType,
+        NeverType,
         RefType,
         ProofType,
         ArrayType,
@@ -304,7 +305,7 @@ impl Kind {
                 | Self::TupleType
                 | Self::FnType
                 | Self::ClosureType
-                | Self::ArrowType
+                | Self::NeverType | Self::ArrowType
                 | Self::QualifiedType
         )
     }

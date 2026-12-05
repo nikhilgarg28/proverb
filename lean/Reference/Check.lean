@@ -581,9 +581,8 @@ partial def ifExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     return t
   | some els =>
     let a ← exprR parts[1]! exp res
-    let target := exp.getD a
-    let b ← exprR els (some target) res
-    if (← shallow a) == .never then return b
+    if (← shallow a) == .never then return ← exprR els exp res
+    let _ ← exprR els (some (exp.getD a)) res
     return a
 
 partial def loopBody (body : Nat) (marker : Option Nat) : B Unit := do

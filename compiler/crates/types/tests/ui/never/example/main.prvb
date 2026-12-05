@@ -1,0 +1,15 @@
+fn spin() -> ! { loop {} }
+fn pass<T>(x: T) -> T { x }
+fn relay(x: !) -> ! { pass<!>(x) }
+fn from_empty() -> bool { spin() }
+fn branch(flag: bool) -> u32 {
+    let result = if flag { return 7; } else { 42u32 };
+    result
+}
+fn falls_through() -> ! {}
+fn returns_integer() -> ! { 42u32 }
+fn sink(x: !) {}
+fn passes_unit() { sink(()); }
+fn initializes() { let x: ! = (); }
+fn changes_component(xs: [!; 0]) -> [(); 0] { xs }
+fn casts_integer() -> ! { 1u32 as ! }

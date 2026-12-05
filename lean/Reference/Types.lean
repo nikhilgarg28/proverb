@@ -407,7 +407,7 @@ def genericsIn (f : SFile) (n : Nat) : Array Generic := Id.run do
   return out
 
 def isType (k : String) : Bool :=
-  ["PathType", "RefType", "ProofType", "ArrayType", "SliceType", "TupleType", "FnType",
+  ["PathType", "NeverType", "RefType", "ProofType", "ArrayType", "SliceType", "TupleType", "FnType",
    "ClosureType", "ArrowType", "QualifiedType"].contains k
 
 /-- Candidate identity comes from the source scope, never from the desired output. -/
@@ -497,6 +497,7 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
   let tf := w.files[sc.file]!
   let f := tf.src
   match f.kind n with
+  | "NeverType" => .never
   | "PathType" => if (f.child n "ValueArgs").isSome then .unknown else pathTy w sc n busy
   | "QualifiedType" => Id.run do
     let ts := (f.nodes n).filter (fun c => isType (f.kind c))
