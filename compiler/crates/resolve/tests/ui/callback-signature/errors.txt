@@ -1,0 +1,20 @@
+error[P0100]: nothing named `later` is in scope
+ --> app/main.prvb:7:30
+  |
+7 | fn forward(callback: |r: Ref<later, u32>, later: Lifetime| -> Ref<later, u32>) {}
+  |                              ^^^^^ not found
+
+error[P0101]: `key` is declared twice
+ --> app/main.prvb:8:39
+  |
+8 | fn repeated(callback: |key: Lifetime, key: Lifetime| -> Ref<key, u32>) {}
+  |                        --- the first
+  |                                       ^^^ a second parameter named `key`
+
+error[P0100]: nothing named `inner` is in scope
+ --> app/main.prvb:9:60
+  |
+9 | fn after(callback: |inner: Lifetime| -> Ref<inner, u32>) { inner; }
+  |                     ----- a parameter `inner` is declared here, and its scope has ended
+  |                                                            ^^^^^ not found
+

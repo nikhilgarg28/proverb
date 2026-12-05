@@ -2732,7 +2732,7 @@ impl<'w> R<'w> {
                         Kind::Param | Kind::ClosureParam => {
                             self.children(c);
                             if let Some(name) = c.child(Kind::Ident) {
-                                self.bind(name, LocalKind::Param);
+                                self.bind_group(scope, name, LocalKind::Param);
                             }
                         }
                         _ => self.walk(c),
