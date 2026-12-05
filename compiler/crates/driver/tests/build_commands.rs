@@ -2390,6 +2390,50 @@ chmod +x "$2"
 }
 
 #[test]
+fn into_iterator_is_a_public_name_for_the_same_owning_conversion() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"iteration\"\n");
+    let source = r#"use std::IntoIterator;
+use std::iter::{Consume, Iterator};
+use std::option::Option;
+struct Values {}
+pub struct Cursor {}
+impl Iterator for Cursor {
+    type Item = u32;
+    type Needs = ();
+    fn next(&mut self) -> Option<u32> needs(&()) { Option::None }
+}
+impl IntoIterator for Values {
+    type IntoIter = Cursor;
+    fn into_iter(self) -> Cursor { Cursor {} }
+}
+fn convert(v: Values) -> Cursor { <Values as Consume>::into_iter(v) }
+fn visit(v: Values) { for n in v { let item: u32 = n; } }
+fn main() -> u32 { 42 }
+"#;
+    w.write("src/main.prvb", source);
+    success(w.run(&["typecheck", "."]));
+    w.write(
+        "src/main.prvb",
+        source.replace("let item: u32", "let item: bool"),
+    );
+    let wrong = w.run(&["typecheck", "."]);
+    assert!(
+        !wrong.status.success() && text(&wrong).contains("expected `bool`, found `u32`"),
+        "{}",
+        text(&wrong)
+    );
+    w.write("src/main.prvb", format!("{source}impl Consume for Values {{ type IntoIter = Cursor; fn into_iter(self) -> Cursor {{ Cursor {{}} }} }}"));
+    let overlap = w.run(&["typecheck", "."]);
+    assert!(
+        !overlap.status.success() && text(&overlap).contains("no unique declared trait evidence"),
+        "{}",
+        text(&overlap)
+    );
+}
+
+#[test]
 fn tests_call_the_nominal_consuming_report_protocol() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

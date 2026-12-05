@@ -524,3 +524,10 @@ external declaration identity. Source assumptions retain a distinct
 lexical owner and continue to require Core admission. Cached function
 bodies retain their selected trait implementations, propagated proof
 requirements and use of the empty enum representing the never type.
+
+Manifest packages can import std::IntoIterator directly. It is a
+public re-export of Consume. Implementing either spelling supplies the same
+conversion and loop item type. Two implementations for the same receiver
+overlap. Loose-source clients can import Consume under the local name
+IntoIterator. Executable for loops still need associated permission
+requirements and call lowering.
