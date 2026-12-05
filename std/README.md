@@ -14,7 +14,7 @@ names need no import is the table of `mod.prelude`.
 | `logical` | `Model`, and the logic functions on `Nat` that the integer methods are stated with. `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final` are declared by `mod.std.builtin` |
 | `lifetime` | Opaque `Lifetime`, shared `Ref`, borrowed `Alive`, copy reads and shared accessors |
 | `ops` | `assert` |
-| `test` | Consuming test reports, with unit, Result and numeric error conversions |
+| `test` | Consuming test reports, unit and Result conversions, and the Boolean `expect` helper |
 | `prim` | The methods of the integer types, one file per type |
 | `perm` | Checked laws for `Resource` and opaque resource locations |
 | `mem`, `alloc`, `vec`, `boxed`, `text`, `iter`, `hash`, `fmt` | Nothing yet: a file that says what the module will declare |

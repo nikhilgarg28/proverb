@@ -2234,7 +2234,7 @@ fn unit_tests_use_cfg_and_require_a_normal_exit_and_report() {
     assert!(
         log.contains("aborts ... FAILED")
             && log.contains("inner::survives ... ok")
-            && !log.contains("ignored ..."),
+            && log.contains("ignored ... ignored"),
         "{log}\n{}",
         text(&output)
     );
@@ -2302,6 +2302,16 @@ chmod +x "$2"
     }
     assert!(!log.contains("hidden"));
     assert!(!log.contains("[stderr truncated]"));
+
+    for flag in ["--show-output", "--nocapture"] {
+        let visible = success(
+            w.command(&["test", "passes", "--", flag])
+                .env("CC", &cc)
+                .output()
+                .unwrap(),
+        );
+        assert!(String::from_utf8_lossy(&visible.stdout).contains("hidden passing output"));
+    }
 
     let output = w
         .command(&["test", "passes"])
@@ -3289,4 +3299,71 @@ fn dependency_edits_follow_cargo_discovery_and_keep_manifest_and_lock_consistent
     success(from_source(&["remove", "optional_wire"]));
     assert!(manifest().contains("extra = []"));
     success(from_source(&["check", "--locked"]));
+}
+
+#[test]
+fn test_filters_and_json_follow_the_rust_test_workflow() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"test_cli\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"
+fn answer() -> u32 { 42u32 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::test::{TestResult, expect};
+
+    #[test]
+    fn succeeds() { assert(answer() == 42u32); }
+
+    #[test]
+    fn fails() -> TestResult { expect(answer() == 3u32) }
+
+    #[test]
+    #[ignore]
+    fn ignored() { abort!(); }
+}
+"#,
+    );
+    success(w.run(&["check"]));
+    let selected = success(w.run(&[
+        "test",
+        "--release",
+        "--lib",
+        "--",
+        "tests",
+        "--skip",
+        "fails",
+    ]));
+    assert_eq!(
+        selected.stdout,
+        b"test tests::ignored ... ignored\ntest tests::succeeds ... ok\n"
+    );
+    let list = success(w.run(&["test", "--", "--format=json", "--list"]));
+    let events = |output: &Output| -> Vec<Value> {
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(|line| serde_json::from_str(line).expect(line))
+            .collect()
+    };
+    let listed = events(&list);
+    assert_eq!(listed.len(), 3);
+    assert_eq!(listed[1]["name"], "tests::ignored");
+    assert_eq!(listed[1]["ignored"], true);
+    let failed = w.run(&["test", "tests::fails", "--", "--exact", "--format", "json"]);
+    assert!(!failed.status.success(), "{}", text(&failed));
+    let results = events(&failed);
+    assert_eq!(results[0]["name"], "tests::fails");
+    assert_eq!(results[0]["target"]["kind"], "lib");
+    assert_eq!(results[0]["code"], 1);
+    assert!(results[0]["duration_seconds"].is_number());
+    assert_eq!(results[1]["failed"], 1);
+    let built = success(w.run(&["test", "--no-run", "--", "--format", "json"]));
+    assert_eq!(events(&built)[0]["event"], "built");
+    w.write("src/lib.prvb", "");
+    let empty = success(w.run(&["test", "--no-run", "--", "--format", "json"]));
+    assert_eq!(events(&empty)[0]["event"], "built");
+    assert_eq!(events(&empty)[0]["selected"], 0);
 }

@@ -9,6 +9,14 @@ Run its tests from the repository root with
 To inspect its module tree, use `proverb resolve --names` with the same
 manifest option.
 
+From the example directory, `proverb test --lib` runs just the library's
+unit tests. Filter or list them with
+`proverb test --lib -- tests::new_is_zero --exact` and
+`proverb test --lib -- --list`. An ordinary `assert(condition)` aborts
+on failure. For a returned failure, import `std::test::{TestResult, expect}`
+and return `expect(condition)` from the test. Use `-- --format json` for
+machine-readable test events with separate stdout and stderr captures.
+
 The single-file studies below are illustrative. Where a proof is long,
 its shape is given in a comment and the term is left as `..`.
 
