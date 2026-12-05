@@ -54,3 +54,10 @@ error[P0225]: cannot iterate over `Conditional<NoIteration>`
    |                                                           ^^^^^^ this loop needs an iterator or a value that converts into one
 help: implement `std::iter::Iterator` or `std::iter::Consume` for the loop head
 
+error[P0200]: expected `bool`, found `<I as Iterator>::Item`
+  --> app/main.prvb:62:50
+   |
+62 |     for source in { source } { let wrong: bool = source; }
+   |                                           ---- annotated as `bool`
+   |                                                  ^^^^^^ this is `<I as Iterator>::Item`
+

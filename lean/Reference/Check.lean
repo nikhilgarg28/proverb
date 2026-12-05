@@ -347,6 +347,18 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let t := if broke then v else .never
     expect n t exp
     return t
+  | "UsingExpr" =>
+    let pat := parts.find? (fun c => isPatternKind (f.kind c))
+    let values := parts.filter (fun c => some c != pat)
+    let some head := values[0]? | return .unknown
+    if f.kind head == "MethodCall" then
+      unsupported "using with a method head requires the lending or scope protocol"
+      return .unknown
+    let t ← expr head none
+    let _ ← unify t .unknown
+    if let some p := pat then pattern p .unknown .val
+    if let some body := values[1]? then let _ ← expr body none
+    return .unknown
   | "ForExpr" => forExpr n exp
   | "BreakExpr" =>
     match (← get).loops with

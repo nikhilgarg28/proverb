@@ -1,0 +1,6 @@
+fn check_both<S>(scope: S) {
+    let result = using value = { let bad_head: u32 = true; scope } {
+        let bad_body: bool = 42u32;
+        value
+    };
+}

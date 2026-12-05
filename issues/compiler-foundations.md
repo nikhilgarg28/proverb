@@ -350,3 +350,12 @@ integer substituted for a character operand, and a certificate for the wrong
 character. A failed guard may write the place. Its proof still describes the
 value selected at dispatch. Nested patterns and borrowed payload aliases
 remain open.
+
+Rust and Lean now resolve a block-valued for or using head before introducing
+its pattern. A same-named outer value is visible in the head, the body sees
+the pattern, and the outer binding is visible again after the block. A using
+statement introduces its pattern for the following statements. The iterator
+fixture checks that the shadowing body binder has the associated item type.
+The generic using fallback now checks a block-valued head and its distinct
+body. Two independent type errors in these blocks are both visible. The
+general entry and yielded pattern types still need the Scope protocol.

@@ -957,17 +957,17 @@ partial def letStmt (n : Nat) : M Unit := do
   if let some p := pat then declareAll (← pattern p "let")
   for (nm, t, k) in held do declare nm (.loc t k)
 
-/-- `using p = scope`: the scope first, then the names bound, for the
-rest of the block or for the block that follows. -/
-partial def usingIn (n : Nat) (inBlock : Bool) : M Unit := do
+/-- Resolve the head of a for or using before declaring its pattern. A head
+may itself be a block. A using statement binds for the enclosing block. -/
+partial def bindAfterHead (n : Nat) (inBlock : Bool) : M Unit := do
   let f := (← read).f
   let parts := f.nodes n
   let pat := parts.find? (fun c => isPattern (f.kind c))
-  for c in parts do
-    if some c != pat && f.kind c != "Block" then visit c
+  let expressions := parts.filter (fun c => some c != pat)
+  if let some head := expressions[0]? then visit head
   if inBlock then push
   if let some p := pat then declareAll (← pattern p "let")
-  for c in parts do if f.kind c == "Block" then visit c
+  for body in expressions.extract 1 expressions.size do visit body
   if inBlock then pop
 
 /-- A closure or a quantifier: its parameters in scope in its body. Their
@@ -1014,8 +1014,8 @@ partial def visit (n : Nat) : M Unit := do
     for c in f.nodes n do visit c
     pop
   | "LetStmt" => letStmt n
-  | "UsingStmt" => usingIn n false
-  | "UsingExpr" => usingIn n true
+  | "UsingStmt" => bindAfterHead n false
+  | "UsingExpr" | "ForExpr" => bindAfterHead n true
   | "AssumeExpr" =>
     let owner := (← get).trustedBody
     if let some (decl,marker) := owner then
@@ -1058,15 +1058,6 @@ partial def visit (n : Nat) : M Unit := do
         declareAll (names ++ (← pattern p "let"))
       else visit p
     for c in parts.extract 1 parts.size do visit c
-    pop
-  | "ForExpr" =>
-    let parts := f.nodes n
-    let pat := parts.find? (fun c => isPattern (f.kind c))
-    for c in parts do
-      if some c != pat && f.kind c != "Block" then visit c
-    push
-    if let some p := pat then declareAll (← pattern p "let")
-    for c in parts do if f.kind c == "Block" then visit c
     pop
   | k =>
     if itemKinds.contains k || k == "ImplItem" || k == "UseItem" || k == "ForeignBlock" then item n

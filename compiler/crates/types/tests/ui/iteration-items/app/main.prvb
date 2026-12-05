@@ -54,3 +54,10 @@ impl<T: Enabled> Step for Conditional<T> {
 }
 fn eligible(source: Conditional<Ready>) { for value in source { let item: Ready = value; } }
 fn unmet(source: Conditional<NoIteration>) { for value in source {} }
+
+fn shadowed<I: Step>(source: I) {
+    for source in { source } { require_item<I>(source); }
+}
+fn wrong_shadowed<I: Step>(source: I) {
+    for source in { source } { let wrong: bool = source; }
+}
