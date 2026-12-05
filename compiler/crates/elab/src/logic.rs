@@ -1598,6 +1598,16 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     if decl.child(K::Block).is_some_and(|block| {
         any_descendant(block, &mut |n| {
             (n.kind() == K::MatchArm && n.child(K::Ident).is_some())
+                || (supports_typed_capture
+                    && n.kind() == K::MatchExpr
+                    && (n
+                        .children()
+                        .any(|arm| arm.kind() == K::MatchArm && arm.child(K::If).is_some())
+                        || n.children()
+                            .find(|part| !part.is_token() && part.kind() != K::MatchArm)
+                            .and_then(|scrutinee| body?.exprs.get(&scrutinee.index()).copied())
+                            .is_some_and(|ty| kind(ty) == proverb_types::Kind::Bool))
+                    && any_descendant(n, &mut |part| part.kind() == K::ProveExpr))
                 || n.kind() == K::RewriteStmt
                 || logical_call_statement(
                     resolved,

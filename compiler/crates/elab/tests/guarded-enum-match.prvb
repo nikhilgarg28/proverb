@@ -1,0 +1,21 @@
+#[derive(Copy)] enum Reading { Value(u32), Empty }
+fn read(event: Reading, flag: bool) -> u32 {
+    match event {
+        original: Reading::Value(n) if flag => { prove(event === Reading::Value(n)) by original; n },
+        h: Reading::Value(m) => {
+            prove(event === Reading::Value(m)) by h;
+            prove(flag === false);
+            m
+        },
+        Reading::Empty => 7
+    }
+}
+fn main() -> u32 {
+    let mut seen = false;
+    let event = Reading::Value(42);
+    match event {
+        Reading::Empty if { seen=true; false } => 1,
+        Reading::Value(n) if seen => 2,
+        _ => read(event, false)
+    }
+}

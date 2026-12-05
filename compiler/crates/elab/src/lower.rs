@@ -29,6 +29,8 @@ fn operand_effects(n: Node<'_>) -> bool {
 }
 
 type R<T> = Result<T, Box<Diagnostic>>;
+mod match_arms;
+mod match_enum;
 mod proof_exports;
 mod proof_sites;
 pub(crate) use proof_sites::Markers as SourceMarkers;
@@ -385,8 +387,6 @@ struct Lw<'a> {
     proof_loops: Vec<u32>,
     proof_root: Option<u32>,
     typed_proofs: bool,
-    /// Loop replay uses a persistent source context and explicit enum arm entries.
-    loop_proofs: bool,
     proof_origins: Vec<(std::ops::Range<usize>, Span)>,
     discard_evidence: HashMap<Ty, bool>,
 }
@@ -588,12 +588,6 @@ pub(crate) fn function(
     let file = world.file(f.file);
     let tree = &file.parsed.tree;
     let decl = tree.node(f.node);
-    fn contains_loop(node: Node<'_>) -> bool {
-        matches!(node.kind(), K::LoopExpr | K::WhileExpr | K::ForExpr)
-            || (node.kind() != K::FnItem
-                && node.children().filter(|n| !n.is_token()).any(contains_loop))
-    }
-    let loop_proofs = typed_contract && decl.child(K::Block).is_some_and(contains_loop);
     let extended;
     let parameters = if f.logical_results.is_empty() {
         &f.generics
@@ -719,7 +713,6 @@ pub(crate) fn function(
         proof_loops: vec![],
         proof_root: decl.child(K::Block).map(|n| n.index()),
         typed_proofs: typed_contract,
-        loop_proofs,
         proof_markers: proof_sites::Markers::default(),
         proof_origins: Vec::new(),
         discard_evidence: HashMap::default(),
@@ -4328,6 +4321,9 @@ impl<'a> Lw<'a> {
             return Err(ny(scrut.span(), "here", "a `match` on a borrow"));
         }
         let sty = self.ty_of(scrut)?;
+        if self.tys.kind(sty) == Kind::Bool {
+            return self.bool_match(e, scrut, dst, returning);
+        }
         let Kind::Adt(id, _) = self.tys.kind(sty) else {
             return Err(ny(
                 scrut.span(),
@@ -4335,6 +4331,11 @@ impl<'a> Lw<'a> {
                 "a `match` on a value other than an enum",
             ));
         };
+        if e.children()
+            .any(|arm| arm.kind() == K::MatchArm && arm.child(K::If).is_some())
+        {
+            return self.guarded_enum_match(e, scrut, id, dst, returning);
+        }
         let adt = &self.checked.sigs.adts[&id];
         let o = self.operand(scrut)?;
         let mut names_by_variant = Vec::new();
@@ -4346,6 +4347,11 @@ impl<'a> Lw<'a> {
         let opened = self.opened.clone();
         let mut open_after: Vec<Opened> = Vec::new();
         for arm in e.children().filter(|c| c.kind() == K::MatchArm) {
+            // An earlier unguarded wildcard wins for every remaining variant.
+            if rest.is_some() {
+                reject_unvisited_proofs(self.resolved, self.checked, self.body, self.file, &[arm])?;
+                continue;
+            }
             if arm.child(K::If).is_some() {
                 return Err(ny(arm.span(), "here", "an arm with a guard"));
             }
@@ -4378,6 +4384,10 @@ impl<'a> Lw<'a> {
                 ));
             };
             let variant = adt.variants[v as usize].name.clone();
+            if arms.iter().any(|prior| prior.variant == variant) {
+                reject_unvisited_proofs(self.resolved, self.checked, self.body, self.file, &[arm])?;
+                continue;
+            }
             if let Some(proof) = arm.child(K::Ident) {
                 names_by_variant.push((variant.clone(), proof.index()));
             }
@@ -4470,7 +4480,18 @@ impl<'a> Lw<'a> {
         self.opened = self.agree(last_token(e), open_after)?.unwrap_or(opened);
         // in the order the enum declares its variants
         arms.sort_by_key(|a| adt.variants.iter().position(|v| v.name == a.variant));
-        if self.loop_proofs {
+        self.emit_enum_match(e, o, arms, names_by_variant, continuing)
+    }
+
+    fn emit_enum_match(
+        &mut self,
+        e: Node<'a>,
+        o: Operand,
+        mut arms: Vec<Arm>,
+        names_by_variant: Vec<(String, u32)>,
+        continuing: bool,
+    ) -> R<()> {
+        if self.typed_proofs {
             let branch = self
                 .proof_markers
                 .branch_id()
@@ -4494,9 +4515,6 @@ impl<'a> Lw<'a> {
                 self.proof_event(ProofEvent::Join(branch), e.span())?;
             }
         } else {
-            if !names_by_variant.is_empty() {
-                self.proof_event(ProofEvent::MatchNames(names_by_variant), e.span())?;
-            }
             self.emit(Stmt::CaseE(o, arms));
         }
         Ok(())
