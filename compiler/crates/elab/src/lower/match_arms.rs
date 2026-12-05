@@ -15,6 +15,22 @@ struct LiteralCase<'a> {
 }
 
 impl<'a> Lw<'a> {
+    /// Literal and wildcard patterns introduce no payload aliases. Check
+    /// the requested source borrow before reading the Copy discriminant.
+    fn scalar_match_operand(&mut self, scrutinee: Node<'a>) -> R<Operand> {
+        if scrutinee.kind() != K::RefExpr {
+            return self.operand(scrutinee);
+        }
+        let mode = if scrutinee.child(K::Mut).is_some() {
+            Mode::Mut
+        } else {
+            Mode::Shr
+        };
+        let subject = first_expr(scrutinee)
+            .ok_or_else(|| ny(scrutinee.span(), "expected a place", "this borrowed match"))?;
+        Ok(Operand::Copy(self.borrowed_argument_place(subject, mode)?))
+    }
+
     pub(super) fn bool_match(
         &mut self,
         expr: Node<'a>,
@@ -66,7 +82,12 @@ impl<'a> Lw<'a> {
                 reject_unvisited_proofs(self.resolved, self.checked, self.body, self.file, &[arm])?;
             }
         }
-        let test = self.operand(scrutinee)?;
+        let test = self.scalar_match_operand(scrutinee)?;
+        let test = if scrutinee.kind() == K::RefExpr {
+            self.snapshot_scalar(test, CTy::Bool)
+        } else {
+            test
+        };
         self.settle();
         let [no, yes] = &branches;
         if yes.len() == no.len()
@@ -179,7 +200,7 @@ impl<'a> Lw<'a> {
                 });
             }
         }
-        let input = self.operand(scrutinee)?;
+        let input = self.scalar_match_operand(scrutinee)?;
         let saved = self.temp(self.core_ty(ty, scrutinee.span())?);
         self.emit(Stmt::Assign(Place::Loc(saved.clone()), RVal::Use(input)));
         self.settle();
