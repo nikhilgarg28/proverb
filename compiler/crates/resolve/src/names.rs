@@ -129,8 +129,6 @@ pub const PLANNED: &[(&str, &str, Standing)] = &[
     ("take", "mem", Standing::Function),
     ("free", "mem", Standing::Function),
     ("leak", "mem", Standing::Function),
-    ("swap", "mem", Standing::Function),
-    ("replace", "mem", Standing::Function),
     ("as_bytes", "mem", Standing::Function),
     ("as_cells", "mem", Standing::Function),
     ("Range", "mem", Standing::Family),

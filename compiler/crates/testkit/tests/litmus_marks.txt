@@ -182,8 +182,8 @@ values-element/assign-linear-element.reject.prvb:8 P0311: not yet: a compound or
 values-element/fact-about-old-version.reject.prvb:10 P0312: reported
 values-element/move-out-of-element.reject.prvb:7 P0314: not yet: moving an array or slice element
 values-exclusive/two-mut-one-place.reject.prvb:8 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0312: not yet: a call of something other than a function of the program
-values-exclusive/two-mut-vec-elements.reject.prvb:9 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0312: not yet: a typed contract with mutable parameters
+values-exclusive/two-mut-vec-elements.reject.prvb:9 P0307: not yet: a typed contract with mutable parameters
 values-hold/nested-alias-outer-used.reject.prvb:10 P0307: not yet: a field of a field
 values-local/assigned-twice.reject.prvb:7 P0302: reported
 values-local/read-before-assigned.reject.prvb:7 P0303: reported

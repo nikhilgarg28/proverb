@@ -190,3 +190,13 @@ The body of the prelude's `std::ops::unreachable(p: @False) -> !` now compiles
 with callers. An empty proof match checks its subject and supplies a typed
 Core elimination. An unproved call rejects and the proof parameter erases.
 This completes the library definition in item 6.
+
+### 2026-12-05, `std::mem` begins
+
+`std::mem` declares `replace` and `swap` as ordinary functions: a `&mut`
+place is moved out of and given a value again. Their names leave the
+provisional list. Both run with their contracts proved, for `Copy` and linear values. The memory permissions and trusted
+primitives (`PointsTo`, `init`, `take`, `cell_ref`, ...) are not written:
+they need the type of a fraction (question 2 above), a decision on how a
+permission's state is declared before `Token` is lowered, and a compiler
+binding for each trusted primitive (`mod.std.trusted`).
