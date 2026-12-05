@@ -1788,7 +1788,8 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     );
     let support = |value| {
         format!(
-            "#[cfg(not(alternate))] pub fn value() -> u32 {{ {value}u32 }}\n\
+            "fn offset() -> u32 {{ 0u32 }}\n\
+             #[cfg(not(alternate))] pub fn value() -> u32 {{ let x = offset(); {value}u32 }}\n\
              #[cfg(alternate)] pub fn value() -> u32 {{ 9u32 }}"
         )
     };
@@ -1818,30 +1819,24 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
         "{log}"
     );
     assert!(
-        log.contains("core-check                 2 reused, 0 recomputed"),
+        log.contains("core-check                 3 reused, 0 recomputed"),
         "{log}"
     );
     if backend == "cranelift" {
-        assert!(
-            log.contains("native-object              1 reused, 0 recomputed"),
-            "{log}"
-        );
+        assert_reuse(&warm, "native-object", 2, 0);
     }
 
     w.write("src/support.prvb", support(7));
     let changed = w.run(&args);
     assert_eq!(changed.status.code(), Some(7), "{}", text(&changed));
     assert!(
-        text(&changed).contains("core-check                 1 reused, 1 recomputed"),
+        text(&changed).contains("core-check                 2 reused, 1 recomputed"),
         "{}",
         text(&changed)
     );
     if backend == "cranelift" {
-        assert!(
-            text(&changed).contains("native-functions           2 reused, 1 recomputed"),
-            "{}",
-            text(&changed)
-        );
+        assert_reuse(&changed, "native-object", 1, 1);
+        assert_reuse(&changed, "native-functions", 1, 1);
     }
     let alternate = w.run(&["run", "--backend", backend, "--cfg", "alternate"]);
     assert_eq!(alternate.status.code(), Some(9), "{}", text(&alternate));
@@ -2119,30 +2114,71 @@ fn test_only_edits_preserve_production_and_list_still_checks_proofs() {
     assert!(!rejected.status.success());
     assert!(text(&rejected).contains("P0312"), "{}", text(&rejected));
     assert!(rejected.stdout.is_empty());
+    let focused = w.run(&["test", "b", "--", "--exact"]);
+    assert!(!focused.status.success());
+    assert!(text(&focused).contains("P0312"), "{}", text(&focused));
 }
 
 #[test]
-fn changing_test_filter_reuses_the_native_target_but_executes_again() {
+fn focused_tests_reuse_the_launcher_and_can_run_from_a_cached_suite() {
     if !backends().contains(&"cranelift") {
         return;
     }
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"filter\"\n");
+    let source = |code| {
+        format!(
+            "mod support;\n#[test] fn a() {{ assert(support::value() == 7usize); }}\n\
+         #[test] fn b() -> Result<(), u32> {{ Err({code}u32) }}"
+        )
+    };
+    w.write("src/lib.prvb", source(21));
     w.write(
-        "src/lib.prvb",
-        "#[test] fn a() {}\n#[test] fn b() -> Result<(), u32> { Err(21u32) }",
+        "src/support.prvb",
+        "fn size(s: &str) -> usize { s.len() } pub fn value() -> usize { size(\"1234567\") }",
     );
     let first = success(w.run(&["test", "--timings", "a", "--", "--exact"]));
     assert_eq!(first.stdout, b"test a ... ok\n");
+    let (_, focused_compiled) = reuse_counts(&first, "native-functions");
+    let warm = success(w.run(&["test", "--timings", "a", "--", "--exact"]));
+    assert_eq!(warm.stdout, b"test a ... ok\n");
+    assert_reuse(&warm, "test-executable", 1, 0);
+    w.write("src/lib.prvb", source(22));
+    let unchanged = success(w.run(&["test", "--timings", "a", "--", "--exact"]));
+    assert_eq!(unchanged.stdout, first.stdout);
+    assert_eq!(reuse_counts(&unchanged, "native-object").1, 0);
+    assert_reuse(&unchanged, "test-link", 1, 0);
     let second = w.run(&["test", "--timings", "b", "--", "--exact"]);
     assert!(!second.status.success());
-    assert_eq!(second.stdout, b"test b ... FAILED (error code 21)\n");
-    assert!(
-        text(&second).contains("native-object              1 reused, 0 recomputed"),
-        "{}",
-        text(&second)
+    assert_eq!(second.stdout, b"test b ... FAILED (error code 22)\n");
+    assert_reuse(&second, "test-launcher", 1, 0);
+    assert_reuse(&second, "test-link", 0, 1);
+    let suite = w.run(&["test", "--timings"]);
+    assert!(!suite.status.success());
+    assert_eq!(
+        suite.stdout,
+        b"test a ... ok\ntest b ... FAILED (error code 22)\n"
     );
+    fs::remove_dir_all(w.0.join("target/proverb-cache")).unwrap();
+    let cold_suite = w.run(&["test", "--timings"]);
+    assert_eq!(cold_suite.stdout, suite.stdout);
+    assert!(
+        reuse_counts(&cold_suite, "native-functions").1 > focused_compiled,
+        "{}",
+        text(&cold_suite)
+    );
+    let from_suite = w.run(&["test", "--timings", "b", "--", "--exact"]);
+    assert!(!from_suite.status.success());
+    assert_eq!(from_suite.stdout, second.stdout);
+    assert_reuse(&from_suite, "test-executable", 1, 0);
+    assert!(
+        !text(&from_suite).contains("codegen-cranelift"),
+        "{}",
+        text(&from_suite)
+    );
+    let release = success(w.run(&["test", "--profile", "release", "a", "--", "--exact"]));
+    assert_eq!(release.stdout, first.stdout);
 }
 
 #[test]

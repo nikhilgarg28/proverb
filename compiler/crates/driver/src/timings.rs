@@ -21,6 +21,10 @@ impl Timings {
     pub fn add(&mut self, stage: &str, ms: f64) {
         self.stages.push(json!({"stage":stage, "ms":ms}));
     }
+    pub fn work(&mut self, stage: &str, ms: f64) {
+        self.stages
+            .push(json!({"stage":stage, "ms":0.0, "work_ms":ms}));
+    }
     pub fn reuse(&mut self, stage: &str, reused: usize, recomputed: usize) {
         self.stages
             .push(json!({"stage":stage, "ms":0.0, "reused":reused, "recomputed":recomputed}));
@@ -50,6 +54,8 @@ impl Timings {
                     "  {name:<26} {reused} reused, {} recomputed",
                     stage["recomputed"]
                 );
+            } else if let Some(work) = stage["work_ms"].as_f64() {
+                eprintln!("  {name:<26} {work:>10.3} ms worker time");
             } else {
                 eprintln!("  {name:<26} {:>10.3} ms", stage["ms"].as_f64().unwrap());
             }

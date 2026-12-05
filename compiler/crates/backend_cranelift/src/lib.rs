@@ -18,7 +18,7 @@ use layout::Layout;
 use proverb_codegen::{Binding, Options, Prepared, Result};
 use proverb_erase::{Linkage, Program, Type, TypeId, map_items};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -34,6 +34,9 @@ pub struct Output {
     pub target: String,
     /// Nonoverlapping wall-clock stages; the per-function work is parallel.
     pub lower_compile_ms: f64,
+    /// Worker time, which can overlap across functions.
+    pub lower_work_ms: f64,
+    pub compile_work_ms: f64,
     pub object_ms: f64,
     pub reused_functions: usize,
     pub compiled_functions: usize,
@@ -42,19 +45,19 @@ pub struct Output {
 /// A local store shared by parallel native-code jobs. Cranelift validates
 /// the compiled stencil against the current function and reapplies relocations.
 pub trait FunctionCache: Sync {
-    fn read(&self, key: &[u8]) -> Option<Vec<u8>>;
-    fn write(&self, key: &[u8], bytes: &[u8]);
+    fn read(&self, slot: usize, key: &[u8]) -> Option<Vec<u8>>;
+    fn write(&self, slot: usize, key: &[u8], bytes: &[u8]);
 }
 
-struct Stencils<'a>(&'a dyn FunctionCache);
+struct Stencils<'a>(&'a dyn FunctionCache, usize);
 
 impl CacheKvStore for Stencils<'_> {
     fn get(&self, key: &[u8]) -> Option<Cow<'_, [u8]>> {
-        self.0.read(key).map(Cow::Owned)
+        self.0.read(self.1, key).map(Cow::Owned)
     }
 
     fn insert(&mut self, key: &[u8], val: Vec<u8>) {
-        self.0.write(key, &val);
+        self.0.write(self.1, key, &val);
     }
 }
 #[derive(Clone)]
@@ -69,6 +72,15 @@ enum Kind {
     Trusted(usize),
     Export(usize),
     Entry(usize),
+}
+impl Kind {
+    fn cache_slot(self) -> usize {
+        match self {
+            Self::Core(id) | Self::Trusted(id) => id * 3,
+            Self::Export(id) => id * 3 + 1,
+            Self::Entry(id) => id * 3 + 2,
+        }
+    }
 }
 struct Job {
     decl: Decl,
@@ -110,7 +122,7 @@ pub fn emit(p: &Program, options: &Options, native: &NativeOptions) -> Result<Ou
     emit_prepared(&Prepared::new(p, options)?, native)
 }
 pub fn emit_prepared(prepared: &Prepared<'_>, native: &NativeOptions) -> Result<Output> {
-    emit_impl(prepared, native, None, None)
+    emit_impl(prepared, native, None, None, None)
 }
 pub fn emit_executable_prepared(
     prepared: &Prepared<'_>,
@@ -118,7 +130,7 @@ pub fn emit_executable_prepared(
     entry: proverb_codegen::Entry<'_>,
 ) -> Result<Output> {
     entry.check_program(prepared.program())?;
-    emit_impl(prepared, native, Some(entry.function()), None)
+    emit_impl(prepared, native, Some(entry.function()), None, None)
 }
 
 pub fn emit_cached(
@@ -130,7 +142,39 @@ pub fn emit_cached(
     if let Some(entry) = entry {
         entry.check_program(prepared.program())?;
     }
-    emit_impl(prepared, native, entry.map(|e| e.function()), Some(cache))
+    emit_impl(
+        prepared,
+        native,
+        entry.map(|e| e.function()),
+        Some(cache),
+        None,
+    )
+}
+
+/// Functions defined in one object. Cross-object calls use hidden symbols.
+/// A single object owns the runtime statics shared by all partitions.
+pub struct ObjectPart<'a> {
+    pub functions: &'a BTreeSet<usize>,
+    pub defines_statics: bool,
+}
+
+pub fn emit_part(
+    prepared: &Prepared<'_>,
+    native: &NativeOptions,
+    entry: Option<proverb_codegen::Entry<'_>>,
+    part: ObjectPart<'_>,
+    cache: Option<&dyn FunctionCache>,
+) -> Result<Output> {
+    if let Some(entry) = entry {
+        entry.check_program(prepared.program())?;
+    }
+    emit_impl(
+        prepared,
+        native,
+        entry.map(|e| e.function()),
+        cache,
+        Some(part),
+    )
 }
 /// Code bytes are reusable only when the effective ISA and settings agree.
 pub fn object_context(native: &NativeOptions) -> Result<String> {
@@ -166,6 +210,7 @@ fn emit_impl(
     native: &NativeOptions,
     entry: Option<usize>,
     cache: Option<&dyn FunctionCache>,
+    part: Option<ObjectPart<'_>>,
 ) -> Result<Output> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err("the Cranelift prototype supports Linux x86-64 hosts only; use the C backend on this host".into());
@@ -197,29 +242,49 @@ fn emit_impl(
         };
     let mut functions = Vec::new();
     let mut jobs = Vec::new();
+    let defines =
+        |id| prepared.emits(id) && part.as_ref().is_none_or(|p| p.functions.contains(&id));
+    let mut referenced = BTreeSet::new();
+    if let Some(part) = &part {
+        for &id in part.functions {
+            proverb_codegen::references(&p.functions[id], |referenced_item| {
+                if let proverb_codegen::Reference::Function(callee) = referenced_item {
+                    referenced.insert(callee);
+                }
+            });
+        }
+    }
     for (id, f) in p.functions.iter().enumerate() {
-        if f.body.is_none() && !prepared.called().contains(&id) {
+        let defined = defines(id);
+        if !defined && !referenced.contains(&id) {
             functions.push(None);
             continue;
         }
+        let linkage = match (defined, part.is_some()) {
+            (false, _) => NativeLinkage::Import,
+            (true, true) => NativeLinkage::Hidden,
+            (true, false) => NativeLinkage::Local,
+        };
         let decl = declare(
             &mut module,
             &format!("pv_f{id}"),
             Abi::internal(p, f),
-            NativeLinkage::Local,
+            linkage,
         )?;
-        jobs.push(Job {
-            decl: decl.clone(),
-            kind: if f.body.is_some() {
-                Kind::Core(id)
-            } else {
-                Kind::Trusted(id)
-            },
-        });
+        if defined {
+            jobs.push(Job {
+                decl: decl.clone(),
+                kind: if f.body.is_some() {
+                    Kind::Core(id)
+                } else {
+                    Kind::Trusted(id)
+                },
+            });
+        }
         functions.push(Some(decl));
     }
     for (id, f) in p.functions.iter().enumerate() {
-        if f.body.is_some() && !f.linkage.is_internal() {
+        if defines(id) && f.body.is_some() && !f.linkage.is_internal() {
             let (name, linkage) = match &f.linkage {
                 Linkage::Export(name) => (name.clone(), NativeLinkage::Export),
                 _ => (format!("pv_c{id}"), NativeLinkage::Local),
@@ -231,7 +296,7 @@ fn emit_impl(
             });
         }
     }
-    if let Some(id) = entry {
+    if let Some(id) = entry.filter(|&id| defines(id)) {
         let mut sig = module.make_signature();
         sig.returns.push(ir::AbiParam::new(ir::types::I32));
         let abi = Abi {
@@ -283,7 +348,8 @@ fn emit_impl(
     };
     for &id in prepared.called() {
         let f = &p.functions[id];
-        if f.body.is_none()
+        if defines(id)
+            && f.body.is_none()
             && let Some(Binding::External(name)) = prepared.options().bindings.get(&f.name)
         {
             imports.external.insert(
@@ -317,10 +383,26 @@ fn emit_impl(
         messages.push((id, message.len()));
     }
     let mut statics = Vec::new();
-    for s in &p.statics {
+    let defines_statics = part.as_ref().is_none_or(|p| p.defines_statics);
+    for (index, s) in p.statics.iter().enumerate() {
         let layout = &layouts[s.ty.0];
-        if layout.size == 0 {
+        if !prepared.emits_static(index) || layout.size == 0 {
             statics.push(None);
+            continue;
+        }
+        let id = if part.is_some() {
+            let linkage = if defines_statics {
+                NativeLinkage::Hidden
+            } else {
+                NativeLinkage::Import
+            };
+            module.declare_data(&format!("pv_static{index}"), linkage, false, false)
+        } else {
+            module.declare_anonymous_data(false, false)
+        }
+        .map_err(|e| e.to_string())?;
+        statics.push(Some(id));
+        if !defines_statics {
             continue;
         }
         let mut bytes = vec![0u8; layout.size as usize];
@@ -340,14 +422,10 @@ fn emit_impl(
             };
             bytes[i * stride..(i + 1) * stride].copy_from_slice(&bits.to_le_bytes()[..stride]);
         }
-        let id = module
-            .declare_anonymous_data(false, false)
-            .map_err(|e| e.to_string())?;
         let mut data = DataDescription::new();
         data.define(bytes.into_boxed_slice());
         data.set_align(u64::from(layout.align));
         module.define_data(id, &data).map_err(|e| e.to_string())?;
-        statics.push(Some(id));
     }
     let shared = Shared {
         p,
@@ -370,6 +448,7 @@ fn emit_impl(
         jobs.len(),
         prepared.options().threads,
         |index| -> Result<_> {
+            let started = Instant::now();
             let job = &jobs[index];
             let mut context = Context::new();
             context.func = ir::Function::with_name_signature(
@@ -378,9 +457,15 @@ fn emit_impl(
             );
             lower::function(&mut context.func, &shared, job)?;
             let text = native.retain_ir.then(|| context.func.display().to_string());
+            let lower_work_ms = started.elapsed().as_secs_f64() * 1000.0;
+            let started = Instant::now();
             let reused = if let Some(cache) = cache {
                 context
-                    .compile_with_cache(module.isa(), &mut Stencils(cache), &mut Default::default())
+                    .compile_with_cache(
+                        module.isa(),
+                        &mut Stencils(cache, job.kind.cache_slot()),
+                        &mut Default::default(),
+                    )
                     .map(|(_, reused)| reused)
             } else {
                 context
@@ -401,6 +486,8 @@ fn emit_impl(
                 relocations,
                 text,
                 reused,
+                lower_work_ms,
+                started.elapsed().as_secs_f64() * 1000.0,
             ))
         },
     );
@@ -408,9 +495,13 @@ fn emit_impl(
     let started = Instant::now();
     let mut texts = String::new();
     let mut reused_functions = 0;
+    let mut lower_work_ms = 0.0;
+    let mut compile_work_ms = 0.0;
     for (job, result) in jobs.iter().zip(results) {
-        let (alignment, bytes, relocs, text, reused) = result?;
+        let (alignment, bytes, relocs, text, reused, lowering, compiling) = result?;
         reused_functions += usize::from(reused);
+        lower_work_ms += lowering;
+        compile_work_ms += compiling;
         module
             .define_function_bytes(job.decl.id, alignment, &bytes, &relocs)
             .map_err(|e| e.to_string())?;
@@ -425,6 +516,8 @@ fn emit_impl(
         ir: native.retain_ir.then_some(texts),
         target,
         lower_compile_ms,
+        lower_work_ms,
+        compile_work_ms,
         object_ms: started.elapsed().as_secs_f64() * 1000.0,
         reused_functions,
         compiled_functions: jobs.len() - reused_functions,

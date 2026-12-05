@@ -7,6 +7,7 @@ use crate::{
     toolchain::Toolchain,
 };
 use std::{
+    collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     fs,
     path::{Component, Path, PathBuf},
@@ -290,6 +291,7 @@ fn build(
                 }
             };
             let pinned_exe = toolchain.is_some() && options.emit == Emit::Exe;
+            let mut extra_objects = Vec::new();
             let object = match options.backend {
                 Backend::C => {
                     let source = timings
@@ -365,19 +367,43 @@ fn build(
                         optimize: options.release,
                         retain_ir: options.emit == Emit::Clif,
                     };
-                    let bytes =
-                        cranelift(&prepared, &native, entry, loaded.cache.as_ref(), timings)?;
-                    let name = if native.retain_ir {
-                        "program.clif"
+                    if options.emit == Emit::Exe && loaded.cache.is_some() {
+                        let objects = cranelift_objects(
+                            &prepared, &native, entry, loaded, &scratch, timings,
+                        )?;
+                        let mut objects = objects.into_iter();
+                        let first = objects.next().expect("executable has an entry object");
+                        extra_objects.extend(objects);
+                        first
                     } else {
-                        "program.o"
-                    };
-                    timings.measure("write-artifact", || scratch.write(name, bytes))?
+                        let bytes =
+                            cranelift(&prepared, &native, entry, loaded.cache.as_ref(), timings)?;
+                        let name = if native.retain_ir {
+                            "program.clif"
+                        } else {
+                            "program.o"
+                        };
+                        timings.measure("write-artifact", || scratch.write(name, bytes))?
+                    }
                 }
             };
             if options.emit == Emit::Exe && !pinned_exe {
                 let exe = scratch.path.join("program");
-                timings.measure("link", || gcc(&[], &object, &exe, "linking"))?;
+                timings.measure("link", || {
+                    if extra_objects.is_empty() {
+                        gcc(&[], &object, &exe, "linking")
+                    } else {
+                        let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+                        tool(
+                            Command::new(cc)
+                                .arg(&object)
+                                .args(&extra_objects)
+                                .arg("-o")
+                                .arg(&exe),
+                            "linking",
+                        )
+                    }
+                })?;
                 exe
             } else {
                 object
@@ -425,9 +451,15 @@ pub(crate) fn cranelift(
     }
     let started = std::time::Instant::now();
     let result = match (cache, entry) {
-        (Some(cache), entry) => {
-            proverb_backend_cranelift::emit_cached(prepared, native, entry, cache)
-        }
+        (Some(cache), entry) => proverb_backend_cranelift::emit_cached(
+            prepared,
+            native,
+            entry,
+            &crate::cache::NativeStencils {
+                cache,
+                module: usize::MAX,
+            },
+        ),
         (None, Some(entry)) => {
             proverb_backend_cranelift::emit_executable_prepared(prepared, native, entry)
         }
@@ -441,6 +473,8 @@ pub(crate) fn cranelift(
         backend_error(error)
     })?;
     timings.add("codegen-cranelift", result.lower_compile_ms);
+    timings.work("native-lower-work", result.lower_work_ms);
+    timings.work("native-compile-work", result.compile_work_ms);
     timings.reuse(
         "native-functions",
         result.reused_functions,
@@ -456,7 +490,140 @@ pub(crate) fn cranelift(
             crate::cache::write(&path, &result.object)
         });
     }
+    if let Some(cache) = cache {
+        cache.publish_source_artifacts();
+    }
     Ok(result.object)
+}
+
+pub(crate) fn cranelift_objects(
+    prepared: &proverb_codegen::Prepared<'_>,
+    native: &proverb_backend_cranelift::NativeOptions,
+    entry: Option<proverb_codegen::Entry<'_>>,
+    loaded: &Loaded,
+    scratch: &Scratch,
+    timings: &mut Timings,
+) -> Result<Vec<PathBuf>> {
+    use crate::cache::{NativeStencils, encode};
+    let program = prepared.program();
+    let by_name: BTreeMap<_, _> = loaded
+        .locations
+        .iter()
+        .map(|location| (location.name.as_str(), location.file))
+        .collect();
+    let mut groups = BTreeMap::<usize, BTreeSet<usize>>::new();
+    const GENERATED: usize = usize::MAX - 1;
+    for (id, f) in program.functions.iter().enumerate() {
+        if prepared.emits(id) {
+            let module = by_name.get(f.name.as_str()).copied().unwrap_or(GENERATED);
+            groups.entry(module).or_default().insert(id);
+        }
+    }
+    let statics: Vec<_> = program
+        .statics
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| prepared.emits_static(*i))
+        .collect();
+    if !statics.is_empty() || groups.is_empty() {
+        groups.entry(GENERATED).or_default();
+    }
+    let isa = proverb_backend_cranelift::object_context(native).map_err(backend_error)?;
+    let mut context = blake3::Hasher::new();
+    // Internal symbol IDs and the layouts of imported functions and statics
+    // are part of the object ABI. Other modules' bodies are independent.
+    encode(
+        &mut context,
+        &(
+            "module-object",
+            isa,
+            program.target,
+            &program.types,
+            &program.structs,
+            &program.enums,
+            program.statics.iter().map(|s| s.ty).collect::<Vec<_>>(),
+        ),
+    );
+    for f in &program.functions {
+        encode(
+            &mut context,
+            &(
+                &f.name,
+                &f.linkage,
+                f.result,
+                f.body.is_some(),
+                f.params
+                    .iter()
+                    .map(|p| (p.mode, f.locals[p.local.0].ty))
+                    .collect::<Vec<_>>(),
+            ),
+        );
+    }
+    encode(&mut context, &format!("{:?}", prepared.options().bindings));
+    let (mut reused, mut recomputed) = (0, 0);
+    let (mut reused_functions, mut compiled_functions) = (0, 0);
+    let mut files = Vec::new();
+    for (module, functions) in groups {
+        let part = proverb_backend_cranelift::ObjectPart {
+            functions: &functions,
+            defines_statics: module == GENERATED,
+        };
+        let entry = entry.filter(|e| functions.contains(&e.function()));
+        let mut key = context.clone();
+        encode(&mut key, &(module, entry.map(|e| e.function())));
+        for &id in &functions {
+            encode(&mut key, &(id, &program.functions[id]));
+        }
+        if part.defines_statics {
+            encode(&mut key, &statics);
+        }
+        let path = loaded
+            .cache
+            .as_ref()
+            .map(|cache| cache.object(key.finalize()));
+        let cached = path.as_ref().and_then(|path| {
+            timings.measure("native-object-cache-read", || crate::cache::read(path))
+        });
+        let bytes = if let Some(bytes) = cached {
+            reused += 1;
+            bytes
+        } else {
+            recomputed += 1;
+            let stencils = loaded
+                .cache
+                .as_ref()
+                .map(|cache| NativeStencils { cache, module });
+            let output = proverb_backend_cranelift::emit_part(
+                prepared,
+                native,
+                entry,
+                part,
+                stencils
+                    .as_ref()
+                    .map(|s| s as &dyn proverb_backend_cranelift::FunctionCache),
+            )
+            .map_err(backend_error)?;
+            timings.add("codegen-cranelift", output.lower_compile_ms);
+            timings.work("native-lower-work", output.lower_work_ms);
+            timings.work("native-compile-work", output.compile_work_ms);
+            timings.add("native-object", output.object_ms);
+            reused_functions += output.reused_functions;
+            compiled_functions += output.compiled_functions;
+            if let Some(path) = path {
+                timings.measure("native-object-cache-write", || {
+                    crate::cache::write(&path, &output.object)
+                });
+            }
+            output.object
+        };
+        files.push(scratch.write(&format!("module-{module}.o"), bytes)?);
+    }
+    timings.reuse("native-object", reused, recomputed);
+    timings.reuse("native-functions", reused_functions, compiled_functions);
+    if let Some(cache) = &loaded.cache {
+        cache.publish_source_artifacts();
+    }
+    Ok(files)
 }
 
 fn save_report(report: &serde_json::Value, path: &Path) -> Result<()> {

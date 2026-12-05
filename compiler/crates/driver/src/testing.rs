@@ -1,6 +1,6 @@
 //! Checked unit test discovery and a process-per-test C harness.
 
-use crate::build::{Scratch, backend_error, cranelift, tool};
+use crate::build::{Scratch, backend_error, cranelift_objects};
 use crate::build_options::{Backend, Mode, Options};
 use crate::manifest::Resolution;
 use crate::package_graph::PackageGraph;
@@ -12,6 +12,8 @@ use proverb_types::Checked;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+#[path = "testing_artifacts.rs"]
+mod artifacts;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{fmt::Write, fs, thread};
@@ -534,7 +536,7 @@ fn run_target(
         }
     }
     let _cleanup = Cleanup(&scratch.path);
-    let executable = build(loaded, checked, options, &scratch, timings)?;
+    let (executable, entries) = build(loaded, checked, tests, options, &scratch, timings)?;
     if flags.no_run {
         println!("built test executable for {} selected tests", tests.len());
         return Ok(true);
@@ -545,32 +547,54 @@ fn run_target(
         .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
     let timeout = flags.timeout.unwrap_or(Duration::from_secs(60));
     let next = AtomicUsize::new(0);
-    let mut results = timings.measure("test-children", || {
+    let (mut results, children) = timings.measure("test-children", || {
         thread::scope(|scope| {
             let mut workers = vec![];
             for _ in 0..jobs.min(tests.len()) {
                 workers.push(scope.spawn(|| {
                     let mut out = Vec::new();
+                    let mut timings = ChildTimings::default();
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         if i >= tests.len() {
                             break;
                         }
                         let id = tests[i];
+                        let entry = entries
+                            .binary_search(&id)
+                            .expect("runner contains selected test");
                         out.push((
                             id,
-                            child(&executable, id, &scratch.path, directory, timeout),
+                            child(
+                                &executable,
+                                entry,
+                                id,
+                                &scratch.path,
+                                directory,
+                                timeout,
+                                &mut timings,
+                            ),
                         ));
                     }
-                    out
+                    (out, timings)
                 }));
             }
-            workers
-                .into_iter()
-                .flat_map(|w| w.join().expect("test worker panicked"))
-                .collect::<Vec<_>>()
+            let mut results = Vec::new();
+            let mut timings = ChildTimings::default();
+            for worker in workers {
+                let (outcomes, worker) = worker.join().expect("test worker panicked");
+                results.extend(outcomes);
+                timings.startup += worker.startup;
+                timings.execution += worker.execution;
+            }
+            (results, timings)
         })
     });
+    timings.work("test-startup-work", children.startup.as_secs_f64() * 1000.0);
+    timings.work(
+        "test-execution-work",
+        children.execution.as_secs_f64() * 1000.0,
+    );
     results.sort_by_key(|(i, _)| *i);
     let mut ok = true;
     for (i, outcome) in results {
@@ -601,10 +625,32 @@ fn run_target(
 fn build(
     loaded: &Loaded,
     checked: &proverb_erase::Checked<'_>,
+    tests: &[usize],
     options: &Options,
     scratch: &Scratch,
     timings: &mut Timings,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, Vec<usize>)> {
+    let artifacts = artifacts::TestArtifacts::new(loaded.cache.as_ref(), options.release);
+    let native = proverb_backend_cranelift::NativeOptions {
+        optimize: options.release,
+        retain_ir: false,
+    };
+    let source_key = loaded.frontend_key.and_then(|key| {
+        let mut hash = blake3::Hasher::new();
+        hash.update(&key);
+        hash.update(options.backend.name().as_bytes());
+        if options.backend == Backend::Cranelift {
+            hash.update(
+                proverb_backend_cranelift::object_context(&native)
+                    .ok()?
+                    .as_bytes(),
+            );
+        }
+        Some(*hash.finalize().as_bytes())
+    });
+    if let Some(cached) = artifacts.reuse_runner(source_key, tests, scratch, timings)? {
+        return Ok(cached);
+    }
     let ir = timings
         .measure("test-erase", || {
             proverb_erase::erase(checked, options.threads)
@@ -612,42 +658,85 @@ fn build(
         .map_err(|e| backend_error(e.to_string()))?;
     let mut bindings = proverb_codegen::Options::model_memory();
     bindings.threads = options.threads;
-    let prepared = proverb_codegen::Prepared::new(&ir, &bindings).map_err(backend_error)?;
-    let (mut c, object) = if options.backend == Backend::Cranelift {
-        let native = proverb_backend_cranelift::NativeOptions {
-            optimize: options.release,
-            retain_ir: false,
-        };
-        let bytes = cranelift(&prepared, &native, None, loaded.cache.as_ref(), timings)?;
-        let interface =
-            proverb_codegen::Interface::new(&ir, options.threads).map_err(backend_error)?;
-        let header = proverb_backend_c::header_prepared(interface).map_err(backend_error)?;
-        (header, Some(scratch.write("tests.o", bytes)?))
+    let wanted: std::collections::BTreeSet<_> = tests
+        .iter()
+        .map(|&i| loaded.tests[i].bridge.as_str())
+        .collect();
+    let bridges: std::collections::BTreeSet<_> = loaded
+        .tests
+        .iter()
+        .map(|test| test.bridge.as_str())
+        .collect();
+    let roots: Vec<_> = ir
+        .functions
+        .iter()
+        .enumerate()
+        .filter_map(|(id, f)| {
+            if let proverb_erase::Linkage::Export(symbol) = &f.linkage
+                && (!bridges.contains(symbol.as_str()) || wanted.contains(symbol.as_str()))
+            {
+                Some(id)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let prepared = timings
+        .measure("test-native-prepare", || {
+            proverb_codegen::Prepared::for_roots(&ir, &bindings, &roots)
+        })
+        .map_err(backend_error)?;
+    let launcher = format!("{REPORT_ABI}{LAUNCHER}");
+    let mut objects = vec![artifacts.compile("test-launcher", &launcher, scratch, timings)?];
+    let mut source = if options.backend == Backend::Cranelift {
+        objects.extend(cranelift_objects(
+            &prepared, &native, None, loaded, scratch, timings,
+        )?);
+        REPORT_ABI.to_owned()
     } else {
-        let source = timings
+        timings
             .measure("test-codegen-c", || {
                 proverb_backend_c::emit_prepared(&prepared)
             })
-            .map_err(backend_error)?;
-        (source, None)
+            .map_err(backend_error)?
     };
-    c.push_str("\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n");
-    for test in &loaded.tests {
-        writeln!(c, "extern NumericReport {}(void);", test.bridge).unwrap();
+    source.push_str("\n#include <stddef.h>\n");
+    for &id in tests {
+        writeln!(
+            source,
+            "extern NumericReport {}(void);",
+            loaded.tests[id].bridge
+        )
+        .unwrap();
     }
-    c.push_str(
-        r#"int main(int argc, char **argv) {
+    writeln!(source, "const size_t pv_test_count = {};", tests.len()).unwrap();
+    source.push_str("NumericReport (*const pv_test_entries[])(void) = {\n");
+    for &id in tests {
+        writeln!(source, "  {},", loaded.tests[id].bridge).unwrap();
+    }
+    source.push_str("};\n");
+    objects.push(artifacts.compile("test-table", &source, scratch, timings)?);
+    let executable = artifacts.link(&objects, source_key, tests, scratch, timings)?;
+    Ok((executable, tests.to_vec()))
+}
+
+const REPORT_ABI: &str = r#"#include <stdint.h>
+typedef struct NumericReport {
+  uint32_t failed;
+  uint32_t code;
+} NumericReport;
+"#;
+
+const LAUNCHER: &str = concat!(
+    "#include <stdio.h>\n",
+    "#include <stdlib.h>\n",
+    r#"extern const size_t pv_test_count;
+extern NumericReport (*const pv_test_entries[])(void);
+int main(int argc, char **argv) {
   if (argc != 3) return 2;
-  NumericReport outcome;
-  switch (strtoul(argv[1], NULL, 10)) {
-"#,
-    );
-    for (which, test) in loaded.tests.iter().enumerate() {
-        writeln!(c, "  case {which}: outcome = {}(); break;", test.bridge).unwrap();
-    }
-    c.push_str(
-        r#"  default: return 2;
-  }
+  unsigned long index = strtoul(argv[1], NULL, 10);
+  if (index >= pv_test_count) return 2;
+  NumericReport outcome = pv_test_entries[index]();
   unsigned char bytes[5];
   size_t len;
   if (outcome.failed == 0) {
@@ -665,28 +754,9 @@ fn build(
   size_t written = fwrite(bytes, 1, len, out);
   int closed = fclose(out);
   return written == len && closed == 0 ? 0 : 2;
-}"#,
-    );
-    let source = scratch.write("harness.c", c)?;
-    let executable = scratch.path.join(if cfg!(windows) {
-        "harness.exe"
-    } else {
-        "harness"
-    });
-    let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
-    let mut command = Command::new(cc);
-    command
-        .arg("-std=c11")
-        .arg(if options.release { "-O2" } else { "-O0" })
-        .arg(&source)
-        .args(object)
-        .arg("-o")
-        .arg(&executable);
-    timings.measure("test-compile-link", || {
-        tool(&mut command, "test harness compilation")
-    })?;
-    Ok(executable)
 }
+"#,
+);
 
 fn decode_frame(frame: &[u8]) -> std::result::Result<(), String> {
     match frame {
@@ -721,12 +791,20 @@ fn show_capture(path: &Path, stream: &str) -> Result<()> {
 }
 
 // A failed test has a reason. An infrastructure error is a command diagnostic.
+#[derive(Default)]
+struct ChildTimings {
+    startup: Duration,
+    execution: Duration,
+}
+
 fn child(
     executable: &Path,
+    selection: usize,
     id: usize,
     scratch: &Path,
     directory: &Path,
     timeout: Duration,
+    timings: &mut ChildTimings,
 ) -> Result<Option<String>> {
     let report = scratch.join(format!("result-{id}"));
     let stdout = capture_path(scratch, id, "stdout");
@@ -735,7 +813,7 @@ fn child(
     let err = fs::File::create(&stderr).map_err(|e| Failure::io(&stderr, e))?;
     let start = Instant::now();
     let mut child = Command::new(executable)
-        .arg(id.to_string())
+        .arg(selection.to_string())
         .arg(&report)
         .current_dir(directory)
         .stdin(Stdio::null())
@@ -749,13 +827,17 @@ fn child(
                 "Check whether the test executable is available and runnable.",
             )
         })?;
+    timings.startup += start.elapsed();
+    let execution = Instant::now();
     let status = loop {
+        let since_spawn = execution.elapsed();
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
+                timings.execution += since_spawn;
                 return Err(Failure::new(
                     903,
                     format!(
@@ -769,10 +851,12 @@ fn child(
         if start.elapsed() >= timeout {
             let _ = child.kill();
             let _ = child.wait();
+            timings.execution += since_spawn;
             return Ok(Some("timeout".into()));
         }
         thread::sleep(Duration::from_millis(5));
     };
+    timings.execution += execution.elapsed();
     if !status.success() {
         return Ok(Some(status.to_string()));
     }
