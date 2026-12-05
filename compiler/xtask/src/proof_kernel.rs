@@ -191,6 +191,7 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "typed-mutable-finals.prvb",
         "borrowed-typed-requirement.prvb",
         "guarded-bool-match.prvb",
+        "scalar-match.prvb",
         "guarded-enum-match.prvb",
         "generic-enum-loops.prvb",
         "generic-enum-joins.prvb",

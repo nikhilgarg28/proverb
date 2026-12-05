@@ -63,4 +63,13 @@ example : (select (some 7) [first, second] 0).choice = some (1, 7) := rfl
 example : (select (some 7) [first, second] 1).choice = some (0, 7) := rfl
 example : (select none [first, second] 0).choice = none := rfl
 
+private def literalArm (lit : Nat) (guard : Nat → Bool × Nat) : Arm Nat Nat Nat :=
+  ⟨fun value => if value == lit then some value else none, fun _ => guard⟩
+
+-- A failed guard changes the current variable to 9. Further literal patterns
+-- still test the captured 7, and a guard on the nonmatching 9 never executes.
+example : (select 7 [literalArm 7 (fun _ => (false, 9)),
+    literalArm 9 (fun _ => (true, 0)), literalArm 7 (fun s => (s == 9, s))] 7).choice =
+    some (2, 7) := rfl
+
 end Proverb.OrderedMatch
