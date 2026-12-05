@@ -1,7 +1,7 @@
 # First enforcing executor for host tasks
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** later
 - **Blocks:** executing host tasks and compiling their generated targets
 
 ## Question
@@ -39,3 +39,12 @@ The workspace pin and declarative task metadata have an approved format.
 The build keeps generated roots unavailable until a runner can enforce
 its declared inputs. A successful Docker GCC build does not establish the
 enforcement necessary for arbitrary host tools.
+
+### 2026-12-04, PR #72 scope update
+
+The owner deferred automatic host tasks and their executor. The task-specific
+Lean model, manifest declarations and generated-root metadata are parked in
+the [prototype commit](https://github.com/nikhilgarg28/proverb/commit/f6dcb1fd79c3f0cfa42437e45f187aeeddbe48e4)
+and its parent. A future implementation can revisit the interface against a
+concrete generator. Ordinary builds can consume checked-in generated source
+in the meantime.

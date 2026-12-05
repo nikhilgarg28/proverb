@@ -1,6 +1,5 @@
 //! Workspace-wide metadata closure. Build selection independently projects active edges.
 
-use super::host_tasks::{self, HostTasks};
 use super::{
     Dependency, DependencySource, FeatureDemand, Features, RequirementScope, Workspace, bad,
     boolean, build_cfg, dependencies, discover, feature_dependency_keys, package_fields, read,
@@ -60,7 +59,6 @@ pub(super) struct Metadata {
     member: Member,
     workspace: Option<PathBuf>,
     requirements: Vec<Dependency>,
-    host_targets: BTreeSet<String>,
     pub lock_record: lockfile::Package,
 }
 
@@ -76,21 +74,14 @@ impl Metadata {
         let (workspace, package) = package_fields(&manifest, &path, sources.snapshot(&path))?;
         let name = string(&package, "name", &path)?.expect("validated package name");
         let lib = table(&manifest, "lib", &path)?;
-        let tasks = HostTasks::read(&manifest, &path, workspace.as_ref())?;
         if let Some(lib) = lib {
             unsupported_target_fields(lib, &path)?;
-            if let Some(source) = host_tasks::target_root(lib, &path)? {
-                tasks.validate(&source, &path)?;
-            }
         }
         let has_library = lib.is_some()
             || boolean(&package, "autolib", &path)?
                 && path.with_file_name("src").join("lib.prvb").is_file();
         let (bin_paths, binaries) = targets(&manifest, &package, name, &path, false)?;
         let (test_paths, tests) = targets(&manifest, &package, name, &path, true)?;
-        for source in bin_paths.values().chain(test_paths.values()) {
-            tasks.validate(source, &path)?;
-        }
         let crate_tables = binaries
             .iter()
             .map(|(name, table)| (*table, "bin", *name))
@@ -116,7 +107,6 @@ impl Metadata {
             scope,
             workspace.as_ref(),
         )?;
-        requirements.extend(tasks.requirements);
         if root {
             for target in crate_tables {
                 requirements.extend(dependencies(
@@ -170,44 +160,7 @@ impl Metadata {
             },
             workspace: workspace.map(|w| w.manifest),
             requirements,
-            host_targets: BTreeSet::new(),
         })
-    }
-
-    fn retain_host_binary(
-        &mut self,
-        binary: &str,
-        path: &Path,
-        options: &Options,
-        sources: &Sources,
-    ) -> Result<bool> {
-        if !self.member.binaries.contains(binary) {
-            return Err(bad(
-                path,
-                format!("host tool has no binary target `{binary}`"),
-            ));
-        }
-        if !self.host_targets.insert(binary.into()) {
-            return Ok(false);
-        }
-        let (_, data) = read(path)?;
-        let (workspace, package) = package_fields(&data, path, sources.snapshot(path))?;
-        let name = string(&package, "name", path)?.expect("validated package name");
-        let (_, explicit) = targets(&data, &package, name, path, false)?;
-        if let Some(entry) = explicit.get(binary) {
-            let (cfg, _) = build_cfg(&data, options, path)?;
-            self.requirements.extend(dependencies(
-                &data,
-                Some((entry, "bin", binary)),
-                &cfg,
-                path,
-                RequirementScope::ResolveLibrary,
-                workspace.as_ref(),
-            )?);
-            self.requirements.sort();
-            self.requirements.dedup();
-        }
-        Ok(true)
     }
 }
 
@@ -239,12 +192,7 @@ impl Resolution {
         let (entry, manifest) = read(&path)?;
         let workspace_path = match table(&manifest, "package", &entry)? {
             Some(package) => Workspace::load(&entry, &manifest, package, None)?.map(|w| w.manifest),
-            None if table(&manifest, "workspace", &entry)?.is_some() => {
-                if table(&manifest, "build", &entry)?.is_some_and(|build| !build.is_empty()) {
-                    return Err(bad(&entry, "host tasks must be declared by a package"));
-                }
-                Some(entry.clone())
-            }
+            None if table(&manifest, "workspace", &entry)?.is_some() => Some(entry.clone()),
             None => {
                 return Err(bad(
                     &entry,
@@ -492,31 +440,15 @@ impl Metadata {
         Self::load(path, options, false, lock_root, sources)
     }
 
-    pub fn accepts(&self, binary: Option<&str>, features: &[String]) -> bool {
-        binary.map_or(self.member.has_library, |name| {
-            self.member.binaries.contains(name)
-        }) && features
-            .iter()
-            .all(|feature| self.member.features.declares(feature))
+    pub fn accepts(&self, features: &[String]) -> bool {
+        self.member.has_library
+            && features
+                .iter()
+                .all(|feature| self.member.features.declares(feature))
     }
 
-    pub fn candidate_capabilities(&self) -> BTreeSet<String> {
-        self.member
-            .features
-            .names()
-            .map(str::to_owned)
-            .chain(
-                self.member
-                    .has_library
-                    .then(|| git_resolution::target_request(None)),
-            )
-            .chain(
-                self.member
-                    .binaries
-                    .iter()
-                    .map(|binary| git_resolution::target_request(Some(binary))),
-            )
-            .collect()
+    pub fn feature_names(&self) -> BTreeSet<String> {
+        self.member.features.names().map(str::to_owned).collect()
     }
 }
 
@@ -679,7 +611,6 @@ impl<'a> Closure<'a> {
                             projection
                                 .forwarded
                                 .get(edge.key.as_str())
-                                .filter(|_| edge.host_binary.is_none())
                                 .into_iter()
                                 .flatten()
                                 .copied(),
@@ -719,7 +650,6 @@ impl<'a> Closure<'a> {
                                 edge: edge.lock_edge(String::new()),
                                 features: names.clone(),
                                 spec: spec.clone(),
-                                host_binary: edge.host_binary.clone(),
                             },
                         );
                         let Some(candidate) = chosen.get(&key) else {
@@ -751,19 +681,10 @@ impl<'a> Closure<'a> {
                     }
                     self.packages.insert(candidate.clone(), external);
                 }
-                let target = self
-                    .packages
-                    .get_mut(candidate)
-                    .expect("retained package metadata");
-                let new_host = if let Some(binary) = edge.host_binary.as_deref() {
-                    target
-                        .retain_host_binary(binary, candidate, self.options, sources)
-                        .map_err(&origin)?
-                } else if !target.member.has_library {
+                let target = &self.packages[candidate];
+                if !target.member.has_library {
                     return Err(origin(bad(candidate, "dependency has no library target")));
-                } else {
-                    false
-                };
+                }
                 if let Some(name) = names
                     .iter()
                     .find(|name| !target.member.features.declares(name))
@@ -783,7 +704,6 @@ impl<'a> Closure<'a> {
                     parents.insert(candidate.clone(), path.clone());
                 }
                 if new
-                    | new_host
                     | demands
                         .entry(candidate.clone())
                         .or_default()

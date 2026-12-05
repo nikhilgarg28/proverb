@@ -217,39 +217,6 @@ fn fails(output: Output, expected: &str) {
 const CODEC: &str = "github.com/acme/toolkit/codec";
 
 #[test]
-fn git_host_requirement_selects_a_binary_release_and_replays_offline() {
-    let w = Fixture::new();
-    let manifest = |version: &str, name: &str| {
-        format!(
-            "[package]\nname = \"codec\"\nidentity = {CODEC:?}\nversion = {version:?}\n\
-            [[bin]]\nname = {name:?}\npath = \"main.prvb\"\n"
-        )
-    };
-    write(&w.repo, "codec/Proverb.toml", manifest("1.0.0", "generate"));
-    write(&w.repo, "codec/main.prvb", "not even a Proverb program");
-    let old = w.commit();
-    w.git(&["tag", "codec/v1.0.0"]);
-    write(&w.repo, "codec/Proverb.toml", manifest("1.1.0", "other"));
-    let wrong_binary = w.commit();
-    w.git(&["tag", "codec/v1.1.0"]);
-    write(
-        &w.app,
-        "Proverb.toml",
-        format!(
-            "[package]\nname = \"app\"\n[build.tasks.schema]\noutputs = [\"lib.prvb\"]\n\
-             tool = {{ package = {CODEC:?}, version = \"1\", bin = \"generate\" }}\n"
-        ),
-    );
-    write(&w.app, "src/lib.prvb", "pub fn value() -> u32 { 1u32 }");
-    ok(w.run(&["update"], false));
-    let lock = w.lock();
-    assert!(lock.contains(&old), "{lock}");
-    assert!(!lock.contains(&wrong_binary), "{lock}");
-    ok(w.run(&["check", "--frozen", "--lib"], true));
-    assert_eq!(w.lock(), lock);
-}
-
-#[test]
 fn simultaneous_checkouts_share_the_first_published_source_selection() {
     let w = Fixture::new();
     let commit = w.release(CODEC, "1.0.0", 17, false);

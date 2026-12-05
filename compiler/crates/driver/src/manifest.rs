@@ -2,7 +2,6 @@
 
 mod features;
 mod git_resolution;
-mod host_tasks;
 mod lockfile;
 mod patches;
 mod resolution;
@@ -10,7 +9,6 @@ mod sources;
 mod workspace;
 
 pub use features::{FeatureDemand, Features, Member};
-pub use host_tasks::TargetRoot;
 pub use resolution::Resolution;
 use workspace::Workspace;
 
@@ -26,7 +24,7 @@ use toml::{Table, Value};
 pub struct Selected {
     pub manifest: PathBuf,
     pub workspace_manifest: Option<PathBuf>,
-    pub root: TargetRoot,
+    pub root: PathBuf,
     pub name: String,
     pub configuration: Configuration,
     pub exact: BTreeSet<Atom>,
@@ -48,7 +46,6 @@ pub struct Dependency {
     pub features: Vec<String>,
     pub default_features: bool,
     pub optional: bool,
-    pub host_binary: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -417,10 +414,10 @@ fn package_fields(
         match key.as_str() {
             "manifest-version" | "package" | "lib" | "bin" | "test" | "cfg" | "dependencies"
             | "target" | "dev-dependencies" | "workspace" | "features" => {}
-            "patch" | "build" => {
-                table(manifest, key, path)?;
+            "patch" => {
+                table(manifest, "patch", path)?;
             }
-            "overrides" => {
+            "build" | "overrides" => {
                 if !manifest[key].as_table().is_some_and(toml::Table::is_empty) {
                     return Err(bad(
                         path,
@@ -510,12 +507,11 @@ fn select_inner(
         let lib = lib.unwrap_or(&empty);
         unsupported_target_fields(lib, &path)?;
         (
-            host_tasks::target_root(lib, &path)?
-                .unwrap_or_else(|| TargetRoot::Source("src/lib.prvb".into())),
+            PathBuf::from(string(lib, "path", &path)?.unwrap_or("src/lib.prvb")),
             named(string(lib, "name", &path)?.unwrap_or(name), &path)?,
         )
     };
-    if root.source().is_some_and(Path::is_absolute) {
+    if root.is_absolute() {
         return Err(bad(&path, "target path must be relative to its package"));
     }
     let (configuration, exact) = build_cfg(&manifest, options, &path)?;
@@ -609,7 +605,7 @@ fn feature_dependency_keys<'a>(
     Ok(keys)
 }
 
-type TargetPaths = std::collections::BTreeMap<String, TargetRoot>;
+type TargetPaths = std::collections::BTreeMap<String, PathBuf>;
 type TargetTables<'a> = std::collections::BTreeMap<&'a str, &'a Table>;
 
 fn targets<'a>(
@@ -628,7 +624,7 @@ fn targets<'a>(
     let mut paths = TargetPaths::new();
     if boolean(package, switch, path)? {
         if !integration && directory.join("src/main.prvb").is_file() {
-            paths.insert(name.into(), TargetRoot::Source("src/main.prvb".into()));
+            paths.insert(name.into(), PathBuf::from("src/main.prvb"));
         }
         let scan = directory.join(directory_name);
         if scan.try_exists().map_err(|e| Failure::io(&scan, e))? {
@@ -645,10 +641,7 @@ fn targets<'a>(
                     .and_then(|n| n.to_str())
                     .ok_or_else(|| bad(path, "target name must be Unicode"))?;
                 let root = root.strip_prefix(directory).expect("target within package");
-                if paths
-                    .insert(name.into(), TargetRoot::Source(root.into()))
-                    .is_some()
-                {
+                if paths.insert(name.into(), root.into()).is_some() {
                     return Err(bad(
                         path,
                         format!("duplicate inferred {table_name} target `{name}`"),
@@ -678,7 +671,8 @@ fn targets<'a>(
         if tables.insert(name, entry).is_some() {
             return Err(bad(path, format!("duplicate {table_name} target `{name}`")));
         }
-        let root = host_tasks::target_root(entry, path)?
+        let root = string(entry, "path", path)?
+            .map(PathBuf::from)
             .or_else(|| paths.get(name).cloned())
             .ok_or_else(|| bad(path, format!("{table_name} target `{name}` needs a path")))?;
         paths.retain(|other, candidate| other == name || *candidate != root);
@@ -1018,7 +1012,6 @@ fn dependencies(
                 features,
                 default_features,
                 optional,
-                host_binary: None,
             });
         }
     }
