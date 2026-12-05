@@ -13,8 +13,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "duplicate declaration"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
   }
 }

@@ -15,8 +15,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "public contract keep mentions private dependency facts"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0006 inline module syntax awaits implementation; paper source."
   }
 }

@@ -15,8 +15,5 @@
   "error": {
     "path": "app/src/main.prvb",
     "contains": "item is private to its crate"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
   }
 }
