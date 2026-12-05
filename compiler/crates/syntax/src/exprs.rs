@@ -607,6 +607,11 @@ impl P<'_> {
             let m = self.open();
             let trouble = self.trouble;
             self.attributes();
+            // Only the arm head admits a named proof. Paths use a single
+            // ColonColon token, and field-pattern colons are nested in braces.
+            if self.at(Ident) && self.nth(1) == Colon {
+                self.bump_n(2);
+            }
             self.pat();
             if self.eat(If) {
                 self.expr();

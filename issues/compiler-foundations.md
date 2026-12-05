@@ -1,0 +1,24 @@
+# Compiler foundations for checked generic libraries
+
+- **Kind:** task
+- **Status:** open
+- **Rules:** `logic.match.refine`, `logic.version`, `logic.unreachable`, `fn.accessor.restore`, `ops.for.iter`, `gen.std.iter`, `ops.using`, `life.rules`, `mod.std.trusted`
+
+## Work and acceptance
+
+1. Check typed logical requirements and guarantees in Lean and Rust Core. Instantiate requirements at every call and provide them at function entry. Check malformed and unused declarations, permission channels, mutable entry/final models and accessor release timing.
+2. Drive enum facts from actual constructor and guard tests. Retain the matched version when ownership moves. Make the constructor equation nameable with `h: Variant(x)` and verify scope, nesting, and incorrect evidence. A skipped guarded arm only establishes failure of the complete test on that execution. A guard may have effects. Preserve evaluation order and version identity. Cover borrowed, nested and scalar patterns and checked `unreachable` with surface `!`.
+3. Select reachable std trait implementations by declaration identity, including model bounds, operators, calls within libraries, development dictionaries and release specialization.
+4. Elaborate general Scope implementations including derived Lend/LendMut through ordinary method resolution. Verify pinned tokens, early exits, and a non-lifetime scope with executable cleanup. Use general erasure for ghosts and checked place/address operations for runtime references. Track the resource implementation in std-lifetime-build. Add same-key checked projection for fields, active variant payloads and in-bounds elements.
+5. Type and elaborate callbacks and verify capture modes and ownership. Implement iterator-based for loops over Iterator and the owning conversion protocol, with shared/mutable lending, iterator needs, pattern bindings and normal loop cleanup. The present spec calls the owning trait Consume. Reconcile the requested IntoIterator name without introducing competing implementations.
+6. Specify the scope of explicitly trusted bodies and local `assume!(P)` or contextually typed `assume!(_)`. Record the exact assumptions in the build trust report. Check ordinary bodies, callers, ownership and permission transfer. Track Try adoption and early-exit cleanup with RFC 0002.
+
+Use stand-alone client types and incorrect programs to check each feature across its source, Lean, Core and executable boundaries. Option, Result and std::mem implementations belong to the separate library work.
+
+## Log
+
+### 2026-12-05, owner requests foundational compiler work
+
+Carry these projects through in dependency order. The first match implementation can reuse the independently reconstructed enum-arm equation in the existing checked logical eliminator.
+
+An arm-head identifier followed by a single colon is unambiguous in the current grammar. A path uses a double colon and a field pattern consumes its colon inside braces. The first implementation binds the existing constructor equation for explicit, unguarded enum variants in logical matches and runtime body certificates. Remaining work includes guarded and nested patterns, failure evidence for earlier arms, and borrowed matches.

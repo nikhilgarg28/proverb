@@ -980,7 +980,11 @@ partial def visit (n : Nat) : M Unit := do
     push
     let parts := f.nodes n
     if let some p := parts[0]? then
-      if isPattern (f.kind p) then declareAll (← pattern p "let") else visit p
+      if isPattern (f.kind p) then
+        let mut names := #[]
+        if let some h := f.child n "Ident" then names := names.push (f.text h, h, "held")
+        declareAll (names ++ (← pattern p "let"))
+      else visit p
     for c in parts.extract 1 parts.size do visit c
     pop
   | "ForExpr" =>

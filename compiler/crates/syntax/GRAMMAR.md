@@ -166,7 +166,7 @@ atom        = literal | `_` | path
             | `[` list(expr) `]` | `[` expr `;` expr `]`
             | block
             | `if` expr block (`else` (if | block))?
-            | `match` expr `{` ( pattern (`if` expr)? `=>` expr `,`? )* `}`
+            | `match` expr `{` ( (name `:`)? pattern (`if` expr)? `=>` expr `,`? )* `}`
             | `while` expr block | `loop` block | `for` pattern `in` expr block
             | `using` pattern `=` expr block
             | `continue`

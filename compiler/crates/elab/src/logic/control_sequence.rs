@@ -214,6 +214,20 @@ impl Replay<'_, '_> {
         }
         Ok(())
     }
+    fn arm_proof_name(
+        &self,
+        binder: &proverb_core::typed_postcondition::control::Binder,
+    ) -> Option<u32> {
+        let proverb_core::typed_postcondition::control::Origin::EnumGuard(tag) = &binder.origin
+        else {
+            return None;
+        };
+        self.sites
+            .match_names
+            .get(&binder.path)?
+            .iter()
+            .find_map(|(variant, name)| (variant == tag).then_some(*name))
+    }
     fn visible(&self, cx: &mut Context<'_>, view: &SourceContext) {
         let depth = cx.parameters.len();
         // Prefer the most recent visible guarantee, as the ordinary telescope
@@ -286,7 +300,10 @@ impl Replay<'_, '_> {
         for step in steps.iter() {
             match step {
                 Step::Intro(binder) => {
-                    cx.parameters.push((u32::MAX, binder.domain.clone()));
+                    cx.parameters.push((
+                        self.arm_proof_name(binder).unwrap_or(u32::MAX),
+                        binder.domain.clone(),
+                    ));
                     view.intro(binder)
                         .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
                     frames.push(Frame::Intro(binder.domain.clone()));
@@ -401,7 +418,9 @@ impl Replay<'_, '_> {
                                 }
                                 frames.push(Frame::Check(ty, value));
                             }
-                            ProofEvent::Locate(_) | ProofEvent::EndLocation(_) => {
+                            ProofEvent::MatchNames(_)
+                            | ProofEvent::Locate(_)
+                            | ProofEvent::EndLocation(_) => {
                                 return Err(unsupported(
                                     self.block,
                                     "arithmetic proof code in a typed proof plan",
@@ -517,7 +536,10 @@ impl Replay<'_, '_> {
                     })
                     .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
                     for binder in head_binders {
-                        cx.parameters.push((u32::MAX, binder.domain.clone()));
+                        cx.parameters.push((
+                            self.arm_proof_name(binder).unwrap_or(u32::MAX),
+                            binder.domain.clone(),
+                        ));
                         view.intro(binder)
                             .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
                     }
@@ -703,7 +725,8 @@ impl Replay<'_, '_> {
                     if i < self.initial {
                         sites[0].saved.parameters[i].0
                     } else {
-                        u32::MAX
+                        self.arm_proof_name(&joined.point.state.binders[i])
+                            .unwrap_or(u32::MAX)
                     },
                     t.clone(),
                 )
@@ -938,7 +961,16 @@ impl Replay<'_, '_> {
                 .domains
                 .iter()
                 .enumerate()
-                .map(|(i, d)| (initial_names.get(i).copied().unwrap_or(u32::MAX), d.clone()))
+                .map(|(i, d)| {
+                    (
+                        initial_names
+                            .get(i)
+                            .copied()
+                            .or_else(|| self.arm_proof_name(&current.joined.point.state.binders[i]))
+                            .unwrap_or(u32::MAX),
+                        d.clone(),
+                    )
+                })
                 .collect();
             // Branch restoration recovers lexical binding order. The joined
             // context supplies their current, checked proof values; the saved
