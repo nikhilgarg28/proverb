@@ -420,6 +420,27 @@ pub struct SourcePoint {
     pub state: PointState,
     pub source: SourceContext,
 }
+impl SourcePoint {
+    /// Type-check a conditional proof using the binders reconstructed at this point.
+    pub fn conditional_proof(
+        &self,
+        environment: &mut CheckedLogicEnv,
+        written: Option<&Term>,
+        expected: Option<&Term>,
+        goal: &Term,
+        continuation: Term,
+    ) -> Result<Term> {
+        conditional_proof(
+            environment,
+            &self.state.domains,
+            written,
+            expected,
+            goal,
+            continuation,
+        )
+    }
+}
+
 pub struct SourcePlan {
     pub kernel: Plan,
     pub points: Vec<SourcePoint>,

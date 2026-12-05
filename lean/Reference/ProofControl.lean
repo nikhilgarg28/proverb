@@ -110,7 +110,7 @@ private def writePoint (p : SourcePoint) : Json := Json.mkObj [
   ("rewrites",toJson (p.source.rewrites.map writeRewrite))]
 
 def compare (env : Lean.Environment) (request : Json) : Except String Json := do
-  fields request ["program","function","parameters","bounds","events","join_mode"]
+  fields request ["program","function","parameters","bounds","events","join_mode","conditional"]
   let joinMode ← if (field request "join_mode").isNull then pure "none" else do
     let mode ← (field request "join_mode").getStr?
     unless ["common","persistent"].contains mode do throw s!"unsupported: unknown join mode {mode}"
@@ -124,6 +124,7 @@ def compare (env : Lean.Environment) (request : Json) : Except String Json := do
   let bounds ← Reference.ProofPlan.decodeBounds request
   let events ← (← (field request "events" (.arr #[])).getArr?).toList.mapM (event mapping)
   if joinMode != "none" then
+    unless (field request "conditional").isNull do throw "conditional request needs a path site"
     let result ← if joinMode == "common" then
         Proverb.ProofJoin.deriveCommon env p.fns f post events parameters p.genericFns p bounds
       else Proverb.ProofJoin.derivePersistent env p.fns f post events parameters p.genericFns p bounds
@@ -134,6 +135,17 @@ def compare (env : Lean.Environment) (request : Json) : Except String Json := do
     return Json.mkObj [("ok",.bool true),("condition_type",toJson result.conditionType),
       ("goal",toJson result.kernel.erase),("points",toJson output)]
   let result ← derive env p.fns f post events parameters p.genericFns p bounds
+  let conditional := field request "conditional"
+  unless conditional.isNull do
+    fields conditional ["site","written","expected","goal","body"]
+    let id ← (← conditional.getObjVal? "site").getNat?
+    let some point := result.points.find? (·.id == id) | throw "missing conditional proof site"
+    let opt (name : String) : Except String (Option ProofKernel.Term) := do
+      let term := field conditional name
+      if term.isNull then return none else return some (← fromJson? term)
+    let proof ← point.conditionalProof env p.logicalDefinitions (← opt "written") (← opt "expected")
+      (← fromJson? (← conditional.getObjVal? "goal")) (← fromJson? (← conditional.getObjVal? "body"))
+    return Json.mkObj [("ok",.bool true),("conditional",toJson proof)]
   let points := result.points.mergeSort (fun a b => a.id ≤ b.id)
   return Json.mkObj [("ok",.bool true),("condition_type",toJson result.conditionType),
     ("goal",toJson result.kernel.erase),("points",toJson (points.map writePoint))]
