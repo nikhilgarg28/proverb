@@ -1,7 +1,8 @@
 # The model used by a shared reference's read contract
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [RFC 0010](../design/rfcs/0010-shared-reference-model.md)
 - **Rules:** `life.alive-explicit`, `life.types`, `life.rules`, `types.logical.model`, `types.logical.model.structural`, `logic.capture`
 
 The `Ref::get` signature in `life.alive-explicit` promises `@(x === self)`.
@@ -40,3 +41,9 @@ read-only place already work independently.
 
 The checked `get` body borrows `Alive(k)` and returns the referent. Its
 public signature still needs the model equality promised by the spec.
+
+### 2026-12-05, owner accepts the captured referent model
+
+The owner chose the model captured when the place was lent. A shared
+reference carries that model in logic. Its runtime pointer remains the only
+runtime field. The accepted rule and trust obligations are in RFC 0010.
