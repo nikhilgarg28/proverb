@@ -1,0 +1,54 @@
+error[P0115]: `assume!` requires an explicitly trusted function body
+ --> app/sites.prvb:1:42
+  |
+1 | trusted "sensor" fn read(n: u32) needs(@(assume!(true))) {
+  |                                          ^^^^^^^^^^^^^ this site has no enclosing trust declaration for its body
+
+error[P0115]: this compiler cannot yet admit a trusted proof assumption
+ --> app/sites.prvb:2:19
+  |
+1 | trusted "sensor" fn read(n: u32) needs(@(assume!(true))) {
+  | ---------------- the enclosing function declares its trust here
+2 |     { let outer = assume!(_); }
+  |                   ^^^^^^^^^^ no checked Core assumption site is available
+
+error[P0115]: `assume!` requires an explicitly trusted function body
+ --> app/sites.prvb:3:31
+  |
+3 |     fn nested() { let inner = assume!(_); }
+  |                               ^^^^^^^^^^ this site has no enclosing trust declaration for its body
+
+error[P0115]: `assume!` requires an explicitly trusted function body
+ --> app/sites.prvb:4:24
+  |
+4 |     let callback = |x| assume!(x);
+  |                        ^^^^^^^^^^ this site has no enclosing trust declaration for its body
+
+error[P0115]: this compiler cannot yet admit a trusted proof assumption
+ --> app/sites.prvb:5:17
+  |
+1 | trusted "sensor" fn read(n: u32) needs(@(assume!(true))) {
+  | ---------------- the enclosing function declares its trust here
+...
+5 |     let again = assume!(_);
+  |                 ^^^^^^^^^^ no checked Core assumption site is available
+
+error[P0115]: this compiler cannot yet admit a trusted proof assumption
+ --> app/sites.prvb:7:42
+  |
+7 | trusted "factory" fn factory() { let h = assume!(_); }
+  | ----------------- the enclosing function declares its trust here
+  |                                          ^^^^^^^^^^ no checked Core assumption site is available
+
+error[P0115]: `assume!` requires an explicitly trusted function body
+ --> app/sites.prvb:8:32
+  |
+8 | fn caller() { read(7); let h = assume!(_); }
+  |                                ^^^^^^^^^^ this site has no enclosing trust declaration for its body
+
+error[P0115]: a trusted declaration needs a nonempty reason
+ --> app/sites.prvb:9:1
+  |
+9 | trusted "\x20\u{2003}" fn blank() {}
+  | ^^^^^^^^^^^^^^^^^^^^^^ trusted declaration
+

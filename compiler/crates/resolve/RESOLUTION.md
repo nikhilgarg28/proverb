@@ -149,7 +149,8 @@ tracks the names still to be written.
 ## Comparison and remaining boundaries
 
 The independent Lean resolver compares bindings and P0100-P0112 (the codes
-that exist) plus P0114. P0105, P0106, P0107 and P0109 are included rather than
+that exist), P0114 and P0115. Trust diagnostics also compare the exact byte
+offsets of the site and its enclosing trust marker, when it has one. P0105, P0106, P0107 and P0109 are included rather than
 filtered out. Multi-namespace import tokens compare both bindings. The
 independent type reference also checks P0204 for fields and methods.
 These are executable comparisons, not a proof of source-to-core preservation.
