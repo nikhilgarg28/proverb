@@ -399,6 +399,7 @@ inductive BinderOrigin where
   | logicalEvidence (application : TraitApplication)
   | parameter (name : String) (ty : Ty)
   | callResult (site : StatementPath) (name : String) (ty : Ty)
+  | entryRequirement
   | callGuarantee (site : StatementPath)
   | comparisonResult (site : StatementPath) (name : String)
   | comparisonFacts (site : StatementPath)
@@ -570,7 +571,12 @@ private partial def planBody (control : Bool) (p : Program) (context : Generics.
             origin := .callGuarantee path
             domain := (arguments.map (shift 1) ++ [ProofKernel.Term.bound 0]).foldl ProofKernel.Term.app (shift 1 condition)}
           let next ← after (first.enter fact) (shift 2 post)
-          pure (.intro result (.intro fact next))
+          let continuation := Plan.intro result (.intro fact next)
+          match contract.requirement with
+          | some predicate =>
+            unless control do throw "typed call requirements need a conjunction in the proof plan"
+            pure (.split (.goal (arguments.foldl ProofKernel.Term.app predicate)) continuation)
+          | none => pure continuation
       | .drop (.loc x) => do
         if (s.locals.find? (·.name == x)).isNone then throw "proof-site plan: undeclared disposed local"
         after (s.assign x none) post
@@ -632,8 +638,6 @@ def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedP
     (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
     (program : Program := {}) (bounds : List TraitApplication := [])
     (control : Bool := false) : Except String ObligationPlan := do
-  unless (declaredRequirements functions).isEmpty && post.requirement.isNone do
-    throw "typed requirements: source proof planning is not represented yet"
   let p := {program with fns := functions,genericFns}
   let (scope,domains,_) ← contractScope p f parameters bounds
   let names := parameters.map (fun p => BinderOrigin.model p.name) ++
@@ -653,7 +657,14 @@ def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedP
     readable := f.params.map (·.name)}
   let condition ← applyEvidence p {parameters,bounds} s.models s.evidence post post.condition
   let some code := f.body | throw "proof-site plan: a checked body is required"
-  let result ← planBody control p {parameters,bounds} s condition [([],some code)]
+  let result ← match post.requirement with
+    | some predicate => do
+      let premise : PlanBinder := {
+        origin := .entryRequirement
+        domain := s.entryInputs.foldl (fun pred arg => .app pred arg.2) predicate}
+      let inner ← planBody control p {parameters,bounds} (s.enter premise) (shift 1 condition) [([],some code)]
+      pure (.intro premise inner)
+    | none => planBody control p {parameters,bounds} s condition [([],some code)]
   let result := telescope.foldr Plan.intro result
   let (conditionType,goal) ← obligation functions f post parameters genericFns program bounds
   unless result.erase == goal do throw "proof-site plan: metadata changed the ordinary obligation"
