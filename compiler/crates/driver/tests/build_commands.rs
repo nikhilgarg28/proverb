@@ -47,6 +47,73 @@ fn success(out: Output) -> Output {
 fn text(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn pinned_toolchains_use_the_owning_workspace_and_check_the_running_compiler() {
+    let w = Workspace::new();
+    fs::create_dir_all(w.0.join("app/src")).unwrap();
+    w.write("Proverb.toml", "[workspace]\nmembers = [\"app\"]\n");
+    w.write("app/Proverb.toml", "[package]\nname = \"app\"\n");
+    w.write("app/Proverb.toolchain.toml", "version = 9\n");
+    w.write("app/src/main.prvb", "fn main() {}");
+    let args = [
+        "build",
+        "app",
+        "--toolchain",
+        "release",
+        "--emit",
+        "c",
+        "-o",
+        "app.c",
+    ];
+    let pin = "Proverb.toolchain.toml";
+    let record = |compiler: &str, image: &str| {
+        format!(
+            "version = 1\n[toolchains.release]\ntarget = \"linux/amd64\"\nbackend = \"c\"\n\
+             compiler-sha256 = \"{compiler}\"\nimage = \"{image}\"\n"
+        )
+    };
+    let image = format!("docker.io/library/gcc@sha256:{}", "1".repeat(64));
+    let wrong = format!("sha256:{}", "0".repeat(64));
+    let compiler =
+        proverb_package::sha256_reader(fs::File::open(env!("CARGO_BIN_EXE_proverb")).unwrap())
+            .unwrap();
+
+    w.write(pin, "version = 2\n");
+    let error = w.run(&args);
+    assert!(!error.status.success());
+    assert!(text(&error).contains("unsupported toolchain file version 2"));
+    w.write(pin, record(&compiler, "docker.io/library/gcc:latest"));
+    let error = w.run(&args);
+    assert!(!error.status.success());
+    assert!(text(&error).contains("needs an image pinned by a SHA-256 digest"));
+    w.write(pin, record(&wrong, &image));
+    let error = w.run(&args);
+    assert!(!error.status.success());
+    assert!(text(&error).contains("running Proverb does not match toolchain `release`"));
+    assert!(!w.0.join("app.c").exists());
+    assert!(!w.0.join("Proverb.lock").exists());
+
+    let pinned = record(&compiler, &image);
+    w.write(pin, &pinned);
+    success(w.run(&args));
+    assert!(w.0.join("app.c").is_file());
+    let error = w.run(&[
+        "build",
+        "app",
+        "--toolchain",
+        "release",
+        "--emit",
+        "c",
+        "-o",
+        pin,
+    ]);
+    assert!(!error.status.success());
+    assert!(text(&error).contains("would overwrite an input"));
+    assert_eq!(fs::read_to_string(w.0.join(pin)).unwrap(), pinned);
+}
+
 fn backends() -> Vec<&'static str> {
     if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
         vec!["c", "cranelift", "llvm"]

@@ -1,8 +1,8 @@
 # Portable inputs for native builds and host tasks
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** package-facing toolchain pins, declared host tasks, generated source references and native linking
+- **Status:** closed
+- **Closed by:** owner approval on PR #72's implementation thread
 
 ## Question
 
@@ -43,3 +43,9 @@ generated crate.
 
 Proposed the next package-facing formats after selecting the Linux C
 reproducibility slice. The fixture does not need a new manifest schema.
+
+### 2026-12-04, PR #72 follow-up
+
+The owner approved the workspace toolchain file and task declarations,
+including explicit host tools, inputs and outputs and generated target
+references. The initial toolchain target is Linux x86-64 with the C backend.
