@@ -4158,3 +4158,45 @@ fn generic_compound_conditions_preserve_prior_named_values_and_check_ordinary_or
         "disjunction requires an actual witness"
     );
 }
+
+#[test]
+fn ordered_boolean_matches_check_prior_guard_observations() {
+    let source = include_str!("guarded-bool-match.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for (goal, opposite) in [
+        ("first === false", "first === true"),
+        ("b === false", "b === true"),
+        ("b === true", "b === false"),
+    ] {
+        let changed = source.replace(goal, opposite);
+        let (_, diagnostics) = elaborate(&changed);
+        assert!(!diagnostics.is_empty(), "accepted the opposite of {goal}");
+    }
+}
+
+#[test]
+fn a_failed_enum_guard_preserves_the_constructor_and_the_observed_guard() {
+    let source = include_str!("guarded-enum-match.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let stale = source
+        .replacen("match event {", "let mut flag = flag; match event {", 1)
+        .replace(
+            "prove(flag === false);",
+            "flag = true; prove(flag === false);",
+        );
+    for (invalid, expected) in [
+        (source.replace("flag === false", "flag === true"), "P0312"),
+        (
+            source.replace("event === Reading::Value(m)", "event === Reading::Empty"),
+            "P0200",
+        ),
+        (stale, "P0312"),
+    ] {
+        let (_, diagnostics) = elaborate(&invalid);
+        assert!(diagnostics.contains(expected), "{diagnostics}");
+    }
+}

@@ -214,20 +214,27 @@ impl Replay<'_, '_> {
         }
         Ok(())
     }
-    fn arm_proof_name(
-        &self,
-        binder: &proverb_core::typed_postcondition::control::Binder,
-    ) -> Option<u32> {
-        let proverb_core::typed_postcondition::control::Origin::EnumGuard(tag) = &binder.origin
-        else {
-            return None;
+    fn arm_proof_names<'b>(
+        &'b self,
+        binder: &'b proverb_core::typed_postcondition::control::Binder,
+    ) -> impl Iterator<Item = u32> + 'b {
+        use proverb_core::typed_postcondition::control::Origin;
+        let tag = match &binder.origin {
+            Origin::EnumGuard(tag) => Some(tag.as_str()),
+            Origin::BranchGuard(true) => Some("true"),
+            Origin::BranchGuard(false) => Some("false"),
+            _ => None,
         };
-        self.sites
-            .match_names
-            .get(&binder.path)?
-            .iter()
-            .find_map(|(variant, name)| (variant == tag).then_some(*name))
+        tag.into_iter().flat_map(move |tag| {
+            self.sites
+                .match_names
+                .get(&binder.path)
+                .into_iter()
+                .flatten()
+                .filter_map(move |(variant, name)| (variant == tag).then_some(*name))
+        })
     }
+
     fn visible(&self, cx: &mut Context<'_>, view: &SourceContext) {
         let depth = cx.parameters.len();
         // Prefer the most recent visible guarantee, as the ordinary telescope
@@ -249,6 +256,22 @@ impl Replay<'_, '_> {
     }
     fn runtime(&self, cx: &mut Context<'_>, state: &PointState) {
         cx.runtime_values.clear();
+        // Several source patterns can test the same tag and bind different
+        // proof names. Resolution keeps their scopes distinct. At this point
+        // they denote exactly the equation introduced by the checked split.
+        if !self.sites.match_names.is_empty() {
+            for (index, binder) in state.binders.iter().enumerate() {
+                for name in self.arm_proof_names(binder).skip(1) {
+                    let value = Term::Bound {
+                        index: (state.binders.len() - 1 - index) as u32,
+                    };
+                    cx.runtime_values.insert(
+                        name,
+                        sequence::RuntimeValue::Available(value, cx.parameters.len()),
+                    );
+                }
+            }
+        }
         for (token, name) in &self.sites.locals {
             let value = match state.locals.get(name) {
                 Some(c) if c.readable => c
@@ -301,7 +324,7 @@ impl Replay<'_, '_> {
             match step {
                 Step::Intro(binder) => {
                     cx.parameters.push((
-                        self.arm_proof_name(binder).unwrap_or(u32::MAX),
+                        self.arm_proof_names(binder).next().unwrap_or(u32::MAX),
                         binder.domain.clone(),
                     ));
                     view.intro(binder)
@@ -537,7 +560,7 @@ impl Replay<'_, '_> {
                     .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
                     for binder in head_binders {
                         cx.parameters.push((
-                            self.arm_proof_name(binder).unwrap_or(u32::MAX),
+                            self.arm_proof_names(binder).next().unwrap_or(u32::MAX),
                             binder.domain.clone(),
                         ));
                         view.intro(binder)
@@ -725,7 +748,8 @@ impl Replay<'_, '_> {
                     if i < self.initial {
                         sites[0].saved.parameters[i].0
                     } else {
-                        self.arm_proof_name(&joined.point.state.binders[i])
+                        self.arm_proof_names(&joined.point.state.binders[i])
+                            .next()
                             .unwrap_or(u32::MAX)
                     },
                     t.clone(),
@@ -966,7 +990,10 @@ impl Replay<'_, '_> {
                         initial_names
                             .get(i)
                             .copied()
-                            .or_else(|| self.arm_proof_name(&current.joined.point.state.binders[i]))
+                            .or_else(|| {
+                                self.arm_proof_names(&current.joined.point.state.binders[i])
+                                    .next()
+                            })
                             .unwrap_or(u32::MAX),
                         d.clone(),
                     )
