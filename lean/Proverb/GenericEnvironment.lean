@@ -46,7 +46,7 @@ private partial def directBoundEvidence (p : Program) (s : Scope) (goal : TraitA
       directBoundEvidence p s goal (rest ++ more) (b::seen)
 
 /-- Finite declared/supertrait candidates. Associated outputs are not enumerated. -/
-private partial def declaredCandidates (p : Program) (pending : List TraitApplication)
+partial def declaredCandidates (p : Program) (pending : List TraitApplication)
     (seen : List TraitApplication := []) : List TraitApplication :=
   match pending with
   | [] => seen
