@@ -635,3 +635,9 @@ guard changes the source index. Bounds and exclusive access still need to
 check. Development dictionaries capture the element address when a generic
 hold executes; changing its source index cannot redirect later writes.
 Typed element models and arbitrary accessor projections remain open.
+
+An ordered scalar arm can hold a direct record field exclusively. Writes to
+the alias and a disjoint sibling survive a failed guard. Literal dispatch
+continues to use the original scalar. Core checks release on normal and
+early exits, including a break that repacks an owned parent. Typed proof
+models for the exclusive field hold are a separate obligation.

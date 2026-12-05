@@ -571,6 +571,7 @@ fn scalar_match_arms_bind_the_captured_value() {
     assert_source_returns_42(include_str!("../../elab/tests/shared-match-field.prvb"));
     assert_source_returns_42(include_str!("../../elab/tests/generic-field-holds.prvb"));
     assert_source_returns_42(include_str!("../../elab/tests/indexed-match-holds.prvb"));
+    assert_source_returns_42(include_str!("../../elab/tests/mutable-field-match.prvb"));
 }
 
 #[test]
