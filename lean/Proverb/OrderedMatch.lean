@@ -83,4 +83,13 @@ example : (writeBinding true).test 42 false = (.guarded 42 7 true, true) := rfl
 example : (select 42 [writeBinding true, observeWrite] false).choice = some (0, 7) := rfl
 example : (select 42 [writeBinding false, observeWrite] false).choice = some (1, 42) := rfl
 
+-- A scalar place has both its match-time value and its current contents.
+-- A borrowed binding observes the latter; a literal pattern tests the former.
+private def borrowScalar (guard : Nat → Bool × Nat) : Arm Nat Nat Nat :=
+  ⟨some, fun _ current => let (passed, after) := guard current; (passed, after, after)⟩
+
+example : (select 7 [borrowScalar (fun _ => (false, 42)),
+    literalArm 42 (fun _ => (true, 0)), borrowScalar (fun n => (true, n))] 7).choice =
+    some (2, 42) := rfl
+
 end Proverb.OrderedMatch

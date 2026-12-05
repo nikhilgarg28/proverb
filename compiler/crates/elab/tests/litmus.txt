@@ -95,7 +95,7 @@ name-binding/import-only-visible.accept.prvb: core accepts
 name-binding/interface-declared-members.accept.prvb: core accepts
 name-binding/interface-inherited.accept.prvb: core accepts
 name-binding/let-initializer-outer.accept.prvb: core accepts
-name-binding/local-pattern.accept.prvb: 2 left out
+name-binding/local-pattern.accept.prvb: 1 left out
 name-binding/logical-index-namespace.accept.prvb: core accepts
 name-binding/module-and-member.accept.prvb: core accepts
 name-binding/module-value-coexist.accept.prvb: core accepts

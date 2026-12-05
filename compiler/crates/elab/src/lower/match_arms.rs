@@ -9,6 +9,15 @@ pub(super) struct Candidate<'a> {
 }
 
 #[derive(Clone)]
+pub(super) struct ArmBorrow<'a> {
+    name: Node<'a>,
+    reference: Node<'a>,
+    subject: Node<'a>,
+    place: Place,
+    core: String,
+}
+
+#[derive(Clone)]
 pub(super) enum GuardBinding {
     Copy {
         local: String,
@@ -139,9 +148,49 @@ impl<'a> Lw<'a> {
         Ok(true)
     }
 
-    fn owned_scalar_binding(&self, scrutinee: Node<'_>, pattern: Node<'_>) -> bool {
-        scrutinee.kind() != K::RefExpr
-            && crate::pattern_binding(self.resolved, self.file, pattern).is_some()
+    fn scalar_bindings(
+        &mut self,
+        bindings: Vec<(Node<'a>, Candidate<'a>)>,
+        scrutinee: Node<'a>,
+        input: &Operand,
+        saved: &str,
+    ) -> R<()> {
+        for (pattern, candidate) in bindings {
+            if scrutinee.kind() != K::RefExpr {
+                self.name_match_binding(pattern, saved, candidate.guard)?;
+                continue;
+            }
+            let name = pattern.child(K::Ident).expect("resolved pattern binding");
+            let subject = first_expr(scrutinee).expect("checked match scrutinee");
+            let Operand::Copy(place @ Place::Loc(_)) = input else {
+                return Err(ny(
+                    pattern.span(),
+                    "here",
+                    "an ordered pattern borrowing a projected place",
+                ));
+            };
+            if subject.kind() != K::PathExpr {
+                return Err(ny(
+                    subject.span(),
+                    "here",
+                    "an ordered binding through a temporary borrow",
+                ));
+            }
+            // Every decision-tree occurrence of this source arm uses the same
+            // lexical name and the place evaluated at match entry.
+            let core = self.declare(name.index(), name.text(self.text));
+            self.borrowed_arms.insert(
+                candidate.body.index(),
+                ArmBorrow {
+                    name,
+                    reference: scrutinee,
+                    subject,
+                    place: place.clone(),
+                    core,
+                },
+            );
+        }
+        Ok(())
     }
 
     pub(super) fn bool_match(
@@ -161,7 +210,11 @@ impl<'a> Lw<'a> {
                 .ok_or_else(|| ny(arm.span(), "here", "this Boolean pattern"))?;
             let value = match pattern.kind() {
                 K::WildPat => None,
-                K::IdentPat if self.owned_scalar_binding(scrutinee, pattern) => None,
+                K::IdentPat
+                    if crate::pattern_binding(self.resolved, self.file, pattern).is_some() =>
+                {
+                    None
+                }
                 K::LitPat if pattern.child(K::True).is_some() => Some(true),
                 K::LitPat if pattern.child(K::False).is_some() => Some(false),
                 _ => return Err(ny(pattern.span(), "here", "this Boolean pattern")),
@@ -182,7 +235,7 @@ impl<'a> Lw<'a> {
                 }
             }
             if reachable && pattern.kind() == K::IdentPat {
-                bindings.push((pattern, guard));
+                bindings.push((pattern, Candidate { guard, body }));
             }
             if let Some(name) = arm.child(K::Ident) {
                 let Some(tag) = value else {
@@ -204,10 +257,8 @@ impl<'a> Lw<'a> {
         let captured = !bindings.is_empty() || scrutinee.kind() == K::RefExpr;
         let test = if !bindings.is_empty() {
             let saved = self.temp(CTy::Bool);
+            self.scalar_bindings(bindings, scrutinee, &test, &saved)?;
             self.emit(Stmt::Assign(Place::Loc(saved.clone()), RVal::Use(test)));
-            for (pattern, guard) in bindings {
-                self.name_match_binding(pattern, &saved, guard)?;
-            }
             Operand::Copy(Place::Loc(saved))
         } else if scrutinee.kind() == K::RefExpr {
             self.snapshot_scalar(test, CTy::Bool)
@@ -283,10 +334,10 @@ impl<'a> Lw<'a> {
                 },
                 _ => return Err(ny(arm.span(), "here", "this scalar arm")),
             };
-            let binding = self.owned_scalar_binding(scrutinee, pattern);
+            let binding = crate::pattern_binding(self.resolved, self.file, pattern).is_some();
             if binding || pattern.kind() == K::WildPat {
                 if binding {
-                    bindings.push((pattern, candidate.guard));
+                    bindings.push((pattern, candidate));
                 }
                 if name.is_some() {
                     return Err(ny(
@@ -335,10 +386,8 @@ impl<'a> Lw<'a> {
         }
         let input = self.scalar_match_operand(scrutinee)?;
         let saved = self.temp(self.core_ty(ty, scrutinee.span())?);
+        self.scalar_bindings(bindings, scrutinee, &input, &saved)?;
         self.emit(Stmt::Assign(Place::Loc(saved.clone()), RVal::Use(input)));
-        for (pattern, guard) in bindings {
-            self.name_match_binding(pattern, &saved, guard)?;
-        }
         self.settle();
         let (body, _) =
             self.scalar_cases(&saved, &cases, &fallback, dst, returning, expr.span())?;
@@ -397,6 +446,19 @@ impl<'a> Lw<'a> {
             return Err(ny(at, "no fallback arm", "a non-exhaustive match"));
         };
         self.open();
+        let borrowed = if let Some(binding) = self.borrowed_arms.get(&arm.body.index()).cloned() {
+            let index = self.aliases.len();
+            self.hold_source_place(
+                binding.name,
+                binding.reference,
+                binding.subject,
+                binding.place,
+                binding.core,
+            )?;
+            Some(index)
+        } else {
+            None
+        };
         let ended = if let Some(guard) = arm.guard {
             // A failed guard leaves effects on outer places, but the next
             // pattern starts from the original captured payload.
@@ -448,16 +510,38 @@ impl<'a> Lw<'a> {
             self.settle();
             let before = self.deferred.clone();
             let opened = self.opened.clone();
-            let (yes, yes_ended) = self.match_result(arm.body, dst.clone(), returning)?;
+            let (mut yes, yes_ended) = self.match_result(arm.body, dst.clone(), returning)?;
+            if let Some(index) = borrowed
+                && !yes_ended
+            {
+                self.open();
+                self.emit(yes);
+                self.release_alias(index, arm.body.span(), true)?;
+                yes = self.close(false);
+            }
             let yes_state = std::mem::replace(&mut self.deferred, before);
             let yes_open = std::mem::replace(&mut self.opened, opened);
-            let (no, no_ended) = self.guarded_candidates(rest, dst, returning, at)?;
+            let (no, no_ended) = if let Some(index) = borrowed {
+                self.open();
+                self.release_alias(index, guard.span(), true)?;
+                self.aliases.remove(index);
+                let (next, ended) = self.guarded_candidates(rest, dst, returning, at)?;
+                self.emit(next);
+                (self.close(ended), ended)
+            } else {
+                self.guarded_candidates(rest, dst, returning, at)?
+            };
             self.join_match_paths(yes_state, yes_open, yes_ended, no_ended, at)?;
             self.emit_conditional(test, yes, no, !yes_ended || !no_ended, guard.span())?;
             yes_ended && no_ended
         } else {
             let (body, ended) = self.match_result(arm.body, dst, returning)?;
             self.emit(body);
+            if let Some(index) = borrowed
+                && !ended
+            {
+                self.release_alias(index, arm.body.span(), true)?;
+            }
             ended
         };
         Ok((self.end_branch(ended), ended))

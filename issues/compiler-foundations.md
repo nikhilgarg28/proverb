@@ -606,3 +606,11 @@ parent; releasing one of two readers leaves the other active. A mutable
 arm write reaches the parent's final model. A single-expression arm also
 ends its unnamed proof facts when dispatch has only one possible path.
 Borrowed bindings behind an earlier literal or guard remain open.
+
+Guarded or later catch-all arms of a scalar match can now borrow a local
+place. A failed guard releases its alias before the next arm. Its writes
+reach the next alias, while literal tests and named equations still refer
+to the match-time value. A successful guard keeps the alias through the
+selected body. Reading the exclusive parent in that body or guard rejects.
+This also covers shared arms, Boolean and integer dispatch, fallthrough,
+early return, and break. Ordered borrowing from projections remains open.

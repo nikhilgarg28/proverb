@@ -394,6 +394,7 @@ struct Lw<'a> {
     names: HashMap<u32, String>,
     /// Arm-local copies and shared holds introduced when their guard is reached.
     guard_bindings: HashMap<u32, Vec<match_arms::GuardBinding>>,
+    borrowed_arms: HashMap<u32, match_arms::ArmBorrow<'a>>,
     taken: FastSet<String>,
     next: u32,
     /// each local declared with no value: whether it has one yet, on the
@@ -705,6 +706,7 @@ pub(crate) fn function(
         loops: Vec::new(),
         names: HashMap::default(),
         guard_bindings: HashMap::default(),
+        borrowed_arms: HashMap::default(),
         taken: crate::logical_parameters(&f.generics).into_iter().collect(),
         next: 0,
         deferred: HashMap::default(),
@@ -1325,12 +1327,24 @@ impl<'a> Lw<'a> {
                 "an alias of an element, of a dereference or of a place an accessor yields",
             ));
         }
+        let place = self.place(inner)?;
+        let core = self.declare(name_tok.index(), name_tok.text(self.text));
+        self.hold_source_place(name_tok, init, inner, place, core)
+    }
+
+    fn hold_source_place(
+        &mut self,
+        name_tok: Node<'a>,
+        init: Node<'a>,
+        inner: Node<'a>,
+        place: Place,
+        core: String,
+    ) -> R<()> {
         let mode = if init.child(K::Mut).is_some() {
             Mode::Mut
         } else {
             Mode::Shr
         };
-        let place = self.place(inner)?;
         if let Some(parent) = self.aliases.iter_mut().find(|a| a.core == root(&place)) {
             parent.temporary = false;
         }
@@ -1379,7 +1393,6 @@ impl<'a> Lw<'a> {
                 ));
             }
         }
-        let core = self.declare(name_tok.index(), name_tok.text(self.text));
         let core_mode = match mode {
             Mode::Mut => proverb_core::Mode::Mut,
             _ => proverb_core::Mode::Shr,
