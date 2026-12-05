@@ -191,16 +191,28 @@ pub(super) fn capture_builtin(
     matches!(name, "model" | "final").then_some(name)
 }
 
-fn final_call(resolved: &Resolved, file: FileId, expression: Node<'_>) -> bool {
-    expression.kind() == K::FinalExpr
-        || expression.kind() == K::CallExpr
-            && expression
+/// Bang forms have their own syntax identity; ordinary calls may resolve
+/// to the legacy built-in declarations, including through an import alias.
+pub(super) fn capture_form(
+    resolved: &Resolved,
+    file: FileId,
+    expression: Node<'_>,
+) -> Option<&'static str> {
+    match expression.kind() {
+        K::ModelExpr => Some("model"),
+        K::FinalExpr => Some("final"),
+        K::CallExpr => {
+            let target = expression
                 .children()
-                .any(|n| capture_builtin(resolved, file, n) == Some("final"))
+                .find(|n| !n.is_token() && n.kind() != K::Args)?;
+            capture_builtin(resolved, file, target)
+        }
+        _ => None,
+    }
 }
 
 /// Both spellings use the final-model binder supplied only by a mutable guarantee.
-fn final_operand(expression: Node<'_>) -> Result<Node<'_>> {
+pub(super) fn final_operand(expression: Node<'_>) -> Result<Node<'_>> {
     if expression.kind() == K::FinalExpr {
         return one(expression);
     }
@@ -214,25 +226,34 @@ fn final_operand(expression: Node<'_>) -> Result<Node<'_>> {
     }
 }
 
-pub(super) fn model_argument<'a>(call: Node<'a>, target: Node<'a>) -> Result<Node<'a>> {
-    let args = call.child(K::Args).map(children).unwrap_or_default();
-    let &[mut arg] = args.as_slice() else {
-        return Err(Box::new(Diagnostic::new(
-            proverb_types::codes::WRONG_COUNT,
-            "`model` takes one place",
-            call.span(),
-            format!("{} arguments supplied", args.len()),
-        )));
+pub(super) fn model_argument(call: Node<'_>) -> Result<Node<'_>> {
+    let mut arg = if call.kind() == K::ModelExpr {
+        one(call)?
+    } else {
+        let args = call.child(K::Args).map(children).unwrap_or_default();
+        let &[arg] = args.as_slice() else {
+            return Err(Box::new(Diagnostic::new(
+                proverb_types::codes::WRONG_COUNT,
+                "`model` takes one place",
+                call.span(),
+                format!("{} arguments supplied", args.len()),
+            )));
+        };
+        let target = call
+            .children()
+            .find(|n| !n.is_token() && n.kind() != K::Args)
+            .ok_or_else(|| unsupported(call, "this model capture"))?;
+        if target
+            .children()
+            .any(|seg| seg.child(K::GenericArgs).is_some() || seg.child(K::ValueArgs).is_some())
+        {
+            return Err(unsupported(
+                target,
+                "explicit type or index arguments to `model`",
+            ));
+        }
+        arg
     };
-    if target
-        .children()
-        .any(|seg| seg.child(K::GenericArgs).is_some() || seg.child(K::ValueArgs).is_some())
-    {
-        return Err(unsupported(
-            target,
-            "explicit type or index arguments to `model`",
-        ));
-    }
     while arg.kind() == K::ParenExpr {
         arg = one(arg)?;
     }
@@ -253,7 +274,9 @@ pub(super) fn model_place(resolved: &Resolved, file: FileId, place: Node<'_>) ->
     }
     match place.kind() {
         K::FieldExpr | K::ParenExpr => model_place(resolved, file, one(place)?),
-        K::FinalExpr | K::CallExpr if final_call(resolved, file, place) => Ok(()),
+        K::FinalExpr | K::CallExpr if capture_form(resolved, file, place) == Some("final") => {
+            Ok(())
+        }
         K::PrefixExpr if place.child(K::Star).is_some() => {
             Err(unsupported(place, "a dereference in a model capture"))
         }
@@ -1066,6 +1089,12 @@ impl<'a> Context<'a> {
         }
     }
 
+    fn read_model(&mut self, capture: Node<'_>) -> Result<Term> {
+        let argument = model_argument(capture)?;
+        model_place(self.resolved, self.file, argument)?;
+        self.expr(argument)
+    }
+
     fn final_read(&self, argument: Node<'_>) -> Result<Term> {
         let local = one(argument)
             .ok()
@@ -1105,6 +1134,7 @@ impl<'a> Context<'a> {
             K::IfExpr => self.logical_conditional(n, None),
             K::MatchExpr => self.logical_match(n, None),
             K::UnfoldExpr => self.unfold(one(n)?),
+            K::ModelExpr => self.read_model(n),
             K::FinalExpr => self.final_read(one(n)?),
             K::SnapExpr => self.snapshot_read(n),
             K::Block => self.inferred_block(n),
@@ -1139,9 +1169,7 @@ impl<'a> Context<'a> {
                     return self.final_read(final_operand(n)?);
                 }
                 if capture_builtin(self.resolved, self.file, target) == Some("model") {
-                    let argument = model_argument(n, target)?;
-                    model_place(self.resolved, self.file, argument)?;
-                    return self.expr(argument);
+                    return self.read_model(n);
                 }
                 let args = n.child(K::Args).map(children).unwrap_or_default();
                 if let Some(value) = self.logical_variant(target, &args)? {
@@ -1583,11 +1611,8 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         while n.kind() == K::ParenExpr {
             n = one(n).ok()?;
         }
-        if explicit && n.kind() == K::CallExpr {
-            let target = children(n).into_iter().find(|c| c.kind() != K::Args)?;
-            if capture_builtin(resolved, f.file, target) == Some("model") {
-                n = model_argument(n, target).ok()?;
-            }
+        if explicit && capture_form(resolved, f.file, n) == Some("model") {
+            n = model_argument(n).ok()?;
         }
         if n.kind() != K::PathExpr {
             return None;
@@ -1662,6 +1687,9 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         if proverb_resolve::names::PLANNED[i as usize].0 == "False")
     };
     let logical_use = |n: Node<'_>| {
+        if typed_capture(n, resolved, f.file, &shared_model_eq) {
+            return true;
+        }
         let span = n.span();
         resolved.files[f.file.0 as usize].uses.iter().any(|u| {
             let at = file.parsed.tree.node(u.at).span();
@@ -1685,8 +1713,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
                     matches!(
                         proverb_resolve::names::BUILTIN[i as usize].0,
                         "True" | "False"
-                    ) || (proverb_resolve::names::BUILTIN[i as usize].0 == "model"
-                        && !n.child(K::ParenExpr).is_some_and(shared_model_eq))
+                    )
                 }
                 _ => false,
             }
@@ -1745,10 +1772,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         if n.kind() == K::FnItem || (n.kind() == K::BinExpr && shared(n)) {
             return false;
         }
-        (n.kind() == K::CallExpr
-            && n.children()
-                .find(|c| !c.is_token() && c.kind() != K::Args)
-                .is_some_and(|target| capture_builtin(resolved, file, target) == Some("model")))
+        capture_form(resolved, file, n) == Some("model")
             || n.children()
                 .filter(|n| !n.is_token())
                 .any(|n| typed_capture(n, resolved, file, shared))

@@ -275,6 +275,7 @@ kinds! {
         ProveExpr,
         UnfoldExpr,
         AssumeExpr,
+        ModelExpr,
         SnapExpr,
         FinalExpr,
         TakeExpr,
