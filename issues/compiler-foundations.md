@@ -531,3 +531,8 @@ conversion and loop item type. Two implementations for the same receiver
 overlap. Loose-source clients can import Consume under the local name
 IntoIterator. Executable for loops still need associated permission
 requirements and call lowering.
+
+A trusted C header function must be a runtime declaration. The independent
+Lean resolver now rejects a bodyless logical declaration at its trust marker,
+as the compiler already did. The same fixture accepts a bodyless runtime
+import and rejects an assumption in an imported contract.
