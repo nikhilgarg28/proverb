@@ -770,6 +770,7 @@ partial def contract (n : Nat) (kind : String) : M Unit := do
 partial def function (n : Nat) (imported : Bool) : M Unit := do
   let c ← read
   let f := c.f
+  let mut owner := none
   let note := f.child n "TrustedNote"
   let standard := c.w.pkgs[c.w.files[c.fi]!.pkg]!.standard
   if let some t := note then
@@ -777,6 +778,7 @@ partial def function (n : Nat) (imported : Bool) : M Unit := do
     if badBody ||
         !((f.child t "Str").any fun tok => validTrustReason (f.text tok)) then
       trustError t
+    else if f.has n "Block" then owner := some t
   push
   generics n
   if let some ps := f.child n "Params" then params ps "param"
@@ -803,7 +805,7 @@ partial def function (n : Nat) (imported : Bool) : M Unit := do
   if let some b := f.child n "Block" then
     if !standard && toCome f b then report "P0111" b
     let sig := (← get).signature
-    modify fun s => { s with signature := none, trustedBody := if imported then none else note }
+    modify fun s => { s with signature := none, trustedBody := owner }
     visit b
     modify fun s => { s with signature := sig, trustedBody := none }
   pop

@@ -257,6 +257,7 @@ fn assumptions_belong_only_to_the_innermost_explicitly_trusted_body() {
 trusted "sensor" fn sample(n: u32) needs(@(assume!(true))) {
     { let outer = assume!(_); }
     fn nested() { let inner = assume!(_); }
+    trusted "local device" fn local() { let h = assume!(_); }
     let callback = |x| assume!(x);
     let again = assume!(_);
 }
@@ -270,21 +271,28 @@ fn caller() { sample(7); let h = assume!(_); }
         .iter()
         .flat_map(|file| &file.diags)
         .filter(|d| d.code == codes::TRUSTED_DECLARATION)
-        .map(|d| (d.primary.span.start, !d.secondary.is_empty()))
+        .map(|d| {
+            (
+                d.primary.span.start,
+                d.secondary.first().map(|label| label.span.start),
+            )
+        })
         .collect();
     sites.sort();
     let starts: Vec<_> = source
         .match_indices("assume!(")
         .map(|(i, _)| i as u32)
         .collect();
-    assert_eq!(starts.len(), 6);
+    let outer = source.find("trusted").map(|i| i as u32);
+    let inner = source.find(r#"trusted "local device""#).map(|i| i as u32);
+    assert_eq!(starts.len(), 7);
     // Both forms remain rejected until Core can admit a scoped proof site.
-    // Only the two uses directly inside sample refer to its trust marker.
+    // The local device owns its site; the later outer site belongs to sample again.
     assert_eq!(
         sites,
         starts
             .into_iter()
-            .zip([false, true, false, false, true, false])
+            .zip([None, outer, None, inner, None, outer, None])
             .collect::<Vec<_>>(),
         "{}",
         resolved.render()

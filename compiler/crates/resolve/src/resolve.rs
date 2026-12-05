@@ -1940,8 +1940,8 @@ impl<'w> R<'w> {
 
     fn function(&mut self, n: Node<'w>, site: DeclarationSite) {
         let in_c_import = self.c_import == Some(n.index()) && site == DeclarationSite::Header;
-        let trust_marker = n.child(Kind::TrustedNote);
-        if let Some(note) = trust_marker {
+        let mut body_owner = None;
+        if let Some(note) = n.child(Kind::TrustedNote) {
             let in_std = self.w.in_std(self.f.module);
             let has_body = n.child(Kind::Block).is_some();
             let err = if in_c_import && n.child(Kind::Logic).is_some() {
@@ -1968,6 +1968,8 @@ impl<'w> R<'w> {
                 ));
             } else if in_c_import && self.organized {
                 self.trusted_c_imports.push(n.index());
+            } else if has_body {
+                body_owner = Some(note.span());
             }
         }
         let mut results: Vec<Node<'w>> = Vec::new();
@@ -2008,9 +2010,7 @@ impl<'w> R<'w> {
                     self.leave(scope);
                 }
                 Kind::Block => {
-                    self.trusted_body = trust_marker
-                        .filter(|_| site != DeclarationSite::Header)
-                        .map(|note| note.span());
+                    self.trusted_body = body_owner;
                     self.signature = None;
                     self.foreign_signature = None;
                     if to_come(c) && !self.w.in_std(self.f.module) {
