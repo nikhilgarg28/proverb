@@ -1358,38 +1358,46 @@ private def pairedIntrinsic (prog : Program) (name : String) (enter : Bool) : Bo
     fn.bind (·.intrinsic) == some expected
   !peers.isEmpty && (!enter || peers.length == 1) && peers.all valid
 
+def sharedReferent (reference : Term) : Term := .app (.const "$held referent") reference
+
 private def checkIntrinsic (prog : Program) (f : FnDecl) (scope : Generics.Scope := {}) : Chk Unit := do
   let some binding := f.intrinsic | return ()
   let invalid := s!"{f.name}: invalid signature for the runtime binding"
   let [param] := f.params | err invalid
   let expectedMode := if binding == .borrowSharedRef then Mode.shr else Mode.val
   if f.trusted.isNone || f.linkage != .internal || f.retMode != expectedMode ||
-      !f.needsP.isEmpty || !f.givesP.isEmpty then err invalid
+      !f.needsP.isEmpty || f.typedPostcondition.isSome then err invalid
+  let result := Term.var "result"
+  let argument := Term.var param.name
+  let provesExactly := fun expected => f.givesP.isEmpty || f.givesP == [expected]
   let valid ← match binding with
     | .readSharedRef => do
       let [token] := f.needs | err invalid
       let some (key,pointee) := referencePointee prog param.ty | err invalid
       let classes ← Generics.classes prog scope [] pointee
       pure (param.mode == .val && token.mode == .shr && token.ty == aliveContribution key &&
-        f.ret == pointee && f.gives.isEmpty && f.lresults.isEmpty && classes.copy)
+        f.ret == pointee && f.gives.isEmpty && f.lresults.isEmpty && classes.copy &&
+        provesExactly (Term.mk2 "eq" result (sharedReferent argument)))
     | .borrowSharedRef => do
       let [token] := f.needs | err invalid
       let some (key,pointee) := referencePointee prog param.ty | err invalid
       pure (param.mode == .val && token.mode == .shr && token.ty == aliveContribution key &&
-        f.ret == pointee && f.gives.isEmpty && f.lresults.isEmpty)
+        f.ret == pointee && f.gives.isEmpty && f.lresults.isEmpty &&
+        provesExactly (Term.mk2 "eq" result (sharedReferent argument)))
     | .beginSharedLifetime => do
       let [key] := f.lresults | err invalid
       let [(_,token)] := f.gives | err invalid
       let some (index,pointee) := referencePointee prog f.ret | err invalid
       pure (pairedIntrinsic prog f.name true &&
         param.mode == .shr && param.ty == pointee && index == .var key &&
-        token == aliveContribution index && f.lparams.isEmpty && f.needs.isEmpty)
+        token == aliveContribution index && f.lparams.isEmpty && f.needs.isEmpty &&
+        provesExactly (Term.mk2 "eq" (sharedReferent result) argument))
     | .endSharedLifetime => do
       let [token] := f.needs | err invalid
       let .perm _ (.app _ key) := token.ty | err invalid
       pure (pairedIntrinsic prog f.name false &&
         param.mode == .shr && token.mode == .val && token.ty == aliveContribution key &&
-        f.ret == .unit && f.gives.isEmpty && f.lresults.isEmpty)
+        f.ret == .unit && f.gives.isEmpty && f.lresults.isEmpty && f.givesP.isEmpty)
   if !valid then err invalid
 
 def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment := none) : Chk Unit := do

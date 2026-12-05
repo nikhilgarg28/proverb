@@ -50,9 +50,15 @@ A declaration with a pending body cannot supply code.
 ```proverb
 fn read_held(n: &u32) -> u32 {
     using r = n.lend();
-    r.get()
+    let value = r.get();
+    prove(value === n);
+    value
 }
 ```
+
+Shared lending captures the held value's model. The checked read and
+accessor contracts relate the result to that model. The captured model
+is erased together with the key and capability.
 
 A helper that reads a reference writes `needs(&Alive(k))`. A lending scope
 can supply that borrowed capability and consumes it during cleanup. The

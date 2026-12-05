@@ -58,7 +58,7 @@
           ],
           "needs": [
             {
-              "name": "$alive 180",
+              "name": "$alive 186",
               "mode": "Shr",
               "ty": {
                 "Perm": [
@@ -82,7 +82,32 @@
             "Param": "T"
           },
           "gives": [],
-          "gives_p": [],
+          "gives_p": [
+            {
+              "App": [
+                {
+                  "App": [
+                    {
+                      "Const": "eq"
+                    },
+                    {
+                      "Var": "result"
+                    }
+                  ]
+                },
+                {
+                  "App": [
+                    {
+                      "Const": "$held referent"
+                    },
+                    {
+                      "Var": "r"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
           "body": null,
           "lresults": [],
           "ret_mode": "Val"
@@ -127,7 +152,7 @@
           ],
           "needs": [
             {
-              "name": "$alive 249",
+              "name": "$alive 293",
               "mode": "Shr",
               "ty": {
                 "Perm": [
@@ -151,7 +176,32 @@
             "Param": "T"
           },
           "gives": [],
-          "gives_p": [],
+          "gives_p": [
+            {
+              "App": [
+                {
+                  "App": [
+                    {
+                      "Const": "eq"
+                    },
+                    {
+                      "Var": "result"
+                    }
+                  ]
+                },
+                {
+                  "App": [
+                    {
+                      "Const": "$held referent"
+                    },
+                    {
+                      "Var": "self"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
           "body": {
             "Block": [
               {
@@ -195,7 +245,7 @@
                       ],
                       [
                         {
-                          "Shr": "$alive 249"
+                          "Shr": "$alive 293"
                         }
                       ],
                       []

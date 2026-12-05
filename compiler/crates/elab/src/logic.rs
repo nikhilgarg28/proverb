@@ -1345,6 +1345,12 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     }
     let file = resolved.world.file(f.file);
     let decl = file.parsed.tree.node(f.node);
+    // Executable trusted bindings carry ordinary Core contracts. Their
+    // declaration identity and exact permitted propositions are checked
+    // separately before the bindings may supply any facts.
+    if decl.child(K::TrustedNote).is_some() {
+        return false;
+    }
     let supports_typed_capture = decl.child(K::Needs).is_none()
         && f.params
             .iter()
@@ -1352,6 +1358,85 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         && !f
             .receiver
             .is_some_and(|(mode, _)| mode == proverb_types::items::Mode::Mut);
+    let body = checked.bodies[id.0 as usize].as_ref();
+    let capture_ty = |mut n: Node<'_>, explicit: bool| {
+        while n.kind() == K::ParenExpr {
+            n = one(n).ok()?;
+        }
+        if explicit && n.kind() == K::CallExpr {
+            let target = children(n).into_iter().find(|c| c.kind() != K::Args)?;
+            if capture_builtin(resolved, f.file, target) == Some("model") {
+                n = model_argument(n, target).ok()?;
+            }
+        }
+        if n.kind() != K::PathExpr {
+            return None;
+        }
+        let token = n
+            .child(K::PathSeg)?
+            .children()
+            .find(|c| matches!(c.kind(), K::Ident | K::SelfLower))?;
+        let Def::Local(local) = resolved_at(resolved, f.file, token.index())? else {
+            return None;
+        };
+        if local.kind == proverb_resolve::LocalKind::Result {
+            return Some(f.ret);
+        }
+        body.and_then(|body| body.locals.get(&local.decl).map(|local| local.ty))
+            .or_else(|| f.params.iter().find(|p| p.decl == local.decl).map(|p| p.ty))
+            .or_else(|| {
+                f.receiver
+                    .filter(|(_, token)| *token == local.decl)
+                    .and(f.self_ty)
+            })
+    };
+    let view = body.map(|body| proverb_types::ty::View {
+        global: &checked.sigs.interner,
+        local: &body.local,
+    });
+    let kind = |ty| {
+        view.as_ref()
+            .map_or_else(|| checked.sigs.interner.kind(ty), |view| view.kind(ty))
+    };
+    let model_leaf = |mut ty| {
+        let mut shared = false;
+        while let proverb_types::Kind::Adt(item, args) = kind(ty)
+            && resolved.world.is_std_item(item, "lifetime", "Ref")
+            && let [_, referent] = view.as_ref().map_or_else(
+                || checked.sigs.interner.global_list(args),
+                |view| view.list(args),
+            )
+        {
+            ty = *referent;
+            shared = true;
+        }
+        (ty, shared)
+    };
+    // These equations have an ordinary Core contract from the sealed shared
+    // reference bindings. Other model expressions still need certificates.
+    let shared_model_eq = |mut n: Node<'_>| {
+        while n.kind() == K::ParenExpr {
+            let Ok(inner) = one(n) else { return false };
+            n = inner;
+        }
+        if n.kind() != K::BinExpr
+            || !n
+                .children()
+                .any(|t| t.is_token() && t.text(&file.text) == "===")
+        {
+            return false;
+        }
+        let operands = children(n);
+        let [left, right] = operands.as_slice() else {
+            return false;
+        };
+        let (Some(left), Some(right)) = (capture_ty(*left, true), capture_ty(*right, true)) else {
+            return false;
+        };
+        let (left, left_shared) = model_leaf(left);
+        let (right, right_shared) = model_leaf(right);
+        (left_shared || right_shared) && left == right
+    };
     let logical_use = |n: Node<'_>| {
         let span = n.span();
         resolved.files[f.file.0 as usize].uses.iter().any(|u| {
@@ -1376,7 +1461,8 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
                         proverb_resolve::names::BUILTIN[i as usize].0,
                         "True" | "False"
                     ) || (supports_typed_capture
-                        && proverb_resolve::names::BUILTIN[i as usize].0 == "model")
+                        && proverb_resolve::names::BUILTIN[i as usize].0 == "model"
+                        && !n.child(K::ParenExpr).is_some_and(shared_model_eq))
                 }
                 _ => false,
             }
@@ -1424,16 +1510,24 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     let Some(gives) = decl.child(K::Gives) else {
         return false;
     };
-    if supports_typed_capture
-        && any_descendant(gives, &mut |n| {
-            n.kind() == K::CallExpr
-                && n.children()
-                    .find(|c| !c.is_token() && c.kind() != K::Args)
-                    .is_some_and(|target| {
-                        capture_builtin(resolved, f.file, target) == Some("model")
-                    })
-        })
-    {
+    fn typed_capture(
+        n: Node<'_>,
+        resolved: &Resolved,
+        file: FileId,
+        shared: &impl Fn(Node<'_>) -> bool,
+    ) -> bool {
+        if n.kind() == K::FnItem || (n.kind() == K::BinExpr && shared(n)) {
+            return false;
+        }
+        (n.kind() == K::CallExpr
+            && n.children()
+                .find(|c| !c.is_token() && c.kind() != K::Args)
+                .is_some_and(|target| capture_builtin(resolved, file, target) == Some("model")))
+            || n.children()
+                .filter(|n| !n.is_token())
+                .any(|n| typed_capture(n, resolved, file, shared))
+    }
+    if supports_typed_capture && typed_capture(gives, resolved, f.file, &shared_model_eq) {
         return true;
     }
     // An equality between aggregate/generic captures must use their real model
@@ -1441,71 +1535,25 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     // follows resolved declaration identity, not the spelling of a variable.
     let requires_model = |ty| {
         matches!(
-            checked.sigs.interner.kind(ty),
+            kind(ty),
             proverb_types::Kind::Adt(..) | proverb_types::Kind::Param(_)
         )
     };
-    if f.params.iter().any(|p| requires_model(p.ty))
+    if (f.params.iter().any(|p| requires_model(p.ty))
         || requires_model(f.ret)
-        || f.self_ty.is_some_and(requires_model)
-    {
-        let mut captures = f
-            .params
-            .iter()
-            .map(|p| (p.decl, p.ty))
-            .collect::<BTreeMap<_, _>>();
-        if let (Some((_, token)), Some(ty)) = (f.receiver, f.self_ty) {
-            captures.insert(token, ty);
-        }
-        if let Some(result) = decl.child(K::Ret).and_then(|n| n.child(K::NamedRet)) {
-            let parts = children(result);
-            if let [result] = parts.as_slice()
-                && let Some(token) = result.child(K::Ident)
-            {
-                captures.insert(token.index(), f.ret);
-            }
-        }
-        let model_capture = |mut expression: Node<'_>| {
-            while expression.kind() == K::ParenExpr {
-                let Ok(inner) = one(expression) else {
-                    return false;
-                };
-                expression = inner;
-            }
-            if expression.kind() != K::PathExpr {
-                return false;
-            }
-            let segments = expression
-                .children()
-                .filter(|n| n.kind() == K::PathSeg)
-                .collect::<Vec<_>>();
-            let [segment] = segments.as_slice() else {
-                return false;
-            };
-            let Some(token) = segment
-                .children()
-                .find(|n| matches!(n.kind(), K::Ident | K::SelfLower))
-            else {
-                return false;
-            };
-            let Some(Def::Local(local)) = resolved_at(resolved, f.file, token.index()) else {
-                return false;
-            };
-            captures.get(&local.decl).is_some_and(|ty| {
-                matches!(
-                    checked.sigs.interner.kind(*ty),
-                    proverb_types::Kind::Adt(..) | proverb_types::Kind::Param(_)
-                )
-            })
-        };
-        if any_descendant(gives, &mut |n| {
+        || f.self_ty.is_some_and(requires_model))
+        && any_descendant(gives, &mut |n| {
             n.kind() == K::BinExpr
                 && n.children()
                     .any(|t| t.is_token() && t.text(&file.text) == "===")
-                && children(n).into_iter().any(model_capture)
-        }) {
-            return true;
-        }
+                && !shared_model_eq(n)
+                && children(n)
+                    .into_iter()
+                    .filter_map(|n| capture_ty(n, false))
+                    .any(requires_model)
+        })
+    {
+        return true;
     }
     let span = gives.span();
     // Contract calls are not in the runtime BodyCall table. A deferred member

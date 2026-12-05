@@ -15,6 +15,24 @@ pub fn alive(key: Term) -> Ty {
     )
 }
 
+/// The symbolic image of the held value carried by a shared reference.
+pub fn shared_referent(reference: Term) -> Term {
+    Term::App(
+        Box::new(Term::Const("$held referent".into())),
+        Box::new(reference),
+    )
+}
+
+fn equality(left: Term, right: Term) -> Term {
+    Term::App(
+        Box::new(Term::App(
+            Box::new(Term::Const("eq".into())),
+            Box::new(left),
+        )),
+        Box::new(right),
+    )
+}
+
 fn shared_reference(program: &Program, ty: &Ty) -> Option<(Term, Ty)> {
     let (shape, key, substitution) = match ty {
         Ty::Apply(name, types, indices) => {
@@ -129,10 +147,15 @@ pub(crate) fn check(program: &Program, f: &FnDecl, scope: &Scope) -> Result<(), 
         || f.linkage != Linkage::Internal
         || f.ret_mode != result_mode
         || !f.needs_p.is_empty()
-        || !f.gives_p.is_empty()
+        || f.typed_postcondition.is_some()
     {
         return Err(invalid());
     }
+    // Older Core declarations may omit the observation. An executable
+    // binding can promise only the equation of its admitted std operation.
+    let result = || Term::Var("result".into());
+    let argument = || Term::Var(param.name.clone());
+    let proves_exactly = |expected| f.gives_p.is_empty() || f.gives_p == [expected];
     let valid = match intrinsic {
         Intrinsic::ReadSharedRef | Intrinsic::BorrowSharedRef => {
             let [token] = f.needs.as_slice() else {
@@ -147,6 +170,7 @@ pub(crate) fn check(program: &Program, f: &FnDecl, scope: &Scope) -> Result<(), 
                 && f.lresults.is_empty()
                 && (intrinsic == Intrinsic::BorrowSharedRef
                     || Environment::new(program).classes(scope, &pointee)?.copy)
+                && proves_exactly(equality(result(), shared_referent(argument())))
         }
         Intrinsic::BeginSharedLifetime => {
             let [key] = f.lresults.as_slice() else {
@@ -163,6 +187,7 @@ pub(crate) fn check(program: &Program, f: &FnDecl, scope: &Scope) -> Result<(), 
                 && *token == alive(reference_key)
                 && f.lparams.is_empty()
                 && f.needs.is_empty()
+                && proves_exactly(equality(shared_referent(result()), argument()))
         }
         Intrinsic::EndSharedLifetime => {
             let [token] = f.needs.as_slice() else {
@@ -178,6 +203,7 @@ pub(crate) fn check(program: &Program, f: &FnDecl, scope: &Scope) -> Result<(), 
                 && f.ret == Ty::Unit
                 && f.gives.is_empty()
                 && f.lresults.is_empty()
+                && f.gives_p.is_empty()
         }
     };
     if !valid {

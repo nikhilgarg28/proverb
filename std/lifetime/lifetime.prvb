@@ -15,22 +15,28 @@ pub struct Ref<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
 pub perm Alive(k: Lifetime);
 
 trusted "Read copies the referent while its lifetime is alive"
-fn read<k: Lifetime, T: Copy>(r: Ref<k, T>) -> T
-    needs(&Alive(k));
+fn read<k: Lifetime, T: Copy>(r: Ref<k, T>) -> (value: T)
+    needs(&Alive(k))
+    gives(@(model(value) === model(r)));
 
 impl<k: Lifetime, T: Copy> Ref<k, T> {
-    pub fn get(self) -> T needs(&Alive(k)) { read(self) }
+    pub fn get(self) -> (value: T)
+        needs(&Alive(k))
+        gives(@(model(value) === model(self)))
+    { read(self) }
 }
 
 impl<k: Lifetime, T: ?Discard> Ref<k, T> {
     pub trusted "Read gives a shared place while the lifetime is alive"
-    fn deref(self) -> &T needs(&Alive(k));
+    fn deref(self) -> (place: &T)
+        needs(&Alive(k))
+        gives(@(model(place) === model(self)));
 }
 
 // Compiler-selected runtime bindings for the shared, held lending rule.
 trusted "Lend held borrows the place and supplies a fresh lifetime"
 fn begin_shared<T: ?Discard>(place: &T) -> (key: Lifetime, reference: Ref<key, T>)
-    gives(alive: Alive(key));
+    gives(alive: Alive(key), @(model(reference) === model(place)));
 
 trusted "End consumes the capability before the place is released"
 fn end_shared<k: Lifetime, T: ?Discard>(place: &T) needs(alive: Alive(k));

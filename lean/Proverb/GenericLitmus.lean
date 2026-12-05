@@ -376,21 +376,25 @@ private def indexedFunction (matching : Bool) : Program :=
           [.val (mv "source")] [] []),
         .ret (.copy (.field "answer" "value")) []]) }] }
 
-private def sharedLifetime (wrongKey : Bool) (escape : Bool := false) : Program :=
+private def sharedLifetime (wrongKey : Bool) (escape : Bool := false)
+    (modelClaim : Option String := none) (invalidContract : Bool := false) : Program :=
   let key := tv "k"
   let refTy := Ty.indexed "LibraryRef" [key]
   let alive := Ty.perm "Token" (.app (.const "std::lifetime::exclusive contribution") key)
   let held := [{ name := "place", mode := Mode.shr, ty := u32 }]
   let begin : FnDecl := {
     name := "scope_begin", trusted := some "Lend held", intrinsic := some .beginSharedLifetime
-    params := held, lresults := ["k"], ret := refTy, gives := [("alive",alive)] }
+    params := held, lresults := ["k"], ret := refTy, gives := [("alive",alive)],
+    givesP := if modelClaim.isSome then [eq (sharedReferent (tv "result")) (tv "place")] else [] }
   let finish : FnDecl := {
     name := "scope_finish", trusted := some "End", intrinsic := some .endSharedLifetime
     params := held, lparams := ["k"], needs := [{name := "alive", mode := .val, ty := alive}] }
   let read : FnDecl := {
     name := "read_ref", trusted := some "Read", intrinsic := some .readSharedRef
     params := [{name := "r", mode := .val, ty := refTy}], lparams := ["k"],
-    needs := [{name := "alive", mode := .shr, ty := alive}], ret := u32 }
+    needs := [{name := "alive", mode := .shr, ty := alive}], ret := u32,
+    givesP := if invalidContract then [eq (tv "result") (.nat 7)] else
+      if modelClaim.isSome then [eq (tv "result") (sharedReferent (tv "r"))] else [] }
   { structs := [{
       name := "LibraryRef", sharedReference := true, copy := true, plain := true
       fields := [("pointer",.ptr u32)]}]
@@ -398,18 +402,19 @@ private def sharedLifetime (wrongKey : Bool) (escape : Bool := false) : Program 
     perms := [("Token",true)]
     fns := [begin,finish,read,{
       name := "main", ret := u32
-      body := some (blk [
+      body := some (blk ([
         letv "x" u32 (.use (.nat 42)), letv "y" u32 (.use (.nat 7)),
         .hold "held_x" .shr (.loc "x"), .enter "r" begin.name "held_x" ["alive"],
         .hold "held_y" .shr (.loc "y"), .enter "s" begin.name "held_y" ["other_alive"],
-        letv "answer" u32 (.call read.name [.val (cp "r")] [.shr (if wrongKey then "other_alive" else "alive")] []),
+        letv "answer" u32 (.call read.name [.val (cp "r")] [.shr (if wrongKey then "other_alive" else "alive")] [])] ++
+        (modelClaim.toList.map fun referent => prove (eq (tv "answer") (tv referent))) ++ [
         letv "uy" .unit (.call finish.name [.shr (.loc "held_y")] [.own "other_alive"] []),
         if escape then .skip else .end_ "s",
         .release "held_y",
         .end_ "r",
         letv "ux" .unit (.call finish.name [.shr (.loc "held_x")] [.own "alive"] []),
         .release "held_x",
-        .ret (mv "answer") []]) }] }
+        .ret (mv "answer") []])) }] }
 
 private def genericSharedLifetime (wrongKey : Bool) : Program :=
   let scalar := Ty.param "T"
@@ -682,6 +687,12 @@ def tests : List Test := ([32,64].flatMap fun width => [
     accept := false,prog := sharedLifetime true},
   {name := "a shared reference cannot outlast its unnamed scope key",rule := "ops.using.key",
     accept := false,prog := sharedLifetime false true},
+  {name := "a shared reference read proves the model captured by lending",rule := "life.alive-explicit",
+    accept := true,prog := sharedLifetime false false (some "x"),run := some (.returned "42")},
+  {name := "a shared reference read cannot prove a different referent model",rule := "life.alive-explicit",
+    accept := false,prog := sharedLifetime false false (some "y")},
+  {name := "a shared reference read binding cannot promise an arbitrary result",rule := "life.alive-explicit",
+    accept := false,prog := sharedLifetime false false none true},
   {name := "a generic lending scope checks and runs under its own key",rule := "life.lend",
     accept := true,prog := genericSharedLifetime false,run := some (.returned "42")},
   {name := "generic lending cannot borrow a sibling scope token",rule := "life.alive-explicit",
