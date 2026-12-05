@@ -2619,7 +2619,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .iter()
             .find(|f| self.cx.sigs.fns[f.0 as usize].name == name.text(self.text))
             .copied();
-        if member.is_none() || (!explicit && candidates != 1) {
+        let inherited = !explicit
+            && candidates != 1
+            && !self.f.bounds.is_empty()
+            && crate::queries::inherited_bound(
+                &self.cx.reader,
+                self.cx.sigs,
+                &self.tys,
+                self.f,
+                &TraitApplication {
+                    interface,
+                    receiver,
+                    arguments,
+                },
+            )
+            .unwrap_or(false);
+        if member.is_none() || (!explicit && !inherited && candidates != 1) {
             self.report(
                 Diagnostic::new(
                     if candidates > 1 {
