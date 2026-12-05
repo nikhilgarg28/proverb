@@ -196,7 +196,11 @@ fn shared_accessors_borrow_generic_records_and_slices_in_both_profiles() {
             needs(&Alive(k))
         {
             let slice = &r.deref();
-            if slice.len() > 0 { slice[0] } else { 0 }
+            let end = slice.len();
+            using tail = slice[end..end].lend();
+            if tail.deref().len() == 0 {
+                if slice.len() > 0 { slice[0] } else { 0 }
+            } else { 0 }
         }
 
         fn selected<T: Copy>(values: &[T], index: usize) -> T
@@ -204,6 +208,21 @@ fn shared_accessors_borrow_generic_records_and_slices_in_both_profiles() {
         {
             using r = values[index].lend();
             r.get()
+        }
+
+        fn selected_range<T: Copy>(values: &[T], lo: usize, hi: usize, fallback: T) -> T
+            needs(@(lo <= hi && hi <= values.len()))
+        {
+            using r = values[lo..hi].lend();
+            using empty = values[lo..lo].lend();
+            let view = &r.deref();
+            if empty.deref().len() > 0 { fallback }
+            else if view.len() > 0 { view[0] } else { fallback }
+        }
+
+        fn with_text<T: Copy>(yes: T, no: T) -> T {
+            using text = "hello".lend();
+            if text.deref().len() > 0 { yes } else { no }
         }
 
         fn through_slice(values: &[u32]) -> u32 {
@@ -218,7 +237,10 @@ fn shared_accessors_borrow_generic_records_and_slices_in_both_profiles() {
             let through_two_lifetimes = wrapped.deref();
             let values = [load(through_two_lifetimes), 7u32];
             let chosen = selected(&values[0..2], 0);
-            let one = [chosen];
+            let fallback = selected_range(&values[0..2], 2, 2, 9);
+            let pair = [fallback, chosen];
+            let result = selected_range(&pair[0..2], 1, 2, 0);
+            let one = [with_text(result, 0)];
             through_slice(&one[0..1])
         }
     "#;
@@ -244,6 +266,19 @@ fn shared_accessors_borrow_generic_records_and_slices_in_both_profiles() {
             && rendered.contains("a shared accessor yields a read-only place"),
         "{rendered}"
     );
+}
+
+#[test]
+fn generic_range_capture_precedes_scope_entry() {
+    let (_, fixture) = fixtures()
+        .into_iter()
+        .find(|(_, f)| f.name == "lending a generic slice range keeps the bound read at hold")
+        .unwrap();
+    let profiles = ExecutionProfiles::new(&fixture.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 1");
+        assert_eq!(run_native(program, release).unwrap(), "returns 1");
+    }
 }
 
 #[test]

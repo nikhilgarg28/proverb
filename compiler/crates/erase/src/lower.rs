@@ -126,7 +126,9 @@ impl<'a, 'p> Lower<'a, 'p> {
             .ok_or_else(|| Error::new("type missing from runtime declarations"))
     }
     fn place(&self, p: &c::Place) -> Result<Place> {
-        if let Some(Binding::Alias(alias)) = self.env.get(p.root()) {
+        if !p.is_static()
+            && let Some(Binding::Alias(alias)) = self.env.get(p.root())
+        {
             if matches!(p, c::Place::Loc(_)) {
                 return Ok(*alias);
             }
@@ -190,7 +192,7 @@ impl<'a, 'p> Lower<'a, 'p> {
     fn borrow_place(&mut self, p: &c::Place) -> Result<Place> {
         let (base, lo, hi) = match p {
             c::Place::Range(root, lo, hi) => {
-                let base = self.place(&c::Place::Loc(root.name().to_owned()))?;
+                let base = self.place(&root.place())?;
                 (base, self.index(lo)?, self.index(hi)?)
             }
             c::Place::Stat(name)

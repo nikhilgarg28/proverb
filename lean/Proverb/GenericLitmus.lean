@@ -493,6 +493,39 @@ private def sharedAccessor (releaseFirst : Bool) : Program :=
         .release "loan",
         .ret (mv "answer") []]) }] }
 
+private def sharedRange : Program :=
+  let prog := sharedAccessor true
+  let element := Ty.param "T"
+  let input := Ty.array element 2
+  let view := Ty.slice element
+  let key := tv "key"
+  let start := CallTarget.function "scope_begin" [view] []
+  let finish := CallTarget.function "scope_finish" [view] [key]
+  let read := CallTarget.function "borrow_ref" [view] [key]
+  let rangeLen : GenericFnDecl := {
+    parameters := [{name := "T"}]
+    definition := {
+      name := "range_len", ret := u32
+      params := [{name := "items", mode := .shr, ty := input}]
+      body := some (blk [
+        letv "hi" u32 (.use (.nat 2)),
+        .hold "range" .shr (.range (.loc "items") (.lit 1) (.loc "hi")),
+        .drop (.loc "hi"),
+        .assign (.loc "hi") (.use (.nat 1)),
+        .enterInstance "ref" start finish "range" ["key", "alive"],
+        .holdCallInstance "view" read [.val (cp "ref")] [.shr "alive"] [],
+        letv "size" u32 (.len (.loc "view")),
+        .release "view", .end_ "ref",
+        letv "closed" .unit (.instance finish [.shr (.loc "range")] [.own "alive"] []),
+        .release "range",
+        .ret (mv "size") []]) } }
+  { prog with
+    structs := [], genericFns := prog.genericFns ++ [rangeLen]
+    fns := [{name := "main", ret := u32, body := some (blk [
+      letv "array" (.array u32 2) (.array [.nat 41, .nat 42]),
+      letv "size" u32 (.instance (.function "range_len" [u32] []) [.shr (.loc "array")] [] []),
+      .ret (mv "size") []])}] }
+
 private def indexedPermission (matching : Bool) : Program := {
   perms := [("Own", true)]
   genericStructs := [{
@@ -657,6 +690,8 @@ def tests : List Test := ([32,64].flatMap fun width => [
     accept := true, prog := sharedAccessor true, run := some (.returned "42") },
   { name := "an accessor keeps the lifetime capability borrowed", rule := "core.check.hold", accept := false,
     prog := sharedAccessor false },
+  { name := "lending a generic slice range keeps the bound read at hold", rule := "life.lend",
+    accept := true, prog := sharedRange, run := some (.returned "1") },
   {name := "packing an indexed permission field rejects a different key",rule := "core.check.pack",
     accept := false,prog := indexedPermission false},
   {name := "generic trait call dispatches through declared evidence",rule := "core.check.trait",accept := true,
