@@ -662,16 +662,6 @@ pub fn compare(root: &Path, count: usize) -> bool {
         let mut input = child.0.stdin.take().unwrap();
         let mut output = BufReader::new(child.0.stdout.take().unwrap());
         let mut requests = (0..count).map(generated).collect::<Vec<_>>();
-        // Compare actual enum payload/guard contexts on terminal source arms.
-        // Continuing constructor matches also compare their checked shared context.
-        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(
-            include_str!("../../crates/elab/tests/generic-enum-matches.prvb"),
-        ));
-        let checked = proverb_types::check_with_locals(&resolved, 1);
-        let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-        if resolved.errors() != 0 || checked.errors() != 0 || !elaborated.diags.is_empty() {
-            return Err("enum match comparison source did not elaborate".into());
-        }
         fn returns(code: &Stmt, path: &mut Vec<usize>, out: &mut Vec<Value>) {
             match code {
                 Stmt::Ret(..) => out.push(site(path, "before", out.len() as u32)),
@@ -699,32 +689,45 @@ pub fn compare(root: &Path, count: usize) -> bool {
                 _ => {}
             }
         }
-        for (function, parameters, bounds) in elaborated
-            .program
-            .fns
-            .iter()
-            .map(|f| (f, &[][..], &[][..]))
-            .chain(
-                elaborated
-                    .program
-                    .generics
-                    .functions
-                    .iter()
-                    .map(|g| (&g.definition, g.parameters.as_slice(), g.bounds.as_slice())),
-            )
-        {
-            if function.typed_postcondition.is_none() {
-                continue;
+        // Sample source return contexts across enum dispatch and open record edits.
+        for source in [
+            include_str!("../../crates/elab/tests/generic-enum-matches.prvb"),
+            include_str!("../../crates/elab/tests/open-record-branch.prvb"),
+        ] {
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+            if resolved.errors() != 0 || checked.errors() != 0 || !elaborated.diags.is_empty() {
+                return Err("proof control comparison source did not elaborate".into());
             }
-            let Some(body) = &function.body else {
-                continue;
-            };
-            let mut events = vec![];
-            returns(body, &mut vec![], &mut events);
-            if events.len() > 1 {
-                requests.push((json!({"program":elaborated.program,"function":function,"parameters":parameters,"bounds":bounds,"events":events}),true));
-            } else if events.len() == 1 {
-                requests.push((json!({"program":elaborated.program,"function":function,"parameters":parameters,"bounds":bounds,"events":events,"join_mode":"persistent"}),true));
+            for (function, parameters, bounds) in elaborated
+                .program
+                .fns
+                .iter()
+                .map(|f| (f, &[][..], &[][..]))
+                .chain(
+                    elaborated
+                        .program
+                        .generics
+                        .functions
+                        .iter()
+                        .map(|g| (&g.definition, g.parameters.as_slice(), g.bounds.as_slice())),
+                )
+            {
+                if function.typed_postcondition.is_none() {
+                    continue;
+                }
+                let Some(body) = &function.body else {
+                    continue;
+                };
+                let mut events = vec![];
+                returns(body, &mut vec![], &mut events);
+                if events.len() > 1 {
+                    requests.push((json!({"program":elaborated.program,"function":function,"parameters":parameters,"bounds":bounds,"events":events}),true));
+                } else if events.len() == 1 {
+                    requests.push((json!({"program":elaborated.program,"function":function,"parameters":parameters,"bounds":bounds,"events":events,"join_mode":"persistent"}),true));
+                }
             }
         }
         requests.extend(conditional_cases());

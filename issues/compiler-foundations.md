@@ -662,3 +662,13 @@ from returning integer, character and Boolean catch-all arms, preserves
 guard effects, and rejects facts available on just one incoming path.
 Matches that assign a result and continue, enum paths, and common arms
 outside the suffix still need general proof-site handling.
+
+A Boolean decision inside an open record edit now checks each path with
+its own field values and outstanding holds. Entering a branch hypothesis
+shifts previously written fields, the original record and the generic
+model types. Its test can read the current contents of a disjoint Boolean
+field, including a write that preceded the decision. The fixture selects between two generic writes,
+preserves an earlier sibling write and an untouched field, and uses an
+arm-local proof. The development dictionary reads a projected Boolean
+through its layout callback. Enum decisions and loops inside an open edit
+remain open.

@@ -1,0 +1,19 @@
+struct Pair<T: Copy> { first: T, second: T, keep: T, flag: bool }
+fn choose<T: Copy>(p: &mut Pair<T>, b: bool, u: T, v: T)
+    gives(@((b === true) ==> model!(final!(p)).first === model!(u)),
+          @((b === false) ==> model!(final!(p)).first === model!(v)),
+          @(model!(final!(p)).second === model!(u)),
+          @(model!(final!(p)).keep === model!(p).keep)) {
+    let slot = &mut p.first;
+    { let sibling = &mut p.second; sibling = u; }
+    { let flag = &mut p.flag; flag = b; }
+    if p.flag { slot = u; prove(model!(slot) === model!(u)); } else { slot = v; }
+}
+fn main() -> u32 {
+    let mut p = Pair { first: 4u32, second: 7u32, keep: 13u32, flag: false };
+    choose<u32>(&mut p, true, 8u32, 9u32);
+    if p.first == 8u32 {
+        choose<u32>(&mut p, false, 11u32, 42u32);
+        if p.second == 11u32 && p.keep == 13u32 { p.first } else { 0u32 }
+    } else { 0u32 }
+}

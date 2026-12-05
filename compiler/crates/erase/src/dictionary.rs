@@ -1070,9 +1070,9 @@ impl Plan {
             }
             c::Stmt::Ite(o, a, b)
                 if matches!(o, c::Operand::Copy(p) | c::Operand::Move(p)
-                if self.borrows.contains_key(p.root())) =>
+                if !matches!(p, c::Place::Loc(_)) || self.borrows.contains_key(p.root())) =>
             {
-                let temp = format!("$accessor condition {}", self.slots.len());
+                let temp = format!("$branch condition {}", self.slots.len());
                 if self.slots.iter().any(|(name, _)| *name == temp) {
                     return Err(err("dictionary condition slot collision"));
                 }

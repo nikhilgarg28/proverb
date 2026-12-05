@@ -5818,3 +5818,19 @@ fn proofs_in_a_shared_scalar_return_arm_need_to_hold_on_every_path() {
     let (_, guard_only) = elaborate(&leaking);
     assert!(guard_only.contains("error[P0312]"), "{guard_only}");
 }
+
+#[test]
+fn a_branch_inside_an_open_record_retains_its_own_field_models() {
+    let source = include_str!("open-record-branch.prvb");
+    let (elab, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&elab.program).unwrap();
+    for stale in [
+        source.replace("else { slot = v; }", "else { slot = u; }"),
+        source.replace("sibling = u;", "sibling = v;"),
+        source.replace("flag = b;", "flag = true;"),
+    ] {
+        let (_, diagnostics) = elaborate(&stale);
+        assert!(diagnostics.contains("error[P0312]"), "{diagnostics}");
+    }
+}

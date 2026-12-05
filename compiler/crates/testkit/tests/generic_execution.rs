@@ -577,6 +577,11 @@ fn scalar_match_arms_bind_the_captured_value() {
 }
 
 #[test]
+fn a_generic_field_decision_runs_with_both_checked_final_values() {
+    assert_source_returns_42(include_str!("../../elab/tests/open-record-branch.prvb"));
+}
+
+#[test]
 fn nested_constructor_tests_preserve_guard_order() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/nested-constructor-match.prvb"

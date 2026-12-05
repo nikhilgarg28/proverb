@@ -50,6 +50,34 @@ impl OpenRecord {
         }))
     }
 
+    pub(super) fn enter_branch(&self) -> Result<Box<Self>> {
+        let slots = self
+            .slots
+            .iter()
+            .map(|(name, slot)| {
+                let lifted = match slot {
+                    Slot::Original => Slot::Original,
+                    Slot::Vacant => Slot::Vacant,
+                    Slot::Held(alias) => Slot::Held(alias.clone()),
+                    Slot::Written(value) => Slot::Written(shift(value, 0)?),
+                };
+                Ok((name.clone(), lifted))
+            })
+            .collect::<Result<_>>()?;
+        Ok(Box::new(Self {
+            parent: self.parent.clone(),
+            original: shift(&self.original, 0)?,
+            domains: self
+                .domains
+                .iter()
+                .map(|term| shift(term, 0))
+                .collect::<Result<_>>()?,
+            tail: shift(&self.tail, 0)?,
+            readers: self.readers.clone(),
+            slots,
+        }))
+    }
+
     fn index(&self, parent: &str, name: &str) -> Result<usize> {
         if parent != self.parent {
             return Err("field of another record in an open edit".into());
@@ -91,19 +119,28 @@ impl OpenRecord {
         product_value(&self.domains[..count], rest_ty, &fields, rest)
     }
 
-    fn read(&mut self, d: &Derivation<'_>, locals: &mut Locals, operand: &Operand) -> Result<Term> {
-        match operand {
-            Operand::Copy(Place::Field(x, field)) | Operand::Move(Place::Field(x, field)) => {
-                let i = self.index(x, field)?;
-                let result = self.value(i)?;
-                if matches!(operand, Operand::Move(_)) {
-                    if self.readers.values().any(|index| *index == i) {
-                        return Err("cannot move a shared field".into());
-                    }
-                    self.slots[i].1 = Slot::Vacant;
-                }
-                Ok(result)
+    pub(super) fn field_operand(&mut self, operand: &Operand) -> Result<Option<Term>> {
+        let (Operand::Copy(Place::Field(x, field)) | Operand::Move(Place::Field(x, field))) =
+            operand
+        else {
+            return Ok(None);
+        };
+        let i = self.index(x, field)?;
+        let result = self.value(i)?;
+        if matches!(operand, Operand::Move(_)) {
+            if self.readers.values().any(|index| *index == i) {
+                return Err("cannot move a shared field".into());
             }
+            self.slots[i].1 = Slot::Vacant;
+        }
+        Ok(Some(result))
+    }
+
+    fn read(&mut self, d: &Derivation<'_>, locals: &mut Locals, operand: &Operand) -> Result<Term> {
+        if let Some(current) = self.field_operand(operand)? {
+            return Ok(current);
+        }
+        match operand {
             Operand::Move(Place::Loc(x)) if self.readers.contains_key(x) => {
                 Err("cannot move through a shared field hold".into())
             }

@@ -189,9 +189,10 @@ at match entry. A shared field hold of a whole record reads the field's
 model. In a straight-line edit of an unpacked record, an exclusive hold
 takes that field's value. Release puts its latest value back into the
 same field. Multiple readers can hold one field while a writer updates a
-disjoint sibling. Packing requires every field to be available. Typed element
-models, branches within an open edit and ordered binds through temporary
-accessors remain open.
+disjoint sibling. A Boolean branch checks the open fields separately on
+each path. Packing requires every field to be available on that path.
+Typed element models, enum branches within an open edit and ordered binds
+through temporary accessors remain open.
 
 In a returning scalar match, several dispatch paths can reach the same
 remaining source arms. The elaborator emits that suffix once, after those

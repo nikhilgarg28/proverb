@@ -572,7 +572,9 @@ impl Derivation<'_> {
                 edit.as_ref().map(|r| r.parent.as_str()),
             )?;
         }
-        if !matches!(statement, Stmt::Block(_)) {
+        let boolean_case = edit.is_some()
+            && matches!(statement, Stmt::CaseE(test, _) if self.operand_type(locals, test) == Ok(Ty::Bool));
+        if !matches!(statement, Stmt::Block(_) | Stmt::Ite(..)) && !boolean_case {
             if let Some(record) = edit {
                 let next = record.step(self, locals, statement)?;
                 return self.body_with_edit::<TRACE>(locals, inputs, rest, trace, next);
@@ -759,7 +761,7 @@ impl Derivation<'_> {
                     inputs,
                     test,
                     [(0, yes), (1, no)],
-                    rest,
+                    (rest, edit),
                     trace,
                 );
             }
@@ -803,7 +805,7 @@ impl Derivation<'_> {
                     inputs,
                     test,
                     [(yes_index, &yes.body), (no_index, &no.body)],
-                    rest,
+                    (rest, edit),
                     trace,
                 );
             }
@@ -944,11 +946,18 @@ impl Derivation<'_> {
         inputs: &[Term],
         test: &Operand,
         branches: [(usize, &Stmt); 2],
-        rest: &[&Stmt],
+        (rest, mut edit): (&[&Stmt], Option<Box<record_edit::OpenRecord>>),
         mut trace: Option<&mut plan::Trace>,
     ) -> Result<Term> {
         let [yes, no] = branches;
-        let test = self.value(locals, test)?;
+        let field = match &mut edit {
+            Some(record) => record.field_operand(test)?,
+            None => None,
+        };
+        let test = match field {
+            Some(current) => current,
+            None => self.value(locals, test)?,
+        };
         let mut branch_traces = Vec::new();
         let mut branch = |truth, (arm_index, statement)| -> Result<Term> {
             let premise = [
@@ -977,11 +986,14 @@ impl Derivation<'_> {
             } else {
                 None
             };
-            let goal = self.shifted()?.body::<TRACE>(
+            let goal = self.shifted()?.body_with_edit::<TRACE>(
                 &mut shifted(locals)?,
                 &inputs,
                 &code,
                 child.as_mut(),
+                edit.as_deref()
+                    .map(record_edit::OpenRecord::enter_branch)
+                    .transpose()?,
             )?;
             if let Some(child) = child {
                 branch_traces.push(child);
