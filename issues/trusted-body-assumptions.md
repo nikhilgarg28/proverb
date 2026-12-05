@@ -26,3 +26,5 @@ For a build with the dependency path `app → sensors → board_hal`, suppose on
 - Under declaration-based authorization, the dependency author's explicit trusted annotation authorizes the assumption. Adding an assumption in either package changes the report and requires no consumer manifest edit.
 
 The suggested manifest spelling `[trust]` with `allow_assumptions_from = ["board_hal"]` is illustrative. The owner requested examples before choosing a policy.
+
+The owner assigned dependency-edge trust approval and version rules to the build driver. The compiler work here covers lexical authority for `assume!`, checking the proposition and the executable body, and emitting each assumption's proposition, reason and source location for the driver.

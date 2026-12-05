@@ -1298,15 +1298,6 @@ pub(crate) fn check_requirement_coverage(program: &crate::Program) -> Result<()>
     if !program.fns.iter().any(has_requirement) {
         return Ok(());
     }
-    if !generic.functions.is_empty()
-        || !generic.traits.is_empty()
-        || !generic.impls.is_empty()
-        || !program.scopes.is_empty()
-    {
-        return Err(
-            "typed requirements: this direct-call group includes another calling convention".into(),
-        );
-    }
     let mut names = std::collections::HashSet::new();
     for f in &program.fns {
         if !names.insert(&f.name) {
@@ -1314,6 +1305,11 @@ pub(crate) fn check_requirement_coverage(program: &crate::Program) -> Result<()>
         }
         if !has_requirement(f) {
             continue;
+        }
+        if program.is_enter(&f.name) || program.is_exit(&f.name) {
+            return Err(
+                "typed requirements on scope entry or exit require a scope certificate".into(),
+            );
         }
         if !f.linkage.is_internal()
             || f.body.is_none()

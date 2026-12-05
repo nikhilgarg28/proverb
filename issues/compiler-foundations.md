@@ -40,3 +40,5 @@ Ordinary source contracts that use a logical declaration in a proof requirement 
 Core checks caller coverage at the call itself. Unrelated ordinary functions can keep their existing bodies without a typed certificate. The model and fixtures include a library with such an unrelated function. A caller of a requirement still needs a certificate covering that direct call.
 
 Typed proof statements can use a function's entry requirement. The scoped planner checks an implicit call requirement before binding its result and guarantee, and rechecks the erased plan against the Core goal. A regression uses an opaque proposition to distinguish same-block evidence from a discarded inner-block fact, including two arms that each learned the proposition. A call inside the arm that learns the proposition accepts. Both Lean and Rust reconstruct the direct-call and entry obligations.
+
+The direct-call requirement is taken from the selected Core declaration in both checkers. Packages can also contain generic definitions and scopes. Generic callers must prove the requirements of ordinary callees at the actual arguments. A requirement on a scope hook still needs a scope certificate.
