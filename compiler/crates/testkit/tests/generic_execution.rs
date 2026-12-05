@@ -569,6 +569,7 @@ fn scalar_match_arms_bind_the_captured_value() {
     assert_source_returns_42(include_str!("../../elab/tests/borrowed-match-binding.prvb"));
     assert_source_returns_42(include_str!("../../elab/tests/ordered-borrow-binding.prvb"));
     assert_source_returns_42(include_str!("../../elab/tests/shared-match-field.prvb"));
+    assert_source_returns_42(include_str!("../../elab/tests/generic-field-holds.prvb"));
 }
 
 #[test]

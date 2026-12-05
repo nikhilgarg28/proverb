@@ -488,18 +488,15 @@ pub fn erase(checked: &Checked<'_>, threads: usize) -> Result<Program> {
 fn erase_monomorphic(
     checked: &LoweringInput<'_>,
     threads: usize,
-    projection_helpers: &FxMap<usize, Vec<Vec<usize>>>,
+    projection_helpers: &FxMap<usize, dictionary::ProjectionOutputs>,
 ) -> Result<Program> {
     let results = map_items(checked.source.fns.len(), threads, |i| {
-        lower::function(
-            checked,
-            &checked.source.fns[i],
-            projection_helpers.get(&i).map(Vec::as_slice),
+        lower::function(checked, &checked.source.fns[i], projection_helpers.get(&i)).map_err(
+            |mut e| {
+                e.function = Some(checked.source.fns[i].name.clone());
+                e
+            },
         )
-        .map_err(|mut e| {
-            e.function = Some(checked.source.fns[i].name.clone());
-            e
-        })
     });
     let mut program = checked.program.clone();
     let base = program.types.len();

@@ -12,25 +12,34 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 #[cfg(test)]
 mod tests;
 
+/// Frame-pointer outputs are private to generated layout callbacks.
+#[derive(Clone, serde::Serialize)]
+pub(super) enum ProjectionOutputs {
+    Case(Vec<Vec<usize>>),
+    Hold(usize),
+}
+
 #[derive(Clone)]
 struct Operation {
     roots: Vec<usize>,
     modes: Vec<c::Mode>,
     body: c::Stmt,
-    /// Callback parameter positions receiving the selected fields' addresses, by arm.
-    projected_outputs: Option<Vec<Vec<usize>>>,
+    projected_outputs: Option<ProjectionOutputs>,
 }
 impl Operation {
     fn outputs_address(&self, parameter: usize) -> bool {
-        self.projected_outputs
-            .as_ref()
-            .is_some_and(|arms| arms.iter().any(|out| out.contains(&parameter)))
+        match &self.projected_outputs {
+            Some(ProjectionOutputs::Case(arms)) => arms.iter().any(|out| out.contains(&parameter)),
+            Some(ProjectionOutputs::Hold(out)) => *out == parameter,
+            None => false,
+        }
     }
 }
 #[derive(Clone)]
 enum Control {
     Block(Vec<Control>),
     Operation(usize),
+    AliasSlot { destination: usize, source: usize },
     RestoreSlot(usize),
     Primitive(c::Stmt),
     If(c::Operand, Box<Control>, Box<Control>),
@@ -56,7 +65,7 @@ struct Plan {
     operations: Vec<Operation>,
     borrows: BTreeMap<String, BorrowRecipe>,
     descriptors: BTreeMap<String, String>,
-    // Slots rebound by a shared case, with their original frame addresses saved in this order.
+    // Slots rebound by a place hold or a shared case, with their original frame addresses saved in this order.
     projection_slots: Vec<usize>,
     control: Control,
     result: usize,
@@ -682,6 +691,13 @@ impl Plan {
                     slots(program, p, b)?;
                 }
                 c::Stmt::Loop(_, b) => slots(program, p, b)?,
+                c::Stmt::Hold(name, _, source @ (c::Place::Loc(_) | c::Place::Field(..)))
+                    if !p.descriptors.contains_key(name) =>
+                {
+                    let ty = p.operand_type(program, &c::Operand::Copy(source.clone()))?;
+                    slots(program, p, &c::Stmt::Var(name.clone(), ty))?;
+                    p.mark_projection(name);
+                }
                 c::Stmt::HoldCallInstance(name, target, _, _, _) => {
                     let c::CallTarget::Function(function, types, indices) = target else {
                         return Err(err("dictionary shared accessor requires a free binding"));
@@ -765,14 +781,7 @@ impl Plan {
                         for (n, t) in a.binds.iter().zip(&payload.1) {
                             slots(program, p, &c::Stmt::Var(n.clone(), t.clone()))?;
                             if matches!(s, c::Stmt::CasePlace(c::CaseAccess::ShareBound, ..)) {
-                                let slot = p
-                                    .slots
-                                    .iter()
-                                    .position(|(name, _)| name == n)
-                                    .expect("declared payload slot");
-                                if !p.projection_slots.contains(&slot) {
-                                    p.projection_slots.push(slot);
-                                }
+                                p.mark_projection(n);
                             }
                         }
                         slots(program, p, &a.body)?;
@@ -796,6 +805,16 @@ impl Plan {
         // Instances clone only the signature, never the shared source body.
         plan.definition.body = None;
         Ok(plan)
+    }
+    fn mark_projection(&mut self, name: &str) {
+        let slot = self
+            .slots
+            .iter()
+            .position(|(n, _)| n == name)
+            .expect("projection slot was declared");
+        if !self.projection_slots.contains(&slot) {
+            self.projection_slots.push(slot);
+        }
     }
     fn operand_type(&self, program: &c::Program, o: &c::Operand) -> Result<c::Ty> {
         let p = match o {
@@ -972,6 +991,35 @@ impl Plan {
                 roots_place(source, &mut roots);
                 self.operation(c::Stmt::Hold(capture, c::Mode::Shr, source.clone()), roots)?
             }
+            c::Stmt::Hold(name, mode, source @ (c::Place::Loc(_) | c::Place::Field(..))) => {
+                let slot = |name: &str| {
+                    self.slots
+                        .iter()
+                        .position(|(n, _)| n == name)
+                        .ok_or_else(|| err(format!("missing dictionary hold slot {name}")))
+                };
+                let destination = slot(name)?;
+                let parent = slot(source.root())?;
+                let field = match source {
+                    c::Place::Loc(_) => {
+                        return Ok(Control::AliasSlot {
+                            destination,
+                            source: parent,
+                        });
+                    }
+                    c::Place::Field(_, field) => field,
+                    _ => unreachable!(),
+                };
+                let place = c::Place::Field("r1".into(), field.clone());
+                let op = self.operations.len();
+                self.operations.push(Operation {
+                    roots: vec![destination, parent],
+                    modes: vec![c::Mode::Mut, *mode],
+                    body: c::Stmt::Hold("$held place".into(), *mode, place),
+                    projected_outputs: Some(ProjectionOutputs::Hold(0)),
+                });
+                Control::Operation(op)
+            }
             c::Stmt::HoldCallInstance(name, _, args, _, _) => {
                 let reference = match args.as_slice() {
                     [c::Arg::Val(reference)] => reference.clone(),
@@ -1132,7 +1180,7 @@ impl Plan {
                     roots,
                     modes,
                     body,
-                    projected_outputs,
+                    projected_outputs: projected_outputs.map(ProjectionOutputs::Case),
                 });
                 Control::Block(vec![
                     Control::Operation(op),
@@ -1755,6 +1803,13 @@ impl Runtime<'_> {
                 ss.iter()
                     .map(|s| self.control(plan, f, s, loops, next_loop))
                     .collect::<Result<_>>()?,
+            ),
+            Control::AliasSlot {
+                destination,
+                source,
+            } => Stmt::Assign(
+                Place::Field(LocalId(0), *destination),
+                Value::Use(Operand::Read(Place::Field(LocalId(0), *source))),
             ),
             Control::RestoreSlot(home) => Stmt::Assign(
                 Place::Field(LocalId(0), plan.projection_slots[*home]),

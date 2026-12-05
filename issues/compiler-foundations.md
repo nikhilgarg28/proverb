@@ -622,3 +622,9 @@ A failed guard releases the borrow and preserves writes to a disjoint
 sibling. Exclusive field models, projected temporaries and index bindings
 remain open. A source proof in a catch-all copied below multiple guarded
 literal branches still needs a common proof context at the join.
+
+Generic development bodies can now hold whole locals and record fields by
+address. Shared reads and exclusive writes run through nested reborrows,
+including an aggregate field and a zero-sized field. Specialization and
+dictionary calls both execute the typed generic field-read certificate.
+This covers local and field places; general indexed holds remain open.
