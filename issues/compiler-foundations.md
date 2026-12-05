@@ -654,3 +654,11 @@ an exclusive hold of a sibling. Each release ends exactly that reader.
 Generic copies through the views preserve the selected field's model; drops
 and lexical ends of replaced temporaries are checked. Holding a reader over
 a conflicting field write rejects.
+
+A returning scalar match now emits the common suffix of its guarded
+candidate lists once. An earlier selected arm returns directly; failing
+guards meet before the shared suffix. This removes duplicate proof markers
+from returning integer, character and Boolean catch-all arms, preserves
+guard effects, and rejects facts available on just one incoming path.
+Matches that assign a result and continue, enum paths, and common arms
+outside the suffix still need general proof-site handling.
