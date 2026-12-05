@@ -542,6 +542,13 @@ fn standard_aggregates_keep_generic_field_types_across_both_profiles() {
 }
 
 #[test]
+fn a_failed_guard_keeps_outer_writes_and_discards_mutations_to_its_binding() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/guard-binding-isolation.prvb"
+    ));
+}
+
+#[test]
 fn nested_constructor_tests_preserve_guard_order() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/nested-constructor-match.prvb"

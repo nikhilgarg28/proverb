@@ -8,6 +8,20 @@ pub(super) struct Candidate<'a> {
     pub(super) body: Node<'a>,
 }
 
+#[derive(Clone)]
+pub(super) enum GuardBinding {
+    Copy {
+        local: String,
+        slot: String,
+        ty: CTy,
+    },
+    Inspect {
+        slot: String,
+        name: String,
+        at: Span,
+    },
+}
+
 struct LiteralCase<'a> {
     literal: Operand,
     branch: Vec<Candidate<'a>>,
@@ -262,8 +276,53 @@ impl<'a> Lw<'a> {
         };
         self.open();
         let ended = if let Some(guard) = arm.guard {
-            // Fork after evaluating the guard so that both outcomes inherit its effects.
+            // A failed guard leaves effects on outer places, but the next
+            // pattern starts from the original captured payload.
+            let first_hold = self.aliases.len();
+            let mut holds = 0;
+            if let Some(bindings) = self.guard_bindings.get(&guard.index()).cloned() {
+                for binding in bindings {
+                    match binding {
+                        GuardBinding::Inspect { slot, name, at } => {
+                            let core = self.fresh_name();
+                            let place = Place::Loc(slot);
+                            self.emit(Stmt::Hold(
+                                core.clone(),
+                                proverb_core::Mode::Shr,
+                                place.clone(),
+                            ));
+                            self.aliases.push(Alias {
+                                core,
+                                place,
+                                mode: Mode::Shr,
+                                depth: self.scopes.len(),
+                                shown: name.clone(),
+                                name,
+                                at,
+                                lifetime: None,
+                                temporary: false,
+                                guard_binding: true,
+                            });
+                            holds += 1;
+                        }
+                        GuardBinding::Copy { local, slot, ty } => {
+                            self.emit(Stmt::Var(local.clone(), ty));
+                            self.emit(Stmt::Assign(
+                                Place::Loc(local.clone()),
+                                RVal::Use(Operand::Copy(Place::Loc(slot))),
+                            ));
+                            self.scopes.last_mut().expect("candidate scope").push(local);
+                        }
+                    }
+                }
+            }
             let test = self.operand(guard)?;
+            // The subject belongs to the selected arm once its guard passes.
+            // Normal scope cleanup also releases these holds on an early exit.
+            for index in (first_hold..first_hold + holds).rev() {
+                self.release_alias(index, guard.span(), false)?;
+                self.aliases.remove(index);
+            }
             self.settle();
             let before = self.deferred.clone();
             let opened = self.opened.clone();

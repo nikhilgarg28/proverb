@@ -5422,3 +5422,25 @@ fn a_nested_value_binding_needs_the_actual_payload_and_copy_evidence() {
     let (_, diagnostic) = elaborate(&format!("{inner}\n{}", &source[start..end]));
     assert!(diagnostic.contains("nested non-Copy enum"), "{diagnostic}");
 }
+
+#[test]
+fn guarded_payloads_retain_their_match_time_identity() {
+    let source = include_str!("guard-binding-isolation.prvb");
+    let (_, diagnostics) = elaborate(&source.replace(
+        "visited = true;",
+        "prove(x === Reading::Value(n)) by before; visited = true;",
+    ));
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+    for source in [
+        source.replace("ready(&s)", "{ s = Sample::Value(7); false }"),
+        source
+            .replace("s: &Sample", "s: Sample")
+            .replace("ready(&s)", "ready(s)"),
+    ] {
+        let (_, diagnostics) = elaborate(&source);
+        assert!(
+            diagnostics.contains("changing or moving a non-Copy payload in a match guard"),
+            "{diagnostics}"
+        );
+    }
+}

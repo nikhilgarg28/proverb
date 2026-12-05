@@ -146,7 +146,7 @@ impl<'a> Lw<'a> {
             .collect()
     }
 
-    fn name_payload(&mut self, pat: Node<'_>, slot: &str) -> R<()> {
+    fn name_payload(&mut self, pat: Node<'_>, slot: &str, guard: Option<Node<'_>>) -> R<()> {
         let name = crate::pattern_binding(self.resolved, self.file, pat).ok_or_else(|| {
             ny(
                 pat.span(),
@@ -154,6 +154,42 @@ impl<'a> Lw<'a> {
                 "a nested constant or constructor pattern",
             )
         })?;
+        if let Some(guard) = guard {
+            let uses = &self.resolved.files[self.file.0 as usize].uses;
+            let start = uses.partition_point(|u| u.at < guard.index());
+            let used_in_guard = uses[start..]
+                .iter()
+                .take_while(|u| u.at < guard.end_index())
+                .any(|u| matches!(u.def, Def::Local(local) if local.decl == name.index()));
+            if used_in_guard {
+                let ty = self
+                    .body
+                    .locals
+                    .get(&name.index())
+                    .ok_or_else(|| ny(pat.span(), "here", "this guarded binding's type"))?
+                    .ty;
+                if !self.tys.copy(ty) {
+                    self.guard_bindings.entry(guard.index()).or_default().push(
+                        match_arms::GuardBinding::Inspect {
+                            slot: slot.to_owned(),
+                            name: name.text(self.text).to_owned(),
+                            at: name.span(),
+                        },
+                    );
+                } else if pat.child(K::Mut).is_some() {
+                    let ty = self.core_ty(ty, pat.span())?;
+                    let local = self.declare(name.index(), name.text(self.text));
+                    self.guard_bindings.entry(guard.index()).or_default().push(
+                        match_arms::GuardBinding::Copy {
+                            local,
+                            slot: slot.to_owned(),
+                            ty,
+                        },
+                    );
+                    return Ok(());
+                }
+            }
+        }
         self.names.insert(name.index(), slot.to_owned());
         self.shown
             .insert(slot.to_owned(), name.text(self.text).into());
@@ -167,6 +203,7 @@ impl<'a> Lw<'a> {
         inner: &mut TagBranches<'a>,
         tag: usize,
         pat: Node<'_>,
+        guard: Option<Node<'_>>,
         field_ty: Ty,
         arguments: proverb_types::List,
     ) -> R<()> {
@@ -199,7 +236,7 @@ impl<'a> Lw<'a> {
         for (field, slot) in fields().zip(slots) {
             match field.kind() {
                 K::WildPat => {}
-                K::IdentPat if field.child(K::Mut).is_none() => self.name_payload(field, slot)?,
+                K::IdentPat => self.name_payload(field, slot, guard)?,
                 _ => return Err(ny(field.span(), "here", "this nested payload pattern")),
             }
         }
@@ -303,6 +340,7 @@ impl<'a> Lw<'a> {
                                 path.inner.as_mut().expect("nested tag split"),
                                 index,
                                 pat,
+                                guard,
                                 variant.payload[field],
                                 arguments,
                             )?;
@@ -312,7 +350,7 @@ impl<'a> Lw<'a> {
 
                         match pat.kind() {
                             K::WildPat => {}
-                            K::IdentPat => self.name_payload(pat, &path.binds[field])?,
+                            K::IdentPat => self.name_payload(pat, &path.binds[field], guard)?,
                             _ => {
                                 return Err(ny(
                                     pat.span(),

@@ -390,6 +390,8 @@ struct Lw<'a> {
     loops: Vec<(String, usize)>,
     /// the core name of each local, by its declaring token
     names: HashMap<u32, String>,
+    /// Arm-local copies and shared holds introduced when their guard is reached.
+    guard_bindings: HashMap<u32, Vec<match_arms::GuardBinding>>,
     taken: FastSet<String>,
     next: u32,
     /// each local declared with no value: whether it has one yet, on the
@@ -446,6 +448,7 @@ struct Alias {
     at: Span,
     lifetime: Option<LifetimeScope>,
     temporary: bool,
+    guard_binding: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -697,6 +700,7 @@ pub(crate) fn function(
         scopes: vec![Vec::new()],
         loops: Vec::new(),
         names: HashMap::default(),
+        guard_bindings: HashMap::default(),
         taken: crate::logical_parameters(&f.generics).into_iter().collect(),
         next: 0,
         deferred: HashMap::default(),
@@ -1230,6 +1234,13 @@ impl<'a> Lw<'a> {
                 continue;
             }
             if a.mode == Mode::Mut || kind == Use::Change {
+                if a.guard_binding {
+                    return Err(ny(
+                        at,
+                        "the payload is needed if this guard fails",
+                        "changing or moving a non-Copy payload in a match guard",
+                    ));
+                }
                 let used = &self.text[at.start as usize..at.end as usize];
                 return Err(Box::new(crate::codes::overlaps_alias(
                     used,
@@ -1373,6 +1384,7 @@ impl<'a> Lw<'a> {
             at: init.span(),
             lifetime: None,
             temporary: false,
+            guard_binding: false,
         });
         Ok(())
     }
@@ -1439,6 +1451,7 @@ impl<'a> Lw<'a> {
             at: expression.span(),
             lifetime: None,
             temporary: false,
+            guard_binding: false,
         });
         Ok(())
     }
@@ -1513,6 +1526,7 @@ impl<'a> Lw<'a> {
                 at: statement.span(),
                 lifetime: None,
                 temporary: false,
+                guard_binding: false,
             });
             held = Place::Loc(parent);
         }
@@ -1556,6 +1570,7 @@ impl<'a> Lw<'a> {
                 exit,
             }),
             temporary: false,
+            guard_binding: false,
         });
         Ok(())
     }
