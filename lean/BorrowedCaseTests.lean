@@ -82,21 +82,27 @@ A later guard can replace the parent without changing which tag was observed. -/
 private def releaseAfterTag : IO Unit := do
   let leaf := Ty.named "Signal"
   let envelope := Ty.named "Envelope"
-  let program (release : Bool) : Program := Id.run do
+  let program (release : Bool) (exclusive := false) : Program := Id.run do
+    let finish := if exclusive then [Stmt.release "outer"] else []
     let branch (answer : Nat) := blk <|
-      (if release then [Stmt.release "sibling", .release "slot"] else [.release "slot"]) ++
+      (if release then [Stmt.release "sibling", .release "slot"] else [.release "slot"]) ++ finish ++
       [.drop (.loc "envelope"), .assign (.loc "envelope") (.enum "Envelope" "Empty" []), .ret (.nat answer) []]
     let inner := Stmt.casePlace .shr (.loc "slot")
       (.cons "On" [] (branch 42) (.cons "Off" [] (branch 7) .nil))
-    return { (prog u32 [letv "inside" leaf (.enum "Signal" "On" []),
-        letv "envelope" envelope (.enum "Envelope" "Packet" [mv "inside", .nat 3]),
-        .casePlace .shareBound (.loc "envelope")
-          (.cons "Packet" ["slot", "sibling"] inner (.cons "Empty" [] (.ret (.nat 0) []) .nil))])
+    let parent := if exclusive then "outer" else "envelope"
+    let capture := Stmt.casePlace .shareBound (.loc parent)
+      (.cons "Packet" ["slot", "sibling"] inner (.cons "Empty" [] (blk (finish ++ [.ret (.nat 0) []])) .nil))
+    return { (prog u32 ([letv "inside" leaf (.enum "Signal" "On" []),
+        letv "envelope" envelope (.enum "Envelope" "Packet" [mv "inside", .nat 3])] ++
+        (if exclusive then [Stmt.hold "outer" .mut (.loc "envelope")] else []) ++ [capture]))
       with enums := [{name := "Signal", plain := true, variants := [("On", []), ("Off", [])]},
         {name := "Envelope", plain := true, variants := [("Packet", [leaf, u32]), ("Empty", [])]}] }
   let good := program true
   unless (checkProgram good).isOk && runMain good == .returned "42" do
     throw (IO.userError s!"tag capture and release: {repr (checkProgram good)}")
+  let mutable := program true true
+  unless (checkProgram mutable).isOk && runMain mutable == .returned "42" do
+    throw (IO.userError s!"capturing through an exclusive hold: {repr (checkProgram mutable)}")
   rejected "a sibling projection still keeps the parent" (program false) "held by &"
 
 /-- Replacing an owned binding evaluates the replacement before ending the

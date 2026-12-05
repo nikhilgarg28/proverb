@@ -4530,13 +4530,29 @@ impl<'a> Lw<'a> {
                 Mode::Shr
             };
             let place = self.borrowed_argument_place(subject, mode)?;
-            return self.ordered_enum_match(
-                e,
-                match_enum::Subject::Borrow(mode, place),
-                (id, arguments),
-                dst,
-                returning,
-            );
+            let source = if scrut.kind() == K::RefExpr
+                && arms().any(|arm| self.nested_tag_arm(arm))
+                && arms().all(|arm| self.nonbinding_arm(arm))
+            {
+                // Tag inspection releases its temporary projections before
+                // user code. Core must still check an explicit exclusive borrow.
+                if mode == Mode::Mut {
+                    let hold = self.fresh_name();
+                    self.emit(Stmt::Hold(hold.clone(), proverb_core::Mode::Mut, place));
+                    match_enum::Subject::InspectTags {
+                        place: Place::Loc(hold.clone()),
+                        holds: vec![hold],
+                    }
+                } else {
+                    match_enum::Subject::InspectTags {
+                        place,
+                        holds: vec![],
+                    }
+                }
+            } else {
+                match_enum::Subject::Borrow(mode, place)
+            };
+            return self.ordered_enum_match(e, source, (id, arguments), dst, returning);
         }
         let nested = arms().any(|arm| self.nested_tag_arm(arm));
         if nested && place && !self.tys.copy(sty) {

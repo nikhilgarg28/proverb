@@ -577,3 +577,10 @@ linear value. The nested-match fixture consumes and restores a local in a
 failed guard. Rust and Lean reject abandoning the previous owner's contents.
 A rejection first found at Core admission can still surface as P0900 in the
 build driver; mapping that rejection to the source assignment remains open.
+
+Nested tag-only enum patterns also work on explicit shared and mutable
+scrutinees. The mutable form acquires an exclusive hold on the source
+place. Both forms release their temporary holds before a guard can replace
+the owner. Shared matches can bind the nested constructor equation. Named
+proofs on this mutable path still require typed proof planning for the
+exclusive hold and release. Mutable payload bindings remain open.
