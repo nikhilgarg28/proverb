@@ -48,7 +48,7 @@ gen-trait/interface-keyword.reject.prvb:4 P0017: reported
 life-lend/captured-model.reject.prvb:11 P0312: reported
 logic-facts/negated-condition-after-break.reject.prvb:8 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 logic-fn/create-is-not-a-term.reject.prvb:8 P0230: not yet: this logical witness receiver
-logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: not yet: this part of a proposition
+logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: not yet: this runtime snapshot type
 logic-kept/kept-fact-not-reassigned.reject.prvb:10 P0313: not yet: this runtime body in a typed postcondition
 logic-prop/witness-leaves-proof.reject.prvb:11 P0232: not yet: arguments on this logical type or value
 mem-alloc/free-interior.reject.prvb:9 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums

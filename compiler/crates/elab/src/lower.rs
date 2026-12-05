@@ -1393,25 +1393,43 @@ impl<'a> Lw<'a> {
                 ));
             }
         }
+        self.emit_place_hold(
+            core,
+            place,
+            mode,
+            name_tok.text(self.text),
+            inner,
+            init.span(),
+        );
+        Ok(())
+    }
+
+    fn emit_place_hold(
+        &mut self,
+        core: String,
+        place: Place,
+        mode: Mode,
+        name: &str,
+        origin: Node<'a>,
+        at: Span,
+    ) {
         let core_mode = match mode {
             Mode::Mut => proverb_core::Mode::Mut,
             _ => proverb_core::Mode::Shr,
         };
         self.emit(Stmt::Hold(core.clone(), core_mode, place.clone()));
-        let shown = self.text[inner.span().start as usize..inner.span().end as usize].to_string();
         self.aliases.push(Alias {
             core,
             place,
             mode,
             depth: self.scopes.len(),
-            name: name_tok.text(self.text).to_string(),
-            shown,
-            at: init.span(),
+            name: name.to_owned(),
+            shown: origin.text(self.text).to_owned(),
+            at,
             lifetime: None,
             temporary: false,
             guard_binding: false,
         });
-        Ok(())
     }
 
     fn reference_accessor(
@@ -1857,6 +1875,21 @@ impl<'a> Lw<'a> {
                     .ok_or_else(|| ny(e.span(), "here", "a field of a tuple"))?;
                 match self.place(base)? {
                     Place::Loc(x) => Ok(Place::Field(x, field.text(self.text).to_string())),
+                    parent @ Place::Field(..) if self.held_by_shared(&parent).is_some() => {
+                        // Core fields start at a local. Reborrow the intermediate
+                        // field from its already-shared root without copying it.
+                        self.check_use(&parent, Use::Read, base.span())?;
+                        let alias = self.fresh_name();
+                        self.emit_place_hold(
+                            alias.clone(),
+                            parent,
+                            Mode::Shr,
+                            base.text(self.text),
+                            base,
+                            base.span(),
+                        );
+                        Ok(Place::Field(alias, field.text(self.text).to_owned()))
+                    }
                     _ => Err(ny(e.span(), "a field of a field", "a field of a field")),
                 }
             }

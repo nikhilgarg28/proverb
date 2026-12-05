@@ -554,6 +554,17 @@ fn nested_field_reborrows_update_the_original_storage_across_a_call() {
 }
 
 #[test]
+fn generic_accessor_projections_dispatch_on_the_original_enum() {
+    let nested = include_str!("../../elab/tests/shared-nested-projection.prvb");
+    assert_source_returns_42(nested);
+    let direct = nested
+        .replace("Ref<k, Envelope<T>>", "Ref<k, Packet<T>>")
+        .replace("r.deref().packet.slot", "r.deref().slot")
+        .replace("e.lend()", "e.packet.lend()");
+    assert_source_returns_42(&direct);
+}
+
+#[test]
 fn shared_payloads_keep_the_original_linear_value_across_guards_and_generic_calls() {
     assert_source_returns_42(include_str!("../../elab/tests/shared-payload.prvb"));
 }

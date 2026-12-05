@@ -19,6 +19,16 @@ def run : IO Unit := do
     .var "answer" (.int 32),.assign (.loc "answer") (.call "identity" [.val (.move (.loc "n"))] [] []),
     .var "later" (.int 32),.assign (.loc "later") (.use (.nat 7)),.ret (.move (.loc "answer")) []])}
   let declarations : Program := {fns := [identity,caller]}
+  let borrowArgs := [Arg.shr (.field "record" "slot")]
+  let permissions := [LArg.shr "alive"]
+  let target := CallTarget.function "view" [.param "T"] [.var "key"]
+  for hold in [Stmt.holdCall "alias" "view" borrowArgs permissions ["fact"],
+               Stmt.holdCallInstance "alias" target borrowArgs permissions ["fact"]] do
+    let source := {caller with body := some hold}
+    let encoded ← checked (Json.parse (Export.program {fns := [source]}))
+    let decoded ← checked (Reference.ProofPlan.decodeProgram encoded)
+    require "accessor hold retains its target, arguments, permissions and result bindings"
+      ((decoded.fns.head? >>= (·.body)).map Export.stmt == some (Export.stmt hold))
   for bits in [32, 64] do
     let size := Ty.targetInt bits false
     let length : FnDecl := {name := "length", params := [], ret := size, body := some (blk [
