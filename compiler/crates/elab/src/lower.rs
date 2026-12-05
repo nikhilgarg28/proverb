@@ -38,8 +38,14 @@ pub(crate) use proof_sites::Markers as SourceMarkers;
 /// Erased source statements are checked at the boundary where runtime lowering
 /// encountered them. This map is private compiler data, not core evidence.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) enum PatternNames {
+    Cases(Vec<(String, u32)>),
+    ScalarEquality(Vec<u32>),
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ProofEvent {
-    MatchNames(Vec<(String, u32)>),
+    MatchNames(PatternNames),
     Statement(u32),
     Export {
         statement: u32,
@@ -75,7 +81,7 @@ pub(crate) struct ProofSites {
         proverb_core::typed_postcondition::control::Boundary,
         ProofEvent,
     )>,
-    pub match_names: BTreeMap<Vec<usize>, Vec<(String, u32)>>,
+    pub match_names: BTreeMap<Vec<usize>, PatternNames>,
     pub locals: HashMap<u32, String>,
     pub origins: Vec<(std::ops::Range<usize>, Span)>,
 }
@@ -1939,35 +1945,7 @@ impl<'a> Lw<'a> {
                 let Kind::Int(t) = self.tys.kind(self.ty_of(e)?) else {
                     return Err(ny(e.span(), "here", "this integer type"));
                 };
-                let text: String = tok.text(self.text).chars().filter(|c| *c != '_').collect();
-                let digits = text.trim_end_matches(t.name());
-                let (radix, digits) = if let Some(d) = digits.strip_prefix("0x") {
-                    (16, d)
-                } else if let Some(d) = digits.strip_prefix("0o") {
-                    (8, d)
-                } else if let Some(d) = digits.strip_prefix("0b") {
-                    (2, d)
-                } else {
-                    (10, digits)
-                };
-                let n = u128::from_str_radix(digits, radix)
-                    .map_err(|_| ny(e.span(), "here", "this integer literal"))?;
-                if t == IntTy::U32 {
-                    Ok(Operand::Nat(n.try_into().map_err(|_| {
-                        ny(e.span(), "here", "this integer literal")
-                    })?))
-                } else {
-                    let constructor = if matches!(t, IntTy::Usize | IntTy::Isize) {
-                        Operand::TargetInteger
-                    } else {
-                        Operand::Integer
-                    };
-                    Ok(constructor(
-                        t.bits(self.checked.sigs.target),
-                        t.signed(),
-                        n.to_string(),
-                    ))
-                }
+                self.integer_literal_operand(tok, t, false)
             }
             _ => Err(ny(
                 e.span(),
@@ -2152,6 +2130,41 @@ impl<'a> Lw<'a> {
             raw.to_string(),
         );
         Ok(RVal::Unary(proverb_core::UnaryOp::FloatFromBits, operand))
+    }
+
+    fn integer_literal_operand(&self, tok: Node<'_>, t: IntTy, negative: bool) -> R<Operand> {
+        let text: String = tok.text(self.text).chars().filter(|c| *c != '_').collect();
+        let digits = text.trim_end_matches(t.name());
+        let (radix, digits) = if let Some(d) = digits.strip_prefix("0x") {
+            (16, d)
+        } else if let Some(d) = digits.strip_prefix("0o") {
+            (8, d)
+        } else if let Some(d) = digits.strip_prefix("0b") {
+            (2, d)
+        } else {
+            (10, digits)
+        };
+        let n = u128::from_str_radix(digits, radix)
+            .map_err(|_| ny(tok.span(), "here", "this integer literal"))?;
+
+        if t == IntTy::U32 {
+            let value =
+                u32::try_from(n).map_err(|_| ny(tok.span(), "out of range", "this u32 literal"))?;
+            if negative {
+                return Err(ny(
+                    tok.span(),
+                    "unsigned type",
+                    "this negative integer literal",
+                ));
+            }
+            return Ok(Operand::Nat(u64::from(value)));
+        }
+        let value = if negative && n != 0 {
+            format!("-{n}")
+        } else {
+            n.to_string()
+        };
+        Ok(self.integer_operand(t, value))
     }
 
     fn integer_operand(&self, ty: IntTy, value: String) -> Operand {
@@ -4326,6 +4339,9 @@ impl<'a> Lw<'a> {
         if self.tys.kind(sty) == Kind::Bool {
             return self.bool_match(e, scrut, dst, returning);
         }
+        if matches!(self.tys.kind(sty), Kind::Int(_) | Kind::Char) {
+            return self.scalar_match(e, scrut, sty, dst, returning);
+        }
         let Kind::Adt(id, _) = self.tys.kind(sty) else {
             return Err(ny(
                 scrut.span(),
@@ -4510,7 +4526,10 @@ impl<'a> Lw<'a> {
                 arm.body = Stmt::Block(vec![marker, std::mem::replace(&mut arm.body, Stmt::Skip)]);
             }
             if !names_by_variant.is_empty() {
-                self.proof_event(ProofEvent::MatchNames(names_by_variant), e.span())?;
+                self.proof_event(
+                    ProofEvent::MatchNames(PatternNames::Cases(names_by_variant)),
+                    e.span(),
+                )?;
             }
             self.emit(Stmt::CaseE(o, arms));
             if continuing {

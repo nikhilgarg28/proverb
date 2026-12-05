@@ -4483,3 +4483,28 @@ fn loops_check_mutable_finals_and_count_mutable_calls_as_backedge_writes() {
         assert!(diagnostics.contains("P0312"), "{diagnostics}");
     }
 }
+
+#[test]
+fn integer_pattern_proofs_use_the_matched_value_and_the_observed_outcome() {
+    let source = include_str!("scalar-match.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for (before, after) in [
+        ("n === 7) by hit", "n === 8) by hit"),
+        ("n = 9; false", "n = 9; prove(n === 7) by before; false"),
+        ("(n === 7) ==> False", "(n === 8) ==> False"),
+        ("let min: i8 = -128i8", "let min: i8 = 127i8"),
+        ("n === 18446744073709551615", "n === 18446744073709551614"),
+    ] {
+        let changed = source.replace(before, after);
+        assert_ne!(source, changed);
+        let (_, diagnostics) = elaborate(&changed);
+        let expected = if before.contains("==>") {
+            "P0312"
+        } else {
+            "P0200"
+        };
+        assert!(diagnostics.contains(expected), "{after}: {diagnostics}");
+    }
+}

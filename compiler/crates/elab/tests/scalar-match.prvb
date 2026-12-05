@@ -1,0 +1,27 @@
+use std::logical::False;
+
+fn choose(mut n: u32) -> u32 {
+    match n {
+        before: 7 if { prove(n === 7) by before; n = 9; false } => 1,
+        9 => 2,
+        0x7 if n == 9 => 42,
+        _ => 3
+    }
+}
+fn justified(n: u32) -> u32 {
+    match n {
+        hit: 7 => { prove(n === 7) by hit; 42 },
+        _ => { prove((n === 7) ==> False); 0 }
+    }
+}
+fn character(c: char) -> u32 { match c { 'λ' => 42, _ => 0 } }
+fn signed(n: i8) -> u32 {
+    let min: i8 = -128i8;
+    match n { h: -128i8 => { prove(n === min) by h; 42 }, _ => 0 }
+}
+fn wide(n: u64) -> u32 {
+    match n { h: 0xffff_ffff_ffff_ffffu64 => { prove(n === 18446744073709551615) by h; 42 }, _ => 0 }
+}
+fn main() -> u32 {
+    if choose(7) == 42 && justified(7) == 42 && character('λ') == 42 && wide(18446744073709551615u64) == 42 { signed(-128i8) } else { 0 }
+}

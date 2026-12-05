@@ -47,6 +47,7 @@ private partial def legacy (j : Json) : Except String Proverb.Term := do
 private partial def ty (j : Json) : Except String Ty := do
   match ← tag j with
   | ("Bool",_) => return .bool
+  | ("Char",_) => return .char
   | ("Unit",_) => return .unit
   | ("Int",v) => return .int (← v.getNat?)
   | ("SInt",v) => return .sint (← v.getNat?)
@@ -105,6 +106,7 @@ private def operand (j : Json) : Except String Operand := do
   | ("Copy",v) => return .copy (← place v)
   | ("Move",v) => return .move (← place v)
   | ("Nat",v) => return .nat (← v.getNat?)
+  | ("Char",v) => return .char (← v.getNat?)
   | ("Bool",v) => return .bool (← v.getBool?)
   | ("Unit",_) => return .unit
   | ("Integer",v) | ("TargetInteger",v) =>

@@ -8,6 +8,12 @@ pub(super) struct Candidate<'a> {
     pub(super) body: Node<'a>,
 }
 
+struct LiteralCase<'a> {
+    literal: Operand,
+    branch: Vec<Candidate<'a>>,
+    proof_names: Vec<u32>,
+}
+
 impl<'a> Lw<'a> {
     pub(super) fn bool_match(
         &mut self,
@@ -84,9 +90,143 @@ impl<'a> Lw<'a> {
         let (no, no_ended) = self.guarded_candidates(no, dst, returning, expr.span())?;
         self.join_match_paths(yes_state, yes_open, yes_ended, no_ended, expr.span())?;
         if !names.is_empty() {
-            self.proof_event(ProofEvent::MatchNames(names), expr.span())?;
+            self.proof_event(
+                ProofEvent::MatchNames(PatternNames::Cases(names)),
+                expr.span(),
+            )?;
         }
         self.emit_conditional(test, yes, no, !yes_ended || !no_ended, expr.span())
+    }
+
+    pub(super) fn scalar_match(
+        &mut self,
+        expr: Node<'a>,
+        scrutinee: Node<'a>,
+        ty: Ty,
+        dst: Option<Place>,
+        returning: bool,
+    ) -> R<()> {
+        // Each distinct literal has its own ordered sequence of guards. A
+        // wildcard joins every unfinished sequence, including the fallback.
+        let mut cases: Vec<LiteralCase<'a>> = Vec::new();
+        let mut fallback = Vec::new();
+        let open = |branch: &[Candidate<'a>]| branch.last().is_none_or(|arm| arm.guard.is_some());
+        for arm in expr.children().filter(|node| node.kind() == K::MatchArm) {
+            let pattern = arm
+                .children()
+                .find(|n| !n.is_token() && !is_expr_kind(n.kind()))
+                .ok_or_else(|| ny(arm.span(), "here", "this scalar pattern"))?;
+            if !open(&fallback) {
+                reject_unvisited_proofs(self.resolved, self.checked, self.body, self.file, &[arm])?;
+                continue;
+            }
+            let name = arm.child(K::Ident).map(|n| n.index());
+            let parts = exprs(arm);
+            let candidate = match parts.as_slice() {
+                [body] => Candidate {
+                    guard: None,
+                    body: *body,
+                },
+                [guard, body] => Candidate {
+                    guard: Some(*guard),
+                    body: *body,
+                },
+                _ => return Err(ny(arm.span(), "here", "this scalar arm")),
+            };
+            if pattern.kind() == K::WildPat {
+                if name.is_some() {
+                    return Err(ny(
+                        pattern.span(),
+                        "here",
+                        "a named proof on a wildcard scalar arm",
+                    ));
+                }
+                for case in &mut cases {
+                    if open(&case.branch) {
+                        case.branch.push(candidate);
+                    }
+                }
+                fallback.push(candidate);
+                continue;
+            }
+            let literal = match (pattern.kind(), self.tys.kind(ty), pattern.child(K::Int)) {
+                (K::LitPat, Kind::Int(t), Some(token)) => {
+                    self.integer_literal_operand(token, t, pattern.child(K::Minus).is_some())?
+                }
+                (K::LitPat, _, _) if pattern.child(K::Char).is_some() => self.literal(pattern)?,
+                _ => return Err(ny(pattern.span(), "here", "this scalar pattern")),
+            };
+            if let Some(case) = cases.iter_mut().find(|case| case.literal == literal) {
+                if open(&case.branch) {
+                    case.branch.push(candidate);
+                    case.proof_names.extend(name);
+                } else {
+                    reject_unvisited_proofs(
+                        self.resolved,
+                        self.checked,
+                        self.body,
+                        self.file,
+                        &[arm],
+                    )?;
+                }
+            } else {
+                let mut branch = fallback.clone();
+                branch.push(candidate);
+                cases.push(LiteralCase {
+                    literal,
+                    branch,
+                    proof_names: name.into_iter().collect(),
+                });
+            }
+        }
+        let input = self.operand(scrutinee)?;
+        let saved = self.temp(self.core_ty(ty, scrutinee.span())?);
+        self.emit(Stmt::Assign(Place::Loc(saved.clone()), RVal::Use(input)));
+        self.settle();
+        let (body, _) =
+            self.scalar_cases(&saved, &cases, &fallback, dst, returning, expr.span())?;
+        self.emit(body);
+        Ok(())
+    }
+
+    fn scalar_cases(
+        &mut self,
+        saved: &str,
+        cases: &[LiteralCase<'a>],
+        fallback: &[Candidate<'a>],
+        dst: Option<Place>,
+        returning: bool,
+        at: Span,
+    ) -> R<(Stmt, bool)> {
+        let Some((case, rest)) = cases.split_first() else {
+            return self.guarded_candidates(fallback, dst, returning, at);
+        };
+        self.open();
+        let test = Place::Loc(self.temp(CTy::Bool));
+        self.emit(Stmt::Assign(
+            test.clone(),
+            RVal::Prim(
+                "eq".into(),
+                Operand::Copy(Place::Loc(saved.into())),
+                case.literal.clone(),
+            ),
+        ));
+        let before = self.deferred.clone();
+        let opened = self.opened.clone();
+        let (yes, yes_ended) = self.guarded_candidates(&case.branch, dst.clone(), returning, at)?;
+        let yes_state = std::mem::replace(&mut self.deferred, before);
+        let yes_open = std::mem::replace(&mut self.opened, opened);
+        let (no, no_ended) = self.scalar_cases(saved, rest, fallback, dst, returning, at)?;
+        self.join_match_paths(yes_state, yes_open, yes_ended, no_ended, at)?;
+        let ended = yes_ended && no_ended;
+        if !case.proof_names.is_empty() {
+            self.proof_event(
+                ProofEvent::MatchNames(PatternNames::ScalarEquality(case.proof_names.clone())),
+                at,
+            )?;
+        }
+        self.emit_conditional(Operand::Move(test), yes, no, !ended, at)?;
+        Ok((self.end_branch(ended), ended))
     }
 
     pub(super) fn guarded_candidates(
