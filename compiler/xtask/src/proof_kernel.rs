@@ -186,6 +186,7 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "generic-enum-matches.prvb",
         "named-enum-arm.prvb",
         "typed-call-requirement.prvb",
+        "generic-call-requirement.prvb",
         "guarded-bool-match.prvb",
         "guarded-enum-match.prvb",
         "generic-enum-loops.prvb",

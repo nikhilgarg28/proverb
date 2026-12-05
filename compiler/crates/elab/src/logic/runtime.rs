@@ -473,6 +473,11 @@ fn without(term: &Term, depth: u32) -> Option<Term> {
 /// This avoids demanding an aggregate model for a static contract that never
 /// observes Self. Evidence/application identities remain explicit and unchanged.
 pub(super) fn trim_unused_models(post: &mut proverb_core::TypedPostcondition) {
+    // A requirement and a guarantee share one model telescope. A parameter
+    // absent from the guarantee can still determine the caller's obligation.
+    if post.requirement.is_some() {
+        return;
+    }
     fn prune(term: &Term, count: usize) -> (Term, Vec<bool>) {
         if count == 0 {
             return (term.clone(), vec![]);
