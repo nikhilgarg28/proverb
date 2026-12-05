@@ -470,12 +470,27 @@ fn source_core_cases(root: &Path) -> Result<Vec<ComparisonCase>, String> {
             name: "True.intro".into(),
             levels: vec![],
         };
+        // This main calls a typed requirement. Whole Core admits its proof,
+        // while the arithmetic-only overlay must defer to typed source control.
+        let arithmetic_main = fixture != "generic-explicit-model.prvb";
+        if !arithmetic_main {
+            if main.typed_postcondition.is_none() {
+                return Err(format!(
+                    "{fixture}: main is missing its typed call certificate"
+                ));
+            }
+            proverb_core::check_program(&elaborated.program)
+                .map_err(|e| format!("{fixture}: valid Core rejected: {e}"))?;
+            if proverb_core::check_program(&forged).is_ok() {
+                return Err(format!("{fixture}: forged Core certificate accepted"));
+            }
+        }
         cases.push((
             elaborated.program,
             id,
             code.clone(),
             json!({"function":"main"}),
-            true,
+            arithmetic_main,
         ));
         cases.push((forged, id, code, json!({"function":"main"}), false));
     }
