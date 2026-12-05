@@ -1,5 +1,10 @@
 // Operations the library provides.
 
+use std::logical::False;
+
+// Eliminating the supplied proof leaves no returning path (logic.unreachable).
+pub fn unreachable(p: @False) -> ! { match p {} }
+
 // Aborts when `c` is false: a run-time test turned into a fact
 // (`ops.assert`).
 pub fn assert(c: bool) gives(@c) { .. }

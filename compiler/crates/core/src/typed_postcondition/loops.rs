@@ -110,7 +110,9 @@ fn effects(code: &Stmt) -> Result<Effects> {
         Stmt::Drop(Place::Loc(name)) | Stmt::End(name) => {
             writes.insert(name.clone());
         }
-        Stmt::Ret(..) => return Ok(BTreeMap::from([(Exit::Return, writes)])),
+        Stmt::EliminateFalse | Stmt::Ret(..) => {
+            return Ok(BTreeMap::from([(Exit::Return, writes)]));
+        }
         Stmt::Brk(label) => return Ok(BTreeMap::from([(Exit::Break(label.clone()), writes)])),
         Stmt::Cont(label) => return Ok(BTreeMap::from([(Exit::Continue(label.clone()), writes)])),
         Stmt::Block(code) => {
@@ -536,6 +538,7 @@ fn walk<'a>(
                 state.locals.remove(name);
                 state.order.retain(|n| n != name);
             }
+            Stmt::EliminateFalse => return Ok(c("False")),
             Stmt::Ret(o, permissions) if permissions.is_empty() => {
                 let ty = if *o == Operand::Unit {
                     Ty::Unit

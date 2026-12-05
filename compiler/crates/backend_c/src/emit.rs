@@ -421,6 +421,7 @@ impl Emit<'_> {
                     self.line(format!("return {};", self.operand(*o)))
                 }
             }
+            Stmt::Unreachable => self.line("PV_UNREACHABLE();"),
             Stmt::Abort => self.line("pv_abort(\"explicit abort\");"),
             Stmt::End(_) => (),
             Stmt::Assert(o) => self.line(format!(

@@ -642,6 +642,13 @@ impl Derivation<'_> {
             Stmt::End(name) => {
                 locals.remove(name);
             }
+            Stmt::EliminateFalse => {
+                let goal = c("False");
+                if TRACE {
+                    trace.as_mut().expect("trace enabled").goal(goal.clone());
+                }
+                return Ok(goal);
+            }
             Stmt::Ret(operand, permissions) if permissions.is_empty() => {
                 let goal = self.return_goal(locals, inputs, operand)?;
                 if TRACE {

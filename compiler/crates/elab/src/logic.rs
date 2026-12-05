@@ -1319,6 +1319,14 @@ impl<'a> Context<'a> {
             return Ok(checked);
         }
         match statement.kind() {
+            K::MatchExpr if statement.child(K::MatchArm).is_none() => {
+                let subject = one(statement)?;
+                let ty = c("False");
+                let witness = self.logical_value(subject, &ty, subject)?;
+                self.local_values
+                    .push((u32::MAX, witness.clone(), self.parameters.len()));
+                Ok((ty, witness))
+            }
             K::RewriteStmt => self.add_rewrite(statement),
             K::ExprStmt => {
                 let mut expression = one(statement)?;

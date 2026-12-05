@@ -106,3 +106,8 @@ entry proofs, including when there is more than one proof parameter. A direct
 call can supply a proof hole. Explicit call witnesses, trait-member proof
 parameters and runtime empty elimination still need integration. The executable
 and test launchers both reject entry signatures with an erased proof requirement.
+
+The ordinary source body of `std::ops::unreachable(p: @False) -> !` now
+eliminates its actual argument. The typed Core terminator requires a proof
+of the built-in `False` at that point, even in saved Core. A direct call can
+supply a checked proof hole. The argument erases in both build profiles.

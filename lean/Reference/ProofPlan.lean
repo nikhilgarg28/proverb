@@ -154,6 +154,7 @@ private partial def statement (j : Json) : Except String Stmt := do
     return arms.foldr (fun (name,binds,body) rest => .cons name binds body rest) .nil
   match ← tag j with
   | ("Skip",_) => return .skip
+  | ("EliminateFalse",_) => return .eliminateFalse
   | ("Abort",_) => return .abort
   | ("Let",v) => let a ← args v 2; return .let_ (← a[0]!.getStr?) (← legacy a[1]!)
   | ("Prove",v) => return .let_ "$source proof" (← legacy v)

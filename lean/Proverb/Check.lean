@@ -1233,6 +1233,9 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
   | .ret o gives, s, a => do
       checkReturn env s o gives
       pure (none, a)
+  | .eliminateFalse, _, a =>
+      if env.fn.typedPostcondition.isSome then pure (none, a)
+      else err "elimination of False requires a checked body certificate"
   | .abort, _, a => pure (none, a)
   | .let_ _ p, s, a =>
       let q := p.substMany (localTerms s)

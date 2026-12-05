@@ -421,6 +421,7 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
     | .brk l => pure (.brk l, st)
     | .cont l => pure (.cont l, st)
     | .ret o _ => do let v ← evalOperand st o; pure (.ret v, st)
+    | .eliminateFalse => stuck "reached an elimination of False"
     | .abort => .error .abort
     | .end_ x =>
         match st.stack[st.cur]? with

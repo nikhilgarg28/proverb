@@ -1,0 +1,4 @@
+use std::logical::False;
+
+fn impossible(p: @False) -> u32 { unreachable(_) }
+fn main() -> u32 { 42 }

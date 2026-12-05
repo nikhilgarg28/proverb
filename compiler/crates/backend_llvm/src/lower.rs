@@ -647,6 +647,10 @@ impl Lower<'_> {
                 self.return_(v);
                 return false;
             }
+            Stmt::Unreachable => {
+                self.ins("unreachable");
+                return false;
+            }
             Stmt::Abort => {
                 self.abort(4);
                 return false;
