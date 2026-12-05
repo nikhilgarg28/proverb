@@ -1671,12 +1671,12 @@ impl<'w> R<'w> {
 
     fn function(&mut self, n: Node<'w>) {
         let trust_marker = n.child(Kind::TrustedNote);
-        if let Some(note) = trust_marker
-            && (self.w.in_std(self.f.module) || n.child(Kind::Block).is_none())
-        {
-            let err = if !self.w.in_std(self.f.module) {
+        if let Some(note) = trust_marker {
+            let in_std = self.w.in_std(self.f.module);
+            let has_body = n.child(Kind::Block).is_some();
+            let err = if !in_std && !has_body {
                 Some("a trusted declaration outside a C import is allowed only in `std`")
-            } else if n.child(Kind::Block).is_some() {
+            } else if in_std && has_body {
                 Some("a trusted declaration ends in `;` and cannot have a body")
             } else if !note
                 .child(Kind::Str)
