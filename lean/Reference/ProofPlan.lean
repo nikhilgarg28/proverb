@@ -162,6 +162,11 @@ private partial def statement (j : Json) : Except String Stmt := do
   | ("Block",v) => return blk (← list statement v)
   | ("Var",v) => let a ← args v 2; return .var (← a[0]!.getStr?) (← ty a[1]!)
   | ("Assign",v) => let a ← args v 2; return .assign (← place a[0]!) (← rval a[1]!)
+  | ("Hold",v) => let a ← args v 3; return .hold (← a[0]!.getStr?) (← mode a[1]!) (← place a[2]!)
+  | ("Release",v) => return .release (← v.getStr?)
+  | ("EnterInstance",v) =>
+    let a ← args v 5
+    return .enterInstance (← a[0]!.getStr?) (← target a[1]!) (← target a[2]!) (← a[3]!.getStr?) (← list Json.getStr? a[4]!)
   | ("Drop",v) => return .drop (← place v)
   | ("End",v) => return .end_ (← v.getStr?)
   | ("Unpack",v) => return .unpack (← v.getStr?)
@@ -191,11 +196,26 @@ private def postcondition (j : Json) : Except String Proverb.TypedPostcondition 
     proof := ← fromJson? (← j.getObjVal? "proof")
     requirement := ← optional fromJson? (field j "requirement")
     proofArguments := ← optional proofArguments (field j "proof_arguments")}
+private def intrinsic (j : Json) : Except String Intrinsic := do
+  match ← j.getStr? with
+  | "ReadSharedRef" => return .readSharedRef
+  | "BorrowSharedRef" => return .borrowSharedRef
+  | "BeginSharedLifetime" => return .beginSharedLifetime
+  | "EndSharedLifetime" => return .endSharedLifetime
+  | "BorrowMutableRef" => return .borrowMutableRef
+  | "BeginMutableLifetime" => return .beginMutableLifetime
+  | "EndMutableLifetime" => return .endMutableLifetime
+  | "FreezeMutableRef" => return .freezeMutableRef
+  | name => throw s!"unsupported: intrinsic {name}"
+
 private def function (j : Json) : Except String FnDecl := do
-  fields j ["name","linkage","params","lparams","needs","needs_p","ret","gives","gives_p","typed_postcondition","body","lresults","ret_mode"]
+  fields j ["name","linkage","params","lparams","needs","needs_p","ret","gives","gives_p","typed_postcondition","body","lresults","ret_mode","trusted","intrinsic","resource_step"]
   return {
     name := ← (← j.getObjVal? "name").getStr?
     linkage := ← linkage (field j "linkage" (Json.str "Internal"))
+    trusted := ← optional Json.getStr? (field j "trusted")
+    intrinsic := ← optional intrinsic (field j "intrinsic")
+    resourceStep := ← (field j "resource_step" (.bool false)).getBool?
     params := ← items parameter j "params"
     lparams := ← items Json.getStr? j "lparams"
     needs := ← items parameter j "needs"
@@ -254,11 +274,16 @@ private def origin (j : Json) : Except String ModelOrigin := do
   fields j ["name","arguments"]
   return {name := ← (← j.getObjVal? "name").getStr?,arguments := ← items (fromJson? (α := ProofKernel.Term)) j "arguments"}
 private def structDecl (j : Json) : Except String StructDecl := do
-  fields j ["name","linkage","model_origin","fields","copy","plain","linear","invariants"]
+  fields j ["name","representation","linkage","model_origin","fields","copy","plain","linear","invariants"]
+  let representation ← (field j "representation" (.str "Ordinary")).getStr?
+  unless ["Ordinary","SharedReference","MutableReference"].contains representation do
+    throw s!"unsupported: struct representation {representation}"
   return {
     name := ← (← j.getObjVal? "name").getStr?
     linkage := ← linkage (field j "linkage" (.str "Internal"))
     modelOrigin := ← optional origin (field j "model_origin")
+    sharedReference := representation == "SharedReference"
+    mutableReference := representation == "MutableReference"
     fields := ← list (pair Json.getStr? ty) (← j.getObjVal? "fields")
     copy := ← (field j "copy" (.bool false)).getBool?
     plain := ← (field j "plain" (.bool false)).getBool?
@@ -296,7 +321,7 @@ private def requireEmpty (j : Json) (names : List String) : Except String Unit :
       throw s!"unsupported: nonempty {name} metadata"
 private def program (j : Json) : Except String Program := do
   fields j ["logical_definitions","generics","target","type_exports","structs","enums","perms","fns","scopes","statics"]
-  requireEmpty j ["type_exports","perms","scopes","statics"]
+  requireEmpty j ["type_exports","statics"]
   let generic := field j "generics" (Json.mkObj [])
   fields generic ["functions","structs","enums","traits","impls"]
   -- Target-independent logical models use the already concrete Ty widths.
@@ -308,6 +333,8 @@ private def program (j : Json) : Except String Program := do
         ["Little","Big"].contains (← (← target.getObjVal? "endian").getStr?) do
       throw "invalid: unknown resolved target metadata"
   return {
+    perms := ← items (pair Json.getStr? Json.getBool?) j "perms"
+    scopes := ← items (pair Json.getStr? Json.getStr?) j "scopes"
     structs := ← items structDecl j "structs"
     genericStructs := ← items genericStruct generic "structs"
     enums := ← items enumDecl j "enums"

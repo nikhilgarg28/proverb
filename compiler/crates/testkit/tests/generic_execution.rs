@@ -1906,3 +1906,10 @@ fn ordered_match_arms_execute_the_first_successful_body() {
 fn generic_field_write_preserves_a_linear_sibling_in_both_profiles() {
     assert_source_returns_42(include_str!("../../elab/tests/generic-record-edit.prvb"));
 }
+
+#[test]
+fn shared_permission_tuples_erase_in_both_profiles() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/shared-permission-tuples.prvb"
+    ));
+}

@@ -2500,7 +2500,7 @@ fn contract_proposition(cx: &mut Context<'_>, clause: Node<'_>) -> Result<Term> 
         if item.child(K::If).is_some() {
             return Err(unsupported(item, "a conditional typed contract"));
         }
-        if crate::permissions::alive_contract_item(cx.resolved, cx.file, item) {
+        if crate::permissions::permission_contract_item(cx.resolved, cx.file, clause.kind(), item) {
             continue;
         }
         let proof = item

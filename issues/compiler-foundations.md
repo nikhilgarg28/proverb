@@ -326,3 +326,12 @@ generic fragment still lack complete frontend checks. The equivalent explicit
 next call currently reaches P0300 for the shared permission Self::Needs.
 Checked permission lookup for that associated type and executable loop
 lowering remain open.
+
+Shared, unnamed permission tuples now elaborate for unit and resolved Alive
+components. A nested tuple retains the declared lifetime key and source order
+of each shared need. A caller may satisfy two positions from one shared
+permission with the same key. Missing or different keys fail lookup. Unit
+contributes no permission slot and leaves adjacent proof obligations intact.
+The independent Lean Core checker can replay the emitted permission and scope
+metadata. Named tuple bindings, other permission carriers and generic
+associated permission requirements still need representation.

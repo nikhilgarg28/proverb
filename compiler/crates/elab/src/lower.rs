@@ -3670,13 +3670,12 @@ impl<'a> Lw<'a> {
     /// The propositions of a `needs` or `gives` clause.
     fn contract(&mut self, clause: Node<'a>, out: &mut Vec<Term>) -> R<()> {
         for item in clause.children().filter(|c| c.kind() == K::ContractItem) {
-            if let Some(path) = item
-                .child(K::PathType)
-                .or_else(|| item.child(K::RefType).and_then(|r| r.child(K::PathType)))
-                && let Some(Def::Item(id)) =
-                    segments(path).last().and_then(|token| self.def(*token))
-                && crate::permissions::alive_item(self.resolved, id)
-            {
+            if crate::permissions::permission_contract_item(
+                self.resolved,
+                self.file,
+                clause.kind(),
+                item,
+            ) {
                 continue;
             }
             let prop = item
