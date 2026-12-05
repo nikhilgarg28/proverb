@@ -189,6 +189,8 @@ pub struct Body {
     pub locals: FastMap<u32, BodyLocal>,
     /// Resolved declaration and inferred arguments retained for elaboration.
     pub calls: FastMap<u32, BodyCall>,
+    /// Concrete dictionaries needed by checked calls in this body.
+    pub implementations: Vec<ImplId>,
     /// Opaque argument positions fixed before unifying the call's result.
     pub call_input_indices: FastMap<u32, Vec<usize>>,
     pub lends: FastMap<u32, Lending>,
@@ -943,6 +945,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         let mut calls = std::mem::take(&mut self.calls);
+        let mut implementations = Vec::new();
         for (node, fid, arguments) in &mut calls {
             for t in arguments.iter_mut() {
                 *t = self.final_type(*t);
@@ -971,7 +974,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .collect(),
                 })
                 .collect();
-            if let Ok(Some(missing)) = crate::queries::call_requirements(
+            match crate::queries::call_requirements(
                 &self.cx.reader,
                 self.cx.sigs,
                 &self.tys,
@@ -980,7 +983,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 arguments,
                 &required,
             ) {
-                self.missing_requirement(span, callee, arguments, &required, missing);
+                Ok(crate::queries::CallEvidence::Missing(missing)) => {
+                    self.missing_requirement(span, callee, arguments, &required, missing)
+                }
+                Ok(crate::queries::CallEvidence::Satisfied(selected)) if self.cx.locals => {
+                    for id in selected {
+                        if !implementations.contains(&id) {
+                            implementations.push(id);
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         let mut locals: Vec<(Span, String, String)> = Vec::new();
@@ -1042,6 +1055,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 exprs,
                 locals,
                 calls,
+                implementations,
                 call_input_indices: self.call_input_indices,
                 lends: self.lends,
             }),

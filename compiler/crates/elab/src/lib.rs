@@ -931,7 +931,11 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         });
     }
     'implementations: for (i, d) in sigs.impls.iter().enumerate() {
-        if in_std(d.file) {
+        if in_std(d.file)
+            && !source_std
+                .implementations
+                .contains(&proverb_types::ImplId(i as u32))
+        {
             continue;
         }
         let Some((interface, _)) = &d.interface else {

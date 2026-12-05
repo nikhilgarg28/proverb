@@ -2,7 +2,8 @@
 //! checked executable core program. The query engine is shared with core, while
 //! the Lean frontend independently adapts its CST metadata to the Lean engine.
 use crate::items::{
-    AdtKind, FnSig, Generic, GenericKind, Reader, Sigs, TraitApplication, last_segment, std_name,
+    AdtKind, FnSig, Generic, GenericKind, ImplId, Reader, Sigs, TraitApplication, last_segment,
+    std_name,
 };
 use crate::ty::{IntTy, Kind, Std, Store, Ty};
 use proverb_core::{
@@ -72,6 +73,7 @@ struct Builder<'a, 'r, S> {
     sigs: &'a Sigs,
     store: &'a S,
     program: core::Program,
+    impl_sources: Vec<ImplId>,
     pending: Vec<Dependency>,
     seen: Vec<Dependency>,
 }
@@ -129,6 +131,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 scopes: vec![],
                 statics: vec![],
             },
+            impl_sources: vec![],
             pending: vec![],
             seen: vec![],
         }
@@ -422,6 +425,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     value: self.encode(a.value.ok_or("missing associated definition")?, false)?,
                 });
             }
+            self.impl_sources.push(*selected);
             self.program.generics.impls.push(core::ImplDecl {
                 logical_witness: None,
                 name: format!("source implementation {i}"),
@@ -789,6 +793,11 @@ pub(crate) enum RequirementFailure {
 
 /// Only validated metadata can answer a requirement query. Unsupported metadata
 /// remains an error, separate from a genuine missing requirement.
+pub(crate) enum CallEvidence {
+    Satisfied(Vec<ImplId>),
+    Missing(RequirementFailure),
+}
+
 pub(crate) fn call_requirements(
     reader: &Reader<'_>,
     sigs: &Sigs,
@@ -797,7 +806,7 @@ pub(crate) fn call_requirements(
     callee: &FnSig,
     actual: &[Ty],
     required: &[TraitApplication],
-) -> Result<Option<RequirementFailure>> {
+) -> Result<CallEvidence> {
     if actual.len() != callee.generics.len() {
         return Err("unresolved generic argument count".into());
     }
@@ -825,24 +834,38 @@ pub(crate) fn call_requirements(
     let mut env = Environment::new(&b.program);
     for (i, t, p) in &args {
         if env.well_formed(&context, t).is_err() {
-            return Ok(Some(RequirementFailure::TypeArgument(*i)));
+            return Ok(CallEvidence::Missing(RequirementFailure::TypeArgument(*i)));
         }
         if p.copy || !p.maybe_linear {
             let c = env.classes(&context, t)?;
             if p.copy && !c.copy {
-                return Ok(Some(RequirementFailure::Copy(*i)));
+                return Ok(CallEvidence::Missing(RequirementFailure::Copy(*i)));
             }
             if !p.maybe_linear && !c.discard {
-                return Ok(Some(RequirementFailure::Discard(*i)));
+                return Ok(CallEvidence::Missing(RequirementFailure::Discard(*i)));
             }
         }
     }
     for (i, goal) in goals.iter().enumerate() {
         if env.evidence(&context, goal).is_err() {
-            return Ok(Some(RequirementFailure::Bound(i)));
+            return Ok(CallEvidence::Missing(RequirementFailure::Bound(i)));
         }
     }
-    Ok(None)
+    let mut implementations = Vec::new();
+    for selected in env.selected_implementations() {
+        let index = b
+            .program
+            .generics
+            .impls
+            .iter()
+            .position(|candidate| std::ptr::eq(candidate, selected))
+            .expect("selected implementation belongs to this query");
+        let source = b.impl_sources[index];
+        if !implementations.contains(&source) {
+            implementations.push(source);
+        }
+    }
+    Ok(CallEvidence::Satisfied(implementations))
 }
 
 /// Source class evidence for a later typed logical elaborator. This performs
