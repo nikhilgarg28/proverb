@@ -754,8 +754,20 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
             c::Stmt::Hold(name, _, p) => {
                 let p = self.borrow_place(p)?;
-                self.bind(name, Some(Binding::Alias(p)));
-                empty()
+                match p {
+                    Place::Local(_) | Place::Deref(_) => {
+                        self.bind(name, Some(Binding::Alias(p)));
+                        empty()
+                    }
+                    _ => {
+                        // Keep the address reached at this hold. A later projection
+                        // starts from it, even if an index local has since changed.
+                        let ty = self.pointer_type(self.place_ty(p));
+                        let pointer = self.slot(name, ty);
+                        self.bind(name, Some(Binding::Alias(Place::Deref(pointer))));
+                        (Stmt::Assign(Place::Local(pointer), Value::Address(p)), true)
+                    }
+                }
             }
             c::Stmt::Release(name) => {
                 self.bind(name, None);

@@ -1,0 +1,14 @@
+struct Pair { first: u32, second: u32 }
+struct Envelope { pair: Pair, keep: u32 }
+fn set(x: &mut u32) { x = 42; }
+fn change(x: &mut Envelope) {
+    let p = &mut x.pair;
+    let n = &mut p.second;
+    set(&mut n);
+}
+fn main() -> u32 {
+    let mut x = Envelope { pair: Pair { first: 3, second: 7 }, keep: 5 };
+    change(&mut x);
+    let p = &x.pair;
+    if x.keep == 5 && p.first == 3 { p.second } else { 0 }
+}

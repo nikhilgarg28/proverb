@@ -14,8 +14,9 @@ bool, unit, pointers, structs, enums, fixed arrays, slices, indirect calls,
 immutable scalar/array statics, structured control flow and holds. Integer
 arithmetic remains the model's u32 fragment, including remainder, shifts,
 and bitwise operators. Boolean bitwise operators retain boolean results.
-Shift counts and nonzero divisors have been proved before erasure. Direct holds become aliases;
-the model's trusted monomorphic lifetime declarations use the same
+Shift counts and nonzero divisors have been proved before erasure. A hold on a local or dereference reuses its storage.
+A projected hold captures its address once, including any dynamic index.
+The model's trusted monomorphic lifetime declarations use the same
 one-pointer representation as legacy references. Logical keys and tokens
 never become pointer fields. General accessor bodies, arbitrary trusted
 accessor implementations, projected references beyond the represented
