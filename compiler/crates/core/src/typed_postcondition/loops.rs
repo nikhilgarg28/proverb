@@ -505,7 +505,14 @@ fn walk<'a>(
                         &shifted_frames(frames, 2)?,
                         rest,
                     )?;
-                    return Ok(pi(domain, pi(fact, goal)));
+                    let continuation = pi(domain, pi(fact, goal));
+                    let required =
+                        d.declarations
+                            .requirement(&d.models, &d.evidence, post, &values)?;
+                    return Ok(match required {
+                        Some(required) => conjunction(required, continuation),
+                        None => continuation,
+                    });
                 }
                 return Ok(pi(
                     domain,

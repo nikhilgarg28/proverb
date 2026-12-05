@@ -449,15 +449,27 @@ impl Engine<'_> {
                         next = next.shifted(1)?;
                     }
                     let n = domains.len();
-                    self.analyze(
-                        &shift_derivation(d, n)?,
-                        next,
-                        shifted_inputs(n)?,
-                        &shift_frames(frames, n)?,
-                        &bs,
-                        &after,
-                    )?
-                    .introduce(&bs[binders.len()..])
+                    let continuation = self
+                        .analyze(
+                            &shift_derivation(d, n)?,
+                            next,
+                            shifted_inputs(n)?,
+                            &shift_frames(frames, n)?,
+                            &bs,
+                            &after,
+                        )?
+                        .introduce(&bs[binders.len()..]);
+                    let required = match &callee.typed_postcondition {
+                        Some(post) => {
+                            d.declarations
+                                .requirement(&d.models, &d.evidence, post, &values)?
+                        }
+                        None => None,
+                    };
+                    match required {
+                        Some(premise) => Report::together(Report::terminal(premise), continuation),
+                        None => continuation,
+                    }
                 }
                 Stmt::Drop(Place::Loc(name)) => {
                     state
@@ -860,7 +872,7 @@ pub fn derive(
     for _ in &function.params {
         evidence = shift_evidence(&evidence)?;
     }
-    let inputs = (0..function.params.len())
+    let mut inputs = (0..function.params.len())
         .map(|i| Term::Bound {
             index: (function.params.len() - 1 - i) as u32,
         })
@@ -888,7 +900,7 @@ pub fn derive(
     if function.params.iter().any(|p| p.mode == Mode::Mut) {
         return Err("typed loop: mutable final models are not represented".into());
     }
-    let d = Derivation {
+    let mut d = Derivation {
         function_params: &function.params,
         functions: &program.fns,
         generic_functions: &program.generics.functions,
@@ -903,7 +915,7 @@ pub fn derive(
         .chain(&domains)
         .cloned()
         .collect::<Vec<_>>();
-    let binders = entry_domains
+    let mut binders = entry_domains
         .iter()
         .enumerate()
         .map(|(i, domain)| Binder {
@@ -912,22 +924,35 @@ pub fn derive(
             domain: domain.clone(),
         })
         .collect::<Vec<_>>();
+    let required = declarations.requirement(&d.models, &d.evidence, post, &inputs)?;
+    let mut state = State {
+        locals,
+        order: names.clone(),
+    };
+    if let Some(premise) = &required {
+        binders.push(Binder {
+            path: vec![],
+            origin: Origin::EntryRequirement,
+            domain: premise.clone(),
+        });
+        d = d.shifted()?;
+        state = state.shifted(1)?;
+        inputs = inputs.iter().map(|v| shift(v, 0)).collect::<Result<_>>()?;
+    }
     let mut report = Engine {
         requested: points.as_ref(),
         result_type: &function.ret,
-        input_names: names.clone(),
+        input_names: names,
     }
     .analyze(
         &d,
-        State {
-            locals,
-            order: names,
-        },
+        state,
         inputs,
         &[],
         &binders,
         &[Work::Statement(vec![], code)],
     )?;
+    report = report.introduce(&binders[entry_domains.len()..]);
     report.goal = closed(&entry_domains, report.goal, false);
     let (condition_type, goal) = obligation_in(program, function, post, parameters, bounds)?;
     if report.goal != goal {

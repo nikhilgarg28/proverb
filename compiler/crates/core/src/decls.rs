@@ -382,10 +382,7 @@ impl<'p> Decls<'p> {
                         .typed_postcondition
                         .as_ref()
                         .is_some_and(|p| p.requirement.is_some()),
-                    checks_requirements: f.typed_postcondition.is_some()
-                        && f.body
-                            .as_ref()
-                            .is_some_and(|b| !crate::typed_postcondition::loops::contains_loop(b)),
+                    checks_requirements: f.typed_postcondition.is_some() && f.body.is_some(),
                     lresults: f.lresults.iter().map(|x| names.intern(x)).collect(),
                     ret_mode: f.ret_mode,
                     internal: f.linkage == Linkage::Internal,

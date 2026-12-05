@@ -62,6 +62,19 @@ def main : IO Unit := do
     (ProofLoop.check env [] toggle proved).isOk
   require "whole-program admission checks the valid loop certificate as well as runtime ownership"
     (checkProgram {fns := [{toggle with typedPostcondition := some proved}]} (some env)).isOk
+  let .lam _ originalBody := certificate | throw (IO.userError "missing loop entry binder")
+  let required := boolEq (.bound 0) (constant "Bool.true")
+  let withRequirement := {proved with
+    requirement := some (.lam input required)
+    proof := .lam input (.lam required (ProofLoop.shift 1 originalBody))}
+  require "normal admission validates a typed loop with its entry requirement"
+    (checkProgram {fns := [{toggle with typedPostcondition := some withRequirement}]} (some env)).isOk
+  let uncertified := {withRequirement with proof := certificate}
+  require "changing the loop requirement invalidates the old body certificate"
+    (!(checkProgram {fns := [{toggle with typedPostcondition := some uncertified}]} (some env)).isOk)
+  let malformed := {withRequirement with requirement := some (.lam input (constant "Bool.true"))}
+  require "an unused loop requirement must still return Prop"
+    (!(checkProgram {fns := [{toggle with typedPostcondition := some malformed}]} (some env)).isOk)
   let .pi _ cutpoint := goal | throw (IO.userError "missing loop cutpoint")
   let predicate := ProofKernel.Term.lam (constant "Bool") (constant "True")
   let specialized ← checked (ProofLoop.specializeInvariant env [] [input] cutpoint predicate)
