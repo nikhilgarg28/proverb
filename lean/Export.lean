@@ -161,6 +161,7 @@ partial def stmt : Stmt → String
   | .brk l => con "Brk" [jstr l]
   | .cont l => con "Cont" [jstr l]
   | .ret o gives => con "Ret" [operand o, strs gives]
+  | .eliminateFalse => jstr "EliminateFalse"
   | .abort => jstr "Abort"
   | .end_ x => con "End" [jstr x]
   | .drop p => con "Drop" [place p]

@@ -4713,3 +4713,28 @@ fn runtime_proof_inputs_are_checked_at_calls_and_erased() {
     proverb_core::check_program(&main.program).unwrap();
     assert!(proverb_core::foreign::check_test_entry(&main.program).is_err());
 }
+
+#[test]
+fn runtime_empty_proof_match_checks_its_actual_subject() {
+    let source = r#"
+        use std::logical::False;
+        fn unreachable(p: @False) -> ! { match p {} }
+        fn dead(p: @False) -> u32 { unreachable(_) }
+        fn main() -> u32 { 42 }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for bad in [
+        source.replace("fn main() -> u32 { 42 }", "fn main() -> u32 { dead(_) }"),
+        source
+            .replace(
+                "unreachable(p: @False)",
+                "unreachable(p: @(0 === 0), q: @False)",
+            )
+            .replace("unreachable(_)", "unreachable(_, _)"),
+    ] {
+        let (_, diagnostics) = elaborate(&bad);
+        assert!(!diagnostics.is_empty(), "{bad}");
+    }
+}

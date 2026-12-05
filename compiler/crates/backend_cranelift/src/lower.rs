@@ -901,6 +901,10 @@ impl Lower<'_, '_> {
                 self.return_(value)?;
                 return Ok(false);
             }
+            Stmt::Unreachable => {
+                self.b.ins().trap(ir::TrapCode::user(2).unwrap());
+                return Ok(false);
+            }
             Stmt::Abort => {
                 self.abort(4);
                 return Ok(false);

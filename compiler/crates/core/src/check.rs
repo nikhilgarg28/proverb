@@ -2810,7 +2810,10 @@ impl<'a, 'p> Cx<'a, 'p> {
                 self.check_return(s, *o, lists.names(*gives))?;
                 Ok(false)
             }
-            IStmt::Abort => Ok(false),
+            IStmt::EliminateFalse if !self.sig.typed_postcondition => {
+                Err("elimination of False requires a checked body certificate".into())
+            }
+            IStmt::EliminateFalse | IStmt::Abort => Ok(false),
             IStmt::Prove(p) => {
                 // the proposition is written with the names of locals
                 let q = {

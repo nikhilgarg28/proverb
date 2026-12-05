@@ -29,6 +29,7 @@ enum Control {
     Break(String),
     Continue(String),
     Return,
+    Unreachable,
     Abort,
     Assert(c::Operand),
 }
@@ -1089,6 +1090,7 @@ impl Plan {
             c::Stmt::Loop(n, b) => Control::Loop(n.clone(), Box::new(self.control(b)?)),
             c::Stmt::Brk(n) => Control::Break(n.clone()),
             c::Stmt::Cont(n) => Control::Continue(n.clone()),
+            c::Stmt::EliminateFalse => Control::Unreachable,
             c::Stmt::Abort => Control::Abort,
             c::Stmt::Assert(o) => Control::Assert(o.clone()),
             c::Stmt::Skip
@@ -1751,6 +1753,7 @@ impl Runtime<'_> {
                 Stmt::Continue(*loops.get(n).ok_or_else(|| err("unknown dictionary loop"))?)
             }
             Control::Return => Stmt::Return(Operand::Unit),
+            Control::Unreachable => Stmt::Unreachable,
             Control::Abort => Stmt::Abort,
             Control::Assert(o) => {
                 let (mut ss, o) = self.boolean(plan, f, o)?;

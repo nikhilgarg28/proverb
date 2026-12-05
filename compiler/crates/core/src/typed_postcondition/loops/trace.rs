@@ -436,6 +436,7 @@ impl Engine<'_> {
                         continue;
                     }
                 }
+                Stmt::EliminateFalse => Report::terminal(c("False")),
                 Stmt::Ret(o, permissions) if permissions.is_empty() => {
                     let ty = if *o == Operand::Unit {
                         Ty::Unit

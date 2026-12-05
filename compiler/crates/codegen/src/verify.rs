@@ -659,7 +659,7 @@ impl Verify<'_> {
                         }
                     }
                     Stmt::Return(o) => self.expect(self.operand(*o)?, self.f.result)?,
-                    Stmt::Abort => (),
+                    Stmt::Unreachable | Stmt::Abort => (),
                     Stmt::End(l) => {
                         self.local(*l)?;
                     }

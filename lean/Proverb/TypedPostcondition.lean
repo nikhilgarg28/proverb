@@ -296,6 +296,7 @@ private partial def body (finalNames : List String) (p : Program) (context : Gen
     if (locals.lookup x).isNone then throw "typed postcondition: undeclared disposed local"
     body finalNames p context models evidence types ((x,none)::locals.filter (fun p => p.1 != x)) inputs post rest
   | .end_ x :: rest => body finalNames p context models evidence (types.filter (fun p => p.1 != x)) (locals.filter (fun p => p.1 != x)) inputs post rest
+  | .eliminateFalse :: _ => pure (.constant "False" [])
   | .ret o [] :: _ => returnGoal p models types locals finalNames inputs post o
   | subject@(.caseE ..) :: rest | subject@(.casePlace ..) :: rest => do
     let some (o,arms,access) := EnumBranch.observation subject | throw "typed match: missing case"
@@ -607,6 +608,7 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
         if (s.locals.find? (·.name == x)).isNone then throw "proof-site plan: undeclared disposed local"
         after (s.assign x none) post
       | .end_ x => after {s with locals := s.locals.filter (·.name != x),readable := s.readable.filter (· != x)} post
+      | .eliminateFalse => pure (.goal (.constant "False" []))
       | .ret o [] => do
         discard <| consumeOperand p s o
         pure (.goal (← returnGoal p s.models s.types s.symbols finalNames (s.entryInputs.map Prod.snd) post o))
