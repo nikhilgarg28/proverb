@@ -516,3 +516,11 @@ fallback can still pass the original delivery to a second match. Reading
 the whole delivery in the consuming arm rejects. Retaining the whole
 place on some inner tags of the same outer variant needs later projection
 before the ownership decision.
+
+
+The build driver now enforces version-scoped dependency trust approvals
+before loading cached frontend results. A trusted C import keeps its
+external declaration identity. Source assumptions retain a distinct
+lexical owner and continue to require Core admission. Cached function
+bodies retain their selected trait implementations, propagated proof
+requirements and use of the empty enum representing the never type.

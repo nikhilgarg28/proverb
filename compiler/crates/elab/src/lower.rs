@@ -105,6 +105,7 @@ pub(crate) struct ProofSites {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct LoweredFunction {
     pub definition: FnDecl,
+    pub uses_never: bool,
     pub literals: Vec<proverb_core::StaticDecl>,
     pub proofs: ProofSites,
     pub source_scopes: Option<SourceMarkers>,
@@ -157,6 +158,7 @@ fn reject_unvisited_proofs(
 
 /// What is needed to turn a type into the core's.
 pub(crate) struct Types<'a> {
+    pub never_type_used: &'a std::sync::OnceLock<()>,
     pub sigs: &'a Sigs,
     pub names: &'a Names,
     pub local: Option<&'a proverb_types::ty::Interner>,
@@ -261,7 +263,7 @@ impl Types<'_> {
             Kind::Float(w) => Some(CTy::Float(u32::from(w))),
             Kind::Tuple(l) if self.list_empty(l) => Some(CTy::Unit),
             Kind::Never => {
-                self.names.never_type_used.get_or_init(|| ());
+                self.never_type_used.get_or_init(|| ());
                 Some(CTy::Named(crate::NEVER_ENUM.into()))
             }
             Kind::Param(i) => self
@@ -633,7 +635,9 @@ pub(crate) fn function(
         extended = [f.generics.as_slice(), &f.logical_results].concat();
         &extended
     };
+    let never_type_used = std::sync::OnceLock::new();
     let tys = Types {
+        never_type_used: &never_type_used,
         sigs: &checked.sigs,
         names,
         local: Some(&body.local),
@@ -849,7 +853,7 @@ pub(crate) fn function(
         {
             "a trusted C import without a validated runtime binding"
         } else {
-            "a standard declaration without a validated runtime binding"
+            "a trusted declaration without a validated runtime binding"
         };
         return Err(ny(f.name_span, "trusted declaration", unsupported));
     }
@@ -968,6 +972,7 @@ pub(crate) fn function(
     let mut literals = lw.text_literals.into_iter().collect::<Vec<_>>();
     literals.sort_unstable_by_key(|(node, _)| *node);
     Ok(LoweredFunction {
+        uses_never: never_type_used.get().is_some(),
         definition,
         proofs,
         literals: literals.into_iter().map(|(_, literal)| literal).collect(),
@@ -2877,6 +2882,7 @@ impl<'a> Lw<'a> {
                     ));
                 }
                 let lw = Types {
+                    never_type_used: self.tys.never_type_used,
                     sigs: self.tys.sigs,
                     names: self.tys.names,
                     local: None,

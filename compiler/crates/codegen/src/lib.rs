@@ -229,7 +229,11 @@ pub fn references(function: &Function, mut visit: impl FnMut(Reference)) {
             | Stmt::Assert(o)
             | Stmt::If(o, ..)
             | Stmt::Case(o, _) => operand(o, &mut visit),
+            Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
+                place(p, &mut visit)
+            }
             Stmt::Block(_)
+            | Stmt::Unreachable
             | Stmt::Loop(..)
             | Stmt::Break(_)
             | Stmt::Continue(_)
