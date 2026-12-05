@@ -502,6 +502,8 @@ fn divergence_and_erased_proof_inputs_execute_in_both_profiles_and_all_backends(
         include_str!("../../elab/tests/runtime-proof-input.prvb"),
         include_str!("../../elab/tests/explicit-call-witness.prvb"),
         include_str!("../../elab/tests/proof-argument-evaluation.prvb"),
+        include_str!("../../elab/tests/transitive-proof-requirement.prvb"),
+        include_str!("../../elab/tests/typed-model-final-requirements.prvb"),
     ] {
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
