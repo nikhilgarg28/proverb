@@ -7,6 +7,12 @@ contracts are later stages'. The accepted choices are recorded in
 [issues/type-checking-choices.md](../../../issues/type-checking-choices.md);
 this document distinguishes implemented checks from later-stage gaps.
 
+When an expression must produce a concrete runtime value, the type checker
+rejects a proof expression at that position. For example, a function returning
+`u32` cannot return the equality proof from `unfold!(step(1))`. The check also
+applies to proposed `assume!` sites inside trusted bodies. The logical checker
+determines the precise proposition in proof contexts.
+
 ## Input and output
 
 The input is what name resolution made. The output is a list of errors

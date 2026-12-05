@@ -503,8 +503,16 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   | "RangeExpr" =>
     for p in parts do let _ ← expr p (some .unknown)
     return .unknown
+  | "ProveExpr" | "UnfoldExpr" | "AssumeExpr" =>
+    -- The proof stage checks its proposition. A proof cannot supply a
+    -- concrete runtime value, even when its enclosing body is trusted.
+    if let some t := exp then
+      match ← shallow t with
+      | .unknown | .error | .var _ | .param _ | .assoc .. => pure ()
+      | _ => report "P0200" n; return .error
+    return .unknown
   -- logical code is not this stage's (TYPES.md), nor are closures
-  | "Hole" | "ClosureExpr" | "ProveExpr" | "AssumeExpr" | "QuantExpr" | "TakeExpr" => return .unknown
+  | "Hole" | "ClosureExpr" | "QuantExpr" | "TakeExpr" => return .unknown
   -- `e # (p, q)`: the call, with what the logic passes it
   | "WithPerms" => expr parts[0]! exp
   | k =>

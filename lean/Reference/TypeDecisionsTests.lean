@@ -291,8 +291,14 @@ def run : IO Unit := do
     let site := node "AssumeExpr" [tok "Ident" "assume", tok "Bang" "!", premise]
     check "ordinary result after an assumption expression"
       [fnTree (some (ty "u32")) [letTree "h" site, stmt (lit "42u32")]] []
+    check "an assumption cannot supply the function's runtime result"
+      [fnTree (some (ty "u32")) [stmt site]] ["P0200"]
     check "wrong runtime result after an assumption expression"
       [fnTree (some (ty "bool")) [letTree "h" site, stmt (lit "42u32")]] ["P0200"]
+  for kind in ["ProveExpr", "UnfoldExpr"] do
+    let proof := node kind [path "P"]
+    check "a proof expression cannot supply runtime data"
+      [fnTree (some (ty "bool")) [stmt proof]] ["P0200"]
   let unsupportedBody := checkAll #[sourceFile [fnTree none [stmt (node "UnknownExpr" [])]]] false
   assertThat "body-only skip retains signature coverage"
     (unsupportedBody.1[0]!.uses.size == 1 && unsupportedBody.1[0]!.skipped.any (fun (_, _, _, _, _, root) => !root))
