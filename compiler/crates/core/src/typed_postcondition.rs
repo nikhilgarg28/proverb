@@ -279,7 +279,8 @@ fn less_equal(left: Term, right: Term) -> Term {
 /// Result and relation binders are erased; they are not runtime proof objects.
 fn comparison_facts(op: &str, ty: &Ty, left: Term, right: Term, result: Term) -> Result<Term> {
     let model = match ty {
-        Ty::Int(32) => c("Nat"),
+        Ty::Int(_) | Ty::TargetInt(_, false) => c("Nat"),
+        Ty::SInt(_) | Ty::TargetInt(_, true) if matches!(op, "eq" | "ne") => c("Int"),
         Ty::Bool => c("Bool"),
         _ => {
             return Err(

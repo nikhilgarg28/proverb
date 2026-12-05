@@ -16,15 +16,6 @@ error[P0300]: the compiler cannot translate a field of a field to the core yet
    = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic
    = the function is left out of the core program; the rest is still checked
 
-error[P0300]: the compiler cannot translate a `match` on a value other than an enum to the core yet
-  --> app/main.prvb:26:11
-   |
-26 |     match n { _ => 1 }
-   |           ^ here
-   |
-   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic
-   = the function is left out of the core program; the rest is still checked
-
 error[P0300]: the compiler cannot translate this operation in a proposition to the core yet
   --> app/main.prvb:32:42
    |

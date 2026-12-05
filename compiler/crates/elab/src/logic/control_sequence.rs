@@ -1,7 +1,7 @@
 //! Source proof search follows lexical control scopes, while its resulting
 //! certificate retains every runtime binder and every erased checked term.
 use super::*;
-use crate::lower::{ProofEvent, ProofSites};
+use crate::lower::{PatternNames, ProofEvent, ProofSites};
 use proverb_core::typed_postcondition::control::{
     Boundary, EventKind, Fact, FactOrigin, Plan, PointState, SourceContext, SourcePoint,
 };
@@ -229,6 +229,10 @@ impl Replay<'_, '_> {
             self.sites
                 .match_names
                 .get(&binder.path)
+                .and_then(|names| match names {
+                    PatternNames::Cases(names) => Some(names),
+                    PatternNames::ScalarEquality(_) => None,
+                })
                 .into_iter()
                 .flatten()
                 .filter_map(move |(variant, name)| (variant == tag).then_some(*name))
@@ -261,6 +265,41 @@ impl Replay<'_, '_> {
         // they denote exactly the equation introduced by the checked split.
         if !self.sites.match_names.is_empty() {
             for (index, binder) in state.binders.iter().enumerate() {
+                use proverb_core::typed_postcondition::control::Origin;
+                if binder.origin == Origin::BranchGuard(true)
+                    && let Some(PatternNames::ScalarEquality(names)) =
+                        self.sites.match_names.get(&binder.path)
+                    && let Some(facts) = index.checked_sub(1).and_then(|i| state.binders.get(i))
+                    && facts.origin == Origin::ComparisonFacts
+                {
+                    // The checked equality primitive gives a pair of implications.
+                    // Apply the positive one to this branch's actual Boolean proof.
+                    let guard = (state.binders.len() - 1 - index) as u32;
+                    let domain = traits::shifted(&facts.domain, guard + 2, 0);
+                    let (head, parts) = spine(&domain);
+                    if let [yes, no] = parts.as_slice()
+                        && *head == c("And")
+                    {
+                        let witness = apps(
+                            c("And.left"),
+                            [
+                                yes.clone(),
+                                no.clone(),
+                                Term::Bound { index: guard + 1 },
+                                Term::Bound { index: guard },
+                            ],
+                        );
+                        for name in names {
+                            cx.runtime_values.insert(
+                                *name,
+                                sequence::RuntimeValue::Available(
+                                    witness.clone(),
+                                    cx.parameters.len(),
+                                ),
+                            );
+                        }
+                    }
+                }
                 for name in self.arm_proof_names(binder).skip(1) {
                     let value = Term::Bound {
                         index: (state.binders.len() - 1 - index) as u32,

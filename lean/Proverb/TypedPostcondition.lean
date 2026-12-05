@@ -118,7 +118,10 @@ private def implies (a b : LTerm) : LTerm := .pi a (shift 1 b)
 Unsigned order uses its mathematical Nat values; Boolean order is false < true. -/
 private def comparisonFacts (op : String) (ty : Ty) (a b result : LTerm) : Except String LTerm := do
   let model ← match ty with
-    | .int 32 => pure (c "Nat")
+    | .int _ | .targetInt _ false => pure (c "Nat")
+    | .sint _ | .targetInt _ true =>
+      if op == "eq" || op == "ne" then pure (c "Int")
+      else throw "typed postcondition: signed order is not represented"
     | .bool => pure (c "Bool")
     | _ => throw "typed postcondition: this primitive comparison type is not represented"
   let equal := eqAt model a b
