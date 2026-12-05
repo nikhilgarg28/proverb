@@ -1,0 +1,16 @@
+{
+  "question": "Does a reason on the body alone establish its postcondition?",
+  "spec": [
+    "trust.assume.local"
+  ],
+  "rfc": "0011",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "trusted \"the board supplies a calibration reading\"\nfn reading() -> (r: u32) gives(@(r === 12)) { 11 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}
