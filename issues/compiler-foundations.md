@@ -253,3 +253,8 @@ in snapshot annotations. These are types in signatures. Capturing an integer
 from a live place still needs range evidence at the read. Generic Snap<Self>
 for a runtime receiver, signed and aggregate snapshots, custom Model
 implementations and declared model equivalence remain open.
+
+For every width, Lean proves that converting between the unsigned Core
+certificate and the reference model's finite integer preserves the value in
+both directions. This establishes the representation used in signatures.
+A live-place capture still has to supply the particular value's range proof.
