@@ -24,7 +24,7 @@ pub(super) fn boundary(
                 1 => Some(&**no),
                 _ => None,
             },
-            Stmt::CaseE(_, arms) => arms.get(*index).map(|a| &a.body),
+            Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => arms.get(*index).map(|a| &a.body),
             Stmt::Loop(_, body) if *index == 0 => Some(&**body),
             _ => None,
         }
@@ -178,6 +178,17 @@ impl Markers {
         }
 
         impl Strip {
+            fn cases(&mut self, arms: Vec<Arm>, parent: u32) -> Result<Vec<Case>, String> {
+                arms.into_iter()
+                    .map(|a| {
+                        Ok(Case {
+                            variant: a.variant,
+                            binds: a.binds,
+                            body: self.statement(a.body, parent)?,
+                        })
+                    })
+                    .collect()
+            }
             fn statement(&mut self, stmt: Stmt, parent: u32) -> Result<Code, String> {
                 Ok(match stmt {
                     Stmt::Block(stmts) => {
@@ -284,18 +295,8 @@ impl Markers {
                         Box::new(self.statement(*a, parent)?),
                         Box::new(self.statement(*b, parent)?),
                     ),
-                    Stmt::CaseE(o, arms) => Code::Case(
-                        o,
-                        arms.into_iter()
-                            .map(|a| {
-                                Ok(Case {
-                                    variant: a.variant,
-                                    binds: a.binds,
-                                    body: self.statement(a.body, parent)?,
-                                })
-                            })
-                            .collect::<Result<_, String>>()?,
-                    ),
+                    Stmt::CaseE(o, arms) => Code::Case(o, self.cases(arms, parent)?),
+                    Stmt::CasePlace(m, p, arms) => Code::CasePlace(m, p, self.cases(arms, parent)?),
                     Stmt::Loop(label, body) => {
                         Code::Loop(label, Box::new(self.statement(*body, parent)?))
                     }
@@ -368,6 +369,15 @@ impl Markers {
                     path.pop();
                     result
                 };
+                let case_arms = |this: &mut Self, arms: Vec<Arm>, path: &mut Vec<usize>| {
+                    arms.into_iter()
+                        .enumerate()
+                        .map(|(i, mut arm)| {
+                            arm.body = child(this, i, arm.body, path)?;
+                            Ok(arm)
+                        })
+                        .collect::<Result<Vec<_>, String>>()
+                };
                 Ok(match stmt {
                     Stmt::Block(code) => Stmt::Block(self.block(code, path)?.0),
                     Stmt::Ite(test, yes, no) => Stmt::Ite(
@@ -375,16 +385,10 @@ impl Markers {
                         Box::new(child(self, 0, *yes, path)?),
                         Box::new(child(self, 1, *no, path)?),
                     ),
-                    Stmt::CaseE(test, arms) => Stmt::CaseE(
-                        test,
-                        arms.into_iter()
-                            .enumerate()
-                            .map(|(i, mut arm)| {
-                                arm.body = child(self, i, arm.body, path)?;
-                                Ok(arm)
-                            })
-                            .collect::<Result<_, String>>()?,
-                    ),
+                    Stmt::CaseE(test, arms) => Stmt::CaseE(test, case_arms(self, arms, path)?),
+                    Stmt::CasePlace(m, p, arms) => {
+                        Stmt::CasePlace(m, p, case_arms(self, arms, path)?)
+                    }
                     Stmt::Loop(label, body) => {
                         Stmt::Loop(label, Box::new(child(self, 0, *body, path)?))
                     }

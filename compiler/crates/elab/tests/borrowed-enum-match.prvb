@@ -1,0 +1,20 @@
+enum Reading { Value(u32), Empty }
+
+fn observe(r: &Reading) -> u32 {
+    match &r { Reading::Value(_) => 1, Reading::Empty => 0 }
+}
+
+fn replace(r: &mut Reading) -> u32 {
+    match &mut r {
+        Reading::Value(_) if { r = Reading::Empty; false } => 0,
+        Reading::Empty => 1,
+        Reading::Value(_) => { r = Reading::Value(42); 2 }
+    }
+}
+
+fn main() -> u32 {
+    let mut r = Reading::Value(7);
+    if observe(&r) == 1 && replace(&mut r) == 2 {
+        match r { Reading::Empty => 0, Reading::Value(n) => n }
+    } else { 0 }
+}

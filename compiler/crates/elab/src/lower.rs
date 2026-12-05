@@ -4350,9 +4350,6 @@ impl<'a> Lw<'a> {
         if matches!(self.tys.kind(sty), Kind::Int(_) | Kind::Char) {
             return self.scalar_match(e, scrut, sty, dst, returning);
         }
-        if scrut.kind() == K::RefExpr {
-            return Err(ny(scrut.span(), "here", "a borrowed aggregate match"));
-        }
         let Kind::Adt(id, _) = self.tys.kind(sty) else {
             return Err(ny(
                 scrut.span(),
@@ -4360,10 +4357,11 @@ impl<'a> Lw<'a> {
                 "a `match` on a value other than an enum",
             ));
         };
-        if e.children()
-            .any(|arm| arm.kind() == K::MatchArm && arm.child(K::If).is_some())
+        if scrut.kind() == K::RefExpr
+            || e.children()
+                .any(|arm| arm.kind() == K::MatchArm && arm.child(K::If).is_some())
         {
-            return self.guarded_enum_match(e, scrut, id, dst, returning);
+            return self.ordered_enum_match(e, scrut, id, dst, returning);
         }
         let adt = &self.checked.sigs.adts[&id];
         let o = self.operand(scrut)?;
@@ -4509,13 +4507,19 @@ impl<'a> Lw<'a> {
         self.opened = self.agree(last_token(e), open_after)?.unwrap_or(opened);
         // in the order the enum declares its variants
         arms.sort_by_key(|a| adt.variants.iter().position(|v| v.name == a.variant));
-        self.emit_enum_match(e, o, arms, names_by_variant, continuing)
+        self.emit_enum_match(
+            e,
+            |arms| Stmt::CaseE(o, arms),
+            arms,
+            names_by_variant,
+            continuing,
+        )
     }
 
     fn emit_enum_match(
         &mut self,
         e: Node<'a>,
-        o: Operand,
+        make_case: impl FnOnce(Vec<Arm>) -> Stmt,
         mut arms: Vec<Arm>,
         names_by_variant: Vec<(String, u32)>,
         continuing: bool,
@@ -4542,12 +4546,12 @@ impl<'a> Lw<'a> {
                     e.span(),
                 )?;
             }
-            self.emit(Stmt::CaseE(o, arms));
+            self.emit(make_case(arms));
             if continuing {
                 self.proof_event(ProofEvent::Join(branch), e.span())?;
             }
         } else {
-            self.emit(Stmt::CaseE(o, arms));
+            self.emit(make_case(arms));
         }
         Ok(())
     }
