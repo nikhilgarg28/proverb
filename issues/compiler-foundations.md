@@ -478,3 +478,9 @@ release updates the original element or range in the current aggregate.
 Previously, after holding element zero, assigning two to the index local
 could authorize another access to zero and a false proof of a write at two.
 The Core fixtures exercise both rejections and the corresponding valid cases.
+
+Indexing an array or taking a range reads the index locals. An exclusive
+hold on an index permits that read through the held name. Using the
+original index local directly while exclusively held rejects, even if the
+array itself is freely accessible. A borrowed record field can supply an
+index. The runtime IR loads its integer value through the held address.

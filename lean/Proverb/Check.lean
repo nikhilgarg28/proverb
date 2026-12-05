@@ -384,7 +384,7 @@ def overlaps (s : Sym) (p q : Place) (rightIndex : Ix → Chk Term := ixTerm s) 
 
 /-- core.check.hold: a use of `q` against a hold in force. A read is
 allowed against a hold of mode `&`. -/
-def holdCheck (s : Sym) (q : Place) (reading : Bool) (exitAnchor : Option String := none) : Chk Unit := do
+private def checkHeldAccess (s : Sym) (q : Place) (reading : Bool) (exitAnchor : Option String := none) : Chk Unit := do
   for h in s.holds do
     if h.mutableLoan && q.root == h.name && exitAnchor != some h.name then
       err s!"{h.name} may only be used by the exit of its mutable lending scope"
@@ -394,6 +394,17 @@ def holdCheck (s : Sym) (q : Place) (reading : Bool) (exitAnchor : Option String
           err s!"{repr q} is held by &mut while {h.name} lasts, and is used only through {h.name}"
         else if !reading then
           err s!"{repr q} is held by & while {h.name} lasts, and is only read"
+
+/-- Evaluating a projection reads its index locals, even when the projected
+storage itself is a different root. A captured bound is never read again. -/
+def holdCheck (s : Sym) (q : Place) (reading : Bool) (exitAnchor : Option String := none) : Chk Unit := do
+  let indices := match q with
+    | .elem _ i => [i]
+    | .range _ lo hi => [lo, hi]
+    | _ => []
+  for index in indices do
+    if let .loc name := index then checkHeldAccess s (.loc name) true
+  checkHeldAccess s q reading exitAnchor
 
 /-- The pinned token named `k`, with the hold it belongs to. -/
 def pinnedOf (s : Sym) (k : String) : Option Hold :=

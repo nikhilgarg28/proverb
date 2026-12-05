@@ -206,16 +206,19 @@ struct Verify<'a> {
 }
 impl Verify<'_> {
     fn index(&self, i: Index) -> Result<()> {
-        if let Index::Local(l) = i
-            && !matches!(
-                self.p.types[self.local(l)?.0],
-                Type::U32
-                    | Type::Integer {
-                        bits: 64,
-                        signed: false
-                    }
-            )
-        {
+        let ty = match i {
+            Index::Literal(_) => return Ok(()),
+            Index::Local(l) => self.local(l)?,
+            Index::Deref(l) => self.place(Place::Deref(l))?,
+        };
+        if !matches!(
+            self.p.types[ty.0],
+            Type::U32
+                | Type::Integer {
+                    bits: 64,
+                    signed: false
+                }
+        ) {
             return Err("index requires u32 or a 64-bit unsigned integer".into());
         }
         Ok(())

@@ -141,8 +141,14 @@ impl Lower<'_, '_> {
     fn index(&mut self, ix: Index) -> ir::Value {
         match ix {
             Index::Literal(n) => self.b.ins().iconst(types::I64, n as i64),
-            Index::Local(l) => {
-                let v = self.load(self.locals[l.0], self.f.locals[l.0].ty).value;
+            Index::Local(l) | Index::Deref(l) => {
+                let place = if matches!(ix, Index::Deref(_)) {
+                    Place::Deref(l)
+                } else {
+                    Place::Local(l)
+                };
+                let (address, ty) = self.place(place);
+                let v = self.load(address, ty).value;
                 if self.b.func.dfg.value_type(v) == types::I64 {
                     v
                 } else {
