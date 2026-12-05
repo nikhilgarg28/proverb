@@ -3197,3 +3197,96 @@ fn git_manifest_constraints_are_checked_before_acquisition() {
         );
     }
 }
+
+#[test]
+fn dependency_edits_follow_cargo_discovery_and_keep_manifest_and_lock_consistent() {
+    let w = Workspace::new();
+    for package in ["app", "wire"] {
+        fs::create_dir_all(w.0.join(package).join("src")).unwrap();
+    }
+    let root = "[workspace]\nmembers = [\"app\", \"wire\"]\ndefault-members = [\"app\"]\n\
+                [workspace.dependencies]\nwire = { path = \"wire\" }\n";
+    let app = "# User comment.\n[package]\nname = \"app\" # Keep this comment.\n";
+    w.write("Proverb.toml", root);
+    w.write("app/Proverb.toml", app);
+    w.write("app/src/lib.prvb", "");
+    w.write(
+        "wire/Proverb.toml",
+        "[package]\nname = \"wire\"\n[features]\nfast = []\n",
+    );
+    w.write("wire/src/lib.prvb", "pub fn answer() -> u32 { 7u32 }");
+    let manifest = || fs::read_to_string(w.0.join("app/Proverb.toml")).unwrap();
+    let lock = || fs::read_to_string(w.0.join("Proverb.lock")).unwrap();
+    let error = w.run(&["add", "wire"]);
+    assert!(!error.status.success() && text(&error).contains("virtual workspace root"));
+    success(w.run(&[
+        "add",
+        "-p",
+        "app",
+        "wire",
+        "--features",
+        "fast",
+        "--dry-run",
+    ]));
+    assert_eq!(manifest(), app);
+    assert!(!w.0.join("Proverb.lock").exists());
+    success(w.run(&["add", "-p", "app", "wire", "--features", "fast"]));
+    assert!(manifest().starts_with(app));
+    assert!(manifest().contains("wire = { workspace = true, features = [\"fast\"] }"));
+    assert_eq!(fs::read_to_string(w.0.join("Proverb.toml")).unwrap(), root);
+
+    let before = (manifest(), lock());
+    let bad = w.run(&["add", "-p", "app", "wire", "-F", "unknown"]);
+    assert!(!bad.status.success() && text(&bad).contains("unknown"));
+    assert_eq!(before, (manifest(), lock()));
+    let locked = w.run(&["rm", "-p", "app", "wire", "--locked"]);
+    assert!(!locked.status.success() && text(&locked).contains("--locked"));
+    assert_eq!(before, (manifest(), lock()));
+
+    let from_source = |args: &[&str]| {
+        w.command(args)
+            .current_dir(w.0.join("app/src"))
+            .output()
+            .unwrap()
+    };
+    success(from_source(&[
+        "add",
+        "--path",
+        "../../wire",
+        "--dev",
+        "--target=cfg(unix)",
+        "--rename",
+        "test_wire",
+    ]));
+    assert!(manifest().contains("[target.\"cfg(unix)\".dev-dependencies]"));
+    assert!(manifest().contains("test_wire = { path = \"../wire\" }"));
+    w.write(
+        "app/src/lib.prvb",
+        "pub fn value() -> u32 { wire::answer() }",
+    );
+    success(from_source(&["check", "--locked"]));
+    success(from_source(&[
+        "rm",
+        "test_wire",
+        "--dev",
+        "--target",
+        "cfg(unix)",
+    ]));
+
+    success(from_source(&[
+        "add",
+        "--path",
+        "../../wire",
+        "--rename",
+        "optional_wire",
+        "--optional",
+    ]));
+    let with_features = format!(
+        "{}extra = [\"dep:optional_wire\", \"optional_wire?/fast\"]\n",
+        manifest()
+    );
+    w.write("app/Proverb.toml", with_features);
+    success(from_source(&["remove", "optional_wire"]));
+    assert!(manifest().contains("extra = []"));
+    success(from_source(&["check", "--locked"]));
+}

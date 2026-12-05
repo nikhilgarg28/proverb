@@ -1,5 +1,6 @@
 //! Manifest command roots, source targets and declared cfg inputs.
 
+pub mod edit;
 mod features;
 mod git_resolution;
 mod lockfile;
@@ -347,16 +348,20 @@ fn build_cfg(
 fn read(path: &Path) -> Result<(PathBuf, Table)> {
     let path = path.canonicalize().map_err(|e| Failure::io(path, e))?;
     let text = fs::read_to_string(&path).map_err(|e| Failure::io(&path, e))?;
+    Ok((path.clone(), parse(&text, &path)?))
+}
+
+fn parse(text: &str, path: &Path) -> Result<Table> {
     let manifest = text
         .parse::<Table>()
-        .map_err(|e| bad(&path, e.to_string()))?;
+        .map_err(|e| bad(path, e.to_string()))?;
     if manifest
         .get("manifest-version")
         .is_some_and(|v| v.as_integer() != Some(1))
     {
-        return Err(bad(&path, "manifest-version must be 1"));
+        return Err(bad(path, "manifest-version must be 1"));
     }
-    Ok((path, manifest))
+    Ok(manifest)
 }
 
 fn validate_metadata(package: &Table, path: &Path) -> Result<()> {

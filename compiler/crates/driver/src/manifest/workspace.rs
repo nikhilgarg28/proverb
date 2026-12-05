@@ -28,6 +28,13 @@ const FIELDS: &[&str] = &[
 ];
 
 impl Workspace {
+    pub(super) fn defines_dependency(&self, key: &str) -> bool {
+        self.data
+            .get("dependencies")
+            .and_then(Value::as_table)
+            .is_some_and(|dependencies| dependencies.contains_key(key))
+    }
+
     pub(super) fn root(&self) -> &Path {
         self.manifest
             .parent()
