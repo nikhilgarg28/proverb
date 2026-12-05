@@ -8,34 +8,40 @@ struct VariantPath<'a> {
     candidates: Vec<Candidate<'a>>,
 }
 
+fn arm_pattern(arm: Node<'_>) -> Option<Node<'_>> {
+    arm.children()
+        .find(|n| !n.is_token() && !is_expr_kind(n.kind()))
+}
+
+/// With no value bindings, matching a place observes its tag even when the
+/// source does not spell a borrow (values.match.move).
+pub(super) fn tag_only(expr: Node<'_>) -> bool {
+    expr.children()
+        .filter(|arm| arm.kind() == K::MatchArm)
+        .all(|arm| {
+            arm_pattern(arm).is_some_and(|pat| {
+                matches!(
+                    pat.kind(),
+                    K::WildPat | K::IdentPat | K::PathPat | K::TupleStructPat
+                ) && pat
+                    .children()
+                    .filter(|n| !n.is_token())
+                    .all(|n| n.kind() == K::WildPat)
+            })
+        })
+}
+
 impl<'a> Lw<'a> {
     pub(super) fn ordered_enum_match(
         &mut self,
         expr: Node<'a>,
-        scrutinee: Node<'a>,
+        subject: Arg,
         id: proverb_resolve::ItemId,
         dst: Option<Place>,
         returning: bool,
     ) -> R<()> {
         let adt = &self.checked.sigs.adts[&id];
-        let borrowed = scrutinee.kind() == K::RefExpr;
-        let subject = if borrowed {
-            let mode = if scrutinee.child(K::Mut).is_some() {
-                Mode::Mut
-            } else {
-                Mode::Shr
-            };
-            let node = first_expr(scrutinee)
-                .ok_or_else(|| ny(scrutinee.span(), "expected a place", "this borrowed match"))?;
-            let place = self.borrowed_argument_place(node, mode)?;
-            if mode == Mode::Mut {
-                Arg::Mut(place)
-            } else {
-                Arg::Shr(place)
-            }
-        } else {
-            Arg::Val(self.operand(scrutinee)?)
-        };
+        let borrowed = !matches!(subject, Arg::Val(_));
         let mut paths: Vec<_> = adt
             .variants
             .iter()
@@ -46,10 +52,8 @@ impl<'a> Lw<'a> {
             .collect();
         let mut names_by_variant = Vec::new();
         for arm in expr.children().filter(|c| c.kind() == K::MatchArm) {
-            let pattern = arm
-                .children()
-                .find(|n| !n.is_token() && !is_expr_kind(n.kind()))
-                .ok_or_else(|| ny(arm.span(), "here", "this enum pattern"))?;
+            let pattern =
+                arm_pattern(arm).ok_or_else(|| ny(arm.span(), "here", "this enum pattern"))?;
             let args = exprs(arm);
             let (guard, body) = match args.as_slice() {
                 [body] => (None, *body),

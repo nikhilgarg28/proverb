@@ -4328,11 +4328,19 @@ impl<'a> Lw<'a> {
                 "a `match` on a value other than an enum",
             ));
         };
-        if scrut.kind() == K::RefExpr
-            || e.children()
-                .any(|arm| arm.kind() == K::MatchArm && arm.child(K::If).is_some())
+        if scrut.kind() == K::RefExpr || (self.is_place(scrut) && match_enum::tag_only(e)) {
+            let arg = if scrut.kind() == K::RefExpr && scrut.child(K::Mut).is_some() {
+                Arg::Mut(self.borrowed_argument_place(subject, Mode::Mut)?)
+            } else {
+                Arg::Shr(self.borrowed_argument_place(subject, Mode::Shr)?)
+            };
+            return self.ordered_enum_match(e, arg, id, dst, returning);
+        }
+        if e.children()
+            .any(|arm| arm.kind() == K::MatchArm && arm.child(K::If).is_some())
         {
-            return self.ordered_enum_match(e, scrut, id, dst, returning);
+            let arg = Arg::Val(self.operand(scrut)?);
+            return self.ordered_enum_match(e, arg, id, dst, returning);
         }
         let adt = &self.checked.sigs.adts[&id];
         let o = self.operand(scrut)?;
