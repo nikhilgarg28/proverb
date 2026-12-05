@@ -4533,3 +4533,25 @@ fn borrowed_scalar_matches_preserve_the_place_and_check_the_requested_access() {
     let (_, diagnostics) = elaborate(conflicting);
     assert!(diagnostics.contains("P0307"), "{diagnostics}");
 }
+
+#[test]
+fn borrowed_enum_guards_dispatch_on_the_original_tag_and_preserve_ownership() {
+    let source = include_str!("borrowed-enum-match.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let alias = source.replacen("Reading::Value(_) => 1", "Reading::Value(n) => n", 1);
+    let (_, diagnostics) = elaborate(&alias);
+    assert!(
+        diagnostics.contains("borrowed enum payload alias"),
+        "{diagnostics}"
+    );
+
+    let conflict =
+        "enum E { V(u32), Z } fn bad(n: &E) -> u32 { match &mut n { E::V(_) => 1, _ => 0 } }";
+    let resolved = resolve(PackageSource::from_example(conflict));
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let diagnostics = checked.render(&resolved);
+    assert!(diagnostics.contains("borrowed by `&mut`"), "{diagnostics}");
+}

@@ -1,6 +1,5 @@
-//! A guarded by-value enum match consumes the scrutinee once. The Core
-//! case binds each payload once; all candidates for that variant refer to
-//! those same places, including after a guard has executed.
+//! Dispatch once, then test candidate guards in source order for the captured tag.
+//! By-value matches bind each payload once. A tag-only borrowed match inspects the place.
 use super::*;
 use match_arms::Candidate;
 
@@ -10,7 +9,7 @@ struct VariantPath<'a> {
 }
 
 impl<'a> Lw<'a> {
-    pub(super) fn guarded_enum_match(
+    pub(super) fn ordered_enum_match(
         &mut self,
         expr: Node<'a>,
         scrutinee: Node<'a>,
@@ -19,7 +18,24 @@ impl<'a> Lw<'a> {
         returning: bool,
     ) -> R<()> {
         let adt = &self.checked.sigs.adts[&id];
-        let value = self.operand(scrutinee)?;
+        let borrowed = scrutinee.kind() == K::RefExpr;
+        let subject = if borrowed {
+            let mode = if scrutinee.child(K::Mut).is_some() {
+                Mode::Mut
+            } else {
+                Mode::Shr
+            };
+            let node = first_expr(scrutinee)
+                .ok_or_else(|| ny(scrutinee.span(), "expected a place", "this borrowed match"))?;
+            let place = self.borrowed_argument_place(node, mode)?;
+            if mode == Mode::Mut {
+                Arg::Mut(place)
+            } else {
+                Arg::Shr(place)
+            }
+        } else {
+            Arg::Val(self.operand(scrutinee)?)
+        };
         let mut paths: Vec<_> = adt
             .variants
             .iter()
@@ -69,7 +85,7 @@ impl<'a> Lw<'a> {
                 }
                 reached = true;
                 let variant = &adt.variants[idx];
-                if path.candidates.is_empty() {
+                if !borrowed && path.candidates.is_empty() {
                     for _ in &variant.payload {
                         let bind = format!("$match payload {}", self.next);
                         self.next += 1;
@@ -82,8 +98,15 @@ impl<'a> Lw<'a> {
                         .children()
                         .filter(|p| !p.is_token())
                         .collect::<Vec<_>>();
-                    if fields.len() != path.binds.len() {
+                    if fields.len() != variant.payload.len() {
                         return Err(ny(pattern.span(), "here", "this variant payload pattern"));
+                    }
+                    if borrowed && fields.iter().any(|p| p.kind() != K::WildPat) {
+                        return Err(ny(
+                            pattern.span(),
+                            "here",
+                            "a borrowed enum payload alias or nested pattern",
+                        ));
                     }
                     for (pat, slot) in fields.into_iter().zip(&path.binds) {
                         match pat.kind() {
@@ -108,6 +131,13 @@ impl<'a> Lw<'a> {
                     }
                 }
                 if let Some(name) = arm.child(K::Ident) {
+                    if borrowed {
+                        return Err(ny(
+                            name.span(),
+                            "here",
+                            "a named proof on a borrowed enum pattern",
+                        ));
+                    }
                     if selected.is_none() {
                         return Err(ny(
                             pattern.span(),
@@ -154,6 +184,16 @@ impl<'a> Lw<'a> {
         let continuing = !states.is_empty();
         self.deferred = meet(states).unwrap_or(before);
         self.opened = self.agree(last_token(expr), opens)?.unwrap_or(opened);
-        self.emit_enum_match(expr, value, cases, names_by_variant, continuing)
+        self.emit_enum_match(
+            expr,
+            |arms| match subject {
+                Arg::Val(value) => Stmt::CaseE(value, arms),
+                Arg::Shr(place) => Stmt::CasePlace(proverb_core::Mode::Shr, place, arms),
+                Arg::Mut(place) => Stmt::CasePlace(proverb_core::Mode::Mut, place, arms),
+            },
+            cases,
+            names_by_variant,
+            continuing,
+        )
     }
 }

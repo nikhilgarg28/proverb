@@ -59,8 +59,9 @@ private partial def code (j raw : Json) : Except String Code := do
       let ("Loop",body) ← coreTag raw | throw "invalid: loop metadata does not match the core tree"
       let body ← args body 2
       return .loop (← a[0]!.getStr?) (← code a[1]! body[1]!)
-  | ("Case",values) =>
-      let a ← args values 2
+  | (kind@"Case",values) | (kind@"CasePlace",values) =>
+      let borrowed := kind == "CasePlace"
+      let a ← args values (if borrowed then 3 else 2)
       let rawBodies ← match ← coreTag raw with
         | ("Ite",values) =>
             let a ← args values 3
@@ -68,8 +69,11 @@ private partial def code (j raw : Json) : Except String Code := do
         | ("CaseE",values) =>
             let a ← args values 2
             (← a[1]!.getArr?).toList.mapM (·.getObjVal? "body")
+        | ("CasePlace",values) =>
+            let a ← args values 3
+            (← a[2]!.getArr?).toList.mapM (·.getObjVal? "body")
         | _ => throw "invalid: flow metadata does not match a core branch"
-      let arms ← a[1]!.getArr?
+      let arms ← a[a.size - 1]!.getArr?
       unless arms.size == rawBodies.length do throw "invalid: branch metadata has the wrong number of arms"
       let arms ← (arms.toList.zip rawBodies).mapM fun (arm,rawBody) => do
         fields arm ["variant","binds","body"]
@@ -77,8 +81,9 @@ private partial def code (j raw : Json) : Except String Code := do
         let binds ← (← (← arm.getObjVal? "binds").getArr?).toList.mapM Json.getStr?
         let body ← code (← arm.getObjVal? "body") rawBody
         return (variant,binds,body)
-      return .caseE (← ProofPlan.decodeOperand a[0]!)
-        (arms.foldr (fun (v,bs,body) rest => .cons v bs body rest) .nil)
+      let cases := arms.foldr (fun (v,bs,body) rest => Cases.cons v bs body rest) .nil
+      if borrowed then return .casePlace (← ProofPlan.decodeMode a[0]!) (← ProofPlan.decodePlace a[1]!) cases
+      return .caseE (← ProofPlan.decodeOperand a[0]!) cases
   | ("Assert",operand) =>
       unless (← coreTag raw).1 == "Assert" do throw "invalid: assertion metadata does not match a core assertion"
       return .assertion (← ProofPlan.decodeOperand operand)

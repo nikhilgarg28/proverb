@@ -54,7 +54,12 @@ fn tail_returns(s: &c::Stmt) -> c::Stmt {
                 while split > 0 && matches!(flat[split - 1], c::Stmt::End(_) | c::Stmt::Skip) {
                     split -= 1;
                 }
-                if split > 0 && matches!(flat[split - 1], c::Stmt::Ite(..) | c::Stmt::CaseE(..)) {
+                if split > 0
+                    && matches!(
+                        flat[split - 1],
+                        c::Stmt::Ite(..) | c::Stmt::CaseE(..) | c::Stmt::CasePlace(..)
+                    )
+                {
                     let suffix = flat.split_off(split);
                     let branch = flat.pop().unwrap();
                     let append = |body: c::Stmt| {
@@ -65,19 +70,22 @@ fn tail_returns(s: &c::Stmt) -> c::Stmt {
                         ss.extend(suffix.clone());
                         tail_returns(&c::Stmt::Block(ss))
                     };
+                    let append_arms = |arms: Vec<c::Arm>| {
+                        arms.into_iter()
+                            .map(|a| c::Arm {
+                                body: append(a.body),
+                                ..a
+                            })
+                            .collect()
+                    };
                     flat.push(match branch {
                         c::Stmt::Ite(o, a, b) => {
                             c::Stmt::Ite(o, Box::new(append(*a)), Box::new(append(*b)))
                         }
-                        c::Stmt::CaseE(o, arms) => c::Stmt::CaseE(
-                            o,
-                            arms.into_iter()
-                                .map(|a| c::Arm {
-                                    body: append(a.body),
-                                    ..a
-                                })
-                                .collect(),
-                        ),
+                        c::Stmt::CaseE(o, arms) => c::Stmt::CaseE(o, append_arms(arms)),
+                        c::Stmt::CasePlace(m, p, arms) => {
+                            c::Stmt::CasePlace(m, p, append_arms(arms))
+                        }
                         _ => unreachable!(),
                     });
                 }
@@ -89,18 +97,20 @@ fn tail_returns(s: &c::Stmt) -> c::Stmt {
             Box::new(tail_returns(a)),
             Box::new(tail_returns(b)),
         ),
-        c::Stmt::CaseE(o, arms) => c::Stmt::CaseE(
-            o.clone(),
-            arms.iter()
-                .map(|a| c::Arm {
-                    body: tail_returns(&a.body),
-                    ..a.clone()
-                })
-                .collect(),
-        ),
+        c::Stmt::CaseE(o, arms) => c::Stmt::CaseE(o.clone(), tail_arms(arms)),
+        c::Stmt::CasePlace(m, p, arms) => c::Stmt::CasePlace(*m, p.clone(), tail_arms(arms)),
         c::Stmt::Loop(n, b) => c::Stmt::Loop(n.clone(), Box::new(tail_returns(b))),
         _ => s.clone(),
     }
+}
+fn tail_arms(arms: &[c::Arm]) -> Vec<c::Arm> {
+    arms.iter()
+        .map(|a| c::Arm {
+            variant: a.variant.clone(),
+            binds: a.binds.clone(),
+            body: tail_returns(&a.body),
+        })
+        .collect()
 }
 impl Cleanup<'_> {
     fn add(&mut self, name: String, ty: c::Ty, owned: bool, value: Value) -> usize {
@@ -234,6 +244,9 @@ impl Cleanup<'_> {
             c::Operand::Bool(_) => return Some(c::Ty::Bool),
             _ => return None,
         };
+        self.place_type(p)
+    }
+    fn place_type(&mut self, p: &c::Place) -> Option<c::Ty> {
         let i = *self.ids.get(p.root())?;
         let ty = self.slots[i].ty.clone();
         match p {
@@ -472,12 +485,19 @@ impl Cleanup<'_> {
                 }
                 (c::Stmt::Ite(o.clone(), Box::new(a), Box::new(b)), ar || br)
             }
-            c::Stmt::CaseE(o, arms) => {
-                let variants = self.operand_ty(o).and_then(|t| self.variants(&t));
+            c::Stmt::CaseE(_, arms) | c::Stmt::CasePlace(_, _, arms) => {
+                let ty = match s {
+                    c::Stmt::CaseE(o, _) => self.operand_ty(o),
+                    c::Stmt::CasePlace(_, place, _) => self.place_type(place),
+                    _ => unreachable!(),
+                };
+                let variants = ty.and_then(|t| self.variants(&t));
                 let Some(variants) = variants else {
                     return (s.clone(), true);
                 };
-                self.operand(o);
+                if let c::Stmt::CaseE(o, _) = s {
+                    self.operand(o);
+                }
                 let mark = self.journal.len();
                 let mut out = vec![];
                 let mut exits = vec![];
@@ -501,7 +521,12 @@ impl Cleanup<'_> {
                     });
                 }
                 self.merge(&exits);
-                (c::Stmt::CaseE(o.clone(), out), !exits.is_empty())
+                let case = match s {
+                    c::Stmt::CaseE(o, _) => c::Stmt::CaseE(o.clone(), out),
+                    c::Stmt::CasePlace(m, p, _) => c::Stmt::CasePlace(*m, p.clone(), out),
+                    _ => unreachable!(),
+                };
+                (case, !exits.is_empty())
             }
             c::Stmt::Loop(n, b) => {
                 let mark = self.journal.len();

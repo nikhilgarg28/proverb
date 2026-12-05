@@ -307,30 +307,33 @@ impl<'p> Lower<'_, 'p> {
                 IStmt::Loop(label, placed(self, body))
             }
             Code::Case(o, arms) => {
-                let o = self.operand(o);
-                let base = self.lists.pending_arms.len();
-                for arm in arms {
-                    let arm = IArm {
-                        variant: self.name(&arm.variant),
-                        binds: self.names(&arm.binds),
-                        body: self.source_stmt(&arm.body),
-                    };
-                    self.lists.pending_arms.push(arm);
-                }
-                let at = self.lists.arms.len() as u32;
-                self.lists
-                    .arms
-                    .extend(self.lists.pending_arms.drain(base..));
-                IStmt::Case(
-                    ICaseInput::Value(o),
-                    Run {
-                        at,
-                        len: arms.len() as u32,
-                    },
-                )
+                IStmt::Case(ICaseInput::Value(self.operand(o)), self.source_arms(arms))
+            }
+            Code::CasePlace(m, p, arms) => {
+                IStmt::Case(ICaseInput::Place(*m, self.place(p)), self.source_arms(arms))
             }
         }
     }
+    fn source_arms(&mut self, arms: &'p [crate::source_fact_scope::Case]) -> Run {
+        let base = self.lists.pending_arms.len();
+        for arm in arms {
+            let arm = IArm {
+                variant: self.name(&arm.variant),
+                binds: self.names(&arm.binds),
+                body: self.source_stmt(&arm.body),
+            };
+            self.lists.pending_arms.push(arm);
+        }
+        let at = self.lists.arms.len() as u32;
+        self.lists
+            .arms
+            .extend(self.lists.pending_arms.drain(base..));
+        Run {
+            at,
+            len: arms.len() as u32,
+        }
+    }
+
     fn name(&mut self, s: &'p str) -> Name {
         self.scope.resolve(self.names, s)
     }

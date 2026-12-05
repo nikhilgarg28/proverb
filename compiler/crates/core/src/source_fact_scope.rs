@@ -2,7 +2,7 @@
 //! not serialized core syntax or evidence. The ordinary checker remains the
 //! admission boundary; source scopes only remove ambient proof availability.
 use crate::store::TermId;
-use crate::{Arm, Operand, Stmt};
+use crate::{Arm, Mode, Operand, Place, Stmt};
 
 /// Source declaration identity survives generic preparation and member aliases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -114,6 +114,7 @@ pub enum Code {
     Block(Vec<Code>),
     Ite(Operand, Box<Code>, Box<Code>),
     Case(Operand, Vec<Case>),
+    CasePlace(Mode, Place, Vec<Case>),
     Loop(String, Box<Code>),
     Scope(u32, Box<Code>),
     Located(u32, Box<Code>),
@@ -124,6 +125,46 @@ pub struct Case {
     pub binds: Vec<String>,
     pub body: Code,
 }
+impl Case {
+    fn agree(source: &[Self], core: &[Arm]) -> bool {
+        source.len() == core.len()
+            && source.iter().zip(core).all(|(a, b)| {
+                a.variant == b.variant && a.binds == b.binds && a.body.agrees(&b.body)
+            })
+    }
+
+    fn prepare(source: &[Self], core: &[Arm]) -> Result<Vec<Self>, String> {
+        let mismatch = "source fact scope: generic preparation changed control structure";
+        if source.len() != core.len() {
+            return Err(mismatch.into());
+        }
+        source
+            .iter()
+            .zip(core)
+            .map(|(a, b)| {
+                if a.variant != b.variant || a.binds != b.binds {
+                    return Err(mismatch.into());
+                }
+                Ok(Self {
+                    variant: b.variant.clone(),
+                    binds: b.binds.clone(),
+                    body: a.body.prepared(&b.body)?,
+                })
+            })
+            .collect()
+    }
+
+    fn erase(arms: &[Self]) -> Vec<Arm> {
+        arms.iter()
+            .map(|a| Arm {
+                variant: a.variant.clone(),
+                binds: a.binds.clone(),
+                body: a.body.erase(),
+            })
+            .collect()
+    }
+}
+
 impl Code {
     /// A validated root-only scope never retires facts before an obligation.
     /// Keep proof/location overlays even here: unlike ordinary core admission,
@@ -134,7 +175,9 @@ impl Code {
                 Code::Scope(..) | Code::Located(..) | Code::Leaf(Stmt::Prove(_)) => false,
                 Code::Block(ss) => ss.iter().all(plain),
                 Code::Ite(_, a, b) => plain(a) && plain(b),
-                Code::Case(_, arms) => arms.iter().all(|a| plain(&a.body)),
+                Code::Case(_, arms) | Code::CasePlace(_, _, arms) => {
+                    arms.iter().all(|a| plain(&a.body))
+                }
                 Code::Loop(_, body) => plain(body),
                 Code::Leaf(_) => true,
             }
@@ -154,7 +197,9 @@ impl Code {
             Self::Located(_, b) | Self::Loop(_, b) => b.has_scopes(),
             Self::Block(ss) => ss.iter().any(Self::has_scopes),
             Self::Ite(_, a, b) => a.has_scopes() || b.has_scopes(),
-            Self::Case(_, arms) => arms.iter().any(|a| a.body.has_scopes()),
+            Self::Case(_, arms) | Self::CasePlace(_, _, arms) => {
+                arms.iter().any(|a| a.body.has_scopes())
+            }
             Self::Leaf(_) => false,
         }
     }
@@ -175,12 +220,9 @@ impl Code {
                 a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.agrees(b))
             }
             (Self::Ite(o, a, b), Stmt::Ite(p, c, d)) => o == p && a.agrees(c) && b.agrees(d),
-            (Self::Case(o, a), Stmt::CaseE(p, b)) => {
-                o == p
-                    && a.len() == b.len()
-                    && a.iter().zip(b).all(|(a, b)| {
-                        a.variant == b.variant && a.binds == b.binds && a.body.agrees(&b.body)
-                    })
+            (Self::Case(o, a), Stmt::CaseE(p, b)) => o == p && Case::agree(a, b),
+            (Self::CasePlace(m, p, a), Stmt::CasePlace(n, q, b)) => {
+                m == n && p == q && Case::agree(a, b)
             }
             (Self::Loop(l, a), Stmt::Loop(m, b)) => l == m && a.agrees(b),
             _ => false,
@@ -208,7 +250,7 @@ impl Code {
                     go(a, active)?;
                     go(b, active)?;
                 }
-                Code::Case(_, arms) => {
+                Code::Case(_, arms) | Code::CasePlace(_, _, arms) => {
                     for arm in arms {
                         go(&arm.body, active)?;
                     }
@@ -258,22 +300,10 @@ impl Code {
                 Box::new(a.prepared(c)?),
                 Box::new(b.prepared(d)?),
             ),
-            (Self::Case(_, a), Stmt::CaseE(o, b)) if a.len() == b.len() => Self::Case(
-                o.clone(),
-                a.iter()
-                    .zip(b)
-                    .map(|(a, b)| {
-                        if a.variant != b.variant || a.binds != b.binds {
-                            return Err(fail());
-                        }
-                        Ok(Case {
-                            variant: b.variant.clone(),
-                            binds: b.binds.clone(),
-                            body: a.body.prepared(&b.body)?,
-                        })
-                    })
-                    .collect::<Result<_, String>>()?,
-            ),
+            (Self::Case(_, a), Stmt::CaseE(o, b)) => Self::Case(o.clone(), Case::prepare(a, b)?),
+            (Self::CasePlace(m, p, a), Stmt::CasePlace(n, q, b)) if m == n && p == q => {
+                Self::CasePlace(*n, q.clone(), Case::prepare(a, b)?)
+            }
             (Self::Loop(a, b), Stmt::Loop(c, d)) if a == c => {
                 Self::Loop(c.clone(), Box::new(b.prepared(d)?))
             }
@@ -285,16 +315,8 @@ impl Code {
             Self::Leaf(s) => s.clone(),
             Self::Block(code) => Stmt::Block(code.iter().map(Self::erase).collect()),
             Self::Ite(o, a, b) => Stmt::Ite(o.clone(), Box::new(a.erase()), Box::new(b.erase())),
-            Self::Case(o, arms) => Stmt::CaseE(
-                o.clone(),
-                arms.iter()
-                    .map(|a| Arm {
-                        variant: a.variant.clone(),
-                        binds: a.binds.clone(),
-                        body: a.body.erase(),
-                    })
-                    .collect(),
-            ),
+            Self::Case(o, arms) => Stmt::CaseE(o.clone(), Case::erase(arms)),
+            Self::CasePlace(m, p, arms) => Stmt::CasePlace(*m, p.clone(), Case::erase(arms)),
             Self::Loop(l, b) => Stmt::Loop(l.clone(), Box::new(b.erase())),
             Self::Scope(_, b) | Self::Located(_, b) => b.erase(),
         }

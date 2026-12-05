@@ -955,6 +955,17 @@ def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk 
   for k in env.borrowed do
     if (s2.L.lookup k).isNone then err s!"at return, the borrowed permission {k} is gone"
 
+/-- Check access at discriminator capture. No payload or lasting alias is created. -/
+def borrowedCaseDecl (env : Env) (s : Sym) (mode : Mode) (p : Place) : Chk EnumDecl := do
+  if mode == .val then err "a borrowed case requires & or &mut"
+  if mode == .mut && (p.isStatic || env.modeOf s p.root == some .shr) then
+    err "a mutable case requires an exclusively accessible place"
+  holdCheck s p (mode == .shr)
+  let .whole _ ← readFC env.prog s p | err "a borrowed case requires a whole place"
+  let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
+  let some d := Generics.enumInfo env.prog ty | err "a borrowed case requires an enum"
+  return d
+
 /-- The arm names of a `case`; an arm that binds names is not an arm of a
 branch on a bool. -/
 def armNames : Arms → List String
@@ -1170,13 +1181,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
               joinAll env "case" outs a1
           | none => err "case on a value that is not an enum or a bool"
   | .casePlace mode p arms, s, a => do
-      if mode == .val then err "a borrowed case requires & or &mut"
-      if mode == .mut && (p.isStatic || env.modeOf s p.root == some .shr) then
-        err "a mutable case requires an exclusively accessible place"
-      holdCheck s p (mode == .shr)
-      let .whole _ ← readFC env.prog s p | err "a borrowed case requires a whole place"
-      let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
-      let some d := Generics.enumInfo env.prog ty | err "a borrowed case requires an enum"
+      let d ← borrowedCaseDecl env s mode p
       let (outs, a1) ← checkArms env heads d mode [] arms s a
       joinAll env "case" outs a1
   | .loop l body, s, a => do
