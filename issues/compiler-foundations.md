@@ -302,3 +302,11 @@ on one open record at a time. They reuse the unchanged suffix of its model.
 Nested edits, control flow or calls while a record is open, and the separate
 loop-proof traversal still need coverage. Ordinary Core ownership and
 invariant checks apply throughout.
+
+In a pure logical function, `snap!(n)` on a parameter of type Nat, Int or
+Prop returns that logical value. The same holds for a proof parameter, an
+existing snapshot and a type parameter with Logical and Copy bounds. The
+elaborator consults the parameter's source declaration. A runtime u32 whose
+model is Nat still needs range evidence to construct its snapshot, and a
+captured proof retains its original proposition. This covers named formals;
+aggregate captures and general erased local bindings remain open.

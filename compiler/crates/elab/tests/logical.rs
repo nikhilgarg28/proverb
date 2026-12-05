@@ -2439,6 +2439,9 @@ fn snapshots_retain_their_source_type_and_range_in_logical_signatures() {
 
     for source in [
         "logic fn bad(n: Nat) -> Snap<u8> { n }",
+        "logic fn bad(n: Nat) -> Snap<u8> { snap!(n) }",
+        "logic fn bad(x: Snap<u8>) -> Snap<u32> { snap!(x) }",
+        "logic fn bad(p: Prop, q: Prop, h: @p) -> @q { snap!(h) }",
         "logic fn bad(x: Snap<u16>) -> Snap<u8> { x }",
         "logic fn bad(x: Snap<u64>) -> Nat { x }",
         "logic fn bad(x: Snap<u8>) -> Snap<u8> { x + x }",

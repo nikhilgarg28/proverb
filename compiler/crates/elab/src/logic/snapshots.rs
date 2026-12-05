@@ -5,16 +5,54 @@ fn unsigned_snapshot_family(max: Term) -> Term {
     lam(c("Nat"), apps(c("Nat.le"), [Term::Bound { index: 0 }, max]))
 }
 
+enum SnapshotSource {
+    LogicalValue,
+    Runtime(Receiver),
+}
+
 impl Context<'_> {
-    fn snapshot_place_receiver(&self, place: Node<'_>) -> Result<Receiver> {
+    // Use the declared source type. A runtime u32 also has Nat as its model,
+    // but its snapshot requires a range proof.
+    fn identity_snapshot_type(&self, annotation: Node<'_>) -> bool {
+        if annotation.kind() == K::ProofType {
+            return true;
+        }
+        if annotation.kind() != K::PathType {
+            return false;
+        }
+        let Some(token) = annotation
+            .children()
+            .filter(|n| n.kind() == K::PathSeg)
+            .last()
+            .and_then(|segment| segment.child(K::Ident))
+        else {
+            return false;
+        };
+        match resolved_at(self.resolved, self.file, token.index()) {
+            Some(Def::Builtin(i)) => matches!(
+                proverb_resolve::names::BUILTIN[i as usize].0,
+                "Nat" | "Int" | "Prop" | "Snap"
+            ),
+            Some(Def::Local(local)) => self.scope().is_some_and(|scope| {
+                scope.generics.iter().any(|p| {
+                    p.decl == local.decl && p.copy && logical_carrier(self.resolved, scope.file, p)
+                })
+            }),
+            _ => false,
+        }
+    }
+
+    fn snapshot_source(&self, place: Node<'_>) -> Result<SnapshotSource> {
         if capture_form(self.resolved, self.file, place) == Some("final") {
-            return self.snapshot_place_receiver(final_operand(place)?);
+            return self.snapshot_source(final_operand(place)?);
         }
         match place.kind() {
-            K::ParenExpr => return self.snapshot_place_receiver(one(place)?),
+            K::ParenExpr => return self.snapshot_source(one(place)?),
             K::FieldExpr => {
                 let base = one(place)?;
-                let receiver = self.snapshot_place_receiver(base)?;
+                let SnapshotSource::Runtime(receiver) = self.snapshot_source(base)? else {
+                    return Err(unsupported(place, "a projected logical snapshot"));
+                };
                 let name = place
                     .children()
                     .skip_while(|n| n.kind() != K::Dot)
@@ -22,6 +60,7 @@ impl Context<'_> {
                     .ok_or_else(|| unsupported(place, "this snapshot field"))?;
                 return self
                     .field_receiver(&receiver, name.text(self.text))
+                    .map(SnapshotSource::Runtime)
                     .ok_or_else(|| unsupported(place, "this snapshot field's source type"));
             }
             K::PathExpr => {}
@@ -58,16 +97,40 @@ impl Context<'_> {
         let receiver = if local.kind == proverb_resolve::LocalKind::Result {
             Receiver::from_type(self.checked, scope.ret, &scope.generics)
         } else if let Some(param) = scope.params.iter().find(|p| p.decl == local.decl) {
+            if scope.logic
+                && self
+                    .resolved
+                    .world
+                    .file(scope.file)
+                    .parsed
+                    .tree
+                    .node(scope.node)
+                    .child(K::Params)
+                    .into_iter()
+                    .flat_map(|params| params.children())
+                    .filter(|p| p.kind() == K::Param)
+                    .find(|p| p.child(K::Ident).is_some_and(|n| n.index() == param.decl))
+                    .and_then(|p| one(p).ok())
+                    .is_some_and(|annotation| self.identity_snapshot_type(annotation))
+            {
+                return Ok(SnapshotSource::LogicalValue);
+            }
             Receiver::from_type(self.checked, param.ty, &scope.generics)
         } else {
             self.runtime_receiver(place)
         };
-        receiver.ok_or_else(|| unsupported(place, "a snapshot of this place type"))
+        receiver
+            .map(SnapshotSource::Runtime)
+            .ok_or_else(|| unsupported(place, "a snapshot of this place type"))
     }
     pub(super) fn snapshot_read(&mut self, at: Node<'_>) -> Result<Term> {
         let place = one(at)?;
-        let Receiver::Builtin(i) = self.snapshot_place_receiver(place)? else {
-            return Err(unsupported(place, "a snapshot of this place type"));
+        let i = match self.snapshot_source(place)? {
+            SnapshotSource::LogicalValue => return self.expr(place),
+            SnapshotSource::Runtime(Receiver::Builtin(i)) => i,
+            SnapshotSource::Runtime(_) => {
+                return Err(unsupported(place, "a snapshot of this place type"));
+            }
         };
         let value = self.expr(place)?;
         let name = proverb_resolve::names::BUILTIN[i as usize].0;
@@ -155,15 +218,7 @@ impl Context<'_> {
                     }
                 }
             }
-            Some(Def::Local(local))
-                if self.scope().is_some_and(|scope| {
-                    scope.generics.iter().any(|p| {
-                        p.decl == local.decl
-                            && p.copy
-                            && logical_carrier(self.resolved, scope.file, p)
-                    })
-                }) =>
-            {
+            Some(Def::Local(_)) if self.identity_snapshot_type(*arg) => {
                 return self.ty(*arg);
             }
             _ => {}
