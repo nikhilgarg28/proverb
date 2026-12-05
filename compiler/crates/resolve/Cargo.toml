@@ -8,3 +8,4 @@ publish = false
 proverb-target = { path = "../target_config" }
 proverb-syntax = { path = "../syntax" }
 proverb-std = { path = "../std" }
+serde = { version = "1", features = ["derive"] }

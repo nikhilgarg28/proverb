@@ -7,15 +7,18 @@ use proverb_core::check_memo::CheckMemo;
 use proverb_resolve::CrateEdges;
 use proverb_syntax::{Parsed, parse_module};
 use serde::{Serialize, de::DeserializeOwned};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 type Digest = [u8; 32];
 
 pub struct TargetCache {
     directory: PathBuf,
     context: Digest,
+    source: Mutex<BTreeMap<(&'static str, usize), SourceArchive>>,
 }
 
 fn compiler() -> Option<Digest> {
@@ -61,6 +64,19 @@ pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
 }
 
 impl TargetCache {
+    pub fn source_memo(&self) -> CheckMemo {
+        CheckMemo::new(
+            self.context,
+            self.read("source-core.json").unwrap_or_default(),
+        )
+    }
+
+    pub fn save_source_memo(&self, memo: CheckMemo) {
+        if memo.checked != 0 {
+            self.write("source-core.json", &memo.receipts());
+        }
+    }
+
     pub fn new(
         resolution: &Resolution,
         units: &[&Selected],
@@ -106,7 +122,11 @@ impl TargetCache {
             .cache_root
             .join("v1")
             .join(blake3::Hash::from(context).to_hex().as_str());
-        Some(Self { directory, context })
+        Some(Self {
+            directory,
+            context,
+            source: Mutex::default(),
+        })
     }
 
     pub fn checked<'a>(
@@ -139,6 +159,41 @@ impl TargetCache {
     pub fn object(&self, key: blake3::Hash) -> PathBuf {
         self.directory.join(format!("{}.o", key.to_hex()))
     }
+
+    fn source_archive(&self, stage: &str, module: usize) -> PathBuf {
+        self.directory.join(stage).join(module.to_string())
+    }
+
+    pub fn publish_source_artifacts(&self) {
+        let mut groups = self.source.lock().unwrap();
+        for (&(stage, module), archive) in groups.iter_mut() {
+            if archive.pending.is_empty() {
+                continue;
+            }
+            let mut entries = Vec::new();
+            for (slot, (revision, range)) in &archive.entries {
+                if !archive.pending.contains_key(slot) {
+                    entries.push((*slot, *revision, &archive.bytes[range.clone()]));
+                }
+            }
+            entries.extend(
+                archive
+                    .pending
+                    .iter()
+                    .map(|(slot, (key, bytes))| (*slot, *key, bytes.as_slice())),
+            );
+            let size = entries.iter().map(|(_, _, bytes)| 48 + bytes.len()).sum();
+            let mut wire = Vec::with_capacity(size);
+            for (slot, key, bytes) in entries {
+                wire.extend_from_slice(&(slot as u64).to_le_bytes());
+                wire.extend_from_slice(&key);
+                wire.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                wire.extend_from_slice(bytes);
+            }
+            write(&self.source_archive(stage, module), &wire);
+        }
+        groups.clear();
+    }
 }
 
 impl proverb_backend_cranelift::FunctionCache for TargetCache {
@@ -157,6 +212,77 @@ impl proverb_backend_cranelift::FunctionCache for TargetCache {
                 .join(format!("function-{}", blake3::hash(key).to_hex())),
             bytes,
         );
+    }
+}
+
+impl proverb_types::replay::SourceCache for TargetCache {
+    fn read(
+        &self,
+        stage: &'static str,
+        module: usize,
+        slot: usize,
+        revision: Digest,
+    ) -> Option<Vec<u8>> {
+        let mut groups = self.source.lock().unwrap();
+        let archive = groups.entry((stage, module)).or_insert_with(|| {
+            read(&self.source_archive(stage, module))
+                .and_then(SourceArchive::decode)
+                .unwrap_or_default()
+        });
+        let (key, range) = archive.entries.get(&slot)?;
+        (*key == revision).then(|| archive.bytes[range.clone()].to_vec())
+    }
+
+    fn write(
+        &self,
+        stage: &'static str,
+        module: usize,
+        slot: usize,
+        revision: Digest,
+        bytes: Vec<u8>,
+    ) {
+        self.source
+            .lock()
+            .unwrap()
+            .entry((stage, module))
+            .or_default()
+            .pending
+            .insert(slot, (revision, bytes));
+    }
+}
+
+/// One atomic archive per module and stage. Payloads are decoded by their
+/// owning stage, and unrelated entries stay in their original wire form.
+#[derive(Default)]
+struct SourceArchive {
+    bytes: Vec<u8>,
+    entries: BTreeMap<usize, (Digest, Range<usize>)>,
+    pending: BTreeMap<usize, (Digest, Vec<u8>)>,
+}
+
+impl SourceArchive {
+    fn decode(bytes: Vec<u8>) -> Option<Self> {
+        let mut entries = BTreeMap::new();
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let header = bytes.get(offset..offset + 48)?;
+            let slot = usize::try_from(u64::from_le_bytes(header[..8].try_into().ok()?)).ok()?;
+            let revision = header[8..40].try_into().ok()?;
+            let length = usize::try_from(u64::from_le_bytes(header[40..].try_into().ok()?)).ok()?;
+            let start = offset + 48;
+            let end = start
+                .checked_add(length)
+                .filter(|end| *end <= bytes.len())?;
+            if entries.insert(slot, (revision, start..end)).is_some() {
+                return None;
+            }
+            offset = end;
+        }
+        Some(Self {
+            bytes,
+            entries,
+            pending: BTreeMap::new(),
+        })
     }
 }
 

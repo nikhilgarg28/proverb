@@ -57,6 +57,30 @@ fn assertion() -> Code {
 }
 
 #[test]
+fn a_scope_change_cannot_reuse_a_receipt_for_the_same_erased_body() {
+    use proverb_core::check_memo::CheckMemo;
+    use source_fact_scope::{Declaration, ScopedFunction, check_program_with_memo};
+
+    let relation = eq(v("x"), v("n"));
+    let before = block(vec![declare(), learn(), prove(relation.clone()), ret()]);
+    let after = block(vec![declare(), scope(1, learn()), prove(relation), ret()]);
+    assert_eq!(before.erase(), after.erase());
+    let program = program(&before, vec![], Ty::Unit);
+    let source = |code| ScopedFunction {
+        declaration: Declaration::Ordinary(1),
+        diagnostic_name: "test".into(),
+        code,
+    };
+    let mut memo = CheckMemo::new([0; 32], vec![]);
+    check_program_with_memo(&program, &[source(before.clone())], 1, &mut memo).unwrap();
+    let mut warm = CheckMemo::new([0; 32], memo.receipts());
+    check_program_with_memo(&program, &[source(before)], 1, &mut warm).unwrap();
+    assert_eq!(warm.reused, 2);
+    let error = check_program_with_memo(&program, &[source(after)], 1, &mut warm).unwrap_err();
+    assert!(error.contains("cannot prove"), "{error}");
+}
+
+#[test]
 fn call_guarantees_and_proved_facts_have_source_scope() {
     let relation = eq(v("x"), v("n"));
     let leaked = block(vec![

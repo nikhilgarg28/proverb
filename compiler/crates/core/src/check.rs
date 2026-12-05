@@ -3440,8 +3440,9 @@ pub(crate) fn check_program_with_sources(
     prog: &Program,
     threads: usize,
     sources: &[crate::source_fact_scope::ScopedFunction],
+    memo: Option<&mut crate::check_memo::CheckMemo>,
 ) -> Chk<()> {
-    check_program_impl(prog, threads, sources, None)
+    check_program_impl(prog, threads, sources, memo)
 }
 
 /// Revalidate declarations and check bodies whose receipts cannot be replayed.
@@ -3683,7 +3684,7 @@ fn check_prepared(
     let foreign = crate::foreign::Interface::new(prog);
     let plan = memo
         .as_deref_mut()
-        .map(|memo| memo.plan(prog, abstract_types, discard_types));
+        .map(|memo| memo.plan(prog, abstract_types, discard_types, sources));
     let pending = plan.as_ref().map(|plan| &plan.pending);
     let n = pending.map_or(prog.fns.len(), Vec::len);
     let work: usize = match pending {

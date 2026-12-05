@@ -463,9 +463,22 @@ pub fn load(
     if resolved.errors() > 0 {
         return Err(Failure::reported());
     }
-    let checked = timings.measure("typecheck", || {
-        proverb_types::check_for_target(&resolved, options.threads, true, options.target)
-    });
+    let checked = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
+        let (checked, reuse) = timings.measure("typecheck", || {
+            proverb_types::check_with_cache(&resolved, options.threads, options.target, cache)
+        });
+        timings.reuse(
+            "module-signatures",
+            reuse.signatures.reused,
+            reuse.signatures.recomputed,
+        );
+        timings.reuse("typed-body", reuse.bodies.reused, reuse.bodies.recomputed);
+        checked
+    } else {
+        timings.measure("typecheck", || {
+            proverb_types::check_for_target(&resolved, options.threads, true, options.target)
+        })
+    };
     if options.types {
         print!("{}", checked.dump(&resolved));
     }
@@ -494,22 +507,46 @@ pub fn load(
     } else {
         vec![]
     };
-    let elaborated = timings.measure("elaborate", || {
-        proverb_elab::elaborate(&resolved, &checked, options.threads)
-    });
+    let elaborated = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
+        let (elaborated, reuse) = timings.measure("elaborate", || {
+            proverb_elab::elaborate_with_cache(&resolved, &checked, options.threads, cache)
+        });
+        timings.reuse("lowered-body", reuse.bodies.reused, reuse.bodies.recomputed);
+        timings.reuse(
+            "source-proofs",
+            reuse.proofs.reused,
+            reuse.proofs.recomputed,
+        );
+        elaborated
+    } else {
+        timings.measure("elaborate", || {
+            proverb_elab::elaborate(&resolved, &checked, options.threads)
+        })
+    };
     for (file, d) in &elaborated.diags {
         report_source(&resolved, file.0 as usize, d, options.json);
     }
     if !elaborated.diags.is_empty() {
         return Err(Failure::reported());
     }
-    if elaborated.has_source_fact_scopes()
-        && let Some((file, diagnostic)) = timings.measure("source-proof-scopes", || {
-            proverb_elab::check_core(&resolved, &elaborated)
-        })
-    {
-        report_source(&resolved, file.0 as usize, &diagnostic, options.json);
-        return Err(Failure::reported());
+    if elaborated.has_source_fact_scopes() {
+        let mut memo = cache.as_ref().map(|cache| cache.source_memo());
+        let error = timings.measure("source-proof-scopes", || {
+            proverb_elab::check_core_with_memo(
+                &resolved,
+                &elaborated,
+                options.threads,
+                memo.as_mut(),
+            )
+        });
+        if let Some((file, diagnostic)) = error {
+            report_source(&resolved, file.0 as usize, &diagnostic, options.json);
+            return Err(Failure::reported());
+        }
+        if let (Some(cache), Some(memo)) = (cache.as_ref(), memo) {
+            timings.reuse("scoped-core", memo.reused, memo.checked);
+            cache.save_source_memo(memo);
+        }
     }
     let locations: Vec<_> = elaborated
         .source_declarations()
@@ -524,6 +561,9 @@ pub fn load(
         })
         .collect();
     if let (Some(key), Some(cache)) = (frontend_key, &cache) {
+        timings.measure("source-artifacts-write", || {
+            cache.publish_source_artifacts()
+        });
         let origins: Vec<_> = locations
             .iter()
             .map(|l| (&l.name, l.file, l.declaration))

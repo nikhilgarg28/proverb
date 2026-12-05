@@ -36,7 +36,7 @@ pub(super) fn boundary(
     })
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Markers {
     owned: HashMap<String, ProofEvent>,
     sources: FastSet<u32>,
@@ -59,6 +59,18 @@ pub(super) struct Stripped {
 }
 
 impl Markers {
+    /// Scope and branch IDs are private to the lowered body. Only diagnostic
+    /// locations point back into the source tree.
+    pub(crate) fn relocate_locations(&mut self, old: u32, new: u32, end: u32) -> Option<()> {
+        for event in self.owned.values_mut() {
+            if let ProofEvent::Locate(node) | ProofEvent::EndLocation(node) = event {
+                let relative = node.checked_sub(old)?;
+                *node = new.checked_add(relative).filter(|node| *node < end)?;
+            }
+        }
+        Some(())
+    }
+
     pub fn branch_id(&self) -> Result<u32, String> {
         self.owned
             .len()

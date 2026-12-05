@@ -117,6 +117,23 @@ def afterBodyEdit : QueryKey → Option Observation
 #guard !(sameArtifactContext ⟨"host", "compiler-v1", []⟩
   ⟨"host", "compiler-v1", [.flag "test"]⟩)
 
+def moduleSignature : ModuleSignatureRevision := ⟨"forms", "imports-and-types", "anchors"⟩
+#guard reusableModuleSignature moduleSignature moduleSignature
+#guard !(reusableModuleSignature moduleSignature { moduleSignature with anchors := "shifted" })
+#guard !(reusableModuleSignature moduleSignature { moduleSignature with environment := "new-import" })
+
+def sourceBody : BodyCheckRevision :=
+  ⟨"relative-tree", "layouts-and-impls", [("callee", .revision "u32")]⟩
+#guard reusableBodyCheck sourceBody sourceBody
+#guard !(reusableBodyCheck sourceBody { sourceBody with bindingResults := [("callee", .revision "u64")] })
+#guard !(reusableBodyCheck sourceBody { sourceBody with environment := "new-impl" })
+
+def sourceCertificate : SourceCertificateRevision :=
+  ⟨"source-1", "logical-prefix-1", "condition-1"⟩
+#guard reusableSourceCertificate sourceCertificate sourceCertificate
+#guard !(reusableSourceCertificate sourceCertificate { sourceCertificate with admittedDefinitions := "changed-definition" })
+#guard !(reusableSourceCertificate sourceCertificate { sourceCertificate with obligationInputs := "changed-callee" })
+
 def pinnedC : ToolchainRecord := ⟨"linux/amd64", "c", "compiler-v1", "image-v1"⟩
 #guard selectToolchain [("release", pinnedC)] "release" "linux/amd64" "c" "compiler-v1" == some pinnedC
 #guard selectToolchain [("release", pinnedC)] "release" "linux/amd64" "c" "compiler-v2" == none

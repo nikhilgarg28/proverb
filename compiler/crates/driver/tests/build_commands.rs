@@ -1880,10 +1880,17 @@ fn warm_signature_edits_recheck_callers_without_rechecking_unrelated_bodies() {
     };
     let check = || w.run(&["check", "--timings"]);
     write_signature(0);
-    success(check());
+    let cold = success(check());
+    let (0, typed) = reuse_counts(&cold, "typed-body") else {
+        panic!("unexpected reuse on first build");
+    };
+    let (_, modules) = reuse_counts(&cold, "module-signatures");
 
     write_signature(2);
     let revised = success(check());
+    assert_reuse(&revised, "module-signatures", modules - 1, 1);
+    assert_reuse(&revised, "typed-body", typed - 2, 2);
+    assert_reuse(&revised, "lowered-body", 2, 2);
     assert!(
         text(&revised).contains("core-check                 2 reused, 2 recomputed"),
         "{}",
@@ -1905,6 +1912,153 @@ fn warm_signature_edits_recheck_callers_without_rechecking_unrelated_bodies() {
         text(&restored).contains("core-check                 4 reused, 0 recomputed"),
         "{}",
         text(&restored)
+    );
+}
+
+fn assert_reuse(output: &Output, stage: &str, reused: usize, recomputed: usize) {
+    assert_eq!(
+        reuse_counts(output, stage),
+        (reused, recomputed),
+        "{}",
+        text(output)
+    );
+}
+
+fn reuse_counts(output: &Output, stage: &str) -> (usize, usize) {
+    let log = text(output);
+    log.lines()
+        .find_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            match fields.as_slice() {
+                [name, reused, "reused,", recomputed, "recomputed"] if *name == stage => {
+                    Some((reused.parse().unwrap(), recomputed.parse().unwrap()))
+                }
+                _ => None,
+            }
+        })
+        .unwrap_or_else(|| panic!("missing {stage} in {log}"))
+}
+
+#[test]
+fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"replay\"\n");
+    w.write("src/other.prvb", "pub fn value() -> u32 { 17u32 }");
+    let revision = |body: &str| {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "mod other;\nfn edited() -> u32 {{ {body} }}\n\
+             fn shifted() -> u32 {{ other::value() }}\n\
+             fn main() -> u32 {{ if shifted() == edited() {{ 0u32 }} else {{ 1u32 }} }}"
+            ),
+        );
+    };
+    let build = || w.run(&["build", "--backend", "c", "--timings", "-o", "app"]);
+    revision("17u32");
+    let cold = success(build());
+    let (_, typed) = reuse_counts(&cold, "typed-body");
+    revision("let a = 17u32; a");
+    let warm = success(build());
+    assert_reuse(&warm, "typed-body", typed - 1, 1);
+    assert_reuse(&warm, "lowered-body", 3, 1);
+    let log = text(&warm);
+    assert!(
+        log.lines().any(|line| {
+            line.starts_with("  module-signatures ")
+                && line.ends_with("1 recomputed")
+                && !line.contains(" 0 reused")
+        }),
+        "{log}"
+    );
+    let executable = fs::read(w.0.join("app")).unwrap();
+    assert!(Command::new(w.0.join("app")).status().unwrap().success());
+    fs::remove_dir_all(w.0.join("target/proverb-cache")).unwrap();
+    success(build());
+    assert_eq!(fs::read(w.0.join("app")).unwrap(), executable);
+}
+
+#[test]
+fn warm_source_replay_type_checks_changed_imports_and_function_types() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"replay\"\n");
+    w.write(
+        "src/lib.prvb",
+        "mod inputs;\nuse inputs::small as request;\n\
+         pub fn caller() -> u32 { request() }\n\
+         pub fn independent() -> u32 { 99u32 }",
+    );
+    let inputs = |ty| {
+        w.write(
+            "src/inputs.prvb",
+            format!("pub fn small() -> {ty} {{ 9{ty} }}\npub fn large() -> u64 {{ 9u64 }}"),
+        )
+    };
+    inputs("u32");
+    let check = || w.run(&["check", "--timings"]);
+    let cold = success(check());
+    let (_, typed) = reuse_counts(&cold, "typed-body");
+    inputs("u64");
+    let error = check();
+    assert!(!error.status.success());
+    assert!(text(&error).contains("error[P0200]"), "{}", text(&error));
+    assert_reuse(&error, "typed-body", typed - 2, 2);
+
+    inputs("u32");
+    success(check());
+    w.write(
+        "src/lib.prvb",
+        "mod inputs;\nuse inputs::large as request;\n\
+         pub fn caller() -> u32 { request() }\n\
+         pub fn independent() -> u32 { 99u32 }",
+    );
+    let rebound = check();
+    assert!(!rebound.status.success());
+    assert!(
+        text(&rebound).contains("error[P0200]"),
+        "{}",
+        text(&rebound)
+    );
+    assert_reuse(&rebound, "typed-body", typed - 1, 1);
+}
+
+#[test]
+fn warm_source_proofs_replay_after_runtime_edits_and_observe_opened_bodies() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"replay\"\n");
+    w.write("src/lib.prvb", "mod laws; mod edits;");
+    w.write("src/edits.prvb", "pub fn value() -> u32 { 1u32 }");
+    let law = |definition: &str| {
+        w.write(
+            "src/laws.prvb",
+            format!(
+                "logic fn same(n: Nat) -> Nat {{ {definition} }}\n\
+                 logic fn law(n: Nat) -> @(same(n) === n) {{ unfold!(same(n)) }}\n\
+                 fn proven(n: u32) -> (r: u32) gives(@(r === same(n))) {{\n\
+                     rewrite same(n) => (n) using unfold!(same(n)); n\n\
+                 }}"
+            ),
+        );
+    };
+    let check = || w.run(&["check", "--timings"]);
+    law("n");
+    let cold = success(check());
+    assert_reuse(&cold, "source-proofs", 0, 4);
+    w.write("src/edits.prvb", "pub fn value() -> u32 { 2u32 }");
+    assert_reuse(&success(check()), "source-proofs", 4, 0);
+
+    law("n + 1");
+    let stale = check();
+    assert!(!stale.status.success(), "{}", text(&stale));
+    assert!(text(&stale).contains("laws.prvb"), "{}", text(&stale));
+    assert_eq!(
+        reuse_counts(&stale, "source-proofs").0,
+        0,
+        "{}",
+        text(&stale)
     );
 }
 
@@ -2450,6 +2604,15 @@ fn trait_methods_require_lexical_access_and_inherent_methods_take_precedence() {
             "{declarations} fn read(d: &values::Data) -> u32 {{
              let n = d.n(); use crate::extensions::*; n
          }}"
+        ),
+    );
+    success(w.run(&["check"]));
+
+    w.write(
+        "src/lib.prvb",
+        format!(
+            "{declarations} use crate::values::A as _;
+             fn read(d: &values::Data) -> u32 {{ d.n() }}"
         ),
     );
     success(w.run(&["check"]));
