@@ -996,7 +996,7 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
   for (v,t) in vs.toList.zip application.toList do let _ ← unify v t
   let ps := s.params.map fun p => (p.mode, p.ty.subst vs)
   let ps := if receiver then
-      match s.receiver, s.owner with
+      match s.receiver, s.writtenReceiver <|> s.owner with
       | some (m, _), some o => #[(m, o.subst vs)] ++ ps
       | _, _ => ps
     else ps
@@ -1270,6 +1270,7 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
       let _ ← unify v (t.subst is)
   else if let some selfTy := sig.owner then
     let _ ← unify (selfTy.subst vs) rt
+  if let some written := sig.writtenReceiver then expect recv rt (some (written.subst vs))
   if let some (.mut, _) := sig.receiver then changeable recv recv
   args n (sig.params.map fun p => (p.mode,p.ty.subst vs))
   if !sig.generics.isEmpty then
@@ -1318,6 +1319,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     let vs ← callTypes n sig
     for (v,t) in vs.toList.zip (bound.receiver :: bound.arguments.toList) do
       let _ ← unify v t
+    if let some written := sig.writtenReceiver then expect recv rt (some (written.subst vs))
     if let some (.mut, _) := sig.receiver then changeable recv recv
     args n (sig.params.map fun p => (p.mode,p.ty.subst vs))
     if !sig.generics.isEmpty then
@@ -1655,7 +1657,7 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
       let l : Local := { ty := p.ty, mode := p.mode, mutable := p.mutable || p.mode == .mut }
       modify fun st => { st with locals := st.locals.insert p.decl l }
     if let some (m, tok) := s.receiver then
-      let l : Local := { ty := s.owner.getD .unknown, mode := m, mutable := m == .mut }
+      let l : Local := { ty := (s.writtenReceiver <|> s.owner).getD .unknown, mode := m, mutable := m == .mut }
       modify fun st => { st with locals := st.locals.insert tok l }
     let _ ← exprR b (some s.ret) true
     -- numbers nothing fixed (`types.primitive`)

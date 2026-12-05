@@ -1,0 +1,25 @@
+error[P0200]: expected `Bag`, found `Handle`
+ --> app/main.prvb:6:44
+  |
+6 |     fn invalid_body(self: Handle) -> Bag { self }
+  |                                      --- the function returns `Bag`
+  |                                            ^^^^ this is `Handle`
+
+error[P0200]: expected `Handle`, found `Bag`
+ --> app/main.prvb:9:51
+  |
+5 |     fn handle(self: Handle) -> Handle { self }
+  |               ---- the parameter `self` is `Handle`
+...
+9 | fn wrong_argument(b: Bag) -> Handle { Bag::handle(b) }
+  |                                                   ^ this is `Bag`
+
+error[P0200]: expected `Handle`, found `Bag`
+  --> app/main.prvb:10:34
+   |
+ 5 |     fn handle(self: Handle) -> Handle { self }
+   |               ---- the parameter `self` is `Handle`
+...
+10 | fn wrong_dot(b: Bag) -> Handle { b.handle() }
+   |                                  ^ this is `Bag`
+

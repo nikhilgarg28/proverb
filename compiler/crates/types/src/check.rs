@@ -851,7 +851,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn params(&mut self, decl: Node<'r>) {
         let f = self.f;
         if let Some((mode, tok)) = f.receiver {
-            let self_ty = f.self_ty.unwrap_or_else(|| self.unknown());
+            let self_ty = f
+                .written_receiver
+                .or(f.self_ty)
+                .unwrap_or_else(|| self.unknown());
             let span = self.cx.reader.tree(self.file).node(tok).span();
             self.locals.insert(
                 tok,
@@ -2935,12 +2938,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.unify(*v, *t);
             }
         }
-        // a method's receiver
+        // A dot selects a method on an owner, but the value passed as self
+        // must also satisfy any explicit receiver type in its signature.
         if let Some((rty, rnode)) = receiver
-            && let Some(self_ty) = f.self_ty
+            && let Some(formal) = f.written_receiver.or(f.self_ty)
         {
-            let self_ty = self.tys.subst(self_ty, &targs);
-            self.unify(self_ty, rty);
+            let formal = self.tys.subst(formal, &targs);
+            if f.written_receiver.is_some() {
+                let why = f.receiver.map(|(_, tok)| Why {
+                    file: f.file,
+                    span: self.cx.reader.tree(f.file).node(tok).span(),
+                    reason: Reason::Param("self"),
+                });
+                self.expect(rnode, rty, Some(&Exp { ty: formal, why }));
+            } else {
+                self.unify(formal, rty);
+            }
             if let Some((Mode::Mut, _)) = f.receiver {
                 self.require_mutable(rnode, "borrowed by `&mut`");
             }
@@ -2948,7 +2961,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // `Type::method(x, ..)` passes the receiver as the first argument
         let mut params: Vec<(&'r str, Mode, Ty, Span, FileId)> = Vec::new();
         if receiver.is_none()
-            && let (Some((mode, tok)), Some(self_ty)) = (f.receiver, f.self_ty)
+            && let (Some((mode, tok)), Some(self_ty)) =
+                (f.receiver, f.written_receiver.or(f.self_ty))
         {
             let self_ty = self.tys.subst(self_ty, &targs);
             let span = self.cx.reader.tree(f.file).node(tok).span();

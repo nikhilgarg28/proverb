@@ -543,3 +543,18 @@ marked function nested inside a purported imported body. A later assumption
 in the enclosing source body still belongs to its own declaration. Rust and
 Lean agree on these owners and diagnostics. A trusted block-local runtime
 import still needs a module-scope binding.
+
+A method's explicit receiver and its owner now have separate frontend
+types. Previously a method of Bag written with self: Handle could return
+self as a Bag and accept Bag::method(Bag {}). Both the type checker and
+complete source check accepted this program. Both type checkers now
+check the written type in the body and at calls, including the receiver
+of a qualified trait call. The owning type still selects the implementation.
+An executable wrapped receiver requires evidence that its Deref target is
+the owner. Elaboration reports this missing check. Borrowing iteration also
+needs indexed associated iterator results and the iterator's permission.
+For example, with a concrete Bag implementation whose Iter(k) is Cursor,
+the type-only pass can currently accept a qualified iter call in a function
+returning bool. Full checking rejects the indexed definition. Completing the
+borrowed-loop path requires rejecting that wrong result before publishing
+the borrowing traits as supported.
