@@ -325,6 +325,18 @@ struct Derivation<'a> {
 }
 
 impl Derivation<'_> {
+    fn return_goal(&self, locals: &Locals, inputs: &[Term], operand: &Operand) -> Result<Term> {
+        let mut predicate = inputs.iter().cloned().fold(self.post.clone(), app);
+        for parameter in self.function_params.iter().filter(|p| p.mode == Mode::Mut) {
+            let final_value = locals
+                .get(&parameter.name)
+                .and_then(|l| l.value.clone())
+                .ok_or("typed postcondition: mutable parameter has no final model")?;
+            predicate = app(predicate, final_value);
+        }
+        Ok(app(predicate, self.value(locals, operand)?))
+    }
+
     fn value(&self, locals: &Locals, operand: &Operand) -> Result<Term> {
         value_in(self.declarations.program, &self.models, locals, operand)
     }
@@ -630,15 +642,7 @@ impl Derivation<'_> {
                 locals.remove(name);
             }
             Stmt::Ret(operand, permissions) if permissions.is_empty() => {
-                let mut predicate = inputs.iter().cloned().fold(self.post.clone(), app);
-                for parameter in self.function_params.iter().filter(|p| p.mode == Mode::Mut) {
-                    let final_value = locals
-                        .get(&parameter.name)
-                        .and_then(|l| l.value.clone())
-                        .ok_or("typed postcondition: mutable parameter has no final model")?;
-                    predicate = app(predicate, final_value);
-                }
-                let goal = app(predicate, self.value(locals, operand)?);
+                let goal = self.return_goal(locals, inputs, operand)?;
                 if TRACE {
                     trace.as_mut().expect("trace enabled").goal(goal.clone());
                 }
@@ -1196,9 +1200,6 @@ fn obligation_scoped(
         }
     } else {
         let goal = if loops::contains_loop(code) {
-            if function.params.iter().any(|p| p.mode == Mode::Mut) {
-                return Err("typed loop: mutable final models are not represented".into());
-            }
             loops::body(&derivation, function, locals, inputs, code)?
         } else {
             derivation.body::<false>(&mut locals, &inputs, &[code], None)?

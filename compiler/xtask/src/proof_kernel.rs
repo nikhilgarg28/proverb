@@ -187,6 +187,7 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "generic-call-requirement.prvb",
         "generic-member-requirement.prvb",
         "loop-call-requirement.prvb",
+        "loop-mutable-finals.prvb",
         "typed-mutable-finals.prvb",
         "borrowed-typed-requirement.prvb",
         "guarded-bool-match.prvb",

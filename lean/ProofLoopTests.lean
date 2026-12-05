@@ -27,6 +27,10 @@ def main : IO Unit := do
       (.cons "false" [] (.cont "L") .nil))
   require "writes on continuing breaks remain carried"
     ((ProofLoop.carriedPlaces state breaks).toOption == some [("x",.int 32)])
+  let call := Stmt.assign (.loc "flag") (.call "mutator" [.mut (.loc "x")] [] [])
+  require "a backedge cannot reuse either the old mutable argument or the old call destination"
+    ((ProofLoop.carriedPlaces state (blk [call,.cont "L"])).toOption ==
+      some [("x",.int 32),("flag",.bool)])
   let nested := Stmt.loop "inner" (Stmt.caseE (.copy (.loc "flag"))
     (.cons "true" [] (blk [.assign (.loc "x") (.use (.nat 1)),.cont "inner"])
       (.cons "false" [] (.brk "inner") .nil)))
@@ -62,6 +66,17 @@ def main : IO Unit := do
     (ProofLoop.check env [] toggle proved).isOk
   require "whole-program admission checks the valid loop certificate as well as runtime ownership"
     (checkProgram {fns := [{toggle with typedPostcondition := some proved}]} (some env)).isOk
+  let mutablePost := {proved with condition := .lam input (.lam input (.lam input
+    (boolEq (.bound 1) (constant "Bool.false"))))}
+  let mutableToggle := {toggle with
+    params := [{name := "flag",mode := .mut,ty := .bool}]
+    typedPostcondition := some mutablePost}
+  require "the loop proves the final mutable formal is false"
+    (checkProgram {fns := [mutableToggle]} (some env)).isOk
+  let stalePost := {mutablePost with condition := .lam input (.lam input (.lam input
+    (boolEq (.bound 2) (constant "Bool.false"))))}
+  require "a certificate about the final flag cannot prove the entry flag was false"
+    (!(checkProgram {fns := [{mutableToggle with typedPostcondition := some stalePost}]} (some env)).isOk)
   let .lam _ originalBody := certificate | throw (IO.userError "missing loop entry binder")
   let required := boolEq (.bound 0) (constant "Bool.true")
   let withRequirement := {proved with

@@ -192,19 +192,19 @@ def requirementAt (p : Program) (context : Generics.Scope) (models : Models)
 
 private def finalParameters (f : FnDecl) : List Param := f.params.filter (fun param => param.mode == .mut)
 
-private def returnGoal (p : Program) (models : Models) (types : Types) (locals : Locals)
+def returnGoal (p : Program) (models : Models) (types : Types) (locals : Locals)
     (finalNames : List String) (inputs : List LTerm) (post : LTerm) (result : Operand) :
     Except String LTerm := do
   let finals ← finalNames.mapM fun name => value locals (.copy (.loc name)) p models types
   return (inputs ++ finals ++ [← value locals result p models types]).foldl ProofKernel.Term.app post
 
-private structure CallOutput where
+structure CallOutput where
   place : String
   ty : Ty
   domain : LTerm
 
 /-- Domain of each fresh post-call value, in its preceding telescope. -/
-private def callOutputs (p : Program) (models : Models) (callee : FnDecl) (args : List Arg)
+def callOutputs (p : Program) (models : Models) (callee : FnDecl) (args : List Arg)
     (dst : String) : Except String (List CallOutput) := do
   unless callee.params.length == args.length do throw "typed postcondition: wrong call arity"
   let mut outputs : List CallOutput := []
@@ -218,12 +218,12 @@ private def callOutputs (p : Program) (models : Models) (callee : FnDecl) (args 
   let domain ← modelType p (shiftModels outputs.length models) callee.ret
   return outputs ++ [{place := dst, ty := callee.ret, domain}]
 
-private def entryOperand : Arg → Except String Operand
+def entryOperand : Arg → Except String Operand
   | .val o => pure o
   | .shr (.loc x) | .mut (.loc x) => pure (.copy (.loc x))
   | _ => throw "typed postcondition: projected argument"
 
-private def callGuarantee (p : Program) (context : Generics.Scope) (models : Models)
+def callGuarantee (p : Program) (context : Generics.Scope) (models : Models)
     (evidence : Evidence) (contract : Proverb.TypedPostcondition) (arguments : List LTerm) (count : Nat) :
     Except String LTerm := do
   let condition ← applyEvidence p context models evidence contract contract.condition
@@ -344,8 +344,8 @@ private def resultPredicate (p : Program) (f : FnDecl) (scope : Scope) (resultTy
 
 def representedContractScope (program : Program) (f : FnDecl) (parameters : List TypeParameter)
     (bounds : List TraitApplication) : Except String (Scope × List LTerm × LTerm) := do
-  unless (finalParameters f).isEmpty do throw "typed loop: mutable final models are not represented"
-  contractScope program f parameters bounds
+  let (scope,domains,result) ← contractScope program f parameters bounds
+  return (scope,domains,← resultPredicate program f scope result)
 
 def checkRequirement (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (p : Program) (f : FnDecl) (parameters : List TypeParameter) (bounds : List TraitApplication)

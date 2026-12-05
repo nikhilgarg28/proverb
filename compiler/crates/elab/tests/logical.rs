@@ -4453,3 +4453,33 @@ fn loop_entry_and_repeated_call_requirements_follow_place_versions() {
         assert!(diagnostics.contains("P0312"), "{diagnostics}");
     }
 }
+
+#[test]
+fn loops_check_mutable_finals_and_count_mutable_calls_as_backedge_writes() {
+    let source = include_str!("loop-mutable-finals.prvb");
+    let after_break = source.replace(
+        "write(&mut n);\n        return old;\n    }",
+        "n = 42;\n        break;\n    }\n    old",
+    );
+    for good in [source, &after_break] {
+        let (core, diagnostics) = elaborate(good);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+    let backedge = source.replace(
+        "if repeat { n = 8;",
+        "prove(key(n) === key(7)); if repeat { write(&mut n);",
+    );
+    let mutator_without_guarantee = source.replace(
+        "gives(@(key(final(n)) === key(42)), @(key(old) === key(n)))",
+        "",
+    );
+    for bad in [
+        backedge,
+        mutator_without_guarantee,
+        after_break.replace("n = 42;\n        break;", "n = 8;\n        break;"),
+    ] {
+        let (_, diagnostics) = elaborate(&bad);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}

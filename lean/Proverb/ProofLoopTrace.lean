@@ -157,34 +157,16 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
         let report ← after next binders (inputs.map (shift 2)) (shift 2 post) (shiftFrames 2 frames)
         pure (report.introduce [c "Bool",fact])
       | .assign (.loc name) call => do
-        let (callee,args) ← TypedPostcondition.runtimeCallee program call
-        unless TypedPostcondition.representedSignature callee &&
-            callee.params.all (·.mode != .mut) && args.length == callee.params.length do
-          throw "proof loop trace: call signature is not represented"
-        unless state.types.lookup name == some callee.ret do throw "proof loop trace: result type mismatch"
-        let resultType ← model state.models callee.ret program
-        let mut consumed := state
-        let mut arguments := []
-        for (arg,parameter) in args.zip callee.params do
-          let operand ← match arg,parameter.mode with
-            | .val operand,.val => pure operand
-            | .shr (.loc name),.shr => pure (.copy (.loc name))
-            | _,_ => throw "proof loop trace: call argument is not represented"
-          unless (← consumed.operandType operand program) == parameter.ty do throw "proof loop trace: argument type mismatch"
-          arguments := arguments ++ [← consumed.read operand program]
-          consumed ← consumed.consume operand program
-        let next := (consumed.shift 1).assign name (some (.bound 0))
-        let first := telescope ++ [{origin := .ordinary (.callResult path name callee.ret),domain := resultType}]
-        match callee.typedPostcondition with
-        | none => pure ((← after next first (inputs.map (shift 1)) (shift 1 post) (shiftFrames 1 frames)).introduce [resultType])
-        | some contract =>
-          let condition ← TypedPostcondition.predicateInScope program context state.models state.evidence contract contract.condition
-          let fact := apply (shift 1 condition) (arguments.map (shift 1) ++ [.bound 0])
-          let binders := first ++ [{origin := .ordinary (.callGuarantee path),domain := fact}]
-          let report ← after (next.shift 1) binders (inputs.map (shift 2)) (shift 2 post) (shiftFrames 2 frames)
-          let tail := report.introduce [resultType,fact]
-          let required ← TypedPostcondition.requirementAt program context state.models state.evidence contract arguments
-          pure (required.elim tail fun r => together {goal := r} tail)
+        let step ← ProofLoop.callTransition program context state name call
+        let outputBinders := step.outputs.zipIdx.map fun (out,i) => ({
+          origin := .ordinary (if i+1 == step.outputs.length then .callResult path out.place out.ty else .callFinal path out.place out.ty)
+          domain := out.domain} : Binder)
+        let binders := outputBinders ++ step.guarantee.toList.map fun fact =>
+          ({origin := .ordinary (.callGuarantee path),domain := fact} : Binder)
+        let n := binders.length
+        let report ← after step.state (telescope ++ binders) (inputs.map (shift n)) (shift n post) (shiftFrames n frames)
+        let tail := report.introduce (binders.map (·.domain))
+        pure (step.requirement.elim tail fun r => together {goal := r} tail)
       | .drop (.loc name) => do
         unless state.types.lookup name |>.isSome do throw "proof loop trace: unknown disposed place"
         after (state.assign name none) telescope inputs post frames
@@ -192,7 +174,7 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
           types := state.types.filter (·.1 != name),locals := state.locals.filter (·.1 != name)} telescope inputs post frames
       | .ret operand [] => do
         unless (← state.operandType operand program) == state.resultType do throw "proof loop trace: return type mismatch"
-        pure {goal := apply post (inputs ++ [← state.read operand program])}
+        pure {goal := ← TypedPostcondition.returnGoal program state.models state.types state.locals state.finalNames inputs post operand}
       | .caseE operand arms => do
         let ty ← state.operandType operand program
         if ty != .bool then
@@ -286,6 +268,7 @@ def derive (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : List Fn
   let state : ProofLoop.State := {
     types := f.params.map fun p => (p.name,p.ty)
     locals := (f.params.map (·.name)).zip (inputs.map some),resultType := f.ret
+    finalNames := (f.params.filter (·.mode == .mut)).map (·.name)
     entryInputs := (f.params.map (·.name)).zip inputs
     models := shiftModels domains.length scope.models,evidence := shiftEvidence domains.length scope.evidence}
   let genericBinders := parameters.zipIdx |>.map fun (p,index) =>
