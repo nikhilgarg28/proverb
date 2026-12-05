@@ -47,6 +47,11 @@ def main : IO Unit := do
       term := naturalWeaken,type := .pi (c "Nat") (.pi (c "Nat") (.pi (le (.bound 1) (.bound 0)) (le (succ (.bound 2)) (.bound 1))))}, false),
     ("natural weakening does not reverse the order", {
       term := naturalWeaken,type := .pi (c "Nat") (.pi (c "Nat") (.pi (le (succ (.bound 1)) (.bound 0)) (le (.bound 1) (.bound 2))))}, false),
+    ("the empty proof match can produce a logical value", {
+      term := .lam (c "False") (a (cu "False.elim" [1]) [c "Nat", .bound 0]),
+      type := .pi (c "False") (c "Nat")}, true),
+    ("a proof of True cannot eliminate False", {
+      term := a (cu "False.elim" [1]) [c "Nat", c "True.intro"], type := c "Nat"}, false),
     ("polymorphic proof identity", {term := propId,type := propIdType}, true),
     ("logical type parameter identity", {term := typeId,type := typeIdType}, true),
     ("higher-order generic application", {term := applyValue,type := applyType},true),

@@ -4665,3 +4665,51 @@ fn mixed_value_match_moves_only_in_the_binding_arm() {
         );
     }
 }
+
+#[test]
+fn an_empty_logical_match_requires_a_proof_of_false() {
+    let source = r#"
+        use std::logical::False;
+        logic fn absurd_value(p: @False) -> Nat { match p {} }
+        logic fn absurd_proof(p: @False) -> @(1 === 2) { match p {} }
+        logic fn identity(p: @False) -> @False { p }
+        logic fn composed(p: @False) -> Nat { match identity(p) {} }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for wrong in [
+        "logic fn missing(p: @(0 === 0)) -> Nat { match p {} }",
+        "logic fn not_a_proof(p: Prop) -> Nat { match p {} }",
+    ] {
+        let (_, report) = elaborate(wrong);
+        assert!(!report.is_empty(), "{wrong}");
+    }
+}
+
+#[test]
+fn runtime_proof_inputs_are_checked_at_calls_and_erased() {
+    let source = include_str!("runtime-proof-input.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let keep = core.program.fns.iter().find(|f| f.name == "keep").unwrap();
+    assert_eq!(keep.params.len(), 1);
+    assert!(
+        keep.typed_postcondition
+            .as_ref()
+            .unwrap()
+            .requirement
+            .is_some()
+    );
+
+    let (_, wrong) = elaborate(&source.replace("both(42, _, _)", "both(41, _, _)"));
+    assert!(wrong.contains("P0312"), "{wrong}");
+    let (_, wrong_witness) =
+        elaborate(&source.replace("prove(n === 42) by a", "prove(n === 42) by b"));
+    assert!(!wrong_witness.is_empty());
+    let (main, diagnostics) = elaborate("fn main(p: @(42 === 42)) -> u32 { 42 }");
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&main.program).unwrap();
+    assert!(proverb_core::foreign::check_test_entry(&main.program).is_err());
+}

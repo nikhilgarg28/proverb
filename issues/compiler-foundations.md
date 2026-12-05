@@ -97,3 +97,12 @@ A call producing that type ends its path with an empty case. The executable
 fixture also contains empty matches on an owned and a shared empty place.
 The library function eliminating a proof of `False` still needs its proof
 argument carried into a checked Core elimination.
+
+In pure logical code an empty match on a proof of `False` now elaborates
+to the existing checked eliminator at the result's universe. In an ordinary
+runtime function, by-value proof parameters contribute caller obligations
+alongside written proof requirements. Named parameters refer to the corresponding
+entry proofs, including when there is more than one proof parameter. A direct
+call can supply a proof hole. Explicit call witnesses, trait-member proof
+parameters and runtime empty elimination still need integration. The executable
+and test launchers both reject entry signatures with an erased proof requirement.

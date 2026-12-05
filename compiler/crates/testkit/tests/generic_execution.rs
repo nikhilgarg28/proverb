@@ -495,10 +495,11 @@ fn explicit_models_execute_in_both_profiles_and_all_backends() {
 }
 
 #[test]
-fn divergence_executes_in_both_profiles_and_all_backends() {
+fn divergence_and_erased_proof_inputs_execute_in_both_profiles_and_all_backends() {
     for source in [
         include_str!("../../elab/tests/generic-diverging-initializers.prvb"),
         include_str!("../../elab/tests/never-result.prvb"),
+        include_str!("../../elab/tests/runtime-proof-input.prvb"),
     ] {
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
