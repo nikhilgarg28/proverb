@@ -592,7 +592,7 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
         let next := (outputs.zip binders).foldl (fun state (out,binder) =>
           (state.enter binder).assign out.place (some (.bound 0))) consumed
         match callee.typedPostcondition with
-        | none => return binders.foldr Plan.intro (← after next (shift outputs.length post))
+        | none => pure (binders.foldr Plan.intro (← after next (shift outputs.length post)))
         | some contract =>
           let fact : PlanBinder := {
             origin := .callGuarantee path
@@ -639,23 +639,24 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
             let result ← planBody finalNames control p context state (shift (branch.domains.length+1) post)
               ((path ++ [.arm branch.tag],some branch.body) :: rest)
             return (binders ++ [guard]).foldr Plan.intro result
-          return plans.foldr (fun plan rest => if let some rest := rest then some (.split plan rest) else some plan) none
+          pure <| plans.foldr (fun plan rest => if let some rest := rest then some (.split plan rest) else some plan) none
             |>.getD (.goal (c "True"))
-        let (yes,no) ← match arms with
-          | .cons "true" [] a (.cons "false" [] b .nil) => pure (a,b)
-          | .cons "false" [] b (.cons "true" [] a .nil) => pure (a,b)
-          | _ => throw "proof-control plan: Boolean branches must be complete"
-        let test ← value s.symbols operand p s.models s.types
-        let consumed ← consumeOperand p s operand
-        let branch (tag : Bool) (code : Stmt) := do
-          let binder : PlanBinder := {
-            origin := .branchGuard path tag
-            domain := eqBool test (c (if tag then "Bool.true" else "Bool.false"))}
-          let name := if tag then "true" else "false"
-          let branchPlan ← planBody finalNames control p context (consumed.enter binder) (shift 1 post)
-            ((path ++ [.arm name],some code) :: rest)
-          return Plan.intro binder branchPlan
-        pure (.split (← branch true yes) (← branch false no))
+        else
+          let (yes,no) ← match arms with
+            | .cons "true" [] a (.cons "false" [] b .nil) => pure (a,b)
+            | .cons "false" [] b (.cons "true" [] a .nil) => pure (a,b)
+            | _ => throw "proof-control plan: Boolean branches must be complete"
+          let test ← value s.symbols operand p s.models s.types
+          let consumed ← consumeOperand p s operand
+          let branch (tag : Bool) (code : Stmt) := do
+            let binder : PlanBinder := {
+              origin := .branchGuard path tag
+              domain := eqBool test (c (if tag then "Bool.true" else "Bool.false"))}
+            let name := if tag then "true" else "false"
+            let branchPlan ← planBody finalNames control p context (consumed.enter binder) (shift 1 post)
+              ((path ++ [.arm name],some code) :: rest)
+            return Plan.intro binder branchPlan
+          pure (.split (← branch true yes) (← branch false no))
       | .loop .. | .brk .. | .cont .. =>
         throw "proof-control plan: loop certificates are not represented"
       | _ => throw "proof-site plan: this runtime statement is not represented"
