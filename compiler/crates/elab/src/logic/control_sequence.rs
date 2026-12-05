@@ -407,6 +407,16 @@ impl Replay<'_, '_> {
                 }
             }
         }
+        let holders = state
+            .locals
+            .iter()
+            .filter_map(|(alias, capture)| {
+                capture
+                    .exclusive_parent
+                    .as_deref()
+                    .map(|parent| (parent, alias))
+            })
+            .collect::<BTreeMap<_, _>>();
         for (token, name) in &self.sites.locals {
             let value = match state.locals.get(name) {
                 Some(c) if c.readable => c
@@ -434,6 +444,13 @@ impl Replay<'_, '_> {
                                 .span(),
                         ),
                     )
+                }
+                _ if let Some(alias) = holders.get(name.as_str())
+                    && let Some((decl, _)) =
+                        self.sites.locals.iter().find(|(_, local)| *local == *alias) =>
+                {
+                    let tree = &cx.resolved.world.file(cx.file).parsed.tree;
+                    sequence::RuntimeValue::HeldBy(tree.node(*decl).span())
                 }
                 _ => sequence::RuntimeValue::Uninitialized,
             };

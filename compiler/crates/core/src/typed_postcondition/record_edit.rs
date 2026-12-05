@@ -118,7 +118,7 @@ impl OpenRecord {
                 locals.insert(
                     x.clone(),
                     Local {
-                        shared_payload: false,
+                        origin: LocalOrigin::Binding,
                         ty: ty.clone(),
                         value: None,
                     },

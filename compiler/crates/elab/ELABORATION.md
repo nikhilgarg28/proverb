@@ -173,8 +173,10 @@ read its tag and release the temporary holds before the guard. A guard can
 then replace the parent. The later candidates still test the original tags.
 An explicit shared or mutable scrutinee with nested tag-only patterns follows
 the same rule. A mutable scrutinee acquires an exclusive hold before the
-field reads. Its hold ends before the guard. The typed certificate planner
-still lacks a representation for this outer exclusive hold.
+field reads. Its hold ends before the guard. For a whole-local exclusive hold, typed proof checking makes the parent
+unavailable and restores the last value of the alias on release. Nested
+reborrows restore each immediate parent in reverse order. Projected
+exclusive holds and carrying an exclusive hold around a loop remain open.
 A binding arm can consume its payload under `values.match.move`. A guarded
 move with a fallback that requires the same whole constructor still rejects.
 

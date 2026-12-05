@@ -145,6 +145,18 @@ fn generated(seed: usize) -> Value {
         code.push(Stmt::Drop(Place::Loc("comparison".into())));
         code.push(Stmt::End("comparison".into()));
     }
+    if seed.is_multiple_of(4) {
+        // Compare every boundary across a reborrow and its writebacks.
+        let place = |name: &str| Place::Loc(name.to_owned());
+        code.extend([
+            Stmt::Hold("outer".into(), proverb_core::Mode::Mut, place("current")),
+            Stmt::Hold("inner".into(), proverb_core::Mode::Mut, place("outer")),
+            Stmt::Drop(place("inner")),
+            Stmt::Assign(place("inner"), RVal::Use(copy("input"))),
+            Stmt::Release("inner".into()),
+            Stmt::Release("outer".into()),
+        ]);
+    }
     let invalid = seed.is_multiple_of(11);
     if invalid {
         code.push(Stmt::Drop(Place::Loc("current".into())));
@@ -196,7 +208,7 @@ fn rust(request: &Value) -> Result<Value, String> {
                 evidence,
                 entry_inputs,
             } => {
-                let locals=locals.iter().map(|(name,c)| json!({"name":name,"type":c.ty,"value":c.value,"readable":c.readable})).collect::<Vec<_>>();
+                let locals=locals.iter().map(|(name,c)| json!({"name":name,"type":c.ty,"value":c.value,"readable":c.readable,"exclusive_parent":c.exclusive_parent.as_deref()})).collect::<Vec<_>>();
                 let models = models
                     .iter()
                     .map(|(n, t)| json!([n, t]))

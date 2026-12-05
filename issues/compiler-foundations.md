@@ -584,3 +584,10 @@ place. Both forms release their temporary holds before a guard can replace
 the owner. Shared matches can bind the nested constructor equation. Named
 proofs on this mutable path still require typed proof planning for the
 exclusive hold and release. Mutable payload bindings remain open.
+
+Typed certificates now track whole-local exclusive holds and reborrows,
+including the temporary hold for a named proof in a nested tag-only
+mutable match. Releasing each hold restores its latest value to its
+immediate parent. A typed postcondition about the old value fails after
+a write, and a proof cannot read the parent while the child holds it.
+Projected mutable payloads and loop-carried exclusive holds remain open.

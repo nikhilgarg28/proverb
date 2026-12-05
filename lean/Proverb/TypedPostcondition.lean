@@ -241,9 +241,14 @@ def callGuarantee (p : Program) (context : Generics.Scope) (models : Models)
   let captured := arguments.foldl ProofKernel.Term.app condition
   return (List.range count).reverse.foldl (fun pred i => .app pred (.bound i)) (shift count captured)
 
+private structure HoldModels where
+  shared : List String := []
+  /-- Each exclusive whole-place alias restores its immediate parent. -/
+  parents : List (String × String) := []
+
 /-- Symbolically follow both sides of a boolean branch, carrying the remaining
 statements into each side. The only new premise is the branch's actual test. -/
-private partial def body (sharedPayloads : List String) (finalNames : List String) (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence) (types : Types) (locals : Locals) (inputs : List LTerm) (post : LTerm)
+private partial def body (holds : HoldModels) (finalNames : List String) (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence) (types : Types) (locals : Locals) (inputs : List LTerm) (post : LTerm)
     (code : List Stmt) (edit : Option RecordEdit.OpenRecord := none) : Except String LTerm := do
   if let stmt :: rest := code then
     unless stmt matches .seq .. do
@@ -258,31 +263,31 @@ private partial def body (sharedPayloads : List String) (finalNames : List Strin
             ts := (x,ty)::ts
             ls := (x,none)::ls
           | .set x v => ls := (x,v)::ls.filter (fun binding => binding.1 != x)
-        return ← body sharedPayloads finalNames p context models evidence ts ls inputs post rest next
+        return ← body holds finalNames p context models evidence ts ls inputs post rest next
   match code with
   | [] => .error "typed postcondition: the body does not return a value"
-  | .skip :: rest => body sharedPayloads finalNames p context models evidence types locals inputs post rest
-  | .seq a b :: rest => body sharedPayloads finalNames p context models evidence types locals inputs post (a::b::rest) edit
+  | .skip :: rest => body holds finalNames p context models evidence types locals inputs post rest
+  | .seq a b :: rest => body holds finalNames p context models evidence types locals inputs post (a::b::rest) edit
   | .var x t :: rest => do
     let _ ← modelType p models t
     if (locals.lookup x).isSome then throw s!"typed postcondition: duplicate local {x}"
-    body sharedPayloads finalNames p context models evidence ((x,t)::types) ((x,none)::locals) inputs post rest
+    body holds finalNames p context models evidence ((x,t)::types) ((x,none)::locals) inputs post rest
   | .assign (.loc x) (.use o) :: rest => do
     if (locals.lookup x).isNone then throw s!"typed postcondition: undeclared local {x}"
     let v ← value locals o p models types
-    body sharedPayloads finalNames p context models evidence types ((x,some v)::locals.filter (fun p => p.1 != x)) inputs post rest
+    body holds finalNames p context models evidence types ((x,some v)::locals.filter (fun p => p.1 != x)) inputs post rest
   | .assign (.loc x) (.construct ty fields) :: rest => do
     if (locals.lookup x).isNone then throw "typed postcondition: undeclared constructor destination"
     let v ← runtimeConstruct p models types locals ty fields
-    body sharedPayloads finalNames p context models evidence types ((x,some v)::locals.filter (fun p => p.1 != x)) inputs post rest
+    body holds finalNames p context models evidence types ((x,some v)::locals.filter (fun p => p.1 != x)) inputs post rest
   | .assign (.loc x) (.struct name fields) :: rest =>
-    body sharedPayloads finalNames p context models evidence types locals inputs post (.assign (.loc x) (.construct (.named name) fields)::rest)
+    body holds finalNames p context models evidence types locals inputs post (.assign (.loc x) (.construct (.named name) fields)::rest)
   | .assign (.loc x) (.variant ty name arguments) :: rest => do
     if (locals.lookup x).isNone then throw "typed postcondition: undeclared enum destination"
     let v ← runtimeVariant p models types locals ty name arguments
-    body sharedPayloads finalNames p context models evidence types ((x,some v)::locals.filter (fun p => p.1 != x)) inputs post rest
+    body holds finalNames p context models evidence types ((x,some v)::locals.filter (fun p => p.1 != x)) inputs post rest
   | .assign (.loc x) (.enum ty name arguments) :: rest =>
-    body sharedPayloads finalNames p context models evidence types locals inputs post (.assign (.loc x) (.variant (.named ty) name arguments)::rest)
+    body holds finalNames p context models evidence types locals inputs post (.assign (.loc x) (.variant (.named ty) name arguments)::rest)
   | .assign (.loc x) (.prim op a b) :: rest => do
     unless types.lookup x == some .bool do throw "typed postcondition: comparison destination must be bool"
     let ty ← operandType types a p models
@@ -292,7 +297,7 @@ private partial def body (sharedPayloads : List String) (finalNames : List Strin
     let result := ProofKernel.Term.bound 0
     let facts ← comparisonFacts op ty (shift 1 left) (shift 1 right) result
     let next := (x,some result)::(shiftLocals locals).filter (fun p => p.1 != x)
-    let goal ← body sharedPayloads finalNames p context (shiftModels 2 models) (shiftEvidence 2 evidence) types (shiftLocals next)
+    let goal ← body holds finalNames p context (shiftModels 2 models) (shiftEvidence 2 evidence) types (shiftLocals next)
       (inputs.map (shift 2)) (shift 2 post) rest
     return .pi (c "Bool") (.pi facts goal)
   | .assign (.loc x) call :: rest => do
@@ -307,21 +312,34 @@ private partial def body (sharedPayloads : List String) (finalNames : List Strin
       (out.place,some (ProofKernel.Term.bound 0))::(shiftLocals ls).filter (fun q => q.1 != out.place)) locals
     let bind (goal : LTerm) := outputs.foldr (fun out g => ProofKernel.Term.pi out.domain g) goal
     let some contract := callee.typedPostcondition | do
-      return bind (← body sharedPayloads finalNames p context (shiftModels n models) (shiftEvidence n evidence) types next
+      return bind (← body holds finalNames p context (shiftModels n models) (shiftEvidence n evidence) types next
         (inputs.map (shift n)) (shift n post) rest)
     let guarantee ← callGuarantee p context models evidence contract arguments n
-    let goal ← body sharedPayloads finalNames p context (shiftModels (n+1) models) (shiftEvidence (n+1) evidence)
+    let goal ← body holds finalNames p context (shiftModels (n+1) models) (shiftEvidence (n+1) evidence)
       types (shiftLocals next) (inputs.map (shift (n+1))) (shift (n+1) post) rest
     let required ← requirementAt p context models evidence contract arguments
     let continuation := bind (.pi guarantee goal)
     return required.elim continuation (andP · continuation)
   | .drop (.loc x) :: rest => do
     if (locals.lookup x).isNone then throw "typed postcondition: undeclared disposed local"
-    body sharedPayloads finalNames p context models evidence types ((x,none)::locals.filter (fun p => p.1 != x)) inputs post rest
+    body holds finalNames p context models evidence types ((x,none)::locals.filter (fun p => p.1 != x)) inputs post rest
+  | .hold alias .mut (.loc parent) :: rest => do
+    if (types.lookup alias).isSome then throw "typed hold shadows an existing place"
+    let ty ← operandType types (.copy (.loc parent)) p models
+    let current ← value locals (.copy (.loc parent)) p models types
+    let next := (alias,some current)::(parent,none)::locals.filter (fun b => b.1 != parent)
+    body {holds with parents := (alias,parent)::holds.parents} finalNames p context models evidence
+      ((alias,ty)::types) next inputs post rest
   | .release x :: rest => do
-    unless sharedPayloads.contains x do throw "typed release requires a selected shared payload"
-    body sharedPayloads finalNames p context models evidence types locals inputs post (.end_ x :: rest)
-  | .end_ x :: rest => body (sharedPayloads.erase x) finalNames p context models evidence (types.filter (fun p => p.1 != x)) (locals.filter (fun p => p.1 != x)) inputs post rest
+    if let some parent := holds.parents.lookup x then
+      let current ← value locals (.copy (.loc x)) p models types
+      let next := (parent,some current)::locals.filter (fun b => b.1 != parent && b.1 != x)
+      body {holds with parents := holds.parents.filter (fun b => b.1 != x)} finalNames p context
+        models evidence (types.filter (fun b => b.1 != x)) next inputs post rest
+    else
+      unless holds.shared.contains x do throw "typed release requires an active hold"
+      body holds finalNames p context models evidence types locals inputs post (.end_ x :: rest)
+  | .end_ x :: rest => body {holds with shared := holds.shared.erase x} finalNames p context models evidence (types.filter (fun p => p.1 != x)) (locals.filter (fun p => p.1 != x)) inputs post rest
   | .eliminateFalse :: _ => pure (.constant "False" [])
   | .ret o [] :: _ => returnGoal p models types locals finalNames inputs post o
   | subject@(.caseE ..) :: rest | subject@(.casePlace ..) :: rest => do
@@ -336,7 +354,7 @@ private partial def body (sharedPayloads : List String) (finalNames : List Strin
         let nextTypes := branch.names.zip branch.types ++ types
         let nextLocals := (branch.names.zip (branch.values.map some)) ++
           locals.map (fun (name,value) => (name,value.map (shift count)))
-        let held := if access == some .shareBound then branch.names ++ sharedPayloads else sharedPayloads
+        let held := if access == some .shareBound then {holds with shared := branch.names ++ holds.shared} else holds
         let goal ← body held finalNames p context (shiftModels count models) (shiftEvidence count evidence)
           nextTypes nextLocals (inputs.map (shift count)) (shift count post)
           (branch.body :: rest)
@@ -350,7 +368,7 @@ private partial def body (sharedPayloads : List String) (finalNames : List Strin
     let test ← value locals o p models types
     let branch (b : Bool) (code : Stmt) := do
       let premise := eqBool test (c (if b then "Bool.true" else "Bool.false"))
-      let goal ← body sharedPayloads finalNames p context (shiftModels 1 models) (shiftEvidence 1 evidence) types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) (code::rest)
+      let goal ← body holds finalNames p context (shiftModels 1 models) (shiftEvidence 1 evidence) types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) (code::rest)
       pure (ProofKernel.Term.pi premise goal)
     return .app (.app (c "And") (← branch true yes)) (← branch false no)
   | _ => .error "typed postcondition: this runtime statement is not represented"
@@ -414,7 +432,7 @@ def obligation (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostc
   let values := f.params.zipIdx |>.map fun (p,i) => (p.name,some (ProofKernel.Term.bound (f.params.length - 1 - i)))
   let inputs := values.map (fun (_,v) => v.getD (c "False"))
   let condition ← applyEvidence p {parameters,bounds} boundModels boundEvidence post post.condition
-  let goal ← body [] ((finalParameters f).map (·.name)) p {parameters,bounds} boundModels boundEvidence (f.params.map fun p => (p.name,p.ty)) values inputs condition [code]
+  let goal ← body {} ((finalParameters f).map (·.name)) p {parameters,bounds} boundModels boundEvidence (f.params.map fun p => (p.name,p.ty)) values inputs condition [code]
   let required ← requirementAt p {parameters,bounds} boundModels boundEvidence post inputs
   let goal := required.elim goal (implies · goal)
   let close (t : LTerm) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi t)
@@ -483,6 +501,7 @@ structure LocalModel where
   value : Option LTerm
   deriving BEq, Repr, Inhabited
 structure PointState where
+  exclusiveParents : List (String × String) := []
   sharedPayloads : List String := []
   telescope : List PlanBinder
   models : Models
@@ -649,9 +668,25 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
       | .drop (.loc x) => do
         if (s.locals.find? (·.name == x)).isNone then throw "proof-site plan: undeclared disposed local"
         after (s.assign x none) post
+      | .hold alias .mut (.loc parent) => do
+        if (s.types.lookup alias).isSome then throw "proof-site plan: duplicate hold"
+        let current ← s.capture parent
+        let ty ← operandType s.types (.copy (.loc parent)) p s.models
+        let next := s.assign parent none
+        after {next with
+          exclusiveParents := (alias,parent)::s.exclusiveParents
+          locals := {name := alias, ty, value := some current}::next.locals
+          readable := alias::next.readable} post
       | .release x => do
-        unless s.sharedPayloads.contains x do throw "typed release requires a selected shared payload"
-        after {s with sharedPayloads := s.sharedPayloads.erase x, locals := s.locals.filter (·.name != x), readable := s.readable.erase x} post
+        if let some parent := s.exclusiveParents.lookup x then
+          let next := s.assign parent (some (← s.capture x))
+          after {next with
+            exclusiveParents := next.exclusiveParents.filter (fun b => b.1 != x)
+            locals := next.locals.filter (·.name != x)
+            readable := next.readable.erase x} post
+        else
+          unless s.sharedPayloads.contains x do throw "typed release requires an active hold"
+          after {s with sharedPayloads := s.sharedPayloads.erase x, locals := s.locals.filter (·.name != x), readable := s.readable.erase x} post
       | .end_ x => after {s with sharedPayloads := s.sharedPayloads.erase x, locals := s.locals.filter (·.name != x),readable := s.readable.filter (· != x)} post
       | .eliminateFalse => pure (.goal (.constant "False" []))
       | .ret o [] => do

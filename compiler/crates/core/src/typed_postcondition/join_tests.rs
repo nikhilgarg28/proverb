@@ -406,6 +406,7 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
                         ty: Ty::Int(32),
                         value: Some(nat(0)),
                         readable: true,
+                        exclusive_parent: None,
                         unavailable_at: None,
                     },
                 )]
@@ -613,6 +614,7 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
         ty: Ty::Int(32),
         value: Some(nat(5)),
         readable: true,
+        exclusive_parent: None,
         unavailable_at: None,
     };
     outer
