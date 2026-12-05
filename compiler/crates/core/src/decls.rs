@@ -87,6 +87,7 @@ pub struct Sig {
     /// whether it implements `Scope::exit`
     pub is_exit: bool,
     pub intrinsic: Option<crate::Intrinsic>,
+    pub resource_step: bool,
 }
 
 impl Sig {
@@ -335,6 +336,7 @@ impl<'p> Decls<'p> {
                     .map(|(_, x)| names.intern(x));
                 Sig {
                     intrinsic: f.intrinsic,
+                    resource_step: f.resource_step,
                     name: names.intern(&f.name),
                     perm_param: params.iter().any(|p| store.is_perm(p.ty.0)),
                     params,

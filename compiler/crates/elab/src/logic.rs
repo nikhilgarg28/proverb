@@ -411,7 +411,8 @@ fn logical_call_statement(
             return false;
         }
         if let Some(call) = body.and_then(|b| b.calls.get(&n.index())) {
-            return checked.sigs.fns[call.function.0 as usize].logic;
+            let target = &checked.sigs.fns[call.function.0 as usize];
+            return target.logic && !target.resource_step;
         }
         let Some(target) = children(n).into_iter().find(|n| n.kind() != K::Args) else {
             return false;
@@ -430,8 +431,10 @@ fn logical_call_statement(
             Some(Def::Local(local)) => checked.sigs.local_fns.get(&(file, local.decl)),
             _ => None,
         };
-        id.is_some_and(|id| checked.sigs.fns[id.0 as usize].logic)
-            || equality::helper_name(def).is_some()
+        id.is_some_and(|id| {
+            let target = &checked.sigs.fns[id.0 as usize];
+            target.logic && !target.resource_step
+        }) || equality::helper_name(def).is_some()
     }
     children(n)
         .into_iter()
@@ -794,6 +797,17 @@ impl<'a> Context<'a> {
                     .get(&item)
                     .ok_or_else(|| unsupported(n, "this logical declaration"))?;
                 let f = &self.checked.sigs.fns[id.0 as usize];
+                if f.resource_step {
+                    return Err(Box::new(
+                        Diagnostic::new(
+                            codes::RESOURCE_STEP_TERM,
+                            format!("`{}` is a resource step", f.name),
+                            n.span(),
+                            "a proposition requires a pure logical term",
+                        )
+                        .help("call the resource step as an action outside this proposition"),
+                    ));
+                }
                 if !f.logic {
                     return Err(unsupported(n, "a runtime function in pure logical code"));
                 }

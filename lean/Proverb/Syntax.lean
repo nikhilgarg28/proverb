@@ -843,6 +843,7 @@ structure FnDecl where
   name : String
   trusted : Option String := none
   intrinsic : Option Intrinsic := none
+  resourceStep : Bool := false
   linkage : Linkage := .internal
   params : List Param := []
   /-- logical parameters, found by matching the permission arguments -/

@@ -6,6 +6,7 @@ fn function(name: &str, params: Vec<Param>, ret: Ty, body: Option<Stmt>) -> FnDe
     FnDecl {
         trusted: None,
         intrinsic: None,
+        resource_step: false,
         lresults: vec![],
         ret_mode: Mode::Val,
         typed_postcondition: None,

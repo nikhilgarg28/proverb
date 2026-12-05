@@ -550,7 +550,7 @@ def Term.hasFinal : Term → Bool
 /-- How a call is made: by a call statement, as the head of a hold, or by
 `enter`. -/
 inductive CallKind where
-  | plain | accessor | enter
+  | plain | accessor | enter | resourceStep
   deriving BEq
 
 /-- core.check.call. Returns the result's term and type, and for an
@@ -562,6 +562,8 @@ def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
     (instantiated : Option FnDecl := none) :
     Chk (Term × Ty × Sym × Aux × List Term) := do
   let some d := instantiated.orElse (fun _ => env.prog.fn? f) | err s!"unknown function {f}"
+  if d.resourceStep != (kind == .resourceStep) then
+    err "an erased resource step must call a resource-step declaration"
   let bound := d.lparams ++ d.lresults ++ (d.params ++ d.needs).map (·.name) ++ d.gives.map (·.1)
   let d := Generics.substFn [] ((scopedLogical s).filter fun (name,_) => !bound.contains name) d
   if env.prog.isEnter f && kind != .enter then err s!"{f} implements Scope::enter and is called only by enter" else
@@ -1049,7 +1051,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
           | _ => err s!"assignment to {repr p}: the place is not moved-out"
       | _ => err s!"assignment to {repr p}: the place is not moved-out"
   | .step g largs binds, s, a => do
-      let (_, _, s1, a1, _) ← checkCall env s a g [] largs binds
+      let (_, _, s1, a1, _) ← checkCall env s a g [] largs binds .resourceStep
       pure (some s1, a1)
   | .take k p, s, a => do
       holdCheck s p false
@@ -1455,7 +1457,34 @@ private def checkIntrinsic (prog : Program) (f : FnDecl) (scope : Generics.Scope
         f.ret == .unit && f.gives.isEmpty && f.lresults.isEmpty && f.givesP.isEmpty)
   if !valid then err invalid
 
+/-- Runtime operations cannot be hidden in a body erased at its call. -/
+private def resourceCallees : Stmt → Option (List String)
+  | .skip | .let_ .. | .ret .unit _ => some []
+  | .step name _ _ => some [name]
+  | .seq left right => (· ++ ·) <$> resourceCallees left <*> resourceCallees right
+  | _ => none
+
+private def checkResourceSteps (prog : Program) : Chk Unit := do
+  let fns := prog.fns ++ prog.genericFns.map (·.definition)
+  let steps := fns.filter (·.resourceStep)
+  let edges ← steps.mapM fun f => do
+    if !f.params.isEmpty || f.ret != .unit || f.retMode != .val || f.linkage != .internal ||
+        f.intrinsic.isSome || f.typedPostcondition.isSome ||
+        (f.needs.isEmpty && f.gives.isEmpty) || prog.isEnter f.name || prog.isExit f.name then
+      err s!"{f.name}: invalid erased resource-step signature"
+    let some edges := f.body.elim (some []) resourceCallees
+      | err s!"{f.name}: runtime operation in an erased resource step"
+    pure (f.name, edges)
+  let rec visit (n : String) (active : List String) : Nat → Chk Unit
+    | 0 => err "cyclic erased resource steps"
+    | fuel + 1 => do
+      if active.contains n then err "cyclic erased resource steps"
+      let some callees := edges.lookup n | err s!"{n}: no resource-step declaration"
+      callees.forM fun callee => visit callee (n :: active) fuel
+  edges.forM fun (n, _) => visit n [] (edges.length + 1)
+
 def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment := none) : Chk Unit := do
+  checkResourceSteps prog
   if !prog.logicalDefinitions.isEmpty then
     let some initial := kernelEnvironment | err "logical definitions require the proof kernel environment"
     ProofKernel.check initial {

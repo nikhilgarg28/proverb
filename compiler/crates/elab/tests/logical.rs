@@ -159,6 +159,39 @@ fn death_evidence_is_a_sealed_indexed_proposition() {
     assert!(diagnostics.contains("P0200"), "{diagnostics}");
 }
 #[test]
+fn source_steps_borrow_the_same_alive_capability_without_a_runtime_call() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+        logic fn observe<k: Lifetime>() needs(&Alive(k)) {}
+        logic fn forward<k: Lifetime>() needs(&Alive(k)) { observe<k>(); }
+
+        fn main() -> u32 {
+            let x = 42u32;
+            using (k, r) = x.lend();
+            forward<k>();
+            r.get()
+        }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    assert!(
+        core.program
+            .fns
+            .iter()
+            .any(|f| f.name == "observe" && f.resource_step)
+    );
+    proverb_core::check_program(&core.program).unwrap();
+
+    let (_, diagnostics) = elaborate(&source.replace("forward<k>();", "forward();"));
+    assert!(diagnostics.contains("P0321"), "{diagnostics}");
+
+    let term = source.to_owned()
+        + "
+logic fn bad<k: Lifetime>() -> @(observe<k>() === ()) { _ }";
+    let (_, diagnostics) = elaborate(&term);
+    assert!(diagnostics.contains("P0230"), "{diagnostics}");
+}
+#[test]
 fn runtime_lifetime_value_arguments_keep_their_binders() {
     let source = include_str!("runtime-lifetime-parameters.prvb");
     let (core, diagnostics) = elaborate(source);

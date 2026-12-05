@@ -622,6 +622,24 @@ private def indexedPermission (matching : Bool) : Program := {
   | .error e => e.startsWith "exchange: pack box: field own holds"
   | .ok _ => false
 
+private def resourceStepProgram (ordinary : Bool) (hasEffect : Bool) : Program :=
+  let base := sharedLifetime false
+  let permit := Ty.perm "Token" (.app (.const "std::lifetime::exclusive contribution") (tv "key"))
+  let needs : List Param := [{ name := "p", mode := .shr, ty := permit }]
+  let check : FnDecl := {
+    name := "check", resourceStep := !ordinary, needs := needs, lparams := ["key"],
+    body := some (if hasEffect then .abort else retU) }
+  let main : FnDecl := {
+    name := "main", ret := u32, body := some (blk [
+      letv "x" u32 (.use (.nat 42)), .hold "view" .shr (.loc "x"),
+      .enter "r" "scope_begin" "view" ["alive"],
+      .step "check" [.shr "alive"] [],
+      .end_ "r",
+      letv "done" .unit (.call "scope_finish" [.shr (.loc "view")] [.own "alive"] []),
+      .release "view",
+      .ret (mv "x") []]) }
+  { base with fns := (base.fns.filter (·.name != "main")) ++ [check, main] }
+
 def tests : List Test := ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
@@ -756,6 +774,17 @@ def tests : List Test := ([32,64].flatMap fun width => [
     accept := true,prog := genericSharedLifetime false,run := some (.returned "42")},
   {name := "generic lending cannot borrow a sibling scope token",rule := "life.alive-explicit",
     accept := false,prog := genericSharedLifetime true},
+  { name := "an erased resource step may borrow a permission", rule := "core.check.step",
+    accept := true, prog := resourceStepProgram false false, run := some (.returned "42") },
+  { name := "a resource step cannot call an ordinary function", rule := "core.check.step",
+    accept := false, prog := resourceStepProgram true true },
+  { name := "a runtime effect cannot be hidden in a resource step", rule := "core.check.step",
+    accept := false, prog := resourceStepProgram false true },
+  { name := "an erased resource step cannot call itself", rule := "logic.fn.total",
+    accept := false, prog := {
+      resourceStepProgram false false with
+      fns := (resourceStepProgram false false).fns.map fun f =>
+        if f.name == "check" then { f with body := some (blk [.step f.name [.shr "p"] [], retU]) } else f } },
   { name := "a scoped mutable reference writes through to its exclusive parent", rule := "life.lend.final",
     accept := true, prog := mutableLifetime .write, run := some (.returned "42") },
   { name := "mutable lending requires an exclusive parent hold", rule := "core.check.enter",

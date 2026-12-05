@@ -640,7 +640,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     });
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
-        if !emit_function(i) || f.logic {
+        if !emit_function(i) || (f.logic && !f.resource_step) {
             return None;
         }
         let empty = proverb_types::Body::default();
@@ -709,7 +709,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                     bounds,
                     equalities: vec![],
                     definition: decl,
-                    logical: f.logic,
+                    logical: f.logic && !f.resource_step,
                 };
                 let owner = if let Some(tr) = f.trait_owner {
                     Some((1 + sigs.traits[&tr].generics.len(), true, tr.0))
@@ -730,7 +730,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                             .or_default()
                             .push(generic);
                     }
-                } else if f.generics.is_empty() && generic.bounds.is_empty() {
+                } else if (f.generics.is_empty() || f.resource_step) && generic.bounds.is_empty() {
                     program.fns.push(generic.definition);
                 } else {
                     program.generics.functions.push(generic);

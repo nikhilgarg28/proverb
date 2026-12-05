@@ -376,7 +376,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
             ..FnResult::default()
         };
     }
-    if f.logic || elided(body) {
+    if (f.logic && !f.resource_step) || elided(body) {
         return FnResult::default();
     }
     let mut fcx = Fcx {

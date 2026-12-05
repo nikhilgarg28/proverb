@@ -1471,13 +1471,29 @@ def toCome (f : SFile) (b : Nat) : Bool :=
 def signatureHasLogicalIndices (w : World) (s : FnSig) : Bool :=
   hasLogicalIndices w s.ret || s.params.any (fun p => hasLogicalIndices w p.ty)
 
+/-- A logical declaration with a permission contract has a statement body. -/
+private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
+  let tf := w.files[s.file]!
+  let f := tf.src
+  for kind in ["Needs", "Gives"] do
+    let some clause := f.child s.node kind | continue
+    for item in f.nodes clause do
+      if f.kind item != "ContractItem" then continue
+      let path := (f.child item "PathType").orElse fun _ => do
+        f.child (← f.child item "RefType") "PathType"
+      let some path := path | continue
+      let some last := (segments f path).1.back? | continue
+      if let some (.item key) := tf.names[last]? then
+        if w.kinds[key]? == some "PermItem" then return true
+  return false
+
 /-- The types found in one function's body, or why it was not checked. -/
 def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
   let f := w.files[s.file]!.src
   let b ← f.child s.node "Block"
   if let some pos := externFunctionError w s then
     return .ok { errors := #[("P0221", f.line pos)] }
-  if s.logic || toCome f b then none
+  if (s.logic && !hasPermissionContract w s) || toCome f b then none
   let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
   if unsupportedShortAssociated w sc s.node then
     return .error "short associated lookup uses an unrepresented receiver, application or visibility context"

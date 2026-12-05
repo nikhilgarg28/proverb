@@ -278,6 +278,7 @@ enum CallKind {
     Plain,
     Accessor,
     Enter,
+    ResourceStep,
 }
 
 struct Cx<'a, 'p> {
@@ -1345,6 +1346,9 @@ impl<'a, 'p> Cx<'a, 'p> {
         kind: CallKind,
     ) -> Chk<(TermId, TyId, Vec<TermId>)> {
         let callee = self.sig_of(f)?;
+        if callee.resource_step != (kind == CallKind::ResourceStep) {
+            return Err("an erased resource step must call a resource-step declaration".into());
+        }
         if callee.exit.is_some() && kind != CallKind::Enter {
             return Err(format!(
                 "{} implements Scope::enter and is called only by enter",
@@ -2417,7 +2421,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     &[],
                     lists.largs(*largs),
                     lists.names(*binds),
-                    CallKind::Plain,
+                    CallKind::ResourceStep,
                 )?;
                 Ok(true)
             }
@@ -3546,6 +3550,7 @@ pub(crate) fn check_program_with_sources(
     ) {
         f.check_trust()?;
     }
+    crate::resource_steps::check(prog)?;
     for f in &prog.fns {
         crate::intrinsics::check(prog, f, &Default::default())?;
     }
@@ -3556,8 +3561,10 @@ pub(crate) fn check_program_with_sources(
         }
     }
     for member in prog.generics.impls.iter().flat_map(|d| &d.members) {
-        if member.definition.intrinsic.is_some() {
-            return Err("an intrinsic binding requires a free declaration".into());
+        if member.definition.intrinsic.is_some() || member.definition.resource_step {
+            return Err(
+                "an intrinsic or erased resource-step binding requires a free declaration".into(),
+            );
         }
     }
     if let Some(member) = prog
@@ -3565,7 +3572,11 @@ pub(crate) fn check_program_with_sources(
         .traits
         .iter()
         .flat_map(|t| &t.members)
-        .find(|member| member.definition.trusted.is_some() || member.definition.intrinsic.is_some())
+        .find(|member| {
+            member.definition.trusted.is_some()
+                || member.definition.intrinsic.is_some()
+                || member.definition.resource_step
+        })
     {
         return Err(format!(
             "{}: a trait member cannot declare a trusted body",

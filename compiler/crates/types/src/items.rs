@@ -165,6 +165,7 @@ pub struct FnSig {
     /// where the result type is written
     pub ret_span: Option<Span>,
     pub logic: bool,
+    pub resource_step: bool,
     pub owner: Option<ImplId>,
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
@@ -1932,6 +1933,24 @@ fn function(
     };
     let name = n.child(K::Ident);
     let logic = n.child(K::Logic).is_some();
+    let resource_step = logic
+        && [K::Needs, K::Gives]
+            .into_iter()
+            .filter_map(|clause| n.child(clause))
+            .flat_map(|clause| {
+                clause
+                    .children()
+                    .filter(|entry| entry.kind() == K::ContractItem)
+            })
+            .filter_map(|item| {
+                item.child(K::PathType)
+                    .or_else(|| item.child(K::RefType)?.child(K::PathType))
+            })
+            .filter_map(last_segment)
+            .any(|token| {
+                matches!(reader.def(file, token.index()), Some(Def::Item(id))
+                if reader.resolved.world.item(id).kind == ItemKind::Perm)
+            });
     let mut lower = Lower {
         heads: &sigs.short_heads,
         reader,
@@ -2059,6 +2078,7 @@ fn function(
         ret_mode,
         ret_span,
         logic,
+        resource_step,
         owner,
         self_ty,
         trait_owner: None,

@@ -929,6 +929,12 @@ pub(super) fn function<'p>(
         .ty(&f.ret)?
         .ok_or_else(|| Error::new("logical runtime return"))?;
     let body = match f.intrinsic {
+        None if f.resource_step => {
+            // Ghost steps are erased at the call. Reserve the function index
+            // with an inert body so it cannot become an external binding.
+            l.statements.push(Stmt::Return(Operand::Unit));
+            Some(StmtId(1))
+        }
         Some(
             c::Intrinsic::ReadSharedRef
             | c::Intrinsic::BorrowSharedRef

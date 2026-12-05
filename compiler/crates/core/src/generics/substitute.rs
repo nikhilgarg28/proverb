@@ -194,6 +194,7 @@ impl Substitution {
             name: f.name.clone(),
             trusted: f.trusted.clone(),
             intrinsic: f.intrinsic,
+            resource_step: f.resource_step,
             linkage: f.linkage.clone(),
             params: f.params.iter().map(param).collect(),
             lparams: f.lparams.clone(),

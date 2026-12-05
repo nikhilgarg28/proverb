@@ -1,0 +1,3 @@
+use std::lifetime::{Alive, Lifetime};
+logic fn observe<k: Lifetime>() needs(&Alive(k)) {}
+logic fn bad<k: Lifetime>() -> @(observe<k>() === ()) { _ }
