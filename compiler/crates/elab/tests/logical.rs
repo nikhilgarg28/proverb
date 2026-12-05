@@ -4128,3 +4128,42 @@ fn generic_compound_conditions_preserve_prior_named_values_and_check_ordinary_or
         "disjunction requires an actual witness"
     );
 }
+
+#[test]
+fn a_standard_enum_and_the_inherent_methods_called_on_it_are_elaborated() {
+    let source = include_str!("source-std-enums.prvb");
+    let mut sources = PackageSource::from_example(source);
+    sources
+        .iter_mut()
+        .find(|p| p.name == "std")
+        .unwrap()
+        .standard = true;
+    let resolved = resolve(sources);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let lowered = proverb_elab::elaborate(&resolved, &checked, 1);
+    let report = lowered.render(&resolved);
+    assert!(!report.contains("error"), "{report}");
+    let names: Vec<&str> = lowered
+        .program
+        .fns
+        .iter()
+        .map(|f| f.name.as_str())
+        .chain(
+            lowered
+                .program
+                .generics
+                .functions
+                .iter()
+                .map(|f| f.definition.name.as_str()),
+        )
+        .collect();
+    assert!(names.iter().any(|n| n.ends_with("Choice::or")), "{names:?}");
+    // a method nobody calls is not selected, so its closure is never lowered
+    assert!(
+        names.iter().all(|n| !n.ends_with("Choice::or_else")),
+        "{names:?}"
+    );
+    proverb_core::check_program(&lowered.program).unwrap();
+}

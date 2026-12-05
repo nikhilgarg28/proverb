@@ -179,3 +179,56 @@ The independent mathematical integer model exercises these contracts at
 their contracts or runtime bodies: generic core, proof checking, intrinsic
 dispatch and RFC 0003 conversion declarations/calls remain prerequisites.
 The wider library gaps and this issue remain open.
+
+### 2026-12-04, Option, Result and the proposed Try protocol
+
+`Option` and `Result` now carry Rust's API, adapted: extraction is proved
+(`unwrap`, `unwrap_err`, `get`, `get_mut`; no `expect`), there is no
+`Option<&T>` because `&` is a call mode, and methods that may drop a payload
+they were given sit in an `impl` whose parameters are `Discard`. Contracts
+state shapes with `match`, since a proposition calls no runtime method.
+`std::ops` declares `Branch`, `TryView` and `Try` as RFC 0002 proposes,
+with `NoneResidual`, `ResultResidual<E>`, both carrier impls and the
+`try_view` lemmas. RFC 0002 stays proposed ([try-blocks](try-blocks.md)).
+
+Found while writing them, each still open:
+
+- No surface `!` type, so `unreachable` and `abort` cannot be declared in
+  `std`; `unreachable` is still found through the provisional names, and
+  `unreachable(5u32)` type-checks.
+- Closure types (`|T| -> U`) reach type checking as unknown: a call with
+  the wrong number or types of arguments is accepted.
+- Types inside propositions are not checked (`@(r === 5u32)` for an
+  `Option` result is accepted), and contracts and `Try` laws are not
+  verified: a `from_output` that breaks its law is accepted.
+- Exhaustiveness does not see nested patterns (`Some(Ok(x))`) and does not
+  use a `needs` fact to drop an arm.
+- No `Default`, `From`/`Into` or closure-trait family (see
+  [closure-interface-family](closure-interface-family.md)), so
+  `unwrap_or_default`, `?` with error conversion and storable callbacks
+  have no declaration yet.
+
+### 2026-12-05, Option and Result reach the core
+
+Elaboration now translates the `std` structs and enums a program names and
+the inherent `std` methods it calls. `Option`/`Result` values, constructors
+and `match` run end to end. With contracts removed, the by-value method
+bodies run too (`unwrap_or`, `or`, `and`, `xor`, `flatten`, `ok_or`, `ok`,
+`Result::unwrap_or`, `Result::and`); with the contracts as written, every
+method is rejected. What blocks them, each still open:
+
+- A `needs` is translated by the plain-term path: no constructor paths,
+  `match` or logic fn calls, so `unwrap`/`get` cannot state their
+  precondition.
+- A `gives` with a `match` reaches proof search, which does not establish
+  it; the explicit unfold/rewrite style works only for `Copy` payloads,
+  because after a by-value `match` moves `self` a proof cannot name it.
+- `match` on a borrow is not translated, so no `&self` method (`is_some`,
+  `is_ok`, `PartialEq`) can inspect the value.
+- Closures are not translated (`map`, `and_then`, `unwrap_or_else`, ...).
+- `std` cannot call `replace` (a provisional prelude name `std::mem` does
+  not declare), so `take`/`replace` keep `{ .. }` bodies.
+- Trait impls of `std` types are not selected (`==` on options), and `?`
+  is not elaborated.
+- `Ref<k, Option<T>>::as_ref` (the Project rule for a variant payload)
+  needs a core intrinsic; see [shared-ref-projection-api](shared-ref-projection-api.md).

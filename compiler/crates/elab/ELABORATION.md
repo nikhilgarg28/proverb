@@ -14,9 +14,11 @@ local of every body. The output is a core `Program` with runtime and generic
 declarations and checked logical definitions/certificates where supported. `proverb elab
 --core <dir>` prints it as JSON.
 
-The standard library is read with every program and is not translated: its
-functions are declared with their bodies still to be written
-(`mod.std.pending`).
+The standard library is read with every program. Only what the program uses
+is translated: every `std` struct and enum it names (and those their
+declarations name), the inherent methods of `std` types called from the
+program or from a translated `std` body, and the lifetime bindings. A `std`
+function whose body is still to be written (`mod.std.pending`) is not.
 
 ## What is covered
 
@@ -148,10 +150,10 @@ emission cover both target widths; native execution uses the host target.
 
 Reported as P0300, the function or declaration left out:
 
-- pointer-width integers without a chosen target, float arithmetic, comparisons and the float C ABI, nonempty tuples, `Ptr`, `Option` and `Result`;
+- pointer-width integers without a chosen target, float arithmetic, comparisons and the float C ABI, nonempty tuples, `Ptr`;
 - proof and permission fields in source structs (reported instead of silently erased);
 - accessors, functions that return by `&` or `&mut`;
-- a call of a function of the standard library other than `assert`;
+- a call of a free function of the standard library other than `assert` and the lifetime bindings, a trait method of a `std` type, and a `std` method whose body is still `{ .. }`;
 - in a contract or a `prove`, a permission, a proof written out, and any
   proposition beyond those above (`||`, `==>`, quantifiers, `match`,
   calls of logic fns, `final`); logical forms outside the typed slice below;

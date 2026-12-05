@@ -8,12 +8,12 @@ names need no import is the table of `mod.prelude`.
 
 | Module | Holds |
 |---|---|
-| `option`, `result` | `Option` and `Result`, with the methods the specification uses |
+| `option`, `result` | `Option` and `Result`, with Rust's API adapted to proofs and modes, and their `Try` implementations |
 | `class` | `Drop`. `Copy`, `Discard` and `Logical` are declared by `mod.std.builtin` |
 | `cmp`, `clone` | The comparison traits and `Ordering`, and `Clone` (`gen.std`) |
 | `logical` | `Model`, and the logic functions on `Nat` that the integer methods are stated with. `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final` are declared by `mod.std.builtin` |
 | `lifetime` | Opaque `Lifetime`, shared `Ref`, borrowed `Alive`, copy reads and shared accessors |
-| `ops` | `assert` |
+| `ops` | `assert`, and the `Try` protocol proposed by RFC 0002 (`Branch`, `TryView`, `Try`) |
 | `prim` | The methods of the integer types, one file per type |
 | `perm` | Checked laws for `Resource` and opaque resource locations |
 | `mem`, `alloc`, `vec`, `boxed`, `text`, `iter`, `hash`, `fmt` | Nothing yet: a file that says what the module will declare |
