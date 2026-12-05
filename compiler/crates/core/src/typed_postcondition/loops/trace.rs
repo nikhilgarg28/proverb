@@ -458,14 +458,14 @@ impl Engine<'_> {
                     [(0, yes), (1, no)],
                     &after,
                 )?,
-                Stmt::CasePlace(_, p, arms) => self.enum_match(
+                Stmt::CasePlace(access, p, arms) => self.enum_match(
                     d,
                     state,
                     inputs,
                     frames,
                     binders,
                     path,
-                    enum_branches::Subject::Place(p),
+                    enum_branches::Subject::Place(*access, p),
                     arms,
                     &after,
                 )?,
@@ -714,7 +714,7 @@ impl Engine<'_> {
             reports.push(
                 self.analyze(
                     &shift_derivation(d, count)?,
-                    state.enum_arm(&branch)?,
+                    state.enum_arm(d, &subject, &branch)?,
                     inputs
                         .iter()
                         .map(|i| shifts(i, count))

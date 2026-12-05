@@ -298,10 +298,10 @@ private partial def body (finalNames : List String) (p : Program) (context : Gen
   | .end_ x :: rest => body finalNames p context models evidence (types.filter (fun p => p.1 != x)) (locals.filter (fun p => p.1 != x)) inputs post rest
   | .ret o [] :: _ => returnGoal p models types locals finalNames inputs post o
   | subject@(.caseE ..) :: rest | subject@(.casePlace ..) :: rest => do
-    let some (o,arms,borrowed) := EnumBranch.observation subject | throw "typed match: missing case"
+    let some (o,arms,access) := EnumBranch.observation subject | throw "typed match: missing case"
     let ty ← operandType types o p models
-    if borrowed || ty != .bool then
-      let branches ← EnumBranch.derive p models ty (← value locals o p models types) arms borrowed
+    if access.isSome || ty != .bool then
+      let branches ← EnumBranch.derive p models ty (← value locals o p models types) arms access
       let goals ← branches.mapM fun branch => do
         unless branch.names.all (fun name => (types.lookup name).isNone) do
           throw "typed postcondition: payload binding shadows an existing place"
@@ -611,14 +611,14 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
         discard <| consumeOperand p s o
         pure (.goal (← returnGoal p s.models s.types s.symbols finalNames (s.entryInputs.map Prod.snd) post o))
       | subject@(.caseE ..) | subject@(.casePlace ..) => do
-        let some (operand,arms,borrowed) := EnumBranch.observation subject | throw "typed match: missing case"
+        let some (operand,arms,access) := EnumBranch.observation subject | throw "typed match: missing case"
         unless control do throw "proof-site plan: source branch, join and loop scopes are not represented"
         let ty ← operandType s.types operand p s.models
-        if borrowed || ty != .bool then
+        if access.isSome || ty != .bool then
           let value ← value s.symbols operand p s.models s.types
-          let consumed ← consumeOperand p s operand
-          let branches ← EnumBranch.derive p s.models ty value arms borrowed
+          let branches ← EnumBranch.derive p s.models ty value arms access
           let plans ← branches.mapM fun branch => do
+            let consumed ← consumeOperand p s (EnumBranch.branchOperand subject operand branch.names)
             unless branch.names.all (fun name => (s.types.lookup name).isNone) do
               throw "proof-control plan: payload binding shadows an existing place"
             let mut state := consumed

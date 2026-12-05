@@ -13,6 +13,14 @@ pub enum Mode {
     Mut,
 }
 
+/// The discriminator is observed before the selected arm can transfer any payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CaseAccess {
+    MoveBound,
+    #[serde(untagged)]
+    Borrow(Mode),
+}
+
 /// A logical term.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Term {
@@ -247,7 +255,7 @@ pub enum Stmt {
     Ite(Operand, Box<Stmt>, Box<Stmt>),
     CaseE(Operand, Vec<Arm>),
     /// Inspect a borrowed enum discriminator without taking its payload.
-    CasePlace(Mode, Place, Vec<Arm>),
+    CasePlace(CaseAccess, Place, Vec<Arm>),
     Loop(String, Box<Stmt>),
     Brk(String),
     Cont(String),

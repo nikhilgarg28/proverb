@@ -502,6 +502,11 @@ impl Cleanup<'_> {
                 let mut out = vec![];
                 let mut exits = vec![];
                 for arm in arms {
+                    if let c::Stmt::CasePlace(c::CaseAccess::MoveBound, place, _) = s
+                        && !arm.binds.is_empty()
+                    {
+                        self.consume(place);
+                    }
                     let Some((_, payload)) = variants.iter().find(|(n, _)| n == &arm.variant)
                     else {
                         return (s.clone(), true);

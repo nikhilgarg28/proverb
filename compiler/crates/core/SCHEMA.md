@@ -138,6 +138,16 @@ binaries. Legacy forms remain readable; revised programs require this
 checker. In particular, an older reader must not ignore the new ownership
 metadata and claim to have checked the revised program.
 
+## Enum place cases
+
+A `CasePlace` carries an access kind, the scrutinee place and the arms. `Shr`
+and `Mut` inspect the tag and bind no payload. `MoveBound` checks the same
+tag, then moves the place only in the selected arm if it has bindings. That
+arm binds every field in declaration order. An empty binding list leaves
+the original place whole, including on a variant with payload. Each
+variant occurs exactly once. Ordinary move, hold and ownership checks apply
+to each binding arm, including when its result rejoins other paths.
+
 ## Target metadata
 
 Source-produced core includes `target` with `pointer_width` (`W32` or `W64`)

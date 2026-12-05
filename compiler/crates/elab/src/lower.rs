@@ -4328,19 +4328,46 @@ impl<'a> Lw<'a> {
                 "a `match` on a value other than an enum",
             ));
         };
-        if scrut.kind() == K::RefExpr || (self.is_place(scrut) && match_enum::tag_only(e)) {
-            let arg = if scrut.kind() == K::RefExpr && scrut.child(K::Mut).is_some() {
-                Arg::Mut(self.borrowed_argument_place(subject, Mode::Mut)?)
+        let arms = || e.children().filter(|arm| arm.kind() == K::MatchArm);
+        let place = self.is_place(scrut);
+        if scrut.kind() == K::RefExpr || (place && arms().all(match_enum::tag_arm)) {
+            let mode = if scrut.kind() == K::RefExpr && scrut.child(K::Mut).is_some() {
+                Mode::Mut
             } else {
-                Arg::Shr(self.borrowed_argument_place(subject, Mode::Shr)?)
+                Mode::Shr
             };
-            return self.ordered_enum_match(e, arg, id, dst, returning);
+            let place = self.borrowed_argument_place(subject, mode)?;
+            return self.ordered_enum_match(
+                e,
+                match_enum::Subject::Borrow(mode, place),
+                id,
+                dst,
+                returning,
+            );
         }
-        if e.children()
-            .any(|arm| arm.kind() == K::MatchArm && arm.child(K::If).is_some())
+        if arms().any(|arm| arm.child(K::If).is_some()) {
+            let value = self.operand(scrut)?;
+            return self.ordered_enum_match(
+                e,
+                match_enum::Subject::Value(value),
+                id,
+                dst,
+                returning,
+            );
+        }
+        if place
+            && !self.tys.copy(sty)
+            && arms().any(match_enum::tag_arm)
+            && !arms().any(match_enum::names_fieldless_variant)
         {
-            let arg = Arg::Val(self.operand(scrut)?);
-            return self.ordered_enum_match(e, arg, id, dst, returning);
+            let place = self.borrowed_argument_place(scrut, Mode::Shr)?;
+            return self.ordered_enum_match(
+                e,
+                match_enum::Subject::MoveBound(place, sty, scrut.span()),
+                id,
+                dst,
+                returning,
+            );
         }
         let adt = &self.checked.sigs.adts[&id];
         let o = self.operand(scrut)?;

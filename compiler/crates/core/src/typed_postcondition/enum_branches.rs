@@ -8,13 +8,21 @@ use std::borrow::Cow;
 /// introduces neither a runtime copy nor a payload place in the arm.
 pub(super) enum Subject<'a> {
     Value(&'a Operand),
-    Place(&'a Place),
+    Place(crate::CaseAccess, &'a Place),
 }
 impl<'a> Subject<'a> {
+    pub(super) fn arm_move(&self, arm: &Arm) -> Option<Operand> {
+        match self {
+            Self::Place(crate::CaseAccess::MoveBound, place) if !arm.binds.is_empty() => {
+                Some(Operand::Move((*place).clone()))
+            }
+            _ => None,
+        }
+    }
     pub(super) fn observation(&self) -> Cow<'a, Operand> {
         match self {
             Self::Value(o) => Cow::Borrowed(o),
-            Self::Place(p) => Cow::Owned(Operand::Copy((*p).clone())),
+            Self::Place(_, p) => Cow::Owned(Operand::Copy((*p).clone())),
         }
     }
 }
@@ -53,10 +61,10 @@ pub(super) fn derive<'a>(
                 .enumerate()
                 .find(|(_, arm)| arm.variant == tag)
                 .ok_or("typed enum match: missing declared variant")?;
-            let expected_names = if matches!(subject, Subject::Place(_)) {
-                0
-            } else {
-                fields.len()
+            let expected_names = match subject {
+                Subject::Place(crate::CaseAccess::Borrow(_), _) => 0,
+                Subject::Place(crate::CaseAccess::MoveBound, _) if arm.binds.is_empty() => 0,
+                _ => fields.len(),
             };
             if arm.binds.len() != expected_names
                 || arm

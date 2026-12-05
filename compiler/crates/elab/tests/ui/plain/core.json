@@ -248,59 +248,66 @@
       "body": {
         "Block": [
           {
-            "CaseE": [
+            "CasePlace": [
+              "MoveBound",
               {
-                "Move": {
-                  "Loc": "s"
-                }
+                "Loc": "s"
               },
               [
                 {
                   "variant": "Dot",
                   "binds": [
-                    "p"
+                    "$match payload 0"
                   ],
                   "body": {
                     "Block": [
                       {
-                        "Var": [
-                          "_t0",
+                        "Block": [
                           {
-                            "Int": 32
-                          }
-                        ]
-                      },
-                      {
-                        "Assign": [
-                          {
-                            "Loc": "_t0"
-                          },
-                          {
-                            "Call": [
-                              "sum",
-                              [
-                                {
-                                  "Val": {
-                                    "Copy": {
-                                      "Loc": "p"
-                                    }
+                            "Block": [
+                              {
+                                "Var": [
+                                  "_t3",
+                                  {
+                                    "Int": 32
                                   }
-                                }
-                              ],
-                              [],
-                              []
+                                ]
+                              },
+                              {
+                                "Assign": [
+                                  {
+                                    "Loc": "_t3"
+                                  },
+                                  {
+                                    "Call": [
+                                      "sum",
+                                      [
+                                        {
+                                          "Val": {
+                                            "Copy": {
+                                              "Loc": "$match payload 0"
+                                            }
+                                          }
+                                        }
+                                      ],
+                                      [],
+                                      []
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "Ret": [
+                                  {
+                                    "Move": {
+                                      "Loc": "_t3"
+                                    }
+                                  },
+                                  []
+                                ]
+                              }
                             ]
                           }
-                        ]
-                      },
-                      {
-                        "Ret": [
-                          {
-                            "Move": {
-                              "Loc": "_t0"
-                            }
-                          },
-                          []
                         ]
                       }
                     ]
@@ -309,133 +316,141 @@
                 {
                   "variant": "Line",
                   "binds": [
-                    "a",
-                    "b"
+                    "$match payload 1",
+                    "$match payload 2"
                   ],
                   "body": {
                     "Block": [
                       {
-                        "Var": [
-                          "_t1",
+                        "Block": [
                           {
-                            "Int": 32
-                          }
-                        ]
-                      },
-                      {
-                        "Var": [
-                          "_t2",
-                          {
-                            "Int": 32
-                          }
-                        ]
-                      },
-                      {
-                        "Assign": [
-                          {
-                            "Loc": "_t2"
-                          },
-                          {
-                            "Call": [
-                              "sum",
-                              [
-                                {
-                                  "Val": {
-                                    "Copy": {
-                                      "Loc": "a"
-                                    }
-                                  }
-                                }
-                              ],
-                              [],
-                              []
-                            ]
-                          }
-                        ]
-                      },
-                      {
-                        "Var": [
-                          "_t3",
-                          {
-                            "Int": 32
-                          }
-                        ]
-                      },
-                      {
-                        "Assign": [
-                          {
-                            "Loc": "_t3"
-                          },
-                          {
-                            "Use": {
-                              "Move": {
-                                "Loc": "_t2"
-                              }
-                            }
-                          }
-                        ]
-                      },
-                      {
-                        "Var": [
-                          "_t4",
-                          {
-                            "Int": 32
-                          }
-                        ]
-                      },
-                      {
-                        "Assign": [
-                          {
-                            "Loc": "_t4"
-                          },
-                          {
-                            "Call": [
-                              "sum",
-                              [
-                                {
-                                  "Val": {
-                                    "Copy": {
-                                      "Loc": "b"
-                                    }
-                                  }
-                                }
-                              ],
-                              [],
-                              []
-                            ]
-                          }
-                        ]
-                      },
-                      {
-                        "Assign": [
-                          {
-                            "Loc": "_t1"
-                          },
-                          {
-                            "Prim": [
-                              "add",
+                            "Block": [
                               {
-                                "Move": {
-                                  "Loc": "_t3"
-                                }
+                                "Var": [
+                                  "_t4",
+                                  {
+                                    "Int": 32
+                                  }
+                                ]
                               },
                               {
-                                "Move": {
-                                  "Loc": "_t4"
-                                }
+                                "Var": [
+                                  "_t5",
+                                  {
+                                    "Int": 32
+                                  }
+                                ]
+                              },
+                              {
+                                "Assign": [
+                                  {
+                                    "Loc": "_t5"
+                                  },
+                                  {
+                                    "Call": [
+                                      "sum",
+                                      [
+                                        {
+                                          "Val": {
+                                            "Copy": {
+                                              "Loc": "$match payload 1"
+                                            }
+                                          }
+                                        }
+                                      ],
+                                      [],
+                                      []
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "Var": [
+                                  "_t6",
+                                  {
+                                    "Int": 32
+                                  }
+                                ]
+                              },
+                              {
+                                "Assign": [
+                                  {
+                                    "Loc": "_t6"
+                                  },
+                                  {
+                                    "Use": {
+                                      "Move": {
+                                        "Loc": "_t5"
+                                      }
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "Var": [
+                                  "_t7",
+                                  {
+                                    "Int": 32
+                                  }
+                                ]
+                              },
+                              {
+                                "Assign": [
+                                  {
+                                    "Loc": "_t7"
+                                  },
+                                  {
+                                    "Call": [
+                                      "sum",
+                                      [
+                                        {
+                                          "Val": {
+                                            "Copy": {
+                                              "Loc": "$match payload 2"
+                                            }
+                                          }
+                                        }
+                                      ],
+                                      [],
+                                      []
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "Assign": [
+                                  {
+                                    "Loc": "_t4"
+                                  },
+                                  {
+                                    "Prim": [
+                                      "add",
+                                      {
+                                        "Move": {
+                                          "Loc": "_t6"
+                                        }
+                                      },
+                                      {
+                                        "Move": {
+                                          "Loc": "_t7"
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "Ret": [
+                                  {
+                                    "Move": {
+                                      "Loc": "_t4"
+                                    }
+                                  },
+                                  []
+                                ]
                               }
                             ]
                           }
-                        ]
-                      },
-                      {
-                        "Ret": [
-                          {
-                            "Move": {
-                              "Loc": "_t1"
-                            }
-                          },
-                          []
                         ]
                       }
                     ]
@@ -447,11 +462,19 @@
                   "body": {
                     "Block": [
                       {
-                        "Ret": [
+                        "Block": [
                           {
-                            "Nat": 0
-                          },
-                          []
+                            "Block": [
+                              {
+                                "Ret": [
+                                  {
+                                    "Nat": 0
+                                  },
+                                  []
+                                ]
+                              }
+                            ]
+                          }
                         ]
                       }
                     ]

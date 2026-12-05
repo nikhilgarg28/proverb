@@ -156,7 +156,7 @@ partial def stmt : Stmt → String
   | .destruct x => con "Destruct" [jstr x]
   | .pack x => con "Pack" [jstr x]
   | .caseE o as => con "CaseE" [operand o, jarr (arms as)]
-  | .casePlace m p as => con "CasePlace" [mode m, place p, jarr (arms as)]
+  | .casePlace m p as => con "CasePlace" [match m with | .borrow m => mode m | .moveBound => jstr "MoveBound", place p, jarr (arms as)]
   | .loop l b => con "Loop" [jstr l, stmt b]
   | .brk l => con "Brk" [jstr l]
   | .cont l => con "Cont" [jstr l]

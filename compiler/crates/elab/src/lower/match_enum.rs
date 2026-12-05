@@ -13,35 +13,46 @@ fn arm_pattern(arm: Node<'_>) -> Option<Node<'_>> {
         .find(|n| !n.is_token() && !is_expr_kind(n.kind()))
 }
 
-/// With no value bindings, matching a place observes its tag even when the
-/// source does not spell a borrow (values.match.move).
-pub(super) fn tag_only(expr: Node<'_>) -> bool {
-    expr.children()
-        .filter(|arm| arm.kind() == K::MatchArm)
-        .all(|arm| {
-            arm_pattern(arm).is_some_and(|pat| {
-                matches!(
-                    pat.kind(),
-                    K::WildPat | K::IdentPat | K::PathPat | K::TupleStructPat
-                ) && pat
-                    .children()
-                    .filter(|n| !n.is_token())
-                    .all(|n| n.kind() == K::WildPat)
-            })
-        })
+pub(super) enum Subject {
+    Value(Operand),
+    Borrow(Mode, Place),
+    MoveBound(Place, Ty, Span),
+}
+
+fn tag_pattern(pat: Node<'_>) -> bool {
+    matches!(
+        pat.kind(),
+        K::WildPat | K::IdentPat | K::PathPat | K::TupleStructPat
+    ) && pat
+        .children()
+        .filter(|n| !n.is_token())
+        .all(|n| n.kind() == K::WildPat)
+}
+
+/// Each binding arm of a value match moves the subject separately. An arm's
+/// proof name refers to the captured model and never moves the value.
+pub(super) fn tag_arm(arm: Node<'_>) -> bool {
+    arm_pattern(arm).is_some_and(tag_pattern)
+}
+
+/// The legacy path for a named fieldless arm is covered by the existing
+/// Ticket acceptance fixture; its consumption rule is under owner review.
+pub(super) fn names_fieldless_variant(arm: Node<'_>) -> bool {
+    arm_pattern(arm)
+        .is_some_and(|pat| pat.kind() != K::WildPat && pat.children().all(|child| child.is_token()))
 }
 
 impl<'a> Lw<'a> {
     pub(super) fn ordered_enum_match(
         &mut self,
         expr: Node<'a>,
-        subject: Arg,
+        subject: Subject,
         id: proverb_resolve::ItemId,
         dst: Option<Place>,
         returning: bool,
     ) -> R<()> {
         let adt = &self.checked.sigs.adts[&id];
-        let borrowed = !matches!(subject, Arg::Val(_));
+        let borrowed = matches!(subject, Subject::Borrow(..));
         let mut paths: Vec<_> = adt
             .variants
             .iter()
@@ -89,7 +100,12 @@ impl<'a> Lw<'a> {
                 }
                 reached = true;
                 let variant = &adt.variants[idx];
-                if !borrowed && path.candidates.is_empty() {
+                let extract = match subject {
+                    Subject::Value(_) => true,
+                    Subject::Borrow(..) => false,
+                    Subject::MoveBound(..) => !tag_pattern(pattern),
+                };
+                if extract && path.candidates.is_empty() {
                     for _ in &variant.payload {
                         let bind = format!("$match payload {}", self.next);
                         self.next += 1;
@@ -158,6 +174,11 @@ impl<'a> Lw<'a> {
         let mut cases = Vec::new();
         for (variant, path) in adt.variants.iter().zip(paths) {
             self.open();
+            if let Subject::MoveBound(place, ty, at) = &subject
+                && !path.binds.is_empty()
+            {
+                self.place_operand(place.clone(), *ty, *at)?;
+            }
             self.scopes
                 .last_mut()
                 .expect("open")
@@ -184,9 +205,19 @@ impl<'a> Lw<'a> {
         self.emit_enum_match(
             expr,
             |arms| match subject {
-                Arg::Val(value) => Stmt::CaseE(value, arms),
-                Arg::Shr(place) => Stmt::CasePlace(proverb_core::Mode::Shr, place, arms),
-                Arg::Mut(place) => Stmt::CasePlace(proverb_core::Mode::Mut, place, arms),
+                Subject::Value(value) => Stmt::CaseE(value, arms),
+                Subject::Borrow(mode, place) => Stmt::CasePlace(
+                    proverb_core::CaseAccess::Borrow(if mode == Mode::Mut {
+                        proverb_core::Mode::Mut
+                    } else {
+                        proverb_core::Mode::Shr
+                    }),
+                    place,
+                    arms,
+                ),
+                Subject::MoveBound(place, ..) => {
+                    Stmt::CasePlace(proverb_core::CaseAccess::MoveBound, place, arms)
+                }
             },
             cases,
             names_by_variant,
