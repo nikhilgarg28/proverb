@@ -4390,3 +4390,40 @@ fn a_borrowed_permission_and_a_typed_proof_are_independent_call_obligations() {
         "{no_loan}"
     );
 }
+
+#[test]
+fn trait_members_enforce_typed_requirements_at_concrete_and_abstract_calls() {
+    let source = include_str!("generic-member-requirement.prvb");
+    let concrete = source.replace("relay<u32>(42)", "<u32 as Read>::read(42)");
+    let (declaration, rest) = source.split_once("impl Read for u32").unwrap();
+    let (_, client) = rest.split_once("fn relay").unwrap();
+    let default = format!(
+        "{}impl Read for u32 {{}}\nfn relay{client}",
+        declaration.replace("key(r) === key(42)));", "key(r) === key(42))) { n }")
+    );
+    for good in [source, &concrete, &default] {
+        let (core, diagnostics) = elaborate(good);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+    for bad in [
+        concrete.replace("<u32 as Read>::read(42)", "<u32 as Read>::read(41)"),
+        source.replace("<T as Read>::read(n)", "<T as Read>::read(41)"),
+        default.replace("relay<u32>(42)", "relay<u32>(41)"),
+        source.replace("))) { value }", "))) { 41 }"),
+    ] {
+        let (_, diagnostics) = elaborate(&bad);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+    for bad in [
+        source.replace("key(value) === key(42)", "key(value) === key(41)"),
+        source.replace("needs(@(key(value) === key(42))) ", ""),
+        source.replace("key(value) === key(42)", "key(42) === key(value)"),
+    ] {
+        let (_, diagnostics) = elaborate(&bad);
+        assert!(
+            diagnostics.contains("P0200") && diagnostics.contains("requirement"),
+            "{diagnostics}"
+        );
+    }
+}

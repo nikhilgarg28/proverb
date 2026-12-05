@@ -347,11 +347,21 @@ def representedContractScope (program : Program) (f : FnDecl) (parameters : List
   unless (finalParameters f).isEmpty do throw "typed loop: mutable final models are not represented"
   contractScope program f parameters bounds
 
+private def checkRequirement (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (p : Program) (f : FnDecl) (parameters : List TypeParameter) (bounds : List TraitApplication)
+    (post : Proverb.TypedPostcondition) : Except String Unit := do
+  if let some predicate := post.requirement then
+    let (scope,domains,_) ← contractScope p f parameters bounds
+    let signature := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi (.sort 0))
+    let predicate ← applyEvidence p {parameters,bounds} scope.models scope.evidence post predicate
+    ProofKernel.check env {definitions, term := scope.domains.foldr ProofKernel.Term.lam predicate, type := signature}
+
 /-- Check a required trait predicate as a signature, without assuming a proof
 of an absent body. Implementations and defaults must prove it independently. -/
 def checkDeclaration (env : Lean.Environment) (p : Program) (f : FnDecl)
     (parameters : List TypeParameter) (bounds : List TraitApplication) : Except String Unit := do
   let some post := f.typedPostcondition | return ()
+  checkRequirement env p.logicalDefinitions p f parameters bounds post
   let (scope,domains,resultType) ← contractScope p f parameters bounds
   let type := scope.domains.foldr ProofKernel.Term.pi
     (domains.foldr ProofKernel.Term.pi (← resultPredicate p f scope resultType))
@@ -384,11 +394,7 @@ def check (env : Lean.Environment) (definitions : List ProofKernel.Definition)
   let some post := f.typedPostcondition | pure ()
   let (conditionType,goal) ← obligation functions f post parameters genericFns program bounds
   let p := {program with fns := functions,genericFns}
-  if let some predicate := post.requirement then
-    let (scope,domains,_) ← contractScope p f parameters bounds
-    let signature := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi (.sort 0))
-    let predicate ← applyEvidence p {parameters,bounds} scope.models scope.evidence post predicate
-    ProofKernel.check env {definitions, term := scope.domains.foldr ProofKernel.Term.lam predicate, type := signature}
+  checkRequirement env definitions p f parameters bounds post
   let scope ← scope p parameters bounds
   let close (t : LTerm) := scope.domains.foldr ProofKernel.Term.lam t
   let condition ← applyEvidence p {parameters,bounds} scope.models scope.evidence post post.condition

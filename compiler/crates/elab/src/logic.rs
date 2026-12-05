@@ -2078,13 +2078,7 @@ pub(crate) fn elaborate(
                                     .expect("checked source predicate"),
                             );
                         }
-                        runtime::canonicalize(
-                            program,
-                            &traits,
-                            *target,
-                            &mut core,
-                            decl.child(K::Gives).unwrap_or(decl),
-                        )?;
+                        runtime::canonicalize(program, &traits, *target, &mut core, decl)?;
                         Ok(definition)
                     });
                 if result.is_ok() {
@@ -2516,14 +2510,6 @@ fn postcondition(
             .collect();
         proverb_core::runtime_model::model_type(Some(&cx.traits.model_program), &models, ty).ok()
     };
-    if decl.child(K::Needs).is_some_and(needs_proof)
-        && (f.trait_owner.is_some() || f.owner.is_some())
-    {
-        return Err(unsupported(
-            decl,
-            "a typed requirement on a member declaration",
-        ));
-    }
     let source_parameters = f
         .receiver
         .iter()
