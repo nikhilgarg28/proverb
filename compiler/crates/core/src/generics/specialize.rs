@@ -3,7 +3,7 @@
 //! as executable definitions.
 use super::calls::{self, Origin};
 use super::environment::{Environment, Evidence, Scope};
-use super::substitute::Substitution;
+use super::substitute::{Substitution, index_variables, term_variables};
 use crate::syntax::*;
 use std::collections::{BTreeSet, VecDeque};
 
@@ -69,6 +69,28 @@ pub(super) fn indexed(t: &Ty) -> bool {
         Ty::FnPtr(ps, r) => indexed(r) || ps.iter().any(|(_, t)| indexed(t)),
         Ty::ExternFn(ps, r) => indexed(r) || ps.iter().any(indexed),
         _ => false,
+    }
+}
+
+fn check_layout_slots<'a>(
+    slots: &[String],
+    fields: impl Iterator<Item = &'a Ty>,
+    invariants: &[Term],
+) -> Result<()> {
+    if slots.is_empty() {
+        return Ok(());
+    }
+    let mut variables = BTreeSet::new();
+    for field in fields {
+        index_variables(field, &mut variables);
+    }
+    for invariant in invariants {
+        term_variables(invariant, &mut variables);
+    }
+    if slots.iter().any(|slot| variables.contains(slot)) {
+        Err("runtime lowering of dependent fields or invariants needs shape slots".into())
+    } else {
+        Ok(())
     }
 }
 impl<'p> Builder<'p> {
@@ -144,16 +166,26 @@ impl<'p> Builder<'p> {
                 return Err("an associated type remains abstract in release compilation".into());
             }
             Ty::Apply(n, arguments, indices) => {
-                if !indices.is_empty() || arguments.iter().any(indexed) {
+                if arguments.iter().any(indexed) {
                     return Err("indexed specialization requires retained instance identity and shape slots".into());
                 }
-                if let Some((_, name)) = self.shapes.iter().find(|(old, _)| *old == t) {
+                // Both profiles share layouts only after the original program
+                // has been checked with its full type identity.
+                let identity = if indices.is_empty() {
+                    t.clone()
+                } else {
+                    Ty::Apply(n.clone(), arguments.clone(), vec![])
+                };
+                let existing = self.shapes.iter().find(|(old, _)| *old == identity);
+                if existing.is_none() || !indices.is_empty() {
+                    self.env.well_formed(&Scope::default(), &t)?;
+                }
+                if let Some((_, name)) = existing {
                     return Ok(Ty::Named(name.clone()));
                 }
-                self.env.well_formed(&Scope::default(), &t)?;
                 let classes = self.env.classes(&Scope::default(), &t)?;
                 let name = self.fresh();
-                self.shapes.push((t.clone(), name.clone()));
+                self.shapes.push((identity, name.clone()));
                 if let Some(d) = self
                     .env
                     .program
@@ -162,6 +194,11 @@ impl<'p> Builder<'p> {
                     .iter()
                     .find(|d| d.definition.name == *n)
                 {
+                    check_layout_slots(
+                        &d.indices,
+                        d.definition.fields.iter().map(|(_, ty)| ty),
+                        &d.definition.invariants,
+                    )?;
                     let subst = Substitution {
                         types: d
                             .parameters
@@ -202,6 +239,11 @@ impl<'p> Builder<'p> {
                     .iter()
                     .find(|d| d.definition.name == *n)
                 {
+                    check_layout_slots(
+                        &d.indices,
+                        d.definition.variants.iter().flat_map(|(_, types)| types),
+                        &[],
+                    )?;
                     let subst = Substitution {
                         types: d
                             .parameters

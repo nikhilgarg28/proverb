@@ -42,6 +42,19 @@ without introducing a new kernel primitive. Recursive and indexed models remain
 outside this representation. Both the ordinary and generic declaration exporters
 preserve this field; the independent comparison decoder rejects unknown fields.
 
+The checker prepares generic struct and enum applications with one shape per
+declaration and ordinary type argument list. It keeps each application's
+logical arguments on the type. Field and payload checks substitute these terms
+for the shape's private binders. Shape binders are checker state and have no
+serialized form. Indexed ordinary type arguments, indexed associated
+projections and runtime fields dependent on sibling values remain outside
+this part of the checker.
+
+For runtime layouts whose field types, payload types and invariants are
+independent of the index binders, both build profiles can erase the indices
+after checking. Dependent shapes remain distinguishable in Core and still
+need runtime lowering.
+
 ## Foreign metadata
 
 Function, struct and enum declarations have optional `linkage`: `"Internal"`

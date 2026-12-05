@@ -625,7 +625,7 @@ impl Store {
 
     /// Bring a type in, substituting for variables in its terms. What is
     /// substituted is left to the callers: see `import_ty_idx`.
-    fn import_ty_with(
+    pub(crate) fn import_ty_with(
         &mut self,
         from: &Store,
         t: G<TyId>,
@@ -634,7 +634,7 @@ impl Store {
         let none = &mut |_| None;
         let node = match from.ty_node(t.0) {
             TyNode::Generic(at) => return self.generic_ty(from.generic_type(at).clone()),
-            TyNode::Ptr(u) => TyNode::Ptr(self.import_ty(from, G(u))),
+            TyNode::Ptr(u) => TyNode::Ptr(self.import_ty_with(from, G(u), f)),
             TyNode::Perm(k, i) => TyNode::Perm(k, self.import(from, G(i), f)),
             TyNode::Indexed(n, is) => {
                 let is: Vec<TermId> = from
@@ -646,34 +646,34 @@ impl Store {
                 TyNode::Indexed(n, self.term_list(&is))
             }
             TyNode::Ref(k, e, u) => {
-                let k = self.import(from, G(k), none);
-                TyNode::Ref(k, e, self.import_ty(from, G(u)))
+                let k = self.import(from, G(k), f);
+                TyNode::Ref(k, e, self.import_ty_with(from, G(u), f))
             }
             TyNode::Array(u, n) => {
-                let u = self.import_ty(from, G(u));
+                let u = self.import_ty_with(from, G(u), f);
                 let n = self.import(from, G(n), none);
                 TyNode::Array(u, n)
             }
-            TyNode::Slice(u) => TyNode::Slice(self.import_ty(from, G(u))),
+            TyNode::Slice(u) => TyNode::Slice(self.import_ty_with(from, G(u), f)),
             TyNode::FnPtr(ps, r) => {
                 let ps: Vec<(Mode, TyId)> = from
                     .modes_tys(ps)
                     .collect::<Vec<_>>()
                     .into_iter()
-                    .map(|(m, t)| (m, self.import_ty(from, G(t))))
+                    .map(|(m, t)| (m, self.import_ty_with(from, G(t), f)))
                     .collect();
                 let ps = self.mode_ty_list(&ps);
-                TyNode::FnPtr(ps, self.import_ty(from, G(r)))
+                TyNode::FnPtr(ps, self.import_ty_with(from, G(r), f))
             }
             TyNode::ExternFn(ps, r) => {
                 let ps: Vec<TyId> = from
                     .tys(ps)
                     .collect::<Vec<_>>()
                     .into_iter()
-                    .map(|t| self.import_ty(from, G(t)))
+                    .map(|t| self.import_ty_with(from, G(t), f))
                     .collect();
                 let ps = self.ty_list(&ps);
-                TyNode::ExternFn(ps, self.import_ty(from, G(r)))
+                TyNode::ExternFn(ps, self.import_ty_with(from, G(r), f))
             }
             n => n,
         };

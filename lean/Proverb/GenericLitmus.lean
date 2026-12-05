@@ -321,6 +321,72 @@ private def targetIdentity (width : Nat) (fixed : Bool) (both : Bool := false) :
         (.seq (letv "answer" u32 (.instance (.function "get_generic" [valueTy] []) [.shr (.loc "x")] [] []))
           (.ret (mv "answer") [])))}] }
 
+private def indexedBox (key : String) : Ty := .apply "Keyed" [u32] [.const key]
+
+private def keyed : GenericStructDecl := {
+  parameters := [{name := "T"}], indices := ["key"],
+  definition := {name := "Keyed", fields := [("value", .param "T")], plain := true} }
+
+private def indexedRead (matching : Bool) : Program :=
+  let ty := indexedBox (if matching then "left" else "right")
+  let read : FnDecl := {
+    name := "read"
+    params := [{name := "box", mode := .shr, ty := indexedBox "left"}]
+    ret := u32
+    body := some (.ret (.copy (.field "box" "value")) []) }
+  let main : FnDecl := {
+    name := "main"
+    ret := u32
+    body := some (blk [
+      letv "box" ty (.construct ty [("value", .nat 42)]),
+      letv "other" (indexedBox "extra") (.construct (indexedBox "extra") [("value", .nat 0)]),
+      letv "answer" u32 (.call "read" [.shr (.loc "box")] [] []),
+      .ret (mv "answer") []]) }
+  {genericStructs := [keyed], fns := [read, main]}
+
+private def indexedEnum : Program :=
+  let ty : Ty := .apply "Tagged" [u32] [.const "key"]
+  { genericEnums := [{
+      parameters := [{name := "T"}], indices := ["key"]
+      definition := {name := "Tagged", variants := [("Some", [.param "T"])], plain := true} }]
+    fns := [{
+      name := "main", ret := u32
+      body := some (blk [
+        letv "item" ty (.variant ty "Some" [.nat 42]),
+        .caseE (mv "item") (.cons "Some" ["value"] (.ret (mv "value") []) .nil)]) }] }
+
+private def indexedPermission (matching : Bool) : Program := {
+  perms := [("Own", true)]
+  genericStructs := [{
+    indices := ["key"]
+    definition := {
+      name := "TaggedToken"
+      fields := [("stamp", u32), ("own", .perm "Own" (tv "key"))]
+      invariants := [eq (tv "key") (.nat 7)] } }]
+  fns := [{
+    name := "exchange", lparams := ["stamp", "other"],
+    needs := [{name := "token", mode := .val, ty := .perm "Own" (tv (if matching then "stamp" else "other"))}],
+    needsP := [eq (tv "stamp") (.nat 7)],
+    gives := [("returned", .perm "Own" (tv "stamp"))],
+    body := some (blk [
+      .var "box" (.apply "TaggedToken" [] [tv "stamp"]),
+      .assign (.field "box" "stamp") (.use (.nat 42)),
+      .put (.field "box" "own") "token",
+      .pack "box",
+      letv "done" .unit (.call "touch" [.mut (.field "box" "stamp")] [] []),
+      .unpack "box",
+      .take "saved" (.field "box" "own"),
+      .end_ "box",
+      .ret .unit ["saved"]])},
+    {name := "touch", params := [{name := "stamp", mode := .mut, ty := u32}],
+      body := some (blk [.drop (.loc "stamp"), .assign (.loc "stamp") (.use (.nat 7)), retU])},
+    {name := "main", body := some retU}] }
+
+#guard (checkProgram (indexedPermission true)).isOk
+#guard match checkProgram (indexedPermission false) with
+  | .error e => e.startsWith "exchange: pack box: field own holds"
+  | .ok _ => false
+
 def tests : List Test := ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
@@ -429,6 +495,14 @@ def tests : List Test := ([32,64].flatMap fun width => [
     prog := discardParam false},
   {name := "generic struct fields substitute their ordinary parameter",rule := "core.check.instance",accept := true,
     prog := unwrapProgram,run := some (.returned "42")},
+  {name := "an indexed struct crosses a call with its key intact",rule := "core.check.call",
+    accept := true,prog := indexedRead true,run := some (.returned "42")},
+  {name := "a matching layout cannot substitute for the wrong key",rule := "core.check.call",
+    accept := false,prog := indexedRead false},
+  {name := "an indexed enum retains its ordinary payload",rule := "core.check.instance",
+    accept := true,prog := indexedEnum,run := some (.returned "42")},
+  {name := "packing an indexed permission field rejects a different key",rule := "core.check.pack",
+    accept := false,prog := indexedPermission false},
   {name := "generic trait call dispatches through declared evidence",rule := "core.check.trait",accept := true,
     prog := dispatchProgram,run := some (.returned "65")},
   {name := "unused implementation has the exact trait contract",rule := "gen.trait.contract",accept := false,

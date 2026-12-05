@@ -69,3 +69,19 @@ accepts in Lean, with 356 direct contexts and zero disagreements.
 Core compares 890 fixed and 2,000 generated programs, eleven certificate
 families and 2,000 proof-search questions with zero disagreements.
 No decided litmus expectation changes.
+
+### 2026-12-04, indexed Core shapes
+
+Core retains logical indices as arguments to generic struct and enum shapes.
+A call checks those arguments even when two values have identical layouts.
+Packing and unpacking a struct substitutes its indices into permission
+fields and invariant terms. A field with the same name as an outer key does
+not capture it, including across a mutable borrow of the field.
+
+Both runtime strategies can share the physical layout of shapes whose fields,
+payloads and invariants are independent of the index binders. Core fixtures
+exercise this through C, Cranelift and LLVM. Dependent layout lowering,
+nested indexed ordinary arguments, indexed dispatch and models, and the
+source typing and elaboration of lifetime-indexed signatures remain open.
+The lifetime library still needs those pieces, source permission transfer,
+and the trusted declaration mechanism tracked above.
