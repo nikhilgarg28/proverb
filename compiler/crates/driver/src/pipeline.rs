@@ -199,7 +199,6 @@ fn read_manifest_sources(
     let mut parse_reused = 0;
     let mut parse_recomputed = 0;
     for (index, selected) in units.into_iter().enumerate() {
-        let root = selected.root.checked_source(&selected.manifest)?;
         let dir = selected
             .manifest
             .parent()
@@ -208,7 +207,7 @@ fn read_manifest_sources(
             .measure("load-modules", || {
                 proverb_resolve::organization::read_crate_with_parser(
                     dir,
-                    root,
+                    &selected.root,
                     &selected.name,
                     &selected.configuration,
                     |file, text| {
@@ -220,7 +219,7 @@ fn read_manifest_sources(
                     },
                 )
             })
-            .map_err(|e| Failure::io(&dir.join(root), e))?;
+            .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
         if index == 0 && options.test_build {
             report_wrappers = crate::testing::add_report_wrappers(&mut crate_input)?;
         }

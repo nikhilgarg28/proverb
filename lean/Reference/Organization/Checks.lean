@@ -122,26 +122,6 @@ def pinnedC : ToolchainRecord := ⟨"linux/amd64", "c", "compiler-v1", "image-v1
 #guard selectToolchain [("release", pinnedC)] "release" "linux/amd64" "c" "compiler-v2" == none
 #guard selectToolchain [("release", pinnedC)] "release" "linux/arm64" "c" "compiler-v1" == none
 
-def schemaTask : TaskInputs :=
-  ⟨"schema-v1", pinnedC, "host", "target", ["--schema"], [("schema.txt", "v1")],
-    [("LANGUAGE", some "en"), ("OPTIONAL", none)], ["lib.prvb"]⟩
-#guard reusableTask schemaTask schemaTask
-#guard !(reusableTask schemaTask { schemaTask with tool := "schema-v2" })
-#guard !(reusableTask schemaTask { schemaTask with targetContext := "target-with-fast-feature" })
-#guard !(reusableTask schemaTask { schemaTask with files := [("schema.txt", "v2")] })
-#guard !(reusableTask schemaTask { schemaTask with environment := [("LANGUAGE", some "fr")] })
-#guard admitsOutputs schemaTask true [.file "schema.txt", .environment "OPTIONAL"] [("lib.prvb", true)]
-#guard !(admitsOutputs schemaTask false [] [("lib.prvb", true)])
-#guard !(admitsOutputs schemaTask true [.file "private.txt"] [("lib.prvb", true)])
-#guard !(admitsOutputs schemaTask true [.environment "HOME"] [("lib.prvb", true)])
-#guard !(admitsOutputs schemaTask true [.network] [("lib.prvb", true)])
-#guard !(admitsOutputs schemaTask true [.clock] [("lib.prvb", true)])
-#guard !(admitsOutputs schemaTask true [.randomness] [("lib.prvb", true)])
-#guard !(admitsOutputs schemaTask true [.subprocess] [("lib.prvb", true)])
-#guard !(admitsOutputs schemaTask true [] [("lib.prvb", false)])
-#guard !(admitsOutputs schemaTask true [] [("lib.prvb", true), ("extra", true)])
-#guard !(admitsOutputs schemaTask true [] [])
-
 #guard oneProviderPerIdentity [("tls", "a"), ("tls", "a"), ("crypto", "b")]
 #guard !(oneProviderPerIdentity [("tls", "a"), ("tls", "b")])
 

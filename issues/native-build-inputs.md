@@ -49,3 +49,9 @@ reproducibility slice. The fixture does not need a new manifest schema.
 The owner approved the workspace toolchain file and task declarations,
 including explicit host tools, inputs and outputs and generated target
 references. The initial toolchain target is Linux x86-64 with the C backend.
+
+### 2026-12-04, PR #72 scope update
+
+The owner kept the pinned Linux C toolchain and deferred automatic host tasks
+and their generated-source declarations. The
+[executor decision](host-task-execution.md) records the parked prototype.
