@@ -121,8 +121,14 @@ impl Lower<'_> {
     fn index(&mut self, i: Index) -> String {
         match i {
             Index::Literal(n) => n.to_string(),
-            Index::Local(l) => {
-                let v = self.load(&self.locals[l.0].clone(), self.f.locals[l.0].ty);
+            Index::Local(l) | Index::Deref(l) => {
+                let place = if matches!(i, Index::Deref(_)) {
+                    Place::Deref(l)
+                } else {
+                    Place::Local(l)
+                };
+                let (address, ty) = self.place(place);
+                let v = self.load(&address, ty);
                 if self.p.types[v.ty.0] == Type::U32 {
                     self.expr(format!("zext i32 {} to i64", v.v))
                 } else {

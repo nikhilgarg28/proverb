@@ -439,6 +439,13 @@ fn diagnoses_arrays_slices_and_indirect_call_shapes() {
             "unknown local",
         ),
         (
+            Stmt::Return(Operand::Read(Place::Element(
+                LocalId(4),
+                Index::Deref(LocalId(0)),
+            ))),
+            "requires a pointer",
+        ),
+        (
             Stmt::Assign(
                 Place::Local(LocalId(5)),
                 Value::Range(

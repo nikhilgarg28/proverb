@@ -203,6 +203,7 @@ impl Program {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Index {
     Local(LocalId),
+    Deref(LocalId),
     Literal(u64),
 }
 

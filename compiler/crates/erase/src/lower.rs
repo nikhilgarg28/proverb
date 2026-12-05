@@ -229,7 +229,11 @@ impl<'a, 'p> Lower<'a, 'p> {
     fn index(&self, ix: &c::Ix) -> Result<Index> {
         Ok(match ix {
             c::Ix::Lit(i) => Index::Literal(*i),
-            c::Ix::Loc(x) => Index::Local(self.local(x)?),
+            c::Ix::Loc(x) => match self.env.get(x.as_str()) {
+                Some(Binding::Local(id) | Binding::Alias(Place::Local(id))) => Index::Local(*id),
+                Some(Binding::Alias(Place::Deref(id))) => Index::Deref(*id),
+                _ => return Err(Error::new(format!("{x} has no addressable index value"))),
+            },
         })
     }
     fn place_ty(&self, p: Place) -> TypeId {

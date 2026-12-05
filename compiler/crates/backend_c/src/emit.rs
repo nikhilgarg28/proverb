@@ -28,6 +28,7 @@ impl Emit<'_> {
         match i {
             Index::Literal(n) => format!("UINT64_C({n})"),
             Index::Local(id) => self.local(id),
+            Index::Deref(id) => self.place(Place::Deref(id)),
         }
     }
     fn place(&self, p: Place) -> String {

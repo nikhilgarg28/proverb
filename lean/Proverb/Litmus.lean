@@ -652,6 +652,23 @@ private def writeAtHeldIndex (claimIndex : Nat) : Program := withCore u32 [
   .ret (.copy (el "a" (.lit 0))) [] ]
 
 def elementTests : List Test := [
+  { name := "an element index cannot read through an exclusive hold on the index", rule := "core.check.hold", accept := false,
+    prog := withCore u32 [
+      arr3, letv "i" u32 (.use (.nat 0)), .hold "index" .mut (.loc "i"),
+      letv "bad" u32 (.use (.copy (el "a" (.loc "i")))), .release "index", .ret (mv "bad") [] ] },
+  { name := "an index can be borrowed from a field", rule := "core.check.hold", accept := true,
+    run := some (.returned "2"), prog := withCore u32 [
+      arr3, letv "pair" pairT (.struct "Pair" [("a", .nat 1), ("b", .nat 0)]),
+      .hold "index" .shr (.field "pair" "a"),
+      letv "ok" .bool (.prim "lt" (cp "index") (.nat 3)),
+      ite (cp "ok")
+        (blk [letv "good" u32 (.use (.copy (el "a" (.loc "index")))), .release "index", .ret (mv "good") []])
+        (blk [.release "index", .ret (.nat 0) []]) ] },
+  { name := "a held index may be used through its exclusive alias", rule := "core.check.hold", accept := true,
+    run := some (.returned "3"), prog := withCore u32 [
+      arr3, letv "i" u32 (.use (.nat 0)), .hold "index" .mut (.loc "i"),
+      .drop (.loc "index"), .assign (.loc "index") (.use (.nat 2)),
+      letv "good" u32 (.use (.copy (el "a" (.loc "index")))), .release "index", .ret (mv "good") [] ] },
   { name := "release proves the write at the captured index", rule := "core.check.release", accept := true,
     run := some (.returned "42"), prog := writeAtHeldIndex 0 },
   { name := "release cannot prove a write at a later index", rule := "core.check.release", accept := false,

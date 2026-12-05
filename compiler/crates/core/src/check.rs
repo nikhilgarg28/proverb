@@ -994,6 +994,15 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     #[inline(never)]
     fn hold_check_slow(&mut self, s: &Sym, q: IPlace, reading: bool) -> Chk<()> {
+        if let IPlace::Part(id) = q {
+            let part = self.lists.part(id);
+            for ix in std::iter::once(part.lo).chain(part.hi) {
+                if let IIx::Loc(x) = ix {
+                    self.holds_check(s, IPlace::Loc(x), true)?;
+                    self.lent_check(s, x, true)?;
+                }
+            }
+        }
         self.holds_check(s, q, reading)?;
         match self.lists.local_root(q) {
             Some(x) => self.lent_check(s, x, reading),
