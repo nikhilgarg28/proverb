@@ -159,17 +159,19 @@ Reported as P0300, the function or declaration left out:
 - an alias of an element, of a dereference or of a place an accessor
   yields; an alias with a tuple pattern (`values.alias.tuple`); a place
   taken apart through an alias; patterns in `let` other than a name and a
-  struct's fields; nested patterns, guards, a `match` on a borrow or on
-  anything but an enum;
+  struct's fields; mutable enum payload bindings and nested constructor
+  tests on several sibling fields;
 - a field of a field; a proposition about a place with a field moved out;
 - a `Drop` type's fields dropped one by one when it goes out of scope open
   (`values.open.owned`), and every other drop of a value that is not plain;
 - `let mut x;` with no value; `break` with a value; closures and `for`.
 
-A `match` by value moves the scrutinee in every arm. `values.match.move`
-moves it only in an arm whose pattern binds something by value; until that
-is done, a non-`Copy` scrutinee used after a `match` that binds nothing is
-rejected by the core.
+A value match on an enum place can inspect its tag without consuming the
+place. A nested pattern such as `Packet(Ready(_))` can borrow the field to
+read its tag and release the temporary holds before the guard. A guard can
+then replace the parent. The later candidates still test the original tags.
+A binding arm can consume its payload under `values.match.move`. A guarded
+move with a fallback that requires the same whole constructor still rejects.
 
 Defined extern signatures and marked types are admitted by type checking
 before elaboration. The core checker independently validates this metadata
