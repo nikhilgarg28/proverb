@@ -644,13 +644,34 @@ def partTests : List Test := [
       .end_ "u", retU ] }
 ]
 
+private def writeAtHeldIndex (claimIndex : Nat) : Program := withCore u32 [
+  arr3, letv "i" u32 (.use (.nat 0)), .hold "cell" .mut (el "a" (.loc "i")),
+  .drop (.loc "i"), .assign (.loc "i") (.use (.nat 2)),
+  .drop (.loc "cell"), .assign (.loc "cell") (.use (.nat 42)), .release "cell",
+  prove (eq (idx (tv "a") (.nat claimIndex)) (.nat 42)),
+  .ret (.copy (el "a" (.lit 0))) [] ]
+
 def elementTests : List Test := [
+  { name := "release proves the write at the captured index", rule := "core.check.release", accept := true,
+    run := some (.returned "42"), prog := writeAtHeldIndex 0 },
+  { name := "release cannot prove a write at a later index", rule := "core.check.release", accept := false,
+    prog := writeAtHeldIndex 2 },
   { name := "a held array element retains its original index", rule := "core.check.hold", accept := true,
     run := some (.returned "1"), prog := withCore u32 [
       arr3, letv "i" u32 (.use (.nat 0)),
       .hold "cell" .shr (el "a" (.loc "i")),
       .drop (.loc "i"), .assign (.loc "i") (.use (.nat 2)),
       letv "result" u32 (.use (cp "cell")), .release "cell", .ret (mv "result") [] ] },
+  { name := "reassigning an index cannot free an exclusively held element", rule := "core.check.apart", accept := false,
+    prog := withCore u32 [
+      arr3, letv "i" u32 (.use (.nat 0)), .hold "cell" .mut (el "a" (.loc "i")),
+      .drop (.loc "i"), .assign (.loc "i") (.use (.nat 2)),
+      letv "bad" u32 (.use (.copy (el "a" (.lit 0)))), .release "cell", .ret (mv "bad") [] ] },
+  { name := "a held range stays disjoint from its reassigned bound", rule := "core.check.apart", accept := true,
+    run := some (.returned "3"), prog := withCore u32 [
+      arr3, letv "hi" u32 (.use (.nat 1)), .hold "prefix" .mut (.range (.loc "a") (.lit 0) (.loc "hi")),
+      .drop (.loc "hi"), .assign (.loc "hi") (.use (.nat 3)),
+      letv "last" u32 (.use (.copy (el "a" (.lit 2)))), .release "prefix", .ret (mv "last") [] ] },
   { name := "a target width array index proved by the length", rule := "core.check.element", accept := true,
     run := some (.returned "2"), prog := { (prog u32 [
       arr3,

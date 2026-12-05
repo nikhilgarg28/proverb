@@ -471,3 +471,10 @@ their original bounds and captured indices. Rust erasure captures the address
 at a projected hold so that subsequent field accesses and calls reach the
 same storage. Borrowing an enum payload needs an address for the selected
 constructor field and corresponding Core authority.
+
+An indexed hold captures the logical values of its index and range bounds.
+Both Core checkers use those values for overlap checks, and a mutable
+release updates the original element or range in the current aggregate.
+Previously, after holding element zero, assigning two to the index local
+could authorize another access to zero and a false proof of a write at two.
+The Core fixtures exercise both rejections and the corresponding valid cases.
