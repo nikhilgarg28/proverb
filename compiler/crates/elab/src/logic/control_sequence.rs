@@ -281,7 +281,7 @@ impl Replay<'_, '_> {
             .filter(|p| p.proof_type.is_some())
             .rev()
             .map(|p| Some(p.decl));
-        let needs = decl.child(K::Needs).is_some_and(needs_proof);
+        let needs = decl.child(K::Needs).is_some_and(has_proof_item);
         let mut components = needs.then_some(None).into_iter().chain(proofs).peekable();
         while let Some(name) = components.next() {
             let proof = if components.peek().is_some() {

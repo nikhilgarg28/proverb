@@ -342,7 +342,8 @@ impl Context<'_> {
             .collect::<Vec<_>>();
         for (function, ty) in facts.iter() {
             if let Term::Pi { domain, body } = ty {
-                if !uses_binder(body, 0) {
+                let implication = !uses_binder(body, 0);
+                if implication {
                     let result = traits::instantiate(body, &[c("True.intro")], 0);
                     if incompatible_types(&self.rewrite_steps(&result)?.0, &goal_key)
                         && self.weakened_order_parts(&result, &goal_key).is_none()
@@ -357,6 +358,25 @@ impl Context<'_> {
                 }) || !self.check((**domain).clone(), Term::Sort { level: 0 })
                 {
                     continue;
+                }
+                // Instantiating a premise such as the truth of literal true
+                // needs only reflexivity. The complete application is checked.
+                let (head, parts) = spine(&domain_key);
+                if let (Term::Constant { name, levels }, [model, left, right]) =
+                    (head, parts.as_slice())
+                    && implication
+                    && name == "Eq"
+                    && left == right
+                {
+                    let reflexivity = apps(
+                        cu("Eq.refl", levels.clone()),
+                        [(*model).clone(), (*left).clone()],
+                    );
+                    if let Some(argument) = self.convert(reflexivity, domain)
+                        && let Some(answer) = self.convert(app(function.clone(), argument), goal)
+                    {
+                        return Some(answer);
+                    }
                 }
                 for ((proof, _), key) in facts.iter().zip(&fact_keys) {
                     if key

@@ -750,24 +750,34 @@ fn run(
     let mut typed_contracts = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         emit_function(i).then(|| logic::typed_postcondition(resolved, checked, FnId(i as u32)))
     });
-    // Promoting a caller can also turn its own written precondition into a
-    // typed obligation. Walk callers until every such edge is covered.
-    let has_requirement = |i: usize| {
+    // Every call must satisfy a typed requirement. A caller proving its own
+    // guarantee can also need the typed guarantee of a callee. Propagation is
+    // transitive because a newly promoted caller can expose either at its calls.
+    let has_clause = |i: usize, clause| {
         let f = &sigs.fns[i];
-        has_proof_inputs(f)
-            || resolved
-                .world
-                .file(f.file)
-                .parsed
-                .tree
-                .node(f.node)
-                .child(SyntaxKind::Needs)
-                .is_some_and(logic::needs_proof)
+        resolved
+            .world
+            .file(f.file)
+            .parsed
+            .tree
+            .node(f.node)
+            .child(clause)
+            .is_some_and(logic::has_proof_item)
+    };
+    let obligation = |i: usize| {
+        if has_proof_inputs(&sigs.fns[i]) || has_clause(i, SyntaxKind::Needs) {
+            Some((i, true))
+        } else if has_clause(i, SyntaxKind::Gives) {
+            Some((i, false))
+        } else {
+            None
+        }
     };
     let mut pending: Vec<_> = typed_contracts
         .iter()
         .enumerate()
-        .filter_map(|(i, typed)| (*typed == Some(true) && has_requirement(i)).then_some(i))
+        .filter(|(_, typed)| **typed == Some(true))
+        .filter_map(|(i, _)| obligation(i))
         .collect();
     if !pending.is_empty() {
         let mut callers = vec![Vec::new(); typed_contracts.len()];
@@ -780,12 +790,14 @@ fn run(
                 }
             }
         }
-        while let Some(callee) = pending.pop() {
+        while let Some((callee, requires_proof)) = pending.pop() {
             for &caller in &callers[callee] {
-                if typed_contracts[caller] == Some(false) {
+                if typed_contracts[caller] == Some(false)
+                    && (requires_proof || has_clause(caller, SyntaxKind::Gives))
+                {
                     typed_contracts[caller] = Some(true);
-                    if has_requirement(caller) {
-                        pending.push(caller);
+                    if let Some(next) = obligation(caller) {
+                        pending.push(next);
                     }
                 }
             }
