@@ -1,0 +1,10 @@
+// A macro's code calls another macro as a function (`macro.fn`): its
+// result is a value, and nothing is added by the call itself. A helper of
+// templates alone is a `macro fn` too; templates are written only there.
+use macros::Expr;
+
+macro fn double(e: Expr<i64>) -> Expr<i64> { `$e + $e` }
+
+macro fn twice(e: Expr<i64>) -> Expr<i64> { double(e) }
+
+fn f() -> i64 { twice!(3) }

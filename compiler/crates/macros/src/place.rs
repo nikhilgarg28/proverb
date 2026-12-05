@@ -116,11 +116,7 @@ fn open_bracket(t: &str) -> Option<(char, &str)> {
 /// The sequence a `{` opens, from the text before it.
 fn brace(before: &str) -> Position {
     // the head of what the brace belongs to, from its last `;`, `{` or `}`
-    let head = before
-        .rsplit([';', '{', '}'])
-        .next()
-        .unwrap_or("")
-        .trim();
+    let head = before.rsplit([';', '{', '}']).next().unwrap_or("").trim();
     let first = head
         .split_whitespace()
         .find(|w| !matches!(*w, "pub" | "pub(mod)" | "pub(crate)"));

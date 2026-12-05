@@ -1,0 +1,13 @@
+== expanded app/main.prvb
+// A macro's code calls another macro as a function (`macro.fn`): its
+// result is a value, and nothing is added by the call itself. A helper of
+// templates alone is a `macro fn` too; templates are written only there.
+
+
+
+
+
+
+fn f() -> i64 { ({ let eꞏa1x0: i64 = (3); eꞏa1x0 } + { let eꞏa1x2: i64 = (3); eꞏa1x2 }) }
+== reported
+the core checker accepts the program
