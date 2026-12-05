@@ -381,3 +381,11 @@ effectful loop condition. When reconstructing a source branch after a join,
 both proof models abstract the tested value and retain the actual Boolean
 constructor. A separate source capture with the same value can no longer
 replace that constructor in the guard equation.
+
+Named parameters in a callback type are visible to later parameter types
+and its result. The closure's own parameter shadows an outer lifetime key
+in those positions. A forward reference, a duplicate binder in the same
+signature and a use after the signature all reject during resolution.
+The Lean resolver now tracks the same order independently for callback
+types, closure patterns and quantifiers. Calling and lowering typed
+callbacks and validating their captures remain open.

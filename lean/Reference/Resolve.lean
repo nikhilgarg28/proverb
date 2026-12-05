@@ -751,13 +751,24 @@ partial def params (ps : Nat) (kind : String) : M Unit := do
   let f := (← read).f
   let mut seen : Array String := #[]
   for p in f.nodes ps do
-    for x in f.nodes p do visit x
-    let named := if f.kind p == "SelfParam" then (f.child p "SelfLower").map ("self", ·, "self")
-      else (f.child p "Ident").map (fun t => (f.text t, t, kind))
-    if let some (nm, tok, k) := named then
-      if seen.contains nm then report "P0101" tok
-      seen := seen.push nm
-      declare nm (.loc tok k)
+    let mut bindings := #[]
+    match f.kind p with
+    | "ClosureParam" =>
+      for x in f.nodes p do
+        if !isPattern (f.kind x) then visit x
+      for x in f.nodes p do
+        if isPattern (f.kind x) then bindings := bindings ++ (← pattern x "let")
+    | "Param" | "SelfParam" =>
+      for x in f.nodes p do visit x
+      if f.kind p == "SelfParam" then
+        if let some t := f.child p "SelfLower" then bindings := #[("self", t, "self")]
+      else if let some t := f.child p "Ident" then bindings := #[(f.text t, t, kind)]
+    | _ => visit p
+    for (nm, tok, k) in bindings do
+      if nm != "_" then
+        if seen.contains nm then report "P0101" tok
+        seen := seen.push nm
+        declare nm (.loc tok k)
 
 /-- The items of a contract: each names what it binds after its type. -/
 partial def contract (n : Nat) (kind : String) : M Unit := do
@@ -976,13 +987,7 @@ partial def closure (n : Nat) : M Unit := do
   let f := (← read).f
   push
   for c in f.nodes n do
-    if f.kind c == "Params" then
-      let mut names := #[]
-      for p in f.nodes c do
-        for x in f.nodes p do
-          if isPattern (f.kind x) then names := names ++ (← pattern x "let")
-          else visit x
-      declareAll names
+    if f.kind c == "Params" then params c "param"
     else visit c
   pop
 
@@ -1027,6 +1032,10 @@ partial def visit (n : Nat) : M Unit := do
     modify fun s => { s with trustedBody := none }
     closure n
     modify fun s => { s with trustedBody := owner }
+  | "ClosureType" =>
+    push
+    params n "param"
+    pop
   | "QuantExpr" => closure n
   | "FieldInit" =>
     match (f.nodes n).toList with
