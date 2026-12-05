@@ -256,7 +256,7 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
     (code : List Stmt) (edit : Option RecordEdit.OpenRecord := none) : Except String LTerm := do
   if let stmt :: rest := code then
     unless stmt matches .seq .. do
-      if let some action := RecordEdit.transition p models types edit stmt (fun o => value locals o p models types) then
+      if let some action := RecordEdit.transition p models types edit stmt (fun place => operandType types (.copy place) p models) (fun o => value locals o p models types) then
         let (next,changes) ← action
         let mut ts := types
         let mut ls := locals
@@ -266,6 +266,9 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
             discard <| modelType p models ty
             ts := (x,ty)::ts
             ls := (x,none)::ls
+          | .forget x =>
+            ts := ts.filter (fun b => b.1 != x)
+            ls := ls.filter (fun b => b.1 != x)
           | .set x v => ls := (x,v)::ls.filter (fun binding => binding.1 != x)
         return ← body holds finalNames p context models evidence ts ls inputs post rest next
   match code with
@@ -600,7 +603,7 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
     let read (o : Operand) := match o with
       | .copy (.loc x) | .move (.loc x) => s.capture x
       | _ => value s.symbols o p s.models s.types
-    if let some action := RecordEdit.transition p s.models s.types edit code read then
+    if let some action := RecordEdit.transition p s.models s.types edit code (fun place => operandType s.types (.copy place) p s.models) read then
       let (next,changes) ← action
       let mut state := s
       for change in changes do
@@ -608,6 +611,7 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
         | .declare x ty =>
           discard <| modelType p state.models ty
           state := {state with locals := {name := x,ty,value := none} :: state.locals}
+        | .forget x => state := {state with locals := state.locals.filter (·.name != x), readable := state.readable.erase x}
         | .set x v => state := state.assign x v
       return before (← after state post next)
     let next ← match code with

@@ -256,6 +256,12 @@ impl Trace {
                     self.unavailable.remove(name);
                 }
             }
+            Stmt::Hold(alias, crate::Mode::Mut, Place::Field(parent, _))
+                if open == Some(parent.as_str()) =>
+            {
+                // The edit checks the field slot; the whole parent stays unavailable.
+                self.bind(alias);
+            }
             Stmt::Hold(alias, mode @ crate::Mode::Shr, Place::Field(parent, _))
             | Stmt::Hold(alias, mode @ (crate::Mode::Mut | crate::Mode::Shr), Place::Loc(parent)) =>
             {
