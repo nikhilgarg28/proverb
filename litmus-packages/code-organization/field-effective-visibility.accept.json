@@ -1,0 +1,16 @@
+{
+  "question": "May a crate-visible struct have a public field whose type is crate-visible?",
+  "spec": [
+    "mod.vis.fields",
+    "mod.vis.signature"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub(crate) struct Value {}\npub(crate) struct Internal { pub value: Value }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 syntax awaits implementation; paper source."
+  }
+}

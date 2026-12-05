@@ -1,0 +1,20 @@
+{
+  "question": "Does package co-location leave crate ownership distinct?",
+  "spec": [
+    "mod.coherence.orphan"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n[lib]\nname=\"local_types\"\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nwire={path=\"../wire\"}\n",
+    "app/src/lib.prvb": "pub struct Local {}\n",
+    "wire/Proverb.toml": "[package]\nname=\"wire\"\n",
+    "wire/src/lib.prvb": "pub struct Packet {}\npub struct Other {}\npub struct Holder<T> { value: T }\npub trait Convert<T> { fn code(&self) -> u32; }\npub trait Pair<A, B> { fn code(&self) -> u32; }\n",
+    "app/src/bin/tool.prvb": "impl wire::Convert<local_types::Local> for wire::Packet { fn code(&self) -> u32 { 1u32 } }\nfn main() {}\n",
+    "app/scenario.txt": "Select tool. Its own library is a different crate. All header types and trait are visible, but Local belongs to the library, not to tool. The automatic edge and common manifest do not confer implementation ownership.\n"
+  },
+  "error": {
+    "path": "app/src/bin/tool.prvb",
+    "contains": "implementation has no local trait or local type anchor"
+  }
+}

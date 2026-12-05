@@ -1,0 +1,19 @@
+{
+  "question": "Are obsolete catalogue-reference entries rejected?",
+  "spec": [
+    "pkg.crate.dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ndep={path=\"../dep\"}\n[lib]\nname=\"lib\"\npath=\"src/lib.prvb\"\n[lib.dependencies]\nlegacy={dependency=\"dep\"}\n",
+    "app/src/lib.prvb": "fn f() { legacy::value(); }\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\nversion = \"1.0.0\"\n",
+    "dep/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Crate-local external entries now carry source requirements directly. The historical fixture name is retained, but this case rejects dependency=\"CATALOGUE_KEY\". The referenced dep exists and the distinct legacy alias would be valid if the obsolete form were restored; removing this validation would therefore accept. No missing source/key or alias collision supplies another rejection.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "dependency catalogue references are not supported"
+  }
+}

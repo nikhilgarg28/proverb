@@ -1,0 +1,18 @@
+{
+  "question": "Select the app library on Linux?",
+  "spec": [
+    "pkg.target-dependencies.unique",
+    "pkg.resolve.platforms"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[target.'cfg(windows)'.dependencies]\nhelper={path=\"../helper\"}\n",
+    "app/src/lib.prvb": "#[cfg(windows)]\nfn f() { helper::value(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nwindows_support=[]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature=\"windows_support\")]\npub fn windows_support() {}\n",
+    "helper/Proverb.toml": "manifest-version=1\n[package]\nname=\"helper\"\n[dependencies]\ncodec={path=\"../codec\"}\n[target.'cfg(unix)'.dependencies]\ncodec={path=\"../codec\"}\n",
+    "helper/src/lib.prvb": "pub fn value() { codec::value(); }\n",
+    "app/scenario.txt": "Select the app library on Linux. Resolve helper and codec through the Windows-only edge, but require no helper source check or build requests from either codec declaration. On Windows, helper is selected and supplies only the unconditional codec request. Both requirements contribute to resolution. Paper scenario.\n"
+  }
+}

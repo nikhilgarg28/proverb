@@ -1,0 +1,17 @@
+{
+  "question": "Must a short trait-qualified call write the receiver borrow explicitly?",
+  "spec": [
+    "values.modes.call-site",
+    "mod.method.clash"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "struct S {}\ntrait A { fn n(&self) -> u32; }\ntrait B { fn n(&self) -> u32; }\nimpl A for S { fn n(&self) -> u32 { 1u32 } }\nimpl B for S { fn n(&self) -> u32 { 2u32 } }\nfn f(s: &S) -> u32 { A::n(s) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "passed by value"
+  }
+}

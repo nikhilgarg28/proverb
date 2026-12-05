@@ -1,0 +1,18 @@
+{
+  "question": "Is a string rejected where the public attribute requires a Boolean?",
+  "spec": [
+    "mod.dependency.visibility"
+  ],
+  "rfc": "0006",
+  "entry": "http",
+  "files": {
+    "http/Proverb.toml": "manifest-version = 1\n[package]\nname = \"http\"\n\n[dependencies]\nurl = { path = \"../url\", public = \"yes\" }\n",
+    "http/src/lib.prvb": "pub fn count() -> u32 { url::count() }\n",
+    "url/Proverb.toml": "manifest-version = 1\n[package]\nname = \"url\"\n",
+    "url/src/lib.prvb": "pub struct Url { value: u32 }\npub fn make() -> Url { Url { value: 0u32 } }\npub fn count() -> u32 { 0u32 }\n"
+  },
+  "error": {
+    "path": "http/Proverb.toml",
+    "contains": "public must be a Boolean"
+  }
+}

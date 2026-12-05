@@ -1,0 +1,16 @@
+{
+  "question": "Do inactive fields, initializers and statements disappear before name checking?",
+  "spec": [
+    "cfg.placement",
+    "cfg.selection"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n",
+    "app/src/lib.prvb": "struct S { #[cfg(false)] omitted: Missing, value: u32 }\nfn f() -> S { #[cfg(false)] missing(); S { #[cfg(false)] omitted: missing(), value: 0u32 } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC cfg or test syntax awaits implementation."
+  }
+}

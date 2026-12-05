@@ -1,0 +1,20 @@
+{
+  "question": "Is explicit own-library configuration removed even under a different alias?",
+  "spec": [
+    "pkg.crate.dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib]\nname=\"codec\"\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nown_api={local-crate=\"codec\",public=true}\n",
+    "app/src/lib.prvb": "pub fn own() {}\n",
+    "app/src/bin/tool.prvb": "fn main() {}\n",
+    "external/Proverb.toml": "manifest-version=1\n[package]\nname=\"external\"\n",
+    "external/src/lib.prvb": "pub fn external() {}\npub struct Value { pub n: u32 }\n",
+    "app/scenario.txt": "Select tool. Reject the removed local-crate field and suggest using the automatic codec alias. This is not a collision: own_api differs from codec. The old local-crate syntax would make this otherwise empty program valid. Paper specification; verdict not executed.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "local-crate is not supported; use the automatic library alias"
+  }
+}

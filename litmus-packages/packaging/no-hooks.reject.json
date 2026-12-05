@@ -1,0 +1,18 @@
+{
+  "question": "Can a dependency manifest schedule an arbitrary build hook?",
+  "spec": [
+    "pkg.check",
+    "pkg.manifest"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[build]\nscript = \"install.sh\"\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/install.sh": "exit 0\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "build hooks are not supported"
+  }
+}

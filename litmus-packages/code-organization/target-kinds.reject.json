@@ -1,0 +1,19 @@
+{
+  "question": "Are duplicate names within one target kind rejected?",
+  "spec": [
+    "pkg.target",
+    "org.targets"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n[[bin]]\nname=\"tool\"\npath=\"src/one.prvb\"\n[[bin]]\nname=\"tool\"\npath=\"src/two.prvb\"\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "app/src/one.prvb": "fn main() {}\n",
+    "app/src/two.prvb": "fn main() {}\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "duplicate binary target tool"
+  }
+}

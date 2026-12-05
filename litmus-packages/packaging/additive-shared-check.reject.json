@@ -1,0 +1,20 @@
+{
+  "question": "Must an unused shared dependency still be checked with an empty crate table?",
+  "spec": [
+    "pkg.crate.dependencies",
+    "pkg.check"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "dep/Proverb.toml": "manifest-version=1\n[package]\nname=\"dep\"\n",
+    "dep/src/lib.prvb": "pub fn value() { let x: u32 = true; }\n",
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ndep={path=\"../dep\"}\n[lib.dependencies]\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "app/scenario.txt": "Select the library. Shared dep remains active even though the library never imports it and has an empty additional table. Reject its sole type error. A graph-selection mutation that drops unused shared edges would wrongly accept. All manifests and source syntax are otherwise valid.\n"
+  },
+  "error": {
+    "path": "dep/src/lib.prvb",
+    "contains": "expected u32"
+  }
+}

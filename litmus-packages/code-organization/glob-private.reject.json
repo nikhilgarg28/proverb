@@ -1,0 +1,19 @@
+{
+  "question": "Does a glob omit inaccessible private items?",
+  "spec": [
+    "mod.use.glob"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "mod a { fn hidden() {} }\nuse crate::a::*;\nfn f() { hidden(); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "hidden is not found"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module/import/attribute syntax awaits implementation; paper source."
+  }
+}

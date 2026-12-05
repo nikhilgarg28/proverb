@@ -1,0 +1,21 @@
+{
+  "question": "Can conflicting exact cfg requests compose for one active alias?",
+  "spec": [
+    "pkg.target-dependencies.unique",
+    "pkg.target-dependencies",
+    "cfg.inputs"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",features=[\"base\"],cfg=[\"trace\"]}\n[target.'cfg(windows)'.dependencies]\ncodec={path=\"../codec\",features=[\"windows_support\"],cfg=[]}\n",
+    "app/src/lib.prvb": "fn f() { codec::value(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nwindows_support=[]\nbase=[]\n[cfg]\nflags=[\"trace\"]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature=\"windows_support\")]\npub fn windows_support() {}\n",
+    "app/scenario.txt": "Select the app library on Windows. The same instance receives the exact sets {trace} and {}. Fail only for the configuration disagreement. Paper scenario.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "conflicting exact cfg"
+  }
+}

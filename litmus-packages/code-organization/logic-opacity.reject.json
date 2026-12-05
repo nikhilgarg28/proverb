@@ -1,0 +1,21 @@
+{
+  "question": "Does a descendant still need an explicit opening or lemma to prove an opaque result?",
+  "spec": [
+    "logic.fn.opaque",
+    "mod.check",
+    "mod.signature"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn secret() -> u32 { 1u32 }\nmod child { logic fn proof() -> @(super::secret() === 1u32) { _ } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove opaque function result"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

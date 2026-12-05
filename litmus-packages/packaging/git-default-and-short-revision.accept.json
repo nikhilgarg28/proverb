@@ -1,0 +1,16 @@
+{
+  "question": "Do default branch and abbreviated revisions lock immutable instances?",
+  "spec": [
+    "pkg.git",
+    "pkg.git.instances",
+    "pkg.identity.nominal"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n[dependencies]\nimplicit={package=\"acme.dev/codec\"}\nshort={package=\"acme.dev/codec\",rev=\"1111111\"}\nbranch={package=\"acme.dev/codec\",branch=\"main\",version=\"^1.4\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"identity\": \"acme.dev/codec\",\n  \"authorized-repository\": \"https://github.com/acme/codec.git\",\n  \"default-branch\": \"main\",\n  \"branches\": {\n    \"main\": \"1111111111111111111111111111111111111111\"\n  },\n  \"tags\": {\n    \"v1.4.2\": \"1111111111111111111111111111111111111111\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"[package]\\nname=\\\"codec\\\"\\nversion=\\\"1.4.2\\\"\\nidentity=\\\"acme.dev/codec\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    }\n  }\n}",
+    "app/scenario.txt": "All three requirements select the one full commit offered, share its instance, and lock the full revision. Move main/default branch to a new offered commit: ordinary locked builds retain the old snapshot. An explicit update may change moving selectors but cannot retarget the explicit short revision. Source alias equality is separate from snapshot instance equality.\n"
+  }
+}

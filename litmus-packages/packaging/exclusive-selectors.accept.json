@@ -1,0 +1,13 @@
+{
+  "question": "Can a tag selector carry a version assertion?",
+  "spec": [
+    "pkg.git"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ncodec = { package = \"github.com/acme/codec\", tag = \"v1.4.2\", version = \"^1.4.0\" }\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/remote.json": "{\n  \"authority\": \"github.com\",\n  \"identity\": \"github.com/acme/codec\",\n  \"authorized-repository\": \"https://github.com/acme/codec.git\",\n  \"default-branch\": \"main\",\n  \"branches\": {\n    \"main\": \"1111111111111111111111111111111111111111\"\n  },\n  \"tags\": {\n    \"v1.4.2\": \"1111111111111111111111111111111111111111\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"[package]\\nname=\\\"codec\\\"\\nversion=\\\"1.4.2\\\"\\nidentity=\\\"github.com/acme/codec\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    }\n  }\n}"
+  }
+}

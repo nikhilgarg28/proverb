@@ -1,0 +1,16 @@
+{
+  "question": "Is a test absent from ordinary source builds (boundary)?",
+  "spec": [
+    "test.inclusion"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn sample() -> TestResult { Ok(()) }\nfn normal() -> TestResult { sample() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "unresolved name"
+  }
+}

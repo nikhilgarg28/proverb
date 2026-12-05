@@ -1,0 +1,17 @@
+{
+  "question": "Can a matching public declaration authorize exposure alongside a private declaration?",
+  "spec": [
+    "pkg.target-dependencies.unique",
+    "mod.dependency.visibility",
+    "mod.dependency.exposure"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\"}\n[target.'cfg(unix)'.dependencies]\ncodec={path=\"../codec\",public=true}\n",
+    "app/src/lib.prvb": "pub fn value(x: codec::Value) -> codec::Value { x }\n",
+    "codec/Proverb.toml": "[package]\nname=\"codec\"\n",
+    "codec/src/lib.prvb": "pub struct Value { pub n: u32 }\n",
+    "app/scenario.txt": "Select the app library on Linux. Both declarations are active and resolve to one instance. The public entry authorizes the public signature. Paper scenario.\n"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Can a dev request enable defaults despite the normal entry opting out?",
+  "spec": [
+    "pkg.dev-dependencies.alias",
+    "cfg.feature-defaults"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",features=[\"base\"],default-features=false}\n[dev-dependencies]\ncodec={path=\"../codec\",features=[\"test_support\"]}\n",
+    "app/src/lib.prvb": "fn f() { codec::base(); }\n#[test]\nfn check() { codec::baseline(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\ntest_support=[]\ndiagnostics=[]\n[cfg]\nflags=[\"trace\"]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\npub struct Value { pub n: u32 }\n#[cfg(feature=\"baseline\")]\npub fn baseline() {}\n#[cfg(feature=\"base\")]\npub fn base() {}\n#[cfg(feature=\"test_support\")]\npub fn test_support() {}\n#[cfg(feature=\"diagnostics\")]\npub fn diagnostics() {}\n",
+    "app/scenario.txt": "Select app tests: codec receives {base,test_support,default,baseline}. The normal opt-out removes only its own default request. In production codec receives {base}. A merge that takes only the normal default-features=false setting is wrong. Paper specification; verdict not executed.\n"
+  }
+}

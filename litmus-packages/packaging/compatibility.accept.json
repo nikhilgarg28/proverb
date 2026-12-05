@@ -1,0 +1,15 @@
+{
+  "question": "Does compatibility include callers and trait implementers?",
+  "spec": [
+    "pkg.compatibility"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\nversion = \"1.0.0\"\n",
+    "dep/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Future compatibility fixture runner materializes an old valid client and downstream trait implementation. Strengthen a function needs or weaken gives: an old caller can fail. Strengthen a trait member gives or weaken its needs: an old implementation can fail. Equal erased signatures cannot label those source breaks compatible. A manifest version alone never proves logical equivalence; no general implication decider is claimed.\n"
+  }
+}

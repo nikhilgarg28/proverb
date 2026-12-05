@@ -1,0 +1,18 @@
+{
+  "question": "Can a binary recreate explicit own-library configuration through a self path dependency?",
+  "spec": [
+    "pkg.crate.dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib]\nname=\"codec\"\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nown_api={path=\".\"}\n",
+    "app/src/lib.prvb": "pub fn own() {}\n",
+    "app/src/bin/tool.prvb": "fn main() {}\n",
+    "app/scenario.txt": "Select tool. own_api resolves to its own containing package instance and would add another bin-to-library alias. The empty source has no error, the alias differs from codec, and the resulting crate graph is acyclic. Reject explicit same-instance configuration directly; do not rely on a cycle diagnostic. Remove the entry and use codec. A separate release instance of the same canonical package is outside this ban. Paper specification.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "dependency own_api resolves to this package instance; use the automatic library alias"
+  }
+}

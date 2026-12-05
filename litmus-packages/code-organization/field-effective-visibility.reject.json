@@ -1,0 +1,19 @@
+{
+  "question": "Does a public field leave its private container inaccessible to a sibling?",
+  "spec": [
+    "mod.vis.fields"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "mod a { struct Hidden { pub value: u32 } }\nmod b { fn read(s: &crate::a::Hidden) -> u32 { s.value } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 syntax awaits implementation; paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Hidden is private"
+  }
+}

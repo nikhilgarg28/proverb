@@ -1,0 +1,19 @@
+{
+  "question": "Can cfg remove an individual contract clause?",
+  "spec": [
+    "cfg.placement"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() #[cfg(test)] needs(@true) {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cfg is not allowed on a contract clause"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "Contract-clause placement diagnostic awaits the RFC parser."
+  }
+}

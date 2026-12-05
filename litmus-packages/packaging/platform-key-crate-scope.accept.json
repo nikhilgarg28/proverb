@@ -1,0 +1,19 @@
+{
+  "question": "Are shared and crate-local alternatives counted per selected crate?",
+  "spec": [
+    "pkg.target-dependencies.unique",
+    "pkg.target-dependencies",
+    "pkg.crate.dependencies",
+    "pkg.crate.own-library"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[target.'cfg(windows)'.dependencies]\ncodec={path=\"../codec\"}\n[lib.target.'cfg(not(windows))'.dependencies]\ncodec={path=\"../codec\"}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n",
+    "app/src/lib.prvb": "pub fn value() { codec::value(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nwindows_support=[]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature=\"windows_support\")]\npub fn windows_support() {}\n",
+    "app/src/bin/tool.prvb": "fn main() { app::value(); }\n",
+    "app/scenario.txt": "Select tool on Linux: the app library has one local codec declaration; tool has no direct codec alias but reaches codec through its automatic app library edge. Select tool on Windows: the one shared declaration supplies a codec edge to each crate. Never count declarations from different crates together. Paper specification; no semantic execution is claimed.\n"
+  }
+}

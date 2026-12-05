@@ -225,13 +225,20 @@ r[text.fmt.debug-derive]
 hand.
 
 r[text.debug]
-`debug(f"...")` writes the text and a newline to standard error. It takes
-nothing else and returns nothing. It is a trusted function of the standard
-library, and the one function that affects the outside of the program
-without being given a value to do it through. A build setting removes
-every call.
+`debug!(f"...")` writes the text and a newline to standard error, returning ().
+Its argument is a formatting literal with observational place captures under
+text.fmt, not an arbitrary expression. Captures borrow; they transfer no owned
+value or permission. Formatting obeys normal trait and permission requirements.
+No facts, ownership discharge or control-flow guarantees escape this form.
+The underlying diagnostic sink retains the trusted property that it changes
+nothing a contract can see. A build setting removes debug! runtime formatting
+and output entirely, but the literal, captures and formatting calls are still
+name/type/proof checked. Elision cannot make a missing trait or permission legal,
+prove a proposition, consume a linear resource or render following code
+unreachable. Assertions and test-failure reporting use an always-enabled
+diagnostic path, not removable debug! calls.
 
-*(informative)* All other printing is a method of what is printed to and
+*(informative)* All ordinary printing is a method of what is printed to and
 takes the runtime as an argument: `io.println(f"..")` for standard output,
 `file.print(io, f"..")`, `conn.println(io, f"..")`. Each builds the closure
 that buffers and writes, and returns the first error. `text.print(f"..")`

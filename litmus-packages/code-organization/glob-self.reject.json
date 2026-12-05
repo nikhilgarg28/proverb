@@ -1,0 +1,19 @@
+{
+  "question": "Is a direct self glob rejected?",
+  "spec": [
+    "mod.use.glob"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "use self::*;\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot glob-import a module into itself"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module/import/attribute syntax awaits implementation; paper source."
+  }
+}

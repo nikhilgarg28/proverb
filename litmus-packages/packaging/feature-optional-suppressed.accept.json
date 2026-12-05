@@ -1,0 +1,16 @@
+{
+  "question": "Does dep syntax suppress only the implicit feature, even in a disabled group?",
+  "spec": [
+    "cfg.feature-forwarding",
+    "cfg.features"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\njson={path=\"../json\",optional=true}\n[features]\nsupport=[\"dep:json\"]\nfast=[\"json/simd\"]\n",
+    "app/src/lib.prvb": "#[cfg(feature=\"fast\")]\nfn f() { json::value(); }\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Select only fast. support is disabled, but its dep:json entry suppresses implicit local json. Require local features {fast}, an active json edge, and dependency default/baseline/simd. Selecting support instead yields local {support}; dep:json itself creates no json cfg value. Requesting undeclared root json must fail. The separate hidden-name reject case exercises source validation.\n"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "question": "Does a shared public field authorize each inherited edge?",
+  "spec": [
+    "pkg.crate.dependencies",
+    "mod.dependency.visibility",
+    "mod.dependency.exposure"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "dep/Proverb.toml": "manifest-version=1\n[package]\nname=\"dep\"\n",
+    "dep/src/lib.prvb": "pub struct Value { pub n: u32 }\n",
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ndep={path=\"../dep\",public=true}\n[lib.dependencies]\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\n",
+    "app/src/lib.prvb": "pub fn value() -> dep::Value { dep::Value { n: 1u32 } }\n",
+    "app/src/bin/tool.prvb": "pub fn value() -> dep::Value { dep::Value { n: 2u32 } }\nfn main() {}\n",
+    "app/scenario.txt": "Check the library and tool separately. Both inherit the public dep field despite empty crate tables. That field authorizes the library public result; the executable result needs no exposure authorization under P06c3. A sibling edge still cannot authorize a library API. Broader library exposure policy remains P15.\n"
+  }
+}

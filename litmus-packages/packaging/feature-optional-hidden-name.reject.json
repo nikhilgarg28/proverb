@@ -1,0 +1,20 @@
+{
+  "question": "Is a suppressed implicit feature unavailable to source cfg?",
+  "spec": [
+    "cfg.feature-forwarding",
+    "cfg.features"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\njson={path=\"../json\",optional=true}\n[features]\nsupport=[\"dep:json\"]\nfast=[\"json/simd\"]\n",
+    "app/src/lib.prvb": "#[cfg(feature=\"json\")]\nfn f() {}\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Select no root features. json is not a declared local feature because dep:json suppresses synthesis. All dependency features are valid; reject the unknown predicate value even though its declaration would be inactive.\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "unknown feature json"
+  }
+}

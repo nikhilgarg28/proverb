@@ -1,0 +1,18 @@
+{
+  "question": "Do platform tables select the compiled dependencies using the target, not the host?",
+  "spec": [
+    "pkg.target-predicate",
+    "pkg.target-dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[target.'cfg(windows)'.dependencies]\nwin_api={path=\"../win_api\"}\n[target.'cfg(unix)'.dependencies]\nposix={path=\"../posix\"}\n",
+    "app/src/lib.prvb": "#[cfg(windows)]\nfn windows() { win_api::value(); }\n#[cfg(unix)]\nfn unix() { posix::value(); }\n",
+    "win_api/Proverb.toml": "manifest-version=1\n[package]\nname=\"win_api\"\n",
+    "win_api/src/lib.prvb": "pub fn value() {}\n",
+    "posix/Proverb.toml": "manifest-version=1\n[package]\nname=\"posix\"\n",
+    "posix/src/lib.prvb": "pub fn value() {}\n",
+    "app/scenario.txt": "Check app first for x86_64-unknown-linux-gnu, then for x86_64-pc-windows-msvc, using Linux as the host for both. Linux selects only posix; Windows selects only win_api. Require the matching source body and alias to resolve, with no compilation or feature requests from the other edge. An absent source import does not deactivate an otherwise matching manifest edge. Both platform requirements participate in version resolution and lock coverage under pkg.resolve.platforms. This case exercises the build projection, not acquisition or broader workspace/all-feature lock scope. The platforms are supplied by the target configuration; no cross-platform execution is required. Paper observations only.\n"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Does a package edit at a virtual root require a selected member?",
+  "spec": [
+    "pkg.root"
+  ],
+  "rfc": "0006",
+  "entry": "repo",
+  "files": {
+    "repo/Proverb.toml": "manifest-version=1\n[workspace]\nmembers=[\"codec\", \"transport\"]\n",
+    "repo/codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n",
+    "repo/codec/src/lib.prvb": "pub fn value() {}\n",
+    "repo/transport/Proverb.toml": "manifest-version=1\n[package]\nname=\"transport\"\n",
+    "repo/transport/src/lib.prvb": "pub fn value() {}\n",
+    "repo/scenario.txt": "From repo, invoke a package-editing operation with no member selected. Since repo is a virtual workspace, report that a package must be selected; do not pick codec or transport, edit their manifests, or fall back to any outer package. Selecting codec explicitly permits editing codec/Proverb.toml while retaining repo as resolution root. Workspace-specific edits, future inheritance and default member selection are not specified by this case. Paper operations; outcomes are not executed.\n"
+  }
+}

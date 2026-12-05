@@ -1,0 +1,18 @@
+{
+  "question": "Is a task-owned generated module checked with its ordinary crate context?",
+  "spec": [
+    "pkg.build-task.outputs",
+    "pkg.check",
+    "pkg.source"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "generated/schema.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/task-input.json": "{\"task\": \"schema\", \"tool\": \"generator-v1\", \"host\": \"x86_64-unknown-linux-gnu\", \"target\": \"aarch64-unknown-linux-gnu\", \"files\": [\"app/schema.txt\"], \"environment\": {\"MODE\": \"stable\"}, \"outputs\": [\"generated/schema.prvb\"], \"enforcement\": \"available\", \"operation\": \"read declared schema; write declared output\", \"completed\": true, \"compiler_selected_module\": \"generated/schema.prvb\"}\n",
+    "app/schema.txt": "u32 value = 1\n",
+    "app/scenario.txt": "Synthetic resolved task input for a future executor unit-test harness; task-input.json is NOT Proverb manifest syntax or a wire protocol. Assume metadata and task dependency resolution succeeded, and the declared generator/toolchain and all declared inputs are available. The future harness supplies the completed output as an explicitly task-owned module in app through the deferred compiler output-reference API, not an ordinary #[path] escape. Check it normally. Reject partial/failed outputs as unavailable; equal bytes with absent or mismatched producing-task provenance must not substitute for this module. No foreign contract is introduced.\n"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "question": "Does selecting a member directly retain the workspace lock and cache context?",
+  "spec": [
+    "pkg.workspace",
+    "pkg.root",
+    "pkg.workspace.root",
+    "pkg.lock",
+    "cfg.feature-defaults"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[workspace]\nmembers = [\"codec\", \"transport\"]\n[dependencies]\ncodec = { path = \"codec\" }\n[features]\ndefault=[\"root_only\"]\nroot_only=[]\n",
+    "app/src/lib.prvb": "fn f() { codec::value(); }\n",
+    "app/codec/Proverb.toml": "manifest-version = 1\n[package]\nname = \"codec\"\nversion = \"1.0.0\"\n[features]\nmember_only=[]\n",
+    "app/codec/src/lib.prvb": "pub fn value() {}\n",
+    "app/transport/Proverb.toml": "manifest-version = 1\n[package]\nname = \"transport\"\nversion = \"1.0.0\"\n",
+    "app/transport/src/lib.prvb": "pub fn value() {}\n",
+    "app/scenario.txt": "Select codec from the workspace root, directly by directory, from codec/src, and using --manifest-path app/codec/Proverb.toml from the virtual filesystem root. All four invocations use app/Proverb.lock and the same workspace build-cache context. None creates codec/Proverb.lock or compiles unrelated transport or the workspace root package merely due to membership. This changes root location, not broader lock coverage. Replaces the earlier member-local-root scenario under P08. Paper observations only.\nWith codec selected, --features member_only applies to codec; it does not activate app root_only or build app. Requesting root_only for selected codec is an unknown-root-feature error, not a request on the unselected workspace root package.\n",
+    "app/codec/src/scenario.txt": "Invoke from this directory with no manifest path. Discover app/codec/Proverb.toml and its membership in app/Proverb.toml; the selected package is codec while the owning resolution root is app.\n"
+  }
+}

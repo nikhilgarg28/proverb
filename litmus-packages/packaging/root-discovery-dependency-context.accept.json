@@ -1,0 +1,20 @@
+{
+  "question": "Can a dependency-owned workspace change the consumer command root?",
+  "spec": [
+    "pkg.root",
+    "pkg.workspace.root",
+    "pkg.lock"
+  ],
+  "rfc": "0006",
+  "entry": "repo/codec",
+  "files": {
+    "repo/Proverb.toml": "manifest-version=1\n[workspace]\nmembers=[\"codec\", \"transport\"]\n",
+    "repo/codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[dependencies]\nhelper={path=\"../../vendor/helper\"}\n",
+    "repo/codec/src/lib.prvb": "pub fn value() { helper::value(); }\n",
+    "repo/transport/Proverb.toml": "manifest-version=1\n[package]\nname=\"transport\"\n",
+    "repo/transport/src/lib.prvb": "pub fn value() {}\n",
+    "vendor/helper/Proverb.toml": "manifest-version=1\n[package]\nname=\"helper\"\n[workspace]\nmembers=[]\n",
+    "vendor/helper/src/lib.prvb": "pub fn value() {}\n",
+    "repo/codec/scenario.txt": "Select codec. Its helper dependency lives in another workspace. Read/check helper as a dependency but retain repo/Proverb.lock, repo root overrides and the consumer build-cache context. Do not create vendor/helper/Proverb.lock or restart package command discovery there. Shared artifact stores can still reuse equal inputs; workspace metadata is not an additional selected root. Paper operations; outcomes are not executed.\n"
+  }
+}

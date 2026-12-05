@@ -1,0 +1,16 @@
+{
+  "question": "Does platform composition precede normal/dev composition?",
+  "spec": [
+    "pkg.dev-dependencies.alias",
+    "pkg.target-dependencies.unique"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[target.'cfg(unix)'.dependencies]\ncodec={path=\"../codec\",features=[\"base\"],default-features=false}\n[target.'cfg(target_os=\"linux\")'.dependencies]\ncodec={path=\"../codec\",features=[\"base\"],default-features=false}\n[dev-dependencies]\ncodec={path=\"../codec\",features=[\"test_support\"],default-features=false}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\ntest_support=[]\ndiagnostics=[]\n[cfg]\nflags=[\"trace\"]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\npub struct Value { pub n: u32 }\n#[cfg(feature=\"baseline\")]\npub fn baseline() {}\n#[cfg(feature=\"base\")]\npub fn base() {}\n#[cfg(feature=\"test_support\")]\npub fn test_support() {}\n#[cfg(feature=\"diagnostics\")]\npub fn diagnostics() {}\n",
+    "app/scenario.txt": "Select Linux unit tests. Compose matching normal declarations into one alias, then compose its compatible dev declaration. Production excludes the dev request. Paper scenario."
+  }
+}

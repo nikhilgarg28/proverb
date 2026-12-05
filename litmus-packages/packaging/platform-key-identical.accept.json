@@ -1,0 +1,16 @@
+{
+  "question": "Are identical matching requests idempotent?",
+  "spec": [
+    "pkg.target-dependencies.unique",
+    "pkg.target-dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[target.'cfg(unix)'.dependencies]\ncodec={path=\"../codec\"}\n[target.'cfg(all(unix, target_arch=\"x86_64\"))'.dependencies]\ncodec={path=\"../codec\"}\n",
+    "app/src/lib.prvb": "fn f() { codec::value(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nwindows_support=[]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature=\"windows_support\")]\npub fn windows_support() {}\n",
+    "app/scenario.txt": "Select the app library on Linux. Require one codec alias with both recorded origins and no duplicate build instance. Paper scenario."
+  }
+}

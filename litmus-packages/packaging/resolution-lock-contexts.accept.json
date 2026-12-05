@@ -1,0 +1,16 @@
+{
+  "question": "Can existing build contexts be derived without changing a complete lock?",
+  "spec": [
+    "pkg.resolve.scope",
+    "pkg.lock",
+    "pkg.lock.locked"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n[dependencies]\ncodec={package=\"acme.dev/codec\",version=\"^1\",optional=true}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"identity\": \"acme.dev/codec\",\n  \"authorized-repository\": \"https://github.com/acme/codec.git\",\n  \"default-branch\": \"main\",\n  \"branches\": {\n    \"main\": \"1111111111111111111111111111111111111111\"\n  },\n  \"tags\": {\n    \"v1.4.2\": \"1111111111111111111111111111111111111111\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"[package]\\nname=\\\"codec\\\"\\nversion=\\\"1.4.2\\\"\\nidentity=\\\"acme.dev/codec\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    }\n  }\n}",
+    "app/scenario.txt": "Resolve all root optional requirements with no selected features. L must cover codec although no codec build alias exists. Select feature codec and switch target using --locked: derive contexts from the same records with no lock write; source inputs may be fetched. Repeat with a deliberately partial lock missing codec: --locked must fail even for the original feature-disabled build. Add a new manifest dependency afterwards: --locked fails if its records are absent. Offline/frozen retain their network prohibitions.\n"
+  }
+}

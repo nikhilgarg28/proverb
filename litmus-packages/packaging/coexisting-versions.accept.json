@@ -1,0 +1,17 @@
+{
+  "question": "May incompatible releases of one canonical identity coexist under independent aliases?",
+  "spec": [
+    "pkg.resolve",
+    "pkg.lock",
+    "pkg.identity.nominal",
+    "mod.dependency.identity"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\none={package=\"acme.dev/common\",version=\"^1.0.0\"}\ntwo={package=\"acme.dev/common\",version=\"^2.0.0\"}\n",
+    "app/src/lib.prvb": "fn consume_one(t: one::Token) {}\nfn consume_two(t: two::Token) {}\nfn run() { consume_one(one::make()); consume_two(two::make()); }\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"authorized-repository\": \"https://github.com/acme/common.git\",\n  \"tags\": {\n    \"v1.4.0\": \"1111111111111111111111111111111111111111\",\n    \"v2.1.0\": \"2222222222222222222222222222222222222222\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"1.4.0\\\"\\n\",\n      \"source\": \"pub struct Token { value: u32 }\\npub fn make() -> Token { Token { value: 0u32 } }\\n\"\n    },\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"2.1.0\\\"\\n\",\n      \"source\": \"pub struct Token { value: u32 }\\npub fn make() -> Token { Token { value: 0u32 } }\\n\"\n    }\n  }\n}",
+    "app/scenario.txt": "Select common 1.4.0 and 2.1.0 as distinct instances. Both aliases are usable. The root lock records one -> 1.4.0 and two -> 2.1.0; locked replay preserves each mapping. Diagnostics distinguish the duplicates. A root lock with only an undifferentiated common node cannot cover the graph. No cross-version nominal identity or proof reuse is inferred from equal source bytes.\n"
+  }
+}

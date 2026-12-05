@@ -1,0 +1,20 @@
+{
+  "question": "Is a batched multi-target build equivalent to independent invocations?",
+  "spec": [
+    "cfg.target-contexts",
+    "cfg.feature-contexts",
+    "cfg.identity"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\"}\n[target.'cfg(target_os = \"linux\")'.dependencies]\nhelper={path=\"../helper\"}\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { codec::value() }\n",
+    "helper/Proverb.toml": "[package]\nname=\"helper\"\n[dependencies]\ncodec={path=\"../codec\",features=[\"extra\"]}\n",
+    "helper/src/lib.prvb": "pub fn helper() {}\n",
+    "codec/Proverb.toml": "[package]\nname=\"codec\"\n[features]\nextra=[]\n",
+    "codec/src/lib.prvb": "#[cfg(feature = \"extra\")]\npub fn value() -> u32 { 2u32 }\n#[cfg(not(feature = \"extra\"))]\npub fn value() -> u32 { 1u32 }\n",
+    "app/context-input.json": "{\"targets\": [\"x86_64-unknown-linux-gnu\", \"x86_64-pc-windows-msvc\"], \"host\": \"x86_64-unknown-linux-gnu\", \"synthetic_host_roots\": {\"linux\": {\"package\": \"helper\"}, \"windows\": {\"package\": \"codec\"}}}\n",
+    "app/scenario.txt": "Synthetic batched context input, not a CLI spelling or task manifest. Build each target separately and together using one complete lock and identical per-target options. Require Linux codec {extra} and Windows codec {}, checking value bodies selected accordingly. Supply synthetic declared host roots from context-input: Linux host helper activates codec {extra}; Windows host codec has no extra. Require the host unions also remain independent despite equal host triples. Forbid cross-target or cross-host feature leakage and incompatible artifact reuse. Share only equal dependency-keyed cache work. Changing one target exact cfg must not change the other; two conflicting exact requests within either one context still fail under cfg.inputs. The fixture requires observation of selected feature sets and invalidation rather than inventing a source rejection.\n"
+  }
+}

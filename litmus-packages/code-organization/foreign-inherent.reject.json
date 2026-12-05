@@ -1,0 +1,17 @@
+{
+  "question": "Does a sibling binary lack ownership of the library type?",
+  "spec": [
+    "mod.impl.package"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub struct S {}\n",
+    "app/src/main.prvb": "impl app::S { fn n(&self) {} }\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "inherent implementation requires defining crate"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "question": "Can an edge shadow the toolchain std root?",
+  "spec": [
+    "pkg.crate.dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib]\nname=\"lib\"\npath=\"src/lib.prvb\"\n[lib.dependencies]\nstd={path=\"../dep\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\nversion = \"1.0.0\"\n",
+    "dep/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "reserved dependency alias std"
+  }
+}

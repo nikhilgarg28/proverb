@@ -1,0 +1,17 @@
+{
+  "question": "Does an optional dependency synthesize a usable local feature?",
+  "spec": [
+    "cfg.feature-forwarding",
+    "cfg.features",
+    "cfg.feature-groups"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\njson={path=\"../json\",optional=true}\n[features]\nfast=[\"json/simd\"]\n",
+    "app/src/lib.prvb": "#[cfg(feature=\"json\")]\nfn f() { json::value(); }\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "With no features, json is absent from the build. --features json enables local json and the dependency defaults baseline/default. --features fast enables local fast and json, plus dependency simd and defaults. The source predicate json is valid even when false. Synthesis precedes validation of local references. No runtime execution claimed.\n"
+  }
+}

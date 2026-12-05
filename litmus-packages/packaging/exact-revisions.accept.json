@@ -1,0 +1,19 @@
+{
+  "question": "May distinct exact revisions declaring the same package version coexist?",
+  "spec": [
+    "pkg.resolve",
+    "pkg.git.instances"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\na = { path = \"../a\" }\nb = { path = \"../b\" }\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "a/Proverb.toml": "manifest-version = 1\n[package]\nname = \"a\"\nversion = \"1.0.0\"\n\n[dependencies]\ncommon = { package = \"acme.dev/common\", rev = \"1111111111111111111111111111111111111111\" }\n",
+    "a/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "b/Proverb.toml": "manifest-version = 1\n[package]\nname = \"b\"\nversion = \"1.0.0\"\n\n[dependencies]\ncommon = { package = \"acme.dev/common\", rev = \"2222222222222222222222222222222222222222\" }\n",
+    "b/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"authorized-repository\": \"https://github.com/acme/common.git\",\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"manifest-version = 1\\n[package]\\nname = \\\"common\\\"\\nversion = \\\"1.0.0\\\"\\nidentity = \\\"acme.dev/common\\\"\\n\",\n      \"source\": \"pub fn value() {}\"\n    },\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"manifest-version = 1\\n[package]\\nname = \\\"common\\\"\\nversion = \\\"1.0.0\\\"\\nidentity = \\\"acme.dev/common\\\"\\n\",\n      \"source\": \"pub fn value() {}\"\n    }\n  }\n}",
+    "app/scenario.txt": "Group 1 accepted distinct exact snapshots of the same canonical package/version as distinct instances. a and b retain their requested revisions; no same-version unification retargets either edge. Their source lookup aliases happen to match in separate crates and therefore do not violate per-crate source-family consistency. This resolves the earlier open fixture left over from the initial audit.\n"
+  }
+}

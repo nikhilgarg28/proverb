@@ -1,0 +1,17 @@
+{
+  "question": "Does an inactive platform edge contribute neither explicit nor default requests?",
+  "spec": [
+    "cfg.feature-contexts",
+    "cfg.feature-defaults"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",default-features=false}\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { codec::value() }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\ndefault=[\"json\"]\njson=[]\n",
+    "codec/src/lib.prvb": "#[cfg(not(feature = \"json\"))]\npub fn value() -> u32 { 1u32 }\n#[cfg(feature = \"json\")]\npub fn value() -> u32 { 2u32 }\n#[cfg(feature = \"json\")]\npub fn json() {}\n",
+    "app/context-input.json": "{\"platform\": \"x86_64-unknown-linux-gnu\", \"additional_resolved_edges\": [{\"from\": \"app\", \"to\": \"codec\", \"active\": false, \"features\": [\"json\"], \"default-features\": true, \"reason\": \"platform predicate is false\"}]}\n",
+    "app/scenario.txt": "This is a resolver-boundary scenario using synthetic already-classified edges, not conditional manifest syntax. Add context-input.json after platform selection to the ordinary app -> codec edge. codec declares default=[json]. The ordinary edge sets default-features=false. The inactive platform edge must contribute neither its explicit json request nor its automatic default request. Require codec {} and selection of the 1u32 body. Forbid activating default or json from the inactive edge. This case exercises only build features. Across-platform resolution and its lock closure now follow pkg.resolve.platforms; broader workspace/all-feature lock scope follows pkg.resolve.scope. The fixture input format is solely a future unit-test aid.\n"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "Does an explicit snapshot remain pinned in the presence of a patch?",
+  "spec": [
+    "pkg.override",
+    "pkg.git.instances"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n[dependencies]\ndep={package=\"acme.dev/dep\",rev=\"1111111111111111111111111111111111111111\",version=\"^1\"}\n[patch.\"https://github.com/acme/dep.git\"]\nfork={package=\"acme.dev/dep\",path=\"../fork\"}\n",
+    "app/src/lib.prvb": "fn f() { dep::value(); }\n",
+    "fork/Proverb.toml": "[package]\nname=\"fork\"\nversion=\"1.0.0\"\nidentity=\"acme.dev/dep\"\n",
+    "fork/src/lib.prvb": "pub fn from_patch() {}\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"identity\": \"acme.dev/dep\",\n  \"authorized-repository\": \"https://github.com/acme/dep.git\",\n  \"default-branch\": \"main\",\n  \"branches\": {\n    \"main\": \"1111111111111111111111111111111111111111\"\n  },\n  \"tags\": {\n    \"v1.0.0\": \"1111111111111111111111111111111111111111\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"[package]\\nname=\\\"dep\\\"\\nversion=\\\"1.0.0\\\"\\nidentity=\\\"acme.dev/dep\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    }\n  }\n}",
+    "app/scenario.txt": "The explicit snapshot supplies value; the same-version patch does not. Preserve the exact snapshot, warn that the release-source patch is unused, and do not redirect the call.\n"
+  }
+}

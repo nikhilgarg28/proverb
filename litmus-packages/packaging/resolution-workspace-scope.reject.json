@@ -1,0 +1,28 @@
+{
+  "question": "Can an unselected member optional dependency invalidate resolution?",
+  "spec": [
+    "pkg.resolve.scope",
+    "pkg.lock"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[workspace]\nmembers=[\"a\",\"b\"]\n[workspace.dependencies]\nunused={package=\"acme.dev/unavailable\",version=\"^1\"}\n",
+    "app/a/Proverb.toml": "[package]\nname=\"a\"\nversion=\"1.0.0\"\n[dependencies]\nhelper={path=\"../../external\"}\n",
+    "app/a/src/lib.prvb": "fn f() { helper::value(); }\n",
+    "app/b/Proverb.toml": "[package]\nname=\"b\"\nversion=\"1.0.0\"\n[dependencies]\noptional={package=\"acme.dev/codec\",version=\"^9\",optional=true}\n[dev-dependencies]\ntest_support={path=\"../../support\"}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\ncli={path=\"../../support\"}\n[features]\nmore=[\"dep:optional\"]\n",
+    "app/b/src/lib.prvb": "fn f() { let invalid: u32 = true; }\n",
+    "app/b/src/bin/tool.prvb": "fn main() { let invalid: u32 = true; }\n",
+    "external/Proverb.toml": "[package]\nname=\"external\"\nversion=\"1.0.0\"\n[lib.dependencies]\ncodec={path=\"../support\"}\n[dev-dependencies]\ncodec={package=\"acme.dev/unavailable\",rev=\"abcdef0\"}\n[[bin]]\nname=\"unused\"\npath=\"src/bin/unused.prvb\"\n[bin.dependencies]\nunused_bin={package=\"acme.dev/unavailable\",version=\"^1\"}\n",
+    "external/src/lib.prvb": "pub fn value() {}\n",
+    "external/src/bin/unused.prvb": "fn main() {}\n",
+    "support/Proverb.toml": "[package]\nname=\"support\"\nversion=\"1.0.0\"\n",
+    "support/src/lib.prvb": "pub fn f() {}\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"identity\": \"acme.dev/codec\",\n  \"authorized-repository\": \"https://github.com/acme/codec.git\",\n  \"default-branch\": \"main\",\n  \"branches\": {\n    \"main\": \"1111111111111111111111111111111111111111\"\n  },\n  \"tags\": {\n    \"v1.4.2\": \"1111111111111111111111111111111111111111\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"[package]\\nname=\\\"codec\\\"\\nversion=\\\"1.4.2\\\"\\nidentity=\\\"acme.dev/codec\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    }\n  }\n}",
+    "app/scenario.txt": "Select a. b optional codec has no eligible release even though b and its feature more are unselected. Reject resolution with that requirement origin. The bodies of b and tool are not checked.\n"
+  },
+  "error": {
+    "path": "app/b/Proverb.toml",
+    "contains": "no eligible release for unselected workspace requirement"
+  }
+}

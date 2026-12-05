@@ -1,0 +1,20 @@
+{
+  "question": "Must an activated forwarded feature exist in candidate metadata?",
+  "spec": [
+    "cfg.feature-forwarding",
+    "cfg.features"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\njson={path=\"../json\",optional=true,features=[\"base\"],default-features=false}\n[features]\ndefault=[\"bad\"]\nbad=[\"json/absent\"]\nsupport=[\"dep:json\"]\nfast=[\"support\",\"json/simd\"]\ndiag=[\"json?/diagnostics\"]\n",
+    "app/src/lib.prvb": "#[cfg(feature=\"support\")]\nfn f() { json::value(); }\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Default activates bad and therefore the json edge with absent requested. The single local candidate has no absent feature. No disabled-feature or all-feature-lock policy is involved. Reject the candidate requirement, not manifest dependency-key lookup.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "unknown requested feature absent"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "question": "Does a test-only feature fail to hide an invalid production body?",
+  "spec": [
+    "cfg.feature-contexts",
+    "test.integration"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\"}\n[dev-dependencies]\nhelper={path=\"../helper\"}\n",
+    "app/src/lib.prvb": "pub fn value() { codec::json(); }\n#[test]\nfn unit() { value(); helper::check(); }\n",
+    "helper/Proverb.toml": "manifest-version=1\n[package]\nname=\"helper\"\n[dependencies]\ncodec={path=\"../codec\",features=[\"json\"]}\n",
+    "helper/src/lib.prvb": "pub fn check() { codec::json(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\njson=[]\n",
+    "codec/src/lib.prvb": "#[cfg(not(feature = \"json\"))]\npub fn value() -> u32 { 1u32 }\n#[cfg(feature = \"json\")]\npub fn value() -> u32 { 2u32 }\n#[cfg(feature = \"json\")]\npub fn json() {}\n",
+    "app/scenario.txt": "Invoke bare proverb test. In its test graph helper enables codec/json, so both unit and value would check. Production validation excludes helper and gives codec {}. Reject the ordinary value body for its unavailable json name; the test graph cannot stand in for production validation. No runtime failure, manifest error or missing dev alias is involved. This verdict awaits implementation.\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "json is not available in the production configuration"
+  }
+}

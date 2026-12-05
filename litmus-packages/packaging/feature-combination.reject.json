@@ -1,0 +1,20 @@
+{
+  "question": "Does the combined selected program still reject duplicate declarations?",
+  "spec": [
+    "cfg.features",
+    "cfg.selection"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\none={path=\"../codec\",features=[\"json\"]}\ntwo={path=\"../codec\",features=[\"compression\"]}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\njson=[]\ncompression=[]\n",
+    "codec/src/lib.prvb": "#[cfg(feature = \"json\")]\npub fn process() {}\n#[cfg(feature = \"compression\")]\npub fn process() {}\n",
+    "app/scenario.txt": "One normal target build context, leaf features only, no default declarations or forwarding. Each feature alone activates one process function. The requested union activates both and must fail ordinary name checking. Additive request semantics is not permission to skip checking interactions.\n"
+  },
+  "error": {
+    "path": "codec/src/lib.prvb",
+    "contains": "duplicate declaration process"
+  }
+}

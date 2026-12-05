@@ -1,0 +1,15 @@
+{
+  "question": "Can static authenticated discovery authorize a repository independently of its host? (allowed)",
+  "spec": [
+    "pkg.discovery",
+    "pkg.identity.declaration"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ncodec = { package = \"acme.dev/codec\", version = \"^1.4.0\" }\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/remote.json": "{\n  \"authenticated-authority\": \"acme.dev\",\n  \"mapping\": {\n    \"package\": \"acme.dev/codec\",\n    \"git\": \"https://github.com/acme/toolkit.git\",\n    \"subdirectory\": \"codec\"\n  },\n  \"tag\": \"codec/v1.4.2\",\n  \"commit\": \"C1\",\n  \"manifest\": \"manifest-version = 1\\n[package]\\nname = \\\"codec\\\"\\nversion = \\\"1.4.2\\\"\\nidentity = \\\"acme.dev/codec\\\"\\n\",\n  \"source\": \"pub fn value() {}\"\n}",
+    "app/scenario.txt": "Use the fake discovery service and selected manifest; no network is executed by repository checks.\n"
+  }
+}

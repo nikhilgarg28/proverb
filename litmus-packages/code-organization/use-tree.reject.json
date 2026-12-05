@@ -1,0 +1,19 @@
+{
+  "question": "Does an alias on an entire import list remain invalid?",
+  "spec": [
+    "mod.use.forms"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "mod a { pub struct X {} }\nuse crate::a::{X} as m;\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 syntax awaits implementation; paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "alias after import list"
+  }
+}

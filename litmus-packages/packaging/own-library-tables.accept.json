@@ -1,0 +1,22 @@
+{
+  "question": "Do nonempty and empty crate tables preserve the automatic library edge?",
+  "spec": [
+    "pkg.crate.own-library",
+    "pkg.import",
+    "test.integration"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[lib.dependencies]\ncrypto={path=\"../crypto\"}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nargs={path=\"../args\"}\n[[bin]]\nname=\"empty\"\npath=\"src/bin/empty.prvb\"\n[bin.dependencies]\n[[test]]\nname=\"integration\"\npath=\"tests/integration.prvb\"\n[test.dependencies]\n",
+    "app/src/lib.prvb": "pub fn encode() { crypto::hash(); }\nfn secret() {}\n",
+    "app/src/bin/tool.prvb": "fn main() { codec::encode(); args::parse(); }\n",
+    "crypto/Proverb.toml": "manifest-version=1\n[package]\nname=\"crypto\"\n",
+    "crypto/src/lib.prvb": "pub fn hash() {}\n",
+    "args/Proverb.toml": "manifest-version=1\n[package]\nname=\"args\"\n",
+    "args/src/lib.prvb": "pub fn parse() {}\n",
+    "app/src/bin/empty.prvb": "fn main() { codec::encode(); }\n",
+    "app/tests/integration.prvb": "fn exercise() { codec::encode(); }\n",
+    "app/scenario.txt": "Select tool, empty and integration separately. All three have automatic codec edges without local-crate declarations; the public encode call resolves and crypto is built transitively. Only tool directly receives args. Integration uses the normal library with test unset. Removing these dependency tables would not change own-library inclusion. The library itself must have no codec self-edge.\n"
+  }
+}

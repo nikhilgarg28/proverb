@@ -35,7 +35,7 @@ a field.
 
 r[values.modes.call-site]
 An argument is marked with the mode of its parameter: `f(x, &y, &mut z)`.
-A method receiver takes no marker: `v.push(x)`.
+A receiver in a dot call takes no marker, as in `v.push(x)`.
 
 r[values.modes.operators]
 The comparison operators take both operands by `&`. The arithmetic

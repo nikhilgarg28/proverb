@@ -1,0 +1,20 @@
+{
+  "question": "Are empty and absent crate tables identical for external inheritance?",
+  "spec": [
+    "pkg.crate.dependencies",
+    "pkg.import",
+    "pkg.crate.own-library"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "dep/Proverb.toml": "manifest-version=1\n[package]\nname=\"dep\"\n",
+    "dep/src/lib.prvb": "pub fn value() {}\n",
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ndep={path=\"../dep\"}\n[lib.dependencies]\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\n[[bin]]\nname=\"other\"\npath=\"src/bin/other.prvb\"\n[[test]]\nname=\"integration\"\npath=\"tests/integration.prvb\"\n[test.dependencies]\n",
+    "app/src/lib.prvb": "fn f() { dep::value(); }\n",
+    "app/src/bin/tool.prvb": "fn main() { dep::value(); }\n",
+    "app/src/bin/other.prvb": "fn main() { dep::value(); }\n",
+    "app/tests/integration.prvb": "fn f() { dep::value(); }\n",
+    "app/scenario.txt": "Select each root separately. All four crates inherit dep; empty lib/bin/test tables add nothing, and the other binary with no table inherits the same external edge. Under P06b both binaries and the integration test also get the own-library app edge, independently of these tables; the library has no self-edge. Replacing external requirements with an empty set would make three cases incorrectly fail.\n"
+  }
+}

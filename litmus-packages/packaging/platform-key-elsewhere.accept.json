@@ -1,0 +1,16 @@
+{
+  "question": "Select the app library on Linux and require only the unconditional origin?",
+  "spec": [
+    "pkg.target-dependencies.unique",
+    "pkg.target-dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\"}\n[target.'cfg(windows)'.dependencies]\ncodec={path=\"../codec\"}\n",
+    "app/src/lib.prvb": "fn f() { codec::value(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nwindows_support=[]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature=\"windows_support\")]\npub fn windows_support() {}\n",
+    "app/scenario.txt": "Select the app library on Linux and require only the unconditional origin. Select it on Windows and require both matching requests to compose. Retaining the Windows requirement for resolution must not enable it in the Linux build. Paper scenario.\n"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "question": "Can a private implementation module hide its public type trait implementation?",
+  "spec": [
+    "mod.dependency.exposure"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n[dependencies]\nwire={path=\"../wire\",public=false}\n",
+    "app/src/lib.prvb": "pub struct Item {}\nmod implementation { impl wire::Inspect for crate::Item { fn inspect(&self) -> u32 { 1u32 } } }\n",
+    "wire/Proverb.toml": "[package]\nname=\"wire\"\n",
+    "wire/src/lib.prvb": "pub struct Packet { pub n: u32 }\npub fn make() -> Packet { Packet { n: 1u32 } }\npub trait Inspect { fn inspect(&self) -> u32; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "public implementation mentions private dependency wire"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 inline module syntax awaits implementation; paper source."
+  }
+}

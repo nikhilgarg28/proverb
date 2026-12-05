@@ -1,0 +1,16 @@
+{
+  "question": "Can only the owning crate authorize its public exposure? (allowed)",
+  "spec": [
+    "mod.dependency.visibility",
+    "mod.dependency.exposure"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib]\nname=\"lib\"\npath=\"src/lib.prvb\"\n[lib.dependencies]\ndep={path=\"../dep\",public=true}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\ndep={path=\"../dep\",public=true}\n",
+    "app/src/lib.prvb": "pub fn expose() -> dep::Token { dep::make() }\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\nversion = \"1.0.0\"\n",
+    "dep/src/lib.prvb": "pub struct Token { value: u32 }\npub fn make() -> Token { Token { value: 0u32 } }\n",
+    "app/src/bin/tool.prvb": "fn main() {}\n"
+  }
+}

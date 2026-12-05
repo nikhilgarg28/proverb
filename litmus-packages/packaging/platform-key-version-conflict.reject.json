@@ -1,0 +1,20 @@
+{
+  "question": "Do complementary platform alternatives retain across-platform version constraints?",
+  "spec": [
+    "pkg.target-dependencies.unique",
+    "pkg.resolve.platforms",
+    "pkg.resolve"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[target.'cfg(windows)'.dependencies]\ncommon={package=\"acme.dev/common\",version=\"=1.4.0\"}\n[target.'cfg(not(windows))'.dependencies]\ncommon={package=\"acme.dev/common\",version=\"=1.8.0\"}\n",
+    "app/src/lib.prvb": "fn f() { common::value(); }\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"authorized-repository\": \"https://github.com/acme/common.git\",\n  \"tags\": {\n    \"v1.4.0\": \"1111111111111111111111111111111111111111\",\n    \"v1.8.0\": \"2222222222222222222222222222222222222222\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"1.4.0\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    },\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"1.8.0\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    }\n  }\n}\n",
+    "app/scenario.txt": "Select app library on Linux. Exactly one common declaration matches, so there is no overlap error. Both platform requirements participate in resolution. The exact 1.4.0 and 1.8.0 pins conflict within one compatibility line, so reject resolution even though predicates are complementary. Require both requirement origins, not a duplicate-key diagnostic. Paper specification; no semantic execution is claimed.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "incompatible version requirements in the same compatibility line"
+  }
+}

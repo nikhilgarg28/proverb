@@ -1,0 +1,20 @@
+{
+  "question": "Are identical shared/local dependency entries still rejected?",
+  "spec": [
+    "pkg.crate.dependency-keys"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",default-features=false}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\ncodec={path=\"../codec\",default-features=false}\n",
+    "app/src/lib.prvb": "pub fn value() { codec::plain(); }\n",
+    "app/src/bin/tool.prvb": "fn main() { app::value(); codec::plain(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nsimd=[]\n",
+    "codec/src/lib.prvb": "pub fn plain() {}\n#[cfg(feature=\"simd\")]\npub fn simd() {}\n",
+    "app/scenario.txt": "Select tool. Both codec entries are identical, the local source exists and all calls would be valid if entries were coalesced. Reject the repeated declaration rather than merging it. The diagnostic must identify both table locations and suggest moving codec out of the shared table into crates that need it.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "dependency key codec is declared in both shared and crate-local dependencies"
+  }
+}

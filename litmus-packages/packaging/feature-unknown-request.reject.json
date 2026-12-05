@@ -1,0 +1,19 @@
+{
+  "question": "Does a request for an undeclared feature reject?",
+  "spec": [
+    "cfg.features",
+    "pkg.resolve"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\none={path=\"../codec\",features=[\"jsno\"]}\ntwo={path=\"../codec\",features=[\"compression\"]}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\njson=[]\ncompression=[]\n",
+    "codec/src/lib.prvb": "#[cfg(feature = \"json\")]\npub fn json() {}\n#[cfg(feature = \"compression\")]\npub fn compression() {}\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "unknown requested feature jsno"
+  }
+}

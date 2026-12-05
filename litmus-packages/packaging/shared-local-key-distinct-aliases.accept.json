@@ -1,0 +1,18 @@
+{
+  "question": "Does the rule reject repeated keys rather than repeated package identities?",
+  "spec": [
+    "pkg.crate.dependency-keys",
+    "pkg.crate.dependencies",
+    "cfg.features"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\nbase_codec={path=\"../codec\",default-features=false}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nfast_codec={path=\"../codec\",features=[\"simd\"],default-features=false}\n",
+    "app/src/lib.prvb": "pub fn value() { base_codec::plain(); }\n",
+    "app/src/bin/tool.prvb": "fn main() { app::value(); base_codec::plain(); fast_codec::simd(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nsimd=[]\n",
+    "codec/src/lib.prvb": "pub fn plain() {}\n#[cfg(feature=\"simd\")]\npub fn simd() {}\n",
+    "app/scenario.txt": "Select tool. Its direct aliases base_codec and fast_codec are distinct and normalize distinctly, so the declaration keys do not conflict. Both resolve to the same codec package instance and union simd in this build context under existing rules; no separate configured copy is created. This preserves existing alias semantics rather than making package identity a unique manifest key.\n"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "Are known metadata field types still checked?",
+  "spec": [
+    "pkg.manifest",
+    "pkg.metadata"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\nauthors=\"A\"\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "authors must be a list of strings"
+  }
+}

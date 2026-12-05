@@ -1,0 +1,14 @@
+{
+  "question": "Can unit, explicit custom and error-code returns use the same test protocol?",
+  "spec": [
+    "test.declaration",
+    "test.termination"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::test::{Termination, Report};\n#[derive(!Discard)]\nstruct Verdict { passed: bool }\nimpl Termination for Verdict {\n    fn report(self) -> Report {\n        let Verdict { passed } = self;\n        if passed { Report::Passed } else { Report::Failed(std::test::TestFailure::message(\"custom failure\")) }\n    }\n}\n#[test]\nfn unit() {}\n#[test]\nfn custom() -> Verdict { Verdict { passed: true } }\n#[test]\nfn code() -> Result<(), u32> { Err(7u32) }\n#[test]\nfn nested() -> Result<Verdict, u32> { Ok(Verdict { passed: true }) }\n",
+    "app/scenario.txt": "Select the library unit-test target with test=true. Check all active bodies before execution. unit, custom and nested pass; code fails and includes error code 7. Count one report conversion per receiver, including the delegated linear success payload in nested.\n"
+  }
+}

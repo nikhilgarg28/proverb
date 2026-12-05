@@ -1,0 +1,19 @@
+{
+  "question": "Does a production body lack development-only aliases?",
+  "spec": [
+    "pkg.dev-dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dev-dependencies]\nhelper = { path = \"../helper\" }\n",
+    "app/src/lib.prvb": "fn production() { helper::value(); }\n",
+    "helper/Proverb.toml": "manifest-version = 1\n[package]\nname = \"helper\"\nversion = \"1.0.0\"\n",
+    "helper/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Select normal library mode (test=false).\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no direct dependency alias helper"
+  }
+}

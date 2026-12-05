@@ -1,0 +1,17 @@
+{
+  "question": "Does a changed effective union invalidate affected code and discovery caches?",
+  "spec": [
+    "cfg.features",
+    "cfg.identity",
+    "pkg.lock"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\none={path=\"../codec\",features=[\"json\"]}\ntwo={path=\"../codec\",features=[]}\n",
+    "app/src/lib.prvb": "pub fn answer() -> u32 { one::value() }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\njson=[]\ncompression=[]\n",
+    "codec/src/lib.prvb": "#[cfg(feature = \"json\")]\npub fn json() {}\n#[cfg(feature = \"compression\")]\npub fn compression() {}\n#[cfg(not(feature = \"compression\"))]\npub fn value() -> u32 { 1u32 }\n#[cfg(feature = \"compression\")]\npub fn value() -> u32 { 2u32 }\n",
+    "app/scenario.txt": "One normal target build context, leaf features only, no default declarations or forwarding. Build first with only json: answer returns 1 and compression is absent from codec discovery metadata. Modify only two.features to [compression] in the manifest. The second build uses {json, compression}, answer returns 2 and compression is discoverable through either alias. No source or version changed. Record the new request and union in lock/cache inputs; do not reuse the old body or cached absence. Reuse unrelated work only if actual dependencies remain equal. Future runner observations, not executed results.\n"
+  }
+}

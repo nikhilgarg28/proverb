@@ -1,0 +1,16 @@
+{
+  "question": "Does feature availability constrain release selection and lock validity?",
+  "spec": [
+    "cfg.features",
+    "pkg.resolve",
+    "pkg.lock"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={package=\"acme.dev/codec\",version=\"1.0\",features=[\"compression\"]}\n",
+    "app/src/lib.prvb": "fn f() { codec::value(); }\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"authorized-repository\": \"https://github.com/acme/codec.git\",\n  \"tags\": {\n    \"v1.0.0\": \"1111111111111111111111111111111111111111\",\n    \"v1.1.0\": \"2222222222222222222222222222222222222222\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"codec\\\"\\nidentity=\\\"acme.dev/codec\\\"\\nversion=\\\"1.0.0\\\"\\n[features]\\njson=[]\\n\",\n      \"source\": \"pub fn value() {}\\n\"\n    },\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"codec\\\"\\nidentity=\\\"acme.dev/codec\\\"\\nversion=\\\"1.1.0\\\"\\n[features]\\njson=[]\\ncompression=[]\\n\",\n      \"source\": \"pub fn value() {}\\n\"\n    }\n  }\n}",
+    "app/scenario.txt": "One normal context, no defaults or forwarding. Offer authorized 1.0.0 without compression and 1.1.0 with it. A prior lock at 1.0.0 from before this request satisfies the version range but not the new feature requirement. An ordinary build selects 1.1.0 and records the request/effective union; --locked fails without editing the lock. Never invent compression on 1.0.0 or discard the request.\n"
+  }
+}

@@ -217,17 +217,17 @@ not replaced anywhere; the arm is given the fact that it equals the
 pattern.
 
 r[logic.prove]
-`prove(P)` is an expression whose value is a proof of `P`. Used as a
+`prove!(P)` is an expression whose value is a proof of `P`. Used as a
 statement, it adds `P` to the facts in scope. Written alone it is a hole
 ([logic.hole](#holes)). Followed by `by e`, the expression `e` is the proof
 and nothing is searched; `e` may be a block. `by compute` and `by linear`
-name one procedure instead of a proof. `by` is written only after `prove`.
+name one procedure instead of a proof. `by` is written only after `prove!(...)`.
 
 ```
-prove(x == 10);                                   // a hole
-prove(x == 10) by trans(g, at1);                  // an explicit proof
-prove(j < n) by linear;                           // one named procedure
-let h = prove(a === c) by { let m = mid(a); trans(left(m), right(m)) };
+prove!(x == 10);                                 // a hole
+prove!(x == 10) by trans(g, at1);                 // an explicit proof
+prove!(j < n) by linear;                         // one named procedure
+let h = prove!(a === c) by { let m = mid(a); trans(left(m), right(m)) };
 ```
 
 r[logic.prove.procedure]
@@ -292,7 +292,7 @@ hole. It may be called from runtime code, where it compiles to nothing.
 
 r[logic.capture]
 Where logical code names a runtime place, it reads the model of the place's
-current value. `model(x)` says the same explicitly, and `snap(x)` asks for
+current value. `model!(x)` says the same explicitly, and `snap!(x)` asks for
 the snapshot. Every type has a model
 ([types.logical.model.structural](02-types.md)), so a place of any type may
 be named. A field path is selected as a place first, so `h.idx` is the
@@ -300,10 +300,10 @@ model of the field. A value that is already logical is itself.
 
 | Written in logical code | Means | Type |
 |---|---|---|
-| `x`, `model(x)` | The model now, or on entry in a `needs` block | `ModelOf<T>` |
-| `snap(x)` | The snapshot at that point | `Snap<T>` |
-| `final(x)`, `model(final(x))` | The model when the exclusive borrow ends | `ModelOf<T>` |
-| `snap(final(x))` | The snapshot at that point | `Snap<T>` |
+| `x`, `model!(x)` | The model now, or on entry in a `needs` block | `ModelOf<T>` |
+| `snap!(x)` | The snapshot at that point | `Snap<T>` |
+| `final!(x)`, `model!(final!(x))` | The model when the exclusive borrow ends | `ModelOf<T>` |
+| `snap!(final!(x))` | The snapshot at that point | `Snap<T>` |
 
 r[logic.capture.perm]
 Capture never yields a permission. The snapshot of a place that holds
@@ -365,8 +365,9 @@ bound, combined with other proofs, and returned.
 ## Built-in forms
 
 r[logic.forms]
-`snap(x)`, `model(x)`, `final(x)`, `held(x)` and `prove(P)` are built-in
-forms with call syntax ([logic.prove](#propositions-and-proofs) for the last). They are not functions: the first two read a place
-without moving it, and `final` names a value that does not exist yet.
-`held(x)` consumes the owned value `x` and yields its `Held`; it compiles to
-nothing and runs no destructor. Proverb has no macros.
+`snap!(x)`, `model!(x)`, `final!(x)`, `held!(x)` and `prove!(P)` are built-in
+forms ([builtin.syntax](20-builtin-forms.md)). They are not functions: the
+first two read a place without moving it, and final! names a value that does
+not exist yet. held!(x) consumes the owned value x and yields its Held; it
+compiles to nothing and runs no destructor. Changing the spelling does not
+relax permission capture, pending-final or proof-checking restrictions.

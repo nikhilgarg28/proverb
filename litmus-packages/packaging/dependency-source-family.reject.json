@@ -1,0 +1,19 @@
+{
+  "question": "Can inactive platforms switch an alias source family?",
+  "spec": [
+    "pkg.dependency.sources",
+    "pkg.target-dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n[dependencies]\n[target.'cfg(unix)'.dependencies]\ncodec={package=\"acme.dev/codec\",version=\"^1.4\"}\n[target.'cfg(windows)'.dependencies]\ncodec={package=\"acme.dev/codec\",rev=\"1111111111111111111111111111111111111111\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"identity\": \"acme.dev/codec\",\n  \"authorized-repository\": \"https://github.com/acme/codec.git\",\n  \"default-branch\": \"main\",\n  \"branches\": {\n    \"main\": \"1111111111111111111111111111111111111111\"\n  },\n  \"tags\": {\n    \"v1.4.2\": \"1111111111111111111111111111111111111111\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"[package]\\nname=\\\"codec\\\"\\nversion=\\\"1.4.2\\\"\\nidentity=\\\"acme.dev/codec\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    }\n  }\n}",
+    "app/scenario.txt": "Even on Unix, the Windows declaration changes codec from a release-source requirement to an explicit snapshot family. Use a distinct alias; target exclusivity does not waive source consistency.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "dependency key codec changes source family"
+  }
+}

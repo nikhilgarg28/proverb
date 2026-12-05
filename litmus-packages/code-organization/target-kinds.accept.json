@@ -1,0 +1,17 @@
+{
+  "question": "May the library, binary and integration test have the same package-derived name?",
+  "spec": [
+    "pkg.target",
+    "org.targets",
+    "pkg.manifest"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"some-app\"\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/src/main.prvb": "fn main() -> u32 { some_app::value() }\n",
+    "app/tests/some-app.prvb": "#[test]\nfn checks() {}\n",
+    "app/scenario.txt": "Select library some_app, binary some-app and integration test some-app. All three target identities differ. Test identity includes package, target kind and target name.\n"
+  }
+}

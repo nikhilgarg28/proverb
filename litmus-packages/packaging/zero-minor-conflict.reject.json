@@ -1,0 +1,18 @@
+{
+  "question": "Must different exact patches in the same zero-major minor line unify?",
+  "spec": [
+    "pkg.resolve"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\none={package=\"acme.dev/common\",version=\"=0.4.2\"}\ntwo={package=\"acme.dev/common\",version=\"=0.4.3\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"authorized-repository\": \"https://github.com/acme/common.git\",\n  \"tags\": {\n    \"v0.4.2\": \"1111111111111111111111111111111111111111\",\n    \"v0.4.3\": \"2222222222222222222222222222222222222222\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"0.4.2\\\"\\n\",\n      \"source\": \"pub struct Token { value: u32 }\\npub fn make() -> Token { Token { value: 0u32 } }\\n\"\n    },\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"manifest-version=1\\n[package]\\nname=\\\"common\\\"\\nidentity=\\\"acme.dev/common\\\"\\nversion=\\\"0.4.3\\\"\\n\",\n      \"source\": \"pub struct Token { value: u32 }\\npub fn make() -> Token { Token { value: 0u32 } }\\n\"\n    }\n  }\n}",
+    "app/scenario.txt": "Must different exact patches in the same zero-major minor line unify. Both requests are individually eligible, but selecting both would duplicate line (0, 4); reject. Both offered releases have authorized matching Git tags and manifests.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "conflicting requirements within one compatibility line"
+  }
+}

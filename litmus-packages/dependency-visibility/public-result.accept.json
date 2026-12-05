@@ -1,0 +1,14 @@
+{
+  "question": "May a public signature expose a type reached by a public dependency edge?",
+  "spec": [
+    "mod.dependency.exposure"
+  ],
+  "rfc": "0006",
+  "entry": "http",
+  "files": {
+    "http/Proverb.toml": "manifest-version = 1\n[package]\nname = \"http\"\n\n[dependencies]\nurl = { path = \"../url\", public = true }\n",
+    "http/src/lib.prvb": "pub fn echo(value: url::Url) -> url::Url { value }\n",
+    "url/Proverb.toml": "manifest-version = 1\n[package]\nname = \"url\"\n",
+    "url/src/lib.prvb": "pub struct Url { value: u32 }\npub fn make() -> Url { Url { value: 0u32 } }\npub fn count() -> u32 { 0u32 }\n"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "question": "Must explicit module paths remain inside the package?",
+  "spec": [
+    "mod.path",
+    "pkg.source"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "#[path=\"../../outside/lib.prvb\"] mod a;\n",
+    "outside/lib.prvb": "fn f() {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "module source is outside its package"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module/import/attribute syntax awaits implementation; paper source."
+  }
+}

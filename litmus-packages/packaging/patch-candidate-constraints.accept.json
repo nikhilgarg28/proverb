@@ -1,0 +1,17 @@
+{
+  "question": "Are patches version-constrained candidates rather than forced overrides?",
+  "spec": [
+    "pkg.override",
+    "pkg.lock.locked"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n[dependencies]\ndep={package=\"acme.dev/dep\",version=\"=1.0.0\"}\n[patch.\"https://github.com/acme/dep.git\"]\nnew_dep={package=\"acme.dev/dep\",path=\"../fork\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "fork/Proverb.toml": "[package]\nname=\"fork\"\nversion=\"1.5.0\"\nidentity=\"acme.dev/dep\"\n",
+    "fork/src/lib.prvb": "pub fn value() {}\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"identity\": \"acme.dev/dep\",\n  \"authorized-repository\": \"https://github.com/acme/dep.git\",\n  \"default-branch\": \"main\",\n  \"branches\": {\n    \"main\": \"1111111111111111111111111111111111111111\"\n  },\n  \"tags\": {\n    \"v1.0.0\": \"1111111111111111111111111111111111111111\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"[package]\\nname=\\\"dep\\\"\\nversion=\\\"1.0.0\\\"\\nidentity=\\\"acme.dev/dep\\\"\\n\",\n      \"source\": \"pub fn value() -> u32 { 1u32 }\\n\"\n    }\n  }\n}",
+    "app/scenario.txt": "The 1.5.0 patch cannot satisfy =1.0.0. Select the offered original 1.0.0 and diagnose unused new_dep; do not force replacement. Variant: use ^1 with a satisfying old 1.0.0 lock. Retain it under --locked and report unused patch; an explicit update may select 1.5.0 with changed provenance.\n"
+  }
+}

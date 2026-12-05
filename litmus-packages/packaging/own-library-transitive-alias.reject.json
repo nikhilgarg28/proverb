@@ -1,0 +1,23 @@
+{
+  "question": "Does a library dependency remain inaccessible as a direct binary alias?",
+  "spec": [
+    "pkg.crate.own-library",
+    "pkg.import"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[lib.dependencies]\ncrypto={path=\"../crypto\"}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nargs={path=\"../args\"}\n",
+    "app/src/lib.prvb": "pub fn encode() { crypto::hash(); }\nfn secret() {}\n",
+    "app/src/bin/tool.prvb": "fn main() { crypto::hash(); }\n",
+    "crypto/Proverb.toml": "manifest-version=1\n[package]\nname=\"crypto\"\n",
+    "crypto/src/lib.prvb": "pub fn hash() {}\n",
+    "args/Proverb.toml": "manifest-version=1\n[package]\nname=\"args\"\n",
+    "args/src/lib.prvb": "pub fn parse() {}\n",
+    "app/scenario.txt": "Select tool. crypto is valid and included transitively via codec, but is neither shared nor declared for tool. Reject only its direct alias use. Restoring a transitive-alias leak would accept this call. The normal public codec::encode call is shown in the accepted pair.\n"
+  },
+  "error": {
+    "path": "app/src/bin/tool.prvb",
+    "contains": "no direct dependency alias crypto"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "question": "Are unresolved names allowed only in inactive code (boundary)?",
+  "spec": [
+    "cfg.selection"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[cfg(all())]\nmod active { fn f() { missing(); } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "unresolved name"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

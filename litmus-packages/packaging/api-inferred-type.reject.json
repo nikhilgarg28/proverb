@@ -1,0 +1,21 @@
+{
+  "question": "Does exposure through an inferred result include its public field types?",
+  "spec": [
+    "mod.dependency.exposure"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n[dependencies]\nwire={path=\"../wire\",public=false}\n",
+    "app/src/lib.prvb": "mod internal { pub struct Holder { pub packet: wire::Packet } }\npub fn make() -> internal::Holder { internal::Holder { packet: wire::make() } }\n",
+    "wire/Proverb.toml": "[package]\nname=\"wire\"\n",
+    "wire/src/lib.prvb": "pub struct Packet { pub n: u32 }\npub fn make() -> Packet { Packet { n: 1u32 } }\npub trait Inspect { fn inspect(&self) -> u32; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "public field packet reached through make mentions private dependency wire"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 inline module syntax awaits implementation; paper source."
+  }
+}

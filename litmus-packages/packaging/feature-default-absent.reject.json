@@ -1,0 +1,19 @@
+{
+  "question": "Does explicitly requesting a missing default still reject?",
+  "spec": [
+    "cfg.feature-defaults",
+    "cfg.features"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",features=[\"default\"]}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\njson=[]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "unknown requested feature default"
+  }
+}

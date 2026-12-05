@@ -1,0 +1,16 @@
+{
+  "question": "Does a Git patch supply an asserted snapshot rather than a new release source?",
+  "spec": [
+    "pkg.override",
+    "pkg.identity.declaration"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n[dependencies]\ndep={package=\"acme.dev/dep\",version=\"^1\"}\n[patch.\"https://github.com/acme/dep.git\"]\nfix={package=\"acme.dev/dep\",git=\"https://github.com/fixes/dep.git\",version=\"^1\"}\n",
+    "app/src/lib.prvb": "fn f() { dep::from_patch(); }\n",
+    "app/original.json": "{\n  \"identity\": \"acme.dev/dep\",\n  \"authorized-repository\": \"https://github.com/acme/dep.git\",\n  \"tags\": {\n    \"v1.0.0\": \"1111111111111111111111111111111111111111\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"[package]\\nname=\\\"dep\\\"\\nidentity=\\\"acme.dev/dep\\\"\\nversion=\\\"1.0.0\\\"\\n\",\n      \"source\": \"pub fn value() {}\\n\"\n    }\n  }\n}",
+    "app/replacement.json": "{\n  \"repository\": \"https://github.com/fixes/dep.git\",\n  \"default-branch\": \"main\",\n  \"branches\": {\n    \"main\": \"2222222222222222222222222222222222222222\"\n  },\n  \"tags\": {\n    \"v2.0.0\": \"3333333333333333333333333333333333333333\"\n  },\n  \"commits\": {\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"[package]\\nname=\\\"dep\\\"\\nidentity=\\\"acme.dev/dep\\\"\\nversion=\\\"1.0.0\\\"\\n\",\n      \"source\": \"pub fn from_patch() {}\\n\"\n    },\n    \"3333333333333333333333333333333333333333\": {\n      \"manifest\": \"[package]\\nname=\\\"dep\\\"\\nidentity=\\\"acme.dev/dep\\\"\\nversion=\\\"2.0.0\\\"\\n\",\n      \"source\": \"pub fn other() {}\\n\"\n    }\n  }\n}",
+    "app/scenario.txt": "A replacement Git entry supplies its default-branch snapshot, whose 1.0.0 manifest passes the ^1 assertion. Root authorization permits this fork with the original canonical identity. It supersedes the original same-version candidate on fresh resolution, and from_patch resolves. Do not treat its version field as release-tag search: the replacement repository offers only a v2 tag. Ordinary dependency entries with version alone still use release-tag discovery.\n"
+  }
+}

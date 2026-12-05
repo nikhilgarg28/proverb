@@ -1,0 +1,15 @@
+{
+  "question": "Can an explicit default request re-enable the group after opt-out?",
+  "spec": [
+    "cfg.feature-defaults"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",default-features=false,features=[\"default\"]}\n",
+    "app/src/lib.prvb": "fn f() { codec::json(); codec::defaults(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\ndefault=[\"json\"]\nfull=[\"formatting\",\"compression\"]\nformatting=[\"json\"]\njson=[]\ncompression=[]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature = \"default\")]\npub fn defaults() {}\n#[cfg(feature = \"json\")]\npub fn json() {}\n#[cfg(feature = \"compression\")]\npub fn compression() {}\n#[cfg(feature = \"full\")]\npub fn full() {}\n#[cfg(feature = \"formatting\")]\npub fn formatting() {}\n",
+    "app/scenario.txt": "One normal target build context; dependency forwarding is not used. Explicit default enables {default,json} even though its automatic request is disabled. Root --no-default-features likewise must not cancel an explicit --features default request.\n"
+  }
+}

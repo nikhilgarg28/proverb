@@ -1,0 +1,17 @@
+{
+  "question": "Does weak forwarding wait without independently activating its edge?",
+  "spec": [
+    "cfg.feature-forwarding",
+    "pkg.optional-dependencies",
+    "cfg.feature-defaults"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\njson={path=\"../json\",optional=true,features=[\"base\"],default-features=false}\n[features]\nsupport=[\"dep:json\"]\nfast=[\"support\",\"json/simd\"]\ndiag=[\"json?/diagnostics\"]\n",
+    "app/src/lib.prvb": "#[cfg(feature=\"support\")]\nfn f() { json::value(); }\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "With diag alone, require local diag and no json build, defaults or forwarded features. With diag and support, require json features base and diagnostics, with defaults still off. Reordering the requested names and feature declarations must give the same closure. Mutating json?/diagnostics to json/diagnostics would wrongly activate json in the first case.\n"
+  }
+}

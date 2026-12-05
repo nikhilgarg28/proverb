@@ -1,0 +1,19 @@
+{
+  "question": "Are optional development requirements rejected?",
+  "spec": [
+    "pkg.optional-dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dev-dependencies]\njson={path=\"../json\",optional=true}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "There are no feature-table errors or alias collisions. optional=true alone makes the otherwise valid development requirement invalid.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "development dependencies cannot be optional"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "question": "Does the generated library alias also reject a matching development declaration?",
+  "spec": [
+    "pkg.crate.own-library.alias",
+    "pkg.crate.own-library"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib]\nname=\"codec\"\n[dev-dependencies]\ncodec={path=\"../external\"}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[[test]]\nname=\"integration\"\npath=\"tests/integration.prvb\"\n",
+    "app/src/lib.prvb": "pub fn own() {}\n",
+    "app/src/bin/tool.prvb": "fn main() {}\n",
+    "external/Proverb.toml": "manifest-version=1\n[package]\nname=\"external\"\n",
+    "external/src/lib.prvb": "pub fn external() {}\npub struct Value { pub n: u32 }\n",
+    "app/scenario.txt": "Select the integration-test crate. Its automatic codec alias collides with the directly available development declaration; reject before checking the otherwise empty test body. A normal tool build does not make this development declaration available. Paper specification; verdict not executed.\n",
+    "app/tests/integration.prvb": "#[test]\nfn check() {}\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "dependency alias codec conflicts with the automatic library alias"
+  }
+}

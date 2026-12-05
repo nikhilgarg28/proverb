@@ -1,0 +1,17 @@
+{
+  "question": "Do Cargo-style discovery switches disable only inferred targets?",
+  "spec": [
+    "pkg.target",
+    "org.targets"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nautobins=false\nautotests=false\n[[bin]]\nname=\"explicit\"\npath=\"src/chosen.prvb\"\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "app/src/main.prvb": "fn main() { unavailable(); }\n",
+    "app/tests/unused.prvb": "fn f() { unavailable(); }\n",
+    "app/src/chosen.prvb": "fn main() {}\n",
+    "app/scenario.txt": "Build normal and test modes. Only the library, its unit-test variant and explicit binary are discovered. Neither the automatic main binary nor unused integration test is checked.\n"
+  }
+}

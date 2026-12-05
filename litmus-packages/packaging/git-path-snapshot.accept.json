@@ -1,0 +1,14 @@
+{
+  "question": "Does a fetched sibling path stay in the same snapshot?",
+  "spec": [
+    "pkg.path",
+    "pkg.fetch"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ncodec = { package = \"github.com/acme/toolkit/codec\", tag = \"codec/v1.4.0\" }\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Fake repository commit C1 contains codec/Proverb.toml depending by path ../common, and common/Proverb.toml declaring github.com/acme/toolkit/common. A later C2 has different common source. Resolve the path to common at C1. Choosing C2, searching a consumer sibling or building every repository member is a forbidden observation.\nAlso select an independent common version 2.0.0 from C2 while codec at C1 depends on common 1.0.0 by path. Keep both instances and retain the path edge at C1; coexistence must never retarget it to C2. Same-version distinct-snapshot reconciliation is a separate pending case.\n"
+  }
+}

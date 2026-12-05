@@ -1,0 +1,20 @@
+{
+  "question": "Does a source import require a direct dependency even when a transitive public path exists?",
+  "spec": [
+    "mod.dependency.import"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "http/Proverb.toml": "manifest-version = 1\n[package]\nname = \"http\"\n\n[dependencies]\nurl = { path = \"../url\", public = true }\n",
+    "http/src/lib.prvb": "pub fn make() -> url::Url { url::make() }\n",
+    "url/Proverb.toml": "manifest-version = 1\n[package]\nname = \"url\"\n",
+    "url/src/lib.prvb": "pub struct Url { value: u32 }\npub fn make() -> Url { Url { value: 0u32 } }\npub fn count() -> u32 { 0u32 }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n\n[dependencies]\nhttp = { path = \"../http\", public = false }\n",
+    "app/src/lib.prvb": "fn main() { let value = url::make(); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "url is not a direct dependency"
+  }
+}

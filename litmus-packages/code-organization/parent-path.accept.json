@@ -1,0 +1,16 @@
+{
+  "question": "Are parent names explicit in a child (allowed)?",
+  "spec": [
+    "mod.names.lookup",
+    "mod.use.file"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() -> u32 { 1u32 }\nmod tests { fn g() -> u32 { super::f() } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

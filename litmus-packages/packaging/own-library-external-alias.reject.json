@@ -1,0 +1,21 @@
+{
+  "question": "Is an unused external alias collision rejected before checking the binary body?",
+  "spec": [
+    "pkg.crate.own-library.alias",
+    "pkg.crate.own-library"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib]\nname=\"codec\"\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\ncodec={path=\"../external\"}\n",
+    "app/src/lib.prvb": "pub fn own() {}\n",
+    "app/src/bin/tool.prvb": "fn main() {}\n",
+    "external/Proverb.toml": "manifest-version=1\n[package]\nname=\"external\"\n",
+    "external/src/lib.prvb": "pub fn external() {}\npub struct Value { pub n: u32 }\n",
+    "app/scenario.txt": "Select tool. The explicit external codec collides with the generated codec library alias even though the body uses neither. The aliases denote different packages. Renaming the external entry repairs the sole error. Paper specification; verdict not executed.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "dependency alias codec conflicts with the automatic library alias"
+  }
+}

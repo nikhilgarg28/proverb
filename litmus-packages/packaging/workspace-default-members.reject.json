@@ -1,0 +1,19 @@
+{
+  "question": "Must a default selection name actual members?",
+  "spec": [
+    "pkg.workspace.selection"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[workspace]\nmembers=[\"a\"]\nexclude=[\"b\"]\ndefault-members=[\"b\"]\n",
+    "app/a/Proverb.toml": "[package]\nname=\"a\"\nversion=\"1.0.0\"\n",
+    "app/a/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/b/Proverb.toml": "[package]\nname=\"b\"\nversion=\"1.0.0\"\n",
+    "app/b/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "default member is not a workspace member"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "Does a discovered test require a Termination result and no parameters (allowed)?",
+  "spec": [
+    "test.declaration"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn sample() -> TestResult { Ok(()) }\n",
+    "app/scenario.txt": "Select the library unit-test target with test=true. Check every active test body before execution.\n"
+  }
+}

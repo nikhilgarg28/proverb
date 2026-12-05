@@ -1,0 +1,19 @@
+{
+  "question": "Can ordinary cfg declarations redefine the reserved feature key?",
+  "spec": [
+    "cfg.features",
+    "cfg.predicate"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\none={path=\"../codec\",features=[\"json\"]}\ntwo={path=\"../codec\",features=[\"compression\"]}\n",
+    "app/src/lib.prvb": "fn f() { one::json(); one::compression(); two::json(); two::compression(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\njson=[]\ncompression=[]\n[cfg.values]\nfeature=[\"json\",\"compression\"]\n",
+    "codec/src/lib.prvb": "#[cfg(feature = \"json\")]\npub fn json() {}\n#[cfg(feature = \"compression\")]\npub fn compression() {}\n"
+  },
+  "error": {
+    "path": "codec/Proverb.toml",
+    "contains": "feature is reserved"
+  }
+}

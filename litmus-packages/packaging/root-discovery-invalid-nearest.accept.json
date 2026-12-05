@@ -1,0 +1,18 @@
+{
+  "question": "Does an invalid nearer manifest prevent falling back to a valid outer package?",
+  "spec": [
+    "pkg.root"
+  ],
+  "rfc": "0006",
+  "entry": "repo/codec",
+  "files": {
+    "repo/Proverb.toml": "manifest-version=1\n[workspace]\nmembers=[\"codec\", \"transport\"]\n",
+    "repo/codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n",
+    "repo/codec/src/lib.prvb": "pub fn value() {}\n",
+    "repo/transport/Proverb.toml": "manifest-version=1\n[package]\nname=\"transport\"\n",
+    "repo/transport/src/lib.prvb": "pub fn value() {}\n",
+    "repo/codec/broken/Proverb.toml": "manifest-version = [\n",
+    "repo/codec/broken/src/marker.txt": "Invocation directory for the operational scenario.\n",
+    "repo/codec/scenario.txt": "Invoke proverb check and a package-editing command from repo/codec/broken/src. The first manifest is repo/codec/broken/Proverb.toml, whose TOML is deliberately incomplete. Both operations must report that manifest error, without skipping to repo/codec/Proverb.toml or modifying any parent. This is an acceptance scenario for required failure/absence observations, not acceptance of the malformed manifest. Paper operations; outcomes are not executed.\n"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "question": "Is a disabled optional alias unavailable?",
+  "spec": [
+    "pkg.optional-dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\njson={path=\"../json\",optional=true,features=[\"base\"],default-features=false}\n[features]\nsupport=[\"dep:json\"]\nfast=[\"support\",\"json/simd\"]\ndiag=[\"json?/diagnostics\"]\n",
+    "app/src/lib.prvb": "fn f() { json::value(); }\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Select app with no features. Manifest, dependency and function call are otherwise valid. Reject the unguarded use of the inactive alias; no source-use inference activates it.\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "dependency alias json is inactive"
+  }
+}

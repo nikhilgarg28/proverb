@@ -1,0 +1,18 @@
+{
+  "question": "Must an explicit workspace locator name a workspace root?",
+  "spec": [
+    "pkg.workspace.root"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "root/Proverb.toml": "[package]\nname=\"root\"\nversion=\"1.0.0\"\n",
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\nworkspace=\"../root\"\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "root/src/lib.prvb": "fn f() {}\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "workspace locator does not name a workspace root"
+  }
+}

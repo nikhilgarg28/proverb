@@ -1,0 +1,19 @@
+{
+  "question": "Are missing forwarding keys rejected even in disabled groups?",
+  "spec": [
+    "cfg.feature-forwarding"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\njson={path=\"../json\",optional=true,features=[\"base\"],default-features=false}\n[features]\nsupport=[\"dep:json\"]\nfast=[\"support\",\"json/simd\"]\ndiag=[\"json?/diagnostics\"]\nunused=[\"missing/simd\"]\n",
+    "app/src/lib.prvb": "#[cfg(feature=\"support\")]\nfn f() { json::value(); }\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Select no features. unused names a nonexistent dependency key; all other local and dependency declarations are valid. Reject during manifest validation rather than ignoring the unrequested group.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "unknown dependency key missing"
+  }
+}

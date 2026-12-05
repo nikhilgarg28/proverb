@@ -1,0 +1,20 @@
+{
+  "question": "Does a private edge block public exposure through an otherwise public transitive path?",
+  "spec": [
+    "mod.dependency.exposure"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "http/Proverb.toml": "manifest-version = 1\n[package]\nname = \"http\"\n\n[dependencies]\nurl = { path = \"../url\", public = true }\n",
+    "http/src/lib.prvb": "pub fn echo(value: url::Url) -> url::Url { value }\n",
+    "url/Proverb.toml": "manifest-version = 1\n[package]\nname = \"url\"\n",
+    "url/src/lib.prvb": "pub struct Url { value: u32 }\npub fn make() -> Url { Url { value: 0u32 } }\npub fn count() -> u32 { 0u32 }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n\n[dependencies]\nhttp = { path = \"../http\", public = false }\nurl = { path = \"../url\", public = false }\n",
+    "app/src/lib.prvb": "pub fn echo(value: url::Url) -> url::Url { value }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no public dependency path to url"
+  }
+}

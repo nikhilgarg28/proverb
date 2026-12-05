@@ -1,0 +1,20 @@
+{
+  "question": "Does a re-export supply a path without injecting a transitive alias? (allowed)",
+  "spec": [
+    "mod.dependency.import",
+    "mod.dependency.identity"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\napi = { path = \"../api\" }\n",
+    "app/src/lib.prvb": "fn consume(t: api::Token) {}\nfn f() { consume(api::make()); }\n",
+    "api/Proverb.toml": "manifest-version = 1\n[package]\nname = \"api\"\nversion = \"1.0.0\"\n\n[dependencies]\ndep = { path = \"../dep\", public = true }\n",
+    "api/src/lib.prvb": "pub use dep::Token;\npub fn make() -> Token { dep::make() }\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\nversion = \"1.0.0\"\n",
+    "dep/src/lib.prvb": "pub struct Token { value: u32 }\npub fn make() -> Token { Token { value: 0u32 } }\n"
+  },
+  "unparsed": {
+    "api/src/lib.prvb": "RFC 0006 module/re-export grammar awaits implementation; paper case."
+  }
+}

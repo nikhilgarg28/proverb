@@ -127,13 +127,15 @@ exception is a *derived trait*: a trait declared with exactly one
 blanket implementation, which no other implementation may add to.
 
 r[gen.impl.coherence]
-An implementation lives in the module of the trait or the module of the
-type. Implementations of one trait may not have overlapping receiver and
-ordinary trait-argument patterns, ignoring logical indices. Different
-bounds, associated outputs or logical inequality proofs do not separate
-overlapping heads. The frontend diagnoses overlap and the core checks it
-independently, even without a use. Applying the unique candidate still
-requires all its bounds and logical-index constraints.
+Proposed ownership revision by RFC 0006: an implementation satisfies the ordered
+local-type test in mod.coherence.orphan. Implementations of one trait may not have
+overlapping receiver and ordinary trait-argument patterns, ignoring logical
+indices. Different bounds, associated outputs or logical inequality proofs do not
+separate overlapping heads. The frontend diagnoses overlap across the selected
+build graph before bodies are checked, and the core checks it independently even
+without a use. Applying the unique candidate still requires all bounds and logical-
+index constraints. Ownership does not waive trait laws, no-blanket restrictions or
+the ban on specialization. Associated item definitions do not select an impl.
 
 r[gen.impl.no-specialization]
 There is no specialization: no implementation overrides another.

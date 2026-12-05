@@ -1,0 +1,19 @@
+{
+  "question": "Do named shadowing, same-identity imports, enum globs and cyclic propagation resolve?",
+  "spec": [
+    "mod.use.glob",
+    "mod.use.forms",
+    "mod.use.namespaces",
+    "mod.names.collision",
+    "mod.names.lookup"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "mod a { pub fn value() -> u32 { 1u32 } pub struct Thing {} fn hidden() {} }\nmod same { pub use crate::a::*; }\nuse crate::{a::*, same::*};\nfn value() -> u32 { 2u32 }\npub fn f() -> u32 { value() }\nfn make() -> Thing { Thing {} }\nmod cycle_a { pub use crate::cycle_b::*; pub struct Seed {} }\nmod cycle_b { pub use crate::cycle_a::*; }\nfn seed() -> cycle_b::Seed { cycle_b::Seed {} }\nmod variants { pub enum Choice { Yes, No } }\nuse crate::variants::Choice::*;\nfn yes() -> variants::Choice { Yes }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module/import/attribute syntax awaits implementation; paper source."
+  }
+}

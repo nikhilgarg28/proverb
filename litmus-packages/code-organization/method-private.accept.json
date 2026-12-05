@@ -1,0 +1,15 @@
+{
+  "question": "Does method privacy follow the module tree (allowed)?",
+  "spec": [
+    "mod.vis.method"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod a { pub struct S {} impl S { fn n(&self) -> u32 { 1u32 } } mod child { fn f(s: &super::S) -> u32 { s.n() } } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

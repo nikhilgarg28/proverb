@@ -1,0 +1,17 @@
+{
+  "question": "Does a stable range exclude a prerelease even when its numeric bounds fit?",
+  "spec": [
+    "pkg.version"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\nversion=\"1.0.0\"\n[dependencies]\ncodec={package=\"github.com/acme/codec\",version=\"1.4\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "app/scenario.txt": "Offer only authorized codec 1.5.0-beta.1 with matching tag/manifest. Numeric bounds alone would admit it, but there is no prerelease opt-in for 1.5.0. Diagnose that no eligible release satisfies the requirement.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "no eligible release satisfies 1.4"
+  }
+}

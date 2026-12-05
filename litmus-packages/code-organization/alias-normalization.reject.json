@@ -1,0 +1,19 @@
+{
+  "question": "Are aliases colliding after hyphen normalization rejected?",
+  "spec": [
+    "pkg.manifest",
+    "pkg.crate.dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n[dependencies]\nsome-dep={path=\"../dep\"}\nsome_dep={path=\"../dep\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\n",
+    "dep/src/lib.prvb": "fn f() {}\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "duplicate normalized alias some_dep"
+  }
+}

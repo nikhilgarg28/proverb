@@ -1,0 +1,18 @@
+{
+  "question": "Is a same-named method insufficient without the designated Termination implementation?",
+  "spec": [
+    "test.declaration",
+    "test.termination"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::test::Report;\nstruct Lookalike {}\nimpl Lookalike { fn report(self) -> Report { Report::Passed } }\n#[test]\nfn sample() -> Lookalike { Lookalike {} }\n",
+    "app/scenario.txt": "Select the library unit-test target with test=true. Check all active bodies before execution. \n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "test result does not implement std::test::Termination"
+  }
+}

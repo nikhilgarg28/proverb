@@ -1,0 +1,16 @@
+{
+  "question": "Do matching development requirements compose in tests?",
+  "spec": [
+    "pkg.target-dependencies.unique",
+    "pkg.dev-dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[target.'cfg(unix)'.dev-dependencies]\ncodec={path=\"../codec\"}\n[target.'cfg(all(unix, target_arch=\"x86_64\"))'.dev-dependencies]\ncodec={path=\"../codec\"}\n",
+    "app/src/lib.prvb": "#[cfg(test)]\n#[test]\nfn uses_codec() { codec::value(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nwindows_support=[]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature=\"windows_support\")]\npub fn windows_support() {}\n",
+    "app/scenario.txt": "Select the Linux app unit-test graph. Both dev declarations contribute to one codec alias. The production graph has no codec alias. Paper scenario."
+  }
+}

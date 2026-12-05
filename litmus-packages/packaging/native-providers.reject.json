@@ -1,0 +1,20 @@
+{
+  "question": "Must distinct providers of one declared native identity conflict within one artifact?",
+  "spec": [
+    "pkg.native.providers"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "native/a.c": "int ssl_version(void) { return 1; }\n",
+    "native/b.c": "int ssl_version(void) { return 2; }\n",
+    "app/link-input.json": "{\"artifacts\": {\"app-a\": [\"ssl-provider-a\", \"ssl-provider-b\"]}, \"providers\": {\"ssl-provider-a\": {\"link_identity\": \"ssl\", \"native_input\": \"native/a.c\"}, \"ssl-provider-b\": {\"link_identity\": \"ssl\", \"native_input\": \"native/b.c\"}}}\n",
+    "app/scenario.txt": "Use the same synthetic, otherwise valid provider inputs as the acceptance case, but supply both distinct ssl providers to one selected artifact. Diagnose the declared identity conflict before invoking the linker, even if a linker could discard one input. No Proverb version, visibility or foreign-call error supplies this rejection.\n"
+  },
+  "error": {
+    "path": "app/link-input.json",
+    "contains": "multiple providers for native link identity ssl"
+  }
+}

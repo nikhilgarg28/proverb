@@ -1,0 +1,18 @@
+{
+  "question": "Are test-only pub helpers exempt while the production library is checked separately?",
+  "spec": [
+    "mod.dependency.exposure",
+    "pkg.dev-dependencies",
+    "test.selection"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib]\nname=\"codec\"\n[dev-dependencies]\ndep={path=\"../external\"}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n",
+    "app/src/lib.prvb": "#[cfg(test)]\npub fn helper() -> dep::Value { dep::Value { n: 1u32 } }\n#[cfg(test)]\n#[test]\nfn check() {}\n",
+    "app/src/bin/tool.prvb": "fn main() {}\n",
+    "external/Proverb.toml": "manifest-version=1\n[package]\nname=\"external\"\n",
+    "external/src/lib.prvb": "pub fn external() {}\npub struct Value { pub n: u32 }\n",
+    "app/scenario.txt": "Select the library unit-test executable. Its cfg(test) pub helper may return a private development dependency type. The independent production library check removes that whole helper and never needs the development edge. This does not allow production library signatures to expose private dependencies. Paper specification; verdict not executed.\n"
+  }
+}

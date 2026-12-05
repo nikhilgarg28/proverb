@@ -1,0 +1,18 @@
+{
+  "question": "Does feature activation preserve platform gating?",
+  "spec": [
+    "pkg.optional-dependencies",
+    "pkg.target-dependencies",
+    "cfg.feature-forwarding",
+    "pkg.resolve.platforms"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[target.'cfg(windows)'.dependencies]\njson={path=\"../json\",optional=true,features=[\"base\"],default-features=false}\n[features]\nsupport=[\"dep:json\"]\nfast=[\"support\",\"json/simd\"]\ndiag=[\"json?/diagnostics\"]\n",
+    "app/src/lib.prvb": "#[cfg(all(windows,feature=\"support\"))]\nfn f() { json::value(); }\n",
+    "json/Proverb.toml": "manifest-version=1\n[package]\nname=\"json\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\nsimd=[]\ndiagnostics=[]\n",
+    "json/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Select support and diag. On Linux require no json build alias/features/defaults; local support/diag still exist. On Windows require json with base and diagnostics. The feature-activated off-platform requirement still participates in P04b shared version resolution. Disabled root optional requirements also participate under pkg.resolve.scope.\n"
+  }
+}

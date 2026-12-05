@@ -1,0 +1,15 @@
+{
+  "question": "Does an unknown root feature request reject?",
+  "spec": [
+    "cfg.feature-defaults"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\"}\n[features]\ndefault=[\"json\"]\nfull=[\"json\",\"compression\"]\njson=[]\ncompression=[]\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\ndefault=[\"json\"]\nfull=[\"formatting\",\"compression\"]\nformatting=[\"json\"]\njson=[]\ncompression=[]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature = \"default\")]\npub fn defaults() {}\n#[cfg(feature = \"json\")]\npub fn json() {}\n#[cfg(feature = \"compression\")]\npub fn compression() {}\n#[cfg(feature = \"full\")]\npub fn full() {}\n#[cfg(feature = \"formatting\")]\npub fn formatting() {}\n",
+    "app/scenario.txt": "One normal target build context; dependency forwarding is not used. The source and manifests are valid. Invoke proverb check --features nonexistent for app. Require an unknown requested feature nonexistent diagnostic and unsuccessful command status. Accepting the command, ignoring the unknown feature request, or treating it as an undeclared exact cfg input is forbidden. These observations await a runner.\n"
+  }
+}

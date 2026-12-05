@@ -1,0 +1,20 @@
+{
+  "question": "Can a package establish its own workspace root?",
+  "spec": [
+    "pkg.root",
+    "pkg.workspace.root",
+    "pkg.lock"
+  ],
+  "rfc": "0006",
+  "entry": "repo/outsider",
+  "files": {
+    "repo/Proverb.toml": "manifest-version=1\n[workspace]\nmembers=[\"codec\", \"transport\"]\n",
+    "repo/codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n",
+    "repo/codec/src/lib.prvb": "pub fn value() {}\n",
+    "repo/transport/Proverb.toml": "manifest-version=1\n[package]\nname=\"transport\"\n",
+    "repo/transport/src/lib.prvb": "pub fn value() {}\n",
+    "repo/outsider/Proverb.toml": "manifest-version=1\n[package]\nname=\"outsider\"\n[workspace]\nmembers=[]\n",
+    "repo/outsider/src/lib.prvb": "pub fn value() {}\n",
+    "repo/outsider/scenario.txt": "Select repo/outsider from its src directory or by exact manifest path. Its own workspace declaration establishes a separate root before searching ancestors. Use outsider/Proverb.lock and its own build-cache context; do not join repo or edit repo/Proverb.lock. The outer workspace does not list outsider. No nested member-list overlap or automatic membership policy is implied. Paper operations; outcomes are not executed.\n"
+  }
+}

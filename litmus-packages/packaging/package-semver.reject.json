@@ -1,0 +1,17 @@
+{
+  "question": "Does a declared package version require all three numeric components?",
+  "spec": [
+    "pkg.manifest",
+    "pkg.version"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\nversion=\"0.4\"\n",
+    "app/src/lib.prvb": "fn f() {}\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "package version must be a full SemVer version"
+  }
+}

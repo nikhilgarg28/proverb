@@ -1,0 +1,20 @@
+{
+  "question": "Does a same-crate trait impl still need its trait in scope?",
+  "spec": [
+    "mod.method.own",
+    "mod.method.outside"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "mod a { pub struct S {} pub trait T { fn n(&self) -> u32; } impl T for S { fn n(&self) -> u32 { 1u32 } } }\nmod b { fn f(s: &crate::a::S) -> u32 { s.n() } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 syntax awaits implementation; paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "trait T is not in scope"
+  }
+}

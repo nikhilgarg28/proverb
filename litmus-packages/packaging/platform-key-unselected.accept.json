@@ -1,0 +1,17 @@
+{
+  "question": "Select only the app library on Linux?",
+  "spec": [
+    "pkg.target-dependencies.unique",
+    "pkg.crate.dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.target.'cfg(unix)'.dependencies]\ncodec={path=\"../codec\"}\n[bin.target.'cfg(all(unix, target_arch=\"x86_64\"))'.dependencies]\ncodec={path=\"../codec\"}\n",
+    "app/src/lib.prvb": "pub fn value() {}\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nwindows_support=[]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature=\"windows_support\")]\npub fn windows_support() {}\n",
+    "app/src/bin/tool.prvb": "fn main() { codec::value(); }\n",
+    "app/scenario.txt": "Select only the app library on Linux. Require no requests from either of the tool crate\u2019s matching platform declarations. Select tool instead and require both compose into one alias. Paper scenario.\n"
+  }
+}

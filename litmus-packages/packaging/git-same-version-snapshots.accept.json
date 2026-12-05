@@ -1,0 +1,15 @@
+{
+  "question": "Can distinct exact snapshots coexist despite equal version labels?",
+  "spec": [
+    "pkg.git.instances",
+    "pkg.identity.nominal",
+    "pkg.resolve"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n[dependencies]\none={package=\"acme.dev/codec\",rev=\"1111111111111111111111111111111111111111\"}\ntwo={package=\"acme.dev/codec\",rev=\"2222222222222222222222222222222222222222\"}\n",
+    "app/src/lib.prvb": "fn f() { one::take(one::Token {}); two::take(two::Token {}); }\n",
+    "app/remote.json": "{\n  \"authority\": \"acme.dev\",\n  \"identity\": \"acme.dev/codec\",\n  \"authorized-repository\": \"https://github.com/acme/codec.git\",\n  \"default-branch\": \"main\",\n  \"branches\": {\n    \"main\": \"1111111111111111111111111111111111111111\"\n  },\n  \"tags\": {\n    \"v1.4.2\": \"1111111111111111111111111111111111111111\"\n  },\n  \"commits\": {\n    \"1111111111111111111111111111111111111111\": {\n      \"manifest\": \"[package]\\nname=\\\"codec\\\"\\nversion=\\\"1.4.2\\\"\\nidentity=\\\"acme.dev/codec\\\"\\n\",\n      \"source\": \"pub struct Token {}\\npub fn take(t: Token) {}\\n\"\n    },\n    \"2222222222222222222222222222222222222222\": {\n      \"manifest\": \"[package]\\nname=\\\"codec\\\"\\nversion=\\\"1.4.2\\\"\\nidentity=\\\"acme.dev/codec\\\"\\n\",\n      \"source\": \"pub struct Token {}\\npub fn take(t: Token) {}\\n\"\n    }\n  }\n}"
+  }
+}

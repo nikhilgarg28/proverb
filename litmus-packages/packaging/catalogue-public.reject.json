@@ -1,0 +1,19 @@
+{
+  "question": "Must shared-edge visibility remain Boolean with a crate-local table?",
+  "spec": [
+    "mod.dependency.visibility"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ndep={path=\"../dep\",public=\"true\"}\n[lib]\nname=\"lib\"\npath=\"src/lib.prvb\"\n[lib.dependencies]\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname=\"dep\"\n",
+    "dep/src/lib.prvb": "pub fn value() {}\n",
+    "app/scenario.txt": "An empty library table inherits the shared dep edge. Its public field is invalid solely because it is a string. Boolean public=true would be valid; there is no shorthand-only restriction in the additive model. The historical fixture filename is retained.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "public must be Boolean"
+  }
+}

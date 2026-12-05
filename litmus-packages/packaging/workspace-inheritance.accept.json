@@ -1,0 +1,22 @@
+{
+  "question": "Does explicit inheritance reuse settings without implicitly adding edges?",
+  "spec": [
+    "pkg.workspace.inheritance",
+    "pkg.crate.dependencies",
+    "pkg.path",
+    "pkg.metadata"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[workspace]\nmembers=[\"member\"]\n[workspace.package]\nversion=\"1.2.0\"\nauthors=[\"A\"]\nreadme=\"README.md\"\npublish=false\n[workspace.dependencies]\nhelper={path=\"helper\",features=[\"base\"],cfg=['mode=\"safe\"']}\nunused={path=\"unused\"}\n",
+    "app/README.md": "Workspace documentation\n",
+    "app/helper/Proverb.toml": "[package]\nname=\"helper\"\nversion=\"1.0.0\"\n[features]\ndefault=[\"default_mode\"]\ndefault_mode=[]\nbase=[]\nextra=[]\n[cfg]\nvalues={mode=[\"safe\",\"fast\"]}\n",
+    "app/helper/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/unused/Proverb.toml": "[package]\nname=\"unused\"\nversion=\"1.0.0\"\n",
+    "app/unused/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/member/Proverb.toml": "[package]\nname=\"member\"\nversion.workspace=true\nauthors.workspace=true\nreadme.workspace=true\npublish.workspace=true\n[lib.dependencies]\nhelper={workspace=true,default-features=false,features=[\"extra\"],public=true}\n",
+    "app/member/src/lib.prvb": "pub fn value() -> u32 { helper::value() }\n",
+    "app/scenario.txt": "Expand helper relative to app, not member. It has base+extra, no default_mode, exact mode=\"safe\", and a public library edge. Member version/authors/readme/publish inherit explicitly; name and identity do not. The workspace unused definition creates no alias/edge or member. Adding another active entry requesting helper defaults still enables default_mode in that build context. This override changes one request, not union semantics. Fetched instances must read these definitions from their own snapshot and cannot consult the consumer workspace.\n"
+  }
+}

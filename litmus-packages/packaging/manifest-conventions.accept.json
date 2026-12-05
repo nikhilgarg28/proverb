@@ -1,0 +1,14 @@
+{
+  "question": "Are omitted schema/publish defaults and unused-key warnings conventional?",
+  "spec": [
+    "pkg.manifest",
+    "pkg.metadata"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\ndescription=\"Example\"\nauthors=[\"A\"]\nlicense=\"MIT\"\nreadme=false\nrepository=\"https://example.test/repo\"\nkeywords=[\"example\"]\ncategories=[]\ndepedencies={}\n[metadata]\nunused=true\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "No manifest-version means version 1. Warn about package.depedencies and root metadata; ignore them. Descriptive metadata creates no edges. Omitted publish means true but performs no publication and does not make this identity-less local package distributable. Setting publish=false opts out without prohibiting Git fetching. package.metadata/workspace.metadata remain warning-free user tables.\n"
+  }
+}

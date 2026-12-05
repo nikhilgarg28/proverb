@@ -1,0 +1,17 @@
+{
+  "question": "Does a platform-qualified development edge require both its platform and test selection?",
+  "spec": [
+    "pkg.target-dependencies",
+    "pkg.dev-dependencies",
+    "cfg.feature-contexts"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[target.'cfg(unix)'.dev-dependencies]\nhelper={path=\"../helper\"}\n",
+    "app/src/lib.prvb": "#[cfg(all(test, unix))]\n#[test]\nfn uses_helper() { helper::value(); }\n",
+    "helper/Proverb.toml": "manifest-version=1\n[package]\nname=\"helper\"\n",
+    "helper/src/lib.prvb": "pub fn value() {}\n",
+    "app/scenario.txt": "On Linux, bare proverb test includes helper in the test graph but not the independent production graph. On Windows, neither graph has the helper edge or test uses_helper. A downstream consumer of app does not inherit the development edge on either platform. Require no helper compilation where the edge is inactive. For a test invocation, the platform-inactive development requirement still enters version resolution and lock coverage under pkg.resolve.platforms. This does not activate its compilation or replace the broader workspace/all-feature closure under pkg.resolve.scope.\n"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "question": "Does complete root resolution still avoid compiling an unselected sibling crate?",
+  "spec": [
+    "pkg.resolve.scope",
+    "pkg.crate.dependencies",
+    "pkg.fetch",
+    "pkg.cache"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[lib]\nname=\"lib\"\npath=\"src/lib.prvb\"\n[lib.dependencies]\ndep={path=\"../dep\"}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\nbad_cli={package=\"acme.dev/unavailable\",version=\"^1.0.0\"}\n",
+    "app/src/lib.prvb": "fn f() { dep::value(); }\n",
+    "app/src/bin/tool.prvb": "fn main() { let invalid: u32 = true; }\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname=\"dep\"\n",
+    "dep/src/lib.prvb": "pub fn value() {}\n",
+    "app/scenario.txt": "Select only the library. Resolve CLI-only metadata into the complete root lock, but do not compile the unselected tool or expose its dependency alias in the library. The paired rejection omits this metadata. A syntactically valid type error in tool is not checked; editing only its body must not invalidate the unchanged library artifact. This revises the older selected-root-only resolution assumption.\n",
+    "app/cli-remote.json": "{\n  \"identity\": \"acme.dev/unavailable\",\n  \"authorized-repository\": \"https://github.com/acme/cli-only.git\",\n  \"tags\": {\n    \"v1.0.0\": \"3333333333333333333333333333333333333333\"\n  },\n  \"commits\": {\n    \"3333333333333333333333333333333333333333\": {\n      \"manifest\": \"[package]\\nname=\\\"cli_only\\\"\\nidentity=\\\"acme.dev/unavailable\\\"\\nversion=\\\"1.0.0\\\"\\n\",\n      \"source\": \"pub fn value() {}\\n\"\n    }\n  }\n}"
+  }
+}

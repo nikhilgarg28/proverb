@@ -1,0 +1,20 @@
+{
+  "question": "Is a shared/local duplicate rejected in an unselected crate table?",
+  "spec": [
+    "pkg.crate.dependency-keys"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",default-features=false}\n[[bin]]\nname=\"tool\"\npath=\"src/bin/tool.prvb\"\n[bin.dependencies]\ncodec={path=\"../codec\",default-features=false}\n",
+    "app/src/lib.prvb": "pub fn value() { codec::plain(); }\n",
+    "app/src/bin/tool.prvb": "fn main() { app::value(); codec::plain(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nsimd=[]\n",
+    "codec/src/lib.prvb": "pub fn plain() {}\n#[cfg(feature=\"simd\")]\npub fn simd() {}\n",
+    "app/scenario.txt": "Select only the library, not tool. Validate the manifest and reject the shared/bin duplicate without needing to compile tool. Both requirements are identical and locally available, so source acquisition and version conflicts are not alternative rejection reasons. Ignoring unselected crate declarations during manifest validation would wrongly accept.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "dependency key codec is declared in both shared and crate-local dependencies"
+  }
+}

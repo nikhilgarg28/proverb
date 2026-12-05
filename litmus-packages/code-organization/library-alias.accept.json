@@ -1,0 +1,16 @@
+{
+  "question": "Does a renamed library determine its sibling binary\u2019s implicit source alias?",
+  "spec": [
+    "pkg.target",
+    "pkg.crate.dependencies",
+    "pkg.import",
+    "pkg.crate.own-library"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n[lib]\nname=\"api\"\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/src/main.prvb": "fn main() -> u32 { api::value() }\n"
+  }
+}

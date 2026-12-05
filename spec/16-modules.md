@@ -1,37 +1,63 @@
-# 16. Modules and packages
+# 16. Modules, crates and packages
+
+[RFC 0006](../design/rfcs/0006-code-organization.md) defines these rules. The
+compiler migration is tracked in [the implementation task](../issues/code-organization-build.md).
 
 ## Units
 
 r[mod.module]
-A module is a directory of source files. Its files share the module's
-type and value namespaces, subject to declaration visibility. A visible
-module declaration needs no import or qualification in another file of
-the module. File-private declarations are visible only in their declaring
-file; moving one to another file can therefore change name resolution.
+A module is a logical namespace declared by `mod`, inline or in a source
+file. Each crate has a root module. Declarations and imports belong to that
+module, not to a physical file shared by several modules. A module has one
+definition; source directories alone introduce no names.
 
 r[mod.names.collision]
-Two declarations in the same module and namespace with the same name
-conflict if some file can see both. File-private declarations in distinct
-files may share a name. Widening either declaration so that both become
-visible in a file makes that pair an error; lookup does not choose one.
+Two declarations or named imports with the same name in the same scope and
+namespace conflict, even if both are private or both select the same item.
+Distinct child modules may have same-named private declarations. Inactive
+configuration branches contribute no declarations or collisions. Glob candidates
+follow mod.use.glob rather than this named-binding collision rule.
 
 r[mod.package]
-A package is a tree of modules with one manifest. It is the unit that is
-versioned, distributed and linked. Each directory of source files under the
-package's root is one module of it.
+A package is the manifest and versioned distribution unit. It contains at
+most one library crate and zero or more executable crates, including test
+crates. A crate is one rooted module tree and an identity/visibility/link
+boundary, not the indivisible unit of checking or code generation.
 
 r[mod.package.name]
-A package's source name is declared in its manifest, independently of the
-checkout directory's name. A normal package build requires valid naming
-metadata and rejects its absence; it does not infer a replacement name
-from the directory. A frontend input supplied with an explicit package
-name, such as a test fixture, uses that name directly. Moving a checkout
-preserves its package name; moving files between its internal directories
-changes their module paths.
+A package's source name comes from its manifest, independently of checkout
+location. A library crate's dependency alias is resolved through that
+manifest; `crate::` always names the current crate. Crates in one package
+have distinct identities. Moving a checkout changes neither identity nor
+paths; changing a declaration's logical parent changes its defining path.
 
 r[mod.no-declaration]
-The modules of a package are the directories that exist. Nothing in the
-source declares them.
+`mod name { items }` defines an inline child module. `mod name;` loads
+exactly one of `name.prvb` and `name/mod.prvb` in the parent's child-module
+directory. Both existing, or neither existing for an active declaration,
+is an error. For a root or `mod.prvb`, children are relative to its directory;
+for `a.prvb`, children are relative to `a/`; an inline child adds its name
+to that directory. A path attribute overrides source selection under mod.path;
+there is no implicit directory inclusion. An undeclared source file is not part
+of the program.
+
+r[mod.path]
+`#[path = "relative/path.prvb"] mod name;` selects that file instead of either
+conventional candidate. The attribute contains one string literal. Outside inline
+modules its base is the directory of the containing source file, including when
+that file is not mod.prvb. Inside inline modules without path overrides, use the
+containing file's child-module directory plus the inline module components.
+`#[path = "directory"] mod name { ... }` replaces that inline module's directory
+component: at file scope resolve it against the source file's directory, and when
+nested in an inline module against that module's directory. Children then resolve
+within the resulting directory. A path-loaded file's ordinary children use its
+containing directory (the explicit path has supplied the source location).
+The path changes neither the declared module name nor privacy or declaration
+identity. Missing selected files are errors; do not fall back to conventional
+candidates. Inactive cfg declarations load no file. All selected files remain
+subject to pkg.source, including normalized parent paths and symlinks. Reusing a
+source file under distinct module declarations creates distinct declarations,
+not an alias; recursive file inclusion is an error.
 
 ## Names and scopes
 
@@ -42,12 +68,14 @@ value argument remains a value use even when it occurs inside a type:
 in `Ref<k, T>`, `k` is a logical value and `T` is a type.
 
 r[mod.names.lookup]
-Within the namespace required by a use, lookup selects the innermost
-lexical binding, then a file import, a visible declaration of the module,
-a primitive type, or a prelude binding, in that order. If the selected
-binding is unsuitable, the use is an error; lookup does not retry an
-outer binding. A local integer hiding a function makes a call of that
-name a type error.
+Within the required namespace, unqualified lookup selects the innermost
+lexical binding, a declaration or import of the current module, a primitive
+type, then a prelude binding. A child module does not inherit its parent's
+unqualified names or imports: use `super::name` or an explicit import.
+If the selected binding is unsuitable, lookup does not retry an outer one.
+Module declarations do not capture enclosing runtime locals.
+Within a scope, named bindings take priority over glob candidates; ambiguous
+glob candidates fail when that name is used, under mod.use.glob.
 
 r[mod.names.module]
 Module names and module aliases belong to the type namespace. A
@@ -89,73 +117,117 @@ names into scope.
 ## Visibility
 
 r[mod.vis]
-Every item, field and method has one of four visibilities.
+Every item, field and ordinary method has a declared visibility. Its
+effective external reach also depends on accessible paths and re-exports.
 
 | Written | Visible in |
 |---|---|
-| nothing | The file that declares it |
-| `pub(mod)` | The module |
-| `pub(pkg)` | The package |
-| `pub` | Every package that uses this one |
+| nothing or `pub(self)` | The declaring module and its descendants |
+| `pub(super)` | The parent module and its descendants |
+| `pub(in crate::a)` | The named ancestor module and its descendants |
+| `pub(crate)` | This crate |
+| `pub` | Any crate with an accessible path |
+
+A restricted path starts with `crate`, `self` or `super` and names the declaring
+module or an ancestor through module declarations, not imported aliases.
+`pub(in self)` is `pub(self)`; `pub(in super)` is `pub(super)`. The crate root
+has no `super`. `pub(mod)` and `pub(pkg)` are rejected with migration guidance;
+no package-wide private visibility bridges separate crate roots.
 
 r[mod.vis.default]
-With no keyword an item is visible only in its file. So a struct's fields,
-and with them the invariant its proof fields state, are reachable only by
-the code written beside it unless it says otherwise.
+Without a visibility modifier, an item is accessible in its declaring
+module and all descendants, whether inline or out of line. Ancestors and
+siblings have no reciprocal private access. Private fields and methods
+follow the same rule; sharing a physical file does not grant access.
 
 r[mod.vis.fields]
-A field's visibility is no wider than its struct's. A struct literal and a
-pattern that names a field need that field to be visible.
+A field may declare wider visibility than its containing struct. Access requires
+both access to the struct and the field; `pub` on a field does not publish its
+struct. A struct literal and a pattern that names a field need that field to be
+visible. Signature exposure is checked at the resulting effective visibility,
+not at a field's visibility in isolation from its container.
 
 r[mod.vis.signature]
-An exposed signature or contract may name only declarations visible
-wherever that part of the API is visible. This includes types, traits,
+An exposed signature or contract may name only declarations whose declared
+visibility permits use throughout that API's effective audience. Determine that
+audience through containment, re-exports and semantic exposure from other public
+signatures, not the pub keyword alone. A pub type in a private module can become
+externally usable through a public signature even without a publicly writable
+path; inference does not permit naming through a private module. This does not
+widen a genuinely private declaration or grant access to private members. This includes types, traits,
 propositions, permissions, functions and constants used in types, bounds,
 `needs` and `gives`. Each field, method and associated declaration is
-checked at its own visibility. A public field may not expose a private
+checked at its effective visibility, including its container. An externally
+accessible public field may not expose a private
 type, predicate or inaccessible sibling in its type; a private field of
 a public struct may keep a private representation. Publishing a logical
 function's declaration does not expose its body (`logic.fn.opaque`).
 
 r[mod.vis.method]
-An ordinary method in `impl Type` is file-private unless `pub(mod)`,
-`pub(pkg)` or `pub` widens its visibility. Publishing the type does not
-publish its ordinary methods.
+An ordinary method's default visibility is its declaring module and
+descendants. Explicit visibility may widen it within the restrictions of
+`mod.vis`. Publishing the type does not publish its ordinary methods.
 
 r[mod.vis.trait]
 Every trait member inherits the trait's visibility: required and
 default runtime methods, logical methods and laws, and associated types.
 Neither a member declaration nor its implementation accepts a separate
-visibility modifier. The implementation's file does not restrict the
+visibility modifier. The implementation's module does not restrict the
 member's inherited visibility. Signature, lookup and contract checks
 still apply.
 
 r[mod.vis.local]
-Whether a name may be used is decided by the keyword on its declaration and
-nothing else. There are no re-exports: a name has one path, through the
-module that declares it.
+An item can be named only through an accessible path: each module segment
+and the final binding must be accessible at the use. An explicit `pub use`
+may expose an item from a private module if the item itself permits the
+requested visibility. Re-exporting a private or crate-restricted item more
+widely is an error. Re-exports add paths to the same declaration identity;
+they do not clone a type, contract or implementation or grant field access.
+A named alias cycle with no underlying declaration is an error; glob cycles
+follow mod.use.glob.
 
 ## Imports
 
 r[mod.use]
-`use a::b::c;` imports the visible module or declaration named by the
-path under the local name `c`. An imported module provides qualified
-access such as `c::Name`. A path begins with a package name; the package
-a file belongs to is named like any other.
-
-```
-use std::net::http;                       // http::Client
-use std::net::http as h;                  // h::Client
-use std::net::http::{Client, Request};    // Client, Request
-```
+`use path;` imports a visible module or declaration under its last name.
+`crate::`, `self::` and `super::` anchor paths in the current crate, module
+and parent. Otherwise the first segment resolves a current-module binding
+or a declared dependency alias (a local binding takes precedence). `::name`
+explicitly selects a dependency alias. Dependency aliases must be unique.
+An imported module permits qualified access. There is no implicit use of
+the current package name as a second root of this crate.
 
 r[mod.use.forms]
-`use a::b::c as n;` imports the target as `n`. A braces list imports
-only its listed names, with optional per-entry aliases:
-`use a::b::{X, Y as Z};` introduces `X` and `Z`, not `b` or `Y`.
+`use a::b::c as n;` imports the target as `n`. Brace lists nest, permit a
+trailing comma, and import only their listed names, with per-entry aliases:
+`use a::{self, b::{X, Y as Z}};` introduces `a`, `X` and `Z`.
+Within a brace list, `self` selects the prefix in the type namespace only;
+it may be renamed, as in `use a::{self as m, X};`.
+`use path as _;` checks and imports its target without creating a name.
+For a trait this enables method lookup; repeated anonymous imports do not
+collide. A visibility modifier still checks the target's exportability, but
+an anonymous import supplies no named public path.
 An alias after the whole list, `use a::b::{X} as n;`, is an error.
-Import the module separately when both its alias and selected members
-are wanted. There is no form that brings in every name.
+`use path::*;` and nested entries such as `use a::{X, b::*};` follow mod.use.glob.
+
+r[mod.use.glob]
+A final `*` imports the accessible contents of a module or the variants of an
+enum. It cannot be renamed, occur earlier in a path, or import a module into
+itself. Trait associated items and ordinary type members are not glob targets.
+Each namespace is independent. A declaration or named import in that scope
+shadows glob candidates regardless of source order; named-binding collisions
+still fail. Multiple glob paths to the same defining item are one candidate.
+Distinct candidates for a name are ambiguous only when that name is used,
+including downstream use through re-exports; unused ambiguity may be warned about.
+A glob imports only accessible bindings and grants no private access. A public
+glob re-exports each binding only as far as both its own visibility and the
+binding's existing visibility permit; it does not fail merely because some
+contents cannot be exported publicly. Named re-exports retain their stricter
+checks. Accessible anonymous trait imports propagate without gaining a name;
+trait method ambiguity remains a call-site check. Cyclic glob imports compute
+the bindings reachable from actual declarations, never inventing a binding from
+an empty cycle. The declaration index records candidate identities and visibility,
+including ambiguity, so this does not require inspecting function bodies.
 
 ```
 use app::math as m;
@@ -167,27 +239,32 @@ use app::math::{add} as m; // reject: mod.use.forms
 ```
 
 r[mod.use.namespaces]
-An import introduces every binding of the selected target name that is
-visible to its file across the type and value namespaces. An alias names
-each of those bindings. A visible type may be imported when the value of
-the same spelling is private. Each imported binding retains its original
-identity, defining module/package and visibility; an alias grants no
-additional access. No accessible target is an import error.
+Except for a brace-list `self` import, a named import selects every accessible
+binding of the selected name across
+the type and value namespaces. An alias renames each binding. Each binding
+retains its defining identity, crate and visibility; the import adds no
+private access. No accessible target is an error. A public re-export must
+be legal for every selected binding and cannot silently omit one.
 
 r[mod.use.file]
-An import applies to the file it is written in.
+An import at module scope applies to that logical module only, independent of
+inline or out-of-line placement. A block-local use is an item in that block's
+lexical scope, including before its written position; it cannot capture runtime
+locals. A visibility modifier never extends that lexical scope. A descendant module may explicitly
+import an accessible parent binding, but does not inherit it unqualified.
 
 r[mod.use.clash]
-An import conflicts with a visible module declaration or another import
-of its file that introduces the same name in the same namespace. This
-includes an identical repeated import and importing a declaration already
-visible from the file's own module. A file-private declaration in another
-file does not conflict. A collision in either imported namespace is an
-error, not permission to omit that binding. An import may shadow an
-implicit prelude binding.
+A named import conflicts with another import or declaration of the same name
+in the same scope and namespace, including an identical repeated import.
+A collision in either imported namespace rejects the import. An explicit
+binding may shadow an implicit prelude binding.
 
 r[mod.prelude]
-A fixed set of standard names is usable in every file without an import:
+A fixed set of standard names is usable in every file without an import.
+The table records the current compiler inventory. The proposed RFC 0006
+migration removes the ordinary model, snap and final bindings from this table;
+their bang replacements are syntax under builtin.syntax. Until that migration,
+the inventory remains checked against the existing compiler, not the proposal.
 
 | Names | Declared in |
 |---|---|
@@ -207,8 +284,9 @@ A fixed set of standard names is usable in every file without an import:
 | `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `Model`, `model`, `snap`, `final` | `std::logical` |
 | `Lifetime` | `std::lifetime` |
 
-A declaration of the module, or an import of the file, with one of these
-names hides it. Every other name of `std` is imported.
+A declaration or import of the module, with one of these
+names hides it. Every other name of `std` is imported. Built-in bang forms
+are syntax, not prelude bindings, and cannot be shadowed this way.
 
 r[mod.use.c]
 `use "header.h" { .. }` imports C declarations
@@ -221,46 +299,54 @@ begins a declaration.
 ## Methods
 
 r[mod.impl.package]
-An ordinary `impl Type` for a user-defined type is written only in the
-package that defines the underlying type. It may be in another module
-of that package, but gains no special access to private fields. Aliases
-do not change the defining package. Primitive implementations retain
-the restriction of `mod.std.builtin`; trait implementations retain
-`mod.coherence`.
+An ordinary `impl Type` is written only in the crate defining the underlying
+user-defined type. It may be in any module there, with no privilege to
+private fields outside the ordinary visibility rules. Sharing a package
+or re-exporting a type does not transfer ownership. Primitive implementations
+retain `mod.std.builtin`; trait implementations retain `mod.coherence`.
 
 r[mod.method.own]
-A type's *own methods* are the methods declared in its `impl` blocks and
-the methods of every trait implemented for it in the module that
-declares the type. They are callable wherever the type is visible, subject
-to each method's visibility, with no import.
+A type's inherent methods need no trait import, but retain their declared
+visibility. Trait methods are not inherent merely because their implementation
+is in the type's defining crate. The declaration index determines available
+implementations independently of bodies or source traversal order.
 
 r[mod.method.outside]
-A method of a trait implemented for the type in another module is
-callable in a file that imports the module declaring the trait, or
-where that trait is in the prelude.
+A trait method is a candidate for dot-call lookup when the trait itself is in
+scope by declaration, named or anonymous import, the prelude, or an applicable
+generic bound. Importing only its declaring module is insufficient. The rule
+does not depend on where the implementation is written. Explicit
+`Trait::method` remains available subject to visibility and implementation
+selection. Aliases do not change declaration or implementation identities.
 
 r[mod.method.clash]
-Duplicate ordinary own methods are rejected at the later declaration.
-Members of distinct trait applications retain that application identity,
-including when implemented in the type's own module. A short call is
-rejected when receiver information, visible declarations and declared
-bounds leave multiple candidates. A qualified call such as
-`<S as Family<u32>>::make()` selects a trait application subject to the
-ordinary visibility, coherence and bound checks. It does not repair
-duplicate ordinary methods or overlapping implementations.
+Duplicate inherent methods for a type remain an error. Members of distinct trait
+applications retain their application identity even in the type's own crate;
+same-named members of distinct traits or nonoverlapping applications do not
+conflict merely by name. At a given applicable receiver candidate, an accessible
+inherent method takes precedence over trait methods. Otherwise multiple applicable
+in-scope trait methods make the call ambiguous; select a trait application with
+`<S as Family<u32>>::make()` or an unambiguous trait-qualified call. A receiver
+passed as the first argument of either qualified form follows
+`values.modes.call-site`. For an `&self` method, write `Trait::method(&x, ..)`.
+Qualification does not repair duplicate inherent methods or overlapping impls.
+Existing receiver modes, conversions, visibility, bounds and permissions apply.
 
 ## Dependencies
 
 r[mod.cycles]
-The modules of one package may use each other in any pattern. Packages do
-not: if package `a` uses package `b`, then `b` does not use `a`, directly or
-through others.
+Modules in one crate may depend on each other cyclically. The resolved
+crate dependency graph for a build must be acyclic. A binary may depend on
+its package's library, and an integration-test crate may depend on that
+normal library; the library does not depend back on either test or binary.
+Dependencies specific to a test build are separate graph edges.
 
 r[mod.check]
-An item is checked against declarations, except for explicitly opened logical
-bodies authorized under chapter 22. A body change invalidates proofs depending
-on that opening; ordinary calls to unchanged signatures do not cause rechecking.
-This is a proposed revision under RFC 0008.
+Each item is checked against declarations, without checking other runtime bodies,
+even in a cyclic module graph. A runtime body-only edit rechecks that body, not
+all of its module or crate. An authorized explicit logical opening under chapter
+22 records a proof-body dependency; changing it invalidates proofs depending on
+that opening. Ordinary calls to unchanged signatures remain signature-only.
 
 r[mod.declaration.complete]
 An item's exported guarantees come from its declaration: types, contract,
@@ -270,23 +356,52 @@ chapter 22; this does not add an inferred guarantee to the item's public
 signature. This is a proposed revision under RFC 0008.
 
 r[mod.signature]
-A package has a signature: the declarations of its `pub` items, with the
-layouts of the types they mention. It is produced from the package's
-declarations alone. A package is checked and compiled against the
-signatures of the packages it uses.
+Each module has a declaration signature sufficient for its dependents,
+including declarations reachable under descendant privacy, layouts,
+contracts and relevant implementation-index entries. A crate's exported
+signature contains its externally reachable API and re-export identities.
+Signatures are produced from declarations before runtime bodies are checked.
+A module can be checked and compiled using dependency signatures without
+checking their runtime bodies. Explicit logical openings retain their separately
+tracked proof-body inputs under chapter 22. Each signature and artifact is
+configuration-specific.
 
-*(informative)* The package is the unit of distribution, not of
-compilation. An implementation may check each item on its own and cache the
-result, and may generate code for a development build item by item, because
-a generic function there is compiled once
-([gen.compile](07-generics.md)). A change to a field that is not visible
-rechecks nothing, though code that holds the type by value is generated
-again.
+*(informative)* Modules are separately compilable and items remain units of
+parallel checking and caching within them. Visibility limits source access,
+not the compiler metadata necessary to check/layout a type. Private layout
+changes may invalidate code generation. Linking needs the reachable bodies;
+release inlining/specialization records extra body dependencies. Source module
+shape does not force an object file or compiler invocation per module.
 
 r[mod.coherence]
-An implementation of a trait for a type is written in the module that
-declares the trait or the module that declares the type
-([gen.impl.coherence](07-generics.md)).
+A trait implementation must satisfy mod.coherence.orphan. Across the selected
+build's crate graph, receiver and ordinary trait-argument patterns must not
+overlap, ignoring logical indices as specified by gen.impl.coherence. Bounds,
+associated outputs and logical inequality proofs cannot distinguish overlapping
+heads; applying a candidate still requires its bounds and logical constraints.
+Associated definitions do not participate in selecting one (gen.assoc). Aliases and re-exports
+preserve identity. Implementations are indexed from declarations before body
+checking, so overlap is detected across files and modules. Ownership does not
+prove non-overlap or discharge trait laws. The existing gen.impl.no-blanket and
+gen.impl.no-specialization restrictions, including the derived-trait exception,
+remain in force.
+
+r[mod.coherence.orphan]
+For impl<P...> Trait<A1, ..., An> for SelfType, the implementing crate must define
+Trait, or satisfy this ordered type test. Consider SelfType, A1, ..., An; let L
+be the first local type. L must exist, and no uncovered implementation type
+parameter may occur in the types preceding L. A local type has an outer nominal
+struct, enum, union or permission constructor defined in this crate; its type arguments
+may be foreign. Normalize transparent aliases before testing: an alias or
+re-export does not create ownership. A foreign constructor applied to a local
+argument is not itself local. Type parameters inside an ordinary concrete type
+constructor are covered (for example Vec<T> or a tuple containing T); bare T is
+uncovered. An unresolved associated projection establishes neither locality nor
+coverage by itself. Library wrappers, including Box and reference wrappers, have
+no privileged fundamental-type exception. Value/logical arguments, where-bounds,
+associated item definitions and method bodies do not provide a local type anchor.
+Inherent impl ownership remains mod.impl.package. Crate identity, not package
+co-location or a source alias, determines ownership.
 
 ## The standard library
 
@@ -299,7 +414,7 @@ Some names of `std` are declared by the specification and not by its
 source: the primitive types of [types.primitive](02-types.md), in
 `std::prim`; `Ptr`, `size_of` and `align_of`, in `std::mem`; `Copy`,
 `Discard` and `Logical`, in `std::class`; and `Nat`,
-`Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final`,
+`Int`, `Seq`, `Set`, `Prop`, `Snap` and `Held`,
 in `std::logical`. For `mod.coherence` and `mod.method.own` that module is
 the one that declares them, and an `impl` block with no trait for one
 of the primitive types is written nowhere else. The names of the primitive

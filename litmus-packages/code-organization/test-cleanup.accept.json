@@ -1,0 +1,16 @@
+{
+  "question": "Does a failing ? still require linear cleanup (allowed)?",
+  "spec": [
+    "test.cleanup"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::test::{TestResult, expect_eq};\n#[derive(!Discard)]\nstruct Ticket { id: u32 }\nfn consume(t: Ticket) { let Ticket { id } = t; }\n#[test]\nfn sample() -> TestResult { let t = Ticket { id: 1u32 }; let outcome: TestResult = try { expect_eq(&1u32, &2u32, \"failed\")?; () }; consume(t); outcome }\n",
+    "app/scenario.txt": "Select the library unit-test target with test=true. Check every active test body before execution.\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
+  }
+}
