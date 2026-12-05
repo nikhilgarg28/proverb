@@ -42,3 +42,48 @@ error[P0115]: a trusted C import must declare a runtime function
 15 |     trusted "external theorem" logic fn calibrated(n: u32) -> Prop;
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^ trusted declaration
 
+error[P0115]: a trusted declaration ends in `;` and cannot have a body
+  --> app/main.prvb:20:9
+   |
+20 |         trusted "foreign declaration" fn device() {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ trusted declaration
+
+error[P0115]: `assume!` requires an explicitly trusted function body
+  --> app/main.prvb:21:26
+   |
+21 |             let forged = assume!(_);
+   |                          ^^^^^^^^^^ this site has no enclosing trust declaration for its body
+
+error[P0115]: a trusted declaration ends in `;` and cannot have a body
+  --> app/main.prvb:22:13
+   |
+22 |             trusted "nested source" fn nested() { let hidden = assume!(_); }
+   |             ^^^^^^^^^^^^^^^^^^^^^^^ trusted declaration
+
+error[P0115]: `assume!` requires an explicitly trusted function body
+  --> app/main.prvb:22:64
+   |
+22 |             trusted "nested source" fn nested() { let hidden = assume!(_); }
+   |                                                                ^^^^^^^^^^ this site has no enclosing trust declaration for its body
+
+error[P0115]: a trusted C import must declare a runtime function
+  --> app/main.prvb:24:9
+   |
+24 |         trusted "foreign proposition" logic fn invented_local() -> Prop;
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ trusted declaration
+
+error[P0115]: move this trusted C import to module scope so its binding can be checked
+  --> app/main.prvb:25:9
+   |
+25 |         trusted "foreign runtime" fn unavailable();
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^ trusted declaration
+
+error[P0115]: this compiler cannot yet admit a trusted proof assumption
+  --> app/main.prvb:27:15
+   |
+18 | trusted "outer body" fn local_header() {
+   | -------------------- the enclosing function declares its trust here
+...
+27 |     let own = assume!(_);
+   |               ^^^^^^^^^^ no checked Core assumption site is available
+
