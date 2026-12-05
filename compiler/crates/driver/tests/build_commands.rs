@@ -2271,6 +2271,11 @@ while [ "$1" != -o ]; do shift; done
 if [ "${NO_TEST_EXECUTABLE:-}" ]; then exit 0; fi
 cat >"$2" <<'CHILD'
 #!/bin/sh
+if [ "${PROVERB_TEST_PASS_ONLY:-}" ]; then
+  echo 'hidden passing output'
+  printf 'P\n' >"$2"
+  exit 0
+fi
 case "$1" in
   0) echo 'exited on stderr' >&2; exit 13 ;;
   1) echo 'hidden passing output'; printf 'P\n' >"$2" ;;
@@ -2307,6 +2312,7 @@ chmod +x "$2"
         let visible = success(
             w.command(&["test", "passes", "--", flag])
                 .env("CC", &cc)
+                .env("PROVERB_TEST_PASS_ONLY", "1")
                 .output()
                 .unwrap(),
         );
@@ -3363,7 +3369,17 @@ mod tests {
     let built = success(w.run(&["test", "--no-run", "--", "--format", "json"]));
     assert_eq!(events(&built)[0]["event"], "built");
     w.write("src/lib.prvb", "");
-    let empty = success(w.run(&["test", "--no-run", "--", "--format", "json"]));
-    assert_eq!(events(&empty)[0]["event"], "built");
-    assert_eq!(events(&empty)[0]["selected"], 0);
+    for profile in ["dev", "release"] {
+        let empty = success(w.run(&[
+            "test",
+            "--profile",
+            profile,
+            "--no-run",
+            "--",
+            "--format",
+            "json",
+        ]));
+        assert_eq!(events(&empty)[0]["event"], "built");
+        assert_eq!(events(&empty)[0]["selected"], 0);
+    }
 }

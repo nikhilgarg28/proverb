@@ -888,9 +888,13 @@ fn build(
             .unwrap();
         }
         writeln!(source, "const size_t pv_test_count = {};", tests.len()).unwrap();
-        source.push_str("NumericReport (*const pv_test_entries[])(void) = {\n");
         if tests.is_empty() {
-            source.push_str("  NULL,\n");
+            // No report bridge means code generation can omit the report type.
+            // The table still has the same type as the declaration in the launcher.
+            source.push_str("struct NumericReport;\n");
+            source.push_str("struct NumericReport (*const pv_test_entries[])(void) = {\n  NULL,\n");
+        } else {
+            source.push_str("NumericReport (*const pv_test_entries[])(void) = {\n");
         }
         for &id in tests {
             writeln!(source, "  {},", loaded.tests[id].bridge).unwrap();
