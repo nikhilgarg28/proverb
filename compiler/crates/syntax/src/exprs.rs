@@ -368,13 +368,18 @@ impl P<'_> {
                 self.bump();
                 Hole
             }
-            Ident if self.nth(1) == Bang && self.at_word(0, "snap") => {
+            Ident if self.nth(1) == Bang && matches!(self.text_of(0), "snap" | "final") => {
+                let form = if self.at_word(0, "snap") {
+                    SnapExpr
+                } else {
+                    FinalExpr
+                };
                 self.bump_n(2);
-                if self.expect(LParen, "`(` before the snapshotted place") {
+                if self.expect(LParen, "`(` before the captured place") {
                     self.expr_in_brackets();
-                    self.expect(RParen, "`)` after the snapshotted place");
+                    self.expect(RParen, "`)` after the captured place");
                 }
-                SnapExpr
+                form
             }
             Ident if self.nth(1) == Bang && self.at_word(0, "assume") => {
                 self.bump_n(2);
@@ -727,11 +732,11 @@ impl P<'_> {
                     break;
                 }
             }
-            if self.nth(1) == Bang && (self.at_word(0, "assume") || self.at_word(0, "snap")) {
-                let message = if self.at_word(0, "snap") {
-                    "the snapshot expression `snap!` cannot be qualified"
-                } else {
-                    "the proof expression `assume!` cannot be qualified"
+            if self.nth(1) == Bang && matches!(self.text_of(0), "assume" | "snap" | "final") {
+                let message = match self.text_of(0) {
+                    "snap" => "the snapshot expression `snap!` cannot be qualified",
+                    "final" => "the final-value expression `final!` cannot be qualified",
+                    _ => "the proof expression `assume!` cannot be qualified",
                 };
                 self.report(|p| {
                     Diagnostic::new(

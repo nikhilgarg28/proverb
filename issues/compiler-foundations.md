@@ -269,3 +269,13 @@ erase. A runtime path that lacks implicit integer range evidence still needs
 a provable bound in the current context. Transporting a snapshot as an
 ordinary erased local, signed and aggregate captures, and generic runtime
 receivers remain open.
+
+The built-in expression `final!(flag)` names the final model of its mutable
+formal in a typed guarantee. `snap!(final!(flag))` snapshots that final value.
+The entry value, final value and returned value remain separate binders even
+when all three have type bool. A caller with just a local `prove` can use a
+callee's typed guarantee, including a final integer value. Capturing a final
+value in a requirement, in an ordinary proof in the body, or from a shared
+formal rejects. The existing resolved function spelling still works on this
+branch. Final snapshots inherit the currently implemented scalar snapshot
+types and range-evidence limits.

@@ -367,8 +367,9 @@ fn assume_is_contextual_and_parses_one_proposition_or_a_hole() {
 }
 
 #[test]
-fn snapshot_is_a_bare_bang_expression_with_one_operand() {
-    let source = "fn snap(n: u32) -> u32 { n } fn f(n:u32) { snap(n); snap!((n)); }";
+fn snapshot_and_final_are_bare_bang_expressions_with_one_operand() {
+    let source =
+        "fn snap(n: u32) -> u32 { n } fn f(n:u32) { snap(n); snap!((n)); snap!(final!(n)); }";
     let parsed = parse(source);
     assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
     let forms: Vec<_> = parsed
@@ -377,9 +378,22 @@ fn snapshot_is_a_bare_bang_expression_with_one_operand() {
         .filter(|n| n.kind() == Kind::SnapExpr)
         .map(|n| n.text(source))
         .collect();
-    assert_eq!(forms, ["snap!((n))"]);
+    assert_eq!(forms, ["snap!((n))", "snap!(final!(n))"]);
+    assert!(
+        parsed
+            .tree
+            .all()
+            .any(|n| n.kind() == Kind::FinalExpr && n.text(source) == "final!(n)")
+    );
     check(source, &parsed);
-    for invocation in ["snap!()", "snap!(n,n)", "self::snap!(n)"] {
+    for invocation in [
+        "snap!()",
+        "snap!(n,n)",
+        "self::snap!(n)",
+        "final!()",
+        "final!(n,n)",
+        "self::final!(n)",
+    ] {
         let source = format!("fn f(n:u32) {{ {invocation}; }}");
         let parsed = parse(&source);
         assert!(!parsed.diags.is_empty(), "{source}");

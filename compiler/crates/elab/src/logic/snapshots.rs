@@ -7,6 +7,9 @@ fn unsigned_snapshot_family(max: Term) -> Term {
 
 impl Context<'_> {
     fn snapshot_place_receiver(&self, place: Node<'_>) -> Result<Receiver> {
+        if final_call(self.resolved, self.file, place) {
+            return self.snapshot_place_receiver(final_operand(place)?);
+        }
         match place.kind() {
             K::ParenExpr => return self.snapshot_place_receiver(one(place)?),
             K::FieldExpr => {
