@@ -31,7 +31,10 @@ def tests : List Litmus.Test := Id.run do
   let altered := {checked with body := some (.seq (.assign (.loc "x") (.use (.nat 8))) (.ret (.copy (.loc "x")) []))}
   let malformed := {checked with typedPostcondition := checked.typedPostcondition.map fun p => {p with requirement := some n}}
   let untyped := {caller 8 with typedPostcondition := none}
+  let independent : FnDecl := {name := "unrelated",ret := .int 32,body := some (.ret (.nat 19) [])}
   return [
+    {name := "unrelated function needs no typed requirement certificate",rule := "core.check.call",accept := true,
+     prog := {fns := [checked,independent,caller 7]},run := some (.returned "7")},
     {name := "typed requirement discharged at a direct call",rule := "core.check.call",accept := true,
      prog := {fns := [checked,caller 7]},run := some (.returned "7")},
     {name := "typed requirement checked at the actual argument",rule := "core.check.call",accept := false,
