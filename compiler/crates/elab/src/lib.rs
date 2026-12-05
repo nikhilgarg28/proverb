@@ -71,10 +71,12 @@ pub(crate) struct Names {
     items: HashMap<ItemId, String>,
     fns: HashMap<FnId, String>,
     logical_types: HashMap<ItemId, String>,
+    std_logical_props: std::collections::HashSet<ItemId>,
     borrowed_lifetime_needs: HashMap<FnId, Vec<proverb_core::Param>>,
     lifetime_gives: HashMap<FnId, Vec<proverb_core::Param>>,
     lifetime_bindings: HashMap<FnId, proverb_core::Intrinsic>,
     shared_scope: Option<(FnId, FnId)>,
+    mutable_scope: Option<(FnId, FnId)>,
 }
 
 /// The core name of a declaration; `modules` holds each module's path,
@@ -213,20 +215,22 @@ fn logical_parameters(ps: &[proverb_types::Generic]) -> Vec<String> {
 pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elaborated {
     let sigs = &checked.sigs;
     let mut diags = Vec::new();
+    let source_std = source_std::select(resolved, checked);
     let mut names = Names {
         items: HashMap::default(),
         fns: HashMap::default(),
         logical_types: HashMap::default(),
+        std_logical_props: source_std.logical_props.clone(),
         borrowed_lifetime_needs: HashMap::default(),
         lifetime_gives: HashMap::default(),
         lifetime_bindings: HashMap::default(),
         shared_scope: None,
+        mutable_scope: None,
     };
     let modules: Vec<String> = resolved.world.modules.iter().map(|m| m.shown()).collect();
     // the standard library is declared, and translated only where it is
     // written (`mod.std.pending`)
     let in_std = |file: FileId| resolved.world.in_std(resolved.world.file(file).module);
-    let source_std = source_std::select(resolved, checked);
     let emit_function = |i: usize| !in_std(sigs.fns[i].file) || source_std.functions[i];
     let mut adts: Vec<(&ItemId, &proverb_types::AdtSig)> = sigs.adts.iter().collect();
     adts.sort_by_key(|(id, _)| id.0);
@@ -263,6 +267,8 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                     ("read", Intrinsic::ReadSharedRef),
                     ("begin_shared", Intrinsic::BeginSharedLifetime),
                     ("end_shared", Intrinsic::EndSharedLifetime),
+                    ("begin_mutable", Intrinsic::BeginMutableLifetime),
+                    ("end_mutable", Intrinsic::EndMutableLifetime),
                 ]
                 .into_iter()
                 .find_map(|(name, binding)| {
@@ -277,10 +283,21 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                 let Kind::Adt(reference, _) = sigs.interner.global_kind(owner.self_ty) else {
                     return None;
                 };
-                (f.name == "deref"
-                    && owner.interface.is_none()
-                    && resolved.world.is_std_item(reference, "lifetime", "Ref"))
-                .then_some(Intrinsic::BorrowSharedRef)
+                if owner.interface.is_some() {
+                    return None;
+                }
+                match f.name.as_str() {
+                    "deref" if resolved.world.is_std_item(reference, "lifetime", "Ref") => {
+                        Some(Intrinsic::BorrowSharedRef)
+                    }
+                    "deref_mut" if resolved.world.is_std_item(reference, "lifetime", "RefMut") => {
+                        Some(Intrinsic::BorrowMutableRef)
+                    }
+                    "freeze" if resolved.world.is_std_item(reference, "lifetime", "RefMut") => {
+                        Some(Intrinsic::FreezeMutableRef)
+                    }
+                    _ => None,
+                }
             });
         if let Some(binding) = intrinsic {
             names.lifetime_bindings.insert(id, binding);
@@ -333,6 +350,8 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     };
     names.shared_scope = binding(proverb_core::Intrinsic::BeginSharedLifetime)
         .zip(binding(proverb_core::Intrinsic::EndSharedLifetime));
+    names.mutable_scope = binding(proverb_core::Intrinsic::BeginMutableLifetime)
+        .zip(binding(proverb_core::Intrinsic::EndMutableLifetime));
 
     let mut program = Program {
         logical_definitions,
@@ -341,6 +360,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         scopes: names
             .shared_scope
             .into_iter()
+            .chain(names.mutable_scope)
             .map(|(enter, exit)| (names.fns[&enter].clone(), names.fns[&exit].clone()))
             .collect(),
         statics: Vec::new(),
@@ -403,7 +423,15 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             );
         match adt.kind {
             AdtKind::Struct => {
-                let shared_reference = resolved.world.is_std_item(*id, "lifetime", "Ref");
+                use proverb_core::syntax::StructRepresentation;
+                let representation = if resolved.world.is_std_item(*id, "lifetime", "Ref") {
+                    StructRepresentation::SharedReference
+                } else if resolved.world.is_std_item(*id, "lifetime", "RefMut") {
+                    StructRepresentation::MutableReference
+                } else {
+                    StructRepresentation::Ordinary
+                };
+                let sealed_reference = representation != StructRepresentation::Ordinary;
                 let mut fields = Vec::new();
                 let mut ok = true;
                 for f in adt.fields.iter().filter(|f| f.logical) {
@@ -418,7 +446,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                     ok = false;
                 }
                 for f in adt.fields.iter().filter(|f| !f.logical) {
-                    let ty = if shared_reference {
+                    let ty = if sealed_reference {
                         lw.sealed_ref_field(f.ty)
                     } else {
                         lw.core_ty(f.ty)
@@ -455,14 +483,10 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                 if ok {
                     let plain = !adt.not_discard
                         && !drops
-                        && (shared_reference
+                        && (sealed_reference
                             || adt.fields.iter().all(|f| f.logical || lw.plain(f.ty)));
                     let mut definition = StructDecl {
-                        representation: if shared_reference {
-                            proverb_core::syntax::StructRepresentation::SharedReference
-                        } else {
-                            proverb_core::syntax::StructRepresentation::Ordinary
-                        },
+                        representation,
                         model_origin: None,
                         linear: adt.not_discard,
                         invariants: Vec::new(),

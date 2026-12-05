@@ -11,6 +11,8 @@ pub struct Lifetime { key: Nat }
 #[derive(Copy)]
 pub struct Ref<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
 
+pub struct RefMut<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
+
 // A sealed view of the exclusive Token contribution for this lifetime.
 pub perm Alive(k: Lifetime);
 
@@ -41,5 +43,24 @@ fn begin_shared<T: ?Discard>(place: &T) -> (key: Lifetime, reference: Ref<key, T
 trusted "End consumes the capability before the place is released"
 fn end_shared<k: Lifetime, T: ?Discard>(place: &T) needs(alive: Alive(k));
 
-// Remaining declarations: RefMut, Lent, Scope, Dead and the
-// rules of life.rules.
+impl<k: Lifetime, T: ?Discard> RefMut<k, T> {
+    pub trusted "Open gives an exclusive place while the lifetime is alive"
+    fn deref_mut(&mut self) -> (place: &mut T)
+        needs(&Alive(k));
+
+    pub trusted "Freeze consumes the exclusive reference and keeps its lifetime"
+    fn freeze(self) -> Ref<k, T>;
+}
+
+// The shared parameter is the private entry view of an exclusive parent hold.
+trusted "Lend held supplies an exclusive reference and a fresh lifetime"
+fn begin_mutable<T: ?Discard>(place: &T) -> (key: Lifetime, reference: RefMut<key, T>)
+    gives(alive: Alive(key));
+
+trusted "End consumes the capability before the exclusive place is restored"
+fn end_mutable<k: Lifetime, T: ?Discard>(place: &T) needs(alive: Alive(k));
+
+// Only the resource step End introduces this proposition.
+pub prop Dead(k: Lifetime);
+
+// Remaining declarations: Lent, Scope and the remaining rules of life.rules.

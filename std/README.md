@@ -72,6 +72,16 @@ the capability and key. Use
 declarations used by the build. The [lifetime task](../issues/std-lifetime-build.md)
 tracks the rest of the library.
 
+`using mut r = place.lend_mut()` holds a mutable place exclusively.
+`r.deref_mut()` yields a mutable place, and `r.freeze()` consumes the
+exclusive reference and returns a shared one of the same lifetime.
+The updated referent stays in the owner's storage. The checker forgets
+stale facts about its original value. This source path supports scoped
+mutable lending. Pure logical functions can carry a proof of
+`Dead(k)` they already have. Owned lending, reclaiming and producing a
+death witness through a source resource step remain tracked in the
+lifetime task.
+
 `std::perm::Resource` lets a source implementation prove the laws of its
 logical type, including `valid_empty`. Generic pure logical functions can
 call those laws through a `Resource` bound. `Loc<R>` retains its carrier

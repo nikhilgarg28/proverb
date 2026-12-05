@@ -33,7 +33,7 @@ fn equality(left: Term, right: Term) -> Term {
     )
 }
 
-fn shared_reference(program: &Program, ty: &Ty) -> Option<(Term, Ty)> {
+fn reference(program: &Program, ty: &Ty, mutable: bool) -> Option<(Term, Ty)> {
     let (shape, key, substitution) = match ty {
         Ty::Apply(name, types, indices) => {
             let key = indices.last()?;
@@ -74,9 +74,14 @@ fn shared_reference(program: &Program, ty: &Ty) -> Option<(Term, Ty)> {
         }
         _ => return None,
     };
-    if shape.representation != StructRepresentation::SharedReference
+    let expected = if mutable {
+        StructRepresentation::MutableReference
+    } else {
+        StructRepresentation::SharedReference
+    };
+    if shape.representation != expected
         || shape.linear
-        || !shape.copy
+        || shape.copy == mutable
         || !shape.plain
         || !shape.invariants.is_empty()
     {
@@ -91,7 +96,7 @@ fn shared_reference(program: &Program, ty: &Ty) -> Option<(Term, Ty)> {
     Some((key.clone(), substitution.ty(pointee)))
 }
 
-fn paired(program: &Program, current: &str, enter: bool) -> bool {
+fn paired(program: &Program, current: &str, enter: bool, expected: Intrinsic) -> bool {
     let mut roles = program.scopes.iter().filter_map(|(begin, end)| {
         if enter && begin == current {
             Some(end.as_str())
@@ -103,11 +108,6 @@ fn paired(program: &Program, current: &str, enter: bool) -> bool {
     });
     let Some(first) = roles.next() else {
         return false;
-    };
-    let expected = if enter {
-        Intrinsic::EndSharedLifetime
-    } else {
-        Intrinsic::BeginSharedLifetime
     };
     let valid = |peer: &str| {
         program
@@ -138,11 +138,7 @@ pub(crate) fn check(program: &Program, f: &FnDecl, scope: &Scope) -> Result<(), 
     let [param] = f.params.as_slice() else {
         return Err(invalid());
     };
-    let result_mode = if intrinsic == Intrinsic::BorrowSharedRef {
-        Mode::Shr
-    } else {
-        Mode::Val
-    };
+    let result_mode = intrinsic.lifetime_accessor().unwrap_or(Mode::Val);
     if f.trusted.is_none()
         || f.linkage != Linkage::Internal
         || f.ret_mode != result_mode
@@ -161,7 +157,7 @@ pub(crate) fn check(program: &Program, f: &FnDecl, scope: &Scope) -> Result<(), 
             let [token] = f.needs.as_slice() else {
                 return Err(invalid());
             };
-            let (key, pointee) = shared_reference(program, &param.ty).ok_or_else(invalid)?;
+            let (key, pointee) = reference(program, &param.ty, false).ok_or_else(invalid)?;
             param.mode == Mode::Val
                 && token.mode == Mode::Shr
                 && token.ty == alive(key)
@@ -172,31 +168,72 @@ pub(crate) fn check(program: &Program, f: &FnDecl, scope: &Scope) -> Result<(), 
                     || Environment::new(program).classes(scope, &pointee)?.copy)
                 && proves_exactly(equality(result(), shared_referent(argument())))
         }
-        Intrinsic::BeginSharedLifetime => {
+        Intrinsic::FreezeMutableRef => {
+            let (key, pointee) = reference(program, &param.ty, true).ok_or_else(invalid)?;
+            let (frozen_key, frozen_pointee) =
+                reference(program, &f.ret, false).ok_or_else(invalid)?;
+            param.mode == Mode::Val
+                && key == frozen_key
+                && pointee == frozen_pointee
+                && f.needs.is_empty()
+                && f.gives.is_empty()
+                && f.lresults.is_empty()
+                && f.gives_p.is_empty()
+        }
+        Intrinsic::BorrowMutableRef => {
+            let [token] = f.needs.as_slice() else {
+                return Err(invalid());
+            };
+            let (key, pointee) = reference(program, &param.ty, true).ok_or_else(invalid)?;
+            param.mode == Mode::Mut
+                && token.mode == Mode::Shr
+                && token.ty == alive(key)
+                && f.ret == pointee
+                && f.gives.is_empty()
+                && f.lresults.is_empty()
+                && f.gives_p.is_empty()
+        }
+        Intrinsic::BeginSharedLifetime | Intrinsic::BeginMutableLifetime => {
+            let mutable = intrinsic == Intrinsic::BeginMutableLifetime;
+            let end = if mutable {
+                Intrinsic::EndMutableLifetime
+            } else {
+                Intrinsic::EndSharedLifetime
+            };
             let [key] = f.lresults.as_slice() else {
                 return Err(invalid());
             };
             let [(_, token)] = f.gives.as_slice() else {
                 return Err(invalid());
             };
-            let (reference_key, pointee) = shared_reference(program, &f.ret).ok_or_else(invalid)?;
-            paired(program, &f.name, true)
+            let (reference_key, pointee) =
+                reference(program, &f.ret, mutable).ok_or_else(invalid)?;
+            paired(program, &f.name, true, end)
                 && param.mode == Mode::Shr
                 && param.ty == pointee
                 && reference_key == Term::Var(key.clone())
                 && *token == alive(reference_key)
                 && f.lparams.is_empty()
                 && f.needs.is_empty()
-                && proves_exactly(equality(shared_referent(result()), argument()))
+                && if mutable {
+                    f.gives_p.is_empty()
+                } else {
+                    proves_exactly(equality(shared_referent(result()), argument()))
+                }
         }
-        Intrinsic::EndSharedLifetime => {
+        Intrinsic::EndSharedLifetime | Intrinsic::EndMutableLifetime => {
+            let start = if intrinsic == Intrinsic::EndMutableLifetime {
+                Intrinsic::BeginMutableLifetime
+            } else {
+                Intrinsic::BeginSharedLifetime
+            };
             let [token] = f.needs.as_slice() else {
                 return Err(invalid());
             };
             let Ty::Perm(_, Term::App(_, key)) = &token.ty else {
                 return Err(invalid());
             };
-            paired(program, &f.name, false)
+            paired(program, &f.name, false, start)
                 && param.mode == Mode::Shr
                 && token.mode == Mode::Val
                 && token.ty == alive(*key.clone())

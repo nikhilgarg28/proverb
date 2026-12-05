@@ -35,6 +35,7 @@ enum Control {
 struct BorrowRecipe {
     capture: String,
     target: c::CallTarget,
+    mode: c::Mode,
 }
 
 struct Plan {
@@ -388,6 +389,25 @@ fn shared_scope_recipes(
                     }
                 }
                 ss.iter().for_each(|s| scan(program, s, scopes));
+                for group in ss.windows(3) {
+                    if let [
+                        c::Stmt::Hold(parent, c::Mode::Mut, _),
+                        c::Stmt::Hold(anchor, c::Mode::Shr, c::Place::Loc(origin)),
+                        c::Stmt::EnterInstance(_, entry, _, held, _),
+                    ] = group
+                        && parent == origin
+                        && anchor == held
+                        && binding(program, entry).is_some_and(|f| {
+                            f.definition.intrinsic == Some(c::Intrinsic::BeginMutableLifetime)
+                        })
+                    {
+                        scopes.tracked.insert(parent.clone());
+                        scopes.immediate.insert(parent.clone());
+                        if scopes.views.remove(parent) {
+                            scopes.views.insert(anchor.clone());
+                        }
+                    }
+                }
             }
             c::Stmt::Loop(_, body) => scan(program, body, scopes),
             c::Stmt::Ite(_, a, b) => {
@@ -457,14 +477,17 @@ fn shared_scope_recipes(
                     })
                     .collect::<Result<_>>()?,
             ),
-            c::Stmt::Hold(name, c::Mode::Shr, p)
-                if scopes.tracked.contains(&name) && !place(&p, held) =>
-            {
+            c::Stmt::Hold(name, mode, p) if scopes.tracked.contains(&name) => {
+                let p = if let c::Place::Loc(root) = &p {
+                    held.get(root).cloned().unwrap_or(p)
+                } else {
+                    p
+                };
                 if let Some(capture) = scopes.descriptors.get(&name) {
                     held.insert(name.clone(), c::Place::Loc(capture.clone()));
                     // Compute the descriptor at the hold, before its indices
                     // can change. The adapter's slot outlives this operation.
-                    c::Stmt::Hold(name, c::Mode::Shr, p)
+                    c::Stmt::Hold(name, mode, p)
                 } else {
                     if matches!(&p, c::Place::Elem(..)) && !scopes.immediate.contains(&name) {
                         return Err(err(
@@ -479,9 +502,13 @@ fn shared_scope_recipes(
             c::Stmt::EnterInstance(result, enter, exit, name, _) => {
                 c::generics::calls::check_scope_pair(program, &enter, &exit).map_err(err)?;
                 let definition = binding(program, &enter)
-                    .filter(|f| f.definition.intrinsic == Some(c::Intrinsic::BeginSharedLifetime))
+                    .filter(|f| {
+                        f.definition
+                            .intrinsic
+                            .is_some_and(c::Intrinsic::lifetime_entry)
+                    })
                     .ok_or_else(|| {
-                        err("dictionary scope entry requires a shared lifetime binding")
+                        err("dictionary scope entry requires a validated lifetime binding")
                     })?;
                 let c::CallTarget::Function(_, types, _) = &enter else {
                     unreachable!()
@@ -523,7 +550,9 @@ fn shared_scope_recipes(
             c::Stmt::Assign(dst, c::RVal::Instance(target, args, _, _))
                 if matches!(args.as_slice(), [c::Arg::Shr(p)] if place(p, held))
                     && binding(program, &target).is_some_and(|f| {
-                        f.definition.intrinsic == Some(c::Intrinsic::EndSharedLifetime)
+                        f.definition
+                            .intrinsic
+                            .is_some_and(c::Intrinsic::lifetime_exit)
                     }) =>
             {
                 // The validated exit consumes only the erased capability.
@@ -637,7 +666,9 @@ impl Plan {
                         .iter()
                         .find(|f| {
                             f.definition.name == *function
-                                && f.definition.intrinsic == Some(c::Intrinsic::BorrowSharedRef)
+                                && f.definition
+                                    .intrinsic
+                                    .is_some_and(|i| i.lifetime_accessor().is_some())
                         })
                         .ok_or_else(|| {
                             err("dictionary accessor requires a validated shared reference binding")
@@ -665,6 +696,11 @@ impl Plan {
                     let recipe = BorrowRecipe {
                         capture: capture.clone(),
                         target: target.clone(),
+                        mode: declaration
+                            .definition
+                            .intrinsic
+                            .and_then(c::Intrinsic::lifetime_accessor)
+                            .unwrap(),
                     };
                     if p.borrows.insert(name.clone(), recipe).is_some() {
                         return Err(err("shared accessors require distinct dictionary names"));
@@ -814,12 +850,17 @@ impl Plan {
                         err("dictionary shared accessor lacks its captured reference")
                     })?;
                 let alias = format!("r{}", ordinary + i);
+                let reference = c::Place::Loc(format!("r{index}"));
+                let arg = if borrow.mode == c::Mode::Mut {
+                    modes[index] = c::Mode::Mut;
+                    c::Arg::Mut(reference)
+                } else {
+                    c::Arg::Val(c::Operand::Copy(reference))
+                };
                 holds.push(c::Stmt::HoldCallInstance(
                     alias.clone(),
                     borrow.target.clone(),
-                    vec![c::Arg::Val(c::Operand::Copy(c::Place::Loc(format!(
-                        "r{index}"
-                    ))))],
+                    vec![arg],
                     vec![],
                     vec![],
                 ));
@@ -865,14 +906,19 @@ impl Plan {
                 self.operation(c::Stmt::Hold(capture, c::Mode::Shr, source.clone()), roots)?
             }
             c::Stmt::HoldCallInstance(name, _, args, _, _) => {
-                let [c::Arg::Val(reference)] = args.as_slice() else {
-                    return Err(err("a dictionary accessor takes one reference value"));
+                let reference = match args.as_slice() {
+                    [c::Arg::Val(reference)] => reference.clone(),
+                    // Core already holds the receiver exclusively until the
+                    // accessor ends. Keep only its runtime pointer descriptor
+                    // in the adapter; no extra source reference is produced.
+                    [c::Arg::Mut(place)] => c::Operand::Copy(place.clone()),
+                    _ => return Err(err("a dictionary accessor takes one reference")),
                 };
                 let capture = self.borrows[name].capture.clone();
                 let mut roots = vec![capture.clone()];
-                roots_operand(reference, &mut roots);
+                roots_operand(&reference, &mut roots);
                 self.operation(
-                    c::Stmt::Assign(c::Place::Loc(capture), c::RVal::Use(reference.clone())),
+                    c::Stmt::Assign(c::Place::Loc(capture), c::RVal::Use(reference)),
                     roots,
                 )?
             }

@@ -933,10 +933,12 @@ impl Traits {
             });
         }
         for (index, item) in resolved.world.items.iter().enumerate() {
-            if item.kind != proverb_resolve::ItemKind::Prop || resolved.world.in_std(item.module) {
+            let prop = ItemId(index as u32);
+            if item.kind != proverb_resolve::ItemKind::Prop
+                || (resolved.world.in_std(item.module) && !names.std_logical_props.contains(&prop))
+            {
                 continue;
             }
-            let prop = ItemId(index as u32);
             result.proposition_tasks.insert(prop, next);
             result.tasks.insert(
                 next,

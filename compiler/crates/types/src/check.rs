@@ -191,7 +191,13 @@ pub struct Body {
     pub calls: FastMap<u32, BodyCall>,
     /// Opaque argument positions fixed before unifying the call's result.
     pub call_input_indices: FastMap<u32, Vec<usize>>,
-    pub shared_lends: FastMap<u32, u32>,
+    pub lends: FastMap<u32, Lending>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Lending {
+    pub place: u32,
+    pub mode: Mode,
 }
 
 pub struct BodyCall {
@@ -212,6 +218,7 @@ pub(crate) struct Cx<'r> {
     pub reader: Reader<'r>,
     pub sigs: &'r Sigs,
     pub shared_reference: Option<(ItemId, ItemId)>,
+    pub mutable_reference: Option<(ItemId, ItemId)>,
     /// keep the types found: of each local, to be shown, and of each
     /// expression, for the stages after this one
     pub locals: bool,
@@ -241,7 +248,7 @@ struct Fcx<'c, 'r> {
     exprs: Vec<(u32, Ty)>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
     call_input_indices: FastMap<u32, Vec<usize>>,
-    shared_lends: FastMap<u32, u32>,
+    lends: FastMap<u32, Lending>,
     lending_blocks: FastMap<u32, Span>,
     named_scope_keys: FastMap<u32, (u32, ItemId)>,
     lexical_block: Option<Span>,
@@ -388,7 +395,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         exprs: Vec::new(),
         calls: Vec::new(),
         call_input_indices: FastMap::default(),
-        shared_lends: FastMap::default(),
+        lends: FastMap::default(),
         lending_blocks: FastMap::default(),
         named_scope_keys: FastMap::default(),
         lexical_block: None,
@@ -1052,7 +1059,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 locals,
                 calls,
                 call_input_indices: self.call_input_indices,
-                shared_lends: self.shared_lends,
+                lends: self.lends,
             }),
         }
     }
@@ -1268,7 +1275,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match s.kind() {
             K::LetStmt => self.let_stmt(s),
             K::UsingStmt => {
-                if self.shared_lend(s).is_some() {
+                if self.lending(s).is_some() {
                     return self.unit();
                 }
                 for e in exprs(s) {
@@ -1303,13 +1310,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    fn shared_lend(&mut self, statement: Node<'r>) -> Option<()> {
+    fn lending(&mut self, statement: Node<'r>) -> Option<()> {
         let call = first_expr(statement).filter(|e| e.kind() == K::MethodCall)?;
         let method = call
             .children()
             .skip_while(|n| n.kind() != K::Dot)
             .find(|n| n.kind() == K::Ident)?;
-        if method.text(self.text) != "lend" || !Self::args_of(call).is_empty() {
+        let method = method.text(self.text);
+        let (mode, binding) = match method {
+            "lend" => (Mode::Shr, self.cx.shared_reference),
+            "lend_mut" => (Mode::Mut, self.cx.mutable_reference),
+            _ => return None,
+        };
+        if !Self::args_of(call).is_empty() || call.child(K::GenericArgs).is_some() {
             return None;
         }
         let pat = statement.children().find(|c| is_pattern(c.kind()))?;
@@ -1330,19 +1343,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             return None;
         };
-        let (reference, lifetime) = self.cx.shared_reference?;
+        let (reference, lifetime) = binding?;
         let place = first_expr(call)?;
         let pointee = self.check(place, None);
         let has_lend = match self.kind(pointee) {
-            Kind::Adt(id, _) => self.find_method_quiet(id, "lend") ||
+            Kind::Adt(id, _) => self.find_method_quiet(id, method) ||
                 self.cx.sigs.impls_of.get(&id).into_iter().flatten().any(|implementation| {
                     let owner = &self.cx.sigs.impls[implementation.0 as usize];
                     owner.interface.as_ref().is_some_and(|(def, _)| {
                         matches!(def, Def::Item(trait_id) if self.cx.sigs.interface_fns
-                            .get(trait_id).is_some_and(|methods| methods.iter().any(|name| name == "lend")))
+                            .get(trait_id).is_some_and(|methods| methods.iter().any(|name| name == method)))
                     })
                 }),
-            Kind::Param(_) | Kind::Associated(..) => !self.bound_methods(pointee, "lend").is_empty(),
+            Kind::Param(_) | Kind::Associated(..) => !self.bound_methods(pointee, method).is_empty(),
             Kind::Unknown | Kind::Error | Kind::Var(_) => true,
             _ => false,
         };
@@ -1352,14 +1365,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if !self.is_place(place) {
             self.report(Diagnostic::new(
                 codes::NOT_A_PLACE,
-                "a shared lending scope requires a place",
+                "a lending scope requires a place",
                 place.span(),
                 "this expression does not name a place",
             ));
+        } else if mode == Mode::Mut {
+            self.require_mutable(place, "lent by `lend_mut`");
         }
         let key = self.mk(Kind::ScopedIndex(statement.index(), lifetime));
         let args = self.tys.mk_list(&[key, pointee]);
-        self.shared_lends.insert(statement.index(), place.index());
+        self.lends.insert(
+            statement.index(),
+            Lending {
+                place: place.index(),
+                mode,
+            },
+        );
         if let Some(block) = statement
             .child(K::Block)
             .map(|b| b.span())
@@ -1672,7 +1693,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.result = result;
                 self.check(exprs(n)[0], exp)
             }
-            K::UsingExpr if self.shared_lend(n).is_some() => {
+            K::UsingExpr if self.lending(n).is_some() => {
                 let Some(block) = n.child(K::Block) else {
                     return self.error_ty();
                 };

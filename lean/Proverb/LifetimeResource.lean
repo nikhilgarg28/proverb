@@ -164,4 +164,85 @@ theorem dead_after_steps {world next : Resource.World Piece} {key : Nat}
     | tail _ step ih => exact ⟨step.valid ih.1, dead_preserved ih.1 ih.2 step⟩
   exact preserved.2
 
+
+/-- End writes the same ledger update as an ordinary resource step, but
+records the semantic event that introduces the death witness. -/
+inductive Action : Resource.World Piece → Resource.World Piece → Type
+  | resource {world next} : Resource.WorldStep world next → Action world next
+  | endAt (world : Resource.World Piece) (key : Nat) (rest : List Piece) :
+      Resource.Inv world.ledger → key ∈ world.issued →
+      (world.ledger key).Perm (.live :: rest) →
+      Action world { world with ledger := world.ledger.set key (.ended :: rest) }
+
+theorem Action.step {world next : Resource.World Piece} : Action world next → Resource.WorldStep world next
+  | .resource step => step
+  | .endAt _ key rest _ _ live => .update _ key .live .ended rest live end_frame
+
+/-- Histories are data so witnesses are tied to the actual trace, even
+when two different sequences leave equal ledger states. -/
+inductive History : Resource.World Piece → Type
+  | start (world) : History world
+  | next {world after} : History world → Action world after → History after
+
+inductive Death (key : Nat) : {world : Resource.World Piece} → History world → Prop
+  | ended {world : Resource.World Piece} {past : History world} {rest : List Piece}
+      (inv : Resource.Inv world.ledger) (issued : key ∈ world.issued)
+      (live : (world.ledger key).Perm (.live :: rest)) :
+      Death key (.next past (.endAt world key rest inv issued live))
+  | later {world next : Resource.World Piece} {past : History world} :
+      Death key past → (action : Action world next) → Death key (.next past action)
+
+theorem Death.properties {key : Nat} {world : Resource.World Piece} {past : History world}
+    (dead : Death key past) : Resource.Inv world.ledger ∧ DeadAt world key := by
+  induction dead with
+  | ended inv issued live => exact ⟨Resource.step_inv inv (end_step live), end_dead inv issued live⟩
+  | later _ action ih => exact ⟨action.step.valid ih.1, dead_preserved ih.1 ih.2 action.step⟩
+
+theorem initial_has_no_death {key : Nat} {world : Resource.World Piece} :
+    ¬ Death key (.start world) := by
+  intro impossible
+  cases impossible
+
+/-- A place's ownership is either with its owner or exchanged for one
+loan. The latter retains the lifetime and the current contents. This is
+ownership state, independent of which runtime representation carries it. -/
+inductive OwnedPlace (B : Type) where
+  | owned (content : B)
+  | lent (key : Nat) (content : B)
+
+/-- A reference can access the place only while it is lent under the
+matching key and the ledger still carries the live contribution. -/
+def Access {B : Type} (world : Resource.World Piece) (key : Nat) (place : OwnedPlace B) : Prop :=
+  ∃ value rest, place = .lent key value ∧ (world.ledger key).Perm (.live :: rest)
+
+inductive PlaceStep {B : Type} {world : Resource.World Piece} (past : History world) :
+    OwnedPlace B → OwnedPlace B → Prop
+  | lend {key : Nat} {value : B} {rest : List Piece} :
+      (world.ledger key).Perm (.live :: rest) →
+      PlaceStep past (.owned value) (.lent key value)
+  | write {key : Nat} {before after : B} :
+      Access world key (.lent key before) →
+      PlaceStep past (.lent key before) (.lent key after)
+  | reclaim {key : Nat} {value : B} :
+      Death key past →
+      PlaceStep past (.lent key value) (.owned value)
+
+theorem dead_blocks_access {B : Type} {world : Resource.World Piece} {past : History world} {key : Nat}
+    {place : OwnedPlace B} (dead : Death key past) : ¬ Access world key place := by
+  intro access
+  obtain ⟨_, _, _, live⟩ := access
+  exact dead.properties.2.2 (live.mem_iff.mpr (by simp))
+
+theorem reclaim_preserves_contents {B : Type} {world : Resource.World Piece} {past : History world} {key : Nat}
+    {before after : B} (step : PlaceStep past (.lent key before) (.owned after)) :
+    Death key past ∧ after = before := by
+  cases step with
+  | reclaim dead => exact ⟨dead, rfl⟩
+
+theorem dead_blocks_write {B : Type} {world : Resource.World Piece} {past : History world} {key : Nat}
+    {before after : B} (dead : Death key past) : ¬ PlaceStep past (.lent key before) (.lent key after) := by
+  intro step
+  cases step with
+  | write access => exact dead_blocks_access dead access
+
 end Proverb.LifetimeResource

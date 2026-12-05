@@ -780,6 +780,7 @@ structure ModelOrigin where
 structure StructDecl where
   name : String
   sharedReference : Bool := false
+  mutableReference : Bool := false
   modelOrigin : Option ModelOrigin := none
   linkage : Linkage := .internal
   fields : List (String × Ty)
@@ -835,6 +836,7 @@ for a parameter `x` taken by `&mut`, `final x`. `body = none` is a trusted
 primitive. -/
 inductive Intrinsic where
   | readSharedRef | borrowSharedRef | beginSharedLifetime | endSharedLifetime
+  | borrowMutableRef | beginMutableLifetime | endMutableLifetime | freezeMutableRef
   deriving BEq, Repr
 
 structure FnDecl where

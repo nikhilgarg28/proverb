@@ -302,6 +302,7 @@ pub enum StructRepresentation {
     #[default]
     Ordinary,
     SharedReference,
+    MutableReference,
 }
 
 impl StructRepresentation {
@@ -404,6 +405,28 @@ pub enum Intrinsic {
     BorrowSharedRef,
     BeginSharedLifetime,
     EndSharedLifetime,
+    BorrowMutableRef,
+    BeginMutableLifetime,
+    EndMutableLifetime,
+    FreezeMutableRef,
+}
+
+impl Intrinsic {
+    pub fn lifetime_accessor(self) -> Option<Mode> {
+        match self {
+            Self::BorrowSharedRef => Some(Mode::Shr),
+            Self::BorrowMutableRef => Some(Mode::Mut),
+            _ => None,
+        }
+    }
+
+    pub fn lifetime_entry(self) -> bool {
+        matches!(self, Self::BeginSharedLifetime | Self::BeginMutableLifetime)
+    }
+
+    pub fn lifetime_exit(self) -> bool {
+        matches!(self, Self::EndSharedLifetime | Self::EndMutableLifetime)
+    }
 }
 
 impl FnDecl {

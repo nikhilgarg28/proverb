@@ -179,6 +179,51 @@ fn shared_lending_executes_from_source_in_every_profile_and_backend() {
 }
 
 #[test]
+fn mutable_scopes_restore_the_referent_and_freezing_keeps_its_key() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime, RefMut};
+
+        fn replace<k: Lifetime, T: Copy>(r: &mut RefMut<k, T>, value: T)
+            needs(&Alive(k))
+        {
+            let view = &mut r.deref_mut();
+            view = value;
+        }
+
+        fn write_through<T: Copy>(x: &mut T, value: T) -> T {
+            using mut r = x.lend_mut();
+            replace(&mut r, value);
+            let shared = r.freeze();
+            return shared.get();
+        }
+
+        fn main() -> u32 {
+            let mut x = 5u32;
+            loop {
+                using mut y = x.lend_mut();
+                y.deref_mut() = 1u32;
+                y.deref_mut() = 2u32;
+                break;
+            }
+            let seen = write_through(&mut x, 40u32);
+            if x == seen { x + 2u32 } else { 0u32 }
+        }
+    "#;
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let lowered = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(lowered.diags.is_empty(), "{}", lowered.render(&resolved));
+    assert!(proverb_elab::check_core(&resolved, &lowered).is_none());
+    let profiles = ExecutionProfiles::new(&lowered.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
+}
+
+#[test]
 fn shared_accessors_borrow_generic_records_and_slices_in_both_profiles() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime, Ref};

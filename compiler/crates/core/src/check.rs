@@ -112,6 +112,7 @@ struct Hold {
     /// for a hold of an accessor call: its `final` facts
     finals: Vec<TermId>,
     entered: bool,
+    mutable_loan: bool,
     /// the pinned token, and the `exit` it is passed to
     token: Option<(Name, Name)>,
     logical_results: Vec<(Option<Name>, TermId)>,
@@ -949,6 +950,12 @@ impl<'a, 'p> Cx<'a, 'p> {
     /// allowed against a hold of mode `&`.
     fn holds_check(&mut self, s: &Sym, q: IPlace, reading: bool) -> Chk<()> {
         for h in &s.holds {
+            if h.mutable_loan && self.lists.local_root(q) == Some(h.name) {
+                return Err(format!(
+                    "{} may only be used by the exit of its mutable lending scope",
+                    self.n(h.name)
+                ));
+            }
             for &(p, m) in &h.keeps {
                 if self.overlaps(s, q, p) {
                     if m == Mode::Mut {
@@ -1110,6 +1117,7 @@ impl<'a, 'p> Cx<'a, 'p> {
         mode: Mode,
         want: TyId,
         arg: IArg,
+        exit_anchor: Option<Name>,
     ) -> Chk<()> {
         let wrong = |cx: &Self| format!("argument for {} has the wrong type", cx.n(name));
         match arg {
@@ -1133,7 +1141,9 @@ impl<'a, 'p> Cx<'a, 'p> {
                 if !self.st.match_ty(want, lps, ty, &mut self.m) {
                     return Err(wrong(self));
                 }
-                self.hold_check(s, p, true)?;
+                if !matches!(p, IPlace::Loc(x) if Some(x) == exit_anchor) {
+                    self.hold_check(s, p, true)?;
+                }
                 match self.read_fc(s, p)? {
                     FC::Whole(t) => {
                         self.m.push((name, t));
@@ -1177,7 +1187,13 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     /// The runtime arguments of a call. Fills `m` with the callee's
     /// parameters, and `muts` and `all` with the places borrowed.
-    fn pass_args(&mut self, s: &mut Sym, callee: &Sig, args: &[IArg]) -> Chk<()> {
+    fn pass_args(
+        &mut self,
+        s: &mut Sym,
+        callee: &Sig,
+        args: &[IArg],
+        exit_anchor: Option<Name>,
+    ) -> Chk<()> {
         if callee.params.len() != args.len() {
             return Err("wrong number of arguments".to_string());
         }
@@ -1196,7 +1212,16 @@ impl<'a, 'p> Cx<'a, 'p> {
                     }
                 })
             };
-            self.pass_arg(s, &callee.lparams, pm.name, pm.fin, pm.mode, want, arg)?;
+            self.pass_arg(
+                s,
+                &callee.lparams,
+                pm.name,
+                pm.fin,
+                pm.mode,
+                want,
+                arg,
+                exit_anchor,
+            )?;
         }
         Ok(())
     }
@@ -1368,7 +1393,13 @@ impl<'a, 'p> Cx<'a, 'p> {
         } else {
             None
         };
-        self.pass_args(s, callee, args)?;
+        let exit_anchor = match (callee.intrinsic, allow, args) {
+            (Some(crate::Intrinsic::EndMutableLifetime), Some(_), [IArg::Shr(IPlace::Loc(x))]) => {
+                Some(*x)
+            }
+            _ => None,
+        };
+        self.pass_args(s, callee, args, exit_anchor)?;
         if !self.no_overlap(s) {
             return Err(format!(
                 "call of {}: a place passed by &mut overlaps another argument",
@@ -1818,7 +1849,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                         self.muts.clear();
                         self.all.clear();
                         for (&(mode, want), &arg) in ps.iter().zip(args) {
-                            self.pass_arg(s, &[], HOLE, HOLE, mode, want, arg)?;
+                            self.pass_arg(s, &[], HOLE, HOLE, mode, want, arg, None)?;
                         }
                         if !self.no_overlap(s) {
                             return Err("call through a pointer: a place passed by &mut overlaps another argument".into());
@@ -2896,6 +2927,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     path: Some(p),
                     finals: Vec::new(),
                     entered: false,
+                    mutable_loan: false,
                     token: None,
                     logical_results: Vec::new(),
                 });
@@ -2943,6 +2975,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     path: None,
                     finals,
                     entered: false,
+                    mutable_loan: false,
                     token: None,
                     logical_results: Vec::new(),
                 });
@@ -3047,7 +3080,36 @@ impl<'a, 'p> Cx<'a, 'p> {
                 } else {
                     return Err("enter: wrong number of result names".into());
                 };
-                let binds_shared_lifetime = callee.binds_shared_lifetime;
+                let binds_lifetime = callee
+                    .intrinsic
+                    .is_some_and(crate::Intrinsic::lifetime_entry);
+                let mutable_parent =
+                    if callee.intrinsic == Some(crate::Intrinsic::BeginMutableLifetime) {
+                        let Some(IPlace::Loc(parent)) = h.path else {
+                            return Err(
+                                "mutable lending requires a direct exclusive parent hold".into()
+                            );
+                        };
+                        if !s
+                            .hold_of(parent)
+                            .is_some_and(|owner| owner.mode == Mode::Mut)
+                        {
+                            return Err("mutable lending requires an exclusive parent hold".into());
+                        }
+                        if s.holds.iter().any(|other| {
+                            other.name != x
+                                && other.keeps.iter().any(|(p, _)| {
+                                    self.lists
+                                        .local_root(*p)
+                                        .is_some_and(|origin| origin == parent || origin == x)
+                                })
+                        }) {
+                            return Err("another hold overlaps the mutable lending scope".into());
+                        }
+                        Some(parent)
+                    } else {
+                        None
+                    };
                 for (i, &name) in logical_names.iter().enumerate() {
                     if s.logical(name).is_some() || logical_names[..i].contains(&name) {
                         return Err("enter: a logical result name is already bound".into());
@@ -3067,6 +3129,12 @@ impl<'a, 'p> Cx<'a, 'p> {
                 if s.has_local(v) {
                     return Err(format!("{} is already declared", self.n(v)));
                 }
+                if let Some(parent) = mutable_parent {
+                    // Only the reference can reach the referent now. Its
+                    // prior value says nothing about the restored place.
+                    let unknown = self.fresh()?;
+                    self.update_part(s, IPlace::Loc(parent), unknown)?;
+                }
                 s.g.push(Local {
                     name: v,
                     ty,
@@ -3075,11 +3143,15 @@ impl<'a, 'p> Cx<'a, 'p> {
                 for h in &mut s.holds {
                     if h.name == x {
                         h.entered = true;
+                        if let Some(parent) = mutable_parent {
+                            h.mutable_loan = true;
+                            h.keeps = vec![(IPlace::Loc(parent), Mode::Mut)];
+                        }
                         h.token = Some((k, ex));
                         h.logical_results
                             .extend(self.lr.iter().enumerate().filter_map(|(i, &(_, key))| {
                                 let binder = logical_names.get(i).copied();
-                                (binder.is_some() || binds_shared_lifetime).then_some((binder, key))
+                                (binder.is_some() || binds_lifetime).then_some((binder, key))
                             }));
                     }
                 }
