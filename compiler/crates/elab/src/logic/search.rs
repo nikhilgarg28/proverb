@@ -111,6 +111,40 @@ fn discriminate(left_true: bool, proof: Term) -> Term {
     )
 }
 
+/// Prove x <= x + d by induction, then specialize d to y - x. For closed
+/// numerals the kernel checks x + (y - x) = y by computation. The proof has
+/// the same shape for every numerical gap.
+pub(super) fn numeral_order(left: &Term, right: &Term) -> Option<Term> {
+    fn numeral(value: &Term) -> bool {
+        matches!(value, Term::Nat { .. })
+            || matches!(value, Term::App { r#fn, arg }
+                if **r#fn == c("Nat.succ") && matches!(arg.as_ref(), Term::Nat { .. }))
+    }
+    if !numeral(left) || !numeral(right) || left == right {
+        return None;
+    }
+    let bound = |index| Term::Bound { index };
+    let add = |offset| apps(c("Nat.add"), [left.clone(), offset]);
+    let le = |end| apps(c("Nat.le"), [left.clone(), end]);
+    let motive = lam(c("Nat"), le(add(bound(0))));
+    let step = lam(
+        c("Nat"),
+        lam(
+            le(add(bound(0))),
+            apps(c("Nat.le.step"), [left.clone(), add(bound(1)), bound(0)]),
+        ),
+    );
+    Some(apps(
+        cu("Nat.rec", vec![0]),
+        [
+            motive,
+            app(c("Nat.le.refl"), left.clone()),
+            step,
+            apps(c("Nat.sub"), [right.clone(), left.clone()]),
+        ],
+    ))
+}
+
 /// Nat's checked recursor derives `n + 1 <= m -> n <= m`.
 /// This is an ordinary proof term, not an arithmetic acceptance shortcut.
 fn weaken_natural_order() -> Term {

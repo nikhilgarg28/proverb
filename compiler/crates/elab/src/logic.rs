@@ -1442,7 +1442,10 @@ impl<'a> Context<'a> {
                     cu("Eq.refl", levels.clone()),
                     [ty.clone(), left.clone()],
                 )),
-                ("Nat.le", [left, _]) => candidates.push(app(c("Nat.le.refl"), left.clone())),
+                ("Nat.le", [left, right]) => {
+                    candidates.push(app(c("Nat.le.refl"), left.clone()));
+                    candidates.extend(search::numeral_order(left, right));
+                }
                 ("And", [left, right]) => {
                     if let (Some(l), Some(r)) = (self.proof(left), self.proof(right)) {
                         candidates.push(apps(c("And.intro"), [left.clone(), right.clone(), l, r]));
@@ -1516,7 +1519,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     if crate::has_proof_inputs(f) && decl.child(K::Block).is_some() {
         return true;
     }
-    let supports_typed_capture = decl.child(K::Needs).is_none()
+    let simple_match_context = decl.child(K::Needs).is_none()
         && f.params
             .iter()
             .all(|p| p.mode != proverb_types::items::Mode::Mut)
@@ -1602,6 +1605,10 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         let (right, right_shared) = model_leaf(right);
         (left_shared || right_shared) && left == right
     };
+    let is_false = |def| {
+        matches!(def, Def::Planned(i)
+        if proverb_resolve::names::PLANNED[i as usize].0 == "False")
+    };
     let logical_use = |n: Node<'_>| {
         let span = n.span();
         resolved.files[f.file.0 as usize].uses.iter().any(|u| {
@@ -1610,6 +1617,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
                 return false;
             }
             match u.def {
+                def if is_false(def) => true,
                 Def::Member => true,
                 Def::Item(item)
                     if resolved.world.item(item).kind == proverb_resolve::ItemKind::Prop =>
@@ -1625,8 +1633,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
                     matches!(
                         proverb_resolve::names::BUILTIN[i as usize].0,
                         "True" | "False"
-                    ) || (supports_typed_capture
-                        && proverb_resolve::names::BUILTIN[i as usize].0 == "model"
+                    ) || (proverb_resolve::names::BUILTIN[i as usize].0 == "model"
                         && !n.child(K::ParenExpr).is_some_and(shared_model_eq))
                 }
                 _ => false,
@@ -1646,7 +1653,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     if decl.child(K::Block).is_some_and(|block| {
         any_descendant(block, &mut |n| {
             (n.kind() == K::MatchArm && n.child(K::Ident).is_some())
-                || (supports_typed_capture
+                || (simple_match_context
                     && n.kind() == K::MatchExpr
                     && (n
                         .children()
@@ -1735,9 +1742,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     let Some(gives) = decl.child(K::Gives) else {
         return false;
     };
-    if model_equality(gives)
-        || (supports_typed_capture && typed_capture(gives, resolved, f.file, &shared_model_eq))
-    {
+    if model_equality(gives) || typed_capture(gives, resolved, f.file, &shared_model_eq) {
         return true;
     }
     let span = gives.span();
@@ -1772,6 +1777,9 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         let at = file.parsed.tree.node(u.at).span();
         if at.start < span.start || at.end > span.end {
             return false;
+        }
+        if is_false(u.def) {
+            return true;
         }
         let Def::Item(item) = u.def else {
             return false;

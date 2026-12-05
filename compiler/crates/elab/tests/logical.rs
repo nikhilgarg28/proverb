@@ -4808,3 +4808,46 @@ fn private_call_witnesses_do_not_discharge_other_goals() {
         assert!(!diagnostic.is_empty(), "{wrong}");
     }
 }
+
+#[test]
+fn proof_requirements_propagate_through_intermediate_callers_and_cycles() {
+    let source = include_str!("transitive-proof-requirement.prvb");
+    let (core, diagnostic) = elaborate(source);
+    assert!(diagnostic.is_empty(), "{diagnostic}");
+    proverb_core::check_program(&core.program).unwrap();
+    for wrong in [
+        source.replace("outer(42)", "outer(41)"),
+        source.replace("middle(n)", "middle(41)"),
+    ] {
+        let (core, diagnostic) = elaborate(&wrong);
+        assert!(!diagnostic.is_empty() || proverb_core::check_program(&core.program).is_err());
+    }
+}
+
+#[test]
+fn resolved_false_and_explicit_models_select_typed_contracts() {
+    let source = include_str!("typed-model-final-requirements.prvb");
+    let (core, diagnostic) = elaborate(source);
+    assert!(diagnostic.is_empty(), "{diagnostic}");
+    proverb_core::check_program(&core.program).unwrap();
+    for name in ["write", "required", "only_if_false"] {
+        let f = core.program.fns.iter().find(|f| f.name == name).unwrap();
+        assert!(f.typed_postcondition.is_some(), "{name}");
+    }
+    for wrong in [
+        source.replace("required(42)", "required(41)"),
+        source.replace("capture(n) < 18446744073709551616", "capture(n) < 42"),
+        source.replace("n = 41;", "n = 40;"),
+        source.replace("needs(@Empty) gives(@Empty)", "gives(@Empty)"),
+        source.replace(
+            "fn main() -> u32 { entry(_) }",
+            "fn main() -> u32 { only_if_false() }",
+        ),
+    ] {
+        let (core, diagnostic) = elaborate(&wrong);
+        assert!(
+            !diagnostic.is_empty() || proverb_core::check_program(&core.program).is_err(),
+            "{wrong}"
+        );
+    }
+}

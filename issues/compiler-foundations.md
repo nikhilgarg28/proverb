@@ -131,3 +131,11 @@ for that argument. A later mutation cannot retarget the witness or discharge
 an earlier obligation. Other arguments and subsequent code cannot use the
 capture as an unnamed fact. A constructor requiring an expected proposition
 at an earlier evaluation site still needs contextual inference.
+
+Typed caller obligations propagate along direct call edges, including cycles.
+A promoted caller that declares its own requirement propagates it to its
+callers. A source contract that names the built-in False through an alias,
+or explicitly captures a model in a requirement or mutable guarantee, now
+uses its typed predicate. Closed natural inequalities in these contracts
+use a checked induction proof of x <= x + d instantiated at d = y - x.
+This proof has constant constructor depth in the size of the numerical gap.

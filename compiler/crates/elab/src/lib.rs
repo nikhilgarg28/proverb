@@ -654,35 +654,44 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     let mut typed_contracts = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         emit_function(i).then(|| logic::typed_postcondition(resolved, checked, FnId(i as u32)))
     });
-    // A direct caller must supply a certificate even when it exports no
-    // guarantee. Resolve its callee by declaration, including through aliases.
-    let requirements: Vec<bool> = typed_contracts
+    // Promoting a caller can also turn its own written precondition into a
+    // typed obligation. Walk callers until every such edge is covered.
+    let has_requirement = |i: usize| {
+        let f = &sigs.fns[i];
+        has_proof_inputs(f)
+            || resolved
+                .world
+                .file(f.file)
+                .parsed
+                .tree
+                .node(f.node)
+                .child(SyntaxKind::Needs)
+                .is_some_and(logic::needs_proof)
+    };
+    let mut pending: Vec<_> = typed_contracts
         .iter()
         .enumerate()
-        .map(|(i, typed)| {
-            let f = &sigs.fns[i];
-            *typed == Some(true)
-                && (has_proof_inputs(f)
-                    || resolved
-                        .world
-                        .file(f.file)
-                        .parsed
-                        .tree
-                        .node(f.node)
-                        .child(SyntaxKind::Needs)
-                        .is_some_and(logic::needs_proof))
-        })
+        .filter_map(|(i, typed)| (*typed == Some(true) && has_requirement(i)).then_some(i))
         .collect();
-    if requirements.iter().any(|&needed| needed) {
+    if !pending.is_empty() {
+        let mut callers = vec![Vec::new(); typed_contracts.len()];
         for (i, body) in checked.bodies.iter().enumerate() {
             if typed_contracts[i] == Some(false)
-                && body.as_ref().is_some_and(|body| {
-                    body.calls
-                        .values()
-                        .any(|call| requirements[call.function.0 as usize])
-                })
+                && let Some(body) = body
             {
-                typed_contracts[i] = Some(true);
+                for call in body.calls.values() {
+                    callers[call.function.0 as usize].push(i);
+                }
+            }
+        }
+        while let Some(callee) = pending.pop() {
+            for &caller in &callers[callee] {
+                if typed_contracts[caller] == Some(false) {
+                    typed_contracts[caller] = Some(true);
+                    if has_requirement(caller) {
+                        pending.push(caller);
+                    }
+                }
             }
         }
     }

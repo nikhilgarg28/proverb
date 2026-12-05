@@ -19,6 +19,14 @@ private def applyValue : Term :=
 
 private def le (x y : Term) : Term := a (c "Nat.le") [x,y]
 private def succ (x : Term) : Term := .app (c "Nat.succ") x
+private def numeralOrder (x y : Nat) : Term :=
+  let add := fun k => a (c "Nat.add") [n x, k]
+  let motive := .lam (c "Nat") (le (n x) (add (.bound 0)))
+  let step := .lam (c "Nat") (.lam (le (n x) (add (.bound 0)))
+    (a (c "Nat.le.step") [n x, add (.bound 1), .bound 0]))
+  a (cu "Nat.rec" [0]) [motive, .app (c "Nat.le.refl") (n x), step,
+    a (c "Nat.sub") [n y, n x]]
+
 private def naturalWeaken : Term := .lam (c "Nat") (.lam (c "Nat") (.lam (le (succ (.bound 1)) (.bound 0))
  (a (c "Nat.le.rec") [succ (.bound 2),
   .lam (c "Nat") (.lam (le (succ (.bound 3)) (.bound 0)) (le (.bound 4) (.bound 1))),
@@ -47,6 +55,10 @@ def main : IO Unit := do
       term := naturalWeaken,type := .pi (c "Nat") (.pi (c "Nat") (.pi (le (.bound 1) (.bound 0)) (le (succ (.bound 2)) (.bound 1))))}, false),
     ("natural weakening does not reverse the order", {
       term := naturalWeaken,type := .pi (c "Nat") (.pi (c "Nat") (.pi (le (succ (.bound 1)) (.bound 0)) (le (.bound 1) (.bound 2))))}, false),
+    ("closed natural order across a wide gap", {
+      term := numeralOrder 9 (2^64), type := le (n 9) (n (2^64))}, true),
+    ("a truncated difference cannot prove a false order", {
+      term := numeralOrder 43 8, type := le (n 43) (n 8)}, false),
     ("the empty proof match can produce a logical value", {
       term := .lam (c "False") (a (cu "False.elim" [1]) [c "Nat", .bound 0]),
       type := .pi (c "False") (c "Nat")}, true),
