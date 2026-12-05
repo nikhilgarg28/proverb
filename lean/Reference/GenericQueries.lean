@@ -509,6 +509,12 @@ def normalize (w : World) (scope : TyScope) (declared : Array TraitApplication) 
     scope.generics[0]?.any (·.name == "Self"))
   decode traitScope result
 
+/-- Look up the qualifier in the caller's validated abstract bounds. -/
+def inheritedBound (w : World) (scope : TyScope) (declared : Array TraitApplication)
+    (goal : TraitApplication) : Bool := Id.run do
+  let .ok (program,s,_,[goal]) := build w [] scope declared #[goal] | return false
+  return Proverb.Generics.boundEvidence program s goal
+
 inductive RequirementFailure where
   | typeArgument (index : Nat)
   | copy (index : Nat)

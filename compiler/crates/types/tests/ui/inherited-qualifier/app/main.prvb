@@ -1,0 +1,9 @@
+trait Raw { fn raw(n: u32) -> u32; }
+trait Read: Raw {}
+
+struct Device {}
+impl Raw for Device { fn raw(n: u32) -> u32 { n } }
+impl Read for Device {}
+
+fn relay<T: Read>(n: u32) -> u32 { <T as Raw>::raw(n) }
+fn main() -> u32 { relay<Device>(42) }

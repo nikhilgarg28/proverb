@@ -927,7 +927,9 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         (.tuple (inst.application.receiver :: inst.application.arguments.toList))
         (.tuple (receiver :: arguments.toList))
     let members := ((w.traitMembers[key]?).getD #[]).filter fun i => w.fns[i]!.name == f.text tok
-    if members.size != 1 || (!explicit && candidates.size != 1) then
+    let inherited := !explicit && candidates.size != 1 && !(← read).sig.bounds.isEmpty &&
+      Queries.inheritedBound w sc (← read).sig.bounds app
+    if members.size != 1 || (!explicit && !inherited && candidates.size != 1) then
       report (if candidates.size > 1 then "P0219" else "P0203") tok
       unknownArgs n
       return .error

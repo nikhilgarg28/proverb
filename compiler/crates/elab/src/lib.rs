@@ -946,6 +946,17 @@ fn run(
             continue;
         }
 
+        if let Some(span) = proverb_types::unsupported_supertrait(resolved, tr) {
+            diags.push((
+                tr.file,
+                codes::not_yet(
+                    span,
+                    "bound declared here",
+                    "a supertrait prerequisite outside named trait applications",
+                ),
+            ));
+            continue;
+        }
         if decl.child(proverb_syntax::Kind::ItemList).is_some_and(|l| {
             l.children().any(|n| {
                 !n.is_token()
@@ -954,14 +965,13 @@ fn run(
                         proverb_syntax::Kind::FnItem | proverb_syntax::Kind::TypeItem
                     )
             })
-        }) || decl.child(proverb_syntax::Kind::Bounds).is_some()
-        {
+        }) {
             diags.push((
                 tr.file,
                 codes::not_yet(
                     decl.span(),
                     "declared here",
-                    "logical trait members other than functions, or supertrait bounds",
+                    "trait members other than functions or associated types",
                 ),
             ));
             continue;

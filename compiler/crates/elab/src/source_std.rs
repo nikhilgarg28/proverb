@@ -105,6 +105,11 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
             body_dependencies(body, &mut pending);
         }
     }
+    for (i, implementation) in sigs.impls.iter().enumerate() {
+        if implementation.interface.is_some() && !w.in_std(w.file(implementation.file).module) {
+            pending.push(Dependency::Implementation(ImplId(i as u32)));
+        }
+    }
     let mut shared = false;
     let mut mutable = false;
     for lend in checked
@@ -138,7 +143,18 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
             Dependency::Implementation(id) => {
                 let implementation = &sigs.impls[id.0 as usize];
                 let file = w.file(implementation.file);
-                if !w.in_std(file.module) || !selected.implementations.insert(id) {
+                if !selected.implementations.insert(id) {
+                    continue;
+                }
+                // Core checks every emitted implementation's header. If this
+                // lookup is outside the source query fragment, Core must still
+                // derive the header's prerequisites from the emitted program.
+                if let Ok(dependencies) =
+                    proverb_types::implementation_dependencies(resolved, sigs, id)
+                {
+                    pending.extend(dependencies.into_iter().map(Dependency::Implementation));
+                }
+                if !w.in_std(file.module) {
                     continue;
                 }
                 pending.extend(

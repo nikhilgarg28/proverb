@@ -264,135 +264,144 @@ pub fn check(program: &Program) -> Result<()> {
         }
     }
     for d in &g.impls {
-        if matches!(d.application.receiver, Ty::Param(_)) {
-            return Err(format!(
-                "{}: a general blanket implementation is not permitted",
-                d.name
-            ));
-        }
-        let t = g
-            .traits
+        check_implementation(&mut env, d)?;
+    }
+    Ok(())
+}
+
+/// Check one implementation against its trait in the validated declaration
+/// environment. The source selector can observe the concrete evidence used.
+pub fn check_implementation(env: &mut Environment<'_>, d: &ImplDecl) -> Result<()> {
+    if matches!(d.application.receiver, Ty::Param(_)) {
+        return Err(format!(
+            "{}: a general blanket implementation is not permitted",
+            d.name
+        ));
+    }
+    let t = env
+        .program
+        .generics
+        .traits
+        .iter()
+        .find(|t| t.name == d.application.name)
+        .ok_or_else(|| format!("{}: unknown trait {}", d.name, d.application.name))?;
+    let scope = impl_scope(d);
+    unique(
+        "implementation type parameter",
+        d.parameters.iter().map(|p| p.name.as_str()),
+    )?;
+    unique(
+        "implementation logical parameter",
+        d.indices.iter().map(String::as_str),
+    )?;
+    unique(
+        "associated definition",
+        d.associated.iter().map(|a| a.name.as_str()),
+    )?;
+    unique(
+        "implementation member",
+        d.members.iter().map(|m| m.definition.name.as_str()),
+    )?;
+    env.application_well_formed(&scope, &d.application)?;
+    for b in &d.bounds {
+        env.application_well_formed(&scope, b)?;
+    }
+    let mut subst = Substitution::default();
+    subst
+        .types
+        .insert("Self".into(), d.application.receiver.clone());
+    subst.types.extend(
+        t.parameters
             .iter()
-            .find(|t| t.name == d.application.name)
-            .ok_or_else(|| format!("{}: unknown trait {}", d.name, d.application.name))?;
-        let scope = impl_scope(d);
-        unique(
-            "implementation type parameter",
-            d.parameters.iter().map(|p| p.name.as_str()),
-        )?;
-        unique(
-            "implementation logical parameter",
-            d.indices.iter().map(String::as_str),
-        )?;
-        unique(
-            "associated definition",
-            d.associated.iter().map(|a| a.name.as_str()),
-        )?;
-        unique(
-            "implementation member",
-            d.members.iter().map(|m| m.definition.name.as_str()),
-        )?;
-        env.application_well_formed(&scope, &d.application)?;
-        for b in &d.bounds {
-            env.application_well_formed(&scope, b)?;
-        }
-        let mut subst = Substitution::default();
-        subst
-            .types
-            .insert("Self".into(), d.application.receiver.clone());
-        subst.types.extend(
-            t.parameters
-                .iter()
-                .map(|p| p.name.clone())
-                .zip(d.application.types.clone()),
-        );
-        subst
-            .indices
-            .extend(t.indices.iter().cloned().zip(d.application.indices.clone()));
-        for b in &t.bounds {
-            env.evidence(&scope, &subst.application(b))?;
-        }
-        if d.associated.len() != t.associated.len() {
+            .map(|p| p.name.clone())
+            .zip(d.application.types.clone()),
+    );
+    subst
+        .indices
+        .extend(t.indices.iter().cloned().zip(d.application.indices.clone()));
+    for b in &t.bounds {
+        env.evidence(&scope, &subst.application(b))?;
+    }
+    if d.associated.len() != t.associated.len() {
+        return Err(format!(
+            "{}: associated definitions do not match the trait",
+            d.name
+        ));
+    }
+    for a in &t.associated {
+        let value = d
+            .associated
+            .iter()
+            .find(|v| v.name == a.name)
+            .ok_or_else(|| format!("{}: missing associated definition {}", d.name, a.name))?;
+        if value.indices.len() != a.indices.len() {
             return Err(format!(
-                "{}: associated definitions do not match the trait",
+                "{}::{}: wrong logical parameter count",
+                d.name, a.name
+            ));
+        }
+        unique(
+            "associated logical parameter",
+            d.indices.iter().chain(&value.indices).map(String::as_str),
+        )?;
+        env.well_formed(&scope, &value.value)?;
+        if a.copy || a.discard {
+            let c = env.classes(&scope, &value.value)?;
+            if a.copy && !c.copy {
+                return Err(format!("{}::{}: Copy is required", d.name, a.name));
+            }
+            if a.discard && !c.discard {
+                return Err(format!("{}::{}: Discard is required", d.name, a.name));
+            }
+        }
+        let own: Vec<_> = value.indices.iter().cloned().map(Term::Var).collect();
+        let projection = Ty::Assoc(
+            t.name.clone(),
+            Box::new(d.application.receiver.clone()),
+            d.application.types.clone(),
+            d.application.indices.clone(),
+            a.name.clone(),
+            own.clone(),
+        );
+        let mut subst = subst.clone();
+        subst.indices.extend(a.indices.iter().cloned().zip(own));
+        for b in &a.bounds {
+            let mut b = subst.application(b);
+            b.receiver = replace_type(&b.receiver, &projection, &value.value);
+            b.types = b
+                .types
+                .iter()
+                .map(|t| replace_type(t, &projection, &value.value))
+                .collect();
+            env.evidence(&scope, &b)?;
+        }
+    }
+    for m in &d.members {
+        member(env, &scope, m)?;
+        let expected = t
+            .members
+            .iter()
+            .find(|e| e.definition.name == m.definition.name)
+            .ok_or_else(|| format!("{}: unknown trait member {}", d.name, m.definition.name))?;
+        exact_signature(env, &scope, &member_at(t, &d.application, expected), m)?;
+        if m.definition.body.is_none() {
+            return Err(format!(
+                "{}: an implementation member needs a checked body",
                 d.name
             ));
         }
-        for a in &t.associated {
-            let value = d
-                .associated
-                .iter()
-                .find(|v| v.name == a.name)
-                .ok_or_else(|| format!("{}: missing associated definition {}", d.name, a.name))?;
-            if value.indices.len() != a.indices.len() {
-                return Err(format!(
-                    "{}::{}: wrong logical parameter count",
-                    d.name, a.name
-                ));
-            }
-            unique(
-                "associated logical parameter",
-                d.indices.iter().chain(&value.indices).map(String::as_str),
-            )?;
-            env.well_formed(&scope, &value.value)?;
-            if a.copy || a.discard {
-                let c = env.classes(&scope, &value.value)?;
-                if a.copy && !c.copy {
-                    return Err(format!("{}::{}: Copy is required", d.name, a.name));
-                }
-                if a.discard && !c.discard {
-                    return Err(format!("{}::{}: Discard is required", d.name, a.name));
-                }
-            }
-            let own: Vec<_> = value.indices.iter().cloned().map(Term::Var).collect();
-            let projection = Ty::Assoc(
-                t.name.clone(),
-                Box::new(d.application.receiver.clone()),
-                d.application.types.clone(),
-                d.application.indices.clone(),
-                a.name.clone(),
-                own.clone(),
-            );
-            let mut subst = subst.clone();
-            subst.indices.extend(a.indices.iter().cloned().zip(own));
-            for b in &a.bounds {
-                let mut b = subst.application(b);
-                b.receiver = replace_type(&b.receiver, &projection, &value.value);
-                b.types = b
-                    .types
-                    .iter()
-                    .map(|t| replace_type(t, &projection, &value.value))
-                    .collect();
-                env.evidence(&scope, &b)?;
-            }
-        }
-        for m in &d.members {
-            member(&mut env, &scope, m)?;
-            let expected = t
+    }
+    for m in &t.members {
+        if m.definition.body.is_none()
+            && !d
                 .members
                 .iter()
-                .find(|e| e.definition.name == m.definition.name)
-                .ok_or_else(|| format!("{}: unknown trait member {}", d.name, m.definition.name))?;
-            exact_signature(&mut env, &scope, &member_at(t, &d.application, expected), m)?;
-            if m.definition.body.is_none() {
-                return Err(format!(
-                    "{}: an implementation member needs a checked body",
-                    d.name
-                ));
-            }
-        }
-        for m in &t.members {
-            if m.definition.body.is_none()
-                && !d
-                    .members
-                    .iter()
-                    .any(|a| a.definition.name == m.definition.name)
-            {
-                return Err(format!(
-                    "{}: missing required member {}",
-                    d.name, m.definition.name
-                ));
-            }
+                .any(|a| a.definition.name == m.definition.name)
+        {
+            return Err(format!(
+                "{}: missing required member {}",
+                d.name, m.definition.name
+            ));
         }
     }
     Ok(())

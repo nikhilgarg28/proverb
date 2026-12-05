@@ -1,0 +1,7 @@
+error[P0203]: the qualified method `raw` has no unique declared trait evidence
+ --> app/main.prvb:5:56
+  |
+5 | fn invalid<T: Read>(n: u32) -> u32 { <T as Raw<bool>>::raw(n) }
+  |                                                        ^^^ method is unavailable
+help: declare the required trait bound or provide its unique implementation
+
