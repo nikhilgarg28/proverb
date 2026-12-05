@@ -1,7 +1,23 @@
 //! Payload binders and selected-constructor equations from the real declaration.
 //! Neither source metadata nor a candidate certificate chooses the arm facts.
 use super::*;
-use crate::{Arm, Program};
+use crate::{Arm, Place, Program};
+use std::borrow::Cow;
+
+/// The model of a borrowed place is observed at the dispatch. This read
+/// introduces neither a runtime copy nor a payload place in the arm.
+pub(super) enum Subject<'a> {
+    Value(&'a Operand),
+    Place(&'a Place),
+}
+impl<'a> Subject<'a> {
+    pub(super) fn observation(&self) -> Cow<'a, Operand> {
+        match self {
+            Self::Value(o) => Cow::Borrowed(o),
+            Self::Place(p) => Cow::Owned(Operand::Copy((*p).clone())),
+        }
+    }
+}
 
 pub(super) struct Branch<'a> {
     pub index: usize,
@@ -17,6 +33,7 @@ pub(super) fn derive<'a>(
     ty: &Ty,
     value: &Term,
     arms: &'a [Arm],
+    subject: &Subject<'_>,
 ) -> Result<Vec<Branch<'a>>> {
     let (shape, variants) = crate::runtime_model::enum_model(program, models, ty)?;
     let tags = arms
@@ -36,7 +53,12 @@ pub(super) fn derive<'a>(
                 .enumerate()
                 .find(|(_, arm)| arm.variant == tag)
                 .ok_or("typed enum match: missing declared variant")?;
-            if arm.binds.len() != fields.len()
+            let expected_names = if matches!(subject, Subject::Place(_)) {
+                0
+            } else {
+                fields.len()
+            };
+            if arm.binds.len() != expected_names
                 || arm
                     .binds
                     .iter()

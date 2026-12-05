@@ -659,9 +659,26 @@ impl Derivation<'_> {
                     trace,
                 );
             }
+            Stmt::CasePlace(_, place, arms) => {
+                return self.enum_branches::<TRACE>(
+                    locals,
+                    inputs,
+                    enum_branches::Subject::Place(place),
+                    arms,
+                    rest,
+                    trace,
+                );
+            }
             Stmt::CaseE(test, arms) => {
                 if self.operand_type(locals, test)? != Ty::Bool {
-                    return self.enum_branches::<TRACE>(locals, inputs, test, arms, rest, trace);
+                    return self.enum_branches::<TRACE>(
+                        locals,
+                        inputs,
+                        enum_branches::Subject::Value(test),
+                        arms,
+                        rest,
+                        trace,
+                    );
                 }
                 let yes = arms.iter().enumerate().find(|(_, a)| a.variant == "true");
                 let no = arms.iter().enumerate().find(|(_, a)| a.variant == "false");
@@ -698,7 +715,7 @@ impl Derivation<'_> {
         &self,
         locals: &Locals,
         inputs: &[Term],
-        test: &Operand,
+        subject: enum_branches::Subject<'_>,
         arms: &[crate::Arm],
         rest: &[&Stmt],
         mut trace: Option<&mut plan::Trace>,
@@ -707,9 +724,16 @@ impl Derivation<'_> {
             .declarations
             .program
             .ok_or("typed enum match: missing declarations")?;
-        let ty = self.operand_type(locals, test)?;
-        let branches =
-            enum_branches::derive(program, &self.models, &ty, &self.value(locals, test)?, arms)?;
+        let test = subject.observation();
+        let ty = self.operand_type(locals, &test)?;
+        let branches = enum_branches::derive(
+            program,
+            &self.models,
+            &ty,
+            &self.value(locals, &test)?,
+            arms,
+            &subject,
+        )?;
         let mut goals = Vec::new();
         let mut traces = Vec::new();
         for branch in branches {
@@ -729,36 +753,35 @@ impl Derivation<'_> {
             } else {
                 None
             };
-            for ((name, ty), domain) in branch
-                .arm
-                .binds
-                .iter()
-                .zip(&branch.types)
-                .zip(&branch.domains)
-            {
+            for (index, (ty, domain)) in branch.types.iter().zip(&branch.domains).enumerate() {
+                let name = branch.arm.binds.get(index);
                 next = next.shifted()?;
                 locals = shifted(&locals)?;
                 inputs = inputs
                     .iter()
                     .map(|term| shift(term, 0))
                     .collect::<Result<_>>()?;
-                locals.insert(
-                    name.clone(),
-                    Local {
-                        ty: ty.clone(),
-                        value: Some(Term::Bound { index: 0 }),
-                    },
-                );
+                if let Some(name) = name {
+                    locals.insert(
+                        name.clone(),
+                        Local {
+                            ty: ty.clone(),
+                            value: Some(Term::Bound { index: 0 }),
+                        },
+                    );
+                }
                 if let Some(child) = &mut child {
                     child.intro(
                         domain.clone(),
                         control::Origin::EnumPayload {
                             variant: branch.arm.variant.clone(),
-                            name: name.clone(),
+                            name: name.cloned(),
                             ty: ty.clone(),
                         },
                     );
-                    child.bind(name);
+                    if let Some(name) = name {
+                        child.bind(name);
+                    }
                 }
             }
             if let Some(child) = &mut child {

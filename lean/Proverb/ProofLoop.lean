@@ -150,6 +150,7 @@ private def effects : Stmt → Except String Effects
       if exit == .normal then
         paths := mergeEffects paths (second.map fun (e,more) => (e,(names ++ more).eraseDups))
     return paths
+  | .casePlace _ _ arms => armEffects arms
   | .caseE operand arms => do
     let branches ← armEffects arms
     let used ← consumed operand
@@ -454,15 +455,16 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
     unless (← state.operandType operand program) == state.resultType do
       throw "proof loop: return has the wrong runtime type"
     TypedPostcondition.returnGoal program state.models state.types state.locals state.finalNames inputs post operand
-  | .caseE operand arms :: rest => do
+  | subject@(.caseE ..) :: rest | subject@(.casePlace ..) :: rest => do
+    let some (operand,arms,borrowed) := EnumBranch.observation subject | throw "typed loop: missing case"
     let ty ← state.operandType operand program
-    if ty != .bool then
-      let branches ← EnumBranch.derive program state.models ty (← state.read operand program) arms
+    if borrowed || ty != .bool then
+      let branches ← EnumBranch.derive program state.models ty (← state.read operand program) arms borrowed
       let consumed ← state.consume operand program
       let goals ← branches.mapM fun branch => do
         unless branch.names.all (fun name => (state.types.lookup name).isNone) do
           throw "proof loop: payload binding shadows an existing place"
-        let count := branch.names.length+1
+        let count := branch.domains.length+1
         let next := consumed.shift count
         let next := {next with
           types := next.types ++ branch.names.zip branch.types
