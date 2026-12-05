@@ -17,3 +17,12 @@ The owner proposed the local assumption operation. The open policy question is w
 ### 2026-12-05, proposed during the compiler foundations work
 
 Keep this question with the tracked trusted-bodies work. A numbered RFC and explicit trust authorization precede admission of source assumptions in the compiler.
+
+### 2026-12-05, dependency authorization alternatives
+
+For a build with the dependency path `app → sensors → board_hal`, suppose only `board_hal::read_adc` uses `let h: @(raw < 4096) = assume!(_);`. The function declares a trusted reason that the board configures the ADC for 12-bit readings. Both alternatives check the executable body, erase the proof and report the package, function, reason, proposition and source location.
+
+- Under root package opt-in, the application explicitly allows `board_hal` to introduce assumptions. Calling a trusted dependency does not itself make `sensors` an assumption author. If `sensors` later adds an assumption of its own, a new approval is required. An added assumption within an approved package appears in the report under that package's existing approval.
+- Under declaration-based authorization, the dependency author's explicit trusted annotation authorizes the assumption. Adding an assumption in either package changes the report and requires no consumer manifest edit.
+
+The suggested manifest spelling `[trust]` with `allow_assumptions_from = ["board_hal"]` is illustrative. The owner requested examples before choosing a policy.
