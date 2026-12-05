@@ -1,5 +1,13 @@
-// Iteration (`gen.std`, `ops.for`).
-//
-// Still to be written here: `Iterator`, `Iterate`, `IterateMut` and
-// `Consume`. Until then the compiler finds these names here with no
-// declaration (`issues/compiler-reads-std.md`).
+// An iterator states the permission required to take a step.
+use std::option::Option;
+
+pub trait Iterator {
+    type Item;
+    type Needs;
+    fn next(&mut self) -> Option<Self::Item> needs(&Self::Needs);
+}
+
+pub trait Consume {
+    type IntoIter: Iterator;
+    fn into_iter(self) -> Self::IntoIter;
+}
