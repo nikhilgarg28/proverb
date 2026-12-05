@@ -16,6 +16,7 @@ fn program() -> Program {
         fns: vec![FnDecl {
             trusted: None,
             intrinsic: None,
+            resource_step: false,
             lresults: vec![],
             ret_mode: Mode::Val,
             typed_postcondition: None,

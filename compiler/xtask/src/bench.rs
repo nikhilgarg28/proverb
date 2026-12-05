@@ -291,6 +291,7 @@ fn generate(spec: &Spec) -> Program {
         prog.fns.push(FnDecl {
             trusted: None,
             intrinsic: None,
+            resource_step: false,
             lresults: Vec::new(),
             ret_mode: proverb_core::Mode::Val,
             typed_postcondition: None,

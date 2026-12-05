@@ -253,3 +253,19 @@ Its introduction requires a source resource-step path. The owned model
 also awaits source elaboration, including ordinary permission transfers. General
 `final(r)` reasoning about mutable references still needs the live
 referent model and its transfer through calls.
+
+### 2026-12-05, erased source steps that borrow Alive
+
+A source `logic fn` with a borrowed `Alive(k)` requirement can call
+another such step and can be called from runtime code. The caller fixes
+the lifetime before the same exact-type lookup used for shared access.
+Elaboration emits an explicitly declared resource step. Core checks
+its effects and rejects ordinary calls in a step, resource steps used as
+ordinary calls, and cycles in this erased fragment. The step has no
+runtime call. Pure logic rejects its use as a term with P0230. A pinned
+scope token still transfers by value only to that scope's exit.
+
+This fragment supports borrowed input and no output permissions. Source
+End still needs checked linear inputs and the bridge to a returned typed
+proof. Source Token operations, general permission signatures and
+reclaiming the executable owned loan remain open.

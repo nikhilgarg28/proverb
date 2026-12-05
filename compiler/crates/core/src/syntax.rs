@@ -381,6 +381,8 @@ pub struct FnDecl {
     pub trusted: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intrinsic: Option<Intrinsic>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resource_step: bool,
     #[serde(default, skip_serializing_if = "Linkage::is_internal")]
     pub linkage: Linkage,
     pub params: Vec<Param>,

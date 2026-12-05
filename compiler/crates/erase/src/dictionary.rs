@@ -1306,6 +1306,7 @@ impl<'p> Builder<'p> {
                 let helper = c::FnDecl {
                     trusted: None,
                     intrinsic: None,
+                    resource_step: false,
                     name: self.layouts.fresh(),
                     linkage: c::Linkage::Internal,
                     params,

@@ -607,6 +607,22 @@ pub(crate) fn function(
     let member = f.trait_owner.is_some()
         || f.owner
             .is_some_and(|i| checked.sigs.impls[i.0 as usize].interface.is_some());
+    if f.resource_step
+        && (f.owner.is_some()
+            || f.trait_owner.is_some()
+            || !f.params.is_empty()
+            || !f.logical_results.is_empty()
+            || !f.bounds.is_empty()
+            || f.generics.iter().any(|g| g.opaque_index.is_none())
+            || decl.child(K::Gives).is_some()
+            || !names.borrowed_lifetime_needs.contains_key(&id))
+    {
+        return Err(ny(
+            decl.span(),
+            "this resource step",
+            "a resource step other than a unit function borrowing Alive",
+        ));
+    }
     if f.generics
         .iter()
         .any(|p| p.kind != GenericKind::Type && (member || p.opaque_index.is_none()))
@@ -842,6 +858,7 @@ pub(crate) fn function(
     let definition = FnDecl {
         trusted,
         intrinsic,
+        resource_step: f.resource_step,
         lresults: crate::logical_parameters(&f.logical_results),
         ret_mode: core_mode(f.ret_mode),
         typed_postcondition: None,
@@ -2502,6 +2519,22 @@ impl<'a> Lw<'a> {
             )
         })?;
         self.check_std_source(fid, callee.span())?;
+        if f.resource_step {
+            let permissions = self.lifetime_arguments(fid, e)?;
+            self.emit(Stmt::Step(
+                self.tys.names.fns[&fid].clone(),
+                permissions,
+                Vec::new(),
+            ));
+            return Ok(RVal::Use(Operand::Unit));
+        }
+        if self.checked.sigs.fns[self.current.0 as usize].resource_step {
+            return Err(ny(
+                e.span(),
+                "this runtime call",
+                "a runtime call inside a resource step",
+            ));
+        }
         let modes = Self::modes_of(f);
         let args = self.args(e, &modes)?;
         let permissions = self.lifetime_arguments(fid, e)?;

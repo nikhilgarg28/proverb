@@ -211,6 +211,7 @@ def fnDecl (f : FnDecl) : String := jobj ([
   ("body", jopt (f.body.map stmt))] ++
   (f.trusted.toList.map fun reason => ("trusted",jstr reason)) ++
   (f.intrinsic.toList.map fun binding => ("intrinsic",intrinsic binding)) ++
+  (if f.resourceStep then [("resource_step","true")] else []) ++
   (if f.lresults.isEmpty then [] else [("lresults", strs f.lresults)]) ++
   (if f.retMode == .val then [] else [("ret_mode", mode f.retMode)]) ++
   (f.typedPostcondition.toList.map fun p => ("typed_postcondition", jobj ([

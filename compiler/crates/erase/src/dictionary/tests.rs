@@ -13,6 +13,7 @@ fn redeclaration(second: c::Ty, end_first: bool) -> (c::Program, c::FnDecl) {
     let f = c::FnDecl {
         trusted: None,
         intrinsic: None,
+        resource_step: false,
         name: "reuse".into(),
         linkage: Default::default(),
         params: vec![],

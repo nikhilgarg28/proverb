@@ -811,7 +811,7 @@ def scopeTests : List Test := [
 /-- A struct with a field that holds a lifetime's token. -/
 def stashDecl : StructDecl := { name := "Stash", fields := [("a", .perm "Alive" (tv "k"))] }
 
-def consumeStep : FnDecl := { name := "spend", trusted := some "test primitive consumes its declared permission", lparams := ["k"], needs := [⟨"t", .val, .perm "Alive" (tv "k")⟩] }
+def consumeStep : FnDecl := { name := "spend", resourceStep := true, trusted := some "test primitive consumes its declared permission", lparams := ["k"], needs := [⟨"t", .val, .perm "Alive" (tv "k")⟩] }
 
 /-- `fn f(p: &mut Pair) needs(@(p.a === 1))`, with `body` after a bump of `p.a`. -/
 def staleFn (after : List Stmt) : FnDecl := {

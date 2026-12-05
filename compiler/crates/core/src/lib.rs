@@ -16,6 +16,7 @@ pub mod ir;
 pub mod linear;
 pub mod logical_witness;
 pub mod proof_kernel;
+mod resource_steps;
 pub mod runtime_model;
 pub mod search;
 pub mod source_fact_scope;

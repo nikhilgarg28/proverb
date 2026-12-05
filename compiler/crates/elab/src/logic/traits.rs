@@ -717,7 +717,7 @@ impl Traits {
 
         for (index, f) in checked.sigs.fns.iter().enumerate() {
             let fid = FnId(index as u32);
-            if !f.logic || !names.fns.contains_key(&fid) {
+            if !f.logic || f.resource_step || !names.fns.contains_key(&fid) {
                 continue;
             }
             let file = resolved.world.file(f.file);
