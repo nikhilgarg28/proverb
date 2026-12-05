@@ -179,3 +179,15 @@ The independent mathematical integer model exercises these contracts at
 their contracts or runtime bodies: generic core, proof checking, intrinsic
 dispatch and RFC 0003 conversion declarations/calls remain prerequisites.
 The wider library gaps and this issue remain open.
+
+### 2026-12-05, `std::mem` begins
+
+`std::mem` declares `replace` and `swap` as ordinary functions: a `&mut`
+place is moved out of and given a value again. Their names leave the
+provisional list. Their bodies run when the contracts are removed; with the
+contracts, a call is rejected because a typed contract with `&mut`
+parameters is not translated yet. The memory permissions and trusted
+primitives (`PointsTo`, `init`, `take`, `cell_ref`, ...) are not written:
+they need the type of a fraction (question 2 above), a decision on how a
+permission's state is declared before `Token` is lowered, and a compiler
+binding for each trusted primitive (`mod.std.trusted`).

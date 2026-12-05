@@ -40,6 +40,13 @@ app/main.prvb:
   83:9 neg: i8
 std/lifetime/lifetime.prvb:
   25:16 self: Ref<k, T>
+std/mem/mem.prvb:
+  20:29 dest: T, held by `&mut`
+  20:43 value: T
+  23:9 old: T
+  29:26 a: T, held by `&mut`
+  29:37 b: T, held by `&mut`
+  32:9 x: T
 std/option/option.prvb:
   33:12 self: Option<T>, held by `&`
   33:18 other: Option<T>, held by `&`
