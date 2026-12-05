@@ -727,6 +727,8 @@ inductive Stmt where
   /-- `case o of { V(x..) => s | .. }`, on an enum or a `bool` (arms
   `true` and `false`) -/
   | caseE (o : Operand) (arms : Arms)
+  /-- Dispatch on the discriminator of a borrowed enum. Arms do not bind payloads. -/
+  | casePlace (mode : Mode) (place : Place) (arms : Arms)
   | loop (l : String) (body : Stmt)
   | brk (l : String)
   | cont (l : String)

@@ -99,7 +99,7 @@ end
 
 mutual
 private def validate (active : List Nat) : Code → Chk Unit
-  | .leaf (.seq ..) | .leaf (.caseE ..) | .leaf (.loop ..) =>
+  | .leaf (.seq ..) | .leaf (.caseE ..) | .leaf (.casePlace ..) | .leaf (.loop ..) =>
       err "source fact scope: a leaf hides nested control"
   | .leaf _ | .assertion _ => pure ()
   | .seq a b => do validate active a; validate active b

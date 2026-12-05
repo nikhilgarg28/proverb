@@ -404,6 +404,10 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
             | some ([], body) => exec prog n body st
             | _ => stuck s!"no arm for {b}"
         | _ => stuck "branch on a value that is not a tag"
+    | .casePlace _ p arms => do
+        let .enum variant _ ← readPlace st p | stuck "borrowed case on a non-enum"
+        let some ([], body) := findArm arms variant | stuck s!"no tag-only arm for {variant}"
+        exec prog n body st
     | .loop l body => do
         match ← exec prog n body st with
         | (.next, st1) => exec prog n (.loop l body) st1
