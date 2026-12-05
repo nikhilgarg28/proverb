@@ -1934,14 +1934,14 @@ impl<'w> R<'w> {
     fn function(&mut self, n: Node<'w>) {
         let in_c_import = self.c_import == Some(n.index());
         let trust_marker = n.child(Kind::TrustedNote);
-        if let Some(note) = trust_marker
-            && (in_c_import || self.w.in_std(self.f.module) || n.child(Kind::Block).is_none())
-        {
+        if let Some(note) = trust_marker {
+            let in_std = self.w.in_std(self.f.module);
+            let has_body = n.child(Kind::Block).is_some();
             let err = if in_c_import && n.child(Kind::Logic).is_some() {
                 Some("a trusted C import must declare a runtime function")
-            } else if !in_c_import && !self.w.in_std(self.f.module) {
+            } else if !in_c_import && !in_std && !has_body {
                 Some("a trusted declaration outside a C import is allowed only in `std`")
-            } else if n.child(Kind::Block).is_some() {
+            } else if in_std && has_body {
                 Some("a trusted declaration ends in `;` and cannot have a body")
             } else if !note
                 .child(Kind::Str)
