@@ -22,6 +22,7 @@ Aliases: b = build, c = check, r = run.
   --types                     print local types while checking source
   --timings                   print compiler stage timings to stderr
   --timings-json <path>        write a machine-readable compiler timing report
+  --trust-report <path>        write assumptions from admitted Core as JSON
   --json                      render compiler diagnostics as JSON
   -h, --help                  show this help
 
@@ -99,6 +100,7 @@ pub struct Options {
     pub types: bool,
     pub timings: bool,
     pub timings_json: Option<PathBuf>,
+    pub trust_report: Option<PathBuf>,
     pub json: bool,
 }
 impl Options {
@@ -129,6 +131,7 @@ impl Options {
             types: false,
             timings: false,
             timings_json: None,
+            trust_report: None,
             json: false,
         };
         let mut backend = None;
@@ -202,6 +205,7 @@ impl Options {
                         .map_err(|_| "--threads needs a nonnegative integer")?
                 }
                 "--timings-json" => result.timings_json = Some(value()?.into()),
+                "--trust-report" => result.trust_report = Some(value()?.into()),
                 "--core" => result.core = true,
                 "--executable" => result.executable_check = true,
                 "--types" => result.types = true,

@@ -2,10 +2,33 @@
 //
 use std::class::{Copy, Logical};
 use std::logical::Nat;
+use std::mem::Ptr;
 
 // The key's representation is private. Freshness belongs to the rule New.
 #[derive(Logical, Copy)]
 pub struct Lifetime { key: Nat }
 
-// Remaining declarations: Ref, RefMut, Lent, Scope, Alive, Dead and the
+#[derive(Copy)]
+pub struct Ref<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
+
+// A sealed view of the exclusive Token contribution for this lifetime.
+pub perm Alive(k: Lifetime);
+
+trusted "Read copies the referent while its lifetime is alive"
+fn read<k: Lifetime, T: Copy>(r: Ref<k, T>) -> T
+    needs(&Alive(k));
+
+impl<k: Lifetime, T: Copy> Ref<k, T> {
+    pub fn get(self) -> T needs(&Alive(k)) { read(self) }
+}
+
+// Compiler-selected runtime bindings for the shared, held lending rule.
+trusted "Lend held borrows the place and supplies a fresh lifetime"
+fn begin_shared<T: ?Discard>(place: &T) -> (key: Lifetime, reference: Ref<key, T>)
+    gives(alive: Alive(key));
+
+trusted "End consumes the capability before the place is released"
+fn end_shared<k: Lifetime, T: ?Discard>(place: &T) needs(alive: Alive(k));
+
+// Remaining declarations: RefMut, Lent, Scope, Dead and the
 // rules of life.rules.

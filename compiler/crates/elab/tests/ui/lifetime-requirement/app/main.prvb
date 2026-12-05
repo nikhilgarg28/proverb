@@ -1,0 +1,7 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn wrong<j: Lifetime, k: Lifetime>(r: Ref<k, u32>)
+    -> u32 needs(&Alive(j))
+{
+    r.get()
+}

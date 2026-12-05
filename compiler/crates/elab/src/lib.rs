@@ -19,11 +19,12 @@ pub mod codes;
 mod logic;
 pub mod logical_access;
 mod lower;
+mod permissions;
 mod source_std;
 
 use proverb_core::{EnumDecl, Linkage, Program, StructDecl};
 use proverb_resolve::{FileId, ItemId, Resolved};
-use proverb_syntax::{Diagnostic, Source};
+use proverb_syntax::{Diagnostic, Kind as SyntaxKind, Source};
 use proverb_types::ty::FastMap;
 use proverb_types::{AdtKind, Checked, FnId, Kind};
 
@@ -70,6 +71,10 @@ pub(crate) struct Names {
     items: HashMap<ItemId, String>,
     fns: HashMap<FnId, String>,
     logical_types: HashMap<ItemId, String>,
+    borrowed_lifetime_needs: HashMap<FnId, Vec<proverb_core::Param>>,
+    lifetime_gives: HashMap<FnId, Vec<proverb_core::Param>>,
+    lifetime_bindings: HashMap<FnId, proverb_core::Intrinsic>,
+    shared_scope: Option<(FnId, FnId)>,
 }
 
 /// The core name of a declaration; `modules` holds each module's path,
@@ -122,6 +127,7 @@ pub(crate) fn pending_bounds(
     file: FileId,
     decl: proverb_syntax::Node<'_>,
     traits: bool,
+    generics: &[proverb_types::Generic],
 ) -> Option<proverb_syntax::Span> {
     use proverb_resolve::Def;
     use proverb_syntax::Kind as K;
@@ -134,6 +140,13 @@ pub(crate) fn pending_bounds(
         decl.child(K::Generics)?.children().collect::<Vec<_>>()
     };
     for p in parameters {
+        if p.child(K::Ident).is_some_and(|name| {
+            generics
+                .iter()
+                .any(|g| g.decl == name.index() && g.opaque_index.is_some())
+        }) {
+            continue;
+        }
         if let Some(bounds) = p.child(K::Bounds) {
             for b in bounds.children().filter(|b| b.kind() == K::Bound) {
                 let last = b
@@ -178,11 +191,19 @@ pub(crate) fn pending_bounds(
 
 fn generic_parameters(ps: &[proverb_types::Generic]) -> Vec<proverb_core::syntax::TypeParameter> {
     ps.iter()
+        .filter(|p| p.kind == proverb_types::GenericKind::Type)
         .map(|p| proverb_core::syntax::TypeParameter {
             name: p.name.clone(),
             copy: p.copy,
             discard: !p.maybe_linear,
         })
+        .collect()
+}
+
+fn logical_parameters(ps: &[proverb_types::Generic]) -> Vec<String> {
+    ps.iter()
+        .filter(|p| p.opaque_index.is_some())
+        .map(|p| p.name.clone())
         .collect()
 }
 
@@ -196,25 +217,27 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         items: HashMap::default(),
         fns: HashMap::default(),
         logical_types: HashMap::default(),
+        borrowed_lifetime_needs: HashMap::default(),
+        lifetime_gives: HashMap::default(),
+        lifetime_bindings: HashMap::default(),
+        shared_scope: None,
     };
     let modules: Vec<String> = resolved.world.modules.iter().map(|m| m.shown()).collect();
     // the standard library is declared, and translated only where it is
     // written (`mod.std.pending`)
     let in_std = |file: FileId| resolved.world.in_std(resolved.world.file(file).module);
-    let source_std = source_std::select(resolved, sigs);
+    let source_std = source_std::select(resolved, checked);
     let emit_function = |i: usize| !in_std(sigs.fns[i].file) || source_std.functions[i];
     let mut adts: Vec<(&ItemId, &proverb_types::AdtSig)> = sigs.adts.iter().collect();
     adts.sort_by_key(|(id, _)| id.0);
     let mut logical_definitions = Vec::new();
     for (id, adt) in &adts {
-        if (!in_std(adt.file) || source_std.logical_types.contains(id))
-            && let Some(definition) = logic::opaque_type(resolved, adt)
-        {
-            names.logical_types.insert(**id, definition.name.clone());
-            logical_definitions.push(definition);
+        if in_std(adt.file) && !source_std.types.contains(id) {
             continue;
         }
-        if in_std(adt.file) {
+        if let Some(definition) = logic::opaque_type(resolved, adt) {
+            names.logical_types.insert(**id, definition.name.clone());
+            logical_definitions.push(definition);
             continue;
         }
         names
@@ -230,6 +253,37 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     for (i, f) in sigs.fns.iter().enumerate() {
         if !emit_function(i) {
             continue;
+        }
+        let id = FnId(i as u32);
+        use proverb_core::Intrinsic;
+        let intrinsic = item_of_fn.get(&id).and_then(|item| {
+            [
+                ("read", Intrinsic::ReadSharedRef),
+                ("begin_shared", Intrinsic::BeginSharedLifetime),
+                ("end_shared", Intrinsic::EndSharedLifetime),
+            ]
+            .into_iter()
+            .find_map(|(name, binding)| {
+                resolved
+                    .world
+                    .is_std_item(*item, "lifetime", name)
+                    .then_some(binding)
+            })
+        });
+        if let Some(binding) = intrinsic {
+            names.lifetime_bindings.insert(id, binding);
+        }
+        for (clause, entries) in [
+            (SyntaxKind::Needs, &mut names.borrowed_lifetime_needs),
+            (SyntaxKind::Gives, &mut names.lifetime_gives),
+        ] {
+            match permissions::contract(resolved, f, clause, intrinsic) {
+                Ok(values) if !values.is_empty() => {
+                    entries.insert(id, values);
+                }
+                Ok(_) => {}
+                Err(diagnostic) => diags.push((f.file, *diagnostic)),
+            }
         }
         let name = if let Some(tr) = f.trait_owner {
             format!("{}::{}", item_name(resolved, &modules, tr), f.name)
@@ -256,23 +310,40 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                 ),
             }
         };
-        names.fns.insert(FnId(i as u32), name);
+        names.fns.insert(id, name);
     }
+
+    let binding = |wanted| {
+        names
+            .lifetime_bindings
+            .iter()
+            .find_map(|(id, role)| (*role == wanted).then_some(*id))
+    };
+    names.shared_scope = binding(proverb_core::Intrinsic::BeginSharedLifetime)
+        .zip(binding(proverb_core::Intrinsic::EndSharedLifetime));
 
     let mut program = Program {
         logical_definitions,
         generics: Default::default(),
         target: Some(checked.sigs.target),
-        scopes: Vec::new(),
+        scopes: names
+            .shared_scope
+            .into_iter()
+            .map(|(enter, exit)| (names.fns[&enter].clone(), names.fns[&exit].clone()))
+            .collect(),
         statics: Vec::new(),
         type_exports: Vec::new(),
         structs: Vec::new(),
         enums: Vec::new(),
-        perms: Vec::new(),
+        perms: if names.borrowed_lifetime_needs.is_empty() {
+            Vec::new()
+        } else {
+            vec![(permissions::TOKEN.into(), true)]
+        },
         fns: Vec::new(),
     };
     for (id, adt) in adts {
-        if in_std(adt.file) || names.logical_types.contains_key(id) {
+        if !names.items.contains_key(id) {
             continue;
         }
         let lw = lower::Types {
@@ -285,14 +356,14 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         if adt
             .generics
             .iter()
-            .any(|p| p.kind != proverb_types::GenericKind::Type)
+            .any(|p| p.kind != proverb_types::GenericKind::Type && p.opaque_index.is_none())
         {
             diags.push((
                 adt.file,
                 codes::not_yet(
                     at,
                     "a generic type",
-                    "a struct or enum with generic parameters",
+                    "a struct or enum with unsupported value parameters",
                 ),
             ));
             continue;
@@ -301,7 +372,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         let item = resolved.world.item(*id);
         let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
         let linkage = linkage(decl, item.vis, &item.name);
-        if let Some(span) = pending_bounds(resolved, adt.file, decl, false) {
+        if let Some(span) = pending_bounds(resolved, adt.file, decl, false, &adt.generics) {
             diags.push((
                 adt.file,
                 codes::not_yet(
@@ -320,6 +391,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             );
         match adt.kind {
             AdtKind::Struct => {
+                let shared_reference = resolved.world.is_std_item(*id, "lifetime", "Ref");
                 let mut fields = Vec::new();
                 let mut ok = true;
                 for f in adt.fields.iter().filter(|f| f.logical) {
@@ -334,7 +406,12 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                     ok = false;
                 }
                 for f in adt.fields.iter().filter(|f| !f.logical) {
-                    match lw.core_ty(f.ty) {
+                    let ty = if shared_reference {
+                        lw.sealed_ref_field(f.ty)
+                    } else {
+                        lw.core_ty(f.ty)
+                    };
+                    match ty {
                         // Every named field type in an extern layout must itself
                         // opt in. Check the float at its declaring field once,
                         // regardless of how many outer interfaces use the struct.
@@ -366,8 +443,14 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                 if ok {
                     let plain = !adt.not_discard
                         && !drops
-                        && adt.fields.iter().all(|f| f.logical || lw.plain(f.ty));
+                        && (shared_reference
+                            || adt.fields.iter().all(|f| f.logical || lw.plain(f.ty)));
                     let mut definition = StructDecl {
+                        representation: if shared_reference {
+                            proverb_core::syntax::StructRepresentation::SharedReference
+                        } else {
+                            proverb_core::syntax::StructRepresentation::Ordinary
+                        },
                         model_origin: None,
                         linear: adt.not_discard,
                         invariants: Vec::new(),
@@ -386,7 +469,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                             .structs
                             .push(proverb_core::syntax::GenericStructDecl {
                                 parameters: generic_parameters(&adt.generics),
-                                indices: vec![],
+                                indices: logical_parameters(&adt.generics),
                                 bounds: vec![],
                                 definition,
                             });
@@ -440,7 +523,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                             .enums
                             .push(proverb_core::syntax::GenericEnumDecl {
                                 parameters: generic_parameters(&adt.generics),
-                                indices: vec![],
+                                indices: logical_parameters(&adt.generics),
                                 bounds: vec![],
                                 linear: adt.not_discard,
                                 definition,
@@ -525,11 +608,11 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             return None;
         }
         let empty = proverb_types::Body::default();
-        let body = checked
-            .bodies
-            .get(i)
-            .and_then(|b| b.as_ref())
-            .or_else(|| f.trait_owner.map(|_| &empty));
+        let body = checked.bodies.get(i).and_then(|b| b.as_ref()).or_else(|| {
+            let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+            (f.trait_owner.is_some() || decl.child(proverb_syntax::Kind::TrustedNote).is_some())
+                .then_some(&empty)
+        });
         let Some(body) = body else {
             return Some(Err(Box::new(codes::not_yet(
                 f.name_span,
@@ -628,7 +711,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             continue;
         }
         let decl = resolved.world.file(tr.file).parsed.tree.node(tr.node);
-        if let Some(span) = pending_bounds(resolved, tr.file, decl, true) {
+        if let Some(span) = pending_bounds(resolved, tr.file, decl, true, &[]) {
             diags.push((
                 tr.file,
                 codes::not_yet(
@@ -675,6 +758,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             decl: u32::MAX,
             name: "Self".into(),
             kind: proverb_types::GenericKind::Type,
+            opaque_index: None,
             maybe_linear: true,
             copy: false,
             bound_nodes: vec![],
@@ -703,7 +787,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             let source = resolved.world.file(tr.file).parsed.tree.node(a.node);
             if a.indexed
                 || a.value.is_some()
-                || pending_bounds(resolved, tr.file, source, true).is_some()
+                || pending_bounds(resolved, tr.file, source, true, &[]).is_some()
             {
                 diags.push((
                     tr.file,
@@ -772,7 +856,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             ));
             continue;
         }
-        if let Some(span) = pending_bounds(resolved, d.file, decl, true) {
+        if let Some(span) = pending_bounds(resolved, d.file, decl, true, &[]) {
             diags.push((
                 d.file,
                 codes::not_yet(

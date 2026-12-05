@@ -520,6 +520,7 @@ mod tests {
         }];
         p.generics.impls.push(d);
         let definition = |name: &str, field| StructDecl {
+            representation: crate::syntax::StructRepresentation::Ordinary,
             model_origin: None,
             name: name.into(),
             linkage: Linkage::Internal,

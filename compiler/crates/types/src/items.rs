@@ -40,6 +40,8 @@ pub struct Generic {
     pub decl: u32,
     pub name: String,
     pub kind: GenericKind,
+    /// The declaration of an opaque logical index type, through aliases.
+    pub opaque_index: Option<ItemId>,
     /// `T: ?Discard`
     pub maybe_linear: bool,
     /// `T: Copy`
@@ -150,6 +152,8 @@ pub struct FnSig {
     pub visibility_file: FileId,
     /// the generic parameters in scope: an `impl`'s, then the function's
     pub generics: Vec<Generic>,
+    /// Opaque logical results of sealed, trusted std declarations.
+    pub logical_results: Vec<Generic>,
     /// `self`, `&self` or `&mut self`, and the token of `self`
     pub receiver: Option<(Mode, u32)>,
     pub params: Vec<ParamSig>,
@@ -313,6 +317,7 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     pub interner: &'a mut S,
     pub file: FileId,
     pub generics: &'a [Generic],
+    pub scoped_indices: Option<&'a FastMap<u32, (u32, ItemId)>>,
     pub self_ty: Option<Ty>,
     pub trait_context: Option<TraitApplication>,
     pub short_queries: Vec<(FileId, u32)>,
@@ -480,6 +485,57 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .collect(),
             None => Vec::new(),
         }
+    }
+
+    pub(crate) fn index_argument(&mut self, arg: Node<'r>, expected: ItemId) -> Ty {
+        if matches!(arg.kind(), K::PathType | K::PathExpr)
+            && arg.children().filter(|n| n.kind() == K::PathSeg).count() == 1
+            && last_args(arg).is_none()
+            && arg.child(K::ValueArgs).is_none()
+            && let Some(Def::Local(local)) =
+                last_segment(arg).and_then(|name| self.reader.def(self.file, name.index()))
+        {
+            if let Some(&(scope, opaque)) =
+                self.scoped_indices.and_then(|keys| keys.get(&local.decl))
+                && opaque == expected
+            {
+                return self.mk(Kind::ScopedIndex(scope, opaque));
+            }
+            if let Some((i, _)) = self.generics.iter().enumerate().find(|(_, parameter)| {
+                parameter.decl == local.decl && parameter.opaque_index == Some(expected)
+            }) {
+                return self.mk(Kind::Param(i as u32));
+            }
+        }
+        if let Some(Def::Local(local)) =
+            last_segment(arg).and_then(|name| self.reader.def(self.file, name.index()))
+            && let Some(parameter) = self.generics.iter().find(|p| p.decl == local.decl)
+            && parameter.kind == GenericKind::Logical
+            && parameter.opaque_index.is_none()
+            && parameter.bound_nodes.iter().any(|&bound| {
+                let node = self.reader.tree(self.file).node(bound);
+                node.child(K::PathType)
+                    .and_then(last_segment)
+                    .and_then(|n| self.reader.def(self.file, n.index()))
+                    .is_some_and(|d| {
+                        matches!(d, Def::Item(id)
+                        if self.reader.resolved.world.item(id).kind == ItemKind::Struct
+                            && declared_class(self.reader, id).2)
+                    })
+            })
+        {
+            // Fully public logical aggregates still lack a runtime index
+            // representation. Keep the earlier source fragment pending;
+            // an unknown argument cannot construct a checked indexed shape.
+            return self.unknown();
+        }
+        let expected = &self.reader.resolved.world.item(expected).name;
+        self.error(Diagnostic::new(
+            codes::MISMATCH,
+            format!("expected a logical parameter of type `{expected}` as this index"),
+            arg.span(),
+            "this is not a parameter of the required logical type",
+        ))
     }
 
     fn requirements(&mut self, receiver: Ty, nodes: &[u32]) -> Vec<TraitApplication> {
@@ -774,8 +830,27 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 let item = self.reader.resolved.world.item(id);
                 match item.kind {
                     ItemKind::Struct | ItemKind::Enum | ItemKind::Union => {
-                        let args = self.args(n);
-                        let wanted = generics_of(self.reader, id).len();
+                        let parameters = generics_of(self.reader, id);
+                        let args = if parameters.iter().any(|p| p.opaque_index.is_some()) {
+                            last_args(n)
+                                .into_iter()
+                                .flat_map(|l| l.children())
+                                .filter(|c| !c.is_token())
+                                .enumerate()
+                                .map(|(i, arg)| {
+                                    if let Some(expected) =
+                                        parameters.get(i).and_then(|p| p.opaque_index)
+                                    {
+                                        self.index_argument(arg, expected)
+                                    } else {
+                                        self.ty(arg)
+                                    }
+                                })
+                                .collect()
+                        } else {
+                            self.args(n)
+                        };
+                        let wanted = parameters.len();
                         let mut args = args;
                         if args.len() != wanted && !args.is_empty() {
                             let d = Diagnostic::new(
@@ -866,6 +941,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             interner: &mut *self.interner,
             file,
             generics: &generics,
+            scoped_indices: None,
             self_ty: None,
             diags: &mut *self.diags,
             aliases: self.aliases,
@@ -914,6 +990,36 @@ fn logical_bound(reader: &Reader<'_>, mut def: Def) -> bool {
     }
 }
 
+fn opaque_index_type(reader: &Reader<'_>, mut def: Def) -> Option<ItemId> {
+    let mut seen = Vec::new();
+    while let Def::Item(id) = def {
+        if seen.contains(&id) {
+            return None;
+        }
+        seen.push(id);
+        let item = reader.resolved.world.item(id);
+        let decl = reader.tree(item.file).node(item.node);
+        if decl.child(K::Generics).is_some() {
+            return None;
+        }
+        if item.kind == ItemKind::Type {
+            let name = last_segment(decl.child(K::PathType)?)?;
+            def = reader.def(item.file, name.index())?;
+        } else {
+            let private_field = decl
+                .child(K::FieldList)
+                .into_iter()
+                .flat_map(|fs| fs.children())
+                .any(|field| field.kind() == K::Field && field.child(K::Vis).is_none());
+            return (item.kind == ItemKind::Struct
+                && private_field
+                && declared_class(reader, id).2)
+                .then_some(id);
+        }
+    }
+    None
+}
+
 /// The generic parameters of a declaration, after those of `outer`.
 pub(crate) fn read_generics(
     reader: &Reader<'_>,
@@ -938,6 +1044,7 @@ pub(crate) fn read_generics(
             } else {
                 GenericKind::Type
             },
+            opaque_index: None,
             maybe_linear: false,
             copy: false,
             bound_nodes: p
@@ -972,7 +1079,16 @@ pub(crate) fn read_generics(
                             generic.copy = true;
                         }
                     }
-                    Some(d) if logical_bound(reader, d) => generic.kind = GenericKind::Logical,
+                    Some(d) if logical_bound(reader, d) => {
+                        generic.kind = GenericKind::Logical;
+                        if !question
+                            && generic.bound_nodes.len() == 1
+                            && last_args(path).is_none()
+                            && path.child(K::ValueArgs).is_none()
+                        {
+                            generic.opaque_index = opaque_index_type(reader, d);
+                        }
+                    }
                     _ => {
                         let _ = name;
                     }
@@ -1135,6 +1251,7 @@ pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
             interner: &mut sigs.interner,
             file,
             generics: &[],
+            scoped_indices: None,
             self_ty: None,
             diags: &mut sigs.diags,
             aliases: &sigs.aliases,
@@ -1220,6 +1337,7 @@ fn collect_file(
             interner: &mut sigs.interner,
             file,
             generics: &generics,
+            scoped_indices: None,
             self_ty: Some(self_ty),
             diags: &mut sigs.diags,
             aliases,
@@ -1324,6 +1442,7 @@ fn collect_file(
             decl: u32::MAX,
             name: "Self".into(),
             kind: GenericKind::Type,
+            opaque_index: None,
             maybe_linear: true,
             copy: false,
             bound_nodes: vec![],
@@ -1375,6 +1494,7 @@ fn collect_file(
             interner: &mut sigs.interner,
             file: item.file,
             generics: &outer,
+            scoped_indices: None,
             self_ty: Some(self_ty),
             diags: &mut sigs.diags,
             aliases,
@@ -1427,6 +1547,7 @@ fn collect_file(
             interner: &mut sigs.interner,
             file: item.file,
             generics: &[],
+            scoped_indices: None,
             self_ty: None,
             diags: &mut sigs.diags,
             aliases,
@@ -1647,6 +1768,7 @@ fn implementation(
         interner: &mut sigs.interner,
         file,
         generics: &generics,
+        scoped_indices: None,
         self_ty: None,
         diags: &mut sigs.diags,
         aliases,
@@ -1771,6 +1893,40 @@ fn function(
 ) -> FnId {
     let text = reader.text(file);
     let generics = read_generics(reader, file, n, outer);
+    let mut logical_results = Vec::new();
+    if reader
+        .resolved
+        .world
+        .in_std(reader.resolved.world.file(file).module)
+        && n.child(K::TrustedNote).is_some()
+        && let Some(named) = n.child(K::Ret).and_then(|ret| ret.child(K::NamedRet))
+    {
+        for parameter in named.children().filter(|c| c.kind() == K::Param) {
+            if let Some(name) = parameter.child(K::Ident)
+                && let Some(ty) = parameter.child(K::PathType)
+                && let Some(def) =
+                    last_segment(ty).and_then(|token| reader.def(file, token.index()))
+                && let Some(opaque) = opaque_index_type(reader, def)
+            {
+                logical_results.push(Generic {
+                    decl: name.index(),
+                    name: name.text(text).to_owned(),
+                    kind: GenericKind::Logical,
+                    opaque_index: Some(opaque),
+                    maybe_linear: false,
+                    copy: true,
+                    bound_nodes: Vec::new(),
+                });
+            }
+        }
+    }
+    let extended;
+    let binders = if logical_results.is_empty() {
+        &generics
+    } else {
+        extended = [generics.as_slice(), &logical_results].concat();
+        &extended
+    };
     let name = n.child(K::Ident);
     let logic = n.child(K::Logic).is_some();
     let mut lower = Lower {
@@ -1778,7 +1934,8 @@ fn function(
         reader,
         interner: &mut sigs.interner,
         file,
-        generics: &generics,
+        generics: binders,
+        scoped_indices: None,
         self_ty,
         diags: &mut sigs.diags,
         aliases,
@@ -1845,6 +2002,11 @@ fn function(
                     let Some(tnode) = p.children().find(|c| is_type_node(c.kind())) else {
                         continue;
                     };
+                    if p.child(K::Ident)
+                        .is_some_and(|name| logical_results.iter().any(|r| r.decl == name.index()))
+                    {
+                        continue;
+                    }
                     if logical_type_node(lower.reader, file, tnode) {
                         tys.push(lower.interner.mk(Kind::Unknown));
                         continue;
@@ -1887,6 +2049,7 @@ fn function(
         vis: Vis::of(n, text),
         visibility_file: file,
         generics,
+        logical_results,
         receiver,
         params,
         ret,

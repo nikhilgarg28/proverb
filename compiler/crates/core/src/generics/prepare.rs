@@ -2,7 +2,7 @@
 //! once under opaque parameters; call signatures come only from validated
 //! declarations. This is not the representation used for runtime compilation.
 use super::environment::{Environment, Scope};
-use super::substitute::{Substitution, index_variables};
+use super::substitute::{Substitution, abstract_indices, index_variables};
 use super::{calls, declarations, matching, termination};
 use crate::syntax::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,31 +60,33 @@ impl Builder<'_> {
         let t = self.env.normalize(scope, t)?;
         Ok(match &t {
             Ty::Param(_) => rename.ty(&t),
-            Ty::Apply(n, args, indices) => {
-                if args.iter().any(has_indices) {
-                    return Err(
-                        "an indexed ordinary type argument requires nested shape slots".into(),
-                    );
-                }
-                let mut identity = rename.ty(&t);
-                if let Ty::Apply(_, _, indices) = &mut identity {
-                    indices.clear();
-                }
+            Ty::Apply(n, _, _) => {
+                let (shape, arguments) = abstract_indices(&t);
+                let identity = rename.ty(&shape);
+                let actual = || {
+                    arguments
+                        .iter()
+                        .map(|(_, term)| term.clone())
+                        .collect::<Vec<_>>()
+                };
                 if let Some((_, name)) = self.shapes.iter().find(|(u, _)| *u == identity) {
-                    return Ok(shape_type(name.clone(), indices));
+                    return Ok(shape_type(name.clone(), &actual()));
                 }
                 let name = self.fresh();
                 self.shapes.push((identity, name.clone()));
-                let slots: Vec<_> = indices.iter().map(|_| self.fresh()).collect();
-                let formal: Vec<_> = slots.iter().cloned().map(Term::Var).collect();
-                // Check the shape under its own slots. The first concrete
-                // application must not donate any particular index evidence
-                // to every use of this shape.
-                let classes = if formal.is_empty() {
-                    self.env.classes(scope, &t)?
-                } else {
-                    self.env
-                        .classes(scope, &Ty::Apply(n.clone(), args.clone(), formal.clone()))?
+                let slots: Vec<_> = arguments.iter().map(|_| self.fresh()).collect();
+                let formal = Substitution {
+                    indices: arguments
+                        .iter()
+                        .map(|(n, _)| n.clone())
+                        .zip(slots.iter().cloned().map(Term::Var))
+                        .collect(),
+                    ..Default::default()
+                };
+                let formal_shape = formal.ty(&shape);
+                let classes = self.env.classes(scope, &formal_shape)?;
+                let Ty::Apply(_, formal_args, formal_indices) = formal_shape else {
+                    unreachable!()
                 };
                 if !slots.is_empty() {
                     self.out.shape_slots.insert(name.clone(), slots);
@@ -103,9 +105,14 @@ impl Builder<'_> {
                             .parameters
                             .iter()
                             .map(|p| p.name.clone())
-                            .zip(args.clone())
+                            .zip(formal_args.clone())
                             .collect(),
-                        indices: d.indices.iter().cloned().zip(formal.clone()).collect(),
+                        indices: d
+                            .indices
+                            .iter()
+                            .cloned()
+                            .zip(formal_indices.clone())
+                            .collect(),
                     };
                     let mut definition = d.definition.clone();
                     definition.name = name.clone();
@@ -147,9 +154,9 @@ impl Builder<'_> {
                             .parameters
                             .iter()
                             .map(|p| p.name.clone())
-                            .zip(args.clone())
+                            .zip(formal_args.clone())
                             .collect(),
-                        indices: d.indices.iter().cloned().zip(formal).collect(),
+                        indices: d.indices.iter().cloned().zip(formal_indices).collect(),
                     };
                     let mut definition = d.definition.clone();
                     definition.name = name.clone();
@@ -172,7 +179,7 @@ impl Builder<'_> {
                 } else {
                     return Err(format!("unknown generic aggregate {n}"));
                 }
-                shape_type(name, indices)
+                shape_type(name, &actual())
             }
             Ty::Assoc(..) => {
                 if has_indices(&t) {
@@ -391,6 +398,24 @@ impl Builder<'_> {
                 ls.clone(),
                 gs.clone(),
             ),
+            Stmt::EnterInstance(value, enter, exit, place, binds) => {
+                calls::check_scope_pair(self.env.program, enter, exit)?;
+                let begin = self.call(scope, rename, enter)?;
+                let finish = self.call(scope, rename, exit)?;
+                // One enter application can be used by multiple lexical
+                // scopes, each with its own key bound to its exit signature.
+                let mut header = self
+                    .out
+                    .program
+                    .fn_(&begin)
+                    .ok_or("missing enter signature")?
+                    .clone();
+                let local_begin = self.fresh();
+                header.name = local_begin.clone();
+                self.out.program.fns.push(header);
+                self.out.program.scopes.push((local_begin.clone(), finish));
+                Stmt::Enter(value.clone(), local_begin, place.clone(), binds.clone())
+            }
             _ => s.clone(),
         })
     }

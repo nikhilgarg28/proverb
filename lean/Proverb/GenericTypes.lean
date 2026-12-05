@@ -85,6 +85,8 @@ def substStmt (types : Types) (indices : Indices) : Stmt → Stmt
   | .ret o gs => .ret (substOperand types indices o) gs
   | .let_ n p => .let_ n (p.substMany indices)
   | .holdCall x f as ls bs => .holdCall x f (as.map (substArg types indices)) ls bs
+  | .enterInstance v enter exit x bs =>
+    .enterInstance v (substTarget types indices enter) (substTarget types indices exit) x bs
   | s => s
 def substArms (types : Types) (indices : Indices) : Arms → Arms
   | .nil => .nil

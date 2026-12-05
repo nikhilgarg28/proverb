@@ -212,6 +212,7 @@ pub struct IArm {
 
 #[derive(Clone, Copy, Debug)]
 pub enum IStmt {
+    UnpreparedInstance,
     Skip,
     /// Optional frontend policy wrapper. Never produced from serialized core.
     SourceScope(u32, StmtId),
@@ -659,6 +660,7 @@ impl<'p> Lower<'_, 'p> {
                 x: self.name(x),
                 binds: self.names(binds),
             },
+            Stmt::EnterInstance(..) => IStmt::UnpreparedInstance,
         }
     }
 }

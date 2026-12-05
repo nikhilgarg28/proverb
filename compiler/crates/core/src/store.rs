@@ -725,6 +725,23 @@ impl Store {
                 let is = self.term_list(&is);
                 self.ty(TyNode::Indexed(n, is))
             }
+            TyNode::Ptr(u) => {
+                let u = self.subst_idx(u, f);
+                self.ty(TyNode::Ptr(u))
+            }
+            TyNode::Array(u, n) => {
+                let u = self.subst_idx(u, f);
+                self.ty(TyNode::Array(u, n))
+            }
+            TyNode::Slice(u) => {
+                let u = self.subst_idx(u, f);
+                self.ty(TyNode::Slice(u))
+            }
+            TyNode::Ref(k, e, u) => {
+                let k = self.subst(k, f);
+                let u = self.subst_idx(u, f);
+                self.ty(TyNode::Ref(k, e, u))
+            }
             _ => t,
         }
     }
@@ -759,6 +776,14 @@ impl Store {
         match self.ty_node(t) {
             TyNode::Perm(_, i) => self.mentions(i, x),
             TyNode::Indexed(_, is) => self.terms(is).any(|i| self.mentions(i, x)),
+            TyNode::Ptr(u) | TyNode::Array(u, _) | TyNode::Slice(u) => self.ty_mentions(u, x),
+            TyNode::Ref(k, _, u) => self.mentions(k, x) || self.ty_mentions(u, x),
+            TyNode::FnPtr(ps, r) => {
+                self.ty_mentions(r, x) || self.modes_tys(ps).any(|(_, t)| self.ty_mentions(t, x))
+            }
+            TyNode::ExternFn(ps, r) => {
+                self.ty_mentions(r, x) || self.tys(ps).any(|t| self.ty_mentions(t, x))
+            }
             _ => false,
         }
     }

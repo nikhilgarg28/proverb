@@ -1,0 +1,36 @@
+use std::lifetime::{Alive, Lifetime as Key, Ref as Shared};
+
+struct Tagged<k: Key, T> { value: T }
+
+fn forward<k: Key, T>(x: Tagged<k, T>) -> Tagged<k, T> { x }
+
+fn use_index<k: Key>(x: Tagged<k, u32>) -> u32 {
+    let y = forward(x);
+    let z = forward<k, u32>(y);
+    z.value
+}
+
+fn share<k: Key, T: ?Discard>(c: bool, r: Shared<k, T>) -> Shared<k, T> {
+    let second = r;
+    if c { second } else { r }
+}
+
+fn inspect<k: Key>(r: Shared<k, u32>) -> Shared<k, u32>
+    needs(&Alive(k))
+{ r }
+
+fn borrow_alive_twice<k: Key>(r: Shared<k, u32>) -> Shared<k, u32>
+    needs(alive: &Alive(k))
+{
+    let once = inspect(r);
+    inspect(once)
+}
+
+fn read_through_std<k: Key>(r: Shared<k, u32>) -> u32
+    needs(&Alive(k))
+{ r.get() }
+fn from_a_place(n: u32) -> u32 {
+    using reference = n.lend();
+    let other = reference;
+    other.get()
+}

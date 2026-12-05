@@ -85,3 +85,49 @@ nested indexed ordinary arguments, indexed dispatch and models, and the
 source typing and elaboration of lifetime-indexed signatures remain open.
 The lifetime library still needs those pieces, source permission transfer,
 and the trusted declaration mechanism tracked above.
+
+### 2026-12-04, trusted source spelling approved
+
+The owner chose [the trusted declaration syntax](std-trusted-declarations.md).
+Implementation still needs to carry the reason and contract from the
+declaring standard package into the Core program and build report.
+
+### 2026-12-04, lifetime permission representation approved
+
+The owner chose a sealed wrapper over a `Token` for `Alive(k)`. The
+shared lifetime keeps one exclusive contribution. A read borrows that
+contribution, and the scope's end consumes it. The representation is
+private and introduces no other primitive permission.
+
+### 2026-12-04, scoped shared references
+
+Source can introduce a shared lifetime with `using r = place.lend()`, name
+the key with `using (k, r) = place.lend()`, or use a lending expression
+with a block result. The generic source `Ref::get` borrows the sealed
+`Alive(k)` contribution and calls the admitted read binding. A borrowed
+capability can be used repeatedly. Generated exits consume it before
+releasing the held place. The source rejects assignment of an indexed value
+outside the block; Core independently rejects carrying such a value past
+release. Both profiles erase the key and permission.
+
+The Lean Core model checks and runs the shared operations and nested
+values. It rejects the wrong token, including a token from a simultaneous
+scope. The Rust checker preserves logical slots through nested ordinary
+type arguments. Release specializes functions and retains dependent shape
+slots until runtime layout erasure. The source tests cover forwarding and
+storing a shared reference inside a generic aggregate, copy reads, named
+keys, nested scopes, early returns, and activation inside a generic body.
+The build report lists the admitted assumptions with their signatures and
+reasons.
+
+The shared path uses the compiler-selected std lending binding. Ordinary
+user-defined `Scope` implementations, accessor reads of non-Copy or
+unsized referents, projection and tuple lending remain work. The current
+`get` contract states the returned type and capability, with the referent
+model equality still pending. The Lean frontend comparison has no source
+model for the new lending and permission forms. The existing
+`name-binding/class-alias-identity` test uses a fully public logical
+`Key` in the position reserved for `Lifetime`. The earlier name-binding
+case stays as written; its unsupported type cannot produce a checked Core
+reference. Indexed aggregate definitions that trigger the conservative
+class termination check also remain outside the runnable slice.

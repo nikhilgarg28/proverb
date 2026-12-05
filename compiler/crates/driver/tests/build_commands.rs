@@ -104,6 +104,46 @@ fn float_abi_limitation_is_reported_at_the_declaration() {
 }
 
 #[test]
+fn checked_lending_builds_report_the_three_admitted_assumptions() {
+    let w = Workspace::new();
+    let source = "fn main() -> u32 { let n = 42u32; using r = n.lend(); r.get() }";
+    w.write("main.prvb", source);
+    for profile in ["dev", "release"] {
+        success(w.run(&[
+            "build",
+            ".",
+            "--profile",
+            profile,
+            "--backend",
+            "c",
+            "--trust-report",
+            "assumptions.json",
+            "-o",
+            "program",
+        ]));
+        let report: Value =
+            serde_json::from_slice(&fs::read(w.0.join("assumptions.json")).unwrap()).unwrap();
+        let entries = report["assumptions"].as_array().unwrap();
+        assert_eq!(entries.len(), 3, "{report}");
+        for role in ["ReadSharedRef", "BeginSharedLifetime", "EndSharedLifetime"] {
+            assert!(
+                entries.iter().any(|f| f["intrinsic"] == role
+                    && f["trusted"].as_str().is_some_and(|why| !why.is_empty())),
+                "{report}"
+            );
+        }
+        assert_eq!(
+            Command::new(w.0.join("program")).status().unwrap().code(),
+            Some(42)
+        );
+    }
+    let collision = w.run(&["check", ".", "--trust-report", "main.prvb"]);
+    assert_eq!(collision.status.code(), Some(1));
+    assert!(text(&collision).contains("would overwrite an input"));
+    assert_eq!(fs::read_to_string(w.0.join("main.prvb")).unwrap(), source);
+}
+
+#[test]
 fn build_run_statuses_profiles_and_stage_timings() {
     let w = Workspace::new();
     for backend in backends() {

@@ -1,8 +1,8 @@
 # How `std` marks a trusted declaration
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** declaring the token rules, the memory primitives and the lifetime rules in `std`
+- **Status:** closed
+- **Closed by:** owner approval of option A
 - **Rules:** `mod.std.trusted`, `mod.std.pending`, `trust.import.contract`
 
 ## Question
@@ -33,3 +33,11 @@ three options produce.
 
 Raised with [design/core-contents.md](../design/core-contents.md), which
 moves the lifetime rules into `std` as trusted declarations.
+
+### 2026-12-04, owner accepts option A
+
+Write a trusted standard-library declaration as
+`trusted "reason" fn f(..) ..;`. The declaration has no body. The
+reason is recorded with the assumption in the build report. This
+settles the spelling. The existing trust model governs the
+declarations allowed in `std` and their contracts.

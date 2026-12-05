@@ -14,6 +14,8 @@ fn program() -> Program {
         enums: vec![],
         perms: vec![("Token".into(), true)],
         fns: vec![FnDecl {
+            trusted: None,
+            intrinsic: None,
             lresults: vec![],
             ret_mode: Mode::Val,
             typed_postcondition: None,
@@ -70,7 +72,13 @@ fn obligations_are_checked_before_they_disappear() {
     );
     rejects(|f| f.ret = Ty::Bool, "return unit or u32");
     rejects(|f| f.linkage = Linkage::C, "ordinary function");
-    rejects(|f| f.body = None, "checked body");
+    rejects(
+        |f| {
+            f.body = None;
+            f.trusted = Some("test trusted entry".into());
+        },
+        "checked body",
+    );
     rejects(|f| f.name = "other".into(), "needs a defined main");
 }
 #[test]

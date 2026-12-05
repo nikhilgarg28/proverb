@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 pub struct StructD {
     pub name: Name,
+    pub representation: crate::syntax::StructRepresentation,
     pub slots: Vec<Name>,
     pub fields: Vec<(Name, G<TyId>)>,
     pub copy: bool,
@@ -85,6 +86,7 @@ pub struct Sig {
     pub exit: Option<Name>,
     /// whether it implements `Scope::exit`
     pub is_exit: bool,
+    pub binds_shared_lifetime: bool,
 }
 
 impl Sig {
@@ -256,6 +258,7 @@ impl<'p> Decls<'p> {
                     .collect();
                 StructD {
                     name: names.intern(&d.name),
+                    representation: d.representation,
                     slots: shape_slots
                         .get(&d.name)
                         .into_iter()
@@ -331,6 +334,8 @@ impl<'p> Decls<'p> {
                     .find(|(e, _)| *e == f.name)
                     .map(|(_, x)| names.intern(x));
                 Sig {
+                    binds_shared_lifetime: f.intrinsic
+                        == Some(crate::Intrinsic::BeginSharedLifetime),
                     name: names.intern(&f.name),
                     perm_param: params.iter().any(|p| store.is_perm(p.ty.0)),
                     params,

@@ -790,6 +790,21 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .source
                     .fn_(callee)
                     .ok_or_else(|| Error::new("unknown scope enter"))?;
+                if f.intrinsic == Some(c::Intrinsic::BeginSharedLifetime) {
+                    let place = self.place(&c::Place::Loc(held.clone()))?;
+                    let ty = self
+                        .checked
+                        .ty(&f.ret)?
+                        .ok_or_else(|| Error::new("missing shared reference layout"))?;
+                    let local = self.slot(name, ty);
+                    let callee = self.checked.functions[callee.as_str()];
+                    let statement = StmtId(self.statements.len());
+                    self.statements.push(Stmt::Assign(
+                        Place::Local(local),
+                        Value::Call(callee, vec![Arg::Shared(place)]),
+                    ));
+                    return Ok((statement, true));
+                }
                 if f.body.is_some()
                     || !(callee.starts_with("Lending.enter.")
                         || callee.starts_with("LendingMut.enter."))
@@ -803,6 +818,9 @@ impl<'a, 'p> Lower<'a, 'p> {
                 }
                 let id = self.slot(name, ty);
                 (Stmt::Assign(Place::Local(id), Value::Address(p)), true)
+            }
+            c::Stmt::EnterInstance(..) => {
+                return Err(Error::new("a generic scope entry was not prepared"));
             }
             c::Stmt::Lend(name, target, _, _) => {
                 let p = Place::Local(self.local(target)?);
@@ -861,11 +879,73 @@ pub(super) fn function<'p>(
     let result = checked
         .ty(&f.ret)?
         .ok_or_else(|| Error::new("logical runtime return"))?;
-    let body = f
-        .body
-        .as_ref()
-        .map(|b| l.stmt(b).map(|(s, _)| s))
-        .transpose()?;
+    let body = match f.intrinsic {
+        Some(c::Intrinsic::ReadSharedRef) => {
+            let [reference] = params.as_slice() else {
+                return Err(Error::new("shared reference read requires one argument"));
+            };
+            let Type::Struct(shape) = l.node(l.locals[reference.local.0].ty) else {
+                return Err(Error::new(
+                    "shared reference read requires a reference layout",
+                ));
+            };
+            let [field] = checked.program.structs[*shape].fields.as_slice() else {
+                return Err(Error::new("shared reference read has the wrong layout"));
+            };
+            let pointer_ty = field.ty;
+            if l.node(pointer_ty) != &Type::Pointer(result) {
+                return Err(Error::new("shared reference read has the wrong pointee"));
+            }
+            let pointer = l.slot("$reference pointer", pointer_ty);
+            l.statements.push(Stmt::Assign(
+                Place::Local(pointer),
+                Value::Use(Operand::Read(Place::Field(reference.local, 0))),
+            ));
+            l.statements
+                .push(Stmt::Return(Operand::Read(Place::Deref(pointer))));
+            l.statements.push(Stmt::Block(vec![StmtId(1), StmtId(2)]));
+            Some(StmtId(3))
+        }
+        Some(c::Intrinsic::EndSharedLifetime) => {
+            l.statements.push(Stmt::Return(Operand::Unit));
+            Some(StmtId(1))
+        }
+        Some(c::Intrinsic::BeginSharedLifetime) => {
+            let [held] = params.as_slice() else {
+                return Err(Error::new("shared lending requires one held argument"));
+            };
+            let Type::Struct(shape) = *l.node(result) else {
+                return Err(Error::new("shared lending requires a reference layout"));
+            };
+            let [field] = checked.program.structs[shape].fields.as_slice() else {
+                return Err(Error::new("shared lending has the wrong layout"));
+            };
+            let pointee = l.locals[held.local.0].ty;
+            if l.node(field.ty) != &Type::Pointer(pointee) {
+                return Err(Error::new("shared lending has the wrong pointee"));
+            }
+            let pointer = l.slot("$borrow pointer", field.ty);
+            let reference = l.slot("$reference", result);
+            l.statements.push(Stmt::Assign(
+                Place::Local(pointer),
+                Value::Address(Place::Local(held.local)),
+            ));
+            l.statements.push(Stmt::Assign(
+                Place::Local(reference),
+                Value::Struct(shape, vec![Operand::Read(Place::Local(pointer))]),
+            ));
+            l.statements
+                .push(Stmt::Return(Operand::Read(Place::Local(reference))));
+            l.statements
+                .push(Stmt::Block(vec![StmtId(1), StmtId(2), StmtId(3)]));
+            Some(StmtId(4))
+        }
+        None => f
+            .body
+            .as_ref()
+            .map(|b| l.stmt(b).map(|(s, _)| s))
+            .transpose()?,
+    };
     Ok((
         Function {
             name: f.name.clone(),

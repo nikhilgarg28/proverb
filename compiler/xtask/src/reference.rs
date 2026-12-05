@@ -413,6 +413,7 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
             format!("assoc {}::{member}{}", item_key(w, id), args(l))
         }
         Kind::Param(p) => format!("param {p}"),
+        Kind::ScopedIndex(scope, _) => format!("scope {scope}"),
         Kind::Never => "!".to_string(),
         Kind::Var(_) => "_".to_string(),
         Kind::Unknown => "unknown".to_string(),

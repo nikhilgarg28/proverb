@@ -289,6 +289,8 @@ fn generate(spec: &Spec) -> Program {
         }
         body.push(Stmt::Ret(mv("x"), vec![]));
         prog.fns.push(FnDecl {
+            trusted: None,
+            intrinsic: None,
             lresults: Vec::new(),
             ret_mode: proverb_core::Mode::Val,
             typed_postcondition: None,

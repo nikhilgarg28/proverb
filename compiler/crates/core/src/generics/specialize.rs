@@ -3,7 +3,7 @@
 //! as executable definitions.
 use super::calls::{self, Origin};
 use super::environment::{Environment, Evidence, Scope};
-use super::substitute::{Substitution, index_variables, term_variables};
+use super::substitute::{Substitution, abstract_indices, index_variables, term_variables};
 use crate::syntax::*;
 use std::collections::{BTreeSet, VecDeque};
 
@@ -36,6 +36,7 @@ struct Builder<'p> {
     instances: Vec<(CallTarget, String)>,
     shapes: Vec<(Ty, String)>,
     pending: VecDeque<FnDecl>,
+    recheck_bodies: bool,
 }
 /// Shared concrete-layout interning for both compilation strategies. This is
 /// a transformation utility, not a checking token; callers must check the
@@ -81,7 +82,7 @@ fn check_layout_slots<'a>(
         return Ok(());
     }
     let mut variables = BTreeSet::new();
-    for field in fields {
+    for field in fields.filter(|ty| matches!(ty, Ty::Perm(..))) {
         index_variables(field, &mut variables);
     }
     for invariant in invariants {
@@ -138,6 +139,7 @@ impl<'p> Builder<'p> {
             serial: 0,
             instances: vec![],
             shapes: vec![],
+            recheck_bodies: bodies,
             pending: if bodies {
                 original.fns.clone().into()
             } else {
@@ -154,6 +156,32 @@ impl<'p> Builder<'p> {
             }
         }
     }
+    fn shape_type(&self, name: String, indices: &[Term]) -> Ty {
+        let retained = self
+            .out
+            .generics
+            .structs
+            .iter()
+            .any(|s| s.definition.name == name)
+            || self
+                .out
+                .generics
+                .enums
+                .iter()
+                .any(|s| s.definition.name == name);
+        if retained {
+            return Ty::Apply(name, Vec::new(), indices.to_vec());
+        }
+        if self
+            .out
+            .struct_(&name)
+            .is_some_and(|s| s.representation == StructRepresentation::SharedReference)
+        {
+            Ty::Indexed(name, indices.to_vec())
+        } else {
+            Ty::Named(name)
+        }
+    }
     fn ty(&mut self, t: &Ty) -> Result<Ty> {
         let t = self.env.normalize(&Scope::default(), t)?;
         Ok(match &t {
@@ -165,27 +193,35 @@ impl<'p> Builder<'p> {
             Ty::Assoc(..) => {
                 return Err("an associated type remains abstract in release compilation".into());
             }
-            Ty::Apply(n, arguments, indices) => {
-                if arguments.iter().any(indexed) {
-                    return Err("indexed specialization requires retained instance identity and shape slots".into());
-                }
-                // Both profiles share layouts only after the original program
-                // has been checked with its full type identity.
-                let identity = if indices.is_empty() {
-                    t.clone()
-                } else {
-                    Ty::Apply(n.clone(), arguments.clone(), vec![])
-                };
+            Ty::Apply(n, arguments, _) => {
+                let nested = arguments.iter().any(indexed);
+                let (identity, bindings) = abstract_indices(&t);
+                let actual = bindings
+                    .iter()
+                    .map(|(_, arg)| arg.clone())
+                    .collect::<Vec<_>>();
                 let existing = self.shapes.iter().find(|(old, _)| *old == identity);
-                if existing.is_none() || !indices.is_empty() {
+                if existing.is_none() || !bindings.is_empty() {
                     self.env.well_formed(&Scope::default(), &t)?;
                 }
                 if let Some((_, name)) = existing {
-                    return Ok(Ty::Named(name.clone()));
+                    return Ok(self.shape_type(name.clone(), &actual));
                 }
                 let classes = self.env.classes(&Scope::default(), &t)?;
                 let name = self.fresh();
-                self.shapes.push((identity, name.clone()));
+                self.shapes.push((identity.clone(), name.clone()));
+                let slots = bindings.iter().map(|_| self.fresh()).collect::<Vec<_>>();
+                let formal = Substitution {
+                    indices: bindings
+                        .iter()
+                        .map(|(n, _)| n.clone())
+                        .zip(slots.iter().cloned().map(Term::Var))
+                        .collect(),
+                    ..Default::default()
+                };
+                let Ty::Apply(_, arguments, indices) = formal.ty(&identity) else {
+                    unreachable!()
+                };
                 if let Some(d) = self
                     .env
                     .program
@@ -206,7 +242,7 @@ impl<'p> Builder<'p> {
                             .map(|p| p.name.clone())
                             .zip(arguments.clone())
                             .collect(),
-                        indices: Default::default(),
+                        indices: d.indices.iter().cloned().zip(indices.clone()).collect(),
                     };
                     let mut definition = d.definition.clone();
                     definition.name = name.clone();
@@ -222,15 +258,37 @@ impl<'p> Builder<'p> {
                     .map(|(shape, _)| shape.origin);
                     definition.copy = classes.copy;
                     definition.plain = classes.plain;
-                    let index = self.out.structs.len();
-                    self.out.structs.push(definition.clone());
+                    let mut variables = BTreeSet::new();
+                    for (_, field) in &d.definition.fields {
+                        index_variables(field, &mut variables);
+                    }
+                    let retain = self.recheck_bodies
+                        && (nested || d.indices.iter().any(|i| variables.contains(i)));
+                    let index = if retain {
+                        let index = self.out.generics.structs.len();
+                        self.out.generics.structs.push(GenericStructDecl {
+                            bounds: vec![],
+                            parameters: vec![],
+                            indices: slots.clone(),
+                            definition: definition.clone(),
+                        });
+                        index
+                    } else {
+                        let index = self.out.structs.len();
+                        self.out.structs.push(definition.clone());
+                        index
+                    };
                     definition.fields = d
                         .definition
                         .fields
                         .iter()
                         .map(|(n, t)| Ok((n.clone(), self.ty(&subst.ty(t))?)))
                         .collect::<Result<_>>()?;
-                    self.out.structs[index] = definition;
+                    if retain {
+                        self.out.generics.structs[index].definition = definition;
+                    } else {
+                        self.out.structs[index] = definition;
+                    }
                 } else if let Some(d) = self
                     .env
                     .program
@@ -251,7 +309,7 @@ impl<'p> Builder<'p> {
                             .map(|p| p.name.clone())
                             .zip(arguments.clone())
                             .collect(),
-                        indices: Default::default(),
+                        indices: d.indices.iter().cloned().zip(indices.clone()).collect(),
                     };
                     let mut definition = d.definition.clone();
                     definition.name = name.clone();
@@ -261,8 +319,29 @@ impl<'p> Builder<'p> {
                             .ok()
                             .map(|(shape, _)| shape.origin);
                     definition.plain = classes.plain;
-                    let index = self.out.enums.len();
-                    self.out.enums.push(definition.clone());
+                    let mut variables = BTreeSet::new();
+                    for (_, payload) in &d.definition.variants {
+                        for field in payload {
+                            index_variables(field, &mut variables);
+                        }
+                    }
+                    let retain = self.recheck_bodies
+                        && (nested || d.indices.iter().any(|i| variables.contains(i)));
+                    let index = if retain {
+                        let index = self.out.generics.enums.len();
+                        self.out.generics.enums.push(GenericEnumDecl {
+                            bounds: vec![],
+                            linear: d.linear,
+                            parameters: vec![],
+                            indices: slots.clone(),
+                            definition: definition.clone(),
+                        });
+                        index
+                    } else {
+                        let index = self.out.enums.len();
+                        self.out.enums.push(definition.clone());
+                        index
+                    };
                     definition.variants = d
                         .definition
                         .variants
@@ -276,11 +355,15 @@ impl<'p> Builder<'p> {
                             ))
                         })
                         .collect::<Result<_>>()?;
-                    self.out.enums[index] = definition;
+                    if retain {
+                        self.out.generics.enums[index].definition = definition;
+                    } else {
+                        self.out.enums[index] = definition;
+                    }
                 } else {
                     return Err(format!("unknown generic type {n}"));
                 }
-                Ty::Named(name)
+                self.shape_type(name, &actual)
             }
             Ty::Ptr(u) => Ty::Ptr(Box::new(self.ty(u)?)),
             Ty::Array(u, n) => Ty::Array(Box::new(self.ty(u)?), *n),
@@ -317,11 +400,6 @@ impl<'p> Builder<'p> {
         };
         let f = match target {
             CallTarget::Function(n, ts, is) => {
-                if !is.is_empty() || ts.iter().any(indexed) {
-                    return Err(
-                        "indexed generic entries need retained logical instance metadata".into(),
-                    );
-                }
                 let f = self
                     .env
                     .program
@@ -330,23 +408,13 @@ impl<'p> Builder<'p> {
                     .iter()
                     .find(|f| f.definition.name == *n)
                     .ok_or("unknown generic function")?;
-                Substitution {
-                    types: f
-                        .parameters
-                        .iter()
-                        .map(|p| p.name.clone())
-                        .zip(ts.clone())
-                        .collect(),
-                    indices: Default::default(),
-                }
-                .function(&f.definition)
+                let mut definition =
+                    super::runtime::free_arguments(f, ts, is)?.function(&f.definition);
+                definition.lparams.clear();
+                definition
             }
             CallTarget::Member(app, name, ts, is) => {
-                if !app.indices.is_empty()
-                    || !is.is_empty()
-                    || indexed(&app.receiver)
-                    || app.types.iter().chain(ts).any(indexed)
-                {
+                if !app.indices.is_empty() || !is.is_empty() {
                     return Err(
                         "indexed trait entries need retained logical instance metadata".into(),
                     );
@@ -391,7 +459,7 @@ impl<'p> Builder<'p> {
                 }
             }
         };
-        if f.body.is_none() {
+        if f.body.is_none() && f.intrinsic.is_none() {
             return Err("a generic primitive needs a validated runtime intrinsic binding".into());
         }
         Ok((f, original))
@@ -445,25 +513,23 @@ impl<'p> Builder<'p> {
                 RVal::Call(self.instance(t)?, self.args(args)?, ls.clone(), gs.clone())
             }
             RVal::Construct(t, fs) => {
-                let Ty::Named(n) = self.ty(t)? else {
-                    return Err("construction requires a concrete struct".into());
-                };
-                RVal::Struct(
-                    n,
-                    fs.iter()
-                        .map(|(n, o)| Ok((n.clone(), self.operand(o)?)))
-                        .collect::<Result<_>>()?,
-                )
+                let fields = fs
+                    .iter()
+                    .map(|(n, o)| Ok((n.clone(), self.operand(o)?)))
+                    .collect::<Result<_>>()?;
+                match self.ty(t)? {
+                    Ty::Named(name) => RVal::Struct(name, fields),
+                    ty @ Ty::Apply(..) => RVal::Construct(ty, fields),
+                    _ => return Err("construction requires a concrete struct".into()),
+                }
             }
-            RVal::Variant(t, n, os) => {
-                let Ty::Named(ty) = self.ty(t)? else {
-                    return Err("a variant requires a concrete enum".into());
-                };
-                RVal::Enum(
-                    ty,
-                    n.clone(),
-                    os.iter().map(|o| self.operand(o)).collect::<Result<_>>()?,
-                )
+            RVal::Variant(t, name, os) => {
+                let operands = os.iter().map(|o| self.operand(o)).collect::<Result<_>>()?;
+                match self.ty(t)? {
+                    Ty::Named(ty) => RVal::Enum(ty, name.clone(), operands),
+                    ty @ Ty::Apply(..) => RVal::Variant(ty, name.clone(), operands),
+                    _ => return Err("a variant requires a concrete enum".into()),
+                }
             }
             RVal::Use(o) => RVal::Use(self.operand(o)?),
             RVal::Unary(op, o) => RVal::Unary(*op, self.operand(o)?),
@@ -527,6 +593,19 @@ impl<'p> Builder<'p> {
                 ls.clone(),
                 gs.clone(),
             ),
+            Stmt::EnterInstance(value, enter, exit, place, binds) => {
+                calls::check_scope_pair(self.env.program, enter, exit)?;
+                let (mut begin, original) = self.definition(enter)?;
+                let finish = self.instance(exit)?;
+                self.out
+                    .scopes
+                    .retain(|(old_enter, old_exit)| *old_enter != original || *old_exit != finish);
+                begin.name = self.fresh();
+                let start = begin.name.clone();
+                self.pending.push_back(begin);
+                self.out.scopes.push((start.clone(), finish));
+                Stmt::Enter(value.clone(), start, place.clone(), binds.clone())
+            }
             _ => s.clone(),
         })
     }
@@ -584,6 +663,10 @@ impl<'p> Builder<'p> {
             f.body = f.body.as_ref().map(|s| self.statement(s)).transpose()?;
             self.out.fns.push(f);
         }
+        let functions: BTreeSet<_> = self.out.fns.iter().map(|f| &f.name).collect();
+        self.out
+            .scopes
+            .retain(|(begin, end)| functions.contains(begin) && functions.contains(end));
         Ok(self.out)
     }
 }

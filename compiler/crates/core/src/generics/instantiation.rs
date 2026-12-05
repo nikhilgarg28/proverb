@@ -170,6 +170,10 @@ fn statement(s: &Stmt, out: &mut Vec<Query>) {
             }
         }
         Stmt::Loop(_, b) => statement(b, out),
+        Stmt::EnterInstance(_, enter, exit, _, _) => {
+            target(enter, out);
+            target(exit, out);
+        }
         Stmt::Ret(o, _) | Stmt::Assert(o) | Stmt::Store(_, o, _) => operand(o, out),
         Stmt::HoldCall(_, n, as_, _, _) => {
             out.push(Query {

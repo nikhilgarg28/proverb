@@ -312,6 +312,147 @@ fn enum_variants(program: &c::Program, ty: &c::Ty) -> Result<Vec<(String, Vec<c:
         _ => Err(err("enum case requires a structural type")),
     }
 }
+/// Project the verified shared-lending operations into dictionary recipes.
+fn shared_scope_recipes(program: &c::Program, body: c::Stmt) -> Result<c::Stmt> {
+    fn binding<'a>(
+        program: &'a c::Program,
+        target: &c::CallTarget,
+    ) -> Option<&'a c::GenericFnDecl> {
+        let c::CallTarget::Function(name, _, _) = target else {
+            return None;
+        };
+        program
+            .generics
+            .functions
+            .iter()
+            .find(|f| f.definition.name == *name)
+    }
+    fn scan(s: &c::Stmt, scopes: &mut Vec<String>, holds: &mut BTreeMap<String, usize>) {
+        match s {
+            c::Stmt::EnterInstance(_, _, _, held, _) => scopes.push(held.clone()),
+            c::Stmt::Hold(name, _, _) | c::Stmt::HoldCall(name, ..) => {
+                *holds.entry(name.clone()).or_default() += 1;
+            }
+            c::Stmt::Block(ss) => ss.iter().for_each(|s| scan(s, scopes, holds)),
+            c::Stmt::Loop(_, body) => scan(body, scopes, holds),
+            c::Stmt::Ite(_, a, b) => {
+                scan(a, scopes, holds);
+                scan(b, scopes, holds);
+            }
+            c::Stmt::CaseE(_, arms) => arms.iter().for_each(|a| scan(&a.body, scopes, holds)),
+            _ => {}
+        }
+    }
+    fn recipe(
+        program: &c::Program,
+        s: c::Stmt,
+        tracked: &[String],
+        held: &mut BTreeMap<String, c::Place>,
+    ) -> Result<c::Stmt> {
+        let place = |p: &c::Place, held: &BTreeMap<String, c::Place>| {
+            !p.is_static() && held.contains_key(p.root())
+        };
+        Ok(match s {
+            c::Stmt::Block(ss) => c::Stmt::Block(
+                ss.into_iter()
+                    .map(|s| recipe(program, s, tracked, held))
+                    .collect::<Result<_>>()?,
+            ),
+            c::Stmt::Ite(o, yes, no) => c::Stmt::Ite(
+                o,
+                Box::new(recipe(program, *yes, tracked, &mut held.clone())?),
+                Box::new(recipe(program, *no, tracked, &mut held.clone())?),
+            ),
+            c::Stmt::Loop(label, body) => c::Stmt::Loop(
+                label,
+                Box::new(recipe(program, *body, tracked, &mut held.clone())?),
+            ),
+            c::Stmt::CaseE(o, arms) => c::Stmt::CaseE(
+                o,
+                arms.into_iter()
+                    .map(|a| {
+                        Ok(c::Arm {
+                            body: recipe(program, a.body, tracked, &mut held.clone())?,
+                            ..a
+                        })
+                    })
+                    .collect::<Result<_>>()?,
+            ),
+            c::Stmt::Hold(name, c::Mode::Shr, p) if tracked.contains(&name) && !place(&p, held) => {
+                if !matches!(
+                    p,
+                    c::Place::Loc(_) | c::Place::Field(_, _) | c::Place::Stat(_)
+                ) {
+                    return Err(err(
+                        "generic shared lending requires a place with a stable address expression",
+                    ));
+                }
+                held.insert(name, p);
+                c::Stmt::Skip
+            }
+            c::Stmt::Release(name) if held.remove(&name).is_some() => c::Stmt::Skip,
+            c::Stmt::EnterInstance(result, enter, exit, name, _) => {
+                c::generics::calls::check_scope_pair(program, &enter, &exit).map_err(err)?;
+                let definition = binding(program, &enter)
+                    .filter(|f| f.definition.intrinsic == Some(c::Intrinsic::BeginSharedLifetime))
+                    .ok_or_else(|| {
+                        err("dictionary scope entry requires a shared lifetime binding")
+                    })?;
+                let c::CallTarget::Function(_, types, _) = &enter else {
+                    unreachable!()
+                };
+                let signature = Substitution {
+                    types: definition
+                        .parameters
+                        .iter()
+                        .map(|p| p.name.clone())
+                        .zip(types.iter().cloned())
+                        .collect(),
+                    ..Default::default()
+                }
+                .signature(&definition.definition);
+                let original = held
+                    .get(&name)
+                    .ok_or_else(|| err("dictionary scope entry requires an original place"))?;
+                c::Stmt::Block(vec![
+                    c::Stmt::Var(result.clone(), signature.ret),
+                    c::Stmt::Assign(
+                        c::Place::Loc(result),
+                        c::RVal::Instance(
+                            enter,
+                            vec![c::Arg::Shr(original.clone())],
+                            vec![],
+                            vec![],
+                        ),
+                    ),
+                ])
+            }
+            c::Stmt::Assign(dst, c::RVal::Instance(target, args, _, _))
+                if matches!(args.as_slice(), [c::Arg::Shr(p)] if place(p, held))
+                    && binding(program, &target).is_some_and(|f| {
+                        f.definition.intrinsic == Some(c::Intrinsic::EndSharedLifetime)
+                    }) =>
+            {
+                // The validated exit consumes only the erased capability.
+                c::Stmt::Assign(dst, c::RVal::Use(c::Operand::Unit))
+            }
+            other => other,
+        })
+    }
+    let mut tracked = Vec::new();
+    let mut holds = BTreeMap::new();
+    scan(&body, &mut tracked, &mut holds);
+    if tracked.is_empty() {
+        return Ok(body);
+    }
+    // A hold name denotes one origin for the whole template. In particular
+    // branch-local rebindings cannot silently select an older place.
+    if tracked.iter().any(|name| holds.get(name) != Some(&1)) {
+        return Err(err("a generic shared scope requires a unique held place"));
+    }
+    recipe(program, body, &tracked, &mut BTreeMap::new())
+}
+
 impl Plan {
     fn new(
         program: &c::Program,
@@ -336,6 +477,7 @@ impl Plan {
             .body
             .clone()
             .ok_or_else(|| err("generic template has no body"))?;
+        let body = shared_scope_recipes(program, body)?;
         fn slots(program: &c::Program, p: &mut Plan, s: &c::Stmt) -> Result<()> {
             match s {
                 c::Stmt::Var(n, t) => {
@@ -632,6 +774,16 @@ impl<'p> Builder<'p> {
             return Ok(name.clone());
         }
         let t = runtime::template(&mut self.env, target).map_err(err)?;
+        if t.definition.intrinsic.is_some() {
+            let mut f = t.substitution.signature(t.definition);
+            f.name = self.layouts.fresh();
+            f.lparams.clear();
+            let name = f.name.clone();
+            let f = self.signature(f)?;
+            self.instances.push((target.clone(), name.clone()));
+            self.functions.push(f);
+            return Ok(name);
+        }
         let plan = if let Some(i) = self.plans.iter().position(|p| p.identity == t.identity) {
             i
         } else {
@@ -759,6 +911,13 @@ impl<'p> Builder<'p> {
                 ls.clone(),
                 gs.clone(),
             ),
+            c::Stmt::EnterInstance(value, enter, exit, place, binds) => {
+                proverb_core::generics::calls::check_scope_pair(self.env.program, enter, exit)
+                    .map_err(err)?;
+                let begin = self.instance(enter)?;
+                self.instance(exit)?;
+                c::Stmt::Enter(value.clone(), begin, place.clone(), binds.clone())
+            }
             _ => s.clone(),
         })
     }
@@ -774,10 +933,14 @@ impl<'p> Builder<'p> {
         Ok(f)
     }
     fn run(mut self, threads: usize) -> Result<Program> {
-        for f in &self.env.program.fns {
+        let roots = &self.env.program.fns;
+        // Entry admission and foreign interfaces use the original function
+        // ordinals. Instantiating an intrinsic must append outside that prefix.
+        self.functions.extend(roots.iter().cloned());
+        for (index, f) in roots.iter().enumerate() {
             let mut out = self.signature(f.clone())?;
             out.body = f.body.as_ref().map(|b| self.statement(b)).transpose()?;
-            self.functions.push(out);
+            self.functions[index] = out;
         }
         while let Some(instance) = self.pending.pop_front() {
             let plan = &self.plans[instance.plan];
@@ -834,6 +997,8 @@ impl<'p> Builder<'p> {
                     continue;
                 }
                 let helper = c::FnDecl {
+                    trusted: None,
+                    intrinsic: None,
                     name: self.layouts.fresh(),
                     linkage: c::Linkage::Internal,
                     params,
