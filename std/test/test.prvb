@@ -53,3 +53,12 @@ pub fn __encode_report(report: Report) -> NumericReport {
         Report::Failed(failure) => NumericReport { failed: 1u32, code: failure.code },
     }
 }
+
+// An expectation returns its outcome through the ordinary Result protocol.
+pub fn expect(condition: bool) -> TestResult {
+    if condition {
+        Ok(())
+    } else {
+        Err(TestFailure { code: 1u32 })
+    }
+}

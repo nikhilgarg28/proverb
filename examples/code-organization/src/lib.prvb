@@ -4,9 +4,17 @@ pub use self::counter::Counter;
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::test::{TestResult, expect};
+
     #[test]
     fn new_is_zero() {
-        let counter = super::Counter::new();
+        let counter = Counter::new();
         assert(counter.value() == 0u32);
+    }
+    #[test]
+    fn default_counter() -> TestResult {
+        let counter = Counter::new();
+        expect(counter.value() == 0u32)
     }
 }

@@ -256,7 +256,8 @@ pub fn discover(
 
 #[derive(Default)]
 struct HarnessOptions {
-    filter: Option<String>,
+    filters: Vec<String>,
+    skips: Vec<String>,
     exact: bool,
     list: bool,
     no_run: bool,
@@ -266,34 +267,97 @@ struct HarnessOptions {
     require_match: bool,
     jobs: Option<usize>,
     timeout: Option<Duration>,
+    json: bool,
+    nocapture: bool,
+    show_output: bool,
 }
 
 impl HarnessOptions {
     fn matches(&self, test: &Test) -> bool {
-        (self.include_ignored || self.ignored == test.ignored)
-            && self.filter.as_ref().is_none_or(|filter| {
-                if self.exact {
-                    *filter == test.name
-                } else {
-                    test.name.contains(filter)
-                }
-            })
+        let matches_name = |filter: &String| {
+            if self.exact {
+                *filter == test.name
+            } else {
+                test.name.contains(filter)
+            }
+        };
+        (!self.ignored || test.ignored)
+            && (self.filters.is_empty() || self.filters.iter().any(matches_name))
+            && !self.skips.iter().any(matches_name)
+    }
+
+    fn summary(&self, target: &Options, passed: usize, failed: usize, ignored: usize) {
+        self.event(
+            "summary",
+            target,
+            serde_json::json!({
+                "passed": passed, "failed": failed, "ignored": ignored, "success": failed == 0,
+            }),
+        );
+    }
+
+    fn event(&self, event: &str, options: &Options, mut fields: serde_json::Value) {
+        fields["event"] = event.into();
+        fields["manifest"] = options
+            .manifest
+            .as_deref()
+            .map(Path::display)
+            .map(|path| path.to_string())
+            .into();
+        let (kind, name) = if let Some(test) = &options.integration {
+            ("test", Some(test))
+        } else if let Some(bin) = &options.bin {
+            ("bin", Some(bin))
+        } else {
+            ("lib", None)
+        };
+        fields["target"] = serde_json::json!({ "kind": kind, "name": name });
+        println!("{fields}");
     }
 }
 
-const HELP: &str = "usage: proverb test [--manifest-path PATH] [--lib | --bin NAME | --test NAME] [FILTER] [--no-run]\n\
-    \x20      [-p NAME | --workspace] [--features NAMES] [--no-default-features]\n\
-    \x20      [-- --exact --list --ignored --include-ignored --require-match --test-threads N --timeout D]\n";
+const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS OPTIONS]
+\
+  -p NAME | --workspace         select packages
+\
+  --lib | --bin NAME | --test NAME
+\
+  --features NAMES | --no-default-features
+\
+  --manifest-path PATH          select a manifest
+\
+  --release                     use the release profile
+\
+  --no-run | --no-fail-fast
+\
+After --: [FILTER ...] --exact --skip FILTER --list --ignored --include-ignored
+\
+  --show-output --nocapture --format pretty|json --require-match
+\
+  --test-threads N --timeout D
+";
 
 fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), String> {
     let mut flags = HarnessOptions::default();
     let mut build = Vec::new();
     let mut integration = None;
+    let args: Vec<_> = args
+        .iter()
+        .flat_map(|arg| {
+            if arg.starts_with("--")
+                && let Some((flag, value)) = arg.split_once('=')
+            {
+                return vec![flag.to_owned(), value.to_owned()];
+            }
+            vec![arg.clone()]
+        })
+        .collect();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--" => break,
             "--no-run" => flags.no_run = true,
+            "--release" => build.extend(["--profile".into(), "release".into()]),
             "--no-fail-fast" => flags.no_fail_fast = true,
             "--test" => {
                 integration = Some(args.next().ok_or("--test needs a target name")?.clone())
@@ -318,18 +382,23 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
                         .clone(),
                 );
             }
-            option if option.starts_with("--features=") || option.starts_with("--package=") => {
-                build.push(arg.clone())
-            }
-            name if !name.starts_with('-') && flags.filter.is_none() => {
-                flags.filter = Some(name.into())
-            }
+            name if !name.starts_with('-') => flags.filters.push(name.into()),
             _ => return Err(format!("unsupported test option {arg:?}")),
         }
     }
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--exact" => flags.exact = true,
+            "--skip" => flags
+                .skips
+                .push(args.next().ok_or("--skip needs a filter")?.clone()),
+            "--show-output" => flags.show_output = true,
+            "--nocapture" | "--no-capture" => flags.nocapture = true,
+            "--format" => match args.next().map(String::as_str) {
+                Some("json") => flags.json = true,
+                Some("pretty") => flags.json = false,
+                _ => return Err("--format needs pretty or json".into()),
+            },
             "--list" => flags.list = true,
             "--ignored" => flags.ignored = true,
             "--include-ignored" => flags.include_ignored = true,
@@ -354,11 +423,15 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
                 }
                 flags.timeout = Some(Duration::from_secs(seconds));
             }
+            name if !name.starts_with('-') => flags.filters.push(name.into()),
             _ => return Err(format!("unknown test harness option {arg:?}")),
         }
     }
     if flags.ignored && flags.include_ignored {
         return Err("use only one of --ignored and --include-ignored".into());
+    }
+    if flags.nocapture && (flags.json || flags.show_output) {
+        return Err("--nocapture cannot be combined with JSON or --show-output".into());
     }
     let mut options = Options::parse(Mode::Check, &build)?;
     if integration.is_some() && (options.lib || options.bin.is_some()) {
@@ -466,27 +539,79 @@ fn run(options: &Options, flags: HarnessOptions, timings: &mut Timings) -> Resul
                 "Check the package, target and name filter.",
             ));
         }
-        println!("running 0 tests");
-        return Ok(true);
+        if !flags.no_run {
+            if flags.json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "event": "summary", "selected": 0, "success": true })
+                );
+            } else {
+                println!("running 0 tests");
+            }
+            return Ok(true);
+        }
     }
     let mut results = true;
     for ((loaded, config, directory), checked) in plans.iter().zip(checked) {
-        let tests: Vec<_> = loaded
+        let selected: Vec<_> = loaded
             .tests
             .iter()
             .enumerate()
             .filter_map(|(i, test)| flags.matches(test).then_some(i))
             .collect();
         if flags.list {
-            for test in &tests {
-                println!("{}: test", loaded.tests[*test].name);
+            for test in &selected {
+                let test = &loaded.tests[*test];
+                if flags.json {
+                    flags.event(
+                        "discovered",
+                        config,
+                        serde_json::json!({
+                            "name": test.name, "ignored": test.ignored,
+                        }),
+                    );
+                } else {
+                    println!("{}: test", test.name);
+                }
             }
             continue;
         }
-        if tests.is_empty() {
+        let mut tests = Vec::with_capacity(selected.len());
+        let mut ignored = 0;
+        for id in selected {
+            let test = &loaded.tests[id];
+            if test.ignored && !flags.ignored && !flags.include_ignored && !flags.no_run {
+                ignored += 1;
+                if flags.json {
+                    flags.event(
+                        "finished",
+                        config,
+                        serde_json::json!({
+                            "name": test.name, "status": "ignored",
+                        }),
+                    );
+                } else {
+                    println!("test {} ... ignored", test.name);
+                }
+            } else {
+                tests.push(id);
+            }
+        }
+        if tests.is_empty() && !flags.no_run {
+            if flags.json && ignored > 0 {
+                flags.summary(config, 0, 0, ignored);
+            }
             continue;
         }
-        results &= run_target(loaded, &checked, &tests, directory, config, &flags, timings)?;
+        results &= run_target(
+            loaded,
+            &checked,
+            (&tests, ignored),
+            directory,
+            config,
+            &flags,
+            timings,
+        )?;
         if !results && !flags.no_fail_fast {
             break;
         }
@@ -522,7 +647,7 @@ fn check<'p>(
 fn run_target(
     loaded: &Loaded,
     checked: &proverb_erase::Checked<'_>,
-    tests: &[usize],
+    (tests, ignored): (&[usize], usize),
     directory: &Path,
     options: &Options,
     flags: &HarnessOptions,
@@ -538,7 +663,15 @@ fn run_target(
     let _cleanup = Cleanup(&scratch.path);
     let (executable, entries) = build(loaded, checked, tests, options, &scratch, timings)?;
     if flags.no_run {
-        println!("built test executable for {} selected tests", tests.len());
+        if flags.json {
+            flags.event(
+                "built",
+                options,
+                serde_json::json!({ "selected": tests.len() }),
+            );
+        } else {
+            println!("built test executable for {} selected tests", tests.len());
+        }
         return Ok(true);
     }
 
@@ -563,18 +696,17 @@ fn run_target(
                         let entry = entries
                             .binary_search(&id)
                             .expect("runner contains selected test");
-                        out.push((
+                        let start = Instant::now();
+                        let outcome = child(
+                            &executable,
+                            entry,
                             id,
-                            child(
-                                &executable,
-                                entry,
-                                id,
-                                &scratch.path,
-                                directory,
-                                timeout,
-                                &mut timings,
-                            ),
-                        ));
+                            &scratch.path,
+                            directory,
+                            (timeout, flags.nocapture),
+                            &mut timings,
+                        );
+                        out.push((id, outcome, start.elapsed()));
                     }
                     (out, timings)
                 }));
@@ -595,29 +727,62 @@ fn run_target(
         "test-execution-work",
         children.execution.as_secs_f64() * 1000.0,
     );
-    results.sort_by_key(|(i, _)| *i);
-    let mut ok = true;
-    for (i, outcome) in results {
+    results.sort_by_key(|(i, _, _)| *i);
+    let mut failures = 0;
+    for (i, outcome, duration) in results {
         let name = &loaded.tests[i].name;
-        match outcome {
-            Ok(None) => println!("test {name} ... ok"),
-            Ok(Some(reason)) => {
-                ok = false;
-                println!("test {name} ... FAILED ({reason})");
-                for stream in ["stdout", "stderr"] {
-                    if let Err(error) =
-                        show_capture(&capture_path(&scratch.path, i, stream), stream)
-                    {
-                        pipeline::render_failure(&error, options);
-                    }
+        let (status, failure) = match &outcome {
+            Ok(None) => ("ok", None),
+            Ok(Some(reason)) => ("failed", Some(reason.message())),
+            Err(error) => ("error", Some(error.message.clone())),
+        };
+        if failure.is_some() {
+            failures += 1;
+        }
+        let captures = if !flags.nocapture && (flags.json || flags.show_output || failure.is_some())
+        {
+            let read = |stream| capture(&capture_path(&scratch.path, i, stream));
+            match (read("stdout"), read("stderr")) {
+                (Ok(stdout), Ok(stderr)) => Some((stdout, stderr)),
+                _ if outcome.is_err() => None,
+                (Err(error), _) | (_, Err(error)) => return Err(error),
+            }
+        } else {
+            None
+        };
+        if flags.json {
+            let code = match &outcome {
+                Ok(Some(TestFailure::Code(code))) => Some(*code),
+                _ => None,
+            };
+            flags.event(
+                "finished",
+                options,
+                serde_json::json!({
+                    "name": name, "status": status, "duration_seconds": duration.as_secs_f64(),
+                    "diagnostic": failure, "code": code,
+                    "stdout": captures.as_ref().map(|(out, _)| out),
+                    "stderr": captures.as_ref().map(|(_, err)| err),
+                }),
+            );
+        } else {
+            match outcome {
+                Ok(None) => println!("test {name} ... ok"),
+                Ok(Some(reason)) => println!("test {name} ... FAILED ({})", reason.message()),
+                Err(mut error) => {
+                    error.message = format!("test `{name}`: {}", error.message);
+                    pipeline::render_failure(&error, options);
                 }
             }
-            Err(mut error) => {
-                ok = false;
-                error.message = format!("test `{name}`: {}", error.message);
-                pipeline::render_failure(&error, options);
+            if let Some((stdout, stderr)) = captures {
+                stdout.show("stdout");
+                stderr.show("stderr");
             }
         }
+    }
+    let ok = failures == 0;
+    if flags.json {
+        flags.summary(options, tests.len() - failures, failures, ignored);
     }
     Ok(ok)
 }
@@ -688,34 +853,51 @@ fn build(
         .map_err(backend_error)?;
     let launcher = format!("{REPORT_ABI}{LAUNCHER}");
     let mut objects = vec![artifacts.compile("test-launcher", &launcher, scratch, timings)?];
-    let mut source = if options.backend == Backend::Cranelift {
+    if options.backend == Backend::Cranelift {
         objects.extend(cranelift_objects(
             &prepared, &native, None, loaded, scratch, timings,
         )?);
-        REPORT_ABI.to_owned()
+        let entries: Vec<_> = tests
+            .iter()
+            .map(|&id| loaded.tests[id].bridge.as_str())
+            .collect();
+        let table = timings
+            .measure("test-table", || {
+                proverb_backend_cranelift::emit_address_table(
+                    &native,
+                    "pv_test_entries",
+                    "pv_test_count",
+                    &entries,
+                )
+            })
+            .map_err(backend_error)?;
+        objects.push(scratch.write("test-table.o", table)?);
     } else {
-        timings
+        let mut source = timings
             .measure("test-codegen-c", || {
                 proverb_backend_c::emit_prepared(&prepared)
             })
-            .map_err(backend_error)?
-    };
-    source.push_str("\n#include <stddef.h>\n");
-    for &id in tests {
-        writeln!(
-            source,
-            "extern NumericReport {}(void);",
-            loaded.tests[id].bridge
-        )
-        .unwrap();
+            .map_err(backend_error)?;
+        source.push_str("\n#include <stddef.h>\n");
+        for &id in tests {
+            writeln!(
+                source,
+                "extern NumericReport {}(void);",
+                loaded.tests[id].bridge
+            )
+            .unwrap();
+        }
+        writeln!(source, "const size_t pv_test_count = {};", tests.len()).unwrap();
+        source.push_str("NumericReport (*const pv_test_entries[])(void) = {\n");
+        if tests.is_empty() {
+            source.push_str("  NULL,\n");
+        }
+        for &id in tests {
+            writeln!(source, "  {},", loaded.tests[id].bridge).unwrap();
+        }
+        source.push_str("};\n");
+        objects.push(artifacts.compile("test-table", &source, scratch, timings)?);
     }
-    writeln!(source, "const size_t pv_test_count = {};", tests.len()).unwrap();
-    source.push_str("NumericReport (*const pv_test_entries[])(void) = {\n");
-    for &id in tests {
-        writeln!(source, "  {},", loaded.tests[id].bridge).unwrap();
-    }
-    source.push_str("};\n");
-    objects.push(artifacts.compile("test-table", &source, scratch, timings)?);
     let executable = artifacts.link(&objects, source_key, tests, scratch, timings)?;
     Ok((executable, tests.to_vec()))
 }
@@ -758,14 +940,28 @@ int main(int argc, char **argv) {
 "#,
 );
 
-fn decode_frame(frame: &[u8]) -> std::result::Result<(), String> {
+#[derive(Debug)]
+enum TestFailure {
+    Code(u32),
+    Process(String),
+}
+
+impl TestFailure {
+    fn message(&self) -> String {
+        match self {
+            Self::Code(code) => format!("error code {code}"),
+            Self::Process(reason) => reason.clone(),
+        }
+    }
+}
+
+fn decode_frame(frame: &[u8]) -> Option<TestFailure> {
     match frame {
-        b"P\n" => Ok(()),
-        [b'F', a, b, c, d] => Err(format!(
-            "error code {}",
-            u32::from_le_bytes([*a, *b, *c, *d])
+        b"P\n" => None,
+        [b'F', a, b, c, d] => Some(TestFailure::Code(u32::from_le_bytes([*a, *b, *c, *d]))),
+        _ => Some(TestFailure::Process(
+            "missing or malformed test outcome".into(),
         )),
-        _ => Err("missing or malformed test outcome".into()),
     }
 }
 
@@ -773,21 +969,35 @@ fn capture_path(scratch: &Path, id: usize, stream: &str) -> PathBuf {
     scratch.join(format!("{stream}-{id}"))
 }
 
-fn show_capture(path: &Path, stream: &str) -> Result<()> {
+#[derive(serde::Serialize)]
+struct Capture {
+    text: String,
+    truncated: bool,
+}
+
+impl Capture {
+    fn show(&self, stream: &str) {
+        if !self.text.is_empty() {
+            println!("  {stream}:\n{}", self.text);
+        }
+        if self.truncated {
+            println!("  [{stream} truncated]");
+        }
+    }
+}
+
+fn capture(path: &Path) -> Result<Capture> {
     const LIMIT: usize = 8192;
     let mut bytes = Vec::new();
     fs::File::open(path)
         .and_then(|file| file.take((LIMIT + 1) as u64).read_to_end(&mut bytes))
         .map_err(|e| Failure::io(path, e))?;
-    if !bytes.is_empty() {
-        let truncated = bytes.len() > LIMIT;
-        bytes.truncate(LIMIT);
-        println!("  {stream}:\n{}", String::from_utf8_lossy(&bytes));
-        if truncated {
-            println!("  [{stream} truncated]");
-        }
-    }
-    Ok(())
+    let truncated = bytes.len() > LIMIT;
+    bytes.truncate(LIMIT);
+    Ok(Capture {
+        text: String::from_utf8_lossy(&bytes).into_owned(),
+        truncated,
+    })
 }
 
 // A failed test has a reason. An infrastructure error is a command diagnostic.
@@ -803,14 +1013,21 @@ fn child(
     id: usize,
     scratch: &Path,
     directory: &Path,
-    timeout: Duration,
+    (timeout, nocapture): (Duration, bool),
     timings: &mut ChildTimings,
-) -> Result<Option<String>> {
+) -> Result<Option<TestFailure>> {
     let report = scratch.join(format!("result-{id}"));
-    let stdout = capture_path(scratch, id, "stdout");
-    let stderr = capture_path(scratch, id, "stderr");
-    let out = fs::File::create(&stdout).map_err(|e| Failure::io(&stdout, e))?;
-    let err = fs::File::create(&stderr).map_err(|e| Failure::io(&stderr, e))?;
+    let stream = |stream| {
+        if nocapture {
+            return Ok(Stdio::inherit());
+        }
+        let path = capture_path(scratch, id, stream);
+        fs::File::create(&path)
+            .map(Stdio::from)
+            .map_err(|error| Failure::io(&path, error))
+    };
+    let out = stream("stdout")?;
+    let err = stream("stderr")?;
     let start = Instant::now();
     let mut child = Command::new(executable)
         .arg(selection.to_string())
@@ -852,18 +1069,18 @@ fn child(
             let _ = child.kill();
             let _ = child.wait();
             timings.execution += since_spawn;
-            return Ok(Some("timeout".into()));
+            return Ok(Some(TestFailure::Process("timeout".into())));
         }
         thread::sleep(Duration::from_millis(5));
     };
     timings.execution += execution.elapsed();
     if !status.success() {
-        return Ok(Some(status.to_string()));
+        return Ok(Some(TestFailure::Process(status.to_string())));
     }
     let mut frame = Vec::new();
     let read = fs::File::open(report).and_then(|f| f.take(6).read_to_end(&mut frame));
     if read.is_err() {
-        return Ok(Some("missing or malformed test outcome".into()));
+        return Ok(decode_frame(&[]));
     }
-    Ok(decode_frame(&frame).err())
+    Ok(decode_frame(&frame))
 }
