@@ -3,6 +3,8 @@
 
 #[path = "organization_cases/exposure.rs"]
 mod exposure;
+#[path = "organization_cases/migration.rs"]
+mod migration;
 #[path = "organization_cases/paths.rs"]
 mod paths;
 #[path = "organization_cases/shared.rs"]

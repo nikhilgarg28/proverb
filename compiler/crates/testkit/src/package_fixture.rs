@@ -18,9 +18,14 @@ pub enum SyntaxObservation {
 /// Check syntax only. A successful parse never decides a package verdict.
 pub fn observe_syntax(
     source: &str,
+    explicit_modules: bool,
     expectation: SyntaxExpectation<'_>,
 ) -> Result<SyntaxObservation, String> {
-    let parsed = proverb_syntax::parse(source);
+    let parsed = if explicit_modules {
+        proverb_syntax::parse_module(source)
+    } else {
+        proverb_syntax::parse(source)
+    };
     let diagnostic = parsed.diags.first().map(|d| d.message.as_str());
     match (expectation, diagnostic) {
         (SyntaxExpectation::Parses, None) => Ok(SyntaxObservation::Parsed),
