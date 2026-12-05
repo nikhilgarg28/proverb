@@ -188,7 +188,8 @@ named field or an indexed element of a local. An element's index is saved
 at match entry. A shared field hold of a whole record reads the field's
 model. In a straight-line edit of an unpacked record, an exclusive hold
 takes that field's value. Release puts its latest value back into the
-same field. Packing requires every field to be available. Typed element
+same field. Multiple readers can hold one field while a writer updates a
+disjoint sibling. Packing requires every field to be available. Typed element
 models, branches within an open edit and ordered binds through temporary
 accessors remain open.
 

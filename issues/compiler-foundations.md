@@ -648,3 +648,9 @@ restores each current value to its own slot. A generic flag update preserves
 a linear sibling's model and permission. Reusing the swap certificate after
 restoring an old field instead rejects. Branches inside the open edit and
 typed models for indexed element contents remain open.
+
+An open record edit now models multiple shared readers of a field alongside
+an exclusive hold of a sibling. Each release ends exactly that reader.
+Generic copies through the views preserve the selected field's model; drops
+and lexical ends of replaced temporaries are checked. Holding a reader over
+a conflicting field write rejects.
