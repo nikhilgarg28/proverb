@@ -5542,7 +5542,10 @@ fn observe(x: &mut Device) -> u32 {
         .unwrap();
     observer.params[0].mode = proverb_core::Mode::Shr;
     let err = proverb_core::check_program(&core.program).unwrap_err();
-    assert!(err.to_string().contains("&mut of a place held by &"), "{err}");
+    assert!(
+        err.to_string().contains("&mut of a place held by &"),
+        "{err}"
+    );
 }
 
 #[test]
