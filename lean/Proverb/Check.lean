@@ -557,11 +557,24 @@ inductive CallKind where
 accessor its `final` facts. -/
 def scopedLogical (s : Sym) : List (String × Term) := s.holds.flatMap fun h => h.logical.filterMap fun (n, t) => n.map fun name => (name, t)
 
+private def containsTypedLoop : Stmt → Bool
+  | .loop .. => true
+  | .seq a b => containsTypedLoop a || containsTypedLoop b
+  | .caseE _ arms => containsTypedLoopArms arms
+  | _ => false
+where
+  containsTypedLoopArms : Arms → Bool
+    | .nil => false
+    | .cons _ _ body rest => containsTypedLoop body || containsTypedLoopArms rest
+
 def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
     (largs : List LArg) (binds : List String) (kind : CallKind := .plain)
     (instantiated : Option FnDecl := none) :
     Chk (Term × Ty × Sym × Aux × List Term) := do
   let some d := instantiated.orElse (fun _ => env.prog.fn? f) | err s!"unknown function {f}"
+  if (d.typedPostcondition.bind (·.requirement)).isSome &&
+      (env.fn.typedPostcondition.isNone || env.fn.body.any containsTypedLoop) then
+    err "call requires a checked typed requirement certificate"
   if d.resourceStep != (kind == .resourceStep) then
     err "an erased resource step must call a resource-step declaration"
   let bound := d.lparams ++ d.lresults ++ (d.params ++ d.needs).map (·.name) ++ d.gives.map (·.1)
@@ -1331,16 +1344,6 @@ def checkStatics (prog : Program) : Chk Unit := do
       | _ => err "a text static needs a UTF-8 literal"
     else if !isPlain prog d.ty then err s!"static {d.name}: its type is not plain"
 
-private def containsTypedLoop : Stmt → Bool
-  | .loop .. => true
-  | .seq a b => containsTypedLoop a || containsTypedLoop b
-  | .caseE _ arms => containsTypedLoopArms arms
-  | _ => false
-where
-  containsTypedLoopArms : Arms → Bool
-    | .nil => false
-    | .cons _ _ body rest => containsTypedLoop body || containsTypedLoopArms rest
-
 /-- Certificate components never replace runtime ownership/type or callee
 admission below. Only actual loops select the independently derived loop VC. -/
 private def checkTypedBody (env : Lean.Environment) (prog : Program) (f : FnDecl)
@@ -1507,12 +1510,16 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
     err "typed requirements: generic requirements are not represented yet"
   let requirements := TypedPostcondition.declaredRequirements prog.fns
   unless requirements.isEmpty do
-    let some env := kernelEnvironment | err "typed requirements need the proof kernel environment"
-    if prog.fns.any (fun f => f.body.any containsTypedLoop) then
-      err "typed requirements: loop calls need a requirement-aware certificate"
-    TypedPostcondition.checkOrdinaryRequirements env prog requirements
+    unless genericDecls.isEmpty && prog.traits.isEmpty && prog.impls.isEmpty && prog.scopes.isEmpty do
+      err "typed requirements: this direct-call group includes another calling convention"
+    let names := prog.fns.map (·.name)
+    unless names.eraseDups.length == names.length do err "typed requirements: duplicate function name"
   for f in prog.fns do
-    if requirements.isEmpty && f.typedPostcondition.isSome then
+    if (f.typedPostcondition.bind (·.requirement)).isSome then
+      unless f.linkage == .internal && f.body.isSome && !f.body.any containsTypedLoop &&
+          f.trusted.isNone && f.intrinsic.isNone && !f.resourceStep do
+        err "typed requirements need a checked internal loop-free declaration"
+    if f.typedPostcondition.isSome then
       let some env := kernelEnvironment | err "typed postconditions require the proof kernel environment"
       checkTypedBody env prog f [] []
   for f in prog.genericFns do

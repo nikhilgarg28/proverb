@@ -1280,10 +1280,16 @@ pub(crate) fn check_requirement_coverage(program: &crate::Program) -> Result<()>
             "typed requirements: this direct-call group includes another calling convention".into(),
         );
     }
+    let mut names = std::collections::HashSet::new();
     for f in &program.fns {
+        if !names.insert(&f.name) {
+            return Err("typed requirements: duplicate function name".into());
+        }
+        if !has_requirement(f) {
+            continue;
+        }
         if !f.linkage.is_internal()
             || f.body.is_none()
-            || f.typed_postcondition.is_none()
             || f.trusted.is_some()
             || f.intrinsic.is_some()
             || f.resource_step
