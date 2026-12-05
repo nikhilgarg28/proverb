@@ -1,0 +1,25 @@
+error[P0115]: this compiler cannot yet admit a trusted proof assumption
+ --> app/main.prvb:2:13
+  |
+1 | trusted "device protocol" fn read(n: u32) -> u32 {
+  | ------------------------- the enclosing function declares its trust here
+2 |     let h = assume!(n === 7u32);
+  |             ^^^^^^^^^^^^^^^^^^^ no checked Core assumption site is available
+
+error[P0115]: this compiler cannot yet admit a trusted proof assumption
+ --> app/main.prvb:7:28
+  |
+6 | trusted "device protocol" fn sampled(n: u32) -> u32 {
+  | ------------------------- the enclosing function declares its trust here
+7 |     let h: @(n === 7u32) = assume!(_);
+  |                            ^^^^^^^^^^ no checked Core assumption site is available
+
+error[P0200]: expected `u32`, found `bool`
+ --> app/main.prvb:3:5
+  |
+1 | trusted "device protocol" fn read(n: u32) -> u32 {
+  |                                              --- the function returns `u32`
+...
+3 |     false
+  |     ^^^^^ this is `bool`
+

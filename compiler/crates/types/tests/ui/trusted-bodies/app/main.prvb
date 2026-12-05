@@ -1,0 +1,9 @@
+trusted "device protocol" fn read(n: u32) -> u32 {
+    let h = assume!(n === 7u32);
+    false
+}
+
+trusted "device protocol" fn sampled(n: u32) -> u32 {
+    let h: @(n === 7u32) = assume!(_);
+    n
+}
