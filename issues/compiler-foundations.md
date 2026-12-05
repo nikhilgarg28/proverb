@@ -614,3 +614,11 @@ to the match-time value. A successful guard keeps the alias through the
 selected body. Reading the exclusive parent in that body or guard rejects.
 This also covers shared arms, Boolean and integer dispatch, fallthrough,
 early return, and break. Ordered borrowing from projections remains open.
+
+A typed proof can now read a shared hold of a field of a whole record.
+Its model comes from the actual held field, including when two sibling
+fields have the same type. Ordered scalar matches can borrow that field.
+A failed guard releases the borrow and preserves writes to a disjoint
+sibling. Exclusive field models, projected temporaries and index bindings
+remain open. A source proof in a catch-all copied below multiple guarded
+literal branches still needs a common proof context at the join.

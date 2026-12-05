@@ -162,20 +162,23 @@ impl<'a> Lw<'a> {
             }
             let name = pattern.child(K::Ident).expect("resolved pattern binding");
             let subject = first_expr(scrutinee).expect("checked match scrutinee");
-            let Operand::Copy(place @ Place::Loc(_)) = input else {
-                return Err(ny(
-                    pattern.span(),
-                    "here",
-                    "an ordered pattern borrowing a projected place",
-                ));
+            let place = match input {
+                Operand::Copy(place @ Place::Loc(_)) if subject.kind() == K::PathExpr => place,
+                Operand::Copy(place @ Place::Field(..))
+                    if scrutinee.child(K::Mut).is_none()
+                        && subject.kind() == K::FieldExpr
+                        && first_expr(subject).is_some_and(|base| base.kind() == K::PathExpr) =>
+                {
+                    place
+                }
+                _ => {
+                    return Err(ny(
+                        subject.span(),
+                        "here",
+                        "an ordered binding through this projected or temporary borrow",
+                    ));
+                }
             };
-            if subject.kind() != K::PathExpr {
-                return Err(ny(
-                    subject.span(),
-                    "here",
-                    "an ordered binding through a temporary borrow",
-                ));
-            }
             // Every decision-tree occurrence of this source arm uses the same
             // lexical name and the place evaluated at match entry.
             let core = self.declare(name.index(), name.text(self.text));
@@ -435,6 +438,13 @@ impl<'a> Lw<'a> {
         Ok((self.end_branch(ended), ended))
     }
 
+    fn release_arm_borrow(&mut self, index: usize, at: Span) -> R<()> {
+        let depth = self.aliases[index].depth;
+        self.release_alias(index, at, true)?;
+        self.settle_within(depth);
+        Ok(())
+    }
+
     pub(super) fn guarded_candidates(
         &mut self,
         arms: &[Candidate<'a>],
@@ -516,14 +526,14 @@ impl<'a> Lw<'a> {
             {
                 self.open();
                 self.emit(yes);
-                self.release_alias(index, arm.body.span(), true)?;
+                self.release_arm_borrow(index, arm.body.span())?;
                 yes = self.close(false);
             }
             let yes_state = std::mem::replace(&mut self.deferred, before);
             let yes_open = std::mem::replace(&mut self.opened, opened);
             let (no, no_ended) = if let Some(index) = borrowed {
                 self.open();
-                self.release_alias(index, guard.span(), true)?;
+                self.release_arm_borrow(index, guard.span())?;
                 self.aliases.remove(index);
                 let (next, ended) = self.guarded_candidates(rest, dst, returning, at)?;
                 self.emit(next);
@@ -540,7 +550,7 @@ impl<'a> Lw<'a> {
             if let Some(index) = borrowed
                 && !ended
             {
-                self.release_alias(index, arm.body.span(), true)?;
+                self.release_arm_borrow(index, arm.body.span())?;
             }
             ended
         };

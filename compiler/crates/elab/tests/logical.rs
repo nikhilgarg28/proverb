@@ -5463,6 +5463,29 @@ fn a_single_expression_arm_does_not_export_its_anonymous_call_facts() {
 }
 
 #[test]
+fn a_shared_field_hold_proves_only_the_projection_it_borrows() {
+    let source = include_str!("shared-match-field.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for name in ["left", "ordered"] {
+        assert!(
+            core.program
+                .fns
+                .iter()
+                .find(|f| f.name == name)
+                .unwrap()
+                .typed_postcondition
+                .is_some()
+        );
+    }
+    let (_, sibling) = elaborate(&source.replace("let value = &p.left;", "let value = &p.right;"));
+    assert!(sibling.contains("error[P0312]"), "{sibling}");
+    let (_, overlapping) = elaborate(&source.replace("p.right = 42u32;", "p.left = 42u32;"));
+    assert!(overlapping.contains("error[P0307]"), "{overlapping}");
+}
+
+#[test]
 fn ordered_borrowed_bindings_separate_the_tested_value_from_the_current_place() {
     let source = include_str!("ordered-borrow-binding.prvb");
     let (core, diagnostics) = elaborate(source);

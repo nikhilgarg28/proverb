@@ -183,8 +183,10 @@ Shared whole-local holds retain the current proof model for both names.
 For a Boolean, integer or character local, later arms and guarded arms
 can also bind the borrowed place. The literal test uses the match-time
 value. A later alias reads the current contents, including writes made
-through a preceding alias before its guard failed. Ordered borrowed
-bindings on projected places still need lowering.
+through a preceding alias before its guard failed. A shared binding can also borrow the named field of a local record.
+The typed checker projects the model of a whole parent at that field.
+Mutable field bindings, open-record typed holds, and ordered bindings
+through a temporary accessor or index remain open.
 
 An explicit shared or mutable scrutinee with nested tag-only patterns follows
 the same rule. A mutable scrutinee acquires an exclusive hold before the
