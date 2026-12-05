@@ -4266,3 +4266,38 @@ fn a_generic_body_must_prove_an_ordinary_callees_requirement() {
     let (_, diagnostics) = elaborate(&good.replace("read(7)", "read(8)"));
     assert!(diagnostics.contains("P0312"), "{diagnostics}");
 }
+
+#[test]
+fn generic_requirements_preserve_the_parameter_model_in_callers_and_callees() {
+    let source = include_str!("generic-call-requirement.prvb");
+    let without_guarantee = source.replace("    gives(@(r === b))\n", "");
+    for valid in [source, &without_guarantee] {
+        let (core, diagnostics) = elaborate(valid);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+        let (_, diagnostics) = elaborate(&valid.replace("42, 42", "42, 41"));
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn generic_call_requirements_use_the_selected_trait_witness() {
+    let (order, _) = include_str!("generic-max-u32.prvb")
+        .split_once("fn max<")
+        .unwrap();
+    let client = r#"
+        fn ordered<T: Copy + Order>(a:T,b:T)->(r:T)
+            needs(@(T::le(a,b))) gives(@(T::le(a,r))) { b }
+        fn diagonal<T: Copy + Order>(x:T,y:T)->T {
+            let proof = T::refl(x);
+            ordered<T>(x,x)
+        }
+        fn main()->u32 { diagonal<u32>(42,0) }
+    "#;
+    let source = format!("{order}{client}");
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) = elaborate(&source.replace("ordered<T>(x,x)", "ordered<T>(x,y)"));
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}

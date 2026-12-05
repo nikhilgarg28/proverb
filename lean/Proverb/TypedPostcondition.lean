@@ -170,6 +170,13 @@ def predicateInScope (program : Program) (context : Generics.Scope) (models : Mo
     (post : Proverb.TypedPostcondition) (term : LTerm) : Except String LTerm :=
   applyEvidence program context models evidence post term
 
+private def requirementAt (p : Program) (context : Generics.Scope) (models : Models)
+    (evidence : Evidence) (post : Proverb.TypedPostcondition) (arguments : List LTerm) :
+    Except String (Option LTerm) := do
+  let some predicate := post.requirement | return none
+  let requirement ← applyEvidence p context models evidence post predicate
+  return some (arguments.foldl ProofKernel.Term.app requirement)
+
 /-- Symbolically follow both sides of a boolean branch, carrying the remaining
 statements into each side. The only new premise is the branch's actual test. -/
 private partial def body (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence) (types : Types) (locals : Locals) (inputs : List LTerm) (post : LTerm) :
@@ -221,9 +228,6 @@ private partial def body (p : Program) (context : Generics.Scope) (models : Mode
       | .val o => value locals o p models types
       | .shr (.loc x) => value locals (.copy (.loc x)) p models types
       | _ => throw "typed postcondition: mutable or projected call argument"
-    let required := (callee.typedPostcondition.bind (·.requirement)).map fun predicate =>
-      arguments.foldl ProofKernel.Term.app predicate
-    let discharge (continuation : LTerm) := required.elim continuation (andP · continuation)
     let resultType ← modelType p models callee.ret
     let result := ProofKernel.Term.bound 0
     let next := (x,some result)::(shiftLocals locals).filter (fun p => p.1 != x)
@@ -232,11 +236,13 @@ private partial def body (p : Program) (context : Generics.Scope) (models : Mode
       -- about that result or a permission to inspect its implementation.
       let goal ← body p context (shiftModels 1 models) (shiftEvidence 1 evidence) types next
         (inputs.map (shift 1)) (shift 1 post) rest
-      return discharge (.pi resultType goal)
+      return .pi resultType goal
     let condition ← applyEvidence p context models evidence contract contract.condition
     let guarantee := (arguments.map (shift 1) ++ [result]).foldl ProofKernel.Term.app (shift 1 condition)
     let goal ← body p context (shiftModels 2 models) (shiftEvidence 2 evidence) types (shiftLocals next) (inputs.map (shift 2)) (shift 2 post) rest
-    return discharge (.pi resultType (.pi guarantee goal))
+    let required ← requirementAt p context models evidence contract arguments
+    let continuation := ProofKernel.Term.pi resultType (.pi guarantee goal)
+    return required.elim continuation (andP · continuation)
   | .drop (.loc x) :: rest => do
     if (locals.lookup x).isNone then throw "typed postcondition: undeclared disposed local"
     body p context models evidence types ((x,none)::locals.filter (fun p => p.1 != x)) inputs post rest
@@ -314,9 +320,8 @@ def obligation (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostc
   let inputs := values.map (fun (_,v) => v.getD (c "False"))
   let condition ← applyEvidence p {parameters,bounds} boundModels boundEvidence post post.condition
   let goal ← body p {parameters,bounds} boundModels boundEvidence (f.params.map fun p => (p.name,p.ty)) values inputs condition [code]
-  let goal := match post.requirement with
-    | some predicate => implies (inputs.foldl ProofKernel.Term.app predicate) goal
-    | none => goal
+  let required ← requirementAt p {parameters,bounds} boundModels boundEvidence post inputs
+  let goal := required.elim goal (implies · goal)
   let close (t : LTerm) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi t)
   pure (close (.pi resultType (.sort 0)),close goal)
 
@@ -327,9 +332,10 @@ def check (env : Lean.Environment) (definitions : List ProofKernel.Definition)
   let (conditionType,goal) ← obligation functions f post parameters genericFns program bounds
   let p := {program with fns := functions,genericFns}
   if let some predicate := post.requirement then
-    let (_,domains,_) ← contractScope p f parameters bounds
-    let signature := domains.foldr ProofKernel.Term.pi (.sort 0)
-    ProofKernel.check env {definitions, term := predicate, type := signature}
+    let (scope,domains,_) ← contractScope p f parameters bounds
+    let signature := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi (.sort 0))
+    let predicate ← applyEvidence p {parameters,bounds} scope.models scope.evidence post predicate
+    ProofKernel.check env {definitions, term := scope.domains.foldr ProofKernel.Term.lam predicate, type := signature}
   let scope ← scope p parameters bounds
   let close (t : LTerm) := scope.domains.foldr ProofKernel.Term.lam t
   let condition ← applyEvidence p {parameters,bounds} scope.models scope.evidence post post.condition
@@ -536,10 +542,10 @@ private partial def planBody (control : Bool) (p : Program) (context : Generics.
             domain := (arguments.map (shift 1) ++ [ProofKernel.Term.bound 0]).foldl ProofKernel.Term.app (shift 1 condition)}
           let next ← after (first.enter fact) (shift 2 post)
           let continuation := Plan.intro result (.intro fact next)
-          match contract.requirement with
-          | some predicate =>
+          match ← requirementAt p context s.models s.evidence contract arguments with
+          | some required =>
             unless control do throw "typed call requirements need a conjunction in the proof plan"
-            pure (.split (.goal (arguments.foldl ProofKernel.Term.app predicate)) continuation)
+            pure (.split (.goal required) continuation)
           | none => pure continuation
       | .drop (.loc x) => do
         if (s.locals.find? (·.name == x)).isNone then throw "proof-site plan: undeclared disposed local"
@@ -621,11 +627,12 @@ def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedP
     readable := f.params.map (·.name)}
   let condition ← applyEvidence p {parameters,bounds} s.models s.evidence post post.condition
   let some code := f.body | throw "proof-site plan: a checked body is required"
-  let result ← match post.requirement with
-    | some predicate => do
+  let required ← requirementAt p {parameters,bounds} s.models s.evidence post (s.entryInputs.map Prod.snd)
+  let result ← match required with
+    | some premiseType => do
       let premise : PlanBinder := {
         origin := .entryRequirement
-        domain := s.entryInputs.foldl (fun pred arg => .app pred arg.2) predicate}
+        domain := premiseType}
       let inner ← planBody control p {parameters,bounds} (s.enter premise) (shift 1 condition) [([],some code)]
       pure (.intro premise inner)
     | none => planBody control p {parameters,bounds} s condition [([],some code)]

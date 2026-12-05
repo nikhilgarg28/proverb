@@ -178,10 +178,13 @@ storage or changes the function-pointer eligibility rule.
 An optional `requirement` is a closed predicate of the entry parameter models.
 The certificate may assume it at entry. Each direct caller must prove the
 predicate at its actual arguments before it can use the result guarantee.
-This initial implementation admits closed groups of checked internal ordinary
-functions with direct calls and loop-free certificates. Source translation,
-generic requirements, mutable finals and additional calling conventions remain
-open. Executable entry points cannot require a proof from the host.
+Ordinary functions and free generic functions can declare this predicate. It
+shares the guarantee's model and evidence arguments, which are instantiated at
+the selected call and discharged again before release specialization removes the
+generic declarations. Unrelated declarations need no certificate. A function
+with a typed requirement needs a checked internal loop-free body. Scope hooks,
+trait members, mixed permission contracts and mutable finals remain open.
+Executable entry points cannot require a proof from the host.
 
 Ordinary generic certificates quantify abstract model types. `models` applies
 the closed predicate/certificate to the corresponding models and is substituted
