@@ -7,7 +7,7 @@ use c::generics::{
     environment::Environment, runtime, specialize::LayoutBuilder, substitute::Substitution,
 };
 use proverb_core as c;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[cfg(test)]
 mod tests;
@@ -43,6 +43,7 @@ struct Plan {
     slots: Vec<(String, c::Ty)>,
     operations: Vec<Operation>,
     borrows: BTreeMap<String, BorrowRecipe>,
+    descriptors: BTreeMap<String, String>,
     control: Control,
     result: usize,
 }
@@ -212,6 +213,19 @@ fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)
         }
     };
     let body = match body {
+        c::Stmt::Hold(dst, c::Mode::Shr, source) => {
+            let dst = c::Place::Loc(dst.clone());
+            mutable(&dst);
+            let view = "$range descriptor".to_owned();
+            c::Stmt::Block(vec![
+                c::Stmt::Hold(view.clone(), c::Mode::Shr, place(source, &rename)?),
+                c::Stmt::Assign(
+                    place(&dst, &rename)?,
+                    c::RVal::Use(c::Operand::Copy(c::Place::Loc(view.clone()))),
+                ),
+                c::Stmt::Release(view),
+            ])
+        }
         c::Stmt::Drop(p) => {
             mutable(p);
             c::Stmt::Drop(place(p, &rename)?)
@@ -319,7 +333,20 @@ fn enum_variants(program: &c::Program, ty: &c::Ty) -> Result<Vec<(String, Vec<c:
     }
 }
 /// Project the verified shared-lending operations into dictionary recipes.
-fn shared_scope_recipes(program: &c::Program, body: c::Stmt) -> Result<c::Stmt> {
+#[derive(Default)]
+struct SharedScopes {
+    tracked: BTreeSet<String>,
+    holds: BTreeMap<String, usize>,
+    immediate: BTreeSet<String>,
+    views: BTreeSet<String>,
+    descriptors: BTreeMap<String, String>,
+}
+
+fn shared_scope_recipes(
+    program: &c::Program,
+    body: c::Stmt,
+    params: &[c::Param],
+) -> Result<(c::Stmt, BTreeMap<String, String>)> {
     fn binding<'a>(
         program: &'a c::Program,
         target: &c::CallTarget,
@@ -333,16 +360,21 @@ fn shared_scope_recipes(program: &c::Program, body: c::Stmt) -> Result<c::Stmt> 
             .iter()
             .find(|f| f.definition.name == *name)
     }
-    fn scan(
-        s: &c::Stmt,
-        scopes: &mut Vec<String>,
-        holds: &mut BTreeMap<String, usize>,
-        immediate: &mut std::collections::BTreeSet<String>,
-    ) {
+    fn scan(program: &c::Program, s: &c::Stmt, scopes: &mut SharedScopes) {
         match s {
-            c::Stmt::EnterInstance(_, _, _, held, _) => scopes.push(held.clone()),
-            c::Stmt::Hold(name, _, _) | c::Stmt::HoldCall(name, ..) => {
-                *holds.entry(name.clone()).or_default() += 1;
+            c::Stmt::EnterInstance(_, _, _, held, _) => {
+                scopes.tracked.insert(held.clone());
+            }
+            c::Stmt::Hold(name, _, place) => {
+                *scopes.holds.entry(name.clone()).or_default() += 1;
+                if matches!(place, c::Place::Range(..))
+                    || matches!(place, c::Place::Stat(n) if program.static_(n).is_some_and(|s| s.ty == c::Ty::Str))
+                {
+                    scopes.views.insert(name.clone());
+                }
+            }
+            c::Stmt::HoldCall(name, ..) | c::Stmt::HoldCallInstance(name, ..) => {
+                *scopes.holds.entry(name.clone()).or_default() += 1;
             }
             c::Stmt::Block(ss) => {
                 for pair in ss.windows(2) {
@@ -352,27 +384,48 @@ fn shared_scope_recipes(program: &c::Program, body: c::Stmt) -> Result<c::Stmt> 
                     ] = pair
                         && name == held
                     {
-                        immediate.insert(name.clone());
+                        scopes.immediate.insert(name.clone());
                     }
                 }
-                ss.iter().for_each(|s| scan(s, scopes, holds, immediate));
+                ss.iter().for_each(|s| scan(program, s, scopes));
             }
-            c::Stmt::Loop(_, body) => scan(body, scopes, holds, immediate),
+            c::Stmt::Loop(_, body) => scan(program, body, scopes),
             c::Stmt::Ite(_, a, b) => {
-                scan(a, scopes, holds, immediate);
-                scan(b, scopes, holds, immediate);
+                scan(program, a, scopes);
+                scan(program, b, scopes);
             }
-            c::Stmt::CaseE(_, arms) => arms
-                .iter()
-                .for_each(|a| scan(&a.body, scopes, holds, immediate)),
+            c::Stmt::CaseE(_, arms) => {
+                for arm in arms {
+                    scan(program, &arm.body, scopes);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn value_slots<'a>(s: &'a c::Stmt, names: &mut BTreeSet<&'a str>) {
+        match s {
+            c::Stmt::Var(name, _) | c::Stmt::Enter(name, ..) | c::Stmt::EnterInstance(name, ..) => {
+                names.insert(name);
+            }
+            c::Stmt::Block(ss) => ss.iter().for_each(|s| value_slots(s, names)),
+            c::Stmt::Loop(_, body) => value_slots(body, names),
+            c::Stmt::Ite(_, a, b) => {
+                value_slots(a, names);
+                value_slots(b, names);
+            }
+            c::Stmt::CaseE(_, arms) => {
+                for arm in arms {
+                    names.extend(arm.binds.iter().map(String::as_str));
+                    value_slots(&arm.body, names);
+                }
+            }
             _ => {}
         }
     }
     fn recipe(
         program: &c::Program,
         s: c::Stmt,
-        tracked: &[String],
-        immediate: &std::collections::BTreeSet<String>,
+        scopes: &SharedScopes,
         held: &mut BTreeMap<String, c::Place>,
     ) -> Result<c::Stmt> {
         let place = |p: &c::Place, held: &BTreeMap<String, c::Place>| {
@@ -381,60 +434,46 @@ fn shared_scope_recipes(program: &c::Program, body: c::Stmt) -> Result<c::Stmt> 
         Ok(match s {
             c::Stmt::Block(ss) => c::Stmt::Block(
                 ss.into_iter()
-                    .map(|s| recipe(program, s, tracked, immediate, held))
+                    .map(|s| recipe(program, s, scopes, held))
                     .collect::<Result<_>>()?,
             ),
             c::Stmt::Ite(o, yes, no) => c::Stmt::Ite(
                 o,
-                Box::new(recipe(
-                    program,
-                    *yes,
-                    tracked,
-                    immediate,
-                    &mut held.clone(),
-                )?),
-                Box::new(recipe(program, *no, tracked, immediate, &mut held.clone())?),
+                Box::new(recipe(program, *yes, scopes, &mut held.clone())?),
+                Box::new(recipe(program, *no, scopes, &mut held.clone())?),
             ),
             c::Stmt::Loop(label, body) => c::Stmt::Loop(
                 label,
-                Box::new(recipe(
-                    program,
-                    *body,
-                    tracked,
-                    immediate,
-                    &mut held.clone(),
-                )?),
+                Box::new(recipe(program, *body, scopes, &mut held.clone())?),
             ),
             c::Stmt::CaseE(o, arms) => c::Stmt::CaseE(
                 o,
                 arms.into_iter()
                     .map(|a| {
                         Ok(c::Arm {
-                            body: recipe(program, a.body, tracked, immediate, &mut held.clone())?,
+                            body: recipe(program, a.body, scopes, &mut held.clone())?,
                             ..a
                         })
                     })
                     .collect::<Result<_>>()?,
             ),
-            c::Stmt::Hold(name, c::Mode::Shr, p) if tracked.contains(&name) && !place(&p, held) => {
-                // An adjacent entry evaluates an indexed address at the
-                // hold. A range or a text literal would need a descriptor
-                // that lives in the adapter frame, beyond this callback.
-                let stable = match &p {
-                    c::Place::Loc(_) | c::Place::Field(..) => true,
-                    c::Place::Elem(..) => immediate.contains(&name),
-                    c::Place::Stat(symbol) => {
-                        program.static_(symbol).is_some_and(|s| s.ty != c::Ty::Str)
+            c::Stmt::Hold(name, c::Mode::Shr, p)
+                if scopes.tracked.contains(&name) && !place(&p, held) =>
+            {
+                if let Some(capture) = scopes.descriptors.get(&name) {
+                    held.insert(name.clone(), c::Place::Loc(capture.clone()));
+                    // Compute the descriptor at the hold, before its indices
+                    // can change. The adapter's slot outlives this operation.
+                    c::Stmt::Hold(name, c::Mode::Shr, p)
+                } else {
+                    if matches!(&p, c::Place::Elem(..)) && !scopes.immediate.contains(&name) {
+                        return Err(err(
+                            "a generic indexed lend needs entry directly after the hold",
+                        ));
                     }
-                    c::Place::Range(..) => false,
-                };
-                if !stable {
-                    return Err(err(
-                        "generic shared lending requires an address that remains valid after entry",
-                    ));
+                    held.insert(name, p);
+                    c::Stmt::Skip
                 }
-                held.insert(name, p);
-                c::Stmt::Skip
             }
             c::Stmt::Release(name) if held.remove(&name).is_some() => c::Stmt::Skip,
             c::Stmt::EnterInstance(result, enter, exit, name, _) => {
@@ -460,7 +499,14 @@ fn shared_scope_recipes(program: &c::Program, body: c::Stmt) -> Result<c::Stmt> 
                 let original = held
                     .get(&name)
                     .ok_or_else(|| err("dictionary scope entry requires an original place"))?;
-                c::Stmt::Block(vec![
+                let mut entry = Vec::new();
+                if let Some(capture) = scopes.descriptors.get(&name) {
+                    entry.push(c::Stmt::Var(
+                        capture.clone(),
+                        signature.params[0].ty.clone(),
+                    ));
+                }
+                entry.extend([
                     c::Stmt::Var(result.clone(), signature.ret),
                     c::Stmt::Assign(
                         c::Place::Loc(result),
@@ -471,7 +517,8 @@ fn shared_scope_recipes(program: &c::Program, body: c::Stmt) -> Result<c::Stmt> 
                             vec![],
                         ),
                     ),
-                ])
+                ]);
+                c::Stmt::Block(entry)
             }
             c::Stmt::Assign(dst, c::RVal::Instance(target, args, _, _))
                 if matches!(args.as_slice(), [c::Arg::Shr(p)] if place(p, held))
@@ -485,19 +532,35 @@ fn shared_scope_recipes(program: &c::Program, body: c::Stmt) -> Result<c::Stmt> 
             other => other,
         })
     }
-    let mut tracked = Vec::new();
-    let mut holds = BTreeMap::new();
-    let mut immediate = std::collections::BTreeSet::new();
-    scan(&body, &mut tracked, &mut holds, &mut immediate);
-    if tracked.is_empty() {
-        return Ok(body);
+    let mut scopes = SharedScopes::default();
+    scan(program, &body, &mut scopes);
+    if scopes.tracked.is_empty() {
+        return Ok((body, scopes.descriptors));
     }
     // A hold name denotes one origin for the whole template. In particular
     // branch-local rebindings cannot silently select an older place.
-    if tracked.iter().any(|name| holds.get(name) != Some(&1)) {
+    if scopes
+        .tracked
+        .iter()
+        .any(|name| scopes.holds.get(name) != Some(&1))
+    {
         return Err(err("a generic shared scope requires a unique held place"));
     }
-    recipe(program, body, &tracked, &immediate, &mut BTreeMap::new())
+    let mut views = scopes.tracked.intersection(&scopes.views).peekable();
+    if views.peek().is_some() {
+        let mut occupied: BTreeSet<&str> = params.iter().map(|p| p.name.as_str()).collect();
+        occupied.extend(scopes.holds.keys().map(String::as_str));
+        value_slots(&body, &mut occupied);
+        for (i, name) in views.enumerate() {
+            let mut capture = format!("$lending descriptor {i}");
+            while occupied.contains(capture.as_str()) {
+                capture.push('_');
+            }
+            scopes.descriptors.insert(name.clone(), capture);
+        }
+    }
+    let body = recipe(program, body, &scopes, &mut BTreeMap::new())?;
+    Ok((body, scopes.descriptors))
 }
 
 impl Plan {
@@ -517,6 +580,7 @@ impl Plan {
             definition: f,
             operations: vec![],
             borrows: BTreeMap::new(),
+            descriptors: BTreeMap::new(),
             control: Control::Return,
             result: 0,
         };
@@ -525,7 +589,8 @@ impl Plan {
             .body
             .clone()
             .ok_or_else(|| err("generic template has no body"))?;
-        let body = shared_scope_recipes(program, body)?;
+        let (body, descriptors) = shared_scope_recipes(program, body, &plan.definition.params)?;
+        plan.descriptors = descriptors;
         fn slots(program: &c::Program, p: &mut Plan, s: &c::Stmt) -> Result<()> {
             match s {
                 c::Stmt::Var(n, t) => {
@@ -792,6 +857,12 @@ impl Plan {
                 let mut roots = vec![];
                 roots_place(p, &mut roots);
                 self.operation(s.clone(), roots)?
+            }
+            c::Stmt::Hold(name, c::Mode::Shr, source) if self.descriptors.contains_key(name) => {
+                let capture = self.descriptors[name].clone();
+                let mut roots = vec![capture.clone()];
+                roots_place(source, &mut roots);
+                self.operation(c::Stmt::Hold(capture, c::Mode::Shr, source.clone()), roots)?
             }
             c::Stmt::HoldCallInstance(name, _, args, _, _) => {
                 let [c::Arg::Val(reference)] = args.as_slice() else {

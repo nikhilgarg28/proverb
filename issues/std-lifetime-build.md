@@ -146,3 +146,21 @@ projections address the referent in place, without copying its storage.
 The named alias can borrow an ordinary type or a slice. Projection that
 returns another first-class `Ref`, tuple lending, arbitrary user-defined
 `Scope` implementations, and referent model equality remain open.
+
+### 2026-12-04, shared range and text references in generic bodies
+
+Generic code can lend a slice range or a text literal. The development
+instance adapter keeps a slice descriptor in its own typed stack slot.
+The dictionary operation writes the descriptor when the place is held,
+and entry borrows that slot. Indices are evaluated once and no elements
+are copied. Different simultaneous ranges get distinct descriptors.
+Tests exercise nonempty and empty ranges with dynamic ends, a range of a
+borrowed slice and a text literal in both profiles on all three backends.
+
+The [shared reference model](shared-ref-model.md) decision tracks the
+relation required for the equality in `Ref::get`. The [projection API
+decision](shared-ref-projection-api.md) tracks projecting a first-class
+reference while keeping its key. The specified tuple split still needs
+runtime tuple and general scope support. The Lean frontend comparison
+still omits lifetime indexing and using; the independent Core model
+covers the admitted scope, capability and accessor rules.
