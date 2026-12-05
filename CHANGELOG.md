@@ -3,6 +3,14 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-05
+
+### Shared reference models (RFC 0010)
+
+- Define the logical model of a shared reference as the model of its
+  referent when the reference was made. Reads with the matching capability
+  expose that model through their checked contract. The model erases.
+
 ## 2026-12-03
 
 ### 128-bit runtime integers (RFC 0009)

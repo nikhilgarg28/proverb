@@ -41,6 +41,14 @@ impl<k: Lifetime, T> Ref<k, T> {
 }
 ```
 
+r[life.shared-model]
+The model of `Ref<k, T>` has type `ModelOf<T>` and is the referent's model
+at the time the reference was made. Copying or forwarding the reference
+preserves this model. A logical capture of the model needs no capability.
+Reading the storage through the reference still needs `&Alive(k)`.
+Equal models provide no address, lifetime-key or permission equality.
+The captured model erases.
+
 ## Trusted rules
 
 r[life.rules]
@@ -65,11 +73,11 @@ values, so the names prove nothing about distinctness.
 | Reclaim | A `Lent<k, B>` and `@Dead(k)` give the place back |
 | Open | A `RefMut<k, T>` with `&Alive(k)` yields the place it refers to |
 | Freeze | A `RefMut<k, T>` becomes a `Ref<k, T>` |
-| Read | A `Ref<k, T>` with `&Alive(k)` yields a read-only place |
-| Project | A `Ref<k, T>` gives a `Ref<k, U>` to a part of what it refers to |
+| Read | A `Ref<k, T>` with `&Alive(k)` yields a read-only place with the captured model |
+| Project | A `Ref<k, T>` gives a `Ref<k, U>` with the model of the selected subplace |
 | Split | A `RefMut<k, T>` gives `RefMut`s to disjoint parts |
 | Final value | When a `RefMut` is given up, its final value is the value then in the place |
-| Lend held | A place held by `&` gives a `Ref<k, T>` for a fresh `k`, and one held by `&mut` a `RefMut<k, T>`, provided `Alive(k)` is consumed while the place is still held |
+| Lend held | A place held by `&` gives a `Ref<k, T>` with the held value's model for a fresh `k`, and one held by `&mut` a `RefMut<k, T>`, provided `Alive(k)` is consumed while the place is still held |
 
 The rules are stated over any permission, not only memory.
 
