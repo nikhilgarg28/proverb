@@ -635,9 +635,40 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         ));
     }
     // each function on its own, on whichever thread takes it
-    let typed_contracts = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
+    let mut typed_contracts = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         emit_function(i).then(|| logic::typed_postcondition(resolved, checked, FnId(i as u32)))
     });
+    // A direct caller must supply a certificate even when it exports no
+    // guarantee. Resolve its callee by declaration, including through aliases.
+    let requirements: Vec<bool> = typed_contracts
+        .iter()
+        .enumerate()
+        .map(|(i, typed)| {
+            let f = &sigs.fns[i];
+            *typed == Some(true)
+                && resolved
+                    .world
+                    .file(f.file)
+                    .parsed
+                    .tree
+                    .node(f.node)
+                    .child(SyntaxKind::Needs)
+                    .is_some()
+        })
+        .collect();
+    if requirements.iter().any(|&needed| needed) {
+        for (i, body) in checked.bodies.iter().enumerate() {
+            if typed_contracts[i] == Some(false)
+                && body.as_ref().is_some_and(|body| {
+                    body.calls
+                        .values()
+                        .any(|call| requirements[call.function.0 as usize])
+                })
+            {
+                typed_contracts[i] = Some(true);
+            }
+        }
+    }
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
         if !emit_function(i) || (f.logic && !f.resource_step) {

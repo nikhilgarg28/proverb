@@ -776,7 +776,9 @@ pub(crate) fn function(
     // parameters and its result
     let mut needs_p = Vec::new();
     let mut gives_p = Vec::new();
-    if let Some(n) = decl.child(K::Needs) {
+    if let Some(n) = decl.child(K::Needs)
+        && !typed_contract
+    {
         lw.contract(n, &mut needs_p)?;
     }
     if let Some(g) = decl.child(K::Gives)
