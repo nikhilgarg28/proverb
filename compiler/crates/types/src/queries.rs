@@ -332,20 +332,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         if node.child(K::WhereClause).is_some() {
             return Err("unrepresented trait prerequisites".into());
         }
-        for b in node
-            .child(K::Bounds)
-            .into_iter()
-            .flat_map(|b| b.children())
-            .filter(|b| b.kind() == K::Bound)
-        {
-            self.written_bound(t.file, b.index())?;
-            let class = b
-                .child(K::PathType)
-                .and_then(last_segment)
-                .and_then(|n| std_name(self.reader.def(t.file, n.index())));
-            if class.is_some() {
-                return Err("unrepresented trait Self class requirement".into());
-            }
+        if unsupported_supertrait(self.reader.resolved, t).is_some() {
+            return Err("unrepresented trait Self requirement".into());
         }
         self.generic_bounds(t.file, &t.generics)?;
         if t.generics.iter().any(|p| p.kind != GenericKind::Type) {
@@ -791,13 +779,46 @@ pub(crate) enum RequirementFailure {
     Bound(usize),
 }
 
-/// Only validated metadata can answer a requirement query. Unsupported metadata
-/// remains an error, separate from a genuine missing requirement.
+/// A runtime trait header can carry ordinary, positive supertrait
+/// applications. Preserve an explicit diagnostic for other Self bounds.
+pub fn unsupported_supertrait(
+    resolved: &proverb_resolve::Resolved,
+    tr: &crate::items::TraitSig,
+) -> Option<proverb_syntax::Span> {
+    let reader = Reader { resolved };
+    let bounds = reader.tree(tr.file).node(tr.node).child(K::Bounds)?;
+    bounds.children().filter(|node| node.kind() == K::Bound).find_map(|bound| {
+        let path = bound.child(K::PathType);
+        let target = path.and_then(last_segment).and_then(|n| reader.def(tr.file, n.index()));
+        let represented = matches!(target, Some(Def::Item(id)) if resolved.world.item(id).kind == ItemKind::Interface)
+            && bound.child(K::Question).is_none() && bound.child(K::Bang).is_none()
+            && path.is_some_and(|path| path.child(K::ValueArgs).is_none());
+        (!represented).then(|| bound.span())
+    })
+}
+
+/// Resolve a qualified abstract member through the caller's inherited bounds.
+pub(crate) fn inherited_bound(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    scope: &FnSig,
+    goal: &TraitApplication,
+) -> Result<bool> {
+    let mut builder = Builder::new(reader, sigs, store);
+    let context = builder.function_scope(scope)?;
+    let goal = builder.application(goal, scope.trait_owner.is_some())?;
+    builder.finish()?;
+    Ok(Environment::new(&builder.program).bound_evidence(&context, &goal))
+}
+
 pub(crate) enum CallEvidence {
     Satisfied(Vec<ImplId>),
     Missing(RequirementFailure),
 }
 
+/// Only validated metadata can answer a requirement query. Unsupported metadata
+/// remains an error, separate from a genuine missing requirement.
 pub(crate) fn call_requirements(
     reader: &Reader<'_>,
     sigs: &Sigs,
@@ -851,21 +872,56 @@ pub(crate) fn call_requirements(
             return Ok(CallEvidence::Missing(RequirementFailure::Bound(i)));
         }
     }
+    Ok(CallEvidence::Satisfied(source_implementations(&b, &env)))
+}
+
+fn source_implementations<S>(builder: &Builder<'_, '_, S>, env: &Environment<'_>) -> Vec<ImplId> {
     let mut implementations = Vec::new();
     for selected in env.selected_implementations() {
-        let index = b
+        let index = builder
             .program
             .generics
             .impls
             .iter()
             .position(|candidate| std::ptr::eq(candidate, selected))
             .expect("selected implementation belongs to this query");
-        let source = b.impl_sources[index];
+        let source = builder.impl_sources[index];
         if !implementations.contains(&source) {
             implementations.push(source);
         }
     }
-    Ok(CallEvidence::Satisfied(implementations))
+    implementations
+}
+
+/// Resolve the prerequisites of the selected implementation's own declaration.
+/// This includes concrete witnesses for supertraits and associated outputs.
+pub fn implementation_dependencies(
+    resolved: &proverb_resolve::Resolved,
+    sigs: &Sigs,
+    id: ImplId,
+) -> Result<Vec<ImplId>> {
+    let implementation = &sigs.impls[id.0 as usize];
+    let Some((Def::Item(interface), _)) = &implementation.interface else {
+        return Ok(vec![]);
+    };
+    let Some(tr) = sigs.traits.get(interface) else {
+        return Ok(vec![]);
+    };
+    if tr.bounds.is_empty() && tr.associated.iter().all(|a| a.bounds.is_empty()) {
+        return Ok(vec![]);
+    }
+    let reader = Reader { resolved };
+    let mut builder = Builder::new(&reader, sigs, &sigs.interner);
+    builder.require(Dependency::Trait(*interface));
+    builder.finish()?;
+    let index = builder
+        .impl_sources
+        .iter()
+        .position(|source| *source == id)
+        .ok_or("unrepresented source implementation")?;
+    let mut env = Environment::new(&builder.program);
+    declarations::check_implementation(&mut env, &builder.program.generics.impls[index])?;
+    Ok(source_implementations(&builder, &env))
 }
 
 /// Source class evidence for a later typed logical elaborator. This performs

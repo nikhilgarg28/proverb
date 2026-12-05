@@ -513,6 +513,13 @@ fn assert_source_returns_42(source: &str) {
 }
 
 #[test]
+fn qualified_supertrait_calls_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!(
+        "../../types/tests/ui/inherited-qualifier/app/main.prvb"
+    ));
+}
+
+#[test]
 fn standard_aggregates_keep_generic_field_types_across_both_profiles() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/standard-aggregate-fields.prvb"

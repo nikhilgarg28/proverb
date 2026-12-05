@@ -624,6 +624,37 @@ fn std_dictionary_selection_checks_transitive_witnesses_only_when_used() {
 }
 
 #[test]
+fn checked_supertrait_bounds_are_available_to_generic_callers() {
+    let library = "pub trait Raw { fn raw(n: u32) -> u32; }
+        pub trait Read: Raw {}";
+    let implementations = "pub struct Device {}
+        impl Raw for Device { fn raw(n: u32) -> u32 { n } }
+        impl Read for Device {}";
+    let caller = "fn relay<T: Read>(n: u32) -> u32 { <T as Raw>::raw(n) }
+        fn main() -> u32 { relay<Device>(42) }";
+    let app = format!("use std::boards::{{Raw, Read}}; {implementations} {caller}");
+    let program = elaborate_with_std_board(&app, library);
+    proverb_core::check_program(&program).unwrap();
+    // Both the selected implementation and its supertrait witness live in std.
+    let std_impls = format!("{library} {implementations}");
+    let consumer = format!("use std::boards::{{Raw, Read, Device}}; {caller}");
+    let program_from_std = elaborate_with_std_board(&consumer, &std_impls);
+    assert_eq!(program_from_std.generics.impls.len(), 2);
+    proverb_core::check_program(&program_from_std).unwrap();
+    let (_, unsupported) = elaborate("trait RequiresCopy: Copy {}");
+    assert!(
+        unsupported.contains("supertrait prerequisite"),
+        "{unsupported}"
+    );
+    let mut wrong = program;
+    wrong
+        .generics
+        .impls
+        .retain(|d| d.application.name != "std::boards::Raw");
+    assert!(proverb_core::check_program(&wrong).is_err());
+}
+
+#[test]
 fn declared_propositions_construct_and_match_checked_proofs() {
     let source = include_str!("generic-proposition-proofs.prvb");
     let (core, diagnostics) = elaborate(source);

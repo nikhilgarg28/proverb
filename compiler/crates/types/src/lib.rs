@@ -18,7 +18,9 @@ pub mod ty;
 
 pub use check::{Body, BodyCall, BodyLocal, Lending};
 pub use items::{AdtKind, AdtSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs};
-pub use queries::{class_evidence, class_evidence_in_body};
+pub use queries::{
+    class_evidence, class_evidence_in_body, implementation_dependencies, unsupported_supertrait,
+};
 pub use ty::{IntTy, Kind, List, Std, Ty, View};
 
 use items::Reader;

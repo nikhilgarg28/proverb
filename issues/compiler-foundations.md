@@ -194,3 +194,11 @@ Device without compiling Raw for an unrelated type. Core independently
 resolves each requirement again. Removing the Raw implementation from saved
 Core rejects in both checkers. Qualified calls and inherited default method
 bodies follow the same checked source declarations.
+
+Named supertraits now reach Core as typed prerequisites. In a generic body
+bounded by Child, a qualified call to a method of Parent<A> can use that
+inherited application. A different A still rejects. A std implementation
+taking its parent witness from another std implementation retains both
+declarations. Both Core checkers reject a saved program with the parent
+removed. Qualified lookup is covered in both frontend references.
+Short lookup of inherited members and Self class prerequisites remain open.
