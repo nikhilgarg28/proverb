@@ -5115,57 +5115,100 @@ impl<'c, 'r> Fcx<'c, 'r> {
         matches!(subject, Kind::Adt(id, _) if id == owner).then_some(index as usize)
     }
 
-    /// Collect complete inner tags only when every sibling field in the row
-    /// is irrefutable. Coverage for two distinct fields cannot be pooled.
-    fn cover_payloads(&mut self, subject: Kind, rows: &[Node<'_>], covered: &mut [bool]) {
-        let Kind::Adt(owner, arguments) = subject else {
-            return;
-        };
-        let mut tags = FastMap::default();
-        for &row in rows {
-            let Some(outer) = self.variant_index(row, subject) else {
-                continue;
-            };
-            if covered[outer] {
-                continue;
-            }
-            let mut constrained = row
-                .children()
-                .filter(|p| is_pattern(p.kind()))
-                .enumerate()
-                .filter(|(_, p)| !self.irrefutable(*p));
-            let Some((field, pat)) = constrained.next() else {
-                continue;
-            };
-            if constrained.next().is_some()
-                || !pat
-                    .children()
-                    .filter(|p| is_pattern(p.kind()))
-                    .all(|p| self.irrefutable(p))
-            {
-                continue;
-            }
-            let Some(&field_ty) = self.cx.sigs.adts[&owner].variants[outer].payload.get(field)
-            else {
-                continue;
-            };
-            let args = self.tys.list(arguments).to_vec();
-            let field_ty = self.tys.subst(field_ty, &args);
-            let kind = self.kind(field_ty);
-            let Some(tag) = self.variant_index(pat, kind) else {
-                continue;
-            };
-            let Kind::Adt(inner, _) = kind else { continue };
-            let adt = &self.cx.sigs.adts[&inner];
-            if adt.kind != AdtKind::Enum {
-                continue;
-            }
-            let seen = tags
-                .entry((outer, field))
-                .or_insert_with(|| vec![false; adt.variants.len()]);
-            seen[tag] = true;
-            covered[outer] = seen.iter().all(|b| *b);
+    /// Check the remaining pattern columns together. Specializing a row on
+    /// one constructor keeps all its sibling constraints in the same row.
+    /// None is a wildcard introduced when specializing an irrefutable head.
+    fn payload_matrix_covers(&mut self, types: &[Ty], rows: &[Vec<Option<Node<'r>>>]) -> bool {
+        if rows.is_empty() {
+            return false;
         }
+        if rows.iter().any(|row| row.iter().all(Option::is_none)) {
+            return true;
+        }
+        let Some(column) = (0..types.len()).find(|&i| rows.iter().any(|row| row[i].is_some()))
+        else {
+            return false;
+        };
+        let subject = self.kind(types[column]);
+        let tag_count = match subject {
+            Kind::Bool => 2,
+            Kind::Adt(owner, _) if self.cx.sigs.adts[&owner].kind == AdtKind::Enum => {
+                self.cx.sigs.adts[&owner].variants.len()
+            }
+            _ => 0,
+        };
+        let mut remaining = types.to_vec();
+        remaining.remove(column);
+        // Infinite or unsupported pattern domains can only contribute through
+        // a wildcard. The other columns still have to cover every value.
+        if tag_count == 0 {
+            let defaults = rows
+                .iter()
+                .filter(|row| row[column].is_none())
+                .map(|row| {
+                    let mut rest = row.clone();
+                    rest.remove(column);
+                    rest
+                })
+                .collect::<Vec<_>>();
+            return self.payload_matrix_covers(&remaining, &defaults);
+        }
+        for tag in 0..tag_count {
+            let fields = self.payload_field_types(subject, tag);
+            let mut specialized = Vec::new();
+            for row in rows {
+                let mut next = row.clone();
+                let head = next.remove(column);
+                if head.is_none() {
+                    next.resize(next.len() + fields.len(), None);
+                } else if let Some(pattern) = head {
+                    if self.pattern_tag(pattern, subject) != Some(tag) {
+                        continue;
+                    }
+                    let expected = next.len() + fields.len();
+                    next.extend(
+                        pattern
+                            .children()
+                            .filter(|p| is_pattern(p.kind()))
+                            .map(|p| (!self.irrefutable(p)).then_some(p)),
+                    );
+                    if next.len() != expected {
+                        continue;
+                    }
+                }
+                specialized.push(next);
+            }
+            let mut next_types = remaining.clone();
+            next_types.extend(fields);
+            if !self.payload_matrix_covers(&next_types, &specialized) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn pattern_tag(&self, pattern: Node<'_>, subject: Kind) -> Option<usize> {
+        if subject == Kind::Bool {
+            pattern.children().find_map(|p| match p.kind() {
+                K::True => Some(0),
+                K::False => Some(1),
+                _ => None,
+            })
+        } else {
+            self.variant_index(pattern, subject)
+        }
+    }
+
+    fn payload_field_types(&mut self, subject: Kind, tag: usize) -> Vec<Ty> {
+        let Kind::Adt(owner, arguments) = subject else {
+            return Vec::new();
+        };
+        let args = self.tys.list(arguments).to_vec();
+        self.cx.sigs.adts[&owner].variants[tag]
+            .payload
+            .iter()
+            .map(|&ty| self.tys.subst(ty, &args))
+            .collect()
     }
 
     fn exhaustive(&mut self, n: Node<'r>, sty: Ty, arms: &[Node<'r>]) {
@@ -5211,28 +5254,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         }
         let mut covered = vec![false; variants.len()];
+        let mut partial = FastMap::<usize, Vec<_>>::default();
         for &p in &unguarded {
-            let index = if subject == Kind::Bool {
-                p.children().find_map(|c| match c.kind() {
-                    K::True => Some(0),
-                    K::False => Some(1),
-                    _ => None,
-                })
-            } else if p
-                .children()
-                .filter(|child| is_pattern(child.kind()))
-                .all(|child| self.irrefutable(child))
-            {
-                self.variant_index(p, subject)
-            } else {
-                None
+            let Some(tag) = self.pattern_tag(p, subject) else {
+                continue;
             };
-            if let Some(index) = index {
-                covered[index] = true;
+            if covered[tag] {
+                continue;
+            }
+            let fields = || p.children().filter(|c| is_pattern(c.kind()));
+            if fields().all(|c| self.irrefutable(c)) {
+                covered[tag] = true;
+            } else {
+                partial.entry(tag).or_default().push(p);
             }
         }
-        if covered.contains(&false) {
-            self.cover_payloads(subject, &unguarded, &mut covered);
+        for (tag, patterns) in partial {
+            if covered[tag] {
+                continue;
+            }
+            let fields = self.payload_field_types(subject, tag);
+            let rows = patterns
+                .into_iter()
+                .map(|p| {
+                    p.children()
+                        .filter(|c| is_pattern(c.kind()))
+                        .map(|c| (!self.irrefutable(c)).then_some(c))
+                        .collect::<Vec<_>>()
+                })
+                .filter(|row| row.len() == fields.len())
+                .collect::<Vec<_>>();
+            covered[tag] = self.payload_matrix_covers(&fields, &rows);
         }
         let missing: Vec<String> = variants
             .into_iter()

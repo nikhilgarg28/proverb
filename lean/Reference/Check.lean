@@ -279,24 +279,50 @@ private def variantIndex (f : SFile) (p : Nat) (owner : String) : B (Option Nat)
   let .variant decl index ← nameOf tok | return none
   return if decl == owner then some index else none
 
-/-- An outer payload is covered if one field is itself covered by every tag
-and the patterns in all its other fields accept any value. -/
+/-- A row denotes a conjunction on its fields. For each possible head
+constructor, check just the rows compatible with it, expanding payload
+patterns in front of the remaining columns. An absent pattern is a wildcard. -/
+private partial def coversRows (f : SFile) (types : List Ty)
+    (rows : List (List (Option Nat))) : B Bool := do
+  if rows.isEmpty then return false
+  let ty :: tail := types | return true
+  let wild (head : Option Nat) : B Bool := do
+    if let some p := head then wholePattern f p else return true
+  if ← rows.anyM (fun row => row.allM wild) then return true
+  let defaults ← rows.filterM (fun row => wild row.head?.join)
+  let rest := defaults.map List.tail!
+  if defaults.length == rows.length then return ← coversRows f tail rest
+  let ty ← shallow ty
+  let alternatives : List (List Ty) ← do
+    match ty with
+    | .bool => pure [[], []]
+    | .adt key args =>
+      if let some a := (← read).w.adts[key]? then
+        if a.kind == "EnumItem" then
+          pure (a.variants.toList.map fun (_, fields) => fields.map (·.subst args.toArray))
+        else pure []
+      else pure []
+    | _ => pure []
+  if alternatives.isEmpty then return ← coversRows f tail rest
+  for (fields, index) in alternatives.zipIdx do
+    let mut candidates := rest.map (List.replicate fields.length none ++ ·)
+    for row in rows do
+      let (some p) :: suffix := row | continue
+      let tag ← match ty with
+        | .bool => pure (if f.has p "True" then some 0 else if f.has p "False" then some 1 else none)
+        | .adt owner _ => variantIndex f p owner
+        | _ => pure none
+      if tag == some index then
+        let args := (f.nodes p).toList
+        if args.length == fields.length then
+          candidates := (args.map some ++ suffix) :: candidates
+    if !(← coversRows f (fields ++ tail) candidates) then return false
+  return true
+
 private def payloadCovered (f : SFile) (pats : Array Nat) (fields : List Ty)
     (parameters : List Ty) : B Bool := do
-  for (ty, slot) in fields.zipIdx do
-    let .adt owner _ ← shallow (ty.subst parameters.toArray) | continue
-    let some inner := (← read).w.adts[owner]? | continue
-    if inner.kind != "EnumItem" || inner.variants.isEmpty then continue
-    let mut seen : Std.HashSet Nat := {}
-    for pat in pats do
-      let parts := f.nodes pat
-      let some sub := parts[slot]? | continue
-      let some tag ← variantIndex f sub owner | continue
-      if (← (f.nodes sub).allM (wholePattern f)) &&
-         (← (parts.eraseIdxIfInBounds slot).allM (wholePattern f)) then
-        seen := seen.insert tag
-    if seen.size == inner.variants.size then return true
-  return false
+  let rows := pats.toList.map (fun p => (f.nodes p).toList.map some)
+  coversRows f (fields.map (·.subst parameters.toArray)) (rows.filter (·.length == fields.length))
 
 /-- Coverage of the represented flat patterns. A guarded arm may always
 fail. Each variant must cover its entire payload on an unguarded path. -/

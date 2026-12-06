@@ -988,3 +988,11 @@ non-discardable ticket, proves the copied row equals its earlier value and
 returns the seat under its declared guarantee. Rust and Lean Core reject
 a sibling-field substitution. The original record remains moved. Loop
 proofs and automatic composition across successive mutable calls remain open.
+
+Source exhaustiveness now checks nested enum and Boolean payloads across
+sibling fields together. For a pair of Boolean payloads every one of the
+four combinations must be covered, and a guarded row cannot be the sole
+coverage for a combination. The type checker also handles these rows
+inside generic payloads. The independent Lean frontend agrees on the matching
+fixture at both target widths. Executing general nested patterns that test
+multiple fields still needs elaboration work.

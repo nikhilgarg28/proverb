@@ -92,3 +92,47 @@ fn operators_retain_only_their_selected_dictionaries() {
     assert_eq!(witnesses, ["Inner", "Outer", "Yes"]);
     assert!(selected("unavailable").is_empty());
 }
+
+#[test]
+fn nested_exhaustiveness_keeps_sibling_constraints_together() {
+    let source = "enum Side { Left, Right } enum Pair<T> { Both(T, T) }
+        enum Boxed { Wrap(Pair<Side>) }
+        fn f(x: Boxed) -> bool { match x {
+            Boxed::Wrap(Pair::Both(Side::Left, _)) => true,
+            Boxed::Wrap(Pair::Both(Side::Right, Side::Left)) => false,
+            Boxed::Wrap(Pair::Both(Side::Right, Side::Right)) => true,
+        } }";
+    assert!(errors(source).is_empty(), "{}", errors(source));
+    for replacement in ["if false => true", "if true => true"] {
+        let incomplete = source.replace(
+            "Side::Right)) => true",
+            &format!("Side::Right)) {replacement}"),
+        );
+        assert!(
+            errors(&incomplete).contains("P0214"),
+            "{}",
+            errors(&incomplete)
+        );
+    }
+}
+
+#[test]
+fn boolean_payload_coverage_matches_each_subset_of_the_product() {
+    let values = [(false, false), (false, true), (true, false), (true, true)];
+    for mask in 1..16 {
+        let mut source =
+            String::from("enum Flags { Pair(bool, bool) } fn f(x: Flags) -> bool { match x {");
+        for (i, (a, b)) in values.iter().enumerate() {
+            if mask & (1 << i) != 0 {
+                source.push_str(&format!("Flags::Pair({a}, {b}) => true,"));
+            }
+        }
+        source.push_str("} }");
+        let diagnostics = errors(&source);
+        if mask == 15 {
+            assert!(diagnostics.is_empty(), "{diagnostics}");
+        } else {
+            assert!(diagnostics.contains("P0214"), "{source}: {diagnostics}");
+        }
+    }
+}
