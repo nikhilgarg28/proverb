@@ -1183,3 +1183,10 @@ linear enum, including mutation through a borrowed call. A stale
 assumption about the mutated copy rejects in a separate proof case. Float
 initializers and mutable guard storage for Copy aggregates and abstract
 Copy parameters remain open.
+
+A later unguarded arm for the same variant can bind its own named
+constructor proof after a failed binding guard. The two proofs have
+separate source scopes and describe the payload visible on each path.
+A proof in an ordinary arm for a disjoint tag can still hit P0301
+because that body is emitted in both dispatches, and proof replay
+requires a single location for each written proof.

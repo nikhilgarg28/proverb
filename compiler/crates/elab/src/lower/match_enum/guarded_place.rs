@@ -29,16 +29,23 @@ impl<'a> Lw<'a> {
         for arm in arms() {
             let pattern = arm_pattern(arm).ok_or_else(unsupported)?;
             if arm.child(K::If).is_none() {
-                if names_fieldless_variant(arm) || arm.child(K::Ident).is_some() {
+                if names_fieldless_variant(arm) {
                     return Err(unsupported());
                 }
                 // Only commute a guard past an ordinary arm for a different
                 // constructor. Keep ordinary arms in their original order.
+                let named = arm.child(K::Ident).is_some();
                 if pattern.kind() == K::WildPat {
+                    if named {
+                        return Err(unsupported());
+                    }
                     covered.fill(true);
                 } else {
                     let (variant_owner, tag) = self.payload_tag(pattern).ok_or_else(unsupported)?;
-                    if variant_owner != owner {
+                    // A disjoint ordinary arm still appears in both
+                    // dispatches. Proof replay needs one site per written
+                    // proof and cannot replay those duplicated bodies yet.
+                    if variant_owner != owner || (named && guarded[tag].is_empty()) {
                         return Err(unsupported());
                     }
                     covered[tag] = true;
