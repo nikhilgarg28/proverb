@@ -1,0 +1,210 @@
+//! Virtual extents within each permission class. A saved plan is only a hint:
+//! all extents are revalidated and their contents come from the current objects.
+use crate::{PAGE, Result};
+use std::{collections::BTreeMap, fs, io::Write, path::Path};
+
+pub const ARENA: usize = 1 << 28;
+pub type Key = (u32, usize);
+#[derive(Clone, Copy)]
+pub struct Extent {
+    pub start: usize,
+    pub capacity: usize,
+}
+pub type Plan = BTreeMap<Key, Extent>;
+
+fn fit(requests: &[(Key, usize, usize)], previous: &Plan) -> Result<Plan> {
+    let mut plan = Plan::new();
+    for flags in [4, 5, 6] {
+        let mut occupied = BTreeMap::new();
+        for &(key, size, alignment) in requests.iter().filter(|r| r.0.0 == flags) {
+            if let Some(old) = previous.get(&key)
+                && old.capacity >= size
+                && old.start % alignment == 0
+            {
+                occupied.insert(old.start, old.start + old.capacity);
+                plan.insert(key, *old);
+            }
+        }
+        // Build a sorted free list once. Consume aligned space only on new
+        // placements; a fully retained generation does no free-list searching.
+        let mut free = BTreeMap::new();
+        let mut cursor = 0;
+        for (&start, &end) in &occupied {
+            if start > cursor {
+                free.insert(cursor, start);
+            }
+            cursor = end;
+        }
+        if cursor < ARENA {
+            free.insert(cursor, ARENA);
+        }
+        for &(key, size, alignment) in requests.iter().filter(|r| r.0.0 == flags) {
+            if plan.contains_key(&key) {
+                continue;
+            }
+            let (lo, hi, start) = free
+                .iter()
+                .find_map(|(&lo, &hi)| {
+                    let start = lo.checked_next_multiple_of(alignment)?;
+                    (start.checked_add(size)? <= hi).then_some((lo, hi, start))
+                })
+                .ok_or("virtual placement arena exhausted")?;
+            free.remove(&lo);
+            if lo < start {
+                free.insert(lo, start);
+            }
+            if start + size < hi {
+                free.insert(start + size, hi);
+            }
+            plan.insert(
+                key,
+                Extent {
+                    start,
+                    capacity: size,
+                },
+            );
+        }
+    }
+    Ok(plan)
+}
+
+pub fn allocate(requests: &[(Key, usize, usize)], previous: &Plan) -> Result<Plan> {
+    if previous.is_empty() {
+        return fit(requests, previous);
+    }
+    if let Ok(plan) = fit(requests, previous) {
+        let occupied: usize = requests.iter().map(|(_, size, _)| *size).sum();
+        let mut ends = [0; 3];
+        for (&(flags, _), extent) in &plan {
+            let end = &mut ends[(flags - 4) as usize];
+            *end = (*end).max(extent.start + extent.capacity);
+        }
+        // Avoid materializing huge empty gaps after a large deletion. Allow
+        // one alignment page per segment before applying this space budget.
+        if ends.iter().sum::<usize>() <= occupied.saturating_mul(2).saturating_add(3 * PAGE) {
+            return Ok(plan);
+        }
+    }
+    fit(requests, &Plan::new())
+}
+
+fn path(dir: &Path, generation: &blake3::Hash) -> std::path::PathBuf {
+    dir.join(format!("placement-v1-{generation}"))
+}
+
+pub fn load(dir: &Path, generation: &blake3::Hash) -> Option<Plan> {
+    let bytes = fs::read(path(dir, generation)).ok()?;
+    let (checksum, body) = bytes.split_at_checked(32)?;
+    let (rows, tail) = body.as_chunks::<32>();
+    if checksum != blake3::hash(body).as_bytes() || !tail.is_empty() {
+        return None;
+    }
+    let mut plan = Plan::new();
+    let mut ranges = Vec::new();
+    for row in rows {
+        let word = |i| u64::from_le_bytes(row[i..i + 8].try_into().unwrap());
+        let flags = u32::try_from(word(0)).ok()?;
+        let module = usize::try_from(word(8)).ok()?;
+        let start = usize::try_from(word(16)).ok()?;
+        let capacity = usize::try_from(word(24)).ok()?;
+        let end = start.checked_add(capacity)?;
+        if !(4..=6).contains(&flags)
+            || capacity == 0
+            || end > ARENA
+            || plan
+                .insert((flags, module), Extent { start, capacity })
+                .is_some()
+        {
+            return None;
+        }
+        ranges.push((flags, start, end));
+    }
+    ranges.sort_unstable();
+    if ranges
+        .windows(2)
+        .any(|w| w[0].0 == w[1].0 && w[0].2 > w[1].1)
+    {
+        return None;
+    }
+    Some(plan)
+}
+
+pub fn save(dir: &Path, generation: &blake3::Hash, plan: &Plan) -> Result<()> {
+    let mut bytes = Vec::with_capacity(plan.len() * 32);
+    for (&(flags, module), ext) in plan {
+        for word in [
+            flags as u64,
+            module as u64,
+            ext.start as u64,
+            ext.capacity as u64,
+        ] {
+            bytes.extend(word.to_le_bytes());
+        }
+    }
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    temp.write_all(blake3::hash(&bytes).as_bytes())?;
+    temp.write_all(&bytes)?;
+    temp.persist(path(dir, generation))?;
+    Ok(())
+}
+
+pub fn base(flags: u32) -> u64 {
+    PAGE as u64 + (flags - 4) as u64 * ARENA as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn growth_releases_old_slot_and_preserves_later_neighbors() {
+        let mut requests = vec![((5, 0), 16, 16), ((5, 1), 16, 16), ((5, 2), 16, 16)];
+        let base = allocate(&requests, &Plan::new()).unwrap();
+        requests[0] = ((5, 0), PAGE, PAGE);
+        requests.push(((5, 3), 16, 16));
+        let next = allocate(&requests, &base).unwrap();
+        assert_eq!(next[&(5, 1)].start, base[&(5, 1)].start);
+        assert_eq!(next[&(5, 2)].start, base[&(5, 2)].start);
+        assert_eq!(next[&(5, 3)].start, base[&(5, 0)].start);
+        assert_eq!(next[&(5, 0)].start, PAGE);
+    }
+
+    #[test]
+    fn generation_checks_reject_overlaps_even_with_valid_checksum() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = &blake3::hash(b"generation");
+        let mut plan = Plan::new();
+        plan.insert(
+            (5, 0),
+            Extent {
+                start: 0,
+                capacity: 32,
+            },
+        );
+        plan.insert(
+            (5, 1),
+            Extent {
+                start: 16,
+                capacity: 32,
+            },
+        );
+        save(dir.path(), image, &plan).unwrap();
+        assert!(load(dir.path(), image).is_none());
+        assert!(load(dir.path(), &blake3::hash(b"other generation")).is_none());
+    }
+
+    #[test]
+    fn excessive_slack_rebuilds_a_compact_plan() {
+        let old = [(
+            (5, 0),
+            Extent {
+                start: ARENA - 16,
+                capacity: 16,
+            },
+        )]
+        .into_iter()
+        .collect();
+        let plan = allocate(&[((5, 0), 16, 16)], &old).unwrap();
+        assert_eq!(plan[&(5, 0)].start, 0);
+    }
+}

@@ -18,6 +18,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] W6: expose codegen verification, retain it in CI, differential tests and release, and qualify the development default. Retain runtime IR verification until per-item erasure has qualified.
 - [ ] ELF storage: prove disjoint ownership, reclassification, alignment, bounded plan framing and safe reconstruction of permissions from serialized state. Mutate stale slots and overlapping placements.
 - [x] Force code and data moves with 24 independent referrers and validate receipt counts and execution.
+- [x] Preserve unchanged module virtual extents on growth, reuse holes, reject corrupt placement and independently audit earlier stub generations after the set of canonical symbols changes.
 - [ ] ELF warm link: deterministic persistent section placement, indexed reverse dependencies, versioned generation-bound metadata, crash/concurrency tests, large sections and stub overflow. Force high-fanout code/data moves and reachability changes.
 - [ ] Compiler handoff: deterministic object index and compiler delta input. Compare each path byte-for-byte from the same base. Complete verifier mutation coverage of synthesized bytes, permissions and missing dependencies.
 - [x] W8 stage A on Linux x86-64: supply a native launcher and emit its relative dispatch table. Validate the nonce and numeric report through the existing process harness.

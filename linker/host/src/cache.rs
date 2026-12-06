@@ -41,7 +41,7 @@ impl Cache {
         h.update(blake3::hash(bytes).as_bytes());
         h.update(&(placements.len() as u64).to_le_bytes());
         for seg in placements {
-            h.update(&(seg.offset as u64).to_le_bytes());
+            h.update(&seg.address.to_le_bytes());
         }
         // Local definitions, relocation kinds, offsets and addends are already in bytes.
         // Only imports can bind outside this object in the supported relocation subset.

@@ -30,7 +30,7 @@ The current writer supports static PIE, local and strong symbols, ordinary text,
 
 A module receipt depends on the original object bytes, the actual linker/verifier executable, the placement of its sections and the addresses of its imported or canonical symbols. Cache hits still undergo an independent image audit. One shared executable arena provides stable canonical addresses. Internal direct calls use a local body symbol. Candidate images publish by renaming a fresh inode on the destination filesystem. Existing processes can finish on the previous inode.
 
-The current writer recomputes placement and materializes the candidate image on each link. Receipts save relocation work. Slab bitmap operations are available in the library. The writer currently packs module extents by permission class and size rather than persisting a complete slab state across edits.
+The x86-64 ELF writer preserves virtual extents by input ordinal and permission class. Each executable digest identifies its placement and stub-slot snapshots. A growing module can move into a hole or extend its arena while neighbors retain their addresses. An invalid placement snapshot or excessive fragmentation triggers fresh placement. The writer still reads the objects and materializes the full candidate image. A change to object ordering can invalidate receipts for unrelated modules.
 
 ## Measuring changes
 

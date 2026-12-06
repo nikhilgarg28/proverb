@@ -68,6 +68,7 @@ jobs:
         run: |
           "$PROVERB" test --manifest-path linker/Proverb.toml --lib
           cargo fmt --manifest-path linker/host/Cargo.toml --check
+          cargo test --locked --release --manifest-path linker/host/Cargo.toml
           cargo build --locked --release --manifest-path linker/host/Cargo.toml
           python3 linker/tests/native.py "$PROVERB" linker/host/target/release/proverb-link
       - name: Compare warm and clean edit sequences

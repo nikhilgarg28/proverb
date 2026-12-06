@@ -1,6 +1,7 @@
 //! Linux x86-64 static PIE linking and verified module reuse.
 mod audit;
 mod cache;
+mod placement;
 mod publish;
 mod stubs;
 use object::{Object, ObjectSection, ObjectSymbol};
@@ -15,7 +16,6 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const BASE: u64 = 0;
 const PAGE: usize = 4096;
 
 unsafe extern "C" {
@@ -92,13 +92,36 @@ fn header(image: &mut [u8], entry: u64, segments: &[Segment]) {
     put64(image, stack + 48, 16);
 }
 
+#[derive(Default)]
+struct Generation {
+    layout: placement::Plan,
+    stubs: Vec<String>,
+}
+
+impl Generation {
+    fn load(dir: &Path, image: &[u8]) -> Self {
+        let key = blake3::hash(image);
+        Self {
+            layout: placement::load(dir, &key).unwrap_or_default(),
+            stubs: stubs::previous(dir, &key),
+        }
+    }
+
+    fn save(&self, dir: &Path, image: &[u8]) -> Result<()> {
+        let key = blake3::hash(image);
+        placement::save(dir, &key, &self.layout)?;
+        stubs::save(dir, &key, &self.stubs)
+    }
+}
+
 fn link(
     inputs: &[Vec<u8>],
     entry: &str,
     cache: Option<&cache::Cache>,
     audit_image: bool,
     previous_image_to_verify: Option<&[u8]>,
-) -> Result<(Vec<u8>, usize)> {
+    previous: &Generation,
+) -> Result<(Vec<u8>, usize, Generation)> {
     let mut reused = 0;
     let files: Vec<_> = inputs
         .iter()
@@ -191,10 +214,9 @@ fn link(
     // One load segment per protection class. Preserve module and object order
     // within each segment; group independent functions on the same pages.
     pending.sort_by_key(|&(flags, _, _, _, _)| flags);
-    let mut reserved_end = image.len();
-    for group in pending.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
-        let flags = group[0].0;
-        let new_segment = segments.last().unwrap().flags != flags || segments.len() == 1;
+    let groups: Vec<_> = pending.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1).collect();
+    let mut requests = Vec::with_capacity(groups.len());
+    for &group in &groups {
         let mut used = 0usize;
         let mut max_align = 1;
         for &(_, _, _, align, bytes) in group {
@@ -211,44 +233,54 @@ fn link(
             used.checked_next_multiple_of(PAGE)
                 .ok_or("module slot overflow")?
         };
-        let alignment = if new_segment {
-            PAGE
-        } else {
-            capacity.min(PAGE).max(max_align)
-        };
-        let start = reserved_end
-            .checked_next_multiple_of(alignment)
+        requests.push((
+            (group[0].0, group[0].1),
+            capacity,
+            capacity.min(PAGE).max(max_align),
+        ));
+    }
+    let plan = placement::allocate(&requests, &previous.layout)?;
+    for class in groups.chunk_by(|a, b| a[0].0 == b[0].0) {
+        let flags = class[0][0].0;
+        let base = placement::base(flags);
+        let file_base = image
+            .len()
+            .checked_next_multiple_of(PAGE)
             .ok_or("image too large")?;
-        reserved_end = start.checked_add(capacity).ok_or("module slot overflow")?;
-        image.resize(start, 0);
-        for &(_, module, index, align, bytes) in group {
-            let offset = image
-                .len()
-                .checked_next_multiple_of(align)
-                .ok_or("section overflow")?;
-            image.resize(offset, 0);
-            image.extend_from_slice(bytes);
-            sections.insert(
-                (module, index),
-                Segment {
-                    offset,
-                    address: BASE + offset as u64,
-                    size: bytes.len(),
-                    flags,
-                },
-            );
+        let mut end = file_base;
+        for &group in class {
+            let mut relative = plan[&(flags, group[0].1)].start;
+            for &(_, module, index, align, bytes) in group {
+                relative = relative
+                    .checked_next_multiple_of(align)
+                    .ok_or("section overflow")?;
+                let offset = file_base
+                    .checked_add(relative)
+                    .ok_or("file offset overflow")?;
+                let next = offset.checked_add(bytes.len()).ok_or("section overflow")?;
+                if image.len() < next {
+                    image.resize(next, 0);
+                }
+                image[offset..next].copy_from_slice(bytes);
+                sections.insert(
+                    (module, index),
+                    Segment {
+                        offset,
+                        address: base + relative as u64,
+                        size: bytes.len(),
+                        flags,
+                    },
+                );
+                end = end.max(next);
+                relative += bytes.len();
+            }
         }
-        if new_segment {
-            segments.push(Segment {
-                offset: start,
-                address: BASE + start as u64,
-                size: image.len() - start,
-                flags,
-            });
-        } else {
-            let segment = segments.last_mut().unwrap();
-            segment.size = image.len() - segment.offset;
-        }
+        segments.push(Segment {
+            offset: file_base,
+            address: base,
+            size: end - file_base,
+            flags,
+        });
     }
     let mut globals = HashMap::new();
     for (module, file) in files.iter().enumerate() {
@@ -310,13 +342,8 @@ fn link(
             }
         }
     }
-    let slots = stubs::install(
-        &needed,
-        cache.map(|c| c.directory()),
-        &mut globals,
-        &mut image,
-        &mut segments,
-    )?;
+    let names = stubs::slots(&needed, &previous.stubs)?;
+    let slots = stubs::install(&needed, &names, &mut globals, &mut image, &mut segments)?;
     if 64 + 56 * (segments.len() + 1) > PAGE {
         return Err("program header reservation exhausted".into());
     }
@@ -383,7 +410,7 @@ fn link(
                     dst.address + symbol.address()
                 };
                 let at = seg.offset + offset as usize;
-                let place = BASE + at as u64;
+                let place = seg.address + offset;
                 let value = i32::try_from(
                     i128::from(target) + i128::from(rel.addend()) - i128::from(place),
                 )?;
@@ -418,7 +445,14 @@ fn link(
             std::io::Error::other("image differs from reconstructed layout or bytes").into(),
         );
     }
-    Ok((image, reused))
+    Ok((
+        image,
+        reused,
+        Generation {
+            layout: plan,
+            stubs: names,
+        },
+    ))
 }
 
 #[derive(Debug)]
@@ -496,7 +530,18 @@ fn run() -> Result<()> {
             return Err("--check-image takes no output or fallback".into());
         }
         let candidate = fs::read(path)?;
-        link(&inputs, &entry, cache.as_ref(), true, Some(&candidate))?;
+        let plan = cache
+            .as_ref()
+            .map(|c| Generation::load(c.directory(), &candidate))
+            .unwrap_or_default();
+        link(
+            &inputs,
+            &entry,
+            cache.as_ref(),
+            true,
+            Some(&candidate),
+            &plan,
+        )?;
         return Ok(());
     }
     let out =
@@ -513,8 +558,20 @@ fn run() -> Result<()> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    match link(&inputs, &entry, cache.as_ref(), audit_image, None) {
-        Ok((bytes, reused)) => {
+    let plan = cache
+        .as_ref()
+        .and_then(|c| {
+            let base = fs::read(previous.as_ref()?).ok()?;
+            Some(Generation::load(c.directory(), &base))
+        })
+        .unwrap_or_default();
+    match link(&inputs, &entry, cache.as_ref(), audit_image, None, &plan) {
+        Ok((bytes, reused, plan)) => {
+            if let Some(cache) = &cache
+                && let Err(e) = plan.save(cache.directory(), &bytes)
+            {
+                eprintln!("placement cache write: {e}");
+            }
             publish::write_image(tmp.as_file_mut(), previous.as_deref(), &bytes)?;
             if stats {
                 eprintln!("reused {reused} of {} objects", inputs.len());

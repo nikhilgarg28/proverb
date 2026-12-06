@@ -193,6 +193,57 @@ pv_dev_61:
         assert old.returncode == 41
 
 
+def grow_earlier_module(linker, work):
+    directory = work / "placement"
+    directory.mkdir()
+    def assemble(name, text):
+        source = directory / f"{name}.s"
+        obj = directory / f"{name}.o"
+        source.write_text(text + '\n.section .note.GNU-stack,"",@progbits\n')
+        run("as", "-o", obj, source)
+        return obj
+    entry = assemble("entry", ".globl _start\n_start: call constant\nmov %eax,%edi\nmov $60,%eax\nsyscall")
+    constant = assemble("constant", ".globl constant\nconstant: mov $19,%eax\nret")
+    image = directory / "image"
+    cache = directory / "cache"
+    def link(padding):
+        moving = assemble("moving", f".text\n.space {padding},0x90")
+        args = [entry, moving, constant]
+        result = run(linker, "--audit", "--cache-dir", cache, "--stats", "--previous", image,
+                     "-o", image, *args, capture_output=True)
+        assert subprocess.run([image]).returncode == 19
+        run(linker, "--cache-dir", cache, "--check-image", image, *args)
+        return result.stderr
+    link(16)
+    assert b"reused 2 of 3" in link(8192)
+    # Losing generation metadata discards only the placement optimization.
+    for metadata in cache.glob("placement-v1-*"):
+        metadata.write_bytes(b"interrupted write")
+    link(8192)
+
+
+def audit_stub_generations(linker, work):
+    directory = work / "stub-lineage"
+    directory.mkdir()
+    cache = directory / "cache"
+    generations = []
+    for index, names in enumerate([["pv_dev_62"], ["pv_dev_61", "pv_dev_62"]]):
+        asm = directory / f"{index}.s"
+        obj = asm.with_suffix(".o")
+        exe = directory / f"image-{index}"
+        calls = "".join(f"call {name}\n" for name in names)
+        defs = "".join(f".globl {name}\n.type {name},@function\n{name}: ret\n" for name in names)
+        asm.write_text(".globl _start\n_start:\n" + calls +
+                       "xor %edi,%edi\nmov $60,%eax\nsyscall\n" + defs)
+        run("as", "-o", obj, asm)
+        previous = ["--previous", generations[-1][0]] if generations else []
+        run(linker, "--audit", "--cache-dir", cache, *previous, "-o", exe, obj)
+        generations.append((exe, obj))
+    for exe, obj in generations:
+        run(linker, "--cache-dir", cache, "--check-image", exe, obj)
+        run(exe)
+
+
 def fanout(linker, work, data, count=24):
     directory = work / ("data-fanout" if data else "call-fanout")
     directory.mkdir()
@@ -232,6 +283,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         check(args.compiler, str(Path(args.linker).resolve()), Path(directory))
+        audit_stub_generations(args.linker, Path(directory))
+        grow_earlier_module(args.linker, Path(directory))
         fanout(args.linker, Path(directory), data=False)
         fanout(args.linker, Path(directory), data=True)
         wrong_module_receipt(args.compiler, Path(directory))

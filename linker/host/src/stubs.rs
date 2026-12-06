@@ -3,8 +3,8 @@
 use super::{PAGE, Result, Segment};
 use std::{
     collections::{BTreeSet, HashMap},
-    fs::{self, File},
-    io::{self, Write},
+    fs,
+    io::Write,
     path::Path,
 };
 
@@ -19,11 +19,7 @@ fn valid(name: &str) -> bool {
 }
 
 fn load(path: &Path) -> Result<Vec<String>> {
-    let text = match fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e.into()),
-    };
+    let text = fs::read_to_string(path)?;
     let (hash, body) = text.split_once('\n').ok_or("missing stub index header")?;
     if blake3::hash(body.as_bytes()).to_hex().as_str() != hash {
         return Err("stub index checksum mismatch".into());
@@ -38,35 +34,25 @@ fn load(path: &Path) -> Result<Vec<String>> {
     Ok(names)
 }
 
-fn slots(needed: &BTreeSet<&str>, dir: Option<&Path>) -> Result<Vec<String>> {
-    let Some(dir) = dir else {
-        return Ok(needed.iter().map(|s| (*s).to_owned()).collect());
-    };
-    fs::create_dir_all(dir)?;
-    let lock = File::options()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(dir.join("stub-index.lock"))?;
-    lock.lock()?;
-    let path = dir.join("stub-index-v1");
-    let mut all = load(&path).unwrap_or_else(|e| {
-        eprintln!("rebuilding stub index: {e}");
-        Vec::new()
-    });
-    let known: BTreeSet<&str> = all.iter().map(String::as_str).collect();
-    let new: Vec<_> = needed.difference(&known).map(|s| (*s).to_owned()).collect();
-    if !new.is_empty() {
-        all.extend(new);
-        if all.len() > LIMIT {
-            return Err("stub slot budget exhausted".into());
-        }
-        let body = all.join("\n");
-        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-        writeln!(tmp, "{}", blake3::hash(body.as_bytes()))?;
-        tmp.write_all(body.as_bytes())?;
-        tmp.persist(path)?;
+pub fn previous(dir: &Path, generation: &blake3::Hash) -> Vec<String> {
+    load(&dir.join(format!("stubs-v2-{generation}"))).unwrap_or_default()
+}
+
+pub fn save(dir: &Path, generation: &blake3::Hash, names: &[String]) -> Result<()> {
+    let body = names.join("\n");
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    writeln!(tmp, "{}", blake3::hash(body.as_bytes()))?;
+    tmp.write_all(body.as_bytes())?;
+    tmp.persist(dir.join(format!("stubs-v2-{generation}")))?;
+    Ok(())
+}
+
+pub fn slots(needed: &BTreeSet<&str>, previous: &[String]) -> Result<Vec<String>> {
+    let known: BTreeSet<&str> = previous.iter().map(String::as_str).collect();
+    let mut all = previous.to_vec();
+    all.extend(needed.difference(&known).map(|s| (*s).to_owned()));
+    if all.len() > LIMIT {
+        return Err("stub slot budget exhausted".into());
     }
     Ok(all)
 }
@@ -77,7 +63,7 @@ pub fn is_canonical(name: &str) -> bool {
 
 pub fn install(
     needed: &BTreeSet<&str>,
-    dir: Option<&Path>,
+    names: &[String],
     globals: &mut HashMap<&str, (u64, u32, bool)>,
     image: &mut Vec<u8>,
     segments: &mut Vec<Segment>,
@@ -86,7 +72,6 @@ pub fn install(
     if needed.is_empty() {
         return Ok(bindings);
     }
-    let names = slots(needed, dir)?;
     if image.len() as u64 >= STUB_ADDRESS || names.len() > LIMIT {
         return Err("stub arena out of range".into());
     }

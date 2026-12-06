@@ -63,3 +63,9 @@ A forced-move test with 24 referrers retained 25 of 26 object receipts when the 
 Five release-driver runs after the shared pool and executable receipt changes gave medians of 48.42 ms cold, 12.03 ms unchanged, 43.19 ms for one body edit, and 51.36 ms for one private helper insertion on the eight-module workload. The unchanged test took 13.27 ms and the unrelated-environment test took 13.08 ms. The single-body/no-edit ratio is 3.59 on the default system-link path. In the last body-edit run the system link took 17.07 ms and native module work took 1.35 ms wall time. The 1.25× target remains open.
 
 A verification run with seed 42 and 25 randomized edits exercised 45 scenarios including ten compiler rejections. Warm and clean builds agreed on the diagnostic code, primary and secondary locations, notes and help for missing names, incorrect types and false postconditions. Failed edits preserved the last published executable.
+
+## Placement across ELF generations
+
+Growing the middle of three objects from 16 to 8192 bytes retained both neighboring object receipts. The resulting executable and independently reconstructed image agreed. The placement reader checks the generation digest, snapshot checksum, permission classes, bounds and disjointness. Unit tests exercise hole reuse, compaction and a checksummed but overlapping plan. Stub slots now come from the selected base generation. The regression audits an older executable after adding a new canonical function to its successor.
+
+This still scans all input headers and hashes the complete base executable. Input ordinals identify module extents, so reordering inputs can cause extra misses. A large extent reserves a contiguous virtual range. The allocation, publication and snapshot readers are Rust code outside the Proverb scalar proof.
