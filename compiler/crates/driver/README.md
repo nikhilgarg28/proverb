@@ -39,8 +39,11 @@ objects and absent tools use the normal host link command. A failing
 relocation audit stops publication. On the same target, `test --dev-linker
 auto` builds an eligible Cranelift test runner with a private abort and memory
 runtime. The driver can reuse a previously linked runner for the same code
-and a compatible test selection. Runtime imports outside the standalone
-subset go through the system linker. The default is `--dev-linker system`.
+and a compatible test selection. Apple Silicon development executables can
+opt in with `--backend cranelift --dev-linker auto`. The Mach-O path uses
+the program's `_main` entry. Custom macOS deployment targets, standalone
+test runners and inputs outside the supported Mach-O subset use the system
+linker. The default is `--dev-linker system`.
 See [the linker crate](../../../linker/README.md) for the supported input subset.
 
 For package builds, `--verify-incremental` recomputes source artifacts, core

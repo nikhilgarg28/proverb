@@ -105,6 +105,10 @@ pub(crate) fn try_dev_link(
 ) -> Result<bool> {
     let program = dev_linker();
     let mut command = Command::new(&program);
+    let apple = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+    if apple {
+        command.args(["--target", "aarch64-apple-darwin"]);
+    }
     let addressed = cache.is_some_and(|c| inputs.paths.iter().all(|p| c.is_module_blob(p)));
     if addressed {
         command.arg("--content-addressed");
@@ -117,6 +121,8 @@ pub(crate) fn try_dev_link(
     }
     if let Some(entry) = entry {
         command.arg("--entry").arg(entry);
+    } else if apple {
+        command.args(["--entry", "_main"]);
     } else {
         command.arg("--proverb-main");
     }
@@ -315,7 +321,10 @@ fn link_development_executable(
 ) -> Result<PathBuf> {
     let exe = scratch.path.join("program");
     let objects = inputs.paths;
-    if cfg!(all(target_os = "linux", target_arch = "x86_64"))
+    let supported = cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        || (cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            && std::env::var_os("MACOSX_DEPLOYMENT_TARGET").is_none());
+    if supported
         && options.auto_dev_linker
         && try_dev_link(
             None,

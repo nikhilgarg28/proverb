@@ -1,5 +1,6 @@
 """Exercise the actual standalone linker and its generation cache on Apple Silicon."""
 
+import json
 import os
 from pathlib import Path
 import platform
@@ -9,10 +10,10 @@ import sys
 import tempfile
 
 
-def verify(executable):
+def verify(executable, expected=42):
     subprocess.run(["codesign", "--verify", "--strict", executable], check=True)
     status = subprocess.run([executable]).returncode
-    assert status == 42, f"{executable} exited with {status}"
+    assert status == expected, f"{executable} exited with {status} (expected {expected})"
 
 
 def check(linker, root):
@@ -93,10 +94,48 @@ int main(void) {
     subprocess.run([program], check=True)
 
 
+def check_driver(proverb, linker, root):
+    manifest = root / "Proverb.toml"
+    manifest.write_text('[package]\nname = "apple_link"\n')
+    src = root / "src"
+    src.mkdir()
+    (src / "main.prvb").write_text("mod values; fn main() -> u32 { values::value() }\n")
+    values = src / "values.prvb"
+    program = root / "proverb-app"
+    timings = root / "timings.json"
+    env = dict(os.environ, PROVERB_LINK=str(linker))
+    env.pop("MACOSX_DEPLOYMENT_TARGET", None)
+
+    def build(expected):
+        subprocess.run([proverb, "build", "--backend", "cranelift", "--dev-linker", "auto",
+                        "--manifest-path", manifest, "--timings-json", timings, "-o", program],
+                       env=env, check=True)
+        stages = json.loads(timings.read_text())["stages"]
+        link, = (stage for stage in stages if stage["stage"] == "dev-link")
+        assert link["linker"] == expected, link
+        return link
+
+    for value in (42, 43):
+        values.write_text(f"pub fn value() -> u32 {{ {value}u32 }}\n")
+        link = build("proverb")
+        verify(program, value)
+        if value == 43:
+            assert link["delta_objects_sent"] > 0, link
+    (src / "main.prvb").write_text("fn main() { assert(false); }\n")
+    build("system")
+    aborted = subprocess.run([program], capture_output=True, text=True)
+    assert aborted.returncode == -signal.SIGABRT, aborted
+    assert aborted.stderr == "proverb: assertion failed\n", aborted.stderr
+
+
 if __name__ == "__main__":
     if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
         raise SystemExit("requires Apple Silicon macOS")
     with tempfile.TemporaryDirectory() as directory:
-        check(Path(sys.argv[1]).resolve(), Path(directory))
+        root = Path(directory)
+        linker = Path(sys.argv[1]).resolve()
+        check(linker, root)
         if len(sys.argv) > 2:
-            check_cranelift(Path(sys.argv[2]).resolve(), Path(directory))
+            proverb = Path(sys.argv[2]).resolve()
+            check_cranelift(proverb, root)
+            check_driver(proverb, linker, root)
