@@ -193,6 +193,7 @@ fn runtime_function(name: &str) -> bool {
             | "_fopen"
             | "_fwrite"
             | "_fclose"
+            | "___stack_chk_fail"
     )
 }
 
@@ -243,7 +244,9 @@ impl Text {
                 || self.data_symbols.contains_key(&name)
             {
                 self.pointers.insert(site, name.clone());
-            } else if runtime_function(&name) || name == "___stderrp" {
+            } else if runtime_function(&name)
+                || matches!(name.as_str(), "___stderrp" | "___stack_chk_guard")
+            {
                 // All these non-weak runtime symbols come from the one
                 // LC_LOAD_DYLIB entry for libSystem, at ordinal 1.
                 self.imports.insert(site, name.clone());

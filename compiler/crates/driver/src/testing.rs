@@ -1008,11 +1008,8 @@ fn build(
     Ok((executable, tests.to_vec()))
 }
 
-const APPLE_LAUNCHER_FLAGS: &[&str] = &[
-    "-mmacosx-version-min=11.0",
-    "-fno-stack-protector",
-    "-DPROVERB_APPLE_TEST_LAUNCHER",
-];
+const APPLE_LAUNCHER_FLAGS: &[&str] =
+    &["-mmacosx-version-min=11.0", "-DPROVERB_APPLE_TEST_LAUNCHER"];
 
 const REPORT_ABI: &str = r#"#include <stdint.h>
 typedef struct NumericReport {

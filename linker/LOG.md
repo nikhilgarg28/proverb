@@ -712,3 +712,5 @@ The first hosted Cranelift test on Apple Silicon printed `test example ... ok`. 
 Apple Silicon development partitions now keep private function names keyed to the resolved item name. This gives LLDB a stable breakpoint name across edits that renumber declarations. The native debugger fixture starts a real Cranelift-built program by a named leaf breakpoint and checks the frames for the Proverb caller and C entry. The separate assembler fixture continues to check compact-unwind records.
 
 The full Mach-O link also decodes its finished loader and section tables. It checks the entry address, segment order, file and memory ranges, permissions and each copied section against the link layout. A regression test mutates the entry or executable segment permissions and generates a new valid signature. The independent layout check rejects both mutations, even though all signed-page hashes verify.
+
+The Mach-O launcher keeps the platform compiler's stack-protector policy. The linker can bind the libSystem canary and failure routine. A cross-target launcher compiled with `-fstack-protector-strong` passed linking and the signed-page audit.
