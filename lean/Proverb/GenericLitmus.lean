@@ -781,6 +781,21 @@ private def permissionLoop (test : PermissionLoopCase) : Program :=
   { base with fns := base.fns.map fun f =>
     if f.name == "caller" then { f with body := some body } else f }
 
+private def permissionMatch (different : Bool) : Program :=
+  let ty := Ty.named "Choice"
+  let choice : EnumDecl := {
+    name := "Choice", variants := [("Exit", []), ("Keep", [.int 32]), ("Other", [])],
+    plain := true }
+  let exit := blk [.step "relay" [.own "p"] ["exiting"], .ret .unit ["exiting"]]
+  let keep := if different then .step "relay" [.own "p"] ["left"] else .skip
+  let arms := Arms.cons "Exit" [] exit
+    (.cons "Keep" [] keep (.cons "Other" [] .skip .nil))
+  let body := blk [letv "choice" ty (.enum "Choice" "Keep" [.nat 7]),
+    .casePlace (.borrow .shr) (.loc "choice") arms, .end_ "choice", .ret .unit ["p"]]
+  let base := permissionTransfer .runtimeRoundTrip
+  { base with enums := [choice], fns := base.fns.map fun f =>
+    if f.name == "caller" then { f with body := some body } else f }
+
 def tests : List Test := ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
@@ -956,6 +971,10 @@ def tests : List Test := ([32,64].flatMap fun width => [
     accept := false, prog := permissionLoop .differentBackedge },
   { name := "loop exits cannot disagree on the live permission", rule := "core.check.loop",
     accept := false, prog := permissionLoop .differentExits },
+  { name := "a terminal enum arm transfers an outer permission independently", rule := "core.check.join",
+    accept := true, prog := permissionMatch false, run := some (.returned "42") },
+  { name := "continuing enum arms cannot disagree on the live permission", rule := "core.check.join",
+    accept := false, prog := permissionMatch true },
   { name := "an owned permission crosses a call in an aggregate field", rule := "perm.fields",
     accept := true, prog := permissionFieldRoundTrip false, run := some (.returned "42") },
   { name := "a shared aggregate cannot be consumed to extract its permission", rule := "core.check.take",
