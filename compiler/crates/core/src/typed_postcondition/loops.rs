@@ -88,7 +88,12 @@ fn effects(code: &Stmt) -> Result<Effects> {
                     consumed(a, &mut writes)?;
                     consumed(b, &mut writes)?;
                 }
-                crate::RVal::Call(_, args, _, _) | crate::RVal::Instance(_, args, _, _) => {
+                crate::RVal::Call(_, args, _, _)
+                | crate::RVal::Instance(_, args, _, _)
+                | crate::RVal::CallPtr(_, args) => {
+                    if let crate::RVal::CallPtr(pointer, _) = value {
+                        consumed(pointer, &mut writes)?;
+                    }
                     for arg in args {
                         match arg {
                             crate::Arg::Val(o) => consumed(o, &mut writes)?,
@@ -151,6 +156,17 @@ fn effects(code: &Stmt) -> Result<Effects> {
                     let moved = Operand::Move(place.clone());
                     for changed in branch.values_mut() {
                         consumed(&moved, changed)?;
+                    }
+                } else if let Stmt::CasePlace(
+                    crate::CaseAccess::Borrow(Mode::Mut),
+                    Place::Loc(parent),
+                    _,
+                ) = code
+                {
+                    for changed in branch.values_mut() {
+                        if arm.binds.iter().any(|name| changed.contains(name)) {
+                            changed.insert(parent.clone());
+                        }
                     }
                 }
                 merge_effects(&mut paths, branch);
@@ -225,19 +241,13 @@ impl State {
         } else {
             self.shifted(count + 1)?
         };
+        let parent = subject.open_payloads(&mut next.locals, branch.arm)?;
         for (index, (name, ty)) in branch.arm.binds.iter().zip(&branch.types).enumerate() {
             next.order.push(name.clone());
             next.locals.insert(
                 name.clone(),
                 Local {
-                    origin: if matches!(
-                        subject,
-                        enum_branches::Subject::Place(crate::CaseAccess::ShareBound, _)
-                    ) {
-                        LocalOrigin::SharedHold
-                    } else {
-                        LocalOrigin::Binding
-                    },
+                    origin: subject.payload_origin(parent.as_ref(), index),
                     ty: ty.clone(),
                     value: Some(Term::Bound {
                         index: u32::try_from(count - index)
@@ -267,7 +277,11 @@ impl State {
             .ok_or("typed loop: missing call destination")?
             .ty
             .clone();
-        let transition = d.call_transition(name, &ty, call, |operand, expected| {
+        let (callee, actuals) = d.callee(&self.locals, call)?;
+        if let crate::RVal::CallPtr(pointer, _) = call {
+            self.consume(d, pointer)?;
+        }
+        let transition = d.call_transition(name, &ty, &callee, actuals, |operand, expected| {
             let actual = if *operand == Operand::Unit {
                 Ty::Unit
             } else {
@@ -543,16 +557,12 @@ fn walk<'a>(
                     .ok_or("typed loop: unknown disposed place")?
                     .value = None;
             }
-            Stmt::End(name) | Stmt::Release(name) => {
-                if matches!(statement, Stmt::Release(_))
-                    && !state
-                        .locals
-                        .get(name)
-                        .is_some_and(|l| matches!(l.origin, LocalOrigin::SharedHold))
-                {
-                    return Err("typed release requires a selected shared payload".into());
-                }
+            Stmt::End(name) => {
                 state.locals.remove(name);
+                state.order.retain(|n| n != name);
+            }
+            Stmt::Release(name) => {
+                d.release(&mut state.locals, name)?;
                 state.order.retain(|n| n != name);
             }
             Stmt::EliminateFalse => return Ok(c("False")),
@@ -764,7 +774,7 @@ fn enum_match<'a>(
     let test = subject.observation();
     let ty = d.operand_type(&state.locals, &test)?;
     let value = state.consume(d, &test)?;
-    let branches = enum_branches::derive(program, &d.models, &ty, &value, arms, &subject, false)?;
+    let branches = enum_branches::derive(program, &d.models, &ty, &value, arms, &subject)?;
     let mut goals = Vec::new();
     for branch in branches {
         let count = branch.domains.len() + 1;

@@ -395,7 +395,7 @@ pub struct View<'a> {
     pub local: &'a Interner,
 }
 
-impl View<'_> {
+impl<'a> View<'a> {
     pub fn kind(&self, t: Ty) -> Kind {
         if t.0 & LOCAL != 0 {
             self.local.kind(t)
@@ -404,7 +404,7 @@ impl View<'_> {
         }
     }
 
-    pub fn list(&self, l: List) -> &[Ty] {
+    pub fn list(&self, l: List) -> &'a [Ty] {
         if l.start & LOCAL != 0 {
             self.local.list(l)
         } else {

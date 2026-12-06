@@ -1,0 +1,36 @@
+use std::logical::{Model as View, ModelOf};
+struct Lamp { lit: bool }
+struct Byte { value: u8 }
+struct Record<T> { item: T }
+enum Choice<T> { Empty, Here(T) }
+impl View for Lamp { type M = bool; logic fn model(s: Snap<Self>) -> M { s.lit } }
+impl View for Byte { type M = Snap<u8>; logic fn model(s: Snap<Self>) -> M { s.value } }
+
+logic fn field<T: View>(row: ModelOf<Record<T>>) -> ModelOf<T> { row.item }
+logic fn payload<T: View>(value: ModelOf<Choice<T>>, empty: ModelOf<T>) -> ModelOf<T> {
+    match value { Choice::Empty => empty, Choice::Here(item) => item }
+}
+logic fn present<T: View>(item: ModelOf<T>) -> ModelOf<Choice<T>> {
+    Choice<T>::Here(item)
+}
+logic fn round_trip<T: View>(item: ModelOf<T>, empty: ModelOf<T>)
+    -> @(payload<T>(present<T>(item), empty) === item) {
+    rewrite payload<T>(present<T>(item), empty) => match present<T>(item) {
+        Choice::Empty => empty, Choice::Here(value) => value,
+    } using unfold!(payload<T>(present<T>(item), empty));
+    rewrite present<T>(item) => Choice<T>::Here(item) using unfold!(present<T>(item));
+    _
+}
+fn main() -> u32 {
+    let record: Record<Lamp> = Record { item: Lamp { lit: true } };
+    let off = Lamp { lit: false };
+    let byte = Byte { value: 42u8 };
+    let observed = prove(
+        payload<Lamp>(present<Lamp>(field<Lamp>(model!(record))), model!(off))
+            === field<Lamp>(model!(record))
+    ) by round_trip<Lamp>(field<Lamp>(model!(record)), model!(off));
+    let bounded = prove(
+        payload<Byte>(present<Byte>(model!(byte)), model!(byte)) === model!(byte)
+    ) by round_trip<Byte>(model!(byte), model!(byte));
+    if byte.value == 42u8 { 42 } else { 0 }
+}

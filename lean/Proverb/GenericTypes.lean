@@ -103,9 +103,12 @@ def substFn (types : Types) (indices : Indices) (f : FnDecl) : FnDecl :=
     needsP := f.needsP.map (·.substMany indices)
     typedPostcondition := f.typedPostcondition.map fun p => {p with
       models := p.models.map (subst types indices)
+      snapshots := p.snapshots.map (subst types indices)
+      callResultSnapshotTypes := p.callResultSnapshotTypes.map (subst types indices)
       evidence := p.evidence.map (substApplication types indices)
       proofArguments := p.proofArguments.map fun a => {
         models := a.models.map (subst types indices),
+        snapshots := a.snapshots.map (subst types indices),
         evidence := a.evidence.map (substApplication types indices)}}
     gives := f.gives.map fun (n,t) => (n,subst types indices t)
     givesP := f.givesP.map (·.substMany indices)

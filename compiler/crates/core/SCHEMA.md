@@ -140,13 +140,14 @@ metadata and claim to have checked the revised program.
 
 ## Enum place cases
 
-A `CasePlace` carries an access kind, the scrutinee place and the arms. `Shr`
-and `Mut` inspect the tag and bind no payload. `MoveBound` checks the same
-tag, then moves the place only in the selected arm if it has bindings. That
-arm binds every field in declaration order. An empty binding list leaves
-the original place whole, including on a variant with payload. Each
-variant occurs exactly once. Ordinary move, hold and ownership checks apply
-to each binding arm, including when its result rejoins other paths.
+A `CasePlace` carries an access kind, the scrutinee place and the arms.
+`Val` and `Shr` inspect the tag with an empty binding list. `MoveBound`
+moves the place in a selected arm with bindings and binds its owned fields.
+`ShareBound` and `Mut` can bind shared or exclusive holds of the selected
+payload. A binding arm names every field in declaration order. An empty
+binding list leaves the original place whole, including on a variant with
+payload. Each variant occurs exactly once. Ordinary move, hold and
+ownership checks apply to each arm, including its joins and exits.
 
 ## Target metadata
 
@@ -171,12 +172,28 @@ with lower-camel tagged record constructors (`sort`, `bound`, `constant`, `app`,
 natural literals as decimal strings. This is distinct from legacy core `Term`.
 An old reader that ignores this field has not validated the program's laws.
 
+When `logical_self_snapshot` is set on a trait, its logical interface takes
+the structural snapshot type of `Self` after the inputs listed in
+`logical_models`. An implementation's `logical_witness` first takes the
+model types of its ordinary parameters, then the snapshot types needed
+by its receiver and bounds, then its declared logical evidence. A
+snapshot-bearing bound uses the snapshot type of its own receiver.
+Both type groups follow implementation parameter order. Witness selection
+instantiates models and snapshots independently from the actual types.
+This also preserves parameters used only as phantom arguments.
+
 ## Typed runtime postconditions
 
 A function may contain `typed_postcondition` with optional `models` (an array
 of runtime types, empty by default) and `condition` and `proof`, both
-using the explicit proof-term schema from `PROOF_KERNEL.md`. The condition is a
-closed predicate of the entry parameter models, the final model of each mutable
+using the explicit proof-term schema from `PROOF_KERNEL.md`. Optional `snapshots`
+lists the runtime types whose structural snapshot types are applied after the
+raw model types and before the logical `evidence`. Each array keeps its argument
+order through specialization. A separate `proof_arguments` telescope may also
+list `snapshots` for the body certificate. These are types. The private
+`entry_snapshot_groups` below supply values.
+
+The condition is a closed predicate of the entry parameter models, the final model of each mutable
 parameter in declaration order, and the result model. At return the final
 models are read from the current parameters. At a direct call the checker
 captures the inputs, introduces fresh final models for the mutable actuals,
@@ -190,6 +207,35 @@ checks the runtime value models. A shared permission in `needs` travels through
 the ordinary Core permission channel. The permission checker verifies its
 carrier, mode and index independently of the typed proof obligation. Omission retains the existing legacy path. No certificate field has runtime
 storage or changes the function-pointer eligibility rule.
+
+An indirect call's certificate uses the function pointer's signature and
+binds fresh models for its result and each mutable argument's final value.
+The erased model of the pointer itself is unit.
+
+The optional `entry_snapshot_groups` selects abstract entry snapshot binders
+for the private body proof. A place is a zero-based formal position,
+`[formal, [field, ...]]` for a record field, or
+`[formal, variant, [field, ...]]` for a field of an enum payload. The latter
+two forms have nonempty paths. The checker resolves the zero-based positions
+against physical declarations, including layouts materialized by specialization.
+Each nonempty group lists distinct places of one type, ordered by formal and
+variant position, then by lexicographic path. Positions without a variant
+sort before variant positions. Groups are ordered by their first place, and each place
+may occur once. After the entry models and their range premise, each group
+binds an arbitrary snapshot type and a separate value of that type per
+selected place. A variant field instead binds a function taking the variant's
+raw field models and the equation that its constructor describes the actual
+entry value. The result is the selected field's snapshot. The checker proves the body
+obligation for every assignment to these binders. They do not extend the
+callable predicate, and specialization preserves the grouping even when
+different type parameters instantiate to the same runtime type.
+
+The optional `known_snapshot_groups` lists increasing positions in
+`entry_snapshot_groups` followed by `call_result_snapshot_types`. These
+groups use the physical type's structural snapshot carrier, including
+abstract snapshot types from the declared logical bounds. They introduce
+values of that type without another type binder. Specialization keeps the
+positions and reconstructs the concrete carriers from the substituted types.
 
 An optional `requirement` is a closed predicate of the entry parameter models.
 The certificate may assume it at entry. Each direct caller must prove the
@@ -209,6 +255,12 @@ postcondition using the latest mutable formal values. Scope hooks,
 owned and mutable permission contracts, mutable projections and
 accessor restoration still need certificates.
 Executable entry points cannot require a proof from the host.
+
+A typed mutable enum case derives its payload model binders from the
+selected constructor. Releasing a payload hold records that field's final
+model. After all payload holds end, the checker restores the parent model
+with those fields in declaration order. In a loop, effects on payload
+aliases propagate to the parent when determining which places are carried.
 
 Ordinary generic certificates quantify abstract model types. `models` applies
 the closed predicate/certificate to the corresponding models and is substituted

@@ -11,11 +11,15 @@ private def apply (fn : Term) (arguments : List Term) := arguments.foldl ProofKe
 def derive (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (outer : ProofControl.SourcePoint) (points : List ProofControl.SourcePoint)
     (outerArguments : List (List Term)) (changed : List String) (keptIds : List Nat)
+    (templates : List ProofLoop.KeptTemplate := [])
     : Except String ProofJoin.FlowState := do
   let first :: _ := points | throw "proof loop exit: no continuing break"
   unless points.length == outerArguments.length do throw "proof loop exit: predecessor arity differs"
   unless changed.eraseDups == changed && keptIds.eraseDups == keptIds do
     throw "proof loop exit: duplicated place or proof declaration"
+  unless (templates.map (·.id)).eraseDups.length == templates.length &&
+      templates.all (fun t => keptIds.contains t.id) do
+    throw "proof loop exit: mismatched kept templates"
   unless points.all (fun p => p.id == first.id && p.boundary == first.boundary &&
       p.source.scopes == outer.source.scopes) do
     throw "proof loop exit: source site or lexical cleanup differs"
@@ -90,6 +94,22 @@ def derive (env : Lean.Environment) (definitions : List ProofKernel.Definition)
           type := edge.domains.foldr ProofKernel.Term.pi equation}
   let selected := points.map fun point => {point with source := {point.source with
     facts := point.source.facts.filter isKept,rewrites := []}}
+  for template in templates do
+    let witnesses ← selected.mapM fun point => do
+      let [witness] := point.source.facts.filter (·.origin == .named template.id)
+        | throw "proof loop exit: missing kept witness"
+      pure witness
+    let values ← changed.mapM joined.point.kernel.capture
+    let depth := joined.point.kernel.telescope.length
+    let domain := apply (ProofLoop.shift (depth - domains.length) template.family) values
+    -- Prefer the written proposition when each actual stored proof proves
+    -- it at the current exit model. Otherwise keep the historical proof.
+    if let .ok checked := joined.extend env definitions
+        {origin := .sourceJoinFact joined.point.id depth, domain} (witnesses.map (·.proof)) then
+      let fact := {witnesses.head! with type := ProofLoop.shift 1 domain,proof := .bound 0}
+      joined := {checked with
+        point := {checked.point with source := {checked.point.source with
+          facts := checked.point.source.facts ++ [fact]}}}
   joined ← ProofJoin.mergeNamedInto env definitions joined selected
   return {joined,predecessors := points}
 

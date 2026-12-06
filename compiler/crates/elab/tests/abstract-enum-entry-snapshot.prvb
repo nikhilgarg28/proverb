@@ -1,0 +1,25 @@
+struct Row<T> { item: T, other: T, code: u8 }
+enum Packet<T> { Read(Row<T>), Write(Row<T>), Empty }
+
+logic fn image<T>(value: Snap<Packet<T>>) -> Snap<Packet<T>> { value }
+
+fn inspect<T>(input: Packet<T>, other: &Packet<T>) -> u8 {
+    let saved = snap!(input);
+    let other_image = snap!(other);
+    let current = input;
+    let retained = snap!(current);
+    prove(image<T>(saved) === retained) by unfold!(image<T>(saved));
+    match current {
+        Packet::Read(row) => row.code,
+        Packet::Write(row) => row.code,
+        Packet::Empty => 0u8,
+    }
+}
+
+fn main() -> u32 {
+    let other: Packet<bool> = Packet::Empty;
+    let read = Packet::Read(Row { item: true, other: false, code: 42u8 });
+    let write = Packet::Write(Row { item: false, other: true, code: 7u8 });
+    let empty: Packet<bool> = Packet::Empty;
+    if inspect(read, &other) == 42u8 && inspect(write, &other) == 7u8 && inspect(empty, &other) == 0u8 { 42 } else { 0 }
+}

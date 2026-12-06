@@ -24,7 +24,7 @@ start earlier. Example method names identify clients of the compiler work.
 The Option, Result and std::mem implementations have separate owners.
 
 - [x] **1. Verify ordinary generic enum contracts end to end.** Close the gaps exposed by proved extraction and by-value methods. Check match-shaped needs and gives, named and inferred constructor evidence about the entry value after moving a non-Copy payload, explicit proof arguments, and checked divergence on an impossible arm. Check is_some, is_none, is_ok, unwrap, get, unwrap_err, unwrap_or, or, and, xor, flatten, ok_or and ok with their published contracts intact. Include exact disequality and constructors with explicit type arguments in cross-type results. An incorrect precondition or returned tag must reject. Direct typed calls and the basic unreachable eliminator already work.
-- [ ] **2. Complete borrowed and move-sensitive matches.** Cover nested borrowed payloads, mutable payload bindings, and guards whose failure must preserve a linear value for a later arm. Keep evidence for the actual earlier pattern and guard failures through joins and loops. Finish exhaustiveness for nested alternatives and resolve the recorded fieldless-constructor consumption question. This supplies the bodies of observers and payload accessors across enum-based libraries.
+- [ ] **2. Complete borrowed and move-sensitive matches.** Cover nested borrowed payloads, mutable payload bindings, and guards whose failure must preserve a linear value for a later arm. Keep evidence for the actual earlier pattern and guard failures through joins and loops. Finish exhaustiveness for nested alternatives. This supplies the bodies of observers and payload accessors across enum-based libraries.
 - [ ] **3. Finish generic std trait operations and models.** Select and lower equality, ordering, and other applicable ordinary std trait members using the actual implementation and its bounds. Complete the needed Model and Snap cases, including generic receivers, aggregates, signed snapshots and model equivalence. Check library-to-library and client calls in both compilation profiles. Reachable declarations, ordinary dictionaries and named supertraits already work in represented cases.
 - [ ] **4. Type and execute callbacks and closures.** Check callback arguments, results, contracts and captures, including movement, borrowing and scope. Carry invocation through Core, erasure and both compilation profiles. This unblocks map, map_err, and_then, filter, or_else and unwrap_or_else across Option, Result and iterators.
 - [ ] **5. Finish generic and mutable accessors with restoration proofs.** Return fields, active payloads and indexed places from generic bodies. Check typed final values, parent invariants and outstanding permissions at release through nested calls, branches and loops. Reject stale proofs and overlapping edits. This is the compiler foundation for get_mut, insert, get_or_insert and mutable collection indexing.
@@ -1351,3 +1351,432 @@ field of the same integer type cannot supply the proof. The source
 fixture checks a borrowed generic record and two instantiations of the
 caller without a written range requirement. Abstract fields, opaque enum
 payloads and arbitrary values produced after entry still need evidence.
+
+An entry enum's concrete integer payloads now supply their physical ranges
+to a typed body. Both Core checkers derive a proposition whose constructor
+selects the applicable range facts. A shared `Packet<u8>` can be snapped
+with an unknown tag and without a range requirement. The source fixture
+checks empty, unsigned and signed variants across two generic
+instantiations. The certificates reject a different field, a different
+variant and a nonexistent payload position. A call returning an opaque
+enum still needs its own evidence, as do abstract and nested payloads.
+
+Snapshot conversion also handles `usize` and `isize` in aggregate
+payloads. The source test checks the actual maximum and minimum for each
+supported pointer width against its selected target.
+
+The constructor-specific entry evidence now follows field paths through
+record payloads as well. A shared enum can be captured when its tag is
+unknown and a selected variant contains a generic record instantiated with
+a nested concrete integer field. The source proof search exposes each
+range even when the selected variant supplies several facts. Both Core
+checkers resolve paths against the physical declarations. A sibling field
+of the same type and a nonexistent field both reject. This covers records
+inside a root enum. A nested enum inside the payload, an abstract field, and
+an opaque call result still need separate support.
+
+A snapshot can now use integer range evidence derived from the enum result
+of an ordinary call, including concrete fields inside record payloads.
+Both Core checkers bind the evidence to the new result model and use the
+returned variant to select the bounds. It coexists with the callee's
+contract about its mutable arguments. The selected paths are kept through
+specialization. The source checks include a capture inside a loop and a
+callee that returns 255 when its input has a proof of a tighter bound.
+Reusing that input proof for the result rejects. Results containing
+abstract fields and ranges for mutable final models still need support.
+
+The same call-result evidence now covers standalone fixed-width integers
+and integer fields of returned records. Rust and Lean derive each range
+from the return type at the selected target width. The empty field path
+selects a scalar result. Other paths select fields in the returned record
+under the result's own binder. The source regressions include a nested
+record with signed and unsigned fields, 32-bit and 64-bit pointer widths,
+and rejection of tighter bounds that hold only on the input. Core
+rejects using a wider scalar or a sibling field to establish the requested
+range. Capture of opaque mutable finals and abstract payloads remains open.
+
+After an ordinary call, typed bodies can capture a whole mutable argument
+whose new value is opaque. Rust and Lean derive scalar, record-field and
+active enum ranges from the mutable formal types. The facts refer to
+the final models in formal order and coexist with the callee's written
+guarantees. Reversed local declaration order does not change which output
+receives each range. A narrower range proved before mutation, a wider
+mutable sibling's range and the returned value's range cannot stand in
+for evidence about the selected final. This covers post-call captures.
+Capturing an integer snapshot of a symbolic final directly inside a
+contract and projected mutable arguments remain separate work.
+
+Typed `needs` and `gives` clauses now accept concrete scalar snapshots
+of symbolic entry, final and result models. A proposition using these
+captures is checked under a proof of the declared integer ranges. Each
+premise belongs to the proposition that uses it. A caller can instantiate
+a snapshot guarantee from the checked entry and output facts. The source
+cases check signed values and the selected pointer width, and reject an
+unmet snapshot requirement or a body that changes a promised final value.
+The evidence is represented in ordinary logic and erases. Whole aggregate
+snapshots inside contracts and abstract snapshot types remain open.
+
+Typed contracts can now capture whole records with represented nested
+integer fields. The same field-path builder derives ranges for symbolic
+contract captures and for entry and call evidence. A contract sees the
+entry, returned and final record models separately. The source regression
+checks signed and unsigned nested fields, rejects an unmet snapshot
+requirement and rejects a nested field write that breaks a preservation
+guarantee. Snapshot checking reuses exact range conjuncts already in scope
+before invoking general proof search. Contracts over enum captures with
+integer payloads and abstract snapshots remain open.
+
+Typed needs and gives clauses can now capture a whole enum with represented
+payloads. The selected constructor supplies its own field bounds. An
+empty variant needs no payload evidence. The source cases relate entry,
+final and return captures, including a signed integer inside a record
+carried by a concrete generic enum. The tests reject a changed final tag
+and a caller that supplies a different payload. Abstract payloads and
+enums nested inside payloads remain open.
+
+Standalone logical functions can now accept and return Snap<T> using an
+abstract snapshot carrier, including fields of records and payloads of
+enums that contain T. A helper forwards that carrier through another
+logical call. Its callers select the structural snapshot type when they
+instantiate T. The source example uses byte and Boolean snapshots and
+checks the returned payload and fallback through unfold. A proof cannot
+substitute ModelOf<T> or the snapshot of another type parameter for Snap<T>.
+Capturing a live abstract value requires checked snapshot evidence at
+its actual program point. Logical member telescopes and runtime contracts
+do not yet carry that evidence.
+
+A generic runtime body can now capture a direct abstract formal while it
+still holds its entry value. Both Core checkers require the private body
+certificate to hold for every assignment of snapshots to the selected
+arguments. Arguments of one type share the carrier and have independent
+values. Branches and loops retain entry snapshots, and a saved proof can
+still refer to the old snapshot after a write. The source check rejects
+recapturing the changed formal. This step does not carry snapshot values
+through public runtime contracts, call outputs or aggregate payloads.
+
+Abstract snapshots now follow exact symbolic entry values through moves,
+copies and whole-place writes. A replacement sourced from another formal
+uses that formal's snapshot. The original snapshot remains available as a
+saved logical value. The body proof still rejects equating the replacement
+with the old value without evidence. A fresh opaque call result has no
+entry snapshot to reuse. Core continues to check the same private
+certificate representation through both compilation profiles.
+
+Structural snapshot capture now handles constructed generic records and
+known enum constructors over abstract entry values. A field projection can
+recover the original entry value by ordinary computation. The snapshot
+retains the aggregate's declaration, snapshot type arguments, active tag
+and bounded concrete fields. The source case includes a packet carrying
+a linear ticket and rejects the wrong payload or variant. An opaque
+generic enum or a payload from an opaque call still needs capture evidence.
+
+Private body certificates now capture incoming generic records and their
+nested abstract fields. The selected physical field path belongs to a specific
+entry parameter. Rust and Lean validate the paths, their types and uniqueness.
+The tests distinguish two same-type arguments and sibling fields, and show a
+whole-record replacement using its new snapshot without invalidating the saved
+one. Opaque generic enums and snapshot evidence across calls remain open.
+
+An incoming generic enum can now be captured before a runtime match. A
+private body certificate binds abstract payload snapshots under equations
+for their actual entry argument and variant. Capture uses the observed tag
+and applies the witnesses only in the corresponding constructor. The source
+case follows the entry value through a move, checks all three variants and
+rejects substitution of a different formal. Payloads captured independently
+after runtime matching and snapshots across public calls remain open.
+
+A runtime match on an entry enum can now capture its abstract payloads and
+represented nested fields. The elaborator uses the actual branch binders and
+transports the selected constructor equation to the entry witness. Captures
+follow the payload when it moves. Borrowed matches, sibling fields and
+overlapping matches on different arguments are covered. Matches on newly
+produced enum values and snapshots across public calls still need evidence.
+An exclusive match that takes out a payload and writes its replacement also
+checks both snapshots. A direct overwrite with implicit discard in a
+conditional mutable arm still reaches the typed Core diagnostic
+`undeclared disposed local`. That cleanup remains part of mutable restoration.
+
+A private body can now snapshot an owned call result of abstract type when
+an entry place already supplies that type's snapshot carrier. Each actual
+call introduces a separate value in the certificate after its ordinary
+guarantee. The source checker follows the returned value through moves,
+constructed records and calls inside loops. Calling a function again or
+learning equality of the two models does not transfer the earlier snapshot.
+Both Core checkers validate the selected carrier against the result type.
+Results without an entry carrier, opaque aggregate results, abstract
+mutable call finals and public snapshot contracts remain open.
+
+A result may now introduce a private snapshot carrier even when there is
+no entry place of its type. A generic factory can return an abstract value
+that the caller captures locally. Each abstract type has its own carrier,
+including when release specializes two distinct type parameters to the
+same concrete type. Repeated calls that share a carrier still have separate
+snapshots for their actual results.
+
+A trait implementation with no written guarantee still rejects when a
+local snapshot requires a typed body certificate. The implementation's
+synthetic predicate is compared with the trait's absent guarantee even
+though the source signatures match. Keep these private certificates out
+of the public contract comparison while checking their bodies in both Core
+checkers.
+
+Local typed proofs in a function without a written proof contract now
+use a private certificate. Both Core checkers verify the body and require
+the certificate's conclusion to be trivial. Exact trait signature checks
+still compare the public requirements and guarantees. An ordinary call
+gets no fact from a private certificate, and a function pointer remains
+eligible when the public signature permits it. Changing the certificate
+to a public contract invalidates cached checks of address-taking callers.
+
+A caller can capture an opaque record returned by a generic function,
+including nested fields of abstract type. Both Core checkers validate each
+selected field path against the result type and bind a separate snapshot
+for the field. Source capture follows the actual result through moves.
+A same-type sibling or a field from another call has separate evidence.
+Opaque enum results and abstract mutable call finals still need capture
+support.
+
+An owned call result of generic enum type now supplies guarded snapshots
+of its abstract payloads. Both Core checkers select the paths from the
+physical result type and require the equation for its actual constructor.
+The source checker uses those witnesses for whole-value capture and for
+payloads bound by a match, including after moving the result. Tests
+exercise both variants, a fieldless variant, a linear payload and a stale
+snapshot from an earlier call. Nested enum payloads, abstract mutable
+call finals and public snapshot contracts remain open.
+
+A call now supplies a new private snapshot for a whole mutable argument of
+abstract type. Both Core checkers select these arguments in mutable formal
+order, even when the caller lists its locals in another order. The return
+and each mutable final have separate witnesses. A source client replaces
+two linear tickets and captures their finals alongside fields of the
+returned record. The checker rejects reuse of the entry, the other final,
+or a returned field to prove the selected final. Abstract aggregate
+mutable finals, projected mutable arguments, and public abstract snapshot
+contracts still need support.
+
+A logical trait implementation may now use `Snap<Self>` when its receiver
+is a generic record or enum with a represented structural snapshot. The
+implementation has a separate snapshot type for each receiver parameter,
+in declaration order, alongside its model types. The selected witness
+instantiates them from the actual type arguments. A generic record fixture
+returns the snapshot of one field as a logical associated type at two
+concrete instantiations and checks an inherited law. Both Core checkers reject a
+witness that substitutes a model type or swaps the parameter snapshots.
+Abstract snapshot-bearing bounds and custom `Model` capture still need
+separate support.
+
+Cleanup now records when a payload hold is released. A conditional overwrite
+of a generic borrowed payload moves the displaced value into an owned
+temporary for discard. Releasing the payload restores the parent and ends
+the alias for subsequent cleanup. A guarded match can still bind an owned
+value under the same lowered local name after releasing a guard's borrow.
+The source regression checks the replaced value, the untouched branch and
+a fieldless variant. Its stale entry snapshot fails after the overwrite.
+The existing Core model already checks the distinction between the held
+field and the owned temporary.
+
+Logical comparison now selects the canonical `std::logical::PartialEquiv`
+declaration for a concrete logical type. `==` applies its checked relation
+and `!=` negates that proposition. The source fixture implements the
+trait through an alias, checks both operator forms, and rejects using the
+relation as an identity proof. Equality on bounded integer snapshots uses
+identity at the declared width. Rust and Lean accept a checked coarse
+relation and reject using it to prove that false and true are identical.
+Generic model-equivalence bounds and ordering still need implementation.
+
+A logical implementation can now use a declared bound that itself takes
+a receiver snapshot type. Each bound gets the snapshot of its selected
+receiver. The witness uses separate model and snapshot inputs in
+implementation parameter order. The standard `Model` declaration now
+states that `M` is logical. A conditional `Model` implementation on a
+generic record uses the second field's model witness at two concrete
+instantiations. Another trait uses that bound for a logical associated
+type even though its own receiver does not need a snapshot. The source
+checker rejects substituting the first field's snapshot. Applying
+custom models automatically at capture sites remains open.
+
+The frontend coverage index now records one fewer unsupported declaration
+for each of the existing optional-equality and variant-order cases. Their
+library comparison implementations remain open.
+
+Concrete runtime capture now calls the selected standard `Model` witness
+over the actual value's snapshot. `ModelOf<T>` selects its logical `M`.
+Explicit and bare captures agree in entry requirements, result guarantees
+and mutable finals. `snap!` still exposes the original bounded fields, and
+direct field paths select the place before reading its model. A wrong return
+cannot reuse a different value's capture. Lean checks the emitted Core with
+ordinary logical application and no new trust rule. Structural composition
+with custom-modeled fields and abstract runtime Model captures still need
+implementation.
+
+A flat match on a mutable enum place can now use its payload alias in a
+guard. The guard and later arms for that tag read the held place. A failed
+guard leaves its writes in the place, and a replacement of the overlapping
+parent still rejects. The source fixture checks both outcomes, a generic
+move-only payload, early return, and rejection of a stale proof in the
+fallback. In a final fallback with no payload binding, the hold ends
+before the body can replace the parent. Rust and Lean check both continuing
+paths and reject a parent write with a live hold. Nested mutable aliases
+and paths needing to resume payload binding after a tag-only guard remain
+open.
+
+An unguarded mutable pattern can now bind a payload inside a second enum.
+The nested case borrows the original field exclusively, and the child
+hold ends before the parent hold. Scalar proofs see the updated field,
+and a generic replacement works with a move-only payload. Other variants
+explicitly discard the unused replacement. The source checker rejects a
+stale proof and an overlapping parent write, and names the binding in the
+pattern. Guarded nested aliases and mixed nested patterns that replace a
+parent still need work.
+
+Pure logical code now resolves `ModelOf<T>` through the declared `T: Model`
+bound. The generic function receives the bound's snapshot type and checked
+witness even if its surface signature only names the model type. A generic
+caller can forward that model to another logical function. Conditional
+implementations can use the alias for a bound's associated type. A proof
+cannot substitute the raw snapshot type or compose an aggregate model out of
+raw fields that have declared models. Public capture of abstract runtime
+places and structural composition still need implementation.
+
+Concrete structural record models now compose the selected model of each
+field. A model field reads the field's public logical type, while a runtime
+field path selects the actual place before capturing it. The fixture checks
+a nested record, a concrete instance of a generic wrapper, and the original
+bounded integer field under `snap!`. The checker rejects a different return
+and a field typed as its raw snapshot. Structural enum composition and
+record composition over abstract runtime carriers remain open.
+
+A concrete structural enum model retains the selected tag and composes the
+models of that variant's payloads. Logical constructors and matches use
+those field types. Snapshots keep their original payload types. Enum model
+conversion shares the snapshot checker's constructor-dependent range
+premises when a selected model needs a bounded snapshot. The source
+client checks an empty tag, a populated tag and a bounded hidden field.
+Abstract runtime model carriers still need support.
+
+One borrowed-match boundary is recorded in
+[borrowed-match-guard-replacement.md](borrowed-match-guard-replacement.md).
+A failed tag-only guard can change the place before a later candidate
+would bind the original payload. The compiler currently rejects that write.
+
+Pure logical functions can now use `ModelOf` on a record or enum whose
+component is bound by `T: Model`. Their fields carry that bound's associated
+`M`, and `Snap<T>` and Core's underlying carrier remain distinct. The source
+fixture proves that constructing and matching a generic enum returns the
+original modeled payload, then checks the proof with both a Boolean model
+and a bounded integer model. Abstract runtime captures remain open.
+
+Nested mutable payload bindings now work in guards and later candidates.
+If a guard fails, its writes remain visible through the fallback arm's
+binding. Cleanup releases the nested payload before its enclosing hold,
+including an early return from the guard. The regressions check a scalar
+proof, a generic owned replacement and the actual name in an overlap
+diagnostic. Replacing the root from a final nonbinding nested arm still
+requires releasing the whole chain before entering that arm.
+
+A fieldless constructor on a linear place now preserves the original
+place, as confirmed in [the owner decision](nullary-enum-pattern-consumption.md).
+The arm can return the original ticket and cannot leave it behind. A
+caller can explicitly consume the whole ticket with `match { ticket }`.
+The source checks both guarded and unguarded choices. Core diagnoses
+abandonment through its existing linear return check. The old internal
+acceptance fixture now writes the whole move explicitly. The enum-library
+and snapshot test clients use explicit whole moves where they consume
+every variant. The snapshot round trip returns the original empty packet
+from its nonbinding arm. The contracts and rejected proofs stay the same.
+
+A final nonbinding nested arm can now replace the mutable scrutinee.
+The selected arm releases the payload and then the enclosing hold before
+the write. A sibling arm with a named binding still holds the parent for
+that arm. The source test reads the restored parent after the match joins
+and after the arm leaves a loop by `break` or `continue`.
+Typed final guarantees combining an updated payload with a replacement
+root still need proof support.
+
+A typed runtime requirement can quantify over `Snap<T>` with a `T: Model`
+bound. Its proof arguments keep the raw model type, snapshot type and
+checked Model witness distinct. The source test forwards the quantified
+proof through a generic runtime function and a loop. Two implementations
+with the same associated model still require proofs over their own
+snapshot types. Public capture of abstract runtime values remains open.
+
+Private runtime captures now use the selected Model receiver's snapshot
+type for actual argument values, enum payloads, owned results and mutable
+call finals. The proof can apply Model's operation to a named `snap!`
+value or read `model!` directly. A quantified proof supplied to the
+function can be instantiated with the captured snapshot or its model.
+The selected type survives specialization without an extra carrier.
+The proof still distinguishes entry snapshots from opaque results and
+later mutable finals. Public contracts on those actual abstract values
+and the associated equivalence bounds for the standard comparison
+traits remain open.
+
+Both typed Core proof checkers now handle an indirect call using the
+function pointer's signature. The transition binds a fresh result and
+fresh mutable finals, with no contract derived from the address. The
+model tests reject proofs that infer a fixed result or reuse the mutable
+argument's entry value. Closure captures remain open. The named-pointer
+source work exposed the assertion example tracked in
+[function-pointer-result-assertion.md](function-pointer-result-assertion.md).
+
+Elaboration checks concrete type arguments before deciding whether an
+aggregate field can be replaced without cleanup. A borrowed enum payload
+can replace a field of type `Sample<Sample<u32>>`. Abstract parameters,
+explicit linearity and custom `Drop` still prevent this no-cleanup path.
+The existing Rust and Lean Core checkers validate the emitted operations.
+
+A Boolean test on one enum payload field can coexist with a borrowed
+binding of another field. The compiler uses the captured Boolean value
+to select the candidates and preserves a failed guard's payload write.
+A named shared pattern equation combines the outer constructor equation
+with the Boolean branch proof. The tests reject an equation with the
+opposite Boolean and a fact about the pre-write payload in the fallback.
+Typed proofs for mutable multi-field payloads and patterns testing several
+fields while binding another remain open.
+
+Both Core proof checkers now retain each mutable enum payload field's
+final value when its hold ends. The enclosing model becomes available
+after the last release, with fields in declaration order. The model
+covers both release orders and a released symbolic field carried under
+a later branch binder. A source function proves its typed guarantee
+about a two-field enum after editing both fields in a guard, and its
+caller can use the restored model. Mutable payload holds in typed loop
+certificates and multi-field accessor yields remain open.
+
+Typed loop obligations and source replay now restore mutable enum payloads.
+Loop effect analysis propagates changes through a bound payload to the
+parent, including nested payloads. The source examples exercise a real
+backedge and a typed return, and a break followed by a runtime read. The
+post-break proof join still needs to connect an explicitly kept equation
+about a mutable formal to its restored enum model.
+
+A kept proof at a loop exit can retain its written template when every
+actual break supplies a witness at the current place values. In particular,
+`p === Parcel::Full(next, 42)` retains the constructor on the right even
+when the models on both sides simplified to the same term before the
+break. When a later write invalidates the template, the stored proof
+retains its historical proposition. Anonymous body facts still end at
+their lexical boundary.
+
+The source regression executes in both profiles on C, Cranelift and LLVM.
+Lean checks and executes its exact emitted Core. On the paired benchmarks,
+elaboration used 200,335,995 then 201,124,361 instructions for the generic
+kept-loop fixture, and 106,070,023 then 106,081,997 for the mixed corpus.
+The diagnostics counts were unchanged in each measurement.
+
+A runtime body can bind the logical value read by `model!(place)` and
+reuse it in proofs. A named mutable enum arm can use its equation against
+such an explicitly captured entry model. Reusing that equation for a
+changed payload rejects, as does returning the logical binding as runtime
+data. The generic regression carries a bound model through a branch join
+and instantiates the function with a scalar and an enum.
+
+Logical equality on a concrete declared model selects the model type's
+checked `PartialEquiv` witness. The source regression compares the logical
+enum models of two instances of a generic runtime record through a
+function contract. A caller without the required relation rejects, as does
+promising that the models are the same value from equivalence alone.
+Contracts on an abstract instantiation of that generic record still
+need to carry the type argument's snapshot. Evidence for the associated
+model of an abstract `T: Model` still needs the trait's associated bound.

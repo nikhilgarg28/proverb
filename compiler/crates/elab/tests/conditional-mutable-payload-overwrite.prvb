@@ -1,0 +1,30 @@
+enum Slot<T> { Here(T), Away }
+
+fn edit<T>(slot: &mut Slot<T>, value: T, replace: bool) {
+    match &mut slot {
+        Slot::Here(item) => {
+            if replace {
+                let entry = snap!(item);
+                item = value;
+                let final_value = snap!(item);
+                prove(snap!(item) === final_value);
+            } else {
+                value;
+            }
+        },
+        Slot::Away => { value; },
+    };
+}
+
+fn main() -> u32 {
+    let mut slot = Slot::Here(7u32);
+    let mut away = Slot::Away;
+    edit(&mut slot, 99u32, false);
+    let kept = match &slot { Slot::Here(value) => value == 7u32, Slot::Away => false };
+    edit(&mut away, 99u32, true);
+    let absent = match &away { Slot::Here(_) => false, Slot::Away => true };
+    edit(&mut slot, 42u32, true);
+    if kept && absent {
+        match slot { Slot::Here(value) => value, Slot::Away => 0 }
+    } else { 0 }
+}

@@ -1,0 +1,29 @@
+trait Image {
+    type Out: Logical;
+    logic fn image(s: Snap<Self>) -> Out;
+    logic fn reflexive(s: Snap<Self>) -> @(Self::image(s) === Self::image(s)) { _ }
+}
+
+struct Row<First, Second> { first: First, second: Second }
+
+impl<Second, First> Image for Row<First, Second> {
+    type Out = Snap<Second>;
+    logic fn image(s: Snap<Self>) -> Out { s.second }
+}
+
+logic fn signed(s: Snap<Row<u8, i16>>) -> Snap<i16> {
+    <Row<u8, i16> as Image>::image(s)
+}
+logic fn unsigned(s: Snap<Row<i8, u16>>) -> Snap<u16> {
+    <Row<i8, u16> as Image>::image(s)
+}
+
+fn main() -> u32 {
+    let a = Row { first: 255u8, second: -32768i16 };
+    let b = Row { first: -128i8, second: 65535u16 };
+    prove(signed(snap!(a)) === signed(snap!(a)));
+    prove(unsigned(snap!(b)) === unsigned(snap!(b)));
+    prove(<Row<u8, i16> as Image>::image(snap!(a)) === <Row<u8, i16> as Image>::image(snap!(a)))
+        by <Row<u8, i16> as Image>::reflexive(snap!(a));
+    42
+}

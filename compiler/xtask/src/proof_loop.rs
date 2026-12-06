@@ -2,7 +2,9 @@
 //! or whole-program admission. Callee signatures alone are not trusted proofs.
 use crate::proof_plan::{bound, constant, copy, function, lam, moved};
 use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
-use proverb_core::{Arg, FnDecl, Operand, Place, Program, RVal, Stmt, Ty, TypeParameter};
+use proverb_core::{
+    Arg, EntrySnapshotPlace, FnDecl, Operand, Place, Program, RVal, Stmt, Ty, TypeParameter,
+};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -42,6 +44,7 @@ fn generated(seed: usize) -> (Value, bool) {
             .unwrap()
             .entry_range_parameters = vec![0];
     }
+    let bad_snapshot_group = generic && seed.is_multiple_of(29);
     if generic {
         let post = caller.typed_postcondition.as_mut().unwrap();
         post.models = vec![ty.clone()];
@@ -49,6 +52,11 @@ fn generated(seed: usize) -> (Value, bool) {
             Term::Sort { level: 1 },
             lam(bound(0), lam(bound(1), constant("True"))),
         );
+        if bad_snapshot_group {
+            post.entry_snapshot_groups = vec![vec![EntrySnapshotPlace::Parameter(0); 2]];
+        } else if (seed / 4).is_multiple_of(2) {
+            post.entry_snapshot_groups = vec![vec![EntrySnapshotPlace::Parameter(0)]];
+        }
     }
     let k = (seed / 4) % 14;
     let l = format!("L{}", seed % 9);
@@ -186,7 +194,7 @@ fn generated(seed: usize) -> (Value, bool) {
     }
     (
         json!({"program":program,"function":caller,"parameters":parameters,"bounds":[],"include_trace":true}),
-        ![5, 7, 8].contains(&k),
+        !bad_snapshot_group && ![5, 7, 8].contains(&k),
     )
 }
 fn rust(request: &Value) -> Result<Value, String> {
@@ -230,6 +238,24 @@ pub fn compare(root: &Path, count: usize) -> bool {
         for source in [
             include_str!("../../crates/elab/tests/loop-call-requirement.prvb"),
             include_str!("../../crates/elab/tests/loop-mutable-finals.prvb"),
+            include_str!("../../crates/elab/tests/loop-mutable-sibling-payloads.prvb"),
+            include_str!("../../crates/elab/tests/kept-mutable-formal-exit.prvb"),
+            include_str!("../../crates/elab/tests/runtime-model-snapshot-bound.prvb"),
+            include_str!("../../crates/elab/tests/runtime-model-snapshot-capture.prvb"),
+            r#"
+                fn overwrite<T: Copy>(out: &mut T, value: T) { out = value; }
+                fn capture<T: Copy>(entry: T, next: T) -> T {
+                    let mut slot = entry;
+                    let mut again = true;
+                    while again {
+                        overwrite(&mut slot, next);
+                        let image = snap!(slot);
+                        prove(snap!(slot) === image);
+                        again = false;
+                    }
+                    slot
+                }
+            "#,
             include_str!("../../crates/elab/tests/generic-struct-models.prvb"),
             include_str!("../../crates/elab/tests/generic-enum-models.prvb"),
             include_str!("../../crates/elab/tests/generic-enum-matches.prvb"),

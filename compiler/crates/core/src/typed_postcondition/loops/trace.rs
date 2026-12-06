@@ -217,7 +217,7 @@ impl Engine<'_> {
                 .collect::<BTreeMap<_, _>>(),
             local_order: state.order.clone(),
             models: d.models.clone().into_iter().collect(),
-            evidence: d.evidence.clone(),
+            evidence: d.evidence.witnesses.clone(),
             entry_inputs: self
                 .input_names
                 .iter()
@@ -430,21 +430,19 @@ impl Engine<'_> {
                         continue;
                     }
                 }
-                Stmt::End(name) | Stmt::Release(name) => {
-                    if matches!(code, Stmt::Release(_))
-                        && !state
-                            .locals
-                            .get(name)
-                            .is_some_and(|l| matches!(l.origin, LocalOrigin::SharedHold))
-                    {
-                        return Err("typed release requires a selected shared payload".into());
-                    }
+                Stmt::End(name) => {
                     state.locals.remove(name);
                     state.order.retain(|n| n != name);
                     {
                         pending = after.into();
                         continue;
                     }
+                }
+                Stmt::Release(name) => {
+                    d.release(&mut state.locals, name)?;
+                    state.order.retain(|n| n != name);
+                    pending = after.into();
+                    continue;
                 }
                 Stmt::EliminateFalse => Report::terminal(c("False")),
                 Stmt::Ret(o, permissions) if permissions.is_empty() => {
@@ -697,8 +695,7 @@ impl Engine<'_> {
         let test = subject.observation();
         let ty = d.operand_type(&state.locals, &test)?;
         let value = state.consume(d, &test)?;
-        let branches =
-            enum_branches::derive(program, &d.models, &ty, &value, arms, &subject, false)?;
+        let branches = enum_branches::derive(program, &d.models, &ty, &value, arms, &subject)?;
         let mut reports = Vec::new();
         for branch in branches {
             let mut bs = binders.to_vec();
@@ -798,6 +795,7 @@ impl Engine<'_> {
 pub struct Plan {
     pub condition_type: Term,
     pub entry_domains: Vec<Term>,
+    pub snapshot_parameters: Vec<String>,
     pub report: Report,
 }
 impl Plan {
@@ -837,7 +835,7 @@ pub fn derive(
         .body
         .as_ref()
         .ok_or("proof loop trace: missing function body")?;
-    let mut evidence = scope.evidence.clone();
+    let mut evidence = Evidence::from(&scope);
     for _ in &function.params {
         evidence = shift_evidence(&evidence)?;
     }
@@ -869,6 +867,8 @@ pub fn derive(
     }
     let mut d = Derivation {
         function_params: &function.params,
+        call_ranges: CallRanges::new(post)?,
+        call_snapshots: CallSnapshots::default(),
         functions: &program.fns,
         generic_functions: &program.generics.functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,
@@ -877,11 +877,20 @@ pub fn derive(
         declarations,
     };
     let range = entry_range_premise(Some(program), &d.models, &function.params, post)?;
+    let (snapshots, carriers) = entry_snapshots(
+        Some(program),
+        &d.models,
+        &d.evidence.snapshots,
+        &function.params,
+        post,
+        range.is_some(),
+    )?;
     let entry_domains = scope
         .domains
         .iter()
         .chain(&domains)
         .chain(&range)
+        .chain(&snapshots)
         .cloned()
         .collect::<Vec<_>>();
     let mut binders = entry_domains
@@ -897,11 +906,19 @@ pub fn derive(
         locals,
         order: names.clone(),
     };
-    if range.is_some() {
+    for _ in 0..(usize::from(range.is_some()) + snapshots.len()) {
         d = d.shifted()?;
         state = state.shifted(1)?;
         inputs = inputs.iter().map(|v| shift(v, 0)).collect::<Result<_>>()?;
     }
+    d.call_snapshots = CallSnapshots {
+        selections: &post.call_result_snapshots,
+        fields: &post.call_result_snapshot_fields,
+        variants: &post.call_result_snapshot_variants,
+        finals: &post.call_final_snapshots,
+        carriers: &carriers,
+        depth: 0,
+    };
     let required = declarations.requirement(&d.models, &d.evidence, post, &inputs)?;
     if let Some(premise) = &required {
         binders.push(Binder {
@@ -942,6 +959,11 @@ pub fn derive(
     let plan = Plan {
         condition_type,
         entry_domains,
+        snapshot_parameters: parameters
+            .iter()
+            .filter(|parameter| scope.snapshots.contains_key(&parameter.name))
+            .map(|parameter| parameter.name.clone())
+            .collect(),
         report,
     };
     if plan.erased()? != plan.report.goal {

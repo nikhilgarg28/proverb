@@ -1,6 +1,7 @@
 //! Locate runtime declarations by their source owners. Member spellings alone
 //! do not identify an implementation, and are never used as a global key.
 use super::*;
+use crate::HashMap;
 
 /// Runtime predicates are checked declarations, not proofs of a body. Runtime
 /// calls depend on those predicates; pure definitions and witnesses still
@@ -249,6 +250,108 @@ pub(super) fn check_source_structure(
     Ok(())
 }
 
+pub(super) fn body_statements(
+    function: &proverb_core::FnDecl,
+) -> impl Iterator<Item = &proverb_core::Stmt> {
+    use proverb_core::Stmt;
+    let mut pending = function.body.iter().collect::<Vec<_>>();
+    std::iter::from_fn(move || {
+        let statement = pending.pop()?;
+        match statement {
+            Stmt::Block(statements) => pending.extend(statements),
+            Stmt::Ite(_, yes, no) => pending.extend([yes.as_ref(), no.as_ref()]),
+            Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
+                pending.extend(arms.iter().map(|arm| &arm.body));
+            }
+            Stmt::Loop(_, body) => pending.push(body),
+            _ => {}
+        }
+        Some(statement)
+    })
+}
+
+/// Select concrete paths before specialization can change an output type's shape.
+pub(super) fn call_ranges(
+    function: &proverb_core::FnDecl,
+    program: &proverb_core::Program,
+    post: &mut proverb_core::TypedPostcondition,
+) {
+    use proverb_core::{Arg, Place, RVal, Stmt, Ty};
+    let mut destinations = BTreeSet::new();
+    let mut finals = BTreeSet::new();
+    let mut types = function
+        .params
+        .iter()
+        .map(|param| (param.name.as_str(), &param.ty))
+        .collect::<HashMap<_, _>>();
+    for statement in body_statements(function) {
+        match statement {
+            Stmt::Var(
+                name,
+                ty @ (Ty::Apply(..) | Ty::Named(_) | Ty::Int(_) | Ty::SInt(_) | Ty::TargetInt(..)),
+            ) => {
+                types.insert(name.as_str(), ty);
+            }
+            Stmt::Assign(
+                Place::Loc(name),
+                RVal::Call(_, args, ..) | RVal::Instance(_, args, ..),
+            ) => {
+                destinations.insert(name.as_str());
+                finals.extend(args.iter().filter_map(|arg| match arg {
+                    Arg::Mut(Place::Loc(name)) => Some(name.as_str()),
+                    _ => None,
+                }));
+            }
+            _ => {}
+        }
+    }
+    select_call_ranges(
+        program,
+        &types,
+        destinations,
+        &mut post.call_result_range_fields,
+        &mut post.call_result_range_variants,
+    );
+    select_call_ranges(
+        program,
+        &types,
+        finals,
+        &mut post.call_final_range_fields,
+        &mut post.call_final_range_variants,
+    );
+}
+
+fn select_call_ranges(
+    program: &proverb_core::Program,
+    types: &HashMap<&str, &proverb_core::Ty>,
+    places: BTreeSet<&str>,
+    fields: &mut Vec<(String, Vec<Vec<u32>>)>,
+    variants: &mut Vec<(String, proverb_core::EnumRangePaths)>,
+) {
+    use proverb_core::{Ty, runtime_model};
+    fields.clear();
+    variants.clear();
+    for name in places {
+        let Some(ty) = types.get(name) else { continue };
+        match ty {
+            Ty::Int(_) | Ty::SInt(_) | Ty::TargetInt(..) => {
+                fields.push((name.to_owned(), vec![vec![]]));
+            }
+            Ty::Named(_) | Ty::Apply(..) => {
+                if let Some(positions) = runtime_model::enum_integer_fields(program, ty) {
+                    variants.push((name.to_owned(), positions));
+                } else {
+                    let paths = runtime_model::record_integer_fields(program, ty);
+                    if !paths.is_empty() {
+                        fields.push((name.to_owned(), paths));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Runtime member calls refer to their declaration's contract, including when
 /// a concrete implementation is selected. Check that declaration before using
 /// the predicate, without depending on the implementation's body certificate.
@@ -275,19 +378,11 @@ pub(super) fn dependencies(
     if let Target::Implementation(d, _) = target {
         require(&program.generics.impls[d].application.name, &function.name);
     }
-    let mut pending = function.body.iter().collect::<Vec<_>>();
-    while let Some(statement) = pending.pop() {
-        match statement {
-            Stmt::Block(statements) => pending.extend(statements),
-            Stmt::Ite(_, yes, no) => pending.extend([yes.as_ref(), no.as_ref()]),
-            Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
-                pending.extend(arms.iter().map(|a| &a.body))
-            }
-            Stmt::Loop(_, body) => pending.push(body),
-            Stmt::Assign(_, RVal::Instance(CallTarget::Member(application, name, ..), ..)) => {
-                require(&application.name, name)
-            }
-            _ => {}
+    for statement in body_statements(function) {
+        if let Stmt::Assign(_, RVal::Instance(CallTarget::Member(application, name, ..), ..)) =
+            statement
+        {
+            require(&application.name, name);
         }
     }
     out
@@ -362,10 +457,15 @@ pub(super) fn canonicalize(
         .note("substituting Self and renaming parameters must retain the declared contract's structure")
         .help("use the trait's declared guarantee; expose stronger guarantees through a separate ordinary method"))
     };
-    let (Some(actual), Some(mut expected)) = (
-        function.typed_postcondition.as_ref(),
-        expected.definition.typed_postcondition,
-    ) else {
+    let actual = function.typed_postcondition.as_ref().ok_or_else(mismatch)?;
+    let expected = expected
+        .definition
+        .typed_postcondition
+        .filter(|post| !post.body_only);
+    if actual.body_only && expected.is_none() {
+        return Ok(());
+    }
+    let Some(mut expected) = expected.filter(|_| !actual.body_only) else {
         return Err(mismatch());
     };
     let context = proverb_core::generics::calls::member_scope(
@@ -401,12 +501,21 @@ pub(super) fn canonicalize(
     let selections = implementation
         .logical_witness
         .as_ref()
-        .map(|witness| {
+        .and_then(|witness| {
             let mut arguments = implementation
                 .parameters
                 .iter()
                 .map(|p| scope.models[&p.name].clone())
                 .collect::<Vec<_>>();
+            let snapshots = proverb_core::logical_witness::implementation_snapshot_parameters(
+                program,
+                declaration,
+                implementation,
+            );
+            for parameter in snapshots {
+                let term = scope.snapshots.get(&parameter.name)?;
+                arguments.push(term.clone());
+            }
             let mut seen = Vec::new();
             for bound in &implementation.bounds {
                 if seen.contains(bound) {
@@ -417,7 +526,7 @@ pub(super) fn canonicalize(
                     arguments.push(term.clone());
                 }
             }
-            traits.selected_members(&apps(witness.clone(), arguments))
+            Some(traits.selected_members(&apps(witness.clone(), arguments)))
         })
         .unwrap_or_default();
     fn selected(term: Term, selections: &[(Term, Term)], depth: u32) -> Term {
@@ -474,6 +583,18 @@ pub(super) fn canonicalize(
     expected.proof = actual.proof.clone();
     expected.entry_range_parameters = actual.entry_range_parameters.clone();
     expected.entry_range_fields = actual.entry_range_fields.clone();
+    expected.entry_range_variants = actual.entry_range_variants.clone();
+    expected.entry_snapshot_groups = actual.entry_snapshot_groups.clone();
+    expected.call_result_snapshot_types = actual.call_result_snapshot_types.clone();
+    expected.known_snapshot_groups = actual.known_snapshot_groups.clone();
+    expected.call_result_snapshots = actual.call_result_snapshots.clone();
+    expected.call_result_snapshot_fields = actual.call_result_snapshot_fields.clone();
+    expected.call_result_snapshot_variants = actual.call_result_snapshot_variants.clone();
+    expected.call_final_snapshots = actual.call_final_snapshots.clone();
+    expected.call_result_range_fields = actual.call_result_range_fields.clone();
+    expected.call_result_range_variants = actual.call_result_range_variants.clone();
+    expected.call_final_range_fields = actual.call_final_range_fields.clone();
+    expected.call_final_range_variants = actual.call_final_range_variants.clone();
     expected.proof_arguments =
         Some(
             actual
@@ -481,6 +602,7 @@ pub(super) fn canonicalize(
                 .clone()
                 .unwrap_or_else(|| proverb_core::ProofArguments {
                     models: actual.models.clone(),
+                    snapshots: actual.snapshots.clone(),
                     evidence: actual.evidence.clone(),
                 }),
         );
@@ -536,6 +658,7 @@ pub(super) fn trim_unused_models(post: &mut proverb_core::TypedPostcondition) {
     }
     post.proof_arguments = Some(proverb_core::ProofArguments {
         models: post.models.clone(),
+        snapshots: post.snapshots.clone(),
         evidence: post.evidence.clone(),
     });
     post.models = post
@@ -583,6 +706,7 @@ pub(super) fn trim_certificate_models(
         .clone()
         .unwrap_or_else(|| proverb_core::ProofArguments {
             models: post.models.clone(),
+            snapshots: post.snapshots.clone(),
             evidence: post.evidence.clone(),
         });
     let (value, ty, keep) = prune(
@@ -602,6 +726,7 @@ pub(super) fn trim_certificate_models(
             .map(|(t, _)| t)
             .collect(),
         evidence: arguments.evidence,
+        snapshots: arguments.snapshots,
     });
     definition.value = value;
     definition.r#type = ty;

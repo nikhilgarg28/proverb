@@ -1,0 +1,16 @@
+trait Relay {
+    fn keep<T>(value: T, other: &T) -> T;
+}
+
+impl Relay for u32 {
+    fn keep<T>(value: T, other: &T) -> T {
+        let image = snap!(value);
+        prove(snap!(value) === image);
+        value
+    }
+}
+
+fn main() -> u32 {
+    let other = 7u32;
+    <u32 as Relay>::keep(42u32, &other)
+}

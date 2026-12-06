@@ -1,0 +1,53 @@
+enum Entry<T> { Item(bool, T), Empty }
+
+fn update(x: &mut Entry<u32>, keep: bool) -> u32 {
+    let entry = model!(x);
+    match &mut x {
+        seen: Entry::Item(true, value) if {
+            prove(entry === Entry<u32>::Item(true, value)) by seen;
+            value = 42;
+            keep
+        } => {
+            prove(value === 42);
+            value
+        },
+        Entry::Item(true, value) => {
+            prove(value === 42);
+            value
+        },
+        Entry::Item(false, _) => 0,
+        Entry::Empty => 0,
+    }
+}
+
+fn read<T>(x: &Entry<T>) -> bool {
+    match &x {
+        yes: Entry::Item(true, value) => {
+            prove(x === Entry<T>::Item(true, value)) by yes;
+            true
+        },
+        no: Entry::Item(false, value) => {
+            prove(x === Entry<T>::Item(false, value)) by no;
+            false
+        },
+        Entry::Empty => false,
+    }
+}
+
+fn main() -> u32 {
+    let mut event = Entry::Item(true, 7u32);
+    let mut other = Entry::Item(true, 8u32);
+    let wrong = Entry::Item(false, 9u32);
+    let first = update(&mut event, false);
+    let second = update(&mut other, true);
+    let event = retain(event, false);
+    if read(&event) && !read(&wrong) && second == 42 { retain(first, true) } else { 0 }
+}
+
+fn retain<T: ?Discard>(input: T, branch: bool) -> T {
+    let captured = (model!(input));
+    if branch { prove(model!(input) === captured); }
+    else { prove(model!(input) === captured); };
+    prove(model!(input) === captured);
+    input
+}

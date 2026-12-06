@@ -85,14 +85,14 @@ impl Derivation<'_> {
         &self,
         destination: &str,
         destination_type: &Ty,
-        call: &crate::RVal,
+        callee: &FnDecl,
+        actuals: &[crate::Arg],
         mut capture: impl FnMut(&Operand, &Ty) -> Result<Term>,
     ) -> Result<Transition> {
-        let (callee, actuals) = self.callee(call)?;
         if callee.ret_mode == Mode::Mut {
             return Err("typed exclusive call requires a release-time contract".into());
         }
-        contract_shape(&callee)?;
+        contract_shape(callee)?;
         if destination_type != &callee.ret {
             return Err("typed postcondition: call result type mismatch".into());
         }
@@ -119,7 +119,10 @@ impl Derivation<'_> {
             };
             arguments.push(value);
         }
-        let contract = callee.typed_postcondition.as_ref();
+        let contract = callee
+            .typed_postcondition
+            .as_ref()
+            .and_then(TypedPostcondition::public_contract);
         let required = match contract {
             Some(post) => {
                 self.declarations
@@ -139,7 +142,7 @@ impl Derivation<'_> {
         let final_count = outputs.len();
         outputs.push((destination, &callee.ret));
         let mut binders = Vec::with_capacity(outputs.len() + usize::from(guarantee.is_some()));
-        for (index, (place, ty)) in outputs.into_iter().enumerate() {
+        for (index, (place, ty)) in outputs.iter().copied().enumerate() {
             let domain = loops::shifts(&self.declarations.model(&self.models, ty)?, index)?;
             let origin = if index == final_count {
                 control::Origin::CallResult(place.to_owned())
@@ -151,13 +154,164 @@ impl Derivation<'_> {
                 guarantee = Some(app(shift(&predicate, 0)?, Term::Bound { index: 0 }));
             }
         }
+        guarantee = self.call_output_facts(&outputs, guarantee)?;
         if let Some(fact) = guarantee {
             binders.push((control::Origin::CallGuarantee, fact));
+        }
+        for &(place, ty) in &outputs[..final_count] {
+            if let Some(&group) = CallOutputRanges::select(self.call_snapshots.finals, place) {
+                let domain = self
+                    .call_snapshots
+                    .domain(group, ty, Mode::Mut, binders.len())?;
+                binders.push((control::Origin::CallFinalSnapshot(place.to_owned()), domain));
+            }
+        }
+        if let Some(&group) = CallOutputRanges::select(self.call_snapshots.selections, destination)
+        {
+            let domain =
+                self.call_snapshots
+                    .domain(group, &callee.ret, callee.ret_mode, binders.len())?;
+            binders.push((
+                control::Origin::CallSnapshot(destination.to_owned()),
+                domain,
+            ));
+        }
+        if let Some(paths) = CallOutputRanges::select(self.call_snapshots.fields, destination) {
+            let program = self
+                .declarations
+                .program
+                .ok_or("a call field snapshot needs a record declaration")?;
+            for (fields, group) in paths {
+                let ty = fields.iter().try_fold(callee.ret.clone(), |ty, field| {
+                    snapshot_field_type(program, &ty, *field)
+                })?;
+                let domain =
+                    self.call_snapshots
+                        .domain(*group, &ty, callee.ret_mode, binders.len())?;
+                binders.push((
+                    control::Origin::CallFieldSnapshot(
+                        destination.to_owned(),
+                        callee.ret.clone(),
+                        fields.clone(),
+                    ),
+                    domain,
+                ));
+            }
+        }
+        if let Some(variants) = CallOutputRanges::select(self.call_snapshots.variants, destination)
+        {
+            let program = self
+                .declarations
+                .program
+                .ok_or("a call payload snapshot needs an enum declaration")?;
+            for (variant, paths) in variants {
+                for (fields, group) in paths {
+                    let (field, rest) = fields
+                        .split_first()
+                        .ok_or("empty call payload snapshot path")?;
+                    let payload = runtime_model::snapshot_payload_type(
+                        program,
+                        &callee.ret,
+                        *variant,
+                        *field,
+                    )?;
+                    let ty = rest.iter().try_fold(payload, |ty, field| {
+                        snapshot_field_type(program, &ty, *field)
+                    })?;
+                    let bound = binders.len();
+                    let carrier =
+                        self.call_snapshots
+                            .domain(*group, &ty, callee.ret_mode, bound)?;
+                    let depth =
+                        u32::try_from(bound).map_err(|_| "too many call snapshot binders")?;
+                    let models = self
+                        .models
+                        .iter()
+                        .map(|(name, model)| {
+                            Ok((name.clone(), runtime_model::shift(model, depth, 0)?))
+                        })
+                        .collect::<Result<Models>>()?;
+                    let root = Term::Bound {
+                        index: depth - outputs.len() as u32,
+                    };
+                    let domain = enum_snapshot_domain(
+                        program,
+                        &models,
+                        &callee.ret,
+                        *variant,
+                        root,
+                        carrier,
+                    )?;
+                    binders.push((
+                        control::Origin::CallVariantSnapshot(
+                            destination.to_owned(),
+                            callee.ret.clone(),
+                            *variant,
+                            fields.clone(),
+                        ),
+                        domain,
+                    ));
+                }
+            }
         }
         Ok(Transition {
             requirement: required,
             binders,
         })
+    }
+
+    fn call_output_facts(
+        &self,
+        outputs: &[(&str, &Ty)],
+        mut guarantee: Option<Term>,
+    ) -> Result<Option<Term>> {
+        let ranges = self.call_ranges;
+        if ranges.result.is_empty() && ranges.finals.is_empty() {
+            return Ok(guarantee);
+        }
+
+        // The outputs are in mutable formal order, with the return value last.
+        // Every range is expressed under all output binders.
+        let count = outputs.len();
+        let mut selected = outputs
+            .iter()
+            .copied()
+            .enumerate()
+            .filter_map(|(i, (name, ty))| {
+                let paths = if i + 1 == count {
+                    ranges.result
+                } else {
+                    ranges.finals
+                };
+                let fields = CallOutputRanges::select(paths.fields, name);
+                let variants = CallOutputRanges::select(paths.variants, name);
+                (fields.is_some() || variants.is_some()).then_some((i, ty, fields, variants))
+            })
+            .peekable();
+        if selected.peek().is_none() {
+            return Ok(guarantee);
+        }
+
+        let program = self.declarations.program;
+        let models = self
+            .models
+            .iter()
+            .map(|(name, model)| Ok((name.clone(), loops::shifts(model, count)?)))
+            .collect::<Result<Models>>()?;
+        for (i, ty, fields, variants) in selected {
+            let index = u32::try_from(count - 1 - i).map_err(|_| "too many call outputs")?;
+            let fields = fields.into_iter().flatten().map(|path| {
+                integer_range_at_path(program, &models, ty, Term::Bound { index }, path)
+            });
+            let variants = variants.into_iter().map(|positions| {
+                let p = program
+                    .ok_or("typed postcondition: a call output range needs a declaration")?;
+                enum_range(p, &models, ty, Term::Bound { index }, positions)
+            });
+            guarantee =
+                conjoin_ranges(guarantee.into_iter().map(Ok).chain(fields).chain(variants))?;
+        }
+        Ok(guarantee)
     }
 
     pub(super) fn begin_accessor(
@@ -203,6 +357,7 @@ impl Derivation<'_> {
         let contract = callee
             .typed_postcondition
             .as_ref()
+            .and_then(TypedPostcondition::public_contract)
             .ok_or("typed exclusive accessor requires a contract")?;
         let requirement =
             self.declarations
@@ -226,13 +381,20 @@ impl Derivation<'_> {
             supplied.push(arg.as_ref());
             head = r#fn;
         }
-        let arity =
-            supplied.len() + contract.models.len() + contract.evidence.len() + entries.len() + 3;
+        let arity = supplied.len()
+            + contract.models.len()
+            + contract.snapshots.len()
+            + contract.evidence.len()
+            + entries.len()
+            + 3;
         if let Some(early) = yield_predicate(head, arity) {
             let mut images = Vec::with_capacity(arity);
             images.extend(supplied.into_iter().rev().cloned());
             for ty in &contract.models {
                 images.push(shift(&self.declarations.model(&self.models, ty)?, 0)?);
+            }
+            for ty in &contract.snapshots {
+                images.push(shift(&self.declarations.snapshot(&self.evidence, ty)?, 0)?);
             }
             for bound in &contract.evidence {
                 images.push(shift(
@@ -322,8 +484,10 @@ impl Derivation<'_> {
             .get(destination)
             .ok_or("typed postcondition: missing call destination")?
             .ty;
-        let transition =
-            self.call_transition(destination, ty, call, |o, _| self.value(locals, o))?;
+        let (callee, actuals) = self.callee(locals, call)?;
+        let transition = self.call_transition(destination, ty, &callee, actuals, |o, _| {
+            self.value(locals, o)
+        })?;
         transition.update_places(locals)?;
         self.continue_call::<TRACE>(locals, inputs, transition, rest, trace)
     }

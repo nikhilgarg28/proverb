@@ -1,0 +1,19 @@
+enum Parcel { Full(u32, u32) }
+
+fn store(p: &mut Parcel, next: u32, keep: bool) -> (result: u32)
+    gives(@(final(p) === Parcel::Full(next, 42)))
+{
+    match &mut p {
+        Parcel::Full(left, right) if { left = next; right = 42; keep } => {},
+        Parcel::Full(left, right) => {},
+    };
+    let final_fact = prove(p === Parcel::Full(next, 42));
+    0
+}
+
+fn main() -> u32 {
+    let mut p = Parcel::Full(7, 8);
+    store(&mut p, 11, false);
+    let final_fact = prove(p === Parcel::Full(11, 42));
+    match p { Parcel::Full(left, right) => right }
+}

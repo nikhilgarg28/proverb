@@ -220,13 +220,28 @@ def fnDecl (f : FnDecl) : String := jobj ([
   (f.typedPostcondition.toList.map fun p => ("typed_postcondition", jobj ([
     ("condition",(Lean.toJson p.condition).compress),
     ("proof",(Lean.toJson p.proof).compress)] ++
+    (if p.bodyOnly then [("body_only","true")] else []) ++
     (p.requirement.toList.map fun r => ("requirement",(Lean.toJson r).compress)) ++
     (if p.entryRangeParameters.isEmpty then [] else [("entry_range_parameters",jarr (p.entryRangeParameters.map toString))]) ++
     (if p.entryRangeFields.isEmpty then [] else [("entry_range_fields",(Lean.toJson p.entryRangeFields).compress)]) ++
+    (if p.entrySnapshotGroups.isEmpty then [] else [("entry_snapshot_groups",(Lean.toJson p.entrySnapshotGroups).compress)]) ++
+    (if p.callResultSnapshotTypes.isEmpty then [] else [("call_result_snapshot_types",jarr (p.callResultSnapshotTypes.map ty))]) ++
+    (if p.knownSnapshotGroups.isEmpty then [] else [("known_snapshot_groups",(Lean.toJson p.knownSnapshotGroups).compress)]) ++
+    (if p.callResultSnapshots.isEmpty then [] else [("call_result_snapshots",(Lean.toJson p.callResultSnapshots).compress)]) ++
+    (if p.callResultSnapshotFields.isEmpty then [] else [("call_result_snapshot_fields",(Lean.toJson p.callResultSnapshotFields).compress)]) ++
+    (if p.callResultSnapshotVariants.isEmpty then [] else [("call_result_snapshot_variants",(Lean.toJson p.callResultSnapshotVariants).compress)]) ++
+    (if p.callFinalSnapshots.isEmpty then [] else [("call_final_snapshots",(Lean.toJson p.callFinalSnapshots).compress)]) ++
+    (if p.entryRangeVariants.isEmpty then [] else [("entry_range_variants",(Lean.toJson p.entryRangeVariants).compress)]) ++
+    (if p.callResultRangeFields.isEmpty then [] else [("call_result_range_fields",(Lean.toJson p.callResultRangeFields).compress)]) ++
+    (if p.callResultRangeVariants.isEmpty then [] else [("call_result_range_variants",(Lean.toJson p.callResultRangeVariants).compress)]) ++
+    (if p.callFinalRangeFields.isEmpty then [] else [("call_final_range_fields",(Lean.toJson p.callFinalRangeFields).compress)]) ++
+    (if p.callFinalRangeVariants.isEmpty then [] else [("call_final_range_variants",(Lean.toJson p.callFinalRangeVariants).compress)]) ++
     (if p.models.isEmpty then [] else [("models",jarr (p.models.map ty))]) ++
+    (if p.snapshots.isEmpty then [] else [("snapshots",jarr (p.snapshots.map ty))]) ++
     (if p.evidence.isEmpty then [] else [("evidence",jarr (p.evidence.map application))]) ++
-    (p.proofArguments.toList.map fun a => ("proof_arguments",jobj [
-      ("models",jarr (a.models.map ty)),("evidence",jarr (a.evidence.map application))]))))) ++
+    (p.proofArguments.toList.map fun a => ("proof_arguments",jobj (
+      [("models",jarr (a.models.map ty)),("evidence",jarr (a.evidence.map application))] ++
+      (if a.snapshots.isEmpty then [] else [("snapshots",jarr (a.snapshots.map ty))]))))))) ++
   (if f.linkage == .internal then [] else [("linkage", linkage f.linkage)]))
 
 def typeParameter (a : TypeParameter) : String := jobj [
@@ -429,6 +444,22 @@ def searchLine (seed : Nat) : String :=
 
 end Export
 
+private def exportEntrySnapshots (kind n file : String) (generate : Nat → Program × Bool) : IO UInt32 := do
+  let some count := n.toNat? | do IO.eprintln s!"{kind}: the count is not a number"; pure 1
+  Lean.initSearchPath (← Lean.findSysroot)
+  let env ← Lean.importModules #[{module := `Init}] {}
+  let h ← IO.FS.Handle.mk file .write
+  for seed in [0:count] do
+    let (p,expected) := generate seed
+    let (v,e) := Export.verdict (checkProgram p (some env))
+    if (v == "accept") != expected then
+      IO.eprintln s!"{kind} seed {seed} disagrees with its planted expectation"
+      return 1
+    h.putStrLn (Export.jobj [("seed",toString seed),("verdict",Export.jstr v),
+      ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
+  IO.println s!"wrote {count} generated {kind} cases to {file}"
+  pure 0
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["litmus", dir] =>
@@ -493,6 +524,46 @@ def main (args : List String) : IO UInt32 := do
           ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
       IO.println s!"wrote {count} generated generic certificates to {file}"
       pure 0
+  | ["entry-record-snapshot", n, file] =>
+      exportEntrySnapshots "entry-record-snapshot" n file TypedPostconditionLitmus.generatedEntryRecordSnapshot
+  | ["entry-enum-snapshot", n, file] =>
+      exportEntrySnapshots "entry-enum-snapshot" n file TypedPostconditionLitmus.generatedEntryEnumSnapshot
+  | ["matched-entry-snapshot", n, file] =>
+      exportEntrySnapshots "matched-entry-snapshot" n file TypedPostconditionLitmus.generatedMatchedEntrySnapshot
+  | ["call-snapshot", n, file] =>
+      exportEntrySnapshots "call-snapshot" n file TypedPostconditionLitmus.generatedCallSnapshot
+  | ["call-field-snapshot", n, file] =>
+      exportEntrySnapshots "call-field-snapshot" n file TypedPostconditionLitmus.generatedCallFieldSnapshot
+  | ["call-variant-snapshot", n, file] =>
+      exportEntrySnapshots "call-variant-snapshot" n file TypedPostconditionLitmus.generatedCallVariantSnapshot
+  | ["conditional-receiver-snapshot", n, file] =>
+      exportEntrySnapshots "conditional-receiver-snapshot" n file LogicalWitnessLitmus.generatedConditionalReceiverSnapshot
+  | ["custom-model-capture", n, file] =>
+      exportEntrySnapshots "custom-model-capture" n file LogicalWitnessLitmus.generatedCustomCapture
+  | ["bound-model-alias", n, file] =>
+      exportEntrySnapshots "bound-model-alias" n file LogicalWitnessLitmus.generatedModelBoundProjection
+  | ["composed-record-model", n, file] =>
+      exportEntrySnapshots "composed-record-model" n file LogicalWitnessLitmus.generatedComposedRecordModel
+  | ["composed-enum-model", n, file] =>
+      exportEntrySnapshots "composed-enum-model" n file LogicalWitnessLitmus.generatedComposedEnumModel
+  | ["generic-structural-model", n, file] =>
+      exportEntrySnapshots "generic-structural-model" n file LogicalWitnessLitmus.generatedGenericStructuralModel
+  | ["nested-mutable-guard", n, file] =>
+      exportEntrySnapshots "nested-mutable-guard" n file Litmus.generatedNestedMutableGuard
+  | ["fieldless-linear-match", n, file] =>
+      exportEntrySnapshots "fieldless-linear-match" n file Litmus.generatedFieldlessLinearMatch
+  | ["nested-terminal-write", n, file] =>
+      exportEntrySnapshots "nested-terminal-write" n file Litmus.generatedNestedTerminalWrite
+  | ["runtime-snapshot-bound", n, file] =>
+      exportEntrySnapshots "runtime-snapshot-bound" n file LogicalWitnessLitmus.generatedRuntimeSnapshotBound
+  | ["bound-entry-snapshot", n, file] =>
+      exportEntrySnapshots "bound-entry-snapshot" n file LogicalWitnessLitmus.generatedBoundEntrySnapshot
+  | ["indirect-call-certificate", n, file] =>
+      exportEntrySnapshots "indirect-call-certificate" n file TypedPostconditionLitmus.generatedIndirectCall
+  | ["generic-receiver-snapshot", n, file] =>
+      exportEntrySnapshots "generic-receiver-snapshot" n file LogicalWitnessLitmus.generatedReceiverSnapshot
+  | ["mutable-call-snapshot", n, file] =>
+      exportEntrySnapshots "mutable-call-snapshot" n file TypedPostconditionLitmus.generatedMutableCallSnapshot
   | ["comparison-certificate", n, file] =>
       let some count := n.toNat? | do IO.eprintln "comparison-certificate: the count is not a number"; pure 1
       Lean.initSearchPath (← Lean.findSysroot)

@@ -582,6 +582,55 @@ impl Context<'_> {
             goal,
         )
     }
+    fn assemble_premise(
+        &mut self,
+        goal: &Term,
+        facts: &[(Term, Term)],
+        keys: &[Option<Term>],
+    ) -> Option<Term> {
+        let key = self.rewrite_steps(goal)?.0;
+        if let Some(((proof, _), _)) = facts
+            .iter()
+            .zip(keys)
+            .find(|(_, old)| old.as_ref() == Some(&key))
+            && let Some(result) = self.convert(proof.clone(), goal)
+        {
+            return Some(result);
+        }
+        for ((proof, _), old_key) in facts.iter().zip(keys) {
+            if old_key
+                .as_ref()
+                .is_none_or(|old| !incompatible_types(old, &key))
+                && let Some(result) = self.convert(proof.clone(), goal)
+            {
+                return Some(result);
+            }
+        }
+        let (Term::Constant { name, levels }, arguments) = spine(&key) else {
+            return None;
+        };
+        let [left, right] = arguments.as_slice() else {
+            return None;
+        };
+        if !levels.is_empty() {
+            return None;
+        }
+        let candidate = match name.as_str() {
+            "And" => apps(
+                c("And.intro"),
+                [
+                    (*left).clone(),
+                    (*right).clone(),
+                    self.assemble_premise(left, facts, keys)?,
+                    self.assemble_premise(right, facts, keys)?,
+                ],
+            ),
+            "Nat.le" => numeral_order(left, right)?,
+            _ => return None,
+        };
+        self.convert(candidate, goal)
+    }
+
     fn proof_closure(
         &mut self,
         goal: &Term,
@@ -591,6 +640,14 @@ impl Context<'_> {
         // Each projection removes one And constructor from a finite fact type.
         while at < facts.len() {
             let (proof, ty) = facts[at].clone();
+            // A constructor equality can make an enum range recursor reduce
+            // to a conjunction. Expose its head before projecting the facts
+            // of the selected variant, which can contain several ranges.
+            let ty = if matches!(spine(&ty).0, Term::Constant { name, .. } if name == "Bool.rec") {
+                self.reduce_proof_type(&ty).unwrap_or(ty)
+            } else {
+                ty
+            };
             let (head, arguments) = spine(&ty);
             if let (Term::Constant { name, levels }, [left, right]) = (head, arguments.as_slice())
                 && name == "And"
@@ -632,6 +689,14 @@ impl Context<'_> {
                     }
                 }
                 let domain_key = self.rewrite_steps(domain)?.0;
+                // Snapshot contracts can depend on a conjunction of physical
+                // ranges witnessed by separate entry and output facts.
+                if matches!(spine(&domain_key).0, Term::Constant { name, .. } if name == "And")
+                    && let Some(argument) = self.assemble_premise(domain, facts, &fact_keys)
+                    && let Some(answer) = self.convert(app(function.clone(), argument), goal)
+                {
+                    return Some(answer);
+                }
                 if !fact_keys.iter().any(|key| {
                     key.as_ref()
                         .is_none_or(|key| !incompatible_types(key, &domain_key))

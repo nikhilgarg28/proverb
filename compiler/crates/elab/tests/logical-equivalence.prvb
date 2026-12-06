@@ -1,0 +1,32 @@
+use std::logical::PartialEquiv as Equivalence;
+
+#[derive(Logical, Copy)]
+struct Label { enabled: bool }
+
+impl Equivalence for Label {
+    logic fn equiv(a: Self, b: Self) -> Prop { 0 === 0 }
+
+    logic fn sym(a: Self, b: Self, ab: @(Self::equiv(a, b))) -> @(Self::equiv(b, a)) {
+        rewrite Self::equiv(a, b) => (0 === 0) using unfold!(Self::equiv(a, b));
+        rewrite Self::equiv(b, a) => (0 === 0) using unfold!(Self::equiv(b, a));
+        ab
+    }
+
+    logic fn trans(a: Self, b: Self, c: Self, ab: @(Self::equiv(a, b)), bc: @(Self::equiv(b, c)))
+        -> @(Self::equiv(a, c)) {
+        rewrite Self::equiv(a, b) => (0 === 0) using unfold!(Self::equiv(a, b));
+        rewrite Self::equiv(a, c) => (0 === 0) using unfold!(Self::equiv(a, c));
+        ab
+    }
+}
+
+logic fn operator_uses_relation(a: Label, b: Label, h: @(<Label as Equivalence>::equiv(a, b)))
+    -> @(a == b) { h }
+
+logic fn disequality_negates_relation(a: Label, b: Label, h: @(a != b))
+    -> @(!(<Label as Equivalence>::equiv(a, b))) { h }
+
+logic fn bounded_uses_identity(a: Snap<u8>, b: Snap<u8>, h: @(a == b)) -> @(a === b) { h }
+logic fn signed_uses_identity(a: Snap<i16>, b: Snap<i16>, h: @(a == b)) -> @(a === b) { h }
+
+fn main() -> u32 { 42 }

@@ -1,0 +1,30 @@
+struct Row<T> { item: T, other: T, code: u8 }
+struct Envelope<T> { row: Row<T> }
+
+logic fn item<T>(image: Snap<Envelope<T>>) -> Snap<T> { image.row.item }
+logic fn code<T>(image: Snap<Envelope<T>>) -> Snap<u8> { image.row.code }
+
+fn inspect<T>(input: &Envelope<T>, other: &Envelope<T>) -> u8 {
+    let image = snap!(input);
+    let selected = snap!(input.row.item);
+    let bounded = snap!(input.row.code);
+    prove(item<T>(image) === selected) by unfold!(item<T>(image));
+    prove(code<T>(image) === bounded) by unfold!(code<T>(image));
+    if input.row.code < other.row.code { input.row.code } else { other.row.code }
+}
+
+fn replace<T>(slot: &mut Envelope<T>, next: Envelope<T>) {
+    let before = snap!(slot.row.item);
+    let replacement = snap!(next.row.item);
+    slot = next;
+    prove(snap!(slot.row.item) === replacement);
+}
+
+fn main() -> u32 {
+    let mut input = Envelope { row: Row { item: false, other: true, code: 7u8 } };
+    let other = Envelope { row: Row { item: false, other: true, code: 255u8 } };
+    replace(&mut input, Envelope { row: Row { item: true, other: false, code: 42u8 } });
+    let result = inspect(&input, &other);
+    let Envelope { row } = input;
+    if result == 42u8 && row.item { 42 } else { 0 }
+}

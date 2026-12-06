@@ -6,6 +6,17 @@ use super::*;
 pub(super) struct Candidate<'a> {
     pub(super) guard: Option<Node<'a>>,
     pub(super) body: Node<'a>,
+    pub(super) payload_pattern: Option<Node<'a>>,
+}
+
+impl<'a> Candidate<'a> {
+    pub(super) fn new(guard: Option<Node<'a>>, body: Node<'a>) -> Self {
+        Self {
+            guard,
+            body,
+            payload_pattern: None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -171,6 +182,38 @@ impl<'a> Lw<'a> {
         Ok(())
     }
 
+    fn name_payload_borrows(&mut self, pattern: Node<'_>, ancestors: usize) {
+        let Some(name) = crate::pattern_binding(self.resolved, self.file, pattern) else {
+            for field in pattern.children().filter(|node| !node.is_token()) {
+                self.name_payload_borrows(field, ancestors + 1);
+            }
+            return;
+        };
+        let Some(mut position) = self
+            .names
+            .get(&name.index())
+            .and_then(|slot| self.aliases.iter().position(|alias| &alias.core == slot))
+        else {
+            return;
+        };
+        for remaining in (0..=ancestors).rev() {
+            let alias = &mut self.aliases[position];
+            alias.name = name.text(self.text).to_owned();
+            alias.at = name.span();
+            if remaining == 0 {
+                break;
+            }
+            let parent = self.aliases[position].place.root();
+            let Some(outer) = self.aliases[..position]
+                .iter()
+                .rposition(|alias| alias.core == parent)
+            else {
+                break;
+            };
+            position = outer;
+        }
+    }
+
     /// A binding of the whole borrowed subject is a lexical place alias. It
     /// needs no discriminant, and its hold survives until the arm exits.
     pub(super) fn irrefutable_borrow_arm(
@@ -301,12 +344,12 @@ impl<'a> Lw<'a> {
                 if value.is_none_or(|v| v == (index == 1))
                     && branch.last().is_none_or(|prior| prior.guard.is_some())
                 {
-                    branch.push(Candidate { guard, body });
+                    branch.push(Candidate::new(guard, body));
                     reachable = true;
                 }
             }
             if reachable && pattern.kind() == K::IdentPat {
-                bindings.push((pattern, Candidate { guard, body }));
+                bindings.push((pattern, Candidate::new(guard, body)));
             }
             if let Some(name) = arm.child(K::Ident) {
                 let Some(tag) = value else {
@@ -408,14 +451,8 @@ impl<'a> Lw<'a> {
             let name = arm.child(K::Ident).map(|n| n.index());
             let parts = exprs(arm);
             let candidate = match parts.as_slice() {
-                [body] => Candidate {
-                    guard: None,
-                    body: *body,
-                },
-                [guard, body] => Candidate {
-                    guard: Some(*guard),
-                    body: *body,
-                },
+                [body] => Candidate::new(None, *body),
+                [guard, body] => Candidate::new(Some(*guard), *body),
                 _ => return Err(ny(arm.span(), "here", "this scalar arm")),
             };
             let binding = crate::pattern_binding(self.resolved, self.file, pattern).is_some();
@@ -560,6 +597,34 @@ impl<'a> Lw<'a> {
         exit: ArmExit,
         at: Span,
     ) -> R<(Stmt, bool)> {
+        self.candidates_while_held(arms, dst, exit, at, None)
+    }
+
+    pub(super) fn mutable_payload_candidates(
+        &mut self,
+        arms: &[Candidate<'a>],
+        dst: Option<Place>,
+        returning: bool,
+        at: Span,
+        depth: usize,
+    ) -> R<(Stmt, bool)> {
+        self.candidates_while_held(
+            arms,
+            dst,
+            ArmExit::from_returning(returning),
+            at,
+            Some(depth),
+        )
+    }
+
+    fn candidates_while_held(
+        &mut self,
+        arms: &[Candidate<'a>],
+        dst: Option<Place>,
+        exit: ArmExit,
+        at: Span,
+        mut payload_depth: Option<usize>,
+    ) -> R<(Stmt, bool)> {
         let returning = !matches!(exit, ArmExit::Assign);
         let Some((arm, rest)) = arms.split_first() else {
             if matches!(exit, ArmExit::ReturnOrContinue) {
@@ -568,6 +633,29 @@ impl<'a> Lw<'a> {
             return Err(ny(at, "no fallback arm", "a non-exhaustive match"));
         };
         self.open();
+        let mut released_aliases = Vec::new();
+        if let Some(depth) = payload_depth
+            && rest.is_empty()
+            && arm
+                .payload_pattern
+                .is_none_or(|pattern| !self.binds_value(pattern))
+        {
+            // There is no later payload binding. This final candidate can
+            // use the whole parent after releasing the previous candidate.
+            self.release(depth, arm.body.span(), true)?;
+            released_aliases = self
+                .aliases
+                .extract_if(.., |alias| alias.depth >= depth)
+                .collect();
+            payload_depth = None;
+        }
+        if let Some(pattern) = arm.payload_pattern {
+            // The same Core hold serves several candidates for this tag.
+            // Point diagnostics at the binding in the current candidate.
+            for field in pattern.children().filter(|node| !node.is_token()) {
+                self.name_payload_borrows(field, 0);
+            }
+        }
         self.restore_guard_copies(arm.body)?;
         let borrowed = if let Some(binding) = self.borrowed_arms.get(&arm.body.index()).cloned() {
             let index = self.aliases.len();
@@ -583,8 +671,8 @@ impl<'a> Lw<'a> {
             None
         };
         let ended = if let Some(guard) = arm.guard {
-            // A failed guard leaves effects on outer places, but the next
-            // pattern starts from the original captured payload.
+            // Candidate selection keeps the captured tag. A failed guard
+            // keeps writes to outer places and through mutable payload holds.
             let first_hold = self.aliases.len();
             let mut holds = 0;
             if let Some(bindings) = self.guard_bindings.get(&guard.index()).cloned() {
@@ -642,6 +730,14 @@ impl<'a> Lw<'a> {
                 self.release_arm_borrow(index, arm.body.span())?;
                 yes = self.close(false);
             }
+            if let Some(depth) = payload_depth
+                && !yes_ended
+            {
+                self.open();
+                self.emit(yes);
+                self.release(depth, arm.body.span(), true)?;
+                yes = self.close(false);
+            }
             let yes_state = std::mem::replace(&mut self.deferred, before);
             let yes_open = std::mem::replace(&mut self.opened, opened);
             let (no, no_ended) = if let Some(index) = borrowed {
@@ -652,7 +748,7 @@ impl<'a> Lw<'a> {
                 self.emit(next);
                 (self.close(ended), ended)
             } else {
-                self.candidates_with_exit(rest, dst, exit, at)?
+                self.candidates_while_held(rest, dst, exit, at, payload_depth)?
             };
             self.join_match_paths(yes_state, yes_open, yes_ended, no_ended, at)?;
             self.emit_conditional(test, yes, no, !yes_ended || !no_ended, guard.span())?;
@@ -665,9 +761,17 @@ impl<'a> Lw<'a> {
             {
                 self.release_arm_borrow(index, arm.body.span())?;
             }
+            if let Some(depth) = payload_depth
+                && !ended
+            {
+                self.release(depth, arm.body.span(), true)?;
+            }
             ended
         };
-        Ok((self.end_branch(ended), ended))
+        let body = self.end_branch(ended);
+        // Later branches start with the original lexical holds.
+        self.aliases.extend(released_aliases);
+        Ok((body, ended))
     }
 
     fn match_result(

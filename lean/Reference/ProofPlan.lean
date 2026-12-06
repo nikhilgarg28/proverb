@@ -44,6 +44,13 @@ private partial def legacy (j : Json) : Except String Proverb.Term := do
   | ("App",v) => let a ← args v 2; return .app (← legacy a[0]!) (← legacy a[1]!)
   | (name,_) => throw s!"unsupported: logical-index constructor {name}"
 
+private def mode (j : Json) : Except String Mode := do
+  match ← j.getStr? with
+  | "Val" => return .val
+  | "Shr" => return .shr
+  | "Mut" => return .mut
+  | _ => throw "invalid: unknown argument mode"
+
 private partial def ty (j : Json) : Except String Ty := do
   match ← tag j with
   | ("Bool",_) => return .bool
@@ -57,6 +64,8 @@ private partial def ty (j : Json) : Except String Ty := do
   | ("Named",v) => return .named (← v.getStr?)
   | ("Ptr",v) => return .ptr (← ty v)
   | ("Slice",v) => return .slice (← ty v)
+  | ("FnPtr",v) => let a ← args v 2; return .fnPtr (← list (pair mode ty) a[0]!) (← ty a[1]!)
+  | ("ExternFn",v) => let a ← args v 2; return .externFn (← list ty a[0]!) (← ty a[1]!)
   | ("Array",v) => let a ← args v 2; return .array (← ty a[0]!) (← a[1]!.getNat?)
   | ("Indexed",v) => let a ← args v 2; return .indexed (← a[0]!.getStr?) (← list legacy a[1]!)
   | ("Perm",v) => let a ← args v 2; return .perm (← a[0]!.getStr?) (← legacy a[1]!)
@@ -69,12 +78,6 @@ private partial def ty (j : Json) : Except String Ty := do
       (← a[4]!.getStr?) (← list legacy a[5]!)
   | (name,_) => throw s!"unsupported: runtime type constructor {name}"
 
-private def mode (j : Json) : Except String Mode := do
-  match ← j.getStr? with
-  | "Val" => return .val
-  | "Shr" => return .shr
-  | "Mut" => return .mut
-  | _ => throw "invalid: unknown argument mode"
 private def linkage (j : Json) : Except String Linkage := do
   match ← tag j with
   | ("Internal",_) => return .internal
@@ -165,6 +168,7 @@ private def rval (j : Json) : Except String RVal := do
   | ("Prim",v) => let a ← args v 3; return .prim (← a[0]!.getStr?) (← operand a[1]!) (← operand a[2]!)
   | ("Call",v) => let a ← args v 4; return .call (← a[0]!.getStr?) (← list arg a[1]!) (← list larg a[2]!) (← list Json.getStr? a[3]!)
   | ("Instance",v) => let a ← args v 4; return .instance (← target a[0]!) (← list arg a[1]!) (← list larg a[2]!) (← list Json.getStr? a[3]!)
+  | ("CallPtr",v) => let a ← args v 2; return .callPtr (← operand a[0]!) (← list arg a[1]!)
   | (name,_) => throw s!"unsupported: runtime operation {name}"
 
 def decodeCaseAccess (j : Json) : Except String CaseAccess := do
@@ -221,18 +225,32 @@ private partial def statement (j : Json) : Except String Stmt := do
   | (name,_) => throw s!"unsupported: statement constructor {name}"
 
 private def proofArguments (j : Json) : Except String ProofArguments := do
-  fields j ["models","evidence"]
-  return {models := ← items ty j "models",evidence := ← items application j "evidence"}
+  fields j ["models","snapshots","evidence"]
+  return {models := ← items ty j "models",snapshots := ← items ty j "snapshots",evidence := ← items application j "evidence"}
 private def postcondition (j : Json) : Except String Proverb.TypedPostcondition := do
-  fields j ["models","evidence","condition","proof","proof_arguments","requirement","entry_range_parameters","entry_range_fields"]
+  fields j ["models","snapshots","evidence","condition","proof","body_only","proof_arguments","requirement","entry_range_parameters","entry_range_fields","entry_range_variants","entry_snapshot_groups","call_result_snapshot_types","known_snapshot_groups","call_result_snapshots","call_result_snapshot_fields","call_result_snapshot_variants","call_final_snapshots","call_result_range_fields","call_result_range_variants","call_final_range_fields","call_final_range_variants"]
   return {
     models := ← items ty j "models"
+    snapshots := ← items ty j "snapshots"
     evidence := ← items application j "evidence"
     condition := ← fromJson? (← j.getObjVal? "condition")
     proof := ← fromJson? (← j.getObjVal? "proof")
+    bodyOnly := (← optional Json.getBool? (field j "body_only")).getD false
     requirement := ← optional fromJson? (field j "requirement")
     entryRangeParameters := ← items Json.getNat? j "entry_range_parameters"
     entryRangeFields := ← items fromJson? j "entry_range_fields"
+    entrySnapshotGroups := ← items fromJson? j "entry_snapshot_groups"
+    callResultSnapshotTypes := ← items ty j "call_result_snapshot_types"
+    knownSnapshotGroups := ← items Json.getNat? j "known_snapshot_groups"
+    callResultSnapshots := ← items fromJson? j "call_result_snapshots"
+    callResultSnapshotFields := ← items fromJson? j "call_result_snapshot_fields"
+    callResultSnapshotVariants := ← items fromJson? j "call_result_snapshot_variants"
+    callFinalSnapshots := ← items fromJson? j "call_final_snapshots"
+    entryRangeVariants := ← items fromJson? j "entry_range_variants"
+    callResultRangeFields := ← items fromJson? j "call_result_range_fields"
+    callResultRangeVariants := ← items fromJson? j "call_result_range_variants"
+    callFinalRangeFields := ← items fromJson? j "call_final_range_fields"
+    callFinalRangeVariants := ← items fromJson? j "call_final_range_variants"
     proofArguments := ← optional proofArguments (field j "proof_arguments")}
 private def intrinsic (j : Json) : Except String Intrinsic := do
   match ← j.getStr? with
@@ -424,7 +442,7 @@ private def writePoint (index : Nat) (s : PointState) : Json := Json.mkObj [
     ("name",Json.str l.name),("type",writeTy l.ty),("value",toJson l.value),("readable",.bool (s.readable.contains l.name)),
     ("exclusive_parent",toJson (s.exclusiveParents.lookup l.name))])),
   ("models",toJson (s.models.map fun (n,t) => toJson [Json.str n,toJson t])),
-  ("evidence",toJson (s.evidence.map fun (a,t) => toJson [writeApplication a,toJson t])),
+  ("evidence",toJson (s.evidence.witnesses.map fun (a,t) => toJson [writeApplication a,toJson t])),
   ("entry_inputs",toJson (s.entryInputs.map fun (n,t) => toJson [Json.str n,toJson t]))]
 
 /- Shared serialization only. The P2 reference derives its own source control

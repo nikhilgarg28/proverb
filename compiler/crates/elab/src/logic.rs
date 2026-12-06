@@ -314,15 +314,21 @@ fn logical_carrier(resolved: &Resolved, file: FileId, parameter: &proverb_types:
     })
 }
 
-/// Runtime type parameters enter pure logic through their declared model
-/// uses. The type itself does not become a Copy logical value.
-fn parameter_model(
+#[derive(Default)]
+struct LogicalCarriers {
+    model: bool,
+    snapshot: bool,
+}
+
+/// Runtime type parameters enter pure logic through the carriers used by
+/// the declaration and its logical callees.
+fn parameter_carriers(
     resolved: &Resolved,
     checked: &Checked,
     file: FileId,
     decl: Node<'_>,
     parameter: u32,
-) -> bool {
+) -> LogicalCarriers {
     fn mentions(resolved: &Resolved, file: FileId, node: Node<'_>, parameter: u32) -> bool {
         if node.is_token() {
             return matches!(resolved_at(resolved,file,node.index()),Some(Def::Local(local)) if local.decl == parameter);
@@ -337,17 +343,31 @@ fn parameter_model(
         node: Node<'_>,
         parameter: u32,
         seen: &mut std::collections::BTreeSet<(u32, u32, u32)>,
-    ) -> bool {
+        carriers: &mut LogicalCarriers,
+    ) {
+        if carriers.model && carriers.snapshot {
+            return;
+        }
         if matches!(node.kind(), K::PathType | K::PathExpr)
             && let Some(segment) = node.children().filter(|n| n.kind() == K::PathSeg).last()
             && let Some(token) = segment.child(K::Ident)
             && let Some(arguments) = segment.child(K::GenericArgs)
         {
             let def = resolved_at(resolved, file, token.index());
-            if matches!(def,Some(Def::Planned(i)) if proverb_resolve::names::PLANNED[i as usize].0 == "ModelOf")
-                && mentions(resolved, file, arguments, parameter)
-            {
-                return true;
+            match def {
+                Some(Def::Planned(i))
+                    if !carriers.model
+                        && proverb_resolve::names::PLANNED[i as usize].0 == "ModelOf" =>
+                {
+                    carriers.model = mentions(resolved, file, arguments, parameter);
+                }
+                Some(Def::Builtin(i))
+                    if !carriers.snapshot
+                        && proverb_resolve::names::BUILTIN[i as usize].0 == "Snap" =>
+                {
+                    carriers.snapshot = mentions(resolved, file, arguments, parameter);
+                }
+                _ => {}
             }
             if let Some(Def::Item(item)) = def
                 && let Some(id) = checked.sigs.fn_of_item.get(&item)
@@ -357,7 +377,8 @@ fn parameter_model(
                     if callee.logic
                         && mentions(resolved, file, actual, parameter)
                         && seen.insert((callee.file.0, callee.node, formal.decl))
-                        && scan(
+                    {
+                        scan(
                             resolved,
                             checked,
                             callee.file,
@@ -369,17 +390,17 @@ fn parameter_model(
                                 .node(callee.node),
                             formal.decl,
                             seen,
-                        )
-                    {
-                        return true;
+                            carriers,
+                        );
                     }
                 }
             }
         }
-        node.children()
-            .filter(|n| !n.is_token())
-            .any(|n| scan(resolved, checked, file, n, parameter, seen))
+        for child in node.children().filter(|n| !n.is_token()) {
+            scan(resolved, checked, file, child, parameter, seen, carriers);
+        }
     }
+    let mut carriers = LogicalCarriers::default();
     scan(
         resolved,
         checked,
@@ -387,7 +408,9 @@ fn parameter_model(
         decl,
         parameter,
         &mut std::collections::BTreeSet::from([(file.0, decl.index(), parameter)]),
-    )
+        &mut carriers,
+    );
+    carriers
 }
 
 /// Source statements that may belong to an erased entry proof prefix. Every
@@ -482,17 +505,22 @@ fn logical_call_statement(
         .any(|n| logical_call(resolved, checked, body, file, n))
 }
 
-fn snapshot_binding(statement: Node<'_>) -> bool {
-    fn snapshot(mut expression: Node<'_>) -> bool {
+fn captured_value_binding(statement: Node<'_>) -> bool {
+    fn capture(mut expression: Node<'_>) -> bool {
         while expression.kind() == K::ParenExpr {
             let Ok(inner) = one(expression) else {
                 return false;
             };
             expression = inner;
         }
-        expression.kind() == K::SnapExpr
+        matches!(expression.kind(), K::SnapExpr | K::ModelExpr)
     }
-    statement.kind() == K::LetStmt && children(statement).last().is_some_and(|&n| snapshot(n))
+    statement.kind() == K::LetStmt
+        && statement
+            .children()
+            .filter(|n| !n.is_token())
+            .last()
+            .is_some_and(capture)
 }
 
 pub(super) fn runtime_proof_statement(
@@ -505,7 +533,7 @@ pub(super) fn runtime_proof_statement(
     entry_proof_statement(n)
         || logical_call_statement(resolved, checked, body, file, n)
         || kept::assignment(resolved, file, n).is_some()
-        || snapshot_binding(n)
+        || captured_value_binding(n)
 }
 
 pub(super) fn proof_assignment_value<'a>(
@@ -529,6 +557,14 @@ struct Context<'a> {
     witness_parameters: Vec<(Receiver, proverb_resolve::ItemId, usize)>,
     member_parameters: Vec<(proverb_resolve::ItemId, usize, usize)>,
     self_snapshot_parameter: Option<usize>,
+    snapshot_parameters: Vec<(Receiver, usize)>,
+    entry_snapshot_values: crate::HashMap<usize, (Receiver, usize)>,
+    call_snapshot_values: crate::HashMap<usize, usize>,
+    call_snapshot_outputs: Option<std::sync::Arc<snapshots::ObservedCallOutputs>>,
+    entry_snapshot_fields: Vec<snapshots::EntrySnapshotField>,
+    entry_enum_snapshots: crate::HashMap<usize, snapshots::EnumSnapshots>,
+    entry_enum_models: Option<(usize, proverb_core::runtime_model::Models)>,
+    matched_entry_enums: Vec<snapshots::MatchedEnumSnapshot>,
     runtime_models: Vec<(Receiver, usize)>,
     resolved: &'a Resolved,
     checked: &'a Checked,
@@ -549,7 +585,7 @@ struct Context<'a> {
     model_values: BTreeMap<u32, Receiver>,
     /// Snapshot projections use the declaration's snapshot field types.
     snapshot_values: BTreeMap<u32, Receiver>,
-    snapshot_bindings: std::collections::BTreeSet<u32>,
+    erased_value_bindings: std::collections::BTreeSet<u32>,
     runtime_values: BTreeMap<u32, sequence::RuntimeValue>,
     /// Mutable formals' result-model binders, present only while checking gives.
     final_parameters: Vec<(u32, usize)>,
@@ -596,13 +632,21 @@ impl<'a> Context<'a> {
             witness_parameters: vec![],
             member_parameters: vec![],
             self_snapshot_parameter: None,
+            snapshot_parameters: vec![],
+            entry_snapshot_values: crate::HashMap::default(),
+            call_snapshot_values: crate::HashMap::default(),
+            call_snapshot_outputs: None,
+            entry_snapshot_fields: vec![],
+            entry_enum_snapshots: crate::HashMap::default(),
+            entry_enum_models: None,
+            matched_entry_enums: vec![],
             runtime_models: vec![],
             environment,
             rewrites: vec![],
             local_values: vec![],
             model_values: BTreeMap::new(),
             snapshot_values: BTreeMap::new(),
-            snapshot_bindings: std::collections::BTreeSet::new(),
+            erased_value_bindings: std::collections::BTreeSet::new(),
             runtime_values: BTreeMap::new(),
             final_parameters: vec![],
             visible_facts: None,
@@ -623,14 +667,22 @@ impl<'a> Context<'a> {
             self.parameters.push((u32::MAX, Term::Sort { level: 1 }));
         }
     }
+    fn bind_snapshot(&mut self, receiver: Receiver) {
+        self.snapshot_parameters
+            .push((receiver, self.parameters.len()));
+        self.parameters.push((u32::MAX, Term::Sort { level: 1 }));
+    }
     fn model(&self, receiver: &Receiver) -> Option<Term> {
         if let Some((_, position)) = self.runtime_models.iter().find(|(r, _)| r == receiver) {
             return Some(Term::Bound {
                 index: (self.parameters.len() - 1 - position) as u32,
             });
         }
-        let available = self
-            .runtime_models
+        self.traits.model(receiver, &self.model_carriers())
+    }
+
+    fn model_carriers(&self) -> Vec<(Receiver, Term)> {
+        self.runtime_models
             .iter()
             .map(|(r, position)| {
                 (
@@ -640,8 +692,7 @@ impl<'a> Context<'a> {
                     },
                 )
             })
-            .collect::<Vec<_>>();
-        self.traits.model(receiver, &available)
+            .collect()
     }
 
     fn bind_witness(
@@ -791,12 +842,18 @@ impl<'a> Context<'a> {
             };
             let receiver = self.traits.receiver(self, *argument)?;
             self.model_requirements(&receiver, *argument)?;
-            return self.model(&receiver).ok_or_else(|| {
-                unsupported(
-                    *argument,
-                    "this runtime model type outside its represented model context",
-                )
-            });
+            if let Some(carrier) = self
+                .traits
+                .declared_model_member(self, &receiver, "M", *argument)?
+            {
+                return Ok(carrier);
+            }
+            if self.structural_components_use_declared_models(&receiver) {
+                return Ok(self.source_model_shape(&receiver, *argument, None)?.ty);
+            }
+            return self
+                .model(&receiver)
+                .ok_or_else(|| unsupported(*argument, "this model type's logical representation"));
         }
         if let Some(value) = self.logical_variant(n, &[])? {
             return Ok(value);
@@ -947,18 +1004,30 @@ impl<'a> Context<'a> {
                     if !logical_carrier(self.resolved, f.file, parameter) {
                         let receiver = self.traits.receiver(self, a)?;
                         self.traits.classes(self, &receiver, parameter, a)?;
-                        if parameter_model(
+                        let declaration = self.resolved.world.file(f.file).parsed.tree.node(f.node);
+                        let carriers = parameter_carriers(
                             self.resolved,
                             self.checked,
                             f.file,
-                            self.resolved.world.file(f.file).parsed.tree.node(f.node),
+                            declaration,
                             parameter.decl,
-                        ) || required
-                            .iter()
-                            .any(|tr| self.traits.interfaces[tr].self_model)
+                        );
+                        if carriers.model
+                            || required
+                                .iter()
+                                .any(|tr| self.traits.interfaces[tr].self_model)
                         {
                             actual.push(self.model(&receiver).ok_or_else(|| {
                                 unsupported(a, "this logical type argument's model")
+                            })?);
+                        }
+                        if carriers.snapshot
+                            || required
+                                .iter()
+                                .any(|tr| self.traits.interfaces[tr].self_snapshot)
+                        {
+                            actual.push(self.snapshot(&receiver).ok_or_else(|| {
+                                unsupported(a, "this logical type argument's snapshot")
                             })?);
                         }
                         for tr in required {
@@ -1189,20 +1258,36 @@ impl<'a> Context<'a> {
         ))
     }
 
+    fn raw_capture_value(&mut self, place: Node<'_>) -> Result<Term> {
+        match place.kind() {
+            K::PathExpr => self.path(place),
+            K::FieldExpr => self.model_field(place),
+            K::ParenExpr => self.raw_capture_value(one(place)?),
+            K::FinalExpr | K::CallExpr
+                if capture_form(self.resolved, self.file, place) == Some("final") =>
+            {
+                self.final_read(final_operand(place)?)
+            }
+            _ => self.expr(place),
+        }
+    }
+
     fn expr(&mut self, n: Node<'_>) -> Result<Term> {
         match n.kind() {
-            K::PathExpr | K::PathType => self.path(n),
+            K::PathExpr | K::FieldExpr | K::FinalExpr => {
+                let raw = self.raw_capture_value(n)?;
+                self.apply_declared_model(n, raw)
+            }
+            K::PathType => self.path(n),
             K::QualifiedExpr => self
                 .traits
                 .method(self, n)?
                 .ok_or_else(|| unsupported(n, "this qualified logical member")),
             K::ParenExpr | K::ExprStmt => self.expr(one(n)?),
-            K::FieldExpr => self.model_field(n),
             K::IfExpr => self.logical_conditional(n, None),
             K::MatchExpr => self.logical_match(n, None),
             K::UnfoldExpr => self.unfold(one(n)?),
             K::ModelExpr => self.read_model(n),
-            K::FinalExpr => self.final_read(one(n)?),
             K::SnapExpr => self.snapshot_read(n),
             K::Block => self.inferred_block(n),
             K::ClosureExpr => self.logical_closure(n, None),
@@ -1259,7 +1344,8 @@ impl<'a> Context<'a> {
                     .find(|n| n.kind() != K::Args)
                     .ok_or_else(|| unsupported(n, "this logical call"))?;
                 if capture_builtin(self.resolved, self.file, target) == Some("final") {
-                    return self.final_read(final_operand(n)?);
+                    let raw = self.final_read(final_operand(n)?)?;
+                    return self.apply_declared_model(n, raw);
                 }
                 if capture_builtin(self.resolved, self.file, target) == Some("model") {
                     return self.read_model(n);
@@ -1274,7 +1360,14 @@ impl<'a> Context<'a> {
                 let mut f = self.expr(target)?;
                 let args = n.child(K::Args).map(children).unwrap_or_default();
                 for argument in args {
-                    let ty = self.infer(f.clone(), target)?;
+                    let mut ty = self.infer(f.clone(), target)?;
+                    if !matches!(ty, Term::Pi { .. }) {
+                        // A proof input can have a quantified type underneath
+                        // the closed requirement's model and witness applications.
+                        ty = self
+                            .reduce_proof_type(&ty)
+                            .ok_or_else(|| self.mismatch(argument))?;
+                    }
                     let Term::Pi { domain, .. } = ty else {
                         return Err(self.mismatch(argument));
                     };
@@ -1310,19 +1403,35 @@ impl<'a> Context<'a> {
                     ">=" => Ok(apps(c("Nat.le"), [b, a])),
                     "===" | "!==" | "==" | "!=" => {
                         let ty = self.infer(a.clone(), es[0])?;
-                        if matches!(op.as_str(), "==" | "!=")
+                        let equality = if matches!(op.as_str(), "==" | "!=")
                             && !matches!(&ty, Term::Constant {name,levels} if levels.is_empty() && matches!(name.as_str(), "Nat" | "Int" | "Bool"))
+                            && !snapshots::is_bounded_integer_type(&ty)
                         {
-                            return Err(unsupported(
-                                n,
-                                "the declared equivalence of this logical type",
-                            ));
-                        }
-                        let sort = self.infer(ty.clone(), es[0])?;
-                        let Term::Sort { level } = sort else {
-                            return Err(self.mismatch(n));
+                            let mut receiver =
+                                self.model_value_receiver(es[0]).ok_or_else(|| {
+                                    unsupported(n, "the declared equivalence of this logical type")
+                                })?;
+                            // A runtime type's Model can return a different logical
+                            // carrier. Use its relation only on values of that carrier.
+                            if let Some(carrier) = self.traits.declared_model_carrier(&receiver)
+                                && self
+                                    .model(&receiver)
+                                    .is_none_or(|raw| raw != ty && !self.check(a.clone(), raw))
+                                && self.model(&carrier).is_some_and(|model| {
+                                    model == ty || self.check(a.clone(), model)
+                                })
+                            {
+                                receiver = carrier;
+                            }
+                            let relation = self.traits.equivalence(self, &receiver, n)?;
+                            apps(relation, [a, b])
+                        } else {
+                            let sort = self.infer(ty.clone(), es[0])?;
+                            let Term::Sort { level } = sort else {
+                                return Err(self.mismatch(n));
+                            };
+                            apps(cu("Eq", vec![level]), [ty, a, b])
                         };
-                        let equality = apps(cu("Eq", vec![level]), [ty, a, b]);
                         Ok(if matches!(op.as_str(), "!=" | "!==") {
                             pi(equality, c("False"))
                         } else {
@@ -1560,6 +1669,18 @@ impl<'a> Context<'a> {
         }
     }
 
+    fn reduce_proof_type(&mut self, ty: &Term) -> Option<Term> {
+        let closed = self.close(ty.clone(), false);
+        let mut reduced = self.environment.reduce_type(closed).ok()?;
+        for _ in &self.parameters {
+            let Term::Pi { body, .. } = reduced else {
+                return None;
+            };
+            reduced = *body;
+        }
+        Some(reduced)
+    }
+
     fn proof_base(&mut self, original_goal: &Term) -> Option<Term> {
         let (head, arguments) = search::spine(original_goal);
         if let (Term::Constant { name, levels }, [ty, left, right]) = (head, arguments.as_slice())
@@ -1574,17 +1695,8 @@ impl<'a> Context<'a> {
                 return Some(refl);
             }
         }
-        let reduced = self
-            .environment
-            .reduce_type(self.close(original_goal.clone(), false))
-            .ok()?;
-        let mut goal = &reduced;
-        for _ in &self.parameters {
-            let Term::Pi { body, .. } = goal else {
-                return None;
-            };
-            goal = body;
-        }
+        let reduced = self.reduce_proof_type(original_goal)?;
+        let goal = &reduced;
         let mut candidates = self.visible_proof_parameters();
         let mut visible_arguments = candidates.clone();
         for value in self.runtime_values.values() {
@@ -1704,9 +1816,100 @@ pub(super) fn consumes_guarantee(decl: Node<'_>) -> bool {
             .is_some_and(|block| any_descendant(block, &mut |node| node.kind() == K::ProveExpr))
 }
 
+/// Source heads that may change the meaning of a capture. Construct this
+/// before choosing between the typed and legacy contract paths.
+#[derive(Default)]
+pub(crate) struct ModelCaptureHeads {
+    adts: std::collections::HashSet<proverb_resolve::ItemId>,
+    other: std::collections::HashSet<proverb_types::Kind>,
+    generic: bool,
+}
+
+impl ModelCaptureHeads {
+    pub(crate) fn new(resolved: &Resolved, checked: &Checked) -> Self {
+        use proverb_types::{Kind, ty::Store};
+        let mut heads = Self::default();
+        for implementation in &checked.sigs.impls {
+            if let Some((Def::Item(id), _)) = implementation.interface
+                && resolved.world.is_std_item(id, "logical", "Model")
+            {
+                match checked.sigs.interner.kind(implementation.self_ty) {
+                    Kind::Adt(id, _) => {
+                        heads.adts.insert(id);
+                    }
+                    Kind::Param(_) => heads.generic = true,
+                    kind => {
+                        heads.other.insert(kind);
+                    }
+                }
+            }
+        }
+        if !heads.is_empty() {
+            let interner = &checked.sigs.interner;
+            loop {
+                let added = checked
+                    .sigs
+                    .adts
+                    .iter()
+                    .filter_map(|(&id, adt)| {
+                        (!heads.adts.contains(&id)
+                            && adt
+                                .fields
+                                .iter()
+                                .filter(|f| !f.logical)
+                                .map(|f| f.ty)
+                                .chain(adt.variants.iter().flat_map(|v| v.payload.iter().copied()))
+                                .any(|ty| {
+                                    heads.includes(
+                                        ty,
+                                        |ty| interner.kind(ty),
+                                        |list| interner.global_list(list),
+                                    )
+                                }))
+                        .then_some(id)
+                    })
+                    .collect::<Vec<_>>();
+                if added.is_empty() {
+                    break;
+                }
+                heads.adts.extend(added);
+            }
+        }
+        heads
+    }
+
+    fn is_empty(&self) -> bool {
+        !self.generic && self.adts.is_empty() && self.other.is_empty()
+    }
+
+    fn includes<'a>(
+        &self,
+        ty: proverb_types::Ty,
+        kind: impl Fn(proverb_types::Ty) -> proverb_types::Kind + Copy,
+        list: impl Fn(proverb_types::ty::List) -> &'a [proverb_types::Ty] + Copy,
+    ) -> bool {
+        use proverb_types::Kind;
+        self.generic
+            || match kind(ty) {
+                Kind::Adt(id, args) => {
+                    self.adts.contains(&id)
+                        || list(args).iter().any(|ty| self.includes(*ty, kind, list))
+                }
+                Kind::Tuple(args) => list(args).iter().any(|ty| self.includes(*ty, kind, list)),
+                Kind::Array(inner, _) | Kind::Slice(inner) => self.includes(inner, kind, list),
+                other => self.other.contains(&other),
+            }
+    }
+}
+
 /// Logical calls, explicit proof code and model-typed capture equalities select
 /// the typed path for the complete guarantee. Failure never falls back to search.
-pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: FnId) -> bool {
+pub(crate) fn typed_postcondition(
+    resolved: &Resolved,
+    checked: &Checked,
+    id: FnId,
+    custom_models: &ModelCaptureHeads,
+) -> bool {
     use proverb_types::ty::Store;
     let f = &checked.sigs.fns[id.0 as usize];
     if f.logic {
@@ -1772,6 +1975,16 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         view.as_ref()
             .map_or_else(|| checked.sigs.interner.kind(ty), |view| view.kind(ty))
     };
+    let list = |id| {
+        view.as_ref().map_or_else(
+            || checked.sigs.interner.global_list(id),
+            |view| view.list(id),
+        )
+    };
+    let custom_capture = |n: Node<'_>| {
+        !custom_models.is_empty()
+            && capture_ty(n, false).is_some_and(|ty| custom_models.includes(ty, kind, list))
+    };
     let model_leaf = |mut ty| {
         let mut shared = false;
         while let proverb_types::Kind::Adt(item, args) = kind(ty)
@@ -1809,14 +2022,18 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         };
         let (left, left_shared) = model_leaf(left);
         let (right, right_shared) = model_leaf(right);
-        (left_shared || right_shared) && left == right
+        (left_shared || right_shared)
+            && left == right
+            && (custom_models.is_empty() || !custom_models.includes(left, kind, list))
     };
     let is_false = |def| {
         matches!(def, Def::Planned(i)
         if proverb_resolve::names::PLANNED[i as usize].0 == "False")
     };
     let logical_use = |n: Node<'_>| {
-        if typed_formula(n, resolved, f.file, &shared_model_eq) {
+        if typed_formula(n, resolved, f.file, &shared_model_eq)
+            || (!custom_models.is_empty() && any_descendant(n, &mut |n| custom_capture(n)))
+        {
             return true;
         }
         let span = n.span();
@@ -1854,6 +2071,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     if decl.child(K::Block).is_some_and(|block| {
         any_descendant(block, &mut |n| {
             matches!(n.kind(), K::SnapExpr | K::FinalExpr)
+                || captured_value_binding(n)
                 || (n.kind() == K::MatchArm && n.child(K::Ident).is_some())
                 || (simple_match_context
                     && n.kind() == K::MatchExpr
@@ -1922,6 +2140,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
             || f.self_ty.is_some_and(requires_model);
         any_descendant(clause, &mut |n| {
             matches!(n.kind(), K::SnapExpr | K::FinalExpr | K::MatchExpr)
+                || custom_capture(n)
                 || n.kind() == K::BinExpr
                     && has_model
                     && n.child(K::EqEqEq).is_some()
@@ -2013,6 +2232,17 @@ pub(crate) fn elaborate(
     let previous_errors = diags.len();
     let previous_definitions = program.logical_definitions.len();
     let mut traits = Traits::new(resolved, checked, names, program, diags);
+    let mut custom_models = None;
+    let mut needs_typed = |id: FnId| {
+        typed_contracts[id.0 as usize].unwrap_or_else(|| {
+            typed_postcondition(
+                resolved,
+                checked,
+                id,
+                custom_models.get_or_insert_with(|| ModelCaptureHeads::new(resolved, checked)),
+            )
+        })
+    };
     // Candidate identities are available to obligation construction. Their
     // definitions still have to be admitted in dependency order, and the core
     // independently checks every witness. Failed source exposes no annotation.
@@ -2024,12 +2254,7 @@ pub(crate) fn elaborate(
         if f.logic || !names.fns.contains_key(&id) {
             continue;
         }
-        if typed_contracts[i].unwrap_or_else(|| typed_postcondition(resolved, checked, id))
-            || runtime::declared_member(checked, id).is_some_and(|declared| {
-                typed_contracts[declared.0 as usize]
-                    .unwrap_or_else(|| typed_postcondition(resolved, checked, declared))
-            })
-        {
+        if needs_typed(id) || runtime::declared_member(checked, id).is_some_and(&mut needs_typed) {
             // Most runtime functions do not carry typed proof code. Avoid a
             // program-wide declaration search for each such ordinary function.
             let Some(target) = runtime::Target::find(checked, names, program, id) else {
@@ -2543,12 +2768,27 @@ fn signature<'s>(
             }
         }
         if !logical && generic.kind() == K::GenericParam {
-            if parameter_model(cx.resolved, cx.checked, cx.file, decl, token.index())
+            let carriers =
+                parameter_carriers(cx.resolved, cx.checked, cx.file, decl, token.index());
+            if carriers.model
                 || trait_bounds
                     .iter()
                     .any(|tr| cx.traits.interfaces[tr].self_model)
             {
                 cx.bind_model(Receiver::Local(token.index()));
+            }
+            if carriers.snapshot
+                || trait_bounds
+                    .iter()
+                    .any(|tr| cx.traits.interfaces[tr].self_snapshot)
+            {
+                if f.owner.is_some() || f.trait_owner.is_some() {
+                    return Err(unsupported(
+                        generic,
+                        "a snapshot parameter on a logical member",
+                    ));
+                }
+                cx.bind_snapshot(Receiver::Local(token.index()));
             }
             for tr in trait_bounds {
                 cx.bind_witness(Receiver::Local(token.index()), tr, generic)?;
@@ -2637,7 +2877,16 @@ fn contract_proposition(cx: &mut Context<'_>, clause: Node<'_>) -> Result<Term> 
         let proof = item
             .child(K::ProofType)
             .ok_or_else(|| unsupported(item, "a permission in this typed contract"))?;
-        propositions.push(cx.ty(proof)?);
+        // Each range premise belongs only to the proposition that uses it.
+        let mut ranges = Vec::new();
+        cx.contract_snapshot_ranges(proof, &mut ranges);
+        let count = cx.parameters.len();
+        if let Some(range) = ranges.into_iter().reduce(|a, b| apps(c("And"), [a, b])) {
+            cx.parameters.push((u32::MAX, range));
+        }
+        let proposition = cx.ty(proof).map(|ty| cx.close_from(count, ty, false));
+        cx.parameters.truncate(count);
+        propositions.push(proposition?);
     }
     let proposition = propositions
         .into_iter()
@@ -2675,6 +2924,21 @@ fn postcondition(
         };
         cx.runtime_models.push((receiver, cx.parameters.len()));
         cx.parameters.push((u32::MAX, Term::Sort { level: 1 }));
+    }
+    let snapshot_parameters = proverb_core::logical_witness::bound_snapshot_parameters(
+        &program.generics.traits,
+        generic,
+        bounds,
+    );
+    for (parameter, source) in generic.iter().zip(type_parameters()) {
+        if snapshot_parameters.contains(&parameter) {
+            let receiver = if f.trait_owner.is_some() && source.name == "Self" {
+                Receiver::SelfType
+            } else {
+                Receiver::Local(source.decl)
+            };
+            cx.bind_snapshot(receiver);
+        }
     }
     let mut evidence = vec![];
     for bound in bounds {
@@ -2747,6 +3011,7 @@ fn postcondition(
     if source_parameters.clone().count() != core.params.len() {
         return Err(unsupported(decl, "this runtime parameter telescope"));
     }
+    let entry_model_start = cx.parameters.len();
     for (source, parameter) in source_parameters.clone().zip(&core.params) {
         let ty = model(&parameter.ty, cx.parameters.len())
             .ok_or_else(|| unsupported(decl, "this runtime snapshot type"))?;
@@ -2770,7 +3035,7 @@ fn postcondition(
             .reduce(|a, b| apps(c("And"), [a, b]))
             .map(|proposition| cx.close(proposition, true));
         let entry_count = cx.parameters.len();
-        for (source, parameter) in source_parameters.zip(&core.params) {
+        for (source, parameter) in source_parameters.clone().zip(&core.params) {
             if parameter.mode == proverb_core::Mode::Mut {
                 let ty = model(&parameter.ty, cx.parameters.len())
                     .ok_or_else(|| unsupported(decl, "this mutable parameter's final model"))?;
@@ -2818,6 +3083,9 @@ fn postcondition(
         cx.parameters.truncate(entry_count);
         cx.final_parameters.clear();
         TypedPostcondition {
+            body_only: core.body.is_some()
+                && requirement.is_none()
+                && decl.child(K::Gives).is_none(),
             entry_range_parameters: core
                 .params
                 .iter()
@@ -2840,10 +3108,37 @@ fn postcondition(
                     .map(move |path| (i as u32, path))
                 })
                 .collect(),
+            call_result_range_fields: vec![],
+            call_result_range_variants: vec![],
+            call_final_range_fields: vec![],
+            call_final_range_variants: vec![],
+            entry_range_variants: core
+                .params
+                .iter()
+                .enumerate()
+                .filter_map(|(i, parameter)| {
+                    proverb_core::runtime_model::enum_integer_fields(
+                        &cx.traits.model_program,
+                        &parameter.ty,
+                    )
+                    .map(|positions| (i as u32, positions))
+                })
+                .collect(),
+            entry_snapshot_groups: vec![],
+            call_result_snapshot_types: vec![],
+            known_snapshot_groups: vec![],
+            call_result_snapshots: vec![],
+            call_result_snapshot_fields: vec![],
+            call_result_snapshot_variants: vec![],
+            call_final_snapshots: vec![],
             requirement,
             proof_arguments: None,
             evidence,
             models: generic.iter().map(|p| Ty::Param(p.name.clone())).collect(),
+            snapshots: snapshot_parameters
+                .iter()
+                .map(|p| Ty::Param(p.name.clone()))
+                .collect(),
             condition,
             proof: c("True.intro"),
         }
@@ -2879,6 +3174,24 @@ fn postcondition(
         core.typed_postcondition = Some(post);
         return Ok((definition, *level));
     }
+    let snapshot_body = decl.child(K::Block).filter(|block| {
+        any_descendant(*block, &mut |node| {
+            node.kind() == K::SnapExpr || capture_form(cx.resolved, cx.file, node) == Some("model")
+        })
+    });
+    let reads_custom_model = snapshot_body.is_none()
+        && cx.traits.has_declared_models()
+        && decl.child(K::Block).is_some_and(|block| {
+            any_descendant(block, &mut |place| {
+                matches!(place.kind(), K::PathExpr | K::FieldExpr)
+                    && cx
+                        .declared_model_receiver(place)
+                        .is_some_and(|receiver| cx.uses_declared_model(&receiver))
+            })
+        });
+    if snapshot_body.is_some() || reads_custom_model {
+        runtime::call_ranges(core, &cx.traits.model_program, &mut post);
+    }
     if let Some(range) = proverb_core::typed_postcondition::entry_range_premise(
         Some(program),
         &models_in_scope(cx.parameters.len()),
@@ -2888,6 +3201,9 @@ fn postcondition(
     .map_err(|e| Box::new(codes::core_rejected(decl.span(), &e)))?
     {
         cx.parameters.push((u32::MAX, range));
+    }
+    if let Some(body) = snapshot_body {
+        cx.bind_entry_snapshots(body, core, &mut post, generic, entry_model_start)?;
     }
     let (_, goal) =
         proverb_core::typed_postcondition::obligation_in(program, core, &post, generic, bounds)

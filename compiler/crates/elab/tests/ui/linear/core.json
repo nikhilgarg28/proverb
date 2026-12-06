@@ -196,10 +196,36 @@
       "body": {
         "Block": [
           {
+            "Var": [
+              "_t0",
+              {
+                "Named": "Ticket"
+              }
+            ]
+          },
+          {
+            "Block": [
+              {
+                "Assign": [
+                  {
+                    "Loc": "_t0"
+                  },
+                  {
+                    "Use": {
+                      "Move": {
+                        "Loc": "t"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
             "CaseE": [
               {
                 "Move": {
-                  "Loc": "t"
+                  "Loc": "_t0"
                 }
               },
               [

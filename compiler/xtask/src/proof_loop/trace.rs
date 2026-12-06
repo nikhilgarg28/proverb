@@ -80,21 +80,40 @@ impl Paths {
         s: &PointState,
         f: &FnDecl,
         parameters: &[TypeParameter],
+        snapshot_parameters: &[String],
         entry_count: usize,
     ) -> Result<Vec<Value>, String> {
         let has_entry_ranges = f.typed_postcondition.as_ref().is_some_and(|post| {
-            !post.entry_range_parameters.is_empty() || !post.entry_range_fields.is_empty()
+            !post.entry_range_parameters.is_empty()
+                || !post.entry_range_fields.is_empty()
+                || !post.entry_range_variants.is_empty()
         });
-        let parameter_end = entry_count - usize::from(has_entry_ranges);
+        let snapshot_count = f.typed_postcondition.as_ref().map_or(0, |post| {
+            post.call_result_snapshot_types.len()
+                + post
+                    .entry_snapshot_groups
+                    .iter()
+                    .map(|group| 1 + group.len())
+                    .sum::<usize>()
+                - post.known_snapshot_groups.len()
+        });
+        let parameter_end = entry_count - usize::from(has_entry_ranges) - snapshot_count;
+        let types_end = parameters.len() + snapshot_parameters.len();
         s.binders.iter().map(|b|{
             let path=||self.path(&b.path);
             let origin=match &b.origin {
                 Origin::Entry(i) if *i<parameters.len()=>json!({"kind":"model","name":parameters[*i].name}),
-                Origin::Entry(i) if *i<parameter_end-f.params.len()=>json!({"kind":"evidence","application":s.evidence[*i-parameters.len()].0}),
+                Origin::Entry(i) if *i<types_end=>json!({"kind":"snapshot_type","name":snapshot_parameters[*i-parameters.len()]}),
+                Origin::Entry(i) if *i<parameter_end-f.params.len()=>json!({"kind":"evidence","application":s.evidence[*i-types_end].0}),
                 Origin::Entry(i) if *i == parameter_end && has_entry_ranges=>json!({"kind":"entryRanges"}),
+                Origin::Entry(i) if *i >= parameter_end=>json!({"kind":"entrySnapshot"}),
                 Origin::Entry(i)=>{let p=&f.params[*i-(parameter_end-f.params.len())];json!({"kind":"parameter","name":p.name,"type":p.ty})},
                 Origin::CallFinal(name)=>json!({"kind":"callFinal","path":path()?,"name":name,"type":self.types.get(name).ok_or("trace comparison: missing call result type")?}),
                 Origin::CallResult(name)=>json!({"kind":"callResult","path":path()?,"name":name,"type":self.types.get(name).ok_or("trace comparison: missing call result type")?}),
+                Origin::CallFinalSnapshot(name)=>json!({"kind":"callFinalSnapshot","path":path()?,"name":name}),
+                Origin::CallSnapshot(name)=>json!({"kind":"callSnapshot","path":path()?,"name":name}),
+                Origin::CallFieldSnapshot(name,_,fields)=>json!({"kind":"callFieldSnapshot","path":path()?,"name":name,"fields":fields}),
+                Origin::CallVariantSnapshot(name,_,variant,fields)=>json!({"kind":"callVariantSnapshot","path":path()?,"name":name,"variant":variant,"fields":fields}),
                 Origin::EntryRequirement=>json!({"kind":"entryRequirement"}),
                 Origin::CallGuarantee=>json!({"kind":"callGuarantee","path":path()?}),
                 Origin::ComparisonResult(name)=>json!({"kind":"comparisonResult","path":path()?,"name":name}),
@@ -151,7 +170,15 @@ pub(super) fn rust(
         None,
     )?;
     let paths = Paths::new(f)?;
-    let telescope = |s| paths.telescope(s, f, parameters, plan.entry_domains.len());
+    let telescope = |s| {
+        paths.telescope(
+            s,
+            f,
+            parameters,
+            &plan.snapshot_parameters,
+            plan.entry_domains.len(),
+        )
+    };
     let points=plan.report.points.iter().map(|p|Ok(json!({"path":paths.path(&p.boundary.path)?,"phase":match p.boundary.phase{Phase::Before=>"before",Phase::After=>"after"},"state":paths.state(&p.state,f),"telescope":telescope(&p.state)?,"goal":p.goal}))).collect::<Result<Vec<_>,String>>()?;
     let loops=plan.report.loops.iter().map(|p|Ok(json!({"path":paths.path(&p.path)?,"label":p.label,"state":paths.state(&p.state,f),"telescope":telescope(&p.state)?,"carried":p.carried,"invariant_type":p.invariant_type,"entry_goal":p.entry_goal,"head_goal":p.head_goal}))).collect::<Result<Vec<_>,String>>()?;
     let jumps=plan.report.jumps.iter().map(|p|Ok(json!({"path":paths.path(&p.path)?,"target_path":paths.path(&p.target_path)?,"label":p.label,"kind":match p.kind{trace::JumpKind::Continue=>"continue",trace::JumpKind::Break=>"break"},"actual_values":p.values,"state":paths.state(&p.state,f),"telescope":telescope(&p.state)?,"goal":p.goal}))).collect::<Result<Vec<_>,String>>()?;

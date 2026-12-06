@@ -540,10 +540,7 @@ fn run(
         }
         // a type is plain when it needs nothing done at the end of its
         // life: not linear, no `Drop`, and every part plain
-        let drops =
-            sigs.impls_of.get(id).into_iter().flatten().any(
-                |i| matches!(&sigs.impls[i.0 as usize].interface, Some((_, n)) if n == "Drop"),
-            );
+        let may_be_plain = !adt.not_discard && !lw.has_drop(*id);
         match adt.kind {
             AdtKind::Struct => {
                 use proverb_core::syntax::StructRepresentation;
@@ -604,11 +601,11 @@ fn run(
                     }
                 }
                 if ok {
-                    let plain = !adt.not_discard
-                        && !drops
-                        && (sealed_reference
+                    let plain = may_be_plain
+                        && (!adt.generics.is_empty()
+                            || sealed_reference
                             || adt.fields.iter().all(|f| f.logical || lw.plain(f.ty)));
-                    let mut definition = StructDecl {
+                    let definition = StructDecl {
                         representation,
                         model_origin: None,
                         linear: adt.not_discard,
@@ -622,7 +619,6 @@ fn run(
                     if adt.generics.is_empty() {
                         program.structs.push(definition);
                     } else {
-                        definition.plain = !adt.not_discard && !drops;
                         program
                             .generics
                             .structs
@@ -659,13 +655,13 @@ fn run(
                     variants.push((v.name.clone(), payload));
                 }
                 if ok {
-                    let plain = !adt.not_discard
-                        && !drops
-                        && adt
-                            .variants
-                            .iter()
-                            .all(|v| v.payload.iter().all(|t| lw.plain(*t)));
-                    let mut definition = EnumDecl {
+                    let plain = may_be_plain
+                        && (!adt.generics.is_empty()
+                            || adt
+                                .variants
+                                .iter()
+                                .all(|v| v.payload.iter().all(|t| lw.plain(*t))));
+                    let definition = EnumDecl {
                         model_origin: None,
                         linkage,
                         name,
@@ -676,7 +672,6 @@ fn run(
                     if adt.generics.is_empty() {
                         program.enums.push(definition);
                     } else {
-                        definition.plain = !adt.not_discard && !drops;
                         program
                             .generics
                             .enums
@@ -767,8 +762,10 @@ fn run(
         ));
     }
     // each function on its own, on whichever thread takes it
+    let custom_models = logic::ModelCaptureHeads::new(resolved, checked);
     let mut typed_contracts = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
-        emit_function(i).then(|| logic::typed_postcondition(resolved, checked, FnId(i as u32)))
+        emit_function(i)
+            .then(|| logic::typed_postcondition(resolved, checked, FnId(i as u32), &custom_models))
     });
     // Every call must satisfy a typed requirement. A caller proving its own
     // guarantee can also need the typed guarantee of a callee. Propagation is
@@ -1155,8 +1152,8 @@ fn run(
             ));
             continue;
         };
-        // The pure resource interface and its law witnesses are checked in
-        // the logical environment. It has no runtime dispatch table.
+        // Pure logical interfaces on logical carriers are checked by their
+        // witnesses and have no runtime dispatch table.
         if source_std.logical_traits.contains(tr) {
             continue;
         }

@@ -1,0 +1,28 @@
+use std::logical::Model as View;
+struct Lamp { lit: bool }
+struct Byte { n: u8 }
+impl View for Lamp { type M = bool; logic fn model(s: Snap<Self>) -> M { s.lit } }
+impl View for Byte { type M = bool; logic fn model(s: Snap<Self>) -> M { true } }
+
+logic fn reflexivity<T: View>()
+    -> @(forall |s: Snap<T>| <T as View>::model(s) === <T as View>::model(s)) {
+    |s: Snap<T>| _
+}
+fn keep<T: View>(value: T, fact: @(forall |s: Snap<T>| <T as View>::model(s) === <T as View>::model(s))) -> T {
+    value
+}
+fn forward<T: View>(value: T, fact: @(forall |s: Snap<T>| <T as View>::model(s) === <T as View>::model(s))) -> T {
+    let mut first = true;
+    while first {
+        prove(forall |s: Snap<T>| <T as View>::model(s) === <T as View>::model(s)) by fact;
+        first = false;
+    }
+    keep<T>(value, fact)
+}
+fn main() -> u32 {
+    let lamp = Lamp { lit: true };
+    let byte = Byte { n: 42u8 };
+    let first = forward<Lamp>(lamp, reflexivity<Lamp>());
+    let second = forward<Byte>(byte, reflexivity<Byte>());
+    if first.lit && second.n == 42u8 { 42 } else { 0 }
+}

@@ -1,0 +1,44 @@
+struct Leaf { code: u8, bias: i8 }
+struct Row<T> { item: T, count: u16 }
+
+logic fn same(x: Snap<u8>) -> @(x === x) { _ }
+logic fn observe(row: Snap<Row<Leaf>>) -> Snap<u8> { row.item.code }
+
+fn scalar(input: u8, use_input: bool) -> u8 {
+    if use_input { input } else { 255u8 }
+}
+
+fn record(input: Row<Leaf>, use_input: bool) -> Row<Leaf> {
+    if use_input {
+        input
+    } else {
+        input;
+        Row { item: Leaf { code: 255u8, bias: -128i8 }, count: 65535u16 }
+    }
+}
+
+fn capture<T>(tag: T, byte_input: u8, row_input: Row<Leaf>, use_input: bool) {
+    tag;
+    let byte = scalar(byte_input, use_input);
+    let bounded = snap!(byte);
+    prove(bounded === bounded) by same(bounded);
+
+    let row = record(row_input, use_input);
+    let saved = snap!(row);
+    prove(observe(saved) === observe(saved));
+}
+
+fn main() -> u32 {
+    let row = Row { item: Leaf { code: 1u8, bias: 0i8 }, count: 0u16 };
+    capture(true, 2u8, row, true);
+    let row = Row { item: Leaf { code: 3u8, bias: 1i8 }, count: 1u16 };
+    capture(42u8, 4u8, row, false);
+
+    let row = Row { item: Leaf { code: 5u8, bias: 1i8 }, count: 0u16 };
+    let returned = record(row, false);
+    if returned.count == 65535u16 && scalar(6u8, false) == 255u8 {
+        42
+    } else {
+        0
+    }
+}

@@ -1,0 +1,28 @@
+struct Row<T: ?Discard> { left: T, right: T }
+struct Packet<T: ?Discard> { row: Row<T>, ready: bool }
+
+fn build<T: ?Discard>(left: T, right: T) -> Packet<T> {
+    Packet { row: Row { left: left, right: right }, ready: true }
+}
+
+fn keep<T: ?Discard>(left: T, right: T) -> Packet<T> {
+    let packet = build(left, right);
+    let previous = snap!(packet);
+    let saved = snap!(packet.row.left);
+    let moved = packet;
+    prove(snap!(moved.row.left) === saved);
+    prove(snap!(moved) === previous);
+    moved
+}
+
+#[derive(!Discard)]
+struct Ticket { seat: u32 }
+
+fn main() -> u32 {
+    let packet = keep(Ticket { seat: 40 }, Ticket { seat: 2 });
+    let Packet { row, ready } = packet;
+    let Row { left, right } = row;
+    let Ticket { seat: a } = left;
+    let Ticket { seat: b } = right;
+    if ready && a == 40 && b == 2 { 42 } else { 0 }
+}

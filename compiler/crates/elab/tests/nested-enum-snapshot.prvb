@@ -1,0 +1,27 @@
+struct Leaf { code: u8 }
+struct Row<T> { item: T, enabled: bool }
+enum Packet<T> { Empty, Read(T, u16), Write(u8) }
+
+logic fn read_code(packet: Snap<Packet<Row<Leaf>>>, fallback: Snap<u8>) -> Snap<u8> {
+    match packet {
+        Packet::Read(row, _) => row.item.code,
+        _ => fallback,
+    }
+}
+
+fn capture<T>(tag: T, packet: &Packet<Row<Leaf>>, fallback: u8) {
+    tag;
+    let saved = snap!(packet);
+    let fallback = snap!(fallback);
+    prove(read_code(saved, fallback) === read_code(saved, fallback));
+}
+
+fn main() -> (r: u32) gives(@(r === 42)) {
+    let read = Packet::Read(Row { item: Leaf { code: 255u8 }, enabled: true }, 65535u16);
+    let write: Packet<Row<Leaf>> = Packet::Write(0u8);
+    let empty: Packet<Row<Leaf>> = Packet::Empty;
+    capture(true, &read, 0u8);
+    capture(42u8, &write, 0u8);
+    capture(false, &empty, 255u8);
+    42
+}

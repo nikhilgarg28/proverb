@@ -1,4 +1,5 @@
 import Proverb.Litmus
+import Proverb.LogicalWitness
 
 namespace Proverb.LogicalWitnessLitmus
 open Litmus
@@ -105,6 +106,23 @@ private def phantomSnapshot (writtenWidth : Nat) : Program :=
   let snapshot := (RuntimeModel.marker {name := "Packet",arguments := [unsignedSnapshot writtenWidth]}).1
   {aggregateSnapshot (.apply "Packet" [.int 8] []) snapshot with
     genericStructs := [{parameters := [{name := "T"}],definition := {name := "Packet",fields := []}}]}
+
+private def abstractSnapshot (useModel : Bool) : Except String Program := do
+  let packet := Ty.apply "SnapshotPacket" [.param "T"] []
+  let declarations : Program := {genericEnums := [{
+    parameters := [{name := "T"}]
+    definition := {name := "SnapshotPacket",variants := [("Read",[.param "T"]),("Empty",[])]}}]}
+  -- The earlier binder is the model's carrier and the later one is the
+  -- snapshot's carrier. They can be instantiated with different types.
+  let model ← RuntimeModel.type declarations [("T",.bound 1)] packet
+  let snapshot ← RuntimeModel.snapshotTypeIn declarations [("T",.bound 0)] packet
+  let signature : LTerm := .pi (.sort 1) (.pi (.sort 1)
+    (.pi snapshot (RuntimeModel.shift 1 snapshot)))
+  let implementation : LTerm := .lam (.sort 1) (.lam (.sort 1)
+    (.lam (if useModel then model else snapshot) (.bound 0)))
+  return {declarations with
+    logicalDefinitions := [{name := "keep_snapshot",type := signature,value := implementation}]
+    fns := [main]}
 private def program : Program := {
   traits := [{name := "Truth",logicalInterface := some interface}]
   impls := [{name := "truth-u32",application := {name := "Truth",receiver := u32},logicalWitness := some witness}]
@@ -128,6 +146,22 @@ private def modelProgram : Program := {program with
     name := "u32-relation"
     application := {name := "Relation",receiver := u32}
     logicalWitness := some (reflexiveWitness (c "Nat"))}]}
+
+private def coarseRelation (asIdentity : Bool) : Program :=
+  let bool := c "Bool"
+  let relation := .lam bool (.lam bool (c "True"))
+  let relationType : LTerm := .pi bool (.pi bool (.sort 0))
+  let law := .lam relationType (.pi bool (app (app (.bound 1) (.bound 0)) (.bound 0)))
+  let witness := [relationType,law,relation,.lam bool (c "True.intro")].foldl app (.constant "PSigma.mk" [1,0])
+  let holds := [c "Bool.false",c "Bool.true"].foldl app relation
+  let identity := [bool,c "Bool.false",c "Bool.true"].foldl app (.constant "Eq" [1])
+  let proof : ProofKernel.Definition := {
+    name := "coarse_relation_proof",type := holds,value := c "True.intro",opaqueBody := true}
+  let use : ProofKernel.Definition := {
+    name := "use_coarse_relation",type := if asIdentity then identity else holds,value := c proof.name}
+  {traits := [{name := "Coarse",logicalModels := ["Self"],logicalInterface := some relationFamily}],
+    impls := [{name := "bool-coarse",application := {name := "Coarse",receiver := .bool},logicalWitness := some witness}],
+    logicalDefinitions := [proof,use],fns := [main]}
 
 private def twoModelProgram : Program :=
   let family : LTerm := .lam (.sort 1) (.lam (.sort 1)
@@ -283,7 +317,449 @@ private def genericWitnessTests : List Test := [
       {d with bounds := [truth (wrapped (wrapped (.param "T")))]} else d}}
 ]
 
-def tests : List Test := genericWitnessTests ++ [
+private def genericReceiverSnapshot (fault : Nat) (reverse : Bool) : Except String Program := do
+  let a := Ty.param "A"
+  let b := Ty.param "B"
+  let parameters : List TypeParameter := [{name := "A"},{name := "B"}]
+  let pair (left right : Ty) := Ty.apply "Pair" [left,right] []
+  let receiver := if reverse then pair b a else pair a b
+  let implementation : TraitApplication := {name := "Image",receiver}
+  let family : LTerm := .lam (.sort 1) (.pi (.bound 0) (.bound 1))
+  let trait : TraitDecl := {name := "Image",logicalSelfSnapshot := true,logicalInterface := some family}
+  let base : Program := {
+    traits := [trait],
+    genericStructs := [{parameters,definition := {name := "Pair",fields := [("left",a),("right",b)]}}],
+    fns := [main]}
+  let carriers := [("A",.bound 1),("B",.bound 0)]
+  let supplied := if fault == 1 then [("A",.bound 3),("B",.bound 2)]
+    else if fault == 2 then carriers.reverse.map Prod.fst |>.zip [.bound 1,.bound 0] else carriers
+  let implemented ← RuntimeModel.snapshotTypeIn base supplied receiver
+  let witness := (List.replicate 4 (ProofKernel.Term.sort 1)).foldr ProofKernel.Term.lam (.lam implemented (.bound 0))
+  let prog := {base with impls := [{name := "generic-image",application := implementation,parameters,logicalWitness := some witness}]}
+  if fault != 0 then return prog
+  let mut definitions := []
+  for (index,left,right) in [(0,.int 8,.sint 16),(1,.sint 8,.int 16)] do
+    let receiver := pair left right
+    let applied : TraitApplication := {name := "Image",receiver}
+    let domain ← RuntimeModel.snapshotType prog receiver
+    let value ← LogicalWitness.selected prog {} [] [] applied
+    let equal := [domain,.app (RuntimeModel.shift 1 value) (.bound 0),.bound 0].foldl app (.constant "Eq" [1])
+    let proof := [domain,.bound 0].foldl app (.constant "Eq.refl" [1])
+    definitions := definitions ++ [{name := s!"image_selected_{index}",type := .pi domain equal,value := .lam domain proof}]
+  return {prog with logicalDefinitions := definitions}
+
+private def genericReceiverSnapshotTests : List Test :=
+  [("a generic receiver snapshot witness checks at distinct widths",true,0),
+   ("a generic receiver snapshot witness cannot substitute model carriers",false,1),
+   ("a generic receiver snapshot witness cannot swap its snapshot carriers",false,2)].map
+    fun (name,accept,fault) =>
+      match genericReceiverSnapshot fault false with
+      | .ok prog => {name,rule := "types.logical.snapshot",accept,prog,run := if accept then some (.returned "42") else none}
+      | .error error => {
+          name := s!"{name}: {error}"
+          rule := "types.logical.snapshot"
+          accept := true
+          prog := {}
+          run := some (.returned "42")}
+
+def generatedReceiverSnapshot (seed : Nat) : Program × Bool :=
+  let fault := seed % 3
+  match genericReceiverSnapshot fault (seed / 3 % 2 == 1) with
+  | .ok program => (program, fault == 0)
+  | .error error => (panic! error, true)
+
+private def conditionalReceiverSnapshot (wrongBound reverse : Bool) : Except String Program := do
+  let a := Ty.param "A"
+  let b := Ty.param "B"
+  let parameters : List TypeParameter := [{name := "A"},{name := "B"}]
+  let pair (left right : Ty) := Ty.apply "Pair" [left,right] []
+  let receiver := if reverse then pair b a else pair a b
+  let family : LTerm := .lam (.sort 1) (.pi (.bound 0) (.bound 1))
+  let trait : TraitDecl := {name := "Image",logicalSelfSnapshot := true,logicalInterface := some family}
+  let base : Program := {
+    traits := [trait],
+    genericStructs := [{parameters,definition := {name := "Pair",fields := [("left",a),("right",b)]}}],
+    fns := [main]}
+  let pairSnapshot ← RuntimeModel.snapshotTypeIn base [("A",.bound 2),("B",.bound 1)] receiver
+  let fields : List LTerm := if reverse then [.bound 2,.bound 3] else [.bound 3,.bound 2]
+  let tail := (RuntimeModel.marker {name := "Pair",arguments := fields}).1
+  let field ← RuntimeModel.project fields tail (.bound 0) (if reverse then 0 else 1)
+  let body : LTerm := .letE (.bound 2) (.app (.bound 1) field) (.bound 1)
+  let bound : LTerm := if wrongBound then .pi (.bound 1) (.bound 2) else .pi (.bound 0) (.bound 1)
+  let witness := (List.replicate 4 (ProofKernel.Term.sort 1) ++ [bound,pairSnapshot]).foldr ProofKernel.Term.lam body
+  let mut impls : List ImplDecl := [{
+    name := "pair-image",application := {name := "Image",receiver},parameters,
+    bounds := [{name := "Image",receiver := b}],logicalWitness := some witness}]
+  for (name,ty) in [("bool-image",Ty.bool),("byte-image",.int 8)] do
+    let snapshot ← RuntimeModel.snapshotType base ty
+    impls := impls ++ [{
+      name
+      application := {name := "Image",receiver := ty}
+      logicalWitness := some (.lam snapshot (.bound 0))}]
+  let prog := {base with impls}
+  if wrongBound then return prog
+  let mut definitions := []
+  for (index,other,image) in [(0,.sint 16,.int 8),(1,.int 16,.bool)] do
+    let receiver := if reverse then pair image other else pair other image
+    let domain ← RuntimeModel.snapshotType prog receiver
+    let selected ← LogicalWitness.selected prog {} [] [] {name := "Image",receiver}
+    let equality := [domain,.app (RuntimeModel.shift 1 selected) (.bound 0),.bound 0].foldl app (.constant "Eq" [1])
+    let proof := [domain,.bound 0].foldl app (.constant "Eq.refl" [1])
+    definitions := definitions ++ [{
+      name := s!"conditional_image_{index}"
+      type := .pi domain equality
+      value := .lam domain proof}]
+  return {prog with logicalDefinitions := definitions}
+
+def generatedConditionalReceiverSnapshot (seed : Nat) : Program × Bool :=
+  let wrongBound := seed % 2 == 1
+  match conditionalReceiverSnapshot wrongBound (seed / 2 % 2 == 1) with
+  | .ok program => (program,!wrongBound)
+  | .error error => (panic! error,true)
+
+private def conditionalReceiverSnapshotTests : List Test :=
+  [("a snapshot-bearing bound uses the selected parameter",0),
+   ("a snapshot-bearing bound cannot use another parameter",1)].map fun (name,seed) =>
+    let (prog,accept) := generatedConditionalReceiverSnapshot seed
+    {name,rule := "types.logical.snapshot",accept,prog,run := if accept then some (.returned "42") else none}
+
+private def customCapture (replace : Bool) (fields := ["lit","blink"]) (selected := 0) : Except String Program := do
+  let ty := Ty.named "Light"
+  let bool := c "Bool"
+  let shape : ModelOrigin := {name := "Light"}
+  let (tail,_) := RuntimeModel.marker shape
+  let types := fields.map fun _ => bool
+  let raw := RuntimeModel.productType types tail
+  let field ← RuntimeModel.project types tail (.bound 0) selected
+  let model : ProofKernel.Definition := {
+    name := "light_model",type := .pi raw bool,value := .lam raw field,opaqueBody := true}
+  let capture := app (c model.name)
+  let condition := [bool,capture (.bound 0),capture (.bound 2)].foldl app (.constant "Eq" [1])
+  let proof := [bool,capture (.bound 1)].foldl app (.constant "Eq.refl" [1])
+  let (ret,drop) := if replace then ("other","input") else ("input","other")
+  let preserve : FnDecl := {
+    name := "preserve",ret := ty,params := [⟨"input",.val,ty⟩,⟨"other",.val,ty⟩],
+    body := some (blk [.drop (.loc drop),.ret (mv ret) []]),
+    typedPostcondition := some {
+      condition := .lam raw (.lam raw (.lam raw condition)),
+      proof := .lam raw (.lam raw proof)}}
+  return {
+    structs := [{name := "Light",plain := true,fields := fields.map fun name => (name,.bool)}]
+    logicalDefinitions := [model]
+    fns := [main,preserve]}
+
+def generatedCustomCapture (seed : Nat) : Program × Bool :=
+  let width := seed % 5 + 2
+  let fields := (List.range width).map fun i => s!"bit{i}"
+  let replace := seed % 2 == 1
+  ((customCapture replace fields (seed / 5 % width)).toOption.getD {}, !replace)
+
+private def customCaptureTests : List Test :=
+  [("a custom model capture follows the returned value",false),
+   ("a custom model capture cannot reuse another value",true)].map fun (name,replace) =>
+    let prog := (customCapture replace).toOption.getD {}
+    {name,rule := "types.logical.model.replace",accept := !replace,prog,
+     run := if replace then none else some (.returned "42")}
+
+private def modelBoundProjection (assumeSnapshot : Bool) (extra := 0) : Program :=
+  let snapshot : LTerm := .bound 0
+  let witness := app carrierInterface snapshot
+  let input : LTerm := .bound (extra + 1)
+  let selected : LTerm := .bound (extra + 1)
+  let result := if assumeSnapshot then .bound (extra + 2) else carrier (extra + 2) selected
+  let body := converted (extra + 2) selected (.bound 0)
+  let formals := List.replicate extra (c "Nat")
+  let projection : ProofKernel.Definition := {
+    name := "observe_model",type := .pi (.sort 1) (.pi witness (formals.foldr .pi (.pi input result))),
+    value := .lam (.sort 1) (.lam witness (formals.foldr .lam (.lam input body))),opaqueBody := true}
+  {fns := [main], logicalDefinitions := [projection]}
+
+def generatedModelBoundProjection (seed : Nat) : Program × Bool :=
+  let assumeSnapshot := seed % 2 == 1
+  (modelBoundProjection assumeSnapshot (seed / 2 % 7), !assumeSnapshot)
+
+private def modelBoundTests : List Test := [
+  {name := "a model bound exposes its own associated model type", rule := "types.logical.model",
+   prog := modelBoundProjection false,accept := true,run := some (.returned "42")},
+  {name := "a model bound cannot assume its model is the snapshot type", rule := "types.logical.model",
+   prog := modelBoundProjection true,accept := false}]
+
+private def composedRecordModel (rawField : Bool) (leading := 0) : Except String Program := do
+  let bool := c "Bool"
+  let nat := c "Nat"
+  let (lightTail,_) := RuntimeModel.marker {name := "Light"}
+  let rawLight := RuntimeModel.productType [bool,bool] lightTail
+  let bulb ← RuntimeModel.project [bool,bool] lightTail (.bound 0) 0
+  let view : ProofKernel.Definition := {
+    name := "light_view",type := .pi rawLight bool,value := .lam rawLight bulb,opaqueBody := true}
+  let (tail,mark) := RuntimeModel.marker {name := "Wrap"}
+  let preceding := List.replicate leading nat
+  let rawFields := preceding ++ [rawLight,nat]
+  let publicFields := preceding ++ [bool,nat]
+  let raw := RuntimeModel.productType rawFields tail
+  let result := RuntimeModel.productType publicFields tail
+  let fields ← (List.range rawFields.length).mapM fun index => do
+    let value ← RuntimeModel.project rawFields tail (.bound 0) index
+    return if index == leading && !rawField then app (c view.name) value else value
+  let model ← RuntimeModel.productValue publicFields tail fields mark
+  let composed : ProofKernel.Definition := {
+    name := "wrap_model",type := .pi raw result,value := .lam raw model,opaqueBody := true}
+  return {fns := [main],logicalDefinitions := [view,composed]}
+
+def generatedComposedRecordModel (seed : Nat) : Program × Bool :=
+  let rawField := seed % 2 == 1
+  match composedRecordModel rawField (seed / 2 % 7) with
+  | .ok program => (program, !rawField)
+  | .error message => (panic! message, true)
+
+private def composedRecordTests : List Test :=
+  [("a structural record composes its field's declared model",false),
+   ("a structural record cannot substitute a raw field for its declared model",true)].map fun (name,fault) =>
+    let prog := (composedRecordModel fault).toOption.getD {}
+    {name,rule := "types.logical.model.structural",prog,accept := !fault,
+     run := if fault then none else some (.returned "42")}
+
+private def selectEnumModel (result : LTerm) (variants : List (List LTerm))
+    (handlers : List LTerm) (payload : LTerm) : Except String LTerm := do
+  match variants,handlers with
+  | [],[] =>
+    let impossible := [c "False",.lam (c "False") (.constant "PUnit" [1]),payload].foldl app (.constant "PSigma.fst" [0,1])
+    return [result,impossible].foldl app (.constant "False.elim" [1])
+  | fields::rest,firstHandler::otherHandlers =>
+    let unit : LTerm := .constant "PUnit" [1]
+    let first := RuntimeModel.productType fields unit
+    let tail := EnumModel.payloadType rest
+    let family := EnumModel.family first tail
+    let motive : LTerm := .lam (c "Bool") (.pi (app (RuntimeModel.shift 1 family) (.bound 0)) (RuntimeModel.shift 2 result))
+    let arguments ← (List.range fields.length).mapM (RuntimeModel.project (fields.map (RuntimeModel.shift 1)) unit (.bound 0))
+    let firstBranch : LTerm := .lam first (arguments.foldl app (RuntimeModel.shift 1 firstHandler))
+    let laterBranch ← selectEnumModel (RuntimeModel.shift 1 result)
+      (rest.map (List.map (RuntimeModel.shift 1))) (otherHandlers.map (RuntimeModel.shift 1)) (.bound 0)
+    let tag := [c "Bool",family,payload].foldl app (.constant "PSigma.fst" [1,1])
+    let data := [c "Bool",family,payload].foldl app (.constant "PSigma.snd" [1,1])
+    return [motive,firstBranch,.lam tail laterBranch,tag,data].foldl app (.constant "Bool.rec" [1])
+  | _,_ => throw "model conversion needs one branch per variant"
+termination_by variants.length
+decreasing_by simp
+
+private def composedEnumModel (loseTag : Bool) (reverse := false) : Except String Program := do
+  let bool := c "Bool"
+  let (lightTail,lightTag) := RuntimeModel.marker {name := "Light"}
+  let rawLight := RuntimeModel.productType [bool,bool] lightTail
+  let bulb ← RuntimeModel.project [bool,bool] lightTail (.bound 0) 0
+  let view : ProofKernel.Definition := {
+    name := "light_view",type := .pi rawLight bool,value := .lam rawLight bulb,opaqueBody := true}
+  let (origin,mark) := RuntimeModel.marker {name := "MaybeLight"}
+  let rawFields := if reverse then [[rawLight],[]] else [[],[rawLight]]
+  let publicFields := if reverse then [[bool],[]] else [[],[bool]]
+  let rawPayloadType := EnumModel.payloadType rawFields
+  let publicPayloadType := EnumModel.payloadType publicFields
+  let raw := RuntimeModel.productType [rawPayloadType] origin
+  let result := RuntimeModel.productType [publicPayloadType] origin
+  let construct := fun fields index values => do
+    let payload ← EnumModel.payloadValue fields index values
+    RuntimeModel.productValue [EnumModel.payloadType fields] origin [payload] mark
+  let missingTag := if reverse then 1 else 0
+  let presentTag := if reverse then 0 else 1
+  let missing ← if loseTag then construct publicFields presentTag [c "Bool.false"] else construct publicFields missingTag []
+  let present ← construct publicFields presentTag [app (c view.name) (.bound 0)]
+  let payload ← RuntimeModel.project [rawPayloadType] origin (.bound 0) 0
+  let handlers := if reverse then [.lam rawLight present,missing] else [missing,.lam rawLight present]
+  let conversion ← selectEnumModel result rawFields handlers payload
+  let compose : ProofKernel.Definition := {
+    name := "maybe_model",type := .pi raw result,value := .lam raw conversion}
+  let light ← RuntimeModel.productValue [bool,bool] lightTail [c "Bool.true",c "Bool.false"] lightTag
+  let inputs ← [(missingTag,[],[]),(presentTag,[light],[app (c view.name) light])].mapM fun (tag,rawValues,values) => do
+    let input ← construct rawFields tag rawValues
+    let expected ← construct publicFields tag values
+    let proof : ProofKernel.Definition := {
+      name := s!"variant_{tag}"
+      type := [result,app (c compose.name) input,expected].foldl app (.constant "Eq" [1])
+      value := [result,expected].foldl app (.constant "Eq.refl" [1])}
+    return proof
+  return {fns := [main],logicalDefinitions := [view,compose] ++ inputs}
+
+def generatedComposedEnumModel (seed : Nat) : Program × Bool :=
+  let loseTag := seed % 2 == 1
+  match composedEnumModel loseTag (seed / 2 % 2 == 1) with
+  | .ok program => (program,!loseTag)
+  | .error message => (panic! message,true)
+
+private def composedEnumTests : List Test :=
+  [("a structural enum composes the model of its selected payload",false),
+   ("a structural enum model must preserve the captured tag",true)].map fun (name,fault) =>
+    let prog := (composedEnumModel fault).toOption.getD {}
+    {name,rule := "types.logical.model.structural",prog,accept := !fault,
+     run := if fault then none else some (.returned "42")}
+
+private def genericRecordModel (rawResult : Bool) (reverse := false) : Except String Program := do
+  let witness := app carrierInterface (.bound 0)
+  let model := carrier 1 (.bound 0)
+  let (tail,_) := RuntimeModel.marker {name := "GenericWrap",arguments := [.bound 2]}
+  let fields := if reverse then [c "Bool",model] else [model,c "Bool"]
+  let record := RuntimeModel.productType fields tail
+  let field ← RuntimeModel.project (fields.map (RuntimeModel.shift 1))
+    (RuntimeModel.shift 1 tail) (.bound 0) (if reverse then 1 else 0)
+  let result := if rawResult then .bound 3 else RuntimeModel.shift 1 model
+  let projection : ProofKernel.Definition := {
+    name := "generic_model_field"
+    type := .pi (.sort 1) (.pi (.sort 1) (.pi witness (.pi record result)))
+    value := .lam (.sort 1) (.lam (.sort 1) (.lam witness (.lam record field)))
+    opaqueBody := true}
+  return {fns := [main],logicalDefinitions := [projection]}
+
+private def genericRecordModelTests : List Test :=
+  [("a structural model can compose an abstract field's associated model",false),
+   ("a structural model cannot identify an abstract field's model with its raw carrier",true)].map fun (name,fault) =>
+    let prog := (genericRecordModel fault).toOption.getD {}
+    {name,rule := "types.logical.model.structural",prog,accept := !fault,
+     run := if fault then none else some (.returned "42")}
+
+private def genericEnumModel (rawResult : Bool) (reverse := false) : Except String Program := do
+  let witness := app carrierInterface (.bound 0)
+  let model := carrier 1 (.bound 0)
+  let (tail,_) := RuntimeModel.marker {name := "GenericChoice",arguments := [.bound 2]}
+  let fields := if reverse then [[model],[]] else [[],[model]]
+  let enum := RuntimeModel.productType [EnumModel.payloadType fields] tail
+  let variantTypes := fields.map (List.map (RuntimeModel.shift 2))
+  let payloadType := EnumModel.payloadType variantTypes
+  let payload ← RuntimeModel.project [payloadType] (RuntimeModel.shift 2 tail) (.bound 1) 0
+  let result := RuntimeModel.shift 2 model
+  let selected : LTerm := .lam result (.bound 0)
+  let handlers := if reverse then [selected,.bound 0] else [.bound 0,selected]
+  let value ← selectEnumModel result variantTypes handlers payload
+  let declared := if rawResult then .bound 4 else result
+  let read : ProofKernel.Definition := {
+    name := "generic_model_payload"
+    type := .pi (.sort 1) (.pi (.sort 1) (.pi witness (.pi enum (.pi (RuntimeModel.shift 1 model) declared))))
+    value := .lam (.sort 1) (.lam (.sort 1) (.lam witness (.lam enum (.lam (RuntimeModel.shift 1 model) value))))
+    opaqueBody := true}
+  return {fns := [main],logicalDefinitions := [read]}
+
+private def genericEnumModelTests : List Test :=
+  [("a structural enum observer returns the associated payload model",false),
+   ("a structural enum observer cannot return an abstract raw carrier in place of its model",true)].map fun (name,fault) =>
+    let prog := (genericEnumModel fault).toOption.getD {}
+    {name,rule := "types.logical.model.structural",prog,accept := !fault,
+     run := if fault then none else some (.returned "42")}
+
+def generatedGenericStructuralModel (seed : Nat) : Program × Bool :=
+  let rawResult := seed % 2 == 1
+  let reverse := seed / 2 % 2 == 1
+  let result := if seed / 4 % 2 == 0 then genericRecordModel rawResult reverse else genericEnumModel rawResult reverse
+  match result with
+  | .ok program => (program,!rawResult)
+  | .error message => (panic! message,true)
+
+private def runtimeSnapshotBound (swapSnapshots : Bool) (wrongCall := false)
+    (firstWidth := 8) (secondWidth := 16) : Except String Program := do
+  let t := Ty.param "T"
+  let u := Ty.param "U"
+  let parameters : List TypeParameter := [{name := "T"},{name := "U"}]
+  let bounds := [modeling t,modeling u]
+  let bool := c "Bool"
+  let truth := c "Bool.true"
+  let eq ty a b := [ty,a,b].foldl app (.constant "Eq" [1])
+  let trueWitness (width : Nat) : LTerm :=
+    let snapshot := unsignedSnapshot width
+    [.sort 1,modelArrow snapshot,bool,.lam snapshot truth].foldl app (.constant "PSigma.mk" [2,1])
+  let program : Program := {
+    traits := [{name := "Model",logicalSelfSnapshot := true,logicalInterface := some carrierInterface}]
+    impls := [firstWidth,secondWidth].map fun width => {
+      name := s!"model-u{width}",application := modeling (.int width),logicalWitness := some (trueWitness width)}}
+  let scope ← LogicalWitness.scope program parameters bounds parameters
+  let some (_,raw) := scope.models.find? (·.1 == "T") | throw "missing raw model"
+  let some (_,snapshot) := scope.snapshots.find? (·.1 == "T") | throw "missing snapshot"
+  let close (body : LTerm) := scope.domains.foldr ProofKernel.Term.lam (.lam raw body)
+  let modeled := converted 5 (.bound 3) (.bound 0)
+  let required : LTerm := .pi (RuntimeModel.shift 1 snapshot) (eq (carrier 5 (.bound 3)) modeled modeled)
+  let keep : GenericFnDecl := {parameters,bounds,definition := {
+    name := "keep",params := [{name := "x",mode := .val,ty := t}],ret := t,
+    body := some (.ret (mv "x") []),typedPostcondition := some {
+      models := [t,u],snapshots := if swapSnapshots then [u,t] else [t,u],evidence := bounds,
+      requirement := some (close required),
+      condition := close (.lam (RuntimeModel.shift 1 raw) (c "True")),
+      proof := close (.lam required (c "True.intro"))}}}
+  let concreteSnapshot := unsignedSnapshot (if wrongCall then secondWidth else firstWidth)
+  let premise : LTerm := .pi concreteSnapshot (eq bool truth truth)
+  let first : LTerm := .lam concreteSnapshot ([bool,truth].foldl app (.constant "Eq.refl" [1]))
+  let continuation : LTerm := .pi (c "Nat") (.pi (c "True") (c "True"))
+  let rest : LTerm := .lam (c "Nat") (.lam (c "True") (.bound 0))
+  let main := {main with
+    body := some (blk [letv "r" (.int firstWidth) (.instance (.function "keep" [.int firstWidth,.int secondWidth] [])
+      [.val (.integer firstWidth false 7)] [] []), .ret (.nat 42) []]),
+    typedPostcondition := some {
+      condition := .lam (c "Nat") (c "True")
+      proof := [premise,continuation,first,rest].foldl app (c "And.intro")}}
+  return {program with genericFns := [keep],fns := [main]}
+
+def generatedRuntimeSnapshotBound (seed : Nat) : Program × Bool :=
+  let mode := seed % 3
+  let firstWidth := if seed / 3 % 2 == 0 then 8 else 32
+  let secondWidth := if seed / 6 % 2 == 0 then 16 else 64
+  match runtimeSnapshotBound (mode == 1) (mode == 2) firstWidth secondWidth with
+  | .ok program => (program,mode == 0)
+  | .error message => (panic! message,true)
+
+private def runtimeSnapshotBoundTests : List Test :=
+  [("a runtime contract uses the snapshot type of its model witness",0),
+   ("a runtime contract cannot swap the snapshots of different model witnesses",1),
+   ("a runtime call cannot supply a proof for a different snapshot width",2)].map fun (name,mode) =>
+    let (prog,accept) := generatedRuntimeSnapshotBound mode
+    {name,rule := "core.check.generic-logic",prog,accept,
+     run := if accept then some (.returned "42") else none}
+
+private def boundEntrySnapshot (fault firstWidth secondWidth : Nat) : Except String Program := do
+  let t := Ty.param "T"
+  let u := Ty.param "U"
+  let parameters : List TypeParameter := [{name := "T"},{name := "U"}]
+  let bounds := [modeling t,modeling u]
+  let program ← runtimeSnapshotBound false false firstWidth secondWidth
+  let scope ← LogicalWitness.scope program parameters bounds parameters
+  let entries : List LTerm := [.bound 5,.bound 5]
+  let inputSnapshot : LTerm := .bound 5
+  let value := converted 6 (.bound 4) (.bound 0)
+  let model := carrier 6 (.bound 4)
+  let eq := [model,value,value].foldl app (.constant "Eq" [1])
+  let reflexive := [model,value].foldl app (.constant "Eq.refl" [1])
+  let checked : GenericFnDecl := {parameters,bounds,definition := {
+    name := "inspect",params := [⟨"x",.val,t⟩,⟨"y",.val,u⟩],ret := t,
+    body := some (blk [.drop (.loc "y"),.ret (mv "x") []]),typedPostcondition := some {
+      models := [t,u],snapshots := [t,u],evidence := bounds,
+      entrySnapshotGroups := [[⟨if fault == 1 then 1 else 0,[],none⟩]],
+      knownSnapshotGroups := if fault == 2 then [0,1] else [0],
+      bodyOnly := true,
+      condition := (scope.domains ++ entries ++ [ProofKernel.Term.bound 7]).foldr ProofKernel.Term.lam (c "True"),
+      proof := (scope.domains ++ entries ++ [inputSnapshot]).foldr ProofKernel.Term.lam
+        (.letE eq reflexive (c "True.intro"))}}}
+  let main := {main with body := some (blk [
+    letv "result" (.int firstWidth) (.instance (.function "inspect" [.int firstWidth,.int secondWidth] [])
+      [.val (.integer firstWidth false 42),.val (.integer secondWidth false 0)] [] []),
+    .ret (.nat 42) []])}
+  return {program with genericFns := [checked],fns := [main]}
+
+def generatedBoundEntrySnapshot (seed : Nat) : Program × Bool :=
+  let fault := seed % 3
+  let first := if seed / 3 % 2 == 0 then 8 else 32
+  let second := if seed / 6 % 2 == 0 then 16 else 64
+  match boundEntrySnapshot fault first second with
+  | .ok program => (program,fault == 0)
+  | .error message => (panic! message,true)
+
+private def boundEntrySnapshotTests : List Test :=
+  [("a captured generic snapshot uses its Model receiver's snapshot type",0),
+   ("a captured generic snapshot cannot use a different Model receiver's type",1),
+   ("a known snapshot group must select a declared group",2)].map fun (name,mode) =>
+    let (prog,accept) := generatedBoundEntrySnapshot mode
+    {name,rule := "core.check.generic-logic",prog,accept,
+      run := if accept then some (.returned "42") else none}
+
+def tests : List Test := boundEntrySnapshotTests ++ runtimeSnapshotBoundTests ++ genericEnumModelTests ++ genericRecordModelTests ++ composedEnumTests ++ composedRecordTests ++ modelBoundTests ++ genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ customCaptureTests ++ [
+  {name := "logical equivalence may relate distinct values",rule := "logic.eq.equiv",
+    accept := true,prog := coarseRelation false,run := some (.returned "42")},
+  {name := "logical equivalence cannot substitute for identity",rule := "logic.eq.equiv",
+    accept := false,prog := coarseRelation true},
+
   {name := "a record snapshot witness preserves nested field ranges",rule := "core.check.generic-logic",accept := true,
     prog := recordSnapshot 8 8,run := some (.returned "42")},
   {name := "a record snapshot cannot substitute a wider nested field",rule := "core.check.generic-logic",accept := false,
@@ -304,6 +780,10 @@ def tests : List Test := genericWitnessTests ++ [
     prog := phantomSnapshot 8,run := some (.returned "42")},
   {name := "a snapshot cannot use an unrelated phantom argument",rule := "core.check.generic-logic",accept := false,
     prog := phantomSnapshot 16},
+  {name := "an abstract enum snapshot binds its own payload carrier",rule := "types.logical.snapshot",accept := true,
+    prog := (abstractSnapshot false).toOption.get!,run := some (.returned "42")},
+  {name := "an abstract enum snapshot cannot take the payload model carrier",rule := "types.logical.snapshot",accept := false,
+    prog := (abstractSnapshot true).toOption.get!},
   {name := "a snapshot witness uses the signed range of its receiver",rule := "core.check.generic-logic",accept := true,
     prog := snapshotProgram (.sint 8) 8 true,run := some (.returned "42")},
   {name := "a snapshot witness uses the width of its receiver",rule := "core.check.generic-logic",accept := false,

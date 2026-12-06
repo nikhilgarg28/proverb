@@ -48,10 +48,7 @@ impl<'a> Lw<'a> {
             .pattern_test(pattern)
             .expect("validated constructor pattern");
         let mut paths = Vec::new();
-        let count = match owner {
-            Discriminant::Enum(id) => self.checked.sigs.adts[&id].variants.len(),
-            Discriminant::Bool => 2,
-        };
+        let count = owner.count(&self.checked.sigs);
         for tag in 0..count {
             let mut binds = Vec::new();
             let mut selected = Vec::new();
@@ -140,7 +137,7 @@ impl<'a> Lw<'a> {
                 [guard, body] => (Some(*guard), *body),
                 _ => return Ok(None),
             };
-            patterns.push((outer, (tests, Candidate { guard, body })));
+            patterns.push((outer, (tests, Candidate::new(guard, body))));
         }
         if !several {
             return Ok(None);

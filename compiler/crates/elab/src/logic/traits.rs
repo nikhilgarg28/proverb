@@ -40,8 +40,10 @@ pub(super) struct Implementation {
     pub trait_id: ItemId,
     pub receiver: Receiver,
     pub parameters: Vec<proverb_types::Generic>,
+    snapshot_parameters: Vec<u32>,
     pub bounds: Vec<(Receiver, ItemId)>,
     pub task: u32,
+    model_carrier: Option<Receiver>,
     members: Vec<ImplementedMember>,
 }
 #[derive(Clone)]
@@ -73,6 +75,10 @@ pub(super) struct Traits {
     pub model_program: proverb_core::Program,
     model_names: crate::HashMap<ItemId, String>,
     pub interfaces: std::collections::HashMap<ItemId, Interface>,
+    partial_equiv: Option<(ItemId, usize)>,
+    standard_model: Option<ItemId>,
+    model_declarations: Vec<(Receiver, usize)>,
+    model_implementations: Vec<usize>,
     pub implementations: Vec<Implementation>,
     pub tasks: BTreeMap<u32, Task>,
     proposition_tasks: crate::HashMap<ItemId, u32>,
@@ -375,20 +381,46 @@ impl Traits {
         runtime_type(receiver, &self.model_names, &[], self.model_program.target)
     }
 
-    pub(super) fn snapshot(&self, receiver: &Receiver) -> Option<Term> {
-        let ty = self.snapshot_receiver_type(receiver)?;
-        proverb_core::runtime_model::snapshot_type(Some(&self.model_program), &ty).ok()
+    pub(super) fn representation_inputs(
+        &self,
+        receiver: &Receiver,
+        available: &[(Receiver, Term)],
+    ) -> Option<(proverb_core::Ty, proverb_core::runtime_model::Models)> {
+        let ty = runtime_type(
+            receiver,
+            &self.model_names,
+            available,
+            self.model_program.target,
+        )?;
+        let carriers = available
+            .iter()
+            .enumerate()
+            .map(|(i, (_, t))| (format!("$model{i}"), t.clone()))
+            .collect();
+        Some((ty, carriers))
+    }
+
+    pub(super) fn snapshot_in(
+        &self,
+        receiver: &Receiver,
+        available: &[(Receiver, Term)],
+    ) -> Option<Term> {
+        let (ty, carriers) = self.representation_inputs(receiver, available)?;
+        proverb_core::runtime_model::snapshot_type_in(Some(&self.model_program), &carriers, &ty)
+            .ok()
     }
 
     pub(super) fn snapshot_field(
         &self,
         receiver: &Receiver,
+        available: &[(Receiver, Term)],
         value: Term,
         field: &str,
     ) -> Option<Term> {
-        let ty = self.snapshot_receiver_type(receiver)?;
+        let (ty, carriers) = self.representation_inputs(receiver, available)?;
         let (shape, types) =
-            proverb_core::runtime_model::struct_snapshot(&self.model_program, &ty).ok()?;
+            proverb_core::runtime_model::struct_snapshot_in(&self.model_program, &carriers, &ty)
+                .ok()?;
         let index = shape.fields.iter().position(|(name, _)| name == field)?;
         let (tail, _) = proverb_core::runtime_model::marker(&shape.origin).ok()?;
         proverb_core::runtime_model::project(&types, &tail, value, index).ok()
@@ -397,9 +429,24 @@ impl Traits {
     pub(super) fn enum_snapshot(
         &self,
         receiver: &Receiver,
+        available: &[(Receiver, Term)],
     ) -> Option<(proverb_core::runtime_model::EnumShape, Vec<Vec<Term>>)> {
-        let ty = self.snapshot_receiver_type(receiver)?;
-        proverb_core::runtime_model::enum_snapshot(&self.model_program, &ty).ok()
+        let (ty, carriers) = self.representation_inputs(receiver, available)?;
+        proverb_core::runtime_model::enum_snapshot_in(&self.model_program, &carriers, &ty).ok()
+    }
+
+    fn snapshot_with_parameters(
+        &self,
+        receiver: &Receiver,
+        parameters: &[u32],
+        snapshots: impl IntoIterator<Item = Term>,
+    ) -> Option<Term> {
+        let available = parameters
+            .iter()
+            .zip(snapshots)
+            .map(|(&decl, snapshot)| (Receiver::Local(decl), snapshot))
+            .collect::<Vec<_>>();
+        self.snapshot_in(receiver, &available)
     }
 
     fn scoped_inputs(
@@ -407,11 +454,20 @@ impl Traits {
         interface: &Interface,
         receiver: &Receiver,
         parameters: &[proverb_types::Generic],
+        snapshot_parameters: &[u32],
         depth: usize,
     ) -> Option<Vec<Term>> {
         interface.inputs(
             || self.scoped_implementation_model(receiver, parameters, depth),
-            || self.snapshot(receiver),
+            || {
+                self.snapshot_with_parameters(
+                    receiver,
+                    snapshot_parameters,
+                    (0..snapshot_parameters.len()).map(|i| Term::Bound {
+                        index: (depth - 1 - parameters.len() - i) as u32,
+                    }),
+                )
+            },
         )
     }
     pub(super) fn model(
@@ -506,6 +562,16 @@ impl Traits {
     }
 }
 impl Receiver {
+    fn mentions_parameter(&self, declaration: u32) -> bool {
+        match self {
+            Self::Local(decl) => *decl == declaration,
+            Self::Applied(_, arguments) => arguments
+                .iter()
+                .any(|receiver| receiver.mentions_parameter(declaration)),
+            _ => false,
+        }
+    }
+
     pub(super) fn from_type(
         checked: &Checked,
         ty: proverb_types::Ty,
@@ -673,6 +739,27 @@ impl Traits {
             },
             model_names: names.items.clone(),
             interfaces: Default::default(),
+            partial_equiv: None,
+            standard_model: None,
+            model_declarations: checked
+                .sigs
+                .impls
+                .iter()
+                .enumerate()
+                .filter_map(|(i, imp)| {
+                    let (Def::Item(id), _) = imp.interface.as_ref()? else {
+                        return None;
+                    };
+                    resolved
+                        .world
+                        .is_std_item(*id, "logical", "Model")
+                        .then(|| {
+                            Receiver::from_type(checked, imp.self_ty, &imp.generics)
+                                .map(|receiver| (receiver, i))
+                        })?
+                })
+                .collect(),
+            model_implementations: Vec::new(),
             implementations: vec![],
             tasks: Default::default(),
             proposition_tasks: Default::default(),
@@ -695,17 +782,8 @@ impl Traits {
             }
             let file = resolved.world.file(tr.file);
             let decl = file.parsed.tree.node(tr.node);
-            let logical_carrier = decl.child(K::Bounds).is_some_and(|bounds| {
-                bounds.children().filter(|b| b.kind() == K::Bound).any(|bound| {
-                    bound.child(K::PathType)
-                        .and_then(|p| p.children().filter(|n| n.kind() == K::PathSeg).last())
-                        .and_then(|s| s.child(K::Ident))
-                        .is_some_and(|token| {
-                            matches!(resolved_at(resolved, tr.file, token.index()), Some(Def::Builtin(i))
-                                if proverb_resolve::names::BUILTIN[i as usize].0 == "Logical")
-                        })
-                })
-            });
+            let logical_carrier =
+                crate::source_std::has_logical_self_bound(resolved, tr.file, decl);
             fn uses_self_input(
                 resolved: &Resolved,
                 file: FileId,
@@ -858,6 +936,15 @@ impl Traits {
             if let Err(d) = interface {
                 result.interfaces.remove(&id);
                 diags.push((tr.file, *d));
+            } else if resolved.world.is_std_item(id, "logical", "PartialEquiv")
+                && let Some(member) = result.interfaces[&id]
+                    .members
+                    .iter()
+                    .position(|m| m.name == "equiv")
+            {
+                result.partial_equiv = Some((id, member));
+            } else if resolved.world.is_std_item(id, "logical", "Model") {
+                result.standard_model = Some(id);
             }
         }
 
@@ -939,20 +1026,6 @@ impl Traits {
                 ));
                 continue;
             }
-            if result
-                .scoped_inputs(interface, &receiver, &imp.generics, imp.generics.len())
-                .is_none()
-            {
-                let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
-                diags.push((
-                    imp.file,
-                    *unsupported(
-                        decl,
-                        "this implementation's receiver snapshot or logical model",
-                    ),
-                ));
-                continue;
-            }
             if imp
                 .generics
                 .iter()
@@ -971,6 +1044,16 @@ impl Traits {
             let mut bounds = vec![];
             for bound in &imp.bounds {
                 if !result.interfaces.contains_key(&bound.interface) {
+                    if result.standard_model == Some(*tr) {
+                        diags.push((
+                            imp.file,
+                            *unsupported(
+                                resolved.world.file(imp.file).parsed.tree.node(imp.node),
+                                "this declared model's implementation bound",
+                            ),
+                        ));
+                        continue 'implementations;
+                    }
                     continue;
                 }
                 let Some(receiver) = Receiver::from_type(checked, bound.receiver, &imp.generics)
@@ -994,27 +1077,56 @@ impl Traits {
                     ));
                     continue 'implementations;
                 }
-                if result
-                    .scoped_inputs(
-                        &result.interfaces[&bound.interface],
-                        &receiver,
-                        &imp.generics,
-                        imp.generics.len(),
-                    )
-                    .is_none()
-                {
-                    diags.push((
-                        imp.file,
-                        *unsupported(
-                            resolved.world.file(imp.file).parsed.tree.node(imp.node),
-                            "this logical implementation bound's snapshot or model",
-                        ),
-                    ));
-                    continue 'implementations;
-                }
                 if !bounds.contains(&(receiver.clone(), bound.interface)) {
                     bounds.push((receiver, bound.interface));
                 }
+            }
+            let snapshot_parameters = imp
+                .generics
+                .iter()
+                .filter(|parameter| {
+                    (interface.self_snapshot && receiver.mentions_parameter(parameter.decl))
+                        || bounds.iter().any(|(receiver, trait_)| {
+                            result.interfaces[trait_].self_snapshot
+                                && receiver.mentions_parameter(parameter.decl)
+                        })
+                })
+                .map(|parameter| parameter.decl)
+                .collect::<Vec<_>>();
+            let depth = imp.generics.len() + snapshot_parameters.len();
+            let inputs = |interface, receiver| {
+                result.scoped_inputs(
+                    interface,
+                    receiver,
+                    &imp.generics,
+                    &snapshot_parameters,
+                    depth,
+                )
+            };
+            if inputs(interface, &receiver).is_none() {
+                let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
+                diags.push((
+                    imp.file,
+                    *unsupported(
+                        decl,
+                        "this implementation's receiver snapshot or logical model",
+                    ),
+                ));
+                continue;
+            }
+            if bounds
+                .iter()
+                .any(|(receiver, trait_)| inputs(&result.interfaces[trait_], receiver).is_none())
+            {
+                let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
+                diags.push((
+                    imp.file,
+                    *unsupported(
+                        decl,
+                        "this logical implementation bound's snapshot or model",
+                    ),
+                ));
+                continue;
             }
             if let Some(member) = interface.members.iter().find(|m| {
                 m.function.is_some_and(|function| {
@@ -1066,6 +1178,9 @@ impl Traits {
                         cx.current = imp.methods.first().copied();
                         for parameter in &imp.generics {
                             cx.bind_model(Receiver::Local(parameter.decl));
+                        }
+                        for &parameter in &snapshot_parameters {
+                            cx.bind_snapshot(Receiver::Local(parameter));
                         }
                         for (receiver, bound) in &bounds {
                             cx.bind_witness(
@@ -1121,13 +1236,27 @@ impl Traits {
                     name: format!("$source logical witness {i}"),
                 },
             );
+            let model_carrier = if result.standard_model == Some(*tr) {
+                result
+                    .model_implementations
+                    .push(result.implementations.len());
+                imp.associated
+                    .iter()
+                    .find(|associated| associated.name == "M")
+                    .and_then(|associated| associated.value)
+                    .and_then(|ty| Receiver::from_type(checked, ty, &imp.generics))
+            } else {
+                None
+            };
             result.implementations.push(Implementation {
                 source: i,
                 trait_id: *tr,
                 receiver,
                 parameters: imp.generics.clone(),
+                snapshot_parameters,
                 bounds,
                 task: witness,
+                model_carrier,
                 members,
             });
         }
@@ -1322,6 +1451,12 @@ impl Traits {
                 })?,
             );
         }
+        for parameter in &imp.snapshot_parameters {
+            let actual = &bindings[parameter];
+            arguments.push(cx.snapshot(actual).ok_or_else(|| {
+                unsupported(at, "this logical implementation argument's snapshot")
+            })?);
+        }
         for (receiver, tr) in &imp.bounds {
             arguments.push(self.witness(cx, &receiver.substitute(&bindings), *tr, at)?);
         }
@@ -1329,11 +1464,18 @@ impl Traits {
     }
     /// Scope used by every supplied logical member and by its sealed witness.
     fn implementation_scope(&self, imp: &Implementation) -> (Vec<Term>, Vec<Term>) {
-        let mut domains = vec![Term::Sort { level: 1 }; imp.parameters.len()];
+        let mut domains =
+            vec![Term::Sort { level: 1 }; imp.parameters.len() + imp.snapshot_parameters.len()];
         for (receiver, tr) in &imp.bounds {
             let interface = &self.interfaces[tr];
             let inputs = self
-                .scoped_inputs(interface, receiver, &imp.parameters, domains.len())
+                .scoped_inputs(
+                    interface,
+                    receiver,
+                    &imp.parameters,
+                    &imp.snapshot_parameters,
+                    domains.len(),
+                )
                 .expect("validated implementation-bound receiver inputs");
             domains.push(interface.type_at(inputs));
         }
@@ -1356,6 +1498,9 @@ impl Traits {
         };
         for parameter in &imp.parameters {
             cx.bind_model(Receiver::Local(parameter.decl));
+        }
+        for &parameter in &imp.snapshot_parameters {
+            cx.bind_snapshot(Receiver::Local(parameter));
         }
         for (receiver, tr) in &imp.bounds {
             cx.bind_witness(receiver.clone(), *tr, at)?;
@@ -1516,6 +1661,13 @@ impl Traits {
                         unsupported(at, "this logical implementation argument's model")
                     })?;
                     value = app(value, shifted(&model, self.nodes.len() as u32, 0));
+                }
+                for parameter in &imp.snapshot_parameters {
+                    let actual = &bindings[parameter];
+                    let snapshot = self.cx.snapshot(actual).ok_or_else(|| {
+                        unsupported(at, "this logical implementation argument's snapshot")
+                    })?;
+                    value = app(value, shifted(&snapshot, self.nodes.len() as u32, 0));
                 }
                 for bound in &bound_values {
                     value = app(value, bound.at(self.nodes.len()));
@@ -1775,6 +1927,120 @@ impl Traits {
             projection(&members, *member, value)
         }))
     }
+    fn declared_model_implementation(
+        &self,
+        receiver: &Receiver,
+    ) -> Option<(&Implementation, BTreeMap<u32, Receiver>)> {
+        self.model_implementations.iter().find_map(|&position| {
+            let implementation = &self.implementations[position];
+            let mut bindings = BTreeMap::new();
+            implementation
+                .receiver
+                .matches(receiver, &implementation.parameters, &mut bindings)
+                .then_some((implementation, bindings))
+        })
+    }
+
+    pub(super) fn declared_model_carrier(&self, receiver: &Receiver) -> Option<Receiver> {
+        let (implementation, bindings) = self.declared_model_implementation(receiver)?;
+        Some(implementation.model_carrier.as_ref()?.substitute(&bindings))
+    }
+
+    pub(super) fn has_declared_models(&self) -> bool {
+        !self.model_declarations.is_empty()
+    }
+
+    pub(super) fn has_declared_model(&self, receiver: &Receiver) -> bool {
+        self.declared_model_implementation(receiver).is_some()
+    }
+
+    pub(super) fn model_bound(
+        &self,
+        cx: &Context<'_>,
+        receiver: &Receiver,
+    ) -> Option<(ItemId, usize)> {
+        let trait_id = self.standard_model?;
+        cx.witness_parameters
+            .iter()
+            .find(|(bound_receiver, bound, _)| bound_receiver == receiver && *bound == trait_id)
+            .map(|(_, _, position)| (trait_id, *position))
+    }
+
+    pub(super) fn declared_model_member(
+        &self,
+        cx: &Context<'_>,
+        receiver: &Receiver,
+        member: &str,
+        at: Node<'_>,
+    ) -> Result<Option<Term>> {
+        let member_index = |interface: &Interface| {
+            interface
+                .members
+                .iter()
+                .position(|m| m.name == member)
+                .ok_or_else(|| unsupported(at, "this member of the standard Model interface"))
+        };
+        if let Some((trait_id, position)) = self.model_bound(cx, receiver) {
+            let interface = &self.interfaces[&trait_id];
+            let inputs = interface
+                .inputs_at(cx, receiver)
+                .ok_or_else(|| unsupported(at, "this Model bound's receiver snapshot"))?;
+            return Ok(Some(projection(
+                &interface.members_at(&inputs),
+                member_index(interface)?,
+                Term::Bound {
+                    index: (cx.parameters.len() - 1 - position) as u32,
+                },
+            )));
+        }
+        let Some((implementation, _)) = self.declared_model_implementation(receiver) else {
+            if self.model_declarations.iter().any(|(candidate, i)| {
+                candidate.matches(
+                    receiver,
+                    &cx.checked.sigs.impls[*i].generics,
+                    &mut BTreeMap::new(),
+                )
+            }) {
+                return Err(unsupported(
+                    at,
+                    "a declared model before its implementation is available",
+                ));
+            }
+            return Ok(None);
+        };
+        let interface = &self.interfaces[&implementation.trait_id];
+        let index = member_index(interface)?;
+        let arguments = self.implementation_arguments(cx, implementation, receiver, at)?;
+        Ok(Some(
+            self.member_value(&implementation.members[index], &arguments),
+        ))
+    }
+
+    pub(super) fn equivalence(
+        &self,
+        cx: &Context<'_>,
+        receiver: &Receiver,
+        at: Node<'_>,
+    ) -> Result<Term> {
+        let (trait_, member) = self
+            .partial_equiv
+            .ok_or_else(|| unsupported(at, "the declared equivalence of this logical type"))?;
+        if let Some(implementation) = self.implementation(cx, receiver, trait_) {
+            let arguments = self.implementation_arguments(cx, implementation, receiver, at)?;
+            return Ok(self.member_value(&implementation.members[member], &arguments));
+        }
+        let witness = self.witness(cx, receiver, trait_, at)?;
+        let interface = &self.interfaces[&trait_];
+        let inputs = interface
+            .inputs_at(cx, receiver)
+            .ok_or_else(|| unsupported(at, "the model used by this logical equivalence"))?;
+        Ok(dependent_projection(
+            &interface.members_at(&inputs),
+            member,
+            witness,
+        ))
+    }
+
     fn member_value(&self, member: &ImplementedMember, arguments: &[Term]) -> Term {
         match member {
             ImplementedMember::Function(id) => {
@@ -1792,7 +2058,13 @@ impl Traits {
                     let interface = &self.interfaces[&i.trait_id];
                     let (domains, arguments) = self.implementation_scope(i);
                     let inputs = self
-                        .scoped_inputs(interface, &i.receiver, &i.parameters, domains.len())
+                        .scoped_inputs(
+                            interface,
+                            &i.receiver,
+                            &i.parameters,
+                            &i.snapshot_parameters,
+                            domains.len(),
+                        )
                         .expect("validated implementation receiver inputs");
                     let members = interface.members_at(&inputs);
                     let preceding = i.members[..m]
@@ -1833,7 +2105,16 @@ impl Traits {
                     arguments.iter().cloned(),
                 )
             },
-            || self.snapshot(&implementation.receiver),
+            || {
+                self.snapshot_with_parameters(
+                    &implementation.receiver,
+                    &implementation.snapshot_parameters,
+                    arguments
+                        .iter()
+                        .skip(implementation.parameters.len())
+                        .cloned(),
+                )
+            },
         ) else {
             return vec![];
         };
@@ -1860,7 +2141,13 @@ impl Traits {
         let interface = &self.interfaces[&imp.trait_id];
         let (domains, arguments) = self.implementation_scope(imp);
         let inputs = self
-            .scoped_inputs(interface, &imp.receiver, &imp.parameters, domains.len())
+            .scoped_inputs(
+                interface,
+                &imp.receiver,
+                &imp.parameters,
+                &imp.snapshot_parameters,
+                domains.len(),
+            )
             .expect("validated implementation receiver inputs");
         let members = interface.members_at(&inputs);
         let values: Vec<_> = imp
@@ -2003,7 +2290,14 @@ impl Traits {
                 && let proverb_types::Kind::Param(i) = checked.sigs.interner.global_kind(b.receiver)
                 && let Some(g) = f.generics.get(i as usize)
             {
-                let _ = cx.bind_witness(Receiver::Local(g.decl), b.interface, node);
+                let receiver = Receiver::Local(g.decl);
+                if f.logic
+                    && self.interfaces[&b.interface].self_snapshot
+                    && cx.snapshot(&receiver).is_none()
+                {
+                    cx.bind_snapshot(receiver.clone());
+                }
+                let _ = cx.bind_witness(receiver, b.interface, node);
             }
         }
         let mut deps = BTreeSet::new();
@@ -2058,26 +2352,67 @@ impl Traits {
                 _ => {}
             }
         }
+        fn model_refs(
+            shape: &model_values::ModelShape,
+            names: &std::collections::HashMap<&str, u32>,
+            out: &mut BTreeSet<u32>,
+        ) {
+            use model_values::ModelConversion;
+            refs(&shape.ty, names, out);
+            match &shape.conversion {
+                ModelConversion::Identity => {}
+                ModelConversion::Declared(_, term) => refs(term, names, out),
+                ModelConversion::Enum(model) => {
+                    for field in model.variants.iter().flatten() {
+                        model_refs(field, names, out);
+                    }
+                }
+                ModelConversion::Record(record) => {
+                    for field in &record.fields {
+                        model_refs(field, names, out);
+                    }
+                }
+            }
+        }
         fn walk(
             cx: &mut Context<'_>,
             n: Node<'_>,
             names: &std::collections::HashMap<&str, u32>,
             out: &mut BTreeSet<u32>,
+            in_proof: bool,
         ) {
             if matches!(n.kind(), K::PathExpr | K::PathType | K::QualifiedExpr)
                 && let Ok(t) = cx.expr(n)
             {
                 refs(&t, names, out);
             }
+            let in_proof =
+                in_proof || matches!(n.kind(), K::ProofType | K::ProveExpr | K::RewriteStmt);
+            if in_proof && let Some(receiver) = cx.declared_model_receiver(n) {
+                if let Ok(Some(model)) = cx.traits.declared_model_member(cx, &receiver, "model", n)
+                {
+                    refs(&model, names, out);
+                } else if cx.structural_components_use_declared_models(&receiver)
+                    && let Ok(shape) = cx.source_model_shape(&receiver, n, None)
+                {
+                    model_refs(&shape, names, out);
+                }
+            }
             for child in n.children().filter(|n| !n.is_token()) {
-                walk(cx, child, names, out);
+                walk(
+                    cx,
+                    child,
+                    names,
+                    out,
+                    in_proof && !matches!(n.kind(), K::FieldExpr | K::SnapExpr),
+                );
             }
         }
         if include_body {
-            walk(&mut cx, node, task_names, &mut deps);
+            walk(&mut cx, node, task_names, &mut deps, false);
         } else {
             for child in children(node).into_iter().filter(|n| n.kind() != K::Block) {
-                walk(&mut cx, child, task_names, &mut deps);
+                walk(&mut cx, child, task_names, &mut deps, false);
             }
         }
         deps
@@ -2334,7 +2669,13 @@ impl Traits {
             .unwrap();
         let (domains, prefix) = self.implementation_scope(imp);
         let mut arguments = self
-            .scoped_inputs(interface, &imp.receiver, &imp.parameters, domains.len())
+            .scoped_inputs(
+                interface,
+                &imp.receiver,
+                &imp.parameters,
+                &imp.snapshot_parameters,
+                domains.len(),
+            )
             .expect("validated implementation receiver inputs");
         arguments.extend(
             self.default_members(resolved, checked, fid)

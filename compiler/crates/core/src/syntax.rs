@@ -13,6 +13,25 @@ pub enum Mode {
     Mut,
 }
 
+/// A zero-based argument or its path of zero-based record fields at entry.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum EntrySnapshotPlace {
+    Parameter(u32),
+    Field(u32, Vec<u32>),
+    VariantField(u32, u32, Vec<u32>),
+}
+
+impl EntrySnapshotPlace {
+    pub fn position(&self) -> (u32, Option<u32>, &[u32]) {
+        match self {
+            Self::Parameter(parameter) => (*parameter, None, &[]),
+            Self::Field(parameter, fields) => (*parameter, None, fields),
+            Self::VariantField(parameter, variant, fields) => (*parameter, Some(*variant), fields),
+        }
+    }
+}
+
 /// The discriminator is observed before the selected arm can transfer any payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CaseAccess {
@@ -364,8 +383,34 @@ impl Linkage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProofArguments {
     pub models: Vec<Ty>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snapshots: Vec<Ty>,
     pub evidence: Vec<TraitApplication>,
 }
+
+/// A direct variant payload position or a path through a record payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum EnumRangeField {
+    Direct(u32),
+    Nested(Vec<u32>),
+}
+
+impl EnumRangeField {
+    pub(crate) fn path(&self) -> &[u32] {
+        match self {
+            Self::Direct(position) => std::slice::from_ref(position),
+            Self::Nested(positions) => positions,
+        }
+    }
+}
+
+/// Selected integer field paths in declaration order for every enum variant.
+pub type EnumRangePaths = Vec<Vec<EnumRangeField>>;
+/// Physical paths and private carrier positions of snapshotted result fields.
+pub type CallSnapshotPaths = Vec<(Vec<u32>, u32)>;
+/// Constructor positions and the payload paths observed under each one.
+pub type CallVariantSnapshotPaths = Vec<(u32, CallSnapshotPaths)>;
 
 /// A typed predicate and certificate for a runtime function body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -374,6 +419,9 @@ pub struct TypedPostcondition {
     /// Retained and substituted with declaration identity through specialization.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<Ty>,
+    /// Snapshot carriers applied between the raw models and logical witnesses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snapshots: Vec<Ty>,
     /// Full trait applications supplying checked logical witnesses. Model type
     /// equality never substitutes for declaration/application identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -388,15 +436,62 @@ pub struct TypedPostcondition {
     /// Entry parameter positions with nonempty paths of physical record fields.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entry_range_fields: Vec<(u32, Vec<u32>)>,
+    /// Entry parameter positions with selected integer field paths for each variant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entry_range_variants: Vec<(u32, EnumRangePaths)>,
+    /// Same-type entry place groups whose snapshots are abstract in the
+    /// body certificate. The public predicate does not receive these values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entry_snapshot_groups: Vec<Vec<EntrySnapshotPlace>>,
+    /// Result types whose private snapshot carriers follow the entry groups.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_result_snapshot_types: Vec<Ty>,
+    /// Positions in entry groups followed by result types that reuse the
+    /// structural snapshot type instead of quantifying over a new carrier.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub known_snapshot_groups: Vec<u32>,
+    /// Owned call destinations and their private snapshot carrier positions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_result_snapshots: Vec<(String, u32)>,
+    /// Nonempty physical record field paths selected at owned call destinations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_result_snapshot_fields: Vec<(String, CallSnapshotPaths)>,
+    /// Selected constructor payloads of owned call results.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_result_snapshot_variants: Vec<(String, CallVariantSnapshotPaths)>,
+    /// Whole mutable actuals and their private snapshot carrier positions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_final_snapshots: Vec<(String, u32)>,
+    /// Call destinations and selected integer paths. An empty path selects the whole result.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_result_range_fields: Vec<(String, Vec<Vec<u32>>)>,
+    /// Call destinations whose new result models supply selected enum ranges.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_result_range_variants: Vec<(String, EnumRangePaths)>,
+    /// Selected integer paths in the final model of each whole mutable call argument.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_final_range_fields: Vec<(String, Vec<Vec<u32>>)>,
+    /// Selected paths for each variant in a final mutable argument model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_final_range_variants: Vec<(String, EnumRangePaths)>,
     /// Parameter entry models, mutable parameter finals, then the result model.
     /// An exclusive accessor also binds the final model of its yielded place.
     pub condition: crate::proof_kernel::Term,
     /// Proof of the obligation derived independently from the actual body.
     pub proof: crate::proof_kernel::Term,
+    /// A certificate that checks the body and provides no public contract.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub body_only: bool,
     /// None reuses the predicate arguments. Every instantiated proof is still
     /// checked against the obligation derived from the actual runtime body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof_arguments: Option<ProofArguments>,
+}
+
+impl TypedPostcondition {
+    pub fn public_contract(&self) -> Option<&Self> {
+        (!self.body_only).then_some(self)
+    }
 }
 
 /// A function. `body: None` is a trusted primitive, never a typed certificate.

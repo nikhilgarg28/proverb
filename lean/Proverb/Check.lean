@@ -444,7 +444,8 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
       -- core.check.fn-address
       let some d := env.prog.fn? f | err s!"unknown function {f}"
       if !(d.needs.isEmpty && d.needsP.isEmpty && d.gives.isEmpty && d.givesP.isEmpty
-          && d.lparams.isEmpty && d.lresults.isEmpty && d.retMode == .val && d.typedPostcondition.isNone) then
+          && d.lparams.isEmpty && d.lresults.isEmpty && d.retMode == .val
+          && (d.typedPostcondition.bind TypedPostcondition.publicContract).isNone) then
         err s!"the address of {f}: a function pointer is taken only of a function with no contract and no logical parameter" else
       if env.prog.isEnter f || env.prog.isExit f then err s!"the address of {f}, a function of Scope" else
       let ty := if d.linkage == .internal
@@ -455,7 +456,8 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
       let call ← Generics.resolveCall env.prog env.genericScope target
       let d := call.signature
       if call.logical || !(d.needs.isEmpty && d.needsP.isEmpty && d.gives.isEmpty && d.givesP.isEmpty
-          && d.lresults.isEmpty && d.retMode == .val && d.typedPostcondition.isNone) then
+          && d.lresults.isEmpty && d.retMode == .val
+          && (d.typedPostcondition.bind TypedPostcondition.publicContract).isNone) then
         err "a generic function pointer requires an ordinary function with no contract"
       if env.prog.isEnter call.implementation || env.prog.isExit call.implementation then
         err "the address of a function of Scope"

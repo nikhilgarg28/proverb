@@ -2212,11 +2212,288 @@ fn enum_snapshot_observers_erase() {
 }
 
 #[test]
+fn generic_snapshot_observers_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-snapshot-observer.prvb"
+    ));
+}
+
+#[test]
 fn enum_snapshot_converts_a_known_payload_without_runtime_code() {
     assert_source_returns_42(include_str!("../../elab/tests/enum-snapshot-capture.prvb"));
 }
 
 #[test]
+fn enum_snapshot_of_nested_record_payload_erases_in_each_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/nested-enum-snapshot.prvb"));
+}
+
+#[test]
+fn record_snapshot_contracts_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/record-snapshot-contract.prvb"
+    ));
+}
+
+#[test]
+fn enum_snapshot_contracts_erase_in_each_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/enum-snapshot-contract.prvb"));
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/nested-enum-snapshot-contract.prvb"
+    ));
+}
+
+#[test]
+fn abstract_entry_snapshots_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/abstract-entry-snapshot.prvb"
+    ));
+}
+
+#[test]
+fn constructed_generic_snapshots_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/constructed-generic-snapshots.prvb"
+    ));
+}
+
+#[test]
+fn abstract_record_entry_snapshots_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/abstract-record-entry-snapshot.prvb"
+    ));
+}
+
+#[test]
+fn abstract_enum_entry_snapshots_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/abstract-enum-entry-snapshot.prvb"
+    ));
+}
+
+#[test]
+fn matched_enum_payload_snapshots_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/matched-enum-payload-snapshot.prvb"
+    ));
+}
+
+#[test]
+fn generic_call_snapshots_erase_in_each_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-call-snapshots.prvb"));
+}
+
+#[test]
+fn generic_record_call_snapshots_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-record-call-snapshots.prvb"
+    ));
+}
+
+#[test]
+fn generic_enum_call_snapshots_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-enum-call-snapshots.prvb"
+    ));
+}
+
+#[test]
+fn logical_equivalence_witnesses_erase_in_each_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/logical-equivalence.prvb"));
+}
+
+#[test]
+fn custom_models_erase_in_each_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/custom-model-capture.prvb"));
+}
+
+#[test]
+fn bound_model_aliases_erase_in_each_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/model-bound-alias.prvb"));
+}
+
+#[test]
+fn composed_record_models_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/record-model-composition.prvb"
+    ));
+}
+
+#[test]
+fn composed_enum_models_erase_in_each_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/enum-model-composition.prvb"));
+}
+
+#[test]
+fn runtime_model_witness_snapshot_types_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/runtime-model-snapshot-bound.prvb"
+    ));
+}
+
+#[test]
+fn runtime_model_witness_captures_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/runtime-model-snapshot-capture.prvb"
+    ));
+}
+
+#[test]
+fn generic_structural_models_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-structural-model.prvb"
+    ));
+}
+
+#[test]
+fn conditional_logical_snapshot_witnesses_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/snapshot-bearing-trait-bound.prvb"
+    ));
+}
+
+#[test]
+fn generic_logical_receiver_snapshot_witnesses_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-receiver-snapshot-witness.prvb"
+    ));
+}
+
+#[test]
+fn conditional_mutable_payload_overwrites_execute_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/conditional-mutable-payload-overwrite.prvb"
+    ));
+}
+
+#[test]
+fn mutable_payload_guards_execute_in_each_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/mutable-payload-guard.prvb"));
+}
+
+#[test]
+fn terminal_nested_mutable_fallback_executes_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/nested-mutable-terminal-fallback.prvb"
+    ));
+}
+
+#[test]
+fn fieldless_linear_arms_only_consume_an_explicit_move() {
+    assert_source_returns_42(include_str!("../../elab/tests/fieldless-linear-match.prvb"));
+}
+
+#[test]
+fn nested_mutable_payload_guards_execute_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/nested-mutable-payload-guard.prvb"
+    ));
+}
+
+#[test]
+fn nested_mutable_payload_aliases_execute_in_each_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/nested-mutable-payload.prvb"));
+}
+
+#[test]
+fn borrowed_enum_payload_can_replace_a_plain_concrete_generic_field() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/concrete-generic-payload-replacement.prvb"
+    ));
+}
+
+#[test]
+fn boolean_payload_tests_preserve_sibling_bindings_and_guard_writes() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/borrowed-boolean-payload-test.prvb"
+    ));
+}
+
+#[test]
+fn mutable_enum_payloads_restore_a_typed_final_contract() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/mutable-sibling-payload-contract.prvb"
+    ));
+}
+
+#[test]
+fn mutable_enum_payloads_restore_across_loop_transfers() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/loop-mutable-sibling-payloads.prvb"
+    ));
+}
+
+#[test]
+fn a_kept_enum_equation_erases_across_loop_exit() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/kept-mutable-formal-exit.prvb"
+    ));
+}
+
+#[test]
+fn bound_runtime_models_erase_in_both_profiles() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/bound-runtime-model-capture.prvb"
+    ));
+}
+
+#[test]
+fn declared_model_equivalence_checks_and_erases_through_a_call() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/declared-model-equivalence.prvb"
+    ));
+}
+
+#[test]
+fn abstract_mutable_final_snapshots_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/abstract-mutable-final-snapshot.prvb"
+    ));
+}
+
+#[test]
+fn typed_proofs_in_a_trait_body_need_no_written_contract() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/private-trait-body-snapshot.prvb"
+    ));
+}
+
+#[test]
+fn integer_snapshot_contracts_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/scalar-snapshot-contract.prvb"
+    ));
+}
+
+#[test]
+fn snapshots_use_mutable_call_finals_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/opaque-mutable-final-snapshot.prvb"
+    ));
+}
+
+#[test]
+fn scalar_and_record_snapshots_use_opaque_call_results_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/opaque-field-call-snapshot.prvb"
+    ));
+}
+
+#[test]
+fn enum_snapshot_uses_the_opaque_call_result_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/opaque-enum-call-snapshot.prvb"
+    ));
+}
+
+#[test]
 fn enum_snapshot_converts_every_variant_with_checked_evidence() {
-    assert_source_returns_42(include_str!("../../elab/tests/opaque-enum-snapshot.prvb"));
+    let source = include_str!("../../elab/tests/opaque-enum-snapshot.prvb");
+    assert_source_returns_42(source);
+    let target_sized = source
+        .replace("Packet<u8>", "Packet<usize>")
+        .replace("Write(i8)", "Write(isize)")
+        .replace("255u8", &format!("{}usize", usize::MAX))
+        .replace("-128i8", &format!("{}isize", isize::MIN));
+    assert_source_returns_42(&target_sized);
 }

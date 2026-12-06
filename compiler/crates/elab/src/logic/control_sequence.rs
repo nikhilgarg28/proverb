@@ -24,6 +24,9 @@ struct Saved {
     visible: Option<(usize, Vec<Term>)>,
     conditions: Option<(usize, Vec<Term>)>,
     equations: Vec<opening::Rewrite>,
+    matched_entry_enums: Vec<snapshots::MatchedEnumSnapshot>,
+    call_snapshot_values: crate::HashMap<usize, usize>,
+    call_snapshot_outputs: Option<std::sync::Arc<snapshots::ObservedCallOutputs>>,
 }
 impl Saved {
     fn new(cx: &Context<'_>) -> Self {
@@ -35,6 +38,9 @@ impl Saved {
             visible: cx.visible_facts.clone(),
             conditions: cx.join_conditions.clone(),
             equations: cx.join_rewrites.clone(),
+            matched_entry_enums: cx.matched_entry_enums.clone(),
+            call_snapshot_values: cx.call_snapshot_values.clone(),
+            call_snapshot_outputs: cx.call_snapshot_outputs.clone(),
         }
     }
     fn restore(&self, cx: &mut Context<'_>) {
@@ -45,6 +51,9 @@ impl Saved {
         cx.visible_facts = self.visible.clone();
         cx.join_conditions = self.conditions.clone();
         cx.join_rewrites = self.equations.clone();
+        cx.matched_entry_enums = self.matched_entry_enums.clone();
+        cx.call_snapshot_values = self.call_snapshot_values.clone();
+        cx.call_snapshot_outputs = self.call_snapshot_outputs.clone();
     }
 }
 enum Recipe {
@@ -222,6 +231,16 @@ fn nested_equation(state: &PointState, inner: usize, payload: &str) -> Option<Te
     Some(rewrite.rewrite(&domain(outer), variable(outer), 0))
 }
 
+fn guard_tag(origin: &proverb_core::typed_postcondition::control::Origin) -> Option<&str> {
+    use proverb_core::typed_postcondition::control::Origin;
+    match origin {
+        Origin::EnumGuard(tag) => Some(tag),
+        Origin::BranchGuard(true) => Some("true"),
+        Origin::BranchGuard(false) => Some("false"),
+        _ => None,
+    }
+}
+
 impl Replay<'_, '_> {
     fn unwind(
         &self,
@@ -252,14 +271,7 @@ impl Replay<'_, '_> {
         &'b self,
         binder: &'b proverb_core::typed_postcondition::control::Binder,
     ) -> impl Iterator<Item = u32> + 'b {
-        use proverb_core::typed_postcondition::control::Origin;
-        let tag = match &binder.origin {
-            Origin::EnumGuard(tag) => Some(tag.as_str()),
-            Origin::BranchGuard(true) => Some("true"),
-            Origin::BranchGuard(false) => Some("false"),
-            _ => None,
-        };
-        tag.into_iter().flat_map(move |tag| {
+        guard_tag(&binder.origin).into_iter().flat_map(move |tag| {
             self.sites
                 .match_names
                 .get(&binder.path)
@@ -343,6 +355,8 @@ impl Replay<'_, '_> {
     }
     fn runtime(&self, cx: &mut Context<'_>, state: &PointState) {
         cx.runtime_values.clear();
+        cx.bind_call_snapshots(state);
+        cx.bind_matched_enums(state);
         self.bind_proof_inputs(cx, state);
         // Several source patterns can test the same tag and bind different
         // proof names. Resolution keeps their scopes distinct. At this point
@@ -350,7 +364,7 @@ impl Replay<'_, '_> {
         if !self.sites.match_names.is_empty() {
             for (index, binder) in state.binders.iter().enumerate() {
                 use proverb_core::typed_postcondition::control::Origin;
-                if let Origin::EnumGuard(tag) = &binder.origin
+                if let Some(tag) = guard_tag(&binder.origin)
                     && let Some(PatternNames::NestedCases { payload, names }) =
                         self.sites.match_names.get(&binder.path)
                     && let Some(proof) = nested_equation(state, index, payload)
@@ -976,7 +990,7 @@ impl Replay<'_, '_> {
                 let ty = cx.infer(proof.clone(), self.block)?;
                 let origin = if *token == u32::MAX {
                     FactOrigin::Anonymous(index as u32)
-                } else if cx.snapshot_bindings.contains(token) {
+                } else if cx.erased_value_bindings.contains(token) {
                     FactOrigin::NamedValue(*token)
                 } else {
                     FactOrigin::Named(*token)

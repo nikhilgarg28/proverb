@@ -118,6 +118,28 @@ fn replay_checks_the_signature_of_a_function_whose_address_was_taken() {
     );
 }
 
+#[test]
+fn replay_checks_when_a_body_certificate_becomes_a_public_contract() {
+    let mut program = Fixture::from_json(include_str!(
+        "../../../../litmus-core/a-private-body-certificate-preserves-function-address-eligibility.accept.json"
+    ))
+    .unwrap()
+    .program;
+    let context = [0; 32];
+    let mut cold = CheckMemo::new(context, Vec::new());
+    check_program_with_memo(&program, 1, &mut cold).unwrap();
+    let callee = program
+        .fns
+        .iter_mut()
+        .find(|f| f.name == "checkLocally")
+        .unwrap();
+    callee.typed_postcondition.as_mut().unwrap().body_only = false;
+    let error = check_program(&program).unwrap_err();
+    assert!(error.contains("the address of checkLocally"), "{error}");
+    let mut warm = CheckMemo::new(context, cold.receipts());
+    assert_eq!(check_program_with_memo(&program, 1, &mut warm), Err(error));
+}
+
 /// A program of `n` copies of an accepted function, named `f0`, `f1`, ...
 fn many(n: usize) -> proverb_core::Program {
     let (_, fixture) = fixtures()

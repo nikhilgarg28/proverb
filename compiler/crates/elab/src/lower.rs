@@ -12,7 +12,7 @@ use crate::codes::not_yet;
 use proverb_core::{
     Arg, Arm, FnDecl, Ix, Operand, Param, Place, RVal, Root, Stmt, Term, Ty as CTy,
 };
-use proverb_resolve::{Def, FileId, LocalKind, Resolved};
+use proverb_resolve::{Def, FileId, ItemId, LocalKind, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 use proverb_types::items::{Generic, GenericKind};
 use proverb_types::ty::{FastHasher, FastMap};
@@ -167,6 +167,14 @@ pub(crate) struct Types<'a> {
     pub parameters: &'a [proverb_types::Generic],
 }
 
+/// Field types bind parameters in their declaration. The arguments passed to
+/// that declaration still use the enclosing parameter scope.
+struct PlainArguments<'a> {
+    declaration: ItemId,
+    values: &'a [Ty],
+    outer: Option<&'a Self>,
+}
+
 impl Types<'_> {
     fn kind(&self, t: Ty) -> Kind {
         match self.local {
@@ -179,16 +187,19 @@ impl Types<'_> {
         }
     }
 
-    fn list(&self, l: proverb_types::List) -> Vec<Ty> {
+    fn type_list(&self, l: proverb_types::List) -> &[Ty] {
         match self.local {
             Some(local) => View {
                 global: &self.sigs.interner,
                 local,
             }
-            .list(l)
-            .to_vec(),
-            None => self.sigs.interner.global_list(l).to_vec(),
+            .list(l),
+            None => self.sigs.interner.global_list(l),
         }
+    }
+
+    fn list(&self, l: proverb_types::List) -> Vec<Ty> {
+        self.type_list(l).to_vec()
     }
     fn list_empty(&self, l: proverb_types::List) -> bool {
         match self.local {
@@ -361,17 +372,52 @@ impl Types<'_> {
 
     /// Whether a value of the type needs nothing done at the end of its life.
     pub fn plain(&self, t: Ty) -> bool {
+        self.plain_in(t, None)
+    }
+
+    pub fn has_drop(&self, id: ItemId) -> bool {
+        self.sigs.impls_of.get(&id).into_iter().flatten().any(
+            |i| matches!(&self.sigs.impls[i.0 as usize].interface, Some((_, n)) if n == "Drop"),
+        )
+    }
+
+    fn plain_in(&self, t: Ty, arguments: Option<&PlainArguments<'_>>) -> bool {
         match self.kind(t) {
             Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Never | Kind::Float(_) => true,
             Kind::Tuple(l) => self.list_empty(l),
-            Kind::Array(elem, _) => self.plain(elem),
-            Kind::Adt(id, _) => self.sigs.adts.get(&id).is_some_and(|a| {
-                !a.not_discard
-                    && a.fields.iter().all(|f| f.logical || self.plain(f.ty))
-                    && a.variants
-                        .iter()
-                        .all(|v| v.payload.iter().all(|p| self.plain(*p)))
+            Kind::Array(elem, _) => self.plain_in(elem, arguments),
+            Kind::Param(i) => arguments.is_some_and(|scope| {
+                scope
+                    .values
+                    .get(i as usize)
+                    .is_some_and(|&argument| self.plain_in(argument, scope.outer))
             }),
+            Kind::Adt(id, args) => {
+                let mut enclosing = arguments;
+                while let Some(scope) = enclosing {
+                    if scope.declaration == id {
+                        return false;
+                    }
+                    enclosing = scope.outer;
+                }
+                self.sigs.adts.get(&id).is_some_and(|adt| {
+                    let scope = Some(&PlainArguments {
+                        declaration: id,
+                        values: self.type_list(args),
+                        outer: arguments,
+                    });
+                    !adt.not_discard
+                        && !self.has_drop(id)
+                        && adt
+                            .fields
+                            .iter()
+                            .all(|f| f.logical || self.plain_in(f.ty, scope))
+                        && adt
+                            .variants
+                            .iter()
+                            .all(|v| v.payload.iter().all(|&part| self.plain_in(part, scope)))
+                })
+            }
             _ => false,
         }
     }
@@ -4929,13 +4975,12 @@ impl<'a> Lw<'a> {
         }
         let nested = arms().any(|arm| self.nested_tag_arm(arm));
         if nested && place && !self.tys.copy(sty) {
-            let fieldless = arms().any(match_enum::names_fieldless_variant);
-            let inspect = !fieldless && arms().all(|arm| self.nonbinding_arm(arm));
-            if !inspect && (fieldless || arms().any(|arm| arm.child(K::If).is_some())) {
+            let inspect = arms().all(|arm| self.nonbinding_arm(arm));
+            if !inspect && arms().any(|arm| arm.child(K::If).is_some()) {
                 return Err(ny(
                     scrut.span(),
                     "here",
-                    "inspecting nested constructors in a non-Copy place with guarded or fieldless arms",
+                    "inspecting nested constructors in a non-Copy place with guarded binding arms",
                 ));
             }
             let place = self.borrowed_argument_place(scrut, Mode::Shr)?;
@@ -4972,11 +5017,7 @@ impl<'a> Lw<'a> {
                 returning,
             );
         }
-        if place
-            && !self.tys.copy(sty)
-            && arms().any(match_enum::tag_arm)
-            && !arms().any(match_enum::names_fieldless_variant)
-        {
+        if place && !self.tys.copy(sty) && arms().any(match_enum::tag_arm) {
             let place = self.borrowed_argument_place(scrut, Mode::Shr)?;
             return self.ordered_enum_match(
                 e,

@@ -73,8 +73,22 @@ fn later_branches_compose_every_predecessor_without_losing_old_captures() {
     let post = TypedPostcondition {
         entry_range_parameters: vec![],
         entry_range_fields: vec![],
+        entry_range_variants: vec![],
+        entry_snapshot_groups: vec![],
+        body_only: false,
+        call_result_snapshot_types: vec![],
+        known_snapshot_groups: vec![],
+        call_result_snapshots: vec![],
+        call_result_snapshot_fields: vec![],
+        call_result_snapshot_variants: vec![],
+        call_final_snapshots: vec![],
+        call_result_range_fields: vec![],
+        call_result_range_variants: vec![],
+        call_final_range_fields: vec![],
+        call_final_range_variants: vec![],
         requirement: None,
         models: vec![],
+        snapshots: vec![],
         evidence: vec![],
         proof_arguments: None,
         condition: lam(c("Bool"), lam(c("Bool"), lam(c("Nat"), c("True")))),
@@ -645,6 +659,7 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
         vec![vec![], vec![]],
         &["x".into()],
         &[8],
+        &[],
     )
     .unwrap();
     let joined = &shared.joined;
@@ -701,7 +716,8 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
             exits.clone(),
             vec![vec![], vec![]],
             &[],
-            &[8]
+            &[8],
+            &[],
         )
         .is_err()
     );
@@ -712,7 +728,8 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
             exits.clone(),
             vec![vec![], vec![]],
             &["x".into()],
-            &[]
+            &[],
+            &[],
         )
         .is_err()
     );
@@ -730,7 +747,8 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
             changed_readonly,
             vec![vec![], vec![]],
             &["x".into()],
-            &[8]
+            &[8],
+            &[],
         )
         .is_err()
     );
@@ -746,7 +764,8 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
             missing_proof,
             vec![vec![], vec![]],
             &["x".into()],
-            &[8]
+            &[8],
+            &[],
         )
         .is_err()
     );
@@ -759,7 +778,8 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
             inner_scope,
             vec![vec![], vec![]],
             &["x".into()],
-            &[8]
+            &[8],
+            &[],
         )
         .is_err()
     );
@@ -770,7 +790,8 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
             exits,
             vec![vec![]],
             &["x".into()],
-            &[8]
+            &[8],
+            &[],
         )
         .is_err()
     );

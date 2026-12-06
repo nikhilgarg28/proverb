@@ -50,6 +50,17 @@ private def shape (p : Program) : Ty → Except String (StructShape × List Ty)
       (n,Generics.subst substitution [] t)},arguments)
   | _ => throw "runtime model: this struct type is not represented"
 
+def snapshotFieldType (p : Program) (ty : Ty) (field : Nat) : Except String Ty := do
+  let (record,_) ← shape p ty
+  let some (_,ty) := record.fields[field]? | throw "unknown entry snapshot field"
+  return ty
+
+def snapshotPayloadType (p : Program) (ty : Ty) (variant : Nat) (field : Nat) : Except String Ty := do
+  let (shape,_) ← enumShape p ty
+  let some (_,fields) := shape.variants[variant]? | throw "unknown entry snapshot variant"
+  let some ty := fields[field]? | throw "unknown entry snapshot payload field"
+  return ty
+
 def integerSnapshot (width : Nat) (signed : Bool) : Term × Term :=
   let domain := c (if signed then "Int" else "Nat")
   let magnitude := if signed then
@@ -97,20 +108,25 @@ private partial def derive (snapshot : Bool) (p : Program) (models : Models) (ac
       let fields ← s.fields.mapM fun (_,t) => derive snapshot p models (name::active) (arguments.zip args ++ known) t
       return productType fields (marker origin).1
   | t =>
-    if snapshot then return ← scalarSnapshot t
     match t with
     | .param name => match models.lookup name with
       | some value => return value
-      | none => throw "runtime model: missing abstract model"
-    | .int _ | .targetInt _ false | .char => return c "Nat"
-    | .sint _ | .targetInt _ true => return c "Int"
-    | .bool => return c "Bool"
-    | .unit => return unit
-    | _ => throw "runtime model: this runtime type is not represented"
+      | none => throw (if snapshot then "runtime model: missing abstract snapshot"
+                      else "runtime model: missing abstract model")
+    | t => if snapshot then scalarSnapshot t else
+      match t with
+      | .int _ | .targetInt _ false | .char => return c "Nat"
+      | .sint _ | .targetInt _ true => return c "Int"
+      | .bool => return c "Bool"
+      | .unit | .fnPtr .. | .externFn .. => return unit
+      | _ => throw "runtime model: this runtime type is not represented"
 
 def type (p : Program) (models : Models) (ty : Ty) : Except String Term := derive false p models [] [] ty
 
-def snapshotType (p : Program) (ty : Ty) : Except String Term := derive true p [] [] [] ty
+def snapshotTypeIn (p : Program) (snapshots : Models) (ty : Ty) : Except String Term :=
+  derive true p snapshots [] [] ty
+
+def snapshotType (p : Program) (ty : Ty) : Except String Term := snapshotTypeIn p [] ty
 
 def structModel (p : Program) (models : Models) (ty : Ty) : Except String (StructShape × List Term) := do
   let (s,arguments) ← shape p ty

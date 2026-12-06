@@ -1,0 +1,49 @@
+enum Boxed<T> { Item(T), None }
+enum Outer<T> { Packed(Boxed<T>), Empty }
+
+fn change(x: &mut Outer<u32>, accept: bool) -> u32 {
+    let selected: u32 = match &mut x {
+        Outer::Packed(Boxed::Item(value)) if { value = 42u32; accept } => {
+            prove(value === 42);
+            value
+        },
+        Outer::Packed(Boxed::Item(_)) => { x = Outer::Empty; 42 },
+        Outer::Packed(Boxed::None) => { x = Outer::Empty; 0 },
+        Outer::Empty => 0,
+    };
+    match &x {
+        Outer::Empty => selected,
+        Outer::Packed(Boxed::Item(item)) => item,
+        _ => 0,
+    }
+}
+
+fn clear(x: &mut Outer<u32>) {
+    let mut again = true;
+    while again {
+        again = false;
+        match &mut x {
+            Outer::Packed(Boxed::Item(value)) if { value = 42u32; false } => {},
+            Outer::Packed(Boxed::Item(_)) => { x = Outer::Empty; continue; },
+            Outer::Packed(Boxed::None) => { x = Outer::Empty; break; },
+            Outer::Empty => { break; },
+        };
+    }
+}
+
+fn empty(x: &Outer<u32>) -> bool {
+    match &x { Outer::Empty => true, _ => false }
+}
+
+fn main() -> u32 {
+    let mut first = Outer::Packed(Boxed::Item(7u32));
+    let mut second = Outer::Packed(Boxed::Item(9u32));
+    let fallback = change(&mut first, false);
+    let guard = change(&mut second, true);
+    let mut loop_continue = Outer::Packed(Boxed::Item(7u32));
+    let mut loop_break: Outer<u32> = Outer::Packed(Boxed::None);
+    clear(&mut loop_continue);
+    clear(&mut loop_break);
+    if empty(&first) && empty(&loop_continue) && empty(&loop_break)
+        && fallback == 42 && guard == 42 { guard } else { 0 }
+}

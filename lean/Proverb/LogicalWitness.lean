@@ -4,7 +4,8 @@ import Proverb.RuntimeModel
 Their model telescope retains receiver/trait argument identity. Implementations
 supply ordinary checked values, never axioms or runtime calls. -/
 namespace Proverb.LogicalWitness
-def instantiatedUsing (program : Program) (model : Ty → Except String ProofKernel.Term) (t : TraitDecl) (a : TraitApplication) (interface : ProofKernel.Term) : Except String ProofKernel.Term := do
+private def instantiatedWith (model snapshot : Ty → Except String ProofKernel.Term)
+    (t : TraitDecl) (a : TraitApplication) (interface : ProofKernel.Term) : Except String ProofKernel.Term := do
   unless t.parameters.length == a.types.length do throw "wrong logical interface type argument count"
   let arguments := ("Self",a.receiver) :: (t.parameters.map (·.name)).zip a.types
   let models ← t.logicalModels.mapM fun name => do
@@ -12,8 +13,12 @@ def instantiatedUsing (program : Program) (model : Ty → Except String ProofKer
     model ty
   let family := models.foldl ProofKernel.Term.app interface
   if t.logicalSelfSnapshot then
-    return .app family (← RuntimeModel.snapshotType program a.receiver)
+    return .app family (← snapshot a.receiver)
   return family
+
+def instantiatedUsing (program : Program) (model : Ty → Except String ProofKernel.Term)
+    (t : TraitDecl) (a : TraitApplication) (interface : ProofKernel.Term) : Except String ProofKernel.Term :=
+  instantiatedWith model (RuntimeModel.snapshotType program) t a interface
 
 def instantiated (t : TraitDecl) (a : TraitApplication) (interface : ProofKernel.Term) (program : Program := {}) : Except String ProofKernel.Term :=
   instantiatedUsing program (RuntimeModel.type program []) t a interface
@@ -35,28 +40,59 @@ private def shift (t : ProofKernel.Term) : ProofKernel.Term :=
     | t => t
   go 0 t
 
+private partial def needsSnapshotParameter (name : String) : Ty → Bool
+  | .param parameter => parameter == name
+  | .apply _ arguments _ => arguments.any (needsSnapshotParameter name)
+  | _ => false
+
+private def snapshotBoundReceivers (p : Program) (bounds : List TraitApplication) : List Ty :=
+  bounds.filterMap fun bound =>
+    if p.traits.any (fun tr => tr.name == bound.name && tr.logicalSelfSnapshot) then
+      some bound.receiver
+    else none
+
+def boundSnapshotParameters (p : Program) (parameters : List TypeParameter)
+    (bounds : List TraitApplication) : List TypeParameter :=
+  let receivers := snapshotBoundReceivers p bounds
+  parameters.filter fun parameter => receivers.any (needsSnapshotParameter parameter.name)
+
+/-- A generic implementation quantifies the snapshot types appearing in its
+receiver, including type arguments kept by a phantom declaration. -/
+private def implementationSnapshotParameters (p : Program) (trait : TraitDecl)
+    (impl : ImplDecl) : List TypeParameter :=
+  let receivers := (if trait.logicalSelfSnapshot then [impl.application.receiver] else []) ++
+    snapshotBoundReceivers p impl.bounds
+  impl.parameters.filter fun parameter => receivers.any (needsSnapshotParameter parameter.name)
+
 structure Scope where
   models : Models
+  snapshots : Models
   evidence : Evidence
   domains : List ProofKernel.Term
 
 /-- The witness ABI quantifies models, then the distinct declared logical bounds.
 Deduplication precedes instantiation: two declaration bounds may become equal. -/
-def scope (p : Program) (parameters : List TypeParameter) (bounds : List TraitApplication) : Except String Scope := do
+def scope (p : Program) (parameters : List TypeParameter) (bounds : List TraitApplication)
+    (snapshotParameters : List TypeParameter := []) : Except String Scope := do
   unless (parameters.map (·.name)).eraseDups.length == parameters.length do
     throw "duplicate logical witness model parameter"
-  let mut models := parameters.zipIdx.map fun (t,i) => (t.name,ProofKernel.Term.bound (parameters.length-1-i))
+  let inputCount := parameters.length + snapshotParameters.length
+  let mut models := parameters.zipIdx.map fun (t,i) => (t.name,ProofKernel.Term.bound (inputCount-1-i))
+  let mut snapshots := snapshotParameters.zipIdx.map fun (t,i) =>
+    (t.name,ProofKernel.Term.bound (snapshotParameters.length-1-i))
   let mut evidence : Evidence := []
-  let mut domains : List ProofKernel.Term := parameters.map fun _ => .sort 1
+  let mut domains : List ProofKernel.Term := (parameters ++ snapshotParameters).map fun _ => .sort 1
   for a in bounds do
     if evidence.any (·.1 == a) then continue
     let some tr := p.traits.find? (·.name == a.name) | continue
     let some interface := tr.logicalInterface | continue
-    let domain ← instantiatedUsing p (fun ty => modelUsing models ty p) tr a interface
+    let domain ← instantiatedWith (fun ty => modelUsing models ty p)
+      (RuntimeModel.snapshotTypeIn p snapshots) tr a interface
     domains := domains ++ [domain]
     models := models.map fun (n,t) => (n,shift t)
+    snapshots := snapshots.map fun (n,t) => (n,shift t)
     evidence := evidence.map (fun (a,t) => (a,shift t)) ++ [(a,.bound 0)]
-  return {models,evidence,domains}
+  return {models,snapshots,evidence,domains}
 
 /-- Preflight before any recursive evidence query, including calls from the
 source proof producer before ordinary core admission. No depth-limit semantics. -/
@@ -84,7 +120,7 @@ private def useWitness (depth : Nat) : WitnessRef → ProofKernel.Term
 /-- Build a checked let DAG. Repeated applications refer to an earlier binding;
 cloning a memoized tree would still expand a diamond exponentially. -/
 private partial def selectWitness (p : Program) (context : Generics.Scope)
-    (models : Models) (evidence : Evidence) (active : List TraitApplication)
+    (models snapshots : Models) (evidence : Evidence) (active : List TraitApplication)
     (application : TraitApplication) (state : WitnessState) : Except String (WitnessRef × WitnessState) := do
   if let some (_,term) := evidence.find? (·.1 == application) then return (.outer term,state)
   if let some (_,term) := state.memo.find? (·.1 == application) then return (term,state)
@@ -105,26 +141,35 @@ private partial def selectWitness (p : Program) (context : Generics.Scope)
     let some tr := p.traits.find? (·.name == bound.name) | continue
     if tr.logicalInterface.isNone then continue
     let applied := Generics.substApplication m.types m.indices bound
-    let (value,next) ← selectWitness p context models evidence (application::active) applied state
+    let (value,next) ← selectWitness p context models snapshots evidence (application::active) applied state
     state := next
     arguments := arguments ++ [value]
+  let some tr := p.traits.find? (·.name == application.name) | throw "unknown logical witness trait"
   let mut term := witness
   for parameter in d.parameters do
     let some ty := m.types.lookup parameter.name | throw "undetermined logical witness model parameter"
     term := .app term (shifted state.nodes.length (← modelUsing models ty p))
+  for parameter in implementationSnapshotParameters p tr d do
+    let some ty := m.types.lookup parameter.name | throw "undetermined logical witness snapshot parameter"
+    term := .app term (shifted state.nodes.length (← RuntimeModel.snapshotTypeIn p snapshots ty))
   term := (arguments.map (useWitness state.nodes.length)).foldl ProofKernel.Term.app term
   if d.parameters.isEmpty && arguments.isEmpty then return (.outer witness,state)
-  let some tr := p.traits.find? (·.name == application.name) | throw "unknown logical witness trait"
   let some interface := tr.logicalInterface | throw "logical witness has no interface"
-  let type ← instantiatedUsing p (fun ty => return shifted state.nodes.length (← modelUsing models ty p)) tr application interface
+  let type ← instantiatedWith (fun ty => return shifted state.nodes.length (← modelUsing models ty p))
+    (fun ty => return shifted state.nodes.length (← RuntimeModel.snapshotTypeIn p snapshots ty))
+    tr application interface
   let result := WitnessRef.node state.nodes.length
   return (result,{nodes := state.nodes ++ [{type,value := term}],memo := (application,result)::state.memo})
 
-def selected (p : Program) (context : Generics.Scope) (models : Models)
+def selectedIn (p : Program) (context : Generics.Scope) (models snapshots : Models)
     (evidence : Evidence) (application : TraitApplication) : Except String ProofKernel.Term := do
   validateQueries p
-  let (result,state) ← selectWitness p context models evidence [] application {}
+  let (result,state) ← selectWitness p context models snapshots evidence [] application {}
   return state.nodes.foldr (fun n body => .letE n.type n.value body) (useWitness state.nodes.length result)
+
+def selected (p : Program) (context : Generics.Scope) (models : Models)
+    (evidence : Evidence) (application : TraitApplication) : Except String ProofKernel.Term :=
+  selectedIn p context models [] evidence application
 
 def check (env : Lean.Environment) (p : Program) : Except String Unit := do
   for t in p.traits do
@@ -154,8 +199,9 @@ def check (env : Lean.Environment) (p : Program) : Except String Unit := do
     | some interface,some witness =>
       unless d.indices.isEmpty && d.equalities.isEmpty do
         throw "logical implementation witnesses with indices or associated equalities are not represented yet"
-      let binders ← scope p d.parameters d.bounds
-      let result ← instantiatedUsing p (fun ty => modelUsing binders.models ty p) t d.application interface
+      let binders ← scope p d.parameters d.bounds (implementationSnapshotParameters p t d)
+      let result ← instantiatedWith (fun ty => modelUsing binders.models ty p)
+        (RuntimeModel.snapshotTypeIn p binders.snapshots) t d.application interface
       let type := binders.domains.foldr ProofKernel.Term.pi result
       ProofKernel.check env {definitions := p.logicalDefinitions,term := witness,type}
 

@@ -1,0 +1,42 @@
+enum Boxed<T> { Item(T), None }
+enum Outer<T> { Packed(Boxed<T>), Empty }
+struct Ticket { n: u32 }
+
+fn update(x: &mut Outer<u32>, accept: bool) -> u32 {
+    match &mut x {
+        Outer::Packed(Boxed::Item(value)) if { value = 42u32; accept } => {
+            prove(value === 42);
+            value
+        },
+        Outer::Packed(Boxed::Item(current)) => {
+            prove(current === 42);
+            current
+        },
+        Outer::Packed(Boxed::None) => 0,
+        Outer::Empty => 0,
+    }
+}
+
+fn replace<T>(x: &mut Outer<T>, new: T) {
+    match &mut x {
+        Outer::Packed(Boxed::Item(value)) if { value = new; false } => {},
+        Outer::Packed(Boxed::Item(current)) => {},
+        Outer::Packed(Boxed::None) => { new; },
+        Outer::Empty => { new; },
+    };
+}
+
+fn main() -> u32 {
+    let mut fail = Outer::Packed(Boxed::Item(7u32));
+    let mut pass = Outer::Packed(Boxed::Item(9u32));
+    let first = update(&mut fail, false);
+    let second = update(&mut pass, true);
+    let mut ticket = Outer::Packed(Boxed::Item(Ticket { n: 7 }));
+    replace(&mut ticket, Ticket { n: 42 });
+    let restored = match &fail { Outer::Packed(Boxed::Item(value)) => value, _ => 0 };
+    match &ticket {
+        Outer::Packed(Boxed::Item(value)) =>
+            if first == 42 && second == 42 && restored == 42 { value.n } else { 0 },
+        _ => 0,
+    }
+}

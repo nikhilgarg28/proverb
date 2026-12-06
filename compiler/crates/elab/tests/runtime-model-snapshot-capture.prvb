@@ -1,0 +1,61 @@
+use std::logical::{Model as View, ModelOf};
+struct Lamp { lit: bool }
+struct Byte { n: u8 }
+impl View for Lamp { type M = bool; logic fn model(s: Snap<Self>) -> M { s.lit } }
+impl View for Byte { type M = bool; logic fn model(s: Snap<Self>) -> M { true } }
+
+enum Packet<T> { Full(T), Empty }
+fn pass<T>(value: T) -> T { value }
+fn replace<T>(target: &mut T, value: T) { target = value; }
+
+logic fn reflexivity<T: View>()
+    -> @(forall |s: Snap<T>| <T as View>::model(s) === <T as View>::model(s)) {
+    |s: Snap<T>| _
+}
+fn capture<T: View>(input: T, proof: @(forall |s: Snap<T>| <T as View>::model(s) === <T as View>::model(s))) -> T {
+    let before = snap!(input);
+    let value = input;
+    prove(model!(value) === <T as View>::model(before)) by proof(before);
+    value
+}
+logic fn model_identity<T: View>() -> @(forall |m: ModelOf<T>| m === m) {
+    |m: ModelOf<T>| _
+}
+fn capture_model<T: View>(input: T, proof: @(forall |m: ModelOf<T>| m === m)) -> T {
+    prove(model!(input) === model!(input)) by proof(model!(input));
+    input
+}
+fn capture_payload<T: View>(input: Packet<T>) -> Packet<T> {
+    match input {
+        Packet::Full(item) => {
+            let before = snap!(item);
+            prove(model!(item) === <T as View>::model(before));
+            let result = pass<T>(item);
+            let after = snap!(result);
+            prove(model!(result) === <T as View>::model(after));
+            Packet::Full(result)
+        },
+        Packet::Empty => input,
+    }
+}
+fn capture_final<T: View>(input: &mut T, replacement: T) {
+    let before = snap!(input);
+    prove(model!(input) === <T as View>::model(before));
+    replace<T>(&mut input, replacement);
+    let mut again = true;
+    while again {
+        let after = snap!(input);
+        prove(model!(input) === <T as View>::model(after));
+        again = false;
+    }
+}
+fn main() -> u32 {
+    let mut lamp = capture<Lamp>(Lamp { lit: false }, reflexivity<Lamp>());
+    capture_final<Lamp>(&mut lamp, Lamp { lit: true });
+    let byte = capture_model<Byte>(Byte { n: 42u8 }, model_identity<Byte>());
+    let packet = capture_payload<Byte>(Packet::Full(byte));
+    match packet {
+        Packet::Full(item) => if lamp.lit && item.n == 42u8 { 42 } else { 0 },
+        Packet::Empty => 0,
+    }
+}

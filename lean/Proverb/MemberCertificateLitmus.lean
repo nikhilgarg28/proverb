@@ -84,6 +84,59 @@ private def changePrivate (f : TypedPostcondition → TypedPostcondition) : Prog
   {p with impls := p.impls.map fun i => {i with members := i.members.map fun m =>
     {m with definition := {m.definition with typedPostcondition := m.definition.typedPostcondition.map f}}}}
 
+private def bodyOnlyProgram (fault : Nat) : Program :=
+  let nat := c "Nat"
+  let post : TypedPostcondition := {
+    models := [u32],bodyOnly := true
+    condition := if fault == 2 then predicate
+      else .lam (.sort 1) (.lam (.bound 0) (.lam (.bound 1) (c "True")))
+    requirement := if fault == 3 then some (.lam (.sort 1) (.lam (.bound 0) (c "True"))) else none
+    proof := if fault == 2 then certificate else .lam (.sort 1) (.lam nat (
+      if fault == 1 then .nat "7"
+      else if fault == 3 then .lam (c "True") (c "True.intro")
+      else c "True.intro"))}
+  let declared := {member with definition := {member.definition with typedPostcondition := none}}
+  let supplied := {implementation.members.head! with definition := {
+    implementation.members.head!.definition with typedPostcondition := some post}}
+  {program with
+    traits := [{traitDecl with members := [declared]}]
+    impls := [{implementation with members := [supplied]}]
+    genericFns := [{forward with definition := {forward.definition with typedPostcondition := none}}]}
+
+private def plainBodyOnlyProgram (pointer : Bool) : Program :=
+  let post : TypedPostcondition := {
+    bodyOnly := true
+    condition := .app (.lam (.sort 1) (.lam (.bound 0) (c "True"))) (c "Nat")
+    proof := c "True.intro"}
+  let checked : FnDecl := {
+    name := "checkLocally"
+    ret := u32
+    body := some (.ret (.nat 42) [])
+    typedPostcondition := some post}
+  let (steps,proof) := if pointer then
+    ([letv "callback" (.fnPtr [] u32) (.use (.fnAddr "checkLocally")),
+      letv "result" u32 (.callPtr (cp "callback") [])],none)
+    else ([letv "result" u32 (.call "checkLocally" [] [] [])],
+      some {post with proof := .lam (c "Nat") (c "True.intro")})
+  let main := mainFn u32 (steps ++ [.ret (mv "result") []])
+  {fns := [checked,{main with typedPostcondition := proof}]}
+
+private def bodyOnlyTests : List Test := [
+  {name := "a private body certificate leaves the trait contract absent",rule := "core.check.impl",
+    accept := true,run := some (.returned "42"),prog := bodyOnlyProgram 0},
+  {name := "a private body certificate still needs a checked proof",rule := "core.check.generic-logic",
+    accept := false,prog := bodyOnlyProgram 1},
+  {name := "a private body certificate cannot carry a guarantee",rule := "core.check.generic-logic",
+    accept := false,prog := bodyOnlyProgram 2},
+  {name := "a private body certificate cannot carry a requirement",rule := "core.check.generic-logic",
+    accept := false,prog := bodyOnlyProgram 3},
+  {name := "a private body certificate cannot hide the trait guarantee",rule := "core.check.impl",
+    accept := false,prog := changed fun f => {f with typedPostcondition := f.typedPostcondition.map fun p => {p with bodyOnly := true}}},
+  {name := "a private body certificate contributes no fact to a direct caller",rule := "core.check.generic-logic",
+    accept := true,run := some (.returned "42"),prog := plainBodyOnlyProgram false},
+  {name := "a private body certificate preserves function address eligibility",rule := "core.check.fn-address",
+    accept := true,run := some (.returned "42"),prog := plainBodyOnlyProgram true}]
+
 private def dependentPrivateProgram : Program :=
   let eq (model x : LTerm) := apps (.constant "Eq" [1]) [model,x,x]
   let family : LTerm := .lam (.sort 1) (apps (.constant "PSigma" [1,0]) [c "Bool",
@@ -162,13 +215,15 @@ def tests : List Test := [
     prog := {traits := [{traitDecl with members := [{member with definition := {member.definition with body := some (.ret (mv "x") []),typedPostcondition := member.definition.typedPostcondition.map fun p => {p with proof := c "True.intro"}}}]}]}},
   {name := "an unused implementation cannot forge its typed certificate",rule := "core.check.generic-logic",accept := false,
     prog := {changed (fun f => {f with typedPostcondition := f.typedPostcondition.map fun p => {p with proof := c "True.intro"}}) with genericFns := [],fns := []}}
-]
+] ++ bodyOnlyTests
 
 /-- Vary the enclosing model telescope while retaining a selected generic
 member call; planted mutations still require the correct declared predicate. -/
 def generated (seed : Nat) : Program × Bool := Id.run do
   let some test := tests[seed % tests.length]? | return (program,true)
   if test.name.startsWith "private generic certificate" then
+    return (test.prog,test.accept)
+  if test.name.startsWith "a private body certificate" then
     return (test.prog,test.accept)
   if test.name == "member certificate binders retain Self trait and renamed method parameters" then
     return (test.prog,test.accept)
