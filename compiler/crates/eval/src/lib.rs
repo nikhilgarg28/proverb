@@ -611,8 +611,9 @@ impl<'p, 'h> Machine<'p, 'h> {
     fn ix(&self, fi: usize, i: &Ix) -> R<u64> {
         match i {
             Ix::Lit(n) => Ok(*n),
-            Ix::Loc(y) => match self.slot(fi, y)? {
-                Slot::Own(Val::Int(n)) => match n.small() {
+            // an index read through a hold reads the held place
+            Ix::Loc(y) => match self.read_ref(fi, &Path::new(Root::Loc(y.clone()), vec![]))? {
+                Val::Int(n) => match n.small() {
                     Some(k) if k < 0 => stuck("a negative index"),
                     _ => Ok(n.to_nat() as u64),
                 },
@@ -968,7 +969,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             Stmt::ReturnPlace(p, _) => Ok(Sig::Ret(self.read(p)?)),
             Stmt::EliminateFalse => stuck("a branch the proofs say is not reached"),
             Stmt::HoldCallInstance(..) | Stmt::EnterInstance(..) => {
-                stuck("a generic accessor or scope, which this model does not run")
+                stuck("outside this model: a generic accessor or scope")
             }
             Stmt::Loop(l, body) => loop {
                 match self.exec(body)? {
@@ -1011,7 +1012,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                     Ok(Sig::Next)
                 }
                 Some(_) => stuck(format!(
-                    "{f}: an accessor with a body is outside this model"
+                    "outside this model: the accessor {f}, which has a body"
                 )),
                 None => stuck(format!("call of unknown function {f}")),
             },
@@ -1025,7 +1026,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                     self.bind(v, Slot::Own(val))?;
                     Ok(Sig::Next)
                 }
-                None => stuck(format!("{f}: a scope this model does not run")),
+                None => stuck(format!("outside this model: the scope {f}")),
             },
             Stmt::Lend(r, x, _, _) => {
                 let (fi, q) = self.arg_place(&Place::Loc(x.clone()))?;

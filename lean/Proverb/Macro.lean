@@ -95,18 +95,24 @@ def rStmt : Stmt → Stmt
   | .destruct x => .destruct (f x)
   | .pack x => .pack (f x)
   | .caseE o as => .caseE (rOp f o) (rArms as)
+  | .casePlace m p as => .casePlace m (rPlace f p) (rArms as)
   | .loop l b => .loop (f l) (rStmt b)
   | .brk l => .brk (f l)
   | .cont l => .cont (f l)
   | .ret o gs => .ret (rOp f o) (gs.map f)
+  | .returnPlace p gs => .returnPlace (rPlace f p) (gs.map f)
   | .abort => .abort
+  | .eliminateFalse => .eliminateFalse
   | .end_ x => .end_ (f x)
   | .drop p => .drop (rPlace f p)
   | .let_ h p => .let_ (f h) (rTerm f p)
   | .hold x m p => .hold (f x) m (rPlace f p)
   | .holdCall x g as ls bs => .holdCall (f x) g (as.map (rArg f)) (ls.map (rLArg f)) (bs.map f)
+  | .holdCallInstance x g as ls bs =>
+    .holdCallInstance (f x) g (as.map (rArg f)) (ls.map (rLArg f)) (bs.map f)
   | .release x => .release (f x)
   | .enter v g x bs => .enter (f v) g (f x) (bs.map f)
+  | .enterInstance v g h x bs => .enterInstance (f v) g h (f x) (bs.map f)
 def rArms : Arms → Arms
   | .nil => .nil
   | .cons v bs s rest => .cons v (bs.map f) (rStmt s) (rArms rest)
@@ -125,12 +131,12 @@ def declared : Stmt → List String
   | .var x _ => [x]
   | .assign _ (.call _ _ _ bs) | .assign _ (.instance _ _ _ bs) => bs
   | .step _ _ bs => bs
-  | .caseE _ as => declaredArms as
+  | .caseE _ as | .casePlace _ _ as => declaredArms as
   | .loop l b => l :: declared b
   | .let_ h _ => [h]
   | .hold x _ _ => [x]
-  | .holdCall x _ _ _ bs => x :: bs
-  | .enter v _ _ bs => v :: bs
+  | .holdCall x _ _ _ bs | .holdCallInstance x _ _ _ bs => x :: bs
+  | .enter v _ _ bs | .enterInstance v _ _ _ bs => v :: bs
   | _ => []
 def declaredArms : Arms → List String
   | .nil => []
@@ -144,11 +150,14 @@ def touches (caller : List String) : Stmt → List String
   | .seq a b => touches caller a ++ touches caller b
   | .assign p r => (if caller.contains p.root then [p.root] else []) ++ rvalTouches r
   | .caseE o as => opTouches o ++ touchesArms caller as
+  | .casePlace _ p as =>
+      (if caller.contains p.root then [p.root] else []) ++ touchesArms caller as
   | .loop _ b => touches caller b
-  | .hold _ _ p | .drop p | .take _ p | .put p _ =>
+  | .hold _ _ p | .drop p | .take _ p | .put p _ | .returnPlace p _ =>
       if caller.contains p.root then [p.root] else []
   | .end_ x | .unpack x | .destruct x | .pack x => if caller.contains x then [x] else []
-  | .holdCall _ _ as _ _ => as.flatMap argTouches
+  | .holdCall _ _ as _ _ | .holdCallInstance _ _ as _ _ => as.flatMap argTouches
+  | .enter _ _ x _ | .enterInstance _ _ _ x _ => if caller.contains x then [x] else []
   | _ => []
   where
     opTouches : Operand → List String
@@ -227,9 +236,9 @@ def placements : TStmt → (guarded : Bool := false) → List (Nat × Bool)
 mutual
 def exits (labels : List String) : Stmt → Bool
   | .seq a b => exits labels a || exits labels b
-  | .caseE _ as => exitsArms labels as
+  | .caseE _ as | .casePlace _ _ as => exitsArms labels as
   | .loop l b => exits (l :: labels) b
-  | .ret _ _ | .abort => true
+  | .ret _ _ | .returnPlace _ _ | .abort | .eliminateFalse => true
   | .brk l | .cont l => !labels.contains l
   | _ => false
 def exitsArms (labels : List String) : Arms → Bool
