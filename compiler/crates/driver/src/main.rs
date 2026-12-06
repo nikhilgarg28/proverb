@@ -5,6 +5,7 @@ mod dependency_trust;
 mod feature_report;
 mod link_delta;
 mod manifest;
+mod native_inputs;
 mod package_graph;
 mod pipeline;
 mod testing;

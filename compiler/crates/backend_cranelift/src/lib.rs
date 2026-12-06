@@ -97,7 +97,7 @@ struct Imports {
 }
 struct Shared<'a> {
     p: &'a Program,
-    type_ids: HashMap<&'a Type, TypeId>,
+    type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     functions: &'a [Option<Decl>],
     addresses: &'a [Option<Decl>],
@@ -124,7 +124,7 @@ pub fn emit(p: &Program, options: &Options, native: &NativeOptions) -> Result<Ou
     emit_prepared(&Prepared::new(p, options)?, native)
 }
 pub fn emit_prepared(prepared: &Prepared<'_>, native: &NativeOptions) -> Result<Output> {
-    emit_impl(prepared, native, None, None, None)
+    emit_impl(&NativeProgram::new(prepared, native)?, None, None, None)
 }
 pub fn emit_executable_prepared(
     prepared: &Prepared<'_>,
@@ -132,7 +132,12 @@ pub fn emit_executable_prepared(
     entry: proverb_codegen::Entry<'_>,
 ) -> Result<Output> {
     entry.check_program(prepared.program())?;
-    emit_impl(prepared, native, Some(entry.function()), None, None)
+    emit_impl(
+        &NativeProgram::new(prepared, native)?,
+        Some(entry.function()),
+        None,
+        None,
+    )
 }
 
 pub fn emit_cached(
@@ -145,8 +150,7 @@ pub fn emit_cached(
         entry.check_program(prepared.program())?;
     }
     emit_impl(
-        prepared,
-        native,
+        &NativeProgram::new(prepared, native)?,
         entry.map(|e| e.function()),
         Some(cache),
         None,
@@ -185,26 +189,72 @@ pub fn emit_part(
     part: ObjectPart<'_>,
     cache: Option<&dyn FunctionCache>,
 ) -> Result<Output> {
-    if let Some(entry) = entry {
-        entry.check_program(prepared.program())?;
-    }
-    emit_impl(
-        prepared,
-        native,
-        entry.map(|e| e.function()),
-        cache,
-        Some(part),
-    )
+    NativeProgram::new(prepared, native)?.emit_part(entry, part, cache)
 }
+
+/// Preparation shared by all object partitions for one verified program.
+pub struct NativeProgram<'a, 'p> {
+    prepared: &'a Prepared<'p>,
+    native: &'a NativeOptions,
+    isa: Arc<dyn cranelift_codegen::isa::TargetIsa>,
+    layouts: Vec<Layout>,
+    type_ids: HashMap<&'p Type, TypeId>,
+}
+
+impl<'a, 'p> NativeProgram<'a, 'p> {
+    pub fn new(prepared: &'a Prepared<'p>, native: &'a NativeOptions) -> Result<Self> {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return Err("the Cranelift prototype supports Linux x86-64 hosts only; use the C backend on this host".into());
+        }
+        let p = prepared.program();
+        if p.target
+            .is_some_and(|t| t != proverb_target::Target::host())
+        {
+            return Err("core target assumptions do not match the native backend; use C emission with a matching target toolchain".into());
+        }
+        Ok(Self {
+            prepared,
+            native,
+            layouts: layout::layouts(p)?,
+            isa: native_isa(native)?,
+            type_ids: p
+                .types
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (t, TypeId(i)))
+                .collect(),
+        })
+    }
+
+    pub fn object_context(&self) -> String {
+        isa_context(self.isa.as_ref())
+    }
+
+    pub fn emit_part(
+        &self,
+        entry: Option<proverb_codegen::Entry<'_>>,
+        part: ObjectPart<'_>,
+        cache: Option<&dyn FunctionCache>,
+    ) -> Result<Output> {
+        if let Some(entry) = entry {
+            entry.check_program(self.prepared.program())?;
+        }
+        emit_impl(self, entry.map(|e| e.function()), cache, Some(part))
+    }
+}
+
 /// Code bytes are reusable only when the effective ISA and settings agree.
 pub fn object_context(native: &NativeOptions) -> Result<String> {
-    let isa = native_isa(native)?;
+    Ok(isa_context(native_isa(native)?.as_ref()))
+}
+
+fn isa_context(isa: &dyn cranelift_codegen::isa::TargetIsa) -> String {
     use std::fmt::Write;
     let mut identity = format!("{}\n{}\n", isa.triple(), isa.flags());
     for flag in isa.isa_flags() {
         writeln!(identity, "{flag}").unwrap();
     }
-    Ok(identity)
+    identity
 }
 
 /// Emit a pointer table and its length for a separate native launcher.
@@ -361,24 +411,17 @@ fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::
 }
 
 fn emit_impl(
-    prepared: &Prepared<'_>,
-    native: &NativeOptions,
+    program: &NativeProgram<'_, '_>,
     entry: Option<usize>,
     cache: Option<&dyn FunctionCache>,
     part: Option<ObjectPart<'_>>,
 ) -> Result<Output> {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        return Err("the Cranelift prototype supports Linux x86-64 hosts only; use the C backend on this host".into());
-    }
     let started = Instant::now();
+    let prepared = program.prepared;
+    let native = program.native;
     let p = prepared.program();
-    if p.target
-        .is_some_and(|t| t != proverb_target::Target::host())
-    {
-        return Err("core target assumptions do not match the native backend; use C emission with a matching target toolchain".into());
-    }
-    let layouts = layout::layouts(p)?;
-    let isa = native_isa(native)?;
+    let layouts = program.layouts.as_slice();
+    let isa = program.isa.clone();
     let target = isa.triple().to_string();
     let stable_symbols = cfg!(all(target_os = "linux", target_arch = "x86_64"))
         && part.is_some()
@@ -472,7 +515,7 @@ fn emit_impl(
                 Linkage::Export(name) => (name.clone(), NativeLinkage::Export),
                 _ => (format!("pv_c{id}"), NativeLinkage::Local),
             };
-            let decl = declare(&mut module, &name, Abi::c(p, f, &layouts)?, linkage)?;
+            let decl = declare(&mut module, &name, Abi::c(p, f, layouts)?, linkage)?;
             jobs.push(Job {
                 decl,
                 kind: Kind::Export(id),
@@ -540,7 +583,7 @@ fn emit_impl(
                 declare(
                     &mut module,
                     name,
-                    Abi::c(p, f, &layouts)?,
+                    Abi::c(p, f, layouts)?,
                     NativeLinkage::Import,
                 )?,
             );
@@ -612,13 +655,8 @@ fn emit_impl(
     }
     let shared = Shared {
         p,
-        type_ids: p
-            .types
-            .iter()
-            .enumerate()
-            .map(|(i, t)| (t, TypeId(i)))
-            .collect(),
-        layouts: &layouts,
+        type_ids: &program.type_ids,
+        layouts,
         functions: &functions,
         addresses: &addresses,
         imports: &imports,

@@ -723,7 +723,9 @@ pub(crate) fn cranelift_objects(
     if !statics.is_empty() || groups.is_empty() {
         groups.entry(GENERATED).or_default();
     }
-    let isa = proverb_backend_cranelift::object_context(native).map_err(backend_error)?;
+    let backend =
+        proverb_backend_cranelift::NativeProgram::new(prepared, native).map_err(backend_error)?;
+    let isa = backend.object_context();
     let mut context = blake3::Hasher::new();
     // Internal symbol IDs and the layouts of imported functions and statics
     // are part of the object ABI. Other modules' bodies are independent.
@@ -733,9 +735,6 @@ pub(crate) fn cranelift_objects(
             "module-object",
             isa,
             program.target,
-            &program.types,
-            &program.structs,
-            &program.enums,
             program
                 .statics
                 .iter()
@@ -744,6 +743,7 @@ pub(crate) fn cranelift_objects(
                 .collect::<Vec<_>>(),
         ),
     );
+    let layouts = crate::native_inputs::LayoutInputs::new(program, &mut context);
     let signatures: Vec<_> = program
         .functions
         .iter()
@@ -794,6 +794,7 @@ pub(crate) fn cranelift_objects(
         let entry = entry.filter(|e| functions.contains(&e.function()));
         let mut key = context.clone();
         let imports = part.referenced_functions(program);
+        layouts.record_part(&mut key, &functions, &imports);
         // Cranelift declares this ordered subset consecutively. Dev objects
         // use stable symbol names, so unrelated global ordinals are invisible.
         // Release and private C wrappers still embed program function IDs.
@@ -843,7 +844,8 @@ pub(crate) fn cranelift_objects(
         }
         let key = key.finalize();
         let check_object = |bytes: &[u8]| -> Result<()> {
-            let fresh = proverb_backend_cranelift::emit_part(prepared, native, entry, part, None)
+            let fresh = backend
+                .emit_part(entry, part, None)
                 .map_err(backend_error)?;
             if fresh.object != bytes {
                 return Err(backend_error(format!(
@@ -863,16 +865,15 @@ pub(crate) fn cranelift_objects(
             return Ok((path, true, 0, 0, timings, None));
         }
         let stencils = cache.map(|cache| NativeStencils { cache, module });
-        let output = proverb_backend_cranelift::emit_part(
-            prepared,
-            native,
-            entry,
-            part,
-            stencils
-                .as_ref()
-                .map(|s| s as &dyn proverb_backend_cranelift::FunctionCache),
-        )
-        .map_err(backend_error)?;
+        let output = backend
+            .emit_part(
+                entry,
+                part,
+                stencils
+                    .as_ref()
+                    .map(|s| s as &dyn proverb_backend_cranelift::FunctionCache),
+            )
+            .map_err(backend_error)?;
         timings.add("codegen-cranelift", output.lower_compile_ms);
         timings.work("native-lower-work", output.lower_work_ms);
         timings.work("native-compile-work", output.compile_work_ms);

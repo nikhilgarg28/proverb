@@ -16,6 +16,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Keep package-qualified core names stable across unrelated dependency insertion and nested function symbols stable across checkout paths and insertion of differently named siblings. Verify cold and warm binaries.
 - [ ] W1: share stable crate/module/item identities across types, elaboration, core and native caches, with insertion and anonymous-item tests.
 - [x] Key native objects on their actual imported function signatures, include function-address uses and verify private and cross-module ABI edits against fresh code generation.
+- [x] Reuse native objects across unused aggregate additions. Invalidate nested layout users across module boundaries and share validated layouts across native partitions.
 - [ ] W2: record positive and negative queries, trait/impl selection, embedded lowerings, opened proof definitions, referenced core declarations and external ABI dependencies.
 - [x] Version clean parse trees by parser and codec sources, toolchain and Cargo configuration. Replacing the driver keeps parsed artifacts; changing parser code changes its revision. Unqualified compiler flags and wrappers use the whole-tool identity.
 - [ ] W11a: version each stage by its implementing crates, schema, toolchain and dependencies. Change one implementing crate and verify only that stage and affected consumers miss.

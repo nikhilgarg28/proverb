@@ -2010,6 +2010,11 @@ fn native_objects_observe_only_referenced_function_signatures() {
         "fn earlier() {} fn helper(x: u32) -> u32 { x } pub fn value(x: u32) -> u32 { helper(x) }",
     );
     assert_reuse(&build(), "native-object", 2, 1);
+    w.write(
+        "src/right.prvb",
+        "pub fn other() -> u32 { 7u32 } struct Extra { c: u32 }",
+    );
+    assert_reuse(&build(), "native-object", 3, 0);
 }
 
 #[test]
