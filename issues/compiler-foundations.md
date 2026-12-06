@@ -831,3 +831,13 @@ implementations by the applied receiver. For example, `PartialEq` for
 ordering only on its matching receiver. This filter handles the ordinary
 type arguments represented by coherence. Checking every instantiated
 prerequisite and executing the selected comparison remain open.
+
+For a nominal comparison implementation with ordinary type parameters, both
+frontends now instantiate its inline bounds at the actual receiver after
+type inference. A bound can come from the caller, a concrete implementation,
+or component-wise comparison evidence. The operators fixture distinguishes
+an absent implementation, the wrong trait argument, missing Copy or Discard,
+and partial versus total comparison on floats nested inside aggregates.
+Explicit where clauses and logical-index obligations in comparison selection
+still need representation. These source checks do not yet dispatch the
+selected comparison or establish the implementation's model laws in Core.

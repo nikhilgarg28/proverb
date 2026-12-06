@@ -771,6 +771,50 @@ pub(crate) fn normalize(
     decode(store, sigs, &result, trait_scope)
 }
 
+/// Recover ordinary implementation arguments from this receiver, without
+/// trying to validate unrelated implementations of the comparison trait.
+pub(crate) fn comparison_arguments(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut impl Store,
+    scope: &FnSig,
+    implementation: &crate::items::ImplSig,
+    receiver: Ty,
+) -> Result<Option<Vec<Ty>>> {
+    let node = reader.tree(implementation.file).node(implementation.node);
+    if node.child(K::WhereClause).is_some()
+        || implementation
+            .generics
+            .iter()
+            .any(|p| p.kind != GenericKind::Type)
+        || implementation.interface_args.as_deref() != Some(&[])
+    {
+        return Err("unrepresented comparison implementation prerequisites".into());
+    }
+    let caller_trait = scope.trait_owner.is_some();
+    let mut b = Builder::new(reader, sigs, &*store);
+    let head = b.encode(implementation.self_ty, false)?;
+    let actual = b.encode(receiver, caller_trait)?;
+    let ps = parameters(&implementation.generics, false)?;
+    let Some(matched) = matching::match_receiver(&head, &actual, &ps, &[]) else {
+        return Ok(None);
+    };
+    if !matched.constraints.is_empty() {
+        return Err("unrepresented comparison index obligations".into());
+    }
+    ps.iter()
+        .map(|p| {
+            let argument = matched
+                .substitution
+                .types
+                .get(&p.name)
+                .ok_or("undetermined comparison parameter")?;
+            decode(store, sigs, argument, caller_trait)
+        })
+        .collect::<Result<_>>()
+        .map(Some)
+}
+
 /// Only missing evidence permits trying the owning iteration protocol. The
 /// conversion and its iterator reuse the same checked declaration environment.
 pub(crate) fn iteration_item(
@@ -996,7 +1040,6 @@ pub(crate) fn call_requirements(
     if actual.len() != callee.generics.len() {
         return Err("unresolved generic argument count".into());
     }
-    let mut b = Builder::new(reader, sigs, store);
     if reader
         .tree(callee.file)
         .node(callee.node)
@@ -1005,13 +1048,38 @@ pub(crate) fn call_requirements(
     {
         return Err("unrepresented function prerequisites".into());
     }
-    b.generic_bounds(callee.file, &callee.generics)?;
+    parameter_requirements(
+        reader,
+        sigs,
+        store,
+        scope,
+        (callee.file, &callee.generics),
+        actual,
+        required,
+    )
+}
+
+/// Applies to both a selected function and a selected operator implementation.
+pub(crate) fn parameter_requirements(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    scope: &FnSig,
+    (file, generics): (FileId, &[Generic]),
+    actual: &[Ty],
+    required: &[TraitApplication],
+) -> Result<CallEvidence> {
+    if actual.is_empty() && generics.is_empty() && required.is_empty() {
+        return Ok(CallEvidence::Satisfied(Vec::new()));
+    }
+    let mut b = Builder::new(reader, sigs, store);
+    b.generic_bounds(file, generics)?;
     let trait_scope = scope.trait_owner.is_some();
     // Well-formedness and classes of a bare parameter depend only on the
     // parameter declaration. A class-only call needs no implementation graph.
     let parameter_classes_only = required.is_empty()
         && !actual.is_empty()
-        && callee.generics.iter().all(|p| p.kind == GenericKind::Type)
+        && generics.iter().all(|p| p.kind == GenericKind::Type)
         && actual
             .iter()
             .all(|t| matches!(store.kind(*t), Kind::Param(_)));
@@ -1023,7 +1091,7 @@ pub(crate) fn call_requirements(
     let context = b.function_scope(scope, bounds)?;
     let args = actual
         .iter()
-        .zip(&callee.generics)
+        .zip(generics)
         .enumerate()
         .filter(|(_, (_, p))| p.kind == GenericKind::Type)
         .map(|(i, (t, p))| Ok((i, b.encode(*t, trait_scope)?, p)))

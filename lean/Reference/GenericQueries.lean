@@ -604,6 +604,7 @@ Only a completely validated component can return a negative requirement verdict.
 def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (arguments : List (Ty × Bool × Bool)) (required : Array TraitApplication) :
     Except String (Option RequirementFailure) := do
+  if arguments.isEmpty && required.isEmpty then return none
   let inputs := arguments.map (·.1)
   -- A bare parameter's Copy and Discard evidence resides in its declaration.
   -- No concrete instance is consulted by wellFormed or classes for this query.
@@ -618,6 +619,33 @@ def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitAppli
   for (goal,i) in goals.zipIdx do
     if !(Proverb.Generics.evidence program s goal).isOk then return some (.bound i)
   return none
+
+/-- Instantiate this implementation's prerequisites in the caller's scope.
+The receiver match alone is insufficient evidence for any bound. -/
+def comparisonPrerequisites (w : World) (scope : TyScope) (candidate : TraitInstance) (receiver : Ty) :
+    Except String (List (Ty × Bool × Bool) × Array TraitApplication) := do
+  if (w.files[candidate.file]!.src.child candidate.node "WhereClause").isSome ||
+      !candidate.application.arguments.isEmpty || hasLogicalIndices w receiver then
+    throw "unrepresented comparison implementation prerequisites"
+  let sc : TyScope := {
+    file := candidate.file, generics := candidate.generics
+    selfTy := some candidate.application.receiver, traitContext := some candidate.application}
+  discard <| (genericBounds w sc false).run {}
+  let ps ← parameters w candidate.file candidate.generics
+  let traitScope := scope.traitContext.any (fun a => a.receiver == .param 0 &&
+    scope.generics[0]?.any (·.name == "Self"))
+  let (head,_) ← (encode false candidate.application.receiver).run {}
+  let (actual,_) ← (encode traitScope receiver).run {}
+  let some m := Proverb.Generics.matchType (ps.map (·.name)) [] head actual {} |
+    throw "receiver does not match"
+  if !m.equalities.isEmpty then throw "unrepresented comparison index obligations"
+  let args ← ps.mapM fun p => do
+    let some t := m.types.lookup p.name | throw "undetermined comparison parameter"
+    decode traitScope t
+  let subst := args.toArray
+  let required := (boundsOf w sc).map fun b => {b with
+    receiver := b.receiver.subst subst, arguments := b.arguments.map (·.subst subst)}
+  return ((args.zip ps).map (fun (t,p) => (t,p.copy,p.discard)), required)
 
 def callRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (callee : FnSig) (actual : Array Ty) : Except String (Option RequirementFailure) := do

@@ -240,6 +240,8 @@ struct Fcx<'c, 'r> {
     /// integer literals to hold to their type's range: where, the type,
     /// the value with its sign
     literals: Vec<(Span, Ty, Option<u128>, bool)>,
+    /// Compare the inferred receiver once all numeric defaults and later uses are known.
+    comparisons: Vec<(Span, Ty)>,
     /// negations to hold to signed types
     negations: Vec<(Span, Ty)>,
     /// the expression about to be checked is the function's result: the
@@ -376,6 +378,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         loops: Vec::new(),
         diags: Vec::new(),
         literals: Vec::new(),
+        comparisons: Vec::new(),
         negations: Vec::new(),
         result: false,
         exprs: Vec::new(),
@@ -964,6 +967,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                 }
                 self.report(d);
+            }
+        }
+        for (span, ty) in std::mem::take(&mut self.comparisons) {
+            let op = &self.text[span.start as usize..span.end as usize];
+            let ordered = !matches!(op, "==" | "!=");
+            if !self.comparable(ty, ordered) {
+                let what = if ordered {
+                    "ordering is defined on numbers and characters, and on types that implement `PartialOrd`"
+                } else {
+                    "equality is defined on primitive types, and on types that implement `PartialEq`"
+                };
+                self.no_operator(op, span, ty, what);
             }
         }
         for (span, ty) in std::mem::take(&mut self.negations) {
@@ -3969,66 +3984,131 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// Filter comparison candidates by their resolved trait and applied receiver.
-    fn comparison_impl(&mut self, adt: ItemId, actual: Ty, interfaces: &[&str]) -> bool {
+    fn comparison_impl(
+        &mut self,
+        adt: ItemId,
+        actual: Ty,
+        interfaces: &[&str],
+        component_rule: bool,
+    ) -> bool {
         let actual = self.zonk(actual);
         let sigs = self.cx.sigs;
         let world = &self.cx.reader.resolved.world;
         sigs.impls_of.get(&adt).into_iter().flatten().any(|id| {
             let implementation = &sigs.impls[id.0 as usize];
-            matches!(&implementation.interface, Some((Def::Item(tr), _))
-                if interfaces.iter().any(|name| world.is_std_item(*tr, "cmp", name)))
-                && crate::coherence::receiver_may_match(
+            let Some((Def::Item(tr), _)) = &implementation.interface else {
+                return false;
+            };
+            if !interfaces
+                .iter()
+                .any(|name| world.is_std_item(*tr, "cmp", name))
+            {
+                return false;
+            }
+            // T1/T2 specify component-wise availability for the two std enums.
+            if component_rule {
+                return crate::coherence::receiver_may_match(
                     sigs,
                     &self.tys,
                     implementation.self_ty,
                     actual,
-                )
+                );
+            }
+            let Ok(Some(arguments)) = crate::queries::comparison_arguments(
+                &self.cx.reader,
+                sigs,
+                &mut self.tys,
+                self.f,
+                implementation,
+                actual,
+            ) else {
+                return false;
+            };
+            let mut required = Vec::new();
+            for bound in &implementation.bounds {
+                let goal = TraitApplication {
+                    interface: bound.interface,
+                    receiver: self.tys.subst(bound.receiver, &arguments),
+                    arguments: bound
+                        .arguments
+                        .iter()
+                        .map(|t| self.tys.subst(*t, &arguments))
+                        .collect(),
+                };
+                if self.available_method_bounds(goal.receiver).contains(&goal) {
+                    continue;
+                }
+                // Inline bounds apply to an ordinary parameter matched inside
+                // the nominal receiver. Recursing on it inspects a proper subterm.
+                if let Some(name) = ["Eq", "PartialEq", "Ord", "PartialOrd"]
+                    .into_iter()
+                    .find(|name| world.is_std_item(goal.interface, "cmp", name))
+                {
+                    if !goal.arguments.is_empty() || !self.comparable_as(goal.receiver, &[name]) {
+                        return false;
+                    }
+                } else {
+                    required.push(goal);
+                }
+            }
+            matches!(
+                crate::queries::parameter_requirements(
+                    &self.cx.reader,
+                    sigs,
+                    &self.tys,
+                    self.f,
+                    (implementation.file, &implementation.generics),
+                    &arguments,
+                    &required
+                ),
+                Ok(crate::queries::CallEvidence::Satisfied(_))
+            )
         })
     }
 
     fn comparable(&mut self, t: Ty, ordered: bool) -> bool {
+        let interfaces = if ordered {
+            ["PartialOrd", "Ord"]
+        } else {
+            ["PartialEq", "Eq"]
+        };
+        self.comparable_as(t, &interfaces)
+    }
+
+    fn comparable_as(&mut self, t: Ty, interfaces: &[&str]) -> bool {
         match self.kind(t) {
-            Kind::Int(_) | Kind::Float(_) | Kind::Char => true,
-            Kind::Bool => true,
-            Kind::Str => !ordered,
+            Kind::Int(_) | Kind::Char | Kind::Bool => true,
+            Kind::Float(_) => interfaces
+                .iter()
+                .any(|n| matches!(*n, "PartialEq" | "PartialOrd")),
+            Kind::Str => interfaces.iter().any(|n| matches!(*n, "PartialEq" | "Eq")),
             Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) => true,
             Kind::Std(Std::Ptr, _) => true,
             Kind::Param(_) | Kind::Associated(..) => {
-                let names = if ordered {
-                    ["PartialOrd", "Ord"]
-                } else {
-                    ["PartialEq", "Eq"]
-                };
                 let bounds = self.available_method_bounds(t);
                 let world = &self.cx.reader.resolved.world;
                 bounds.iter().any(|b| {
-                    names
+                    interfaces
                         .iter()
                         .any(|n| world.is_std_item(b.interface, "cmp", n))
                 })
             }
             Kind::ScopedIndex(..) => false,
-            Kind::Tuple(l) => {
-                (0..self.tys.list(l).len()).all(|i| self.comparable(self.tys.at(l, i), ordered))
-            }
+            Kind::Tuple(l) => (0..self.tys.list(l).len())
+                .all(|i| self.comparable_as(self.tys.at(l, i), interfaces)),
             Kind::Adt(id, args) => {
                 let world = &self.cx.reader.resolved.world;
                 let standard_aggregate = world.is_std_item(id, "option", "Option")
                     || world.is_std_item(id, "result", "Result");
                 if standard_aggregate
                     && !(0..self.tys.list(args).len())
-                        .all(|i| self.comparable(self.tys.at(args, i), ordered))
+                        .all(|i| self.comparable_as(self.tys.at(args, i), interfaces))
                 {
                     return false;
                 }
-                if ordered {
-                    self.comparison_impl(id, t, &["PartialOrd", "Ord"])
-                } else {
-                    self.comparison_impl(id, t, &["PartialEq", "Eq"])
-                }
+                self.comparison_impl(id, t, interfaces, standard_aggregate)
             }
-            Kind::Array(t, _) | Kind::Slice(t) => self.comparable(t, ordered),
+            Kind::Array(t, _) | Kind::Slice(t) => self.comparable_as(t, interfaces),
         }
     }
 
@@ -4103,15 +4183,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     why: self.why(l.span(), Reason::Said("the other operand")),
                 };
                 self.check(r, Some(&exp));
-                let ordered = !matches!(op.as_str(), "==" | "!=");
-                if !self.comparable(lt, ordered) {
-                    let what = if ordered {
-                        "ordering is defined on numbers and characters, and on types that implement `PartialOrd`"
-                    } else {
-                        "equality is defined on primitive types, and on types that implement `PartialEq`"
-                    };
-                    self.no_operator(&op, span, lt, what);
-                }
+                self.comparisons.push((span, lt));
                 self.bool()
             }
             "===" | "!==" | "==>" | "<==>" => {

@@ -170,3 +170,84 @@ error[P0206]: `>=` is not defined for `Wrapper<bool>`
    = ordering is defined on numbers and characters, and on types that implement `PartialOrd`
 help: implement `PartialOrd` for `Wrapper`
 
+error[P0206]: `==` is not defined for `Conditional<Missing>`
+  --> app/main.prvb:66:83
+   |
+66 | fn concrete_missing(a: Conditional<Missing>, b: Conditional<Missing>) -> bool { a == b }
+   |                                                                                   ^^ `==` on `Conditional<Missing>`
+   |
+   = equality is defined on primitive types, and on types that implement `PartialEq`
+help: implement `PartialEq` for `Conditional`
+
+error[P0206]: `!=` is not defined for `Conditional<T>`
+  --> app/main.prvb:68:65
+   |
+68 | fn missing<T>(a: Conditional<T>, b: Conditional<T>) -> bool { a != b }
+   |                                                                 ^^ `!=` on `Conditional<T>`
+   |
+   = equality is defined on primitive types, and on types that implement `PartialEq`
+help: implement `PartialEq` for `Conditional`
+
+error[P0206]: `==` is not defined for `NeedsCopy<Good>`
+  --> app/main.prvb:74:66
+   |
+74 | fn move_only(a: NeedsCopy<Good>, b: NeedsCopy<Good>) -> bool { a == b }
+   |                                                                  ^^ `==` on `NeedsCopy<Good>`
+   |
+   = equality is defined on primitive types, and on types that implement `PartialEq`
+help: implement `PartialEq` for `NeedsCopy`
+
+error[P0206]: `==` is not defined for `Conversion<Good, u32>`
+  --> app/main.prvb:83:77
+   |
+83 | fn wrong_args(a: Conversion<Good,u32>, b: Conversion<Good,u32>) -> bool { a == b }
+   |                                                                             ^^ `==` on `Conversion<Good, u32>`
+   |
+   = equality is defined on primitive types, and on types that implement `PartialEq`
+help: implement `PartialEq` for `Conversion`
+
+error[P0206]: `!=` is not defined for `OnEquality<Missing>`
+  --> app/main.prvb:91:83
+   |
+91 | fn no_scalar_evidence(a: OnEquality<Missing>, b: OnEquality<Missing>) -> bool { a != b }
+   |                                                                                   ^^ `!=` on `OnEquality<Missing>`
+   |
+   = equality is defined on primitive types, and on types that implement `PartialEq`
+help: implement `PartialEq` for `OnEquality`
+
+error[P0206]: `==` is not defined for `OnEquality<Conditional<Missing>>`
+  --> app/main.prvb:94:105
+   |
+94 | fn nested_missing(a: OnEquality<Conditional<Missing>>, b: OnEquality<Conditional<Missing>>) -> bool { a == b }
+   |                                                                                                         ^^ `==` on `OnEquality<Conditional<Missing>>`
+   |
+   = equality is defined on primitive types, and on types that implement `PartialEq`
+help: implement `PartialEq` for `OnEquality`
+
+error[P0206]: `==` is not defined for `OnTotal<f32>`
+   --> app/main.prvb:102:64
+    |
+102 | fn partial_float(a: OnTotal<f32>, b: OnTotal<f32>) -> bool { a == b }
+    |                                                                ^^ `==` on `OnTotal<f32>`
+    |
+    = equality is defined on primitive types, and on types that implement `PartialEq`
+help: implement `PartialEq` for `OnTotal`
+
+error[P0206]: `==` is not defined for `OnTotal<(bool, f32)>`
+   --> app/main.prvb:104:77
+    |
+104 | fn partial_pair(a: OnTotal<(bool,f32)>, b: OnTotal<(bool,f32)>) -> bool { a == b }
+    |                                                                             ^^ `==` on `OnTotal<(bool, f32)>`
+    |
+    = equality is defined on primitive types, and on types that implement `PartialEq`
+help: implement `PartialEq` for `OnTotal`
+
+error[P0206]: `==` is not defined for `Phantom<Linear>`
+   --> app/main.prvb:112:63
+    |
+112 | fn linear(a: Phantom<Linear>, b: Phantom<Linear>) -> bool { a == b }
+    |                                                               ^^ `==` on `Phantom<Linear>`
+    |
+    = equality is defined on primitive types, and on types that implement `PartialEq`
+help: implement `PartialEq` for `Phantom`
+
