@@ -355,7 +355,7 @@ impl<'a> Lw<'a> {
         Ok(())
     }
 
-    fn binds_value(&self, pat: Node<'_>) -> bool {
+    pub(super) fn binds_value(&self, pat: Node<'_>) -> bool {
         crate::pattern_binding(self.resolved, self.file, pat).is_some()
             || pat
                 .children()
@@ -472,9 +472,8 @@ impl<'a> Lw<'a> {
                     }
                     if matches!(subject, Subject::Borrow(Mode::Mut, _))
                         && fields.iter().any(|p| {
-                            let nested = self.payload_tag(*p).is_some();
-                            (!matches!(p.kind(), K::WildPat | K::IdentPat) && !nested)
-                                || (nested && guard.is_some())
+                            !matches!(p.kind(), K::WildPat | K::IdentPat)
+                                && self.payload_tag(*p).is_none()
                         })
                     {
                         return Err(ny(

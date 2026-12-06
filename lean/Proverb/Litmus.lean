@@ -603,7 +603,37 @@ private def editPair (body : List Stmt) : Program :=
       .casePlace .mut (.loc "p") (.cons "Pair" ["a","b"] (blk body) .nil),
       .caseE (mv "p") (.cons "Pair" ["x","y"] (.ret (mv "y") []) .nil) ]] }
 
-private def selectorTests : List Test := [
+private def guardedNestedPayload (releaseParentFirst : Bool) (guardPasses := false) (value := 42) : Program :=
+  let inner := Ty.named "GuardInner"
+  let outer := Ty.named "GuardOuter"
+  let releases := if releaseParentFirst then [.release "held", .release "item"]
+    else [.release "item", .release "held"]
+  let test := blk ([.drop (.loc "item"), .assign (.loc "item") (.use (.nat value)),
+    letv "passed" .bool (.use (.bool guardPasses)),
+    .caseE (cp "passed") (.cons "true" [] (.assign (.loc "answer") (.use (.nat 0)))
+      (.cons "false" [] (.assign (.loc "answer") (.use (cp "item"))) .nil)), .end_ "passed"] ++ releases)
+  let innerCase := .casePlace .mut (.loc "held")
+    (.cons "Full" ["item"] test (.cons "Empty" [] (blk [
+      .assign (.loc "answer") (.use (.nat 0)), .release "held"]) .nil))
+  { enums := [{name := "GuardInner",plain := true,variants := [("Full",[u32]),("Empty",[])]},
+      {name := "GuardOuter",plain := true,variants := [("Wrapped",[inner])]}],
+    fns := [mainFn u32 [letv "before" inner (.enum "GuardInner" "Full" [.nat 7]),
+      letv "parent" outer (.enum "GuardOuter" "Wrapped" [mv "before"]),
+      .var "answer" u32,
+      .casePlace .mut (.loc "parent") (.cons "Wrapped" ["held"] innerCase .nil),
+      .end_ "parent", .ret (mv "answer") []]] }
+
+def generatedNestedMutableGuard (seed : Nat) : Program × Bool :=
+  let releaseParentFirst := seed % 2 == 1
+  (guardedNestedPayload releaseParentFirst (seed / 2 % 2 == 1) (seed / 4 + 1), !releaseParentFirst)
+
+private def nestedPayloadGuardTests : List Test := [
+  {name := "a failed nested mutable guard retains the updated payload for the next arm", rule := "core.check.case",
+   prog := guardedNestedPayload false, accept := true, run := some (.returned "42")},
+  {name := "a nested mutable guard must end the child hold before its parent", rule := "core.check.release",
+   prog := guardedNestedPayload true, accept := false}]
+
+private def selectorTests : List Test := nestedPayloadGuardTests ++ [
   {name := "an exclusive accessor updates its unary payload in place", rule := "core.check.accessor-def",
    accept := true, run := some (.returned "42"), prog := exclusivePayloadSelector .mut "v"},
   {name := "an exclusive payload accessor requires an exclusive parent", rule := "core.check.accessor-def",

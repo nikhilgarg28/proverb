@@ -545,6 +545,8 @@ def main (args : List String) : IO UInt32 := do
       exportEntrySnapshots "composed-enum-model" n file LogicalWitnessLitmus.generatedComposedEnumModel
   | ["generic-structural-model", n, file] =>
       exportEntrySnapshots "generic-structural-model" n file LogicalWitnessLitmus.generatedGenericStructuralModel
+  | ["nested-mutable-guard", n, file] =>
+      exportEntrySnapshots "nested-mutable-guard" n file Litmus.generatedNestedMutableGuard
   | ["generic-receiver-snapshot", n, file] =>
       exportEntrySnapshots "generic-receiver-snapshot" n file LogicalWitnessLitmus.generatedReceiverSnapshot
   | ["mutable-call-snapshot", n, file] =>

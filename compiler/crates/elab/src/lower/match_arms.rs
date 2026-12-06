@@ -636,7 +636,7 @@ impl<'a> Lw<'a> {
             && rest.is_empty()
             && arm
                 .payload_pattern
-                .is_none_or(|pattern| pattern.children().all(|field| field.kind() != K::IdentPat))
+                .is_none_or(|pattern| !self.binds_value(pattern))
         {
             // There is no later payload binding. This final candidate can
             // use the whole parent after releasing the previous candidate.

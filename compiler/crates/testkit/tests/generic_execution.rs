@@ -2358,6 +2358,13 @@ fn mutable_payload_guards_execute_in_each_profile() {
 }
 
 #[test]
+fn nested_mutable_payload_guards_execute_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/nested-mutable-payload-guard.prvb"
+    ));
+}
+
+#[test]
 fn nested_mutable_payload_aliases_execute_in_each_profile() {
     assert_source_returns_42(include_str!("../../elab/tests/nested-mutable-payload.prvb"));
 }

@@ -87,6 +87,42 @@ fn model_of_a_bound_parameter_uses_its_associated_type() {
 }
 
 #[test]
+fn a_failed_nested_mutable_guard_keeps_the_updated_payload() {
+    let source = include_str!("nested-mutable-payload-guard.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let early = source.replace(
+        "value = 42u32; accept",
+        "value = 42u32; if accept { return value; } false",
+    );
+    let (_, diagnostics) = elaborate(&early);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+
+    let stale = source.replace("prove(current === 42)", "prove(current === 7)");
+    let resolved = resolve(PackageSource::from_example(&stale));
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let core = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(core.diags.is_empty(), "{}", core.render(&resolved));
+    let (_, diagnostic) = proverb_elab::check_core(&resolved, &core).unwrap();
+    assert_eq!(diagnostic.code, proverb_elab::codes::PROOF_NOT_FOUND);
+    assert_eq!(
+        diagnostic.primary.span.start as usize,
+        stale.find("(current === 7)").unwrap()
+    );
+
+    let overlap = source.replace("prove(current === 42);", "x = Outer::Empty;");
+    let (_, diagnostics) = elaborate(&overlap);
+    assert!(
+        diagnostics.contains("P0307") && diagnostics.contains("while `current`"),
+        "{diagnostics}"
+    );
+    assert!(!diagnostics.contains("$match payload"), "{diagnostics}");
+}
+
+#[test]
 fn a_nested_mutable_payload_restores_each_enclosing_enum() {
     let source = include_str!("nested-mutable-payload.prvb");
     let (checked, diagnostics) = elaborate(source);

@@ -1666,3 +1666,11 @@ component is bound by `T: Model`. Their fields carry that bound's associated
 fixture proves that constructing and matching a generic enum returns the
 original modeled payload, then checks the proof with both a Boolean model
 and a bounded integer model. Abstract runtime captures remain open.
+
+Nested mutable payload bindings now work in guards and later candidates.
+If a guard fails, its writes remain visible through the fallback arm's
+binding. Cleanup releases the nested payload before its enclosing hold,
+including an early return from the guard. The regressions check a scalar
+proof, a generic owned replacement and the actual name in an overlap
+diagnostic. Replacing the root from a final nonbinding nested arm still
+requires releasing the whole chain before entering that arm.
