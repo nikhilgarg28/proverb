@@ -1848,7 +1848,7 @@ fn known_values() {}
 
 #[cfg(target_os = "linux")]
 #[test]
-fn frontend_and_core_artifacts_survive_replacement_of_the_driver() {
+fn stage_artifacts_survive_replacement_of_the_driver() {
     if proverb_syntax::CACHE_REVISION.is_none() {
         return;
     }
@@ -1856,13 +1856,17 @@ fn frontend_and_core_artifacts_survive_replacement_of_the_driver() {
     w.write("Proverb.toml", "[package]\nname = \"syntax_identity\"\n");
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("src/lib.prvb", "pub fn f() -> u32 { 7u32 }");
-    let args = ["build", "--lib", "--emit", "obj", "--timings"];
+    let mut args = vec!["build", "--lib", "--emit", "obj", "--timings"];
+    let native = backends().contains(&"cranelift");
+    if native {
+        args.extend(["--backend", "cranelift"]);
+    }
     assert_reuse(&success(w.run(&args)), "parse-files", 0, 1);
     let other = w.0.join("other-proverb");
     fs::copy(env!("CARGO_BIN_EXE_proverb"), &other).unwrap();
     let second = success(
         Command::new(other)
-            .args(args)
+            .args(&args)
             .current_dir(&w.0)
             .output()
             .unwrap(),
@@ -1873,6 +1877,9 @@ fn frontend_and_core_artifacts_survive_replacement_of_the_driver() {
     }
     if proverb_core::check_memo::CACHE_REVISION.is_some() {
         assert_reuse(&second, "core-check", 1, 0);
+    }
+    if native && option_env!("PROVERB_NATIVE_REVISION").is_some() {
+        assert_reuse(&second, "native-object", 1, 0);
     }
 }
 
@@ -3834,7 +3841,7 @@ fn module_receipts_bind_input_keys_and_verify_the_recorded_object() {
     let args = ["build", "-o", "image"];
     success(w.run(&args));
     let paths: Vec<_> = glob::glob(
-        w.0.join("target/proverb-cache/v1/*/module-keys/*")
+        w.0.join("target/proverb-cache/native-v1/*/module-keys/*")
             .to_str()
             .unwrap(),
     )

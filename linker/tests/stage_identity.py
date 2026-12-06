@@ -56,7 +56,7 @@ def check(root):
         assert revision(root) == before
         path.write_bytes(original)
         assert checker() == checked
-    for name in ("driver", "resolve", "types", "elab", "std", "package", "backend_cranelift"):
+    for name in ("driver", "resolve", "types", "elab", "std", "package", "backend_cranelift", "codegen", "erase"):
         shutil.copytree(ROOT / "compiler/crates" / name, root / "crates" / name)
     shutil.copytree(ROOT / "std", root.parent / "std")
     (root / "crates/driver/probe.rs").write_text("")
@@ -75,7 +75,12 @@ def check(root):
     def frontend():
         return revision(root, "proverb-driver", "PROVERB_FRONTEND_REVISION")
 
+    def native():
+        return revision(root, "proverb-driver", "PROVERB_NATIVE_REVISION")
+
     front = frontend()
+    native_revision = native()
+    assert native_revision and len(bytes.fromhex(native_revision)) == 32
     assert front and len(bytes.fromhex(front)) == 32
     checked = checker()
     before = revision(root)
@@ -85,6 +90,7 @@ def check(root):
         original = path.read_bytes()
         path.write_bytes(original + b"\n// Stage revision probe.\n")
         assert (frontend() != front) == (path in selected), path
+        assert (native() != native_revision) == (path == backend), path
         assert checker() == checked
         assert revision(root) == before
         path.write_bytes(original)
@@ -94,6 +100,7 @@ def check(root):
     assert revision(root) is None
     assert checker() is None
     assert frontend() is None
+    assert native() is None
 
 
 if __name__ == "__main__":

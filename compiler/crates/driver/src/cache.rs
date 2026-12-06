@@ -24,6 +24,7 @@ pub struct TargetCache {
     checker_directory: PathBuf,
     frontend_context: Digest,
     frontend_directory: PathBuf,
+    native_directory: PathBuf,
     source: Mutex<BTreeMap<(&'static str, usize), ArchiveCell>>,
 }
 
@@ -154,6 +155,16 @@ impl TargetCache {
             .cache_root
             .join("frontend-v1")
             .join(blake3::Hash::from(frontend_context).to_hex().as_str());
+        let mut native = hash.clone();
+        if let Some(revision) = option_env!("PROVERB_NATIVE_REVISION") {
+            native.update(revision.as_bytes());
+        } else {
+            native.update(&tool);
+        }
+        let native_directory = resolution
+            .cache_root
+            .join("native-v1")
+            .join(native.finalize().to_hex().as_str());
         hash.update(&tool);
         if let Some(revision) = proverb_core::check_memo::CACHE_REVISION {
             checker.update(revision.as_bytes());
@@ -178,6 +189,7 @@ impl TargetCache {
             checker_directory,
             checker_context,
             frontend_directory,
+            native_directory,
             frontend_context,
             source: Mutex::default(),
         })
@@ -267,13 +279,13 @@ impl TargetCache {
     }
 
     pub fn object(&self, key: blake3::Hash) -> PathBuf {
-        self.directory.join(format!("{}.o", key.to_hex()))
+        self.native_directory.join(format!("{}.o", key.to_hex()))
     }
 
     /// Module objects are consumed by external linkers. Their content-addressed
     /// files contain just object bytes, while a checked receipt maps the build key.
     fn raw_module(&self, digest: &blake3::Hash) -> PathBuf {
-        self.directory
+        self.native_directory
             .join("module-objects")
             .join(format!("{}.o", digest.to_hex()))
     }
@@ -289,7 +301,7 @@ impl TargetCache {
 
     pub fn read_module(&self, key: blake3::Hash) -> Option<PathBuf> {
         let receipt = self
-            .directory
+            .native_directory
             .join("module-keys")
             .join(key.to_hex().as_str());
         let digest = read_mapping(&receipt, key.as_bytes())?;
@@ -309,7 +321,7 @@ impl TargetCache {
         }
         write_mapping(
             &self
-                .directory
+                .native_directory
                 .join("module-keys")
                 .join(key.to_hex().as_str()),
             key.as_bytes(),
@@ -324,8 +336,18 @@ impl TargetCache {
             .join(key.to_hex().as_str())
     }
 
+    fn archive_directory(&self, stage: &str) -> &Path {
+        if stage == "native-functions" {
+            &self.native_directory
+        } else {
+            &self.directory
+        }
+    }
+
     fn source_archive(&self, stage: &str, module: usize) -> PathBuf {
-        self.directory.join(stage).join(module.to_string())
+        self.archive_directory(stage)
+            .join(stage)
+            .join(module.to_string())
     }
 
     fn with_archive<T>(
@@ -355,15 +377,28 @@ impl TargetCache {
 
     pub fn publish_source_artifacts(&self) {
         let groups = std::mem::take(&mut *self.source.lock().unwrap());
+        for directory in [&self.directory, &self.native_directory] {
+            self.publish_archives(directory, &groups);
+        }
+    }
+
+    fn publish_archives(
+        &self,
+        directory: &Path,
+        groups: &BTreeMap<(&'static str, usize), ArchiveCell>,
+    ) {
         let mut publication = None;
-        for ((stage, module), cell) in groups {
+        for (&(stage, module), cell) in groups {
+            if self.archive_directory(stage) != directory {
+                continue;
+            }
             let Some(archive) = cell.get() else { continue };
             let archive = archive.lock().unwrap();
             if archive.pending.is_empty() {
                 continue;
             }
             if publication.is_none() {
-                if fs::create_dir_all(&self.directory).is_err() {
+                if fs::create_dir_all(directory).is_err() {
                     return;
                 }
                 // This inode is permanent. Locking the replaceable archive
@@ -373,14 +408,14 @@ impl TargetCache {
                     .write(true)
                     .create(true)
                     .truncate(false)
-                    .open(self.directory.join("source-publication.guard"))
+                    .open(directory.join("source-publication.guard"))
                 else {
                     return;
                 };
                 if guard.lock().is_err() {
                     return;
                 }
-                let Ok(scratch) = Scratch::new(&self.directory.join("source-archives")) else {
+                let Ok(scratch) = Scratch::new(&directory.join("source-archives")) else {
                     return;
                 };
                 publication = Some((guard, scratch));
@@ -419,7 +454,7 @@ impl TargetCache {
                 wire.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
                 wire.extend_from_slice(bytes);
             }
-            if fs::create_dir_all(self.directory.join(stage)).is_ok()
+            if fs::create_dir_all(directory.join(stage)).is_ok()
                 && write_checked_file(&temporary, &wire).is_ok()
             {
                 let _ = fs::rename(&temporary, path);
@@ -666,6 +701,7 @@ mod source_archive_tests {
             checker_directory: scratch.path.join("checked"),
             frontend_context: [2; 32],
             frontend_directory: scratch.path.join("frontend"),
+            native_directory: scratch.path.join("native"),
             source: Mutex::default(),
         };
         let save = |cache: &TargetCache, slot, revision| {

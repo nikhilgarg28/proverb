@@ -8,6 +8,7 @@ mod stage_revision;
 
 fn main() {
     frontend_revision();
+    native_revision();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
         && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
     {
@@ -95,6 +96,32 @@ fn frontend_revision() {
             "../std/Cargo.toml",
             "../std/build.rs",
             "../../../std",
+        ],
+    );
+}
+
+fn native_revision() {
+    stage_revision::emit_with_sources(
+        "Proverb Cranelift object and stencil v1",
+        "PROVERB_NATIVE_REVISION",
+        &[
+            "src/build.rs",
+            "src/build_options.rs",
+            "src/cache.rs",
+            "src/native_inputs.rs",
+        ],
+        &[
+            "../backend_cranelift/src",
+            "../backend_cranelift/Cargo.toml",
+            "../codegen/src",
+            "../codegen/Cargo.toml",
+            "../erase/src",
+            "../erase/Cargo.toml",
+            "../core/src",
+            "../core/Cargo.toml",
+            "../core/build.rs",
+            "../target_config/src",
+            "../target_config/Cargo.toml",
         ],
     );
 }

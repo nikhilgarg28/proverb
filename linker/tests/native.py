@@ -231,7 +231,7 @@ def nested_function_identity(compiler, linker, work):
             manifest, "-o", image, env=dict(os.environ, PROVERB_LINK=linker))
         assert subprocess.run([image]).returncode == 9
         names = set()
-        for obj in root.glob("target/proverb-cache/v1/*/module-objects/*.o"):
+        for obj in root.glob("target/proverb-cache/native-v1/*/module-objects/*.o"):
             lines = subprocess.check_output(["nm", "--defined-only", obj], text=True).splitlines()
             names.update(bytes.fromhex(line.split()[-1][7:]).decode()
                          for line in lines if " T pv_dev_" in line)
@@ -260,7 +260,7 @@ def insert_dependency(compiler, linker, work):
             "-o", image, env=dict(os.environ, PROVERB_LINK=linker))
         assert subprocess.run([image]).returncode == 9
         definitions = []
-        for obj in root.glob("target/proverb-cache/v1/*/module-objects/*.o"):
+        for obj in root.glob("target/proverb-cache/native-v1/*/module-objects/*.o"):
             symbols = subprocess.check_output(["nm", "--defined-only", obj], text=True).splitlines()
             definitions.extend(bytes.fromhex(s.split()[-1][7:]).decode()
                                for s in symbols if " T pv_dev_" in s)
@@ -281,7 +281,7 @@ def compiler_import_index(compiler, linker, work):
     (root / "src/sibling.prvb").write_text("pub fn value() -> u32 { 23u32 }")
     run(compiler, "build", "--manifest-path", manifest, "-o", root / "system")
     assert subprocess.run([root / "system"]).returncode == 23
-    objects = sorted(root.glob("target/proverb-cache/v1/*/module-objects/*.o"))
+    objects = sorted(root.glob("target/proverb-cache/native-v1/*/module-objects/*.o"))
     stripped = []
     imports = {}
     for i, obj in enumerate(objects):
@@ -362,7 +362,7 @@ def compiler_import_index(compiler, linker, work):
     assert event["linker"] == "proverb" and event["delta_objects_sent"] == 1, event
     assert event["delta_section_bytes_referenced"] > 0, event
     assert subprocess.run([destination]).returncode == 29
-    new_objects = set(root.glob("target/proverb-cache/v1/*/module-objects/*.o")) - set(objects)
+    new_objects = set(root.glob("target/proverb-cache/native-v1/*/module-objects/*.o")) - set(objects)
     changed, = new_objects
     driver_cache, = root.glob("target/proverb-cache/v1/*/linked-modules")
     direct = root / "driver-direct"
@@ -406,7 +406,7 @@ def insert_compiler_module(compiler, linker, work):
         (src / "main.prvb").write_text(f"{declarations} fn main() -> u32 {{ {expression} }}\n")
         run(compiler, "build", "--manifest-path", manifest, "-o", root / "hosted")
         result = {}
-        for obj in root.glob("target/proverb-cache/v1/*/module-objects/*.o"):
+        for obj in root.glob("target/proverb-cache/native-v1/*/module-objects/*.o"):
             definitions = subprocess.check_output(["nm", "--defined-only", obj], text=True).split()
             for name in modules:
                 symbol = "pv_dev_" + f"identity::{name}::value".encode().hex()

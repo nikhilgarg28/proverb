@@ -374,3 +374,11 @@ Whole frontend snapshots and test registration now have a stage-specific namespa
 The driver integration test copies the driver to a different inode and observes a frontend hit, a parser hit and a reused core body. The offline build probe changes a Cranelift source file, an elaboration source file and the embedded integer template independently and checks the resulting frontend, parser and checker revisions. The frontend corruption test now damages the stage-specific blob and checks recovery.
 
 The 49-case warm-versus-clean oracle passed at 32 modules and 16 functions per module. Five separate runs without the extra oracle work had median wall times of 119.78 ms cold, 20.75 ms unchanged, 50.24 ms after one body edit and 32.47 ms on undo. The custom linker handled all of those samples. The body edit took 2.42 times the unchanged build, so the 1.25× target remains open.
+
+## Cranelift artifact compatibility
+
+Cranelift objects and function stencils share a native stage namespace. It covers the driver's native object keys and receipt codec, Cranelift lowering, shared codegen and erase, core definitions, target layout, the lockfile and build configuration. The native module store still checks an object's content digest before returning its path. Module archives merge concurrent publications under a lock shared by compiler executables using the same stage revision.
+
+The revision probe checks that editing one backend source invalidates the native stage while preserving the frontend snapshot, parser and checker revisions. Editing elaboration or the embedded integer template does the reverse for the two affected cache namespaces. The CLI fixture verifies an object hit with a replacement driver. Per-item source caches and other backends still use broader cache keys.
+
+Seven runs each of the repository's linker and code-organization test packages measured cold, unchanged, edited and focused test runs. Median wall times were 121.19, 34.59, 85.30 and 29.95 ms for the linker package and 81.64, 15.42, 49.50 and 14.75 ms for code organization. Both packages restored their hosted runner for every unchanged and focused sample. Every cold and edited sample used the system fallback because the native launcher has no runtime implementation for the backend's imported `abort`. These measurements leave hosted test qualification open.
