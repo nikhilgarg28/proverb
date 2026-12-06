@@ -1454,7 +1454,7 @@ impl<'a> Lw<'a> {
     }
 
     fn shared_projection_signature(f: &FnSig) -> bool {
-        if f.ret_mode != Mode::Shr || !f.generics.is_empty() || f.trait_owner.is_some() {
+        if f.ret_mode != Mode::Shr || f.trait_owner.is_some() {
             return false;
         }
         let modes = f
@@ -1589,25 +1589,32 @@ impl<'a> Lw<'a> {
         } else {
             self.call(expression)?
         };
-        let RVal::Call(target, args, perms, gives) = called else {
-            return Err(ny(
-                expression.span(),
-                "here",
-                "a shared accessor requiring generic dispatch",
-            ));
+        let args = match &called {
+            RVal::Call(_, args, _, _) | RVal::Instance(_, args, _, _) => args,
+            _ => return Err(ny(expression.span(), "here", "this accessor call")),
         };
-        let Some(parent) = args.iter().find_map(|a| match a {
-            Arg::Shr(p) => Some(p),
-            _ => None,
-        }) else {
-            return Err(ny(
-                expression.span(),
-                "here",
-                "a shared accessor without its borrowed parent",
-            ));
-        };
-        let place = parent.clone();
-        self.emit(Stmt::HoldCall(core.clone(), target, args, perms, gives));
+        let place = args
+            .iter()
+            .find_map(|a| match a {
+                Arg::Shr(p) => Some(p.clone()),
+                _ => None,
+            })
+            .ok_or_else(|| {
+                ny(
+                    expression.span(),
+                    "here",
+                    "a shared accessor without its borrowed parent",
+                )
+            })?;
+        self.emit(match called {
+            RVal::Call(target, args, perms, gives) => {
+                Stmt::HoldCall(core.clone(), target, args, perms, gives)
+            }
+            RVal::Instance(target, args, perms, gives) => {
+                Stmt::HoldCallInstance(core.clone(), target, args, perms, gives)
+            }
+            _ => unreachable!(),
+        });
         self.aliases.push(Alias {
             core,
             place,

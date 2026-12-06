@@ -930,3 +930,13 @@ exercises both constructors and reads through the resulting places. The
 current source path covers concrete accessors whose arms each return a
 bound payload. Generic dispatch, proof-requiring empty arms and typed
 postconditions on place returns remain open for get/get_err.
+
+Generic shared payload selectors now run from a concrete caller. One
+source program uses the same selector with a scalar and a struct, retains
+both borrows and reads the selected payloads. Development uses a shared
+dictionary body and returns the selected address through the call frame.
+Release specializes the selector. The Core fixtures admit a borrow of
+the caller's payload and reject an otherwise identical accessor taking
+its parent by value. Typed contracts on place returns, impossible arms
+and development calls to this accessor from another generic body remain
+open.

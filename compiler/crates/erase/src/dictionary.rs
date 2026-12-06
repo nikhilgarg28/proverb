@@ -813,7 +813,12 @@ impl Plan {
             return Err(err("a dictionary accessor name also names a value slot"));
         }
         plan.result = plan.slots.len();
-        plan.slots.push((result_name, plan.definition.ret.clone()));
+        let result_type = if plan.definition.ret_mode == c::Mode::Shr {
+            c::Ty::Ptr(Box::new(c::Ty::Unit))
+        } else {
+            plan.definition.ret.clone()
+        };
+        plan.slots.push((result_name, result_type));
         plan.control = plan.control(&body)?;
         // Instances clone only the signature, never the shared source body.
         plan.definition.body = None;
@@ -1089,6 +1094,22 @@ impl Plan {
                 )?
             }
             c::Stmt::Release(name) if self.borrows.contains_key(name) => Control::Block(vec![]),
+            c::Stmt::ReturnPlace(c::Place::Loc(name), _)
+                if self.definition.ret_mode == c::Mode::Shr =>
+            {
+                let source = self
+                    .slots
+                    .iter()
+                    .position(|(n, _)| n == name)
+                    .ok_or_else(|| err("unknown returned shared place"))?;
+                Control::Block(vec![
+                    Control::AliasSlot {
+                        destination: self.result,
+                        source,
+                    },
+                    Control::Return,
+                ])
+            }
             c::Stmt::Ret(o, _) => {
                 let p = c::Place::Loc(self.slots[self.result].0.clone());
                 let mut roots = vec![p.root().to_string()];
@@ -1656,7 +1677,7 @@ impl Runtime<'_> {
             &mut f,
             "frame",
             frame_ty,
-            if plan.projection_slots.is_empty() {
+            if plan.projection_slots.is_empty() && plan.definition.ret_mode != c::Mode::Shr {
                 Mode::Shared
             } else {
                 Mode::Mutable
@@ -2065,7 +2086,8 @@ impl Runtime<'_> {
             Value::Call(
                 shared.function,
                 vec![
-                    if plan.projection_slots.is_empty() {
+                    if plan.projection_slots.is_empty() && plan.definition.ret_mode != c::Mode::Shr
+                    {
                         Arg::Shared(Place::Local(frame))
                     } else {
                         Arg::Mutable(Place::Local(frame))
@@ -2074,9 +2096,21 @@ impl Runtime<'_> {
                 ],
             ),
         ));
+        let returned = if plan.definition.ret_mode == c::Mode::Shr {
+            let result_type = f.result;
+            let typed = Self::local(&mut f, "returned place", result_type);
+            ss.push(Self::assign(
+                &mut f,
+                typed,
+                Value::PointerCast(Operand::Read(Place::Field(frame, plan.result)), result_type),
+            ));
+            typed
+        } else {
+            LocalId(plan.result)
+        };
         ss.push(Self::stmt(
             &mut f,
-            Stmt::Return(Operand::Read(Place::Local(LocalId(plan.result)))),
+            Stmt::Return(Operand::Read(Place::Local(returned))),
         ));
         f.body = Some(Self::stmt(&mut f, Stmt::Block(ss)));
         self.program.functions[instance.function] = f;
