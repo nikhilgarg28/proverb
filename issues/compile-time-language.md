@@ -86,3 +86,9 @@ and import placement: M2 is deferred, imports-at-top dropped, and group-by-
 group scheduling is filed as
 [module-group-scheduling](module-group-scheduling.md). Tests without globs
 qualify names.
+
+### 2026-12-06, the rest of the list
+
+Section 5 records that nothing about an item is read off another body
+already. The owner kept automatic deref at a dot as it is and set aside a
+budget for compile-time evaluation for now.

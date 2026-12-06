@@ -513,6 +513,20 @@ Without `use super::*`, a test is written in the module it tests, as a
 module-level `#[test]` function, or names what it uses through an alias of
 the parent (`use super as p;`).
 
+### 5. Nothing read off bodies
+
+Already the rule: an item is checked against declarations only
+(`mod.check`), its exported guarantees come from its declaration
+(`mod.declaration.complete`), a logic function is opaque at calls unless
+explicitly unfolded, which is recorded as a dependency (RFC 0008),
+linearity is never inferred from fields, and type inference stays inside a
+body. Closures, which are local to their body, constant initializers and
+release inlining are the only places a body is read. Nothing is changed;
+the remaining gap is the implementation's program-wide keys (RFC 0013, W2).
+
+Automatic deref at a dot (`ops.deref.dot`) was also considered under name
+lookup and is kept as it is: it costs one failed member lookup per layer.
+
 ## Rules
 
 | Rule | Examples |
