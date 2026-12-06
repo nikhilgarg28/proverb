@@ -1,10 +1,11 @@
 //! Conservative G4 finite-instantiation checking. Unlike G8, unchanged
 //! recursion is permitted and a cycle carrying constructor growth is not.
 use super::matching::{self, Pattern};
+use crate::intern::FxMap;
 use crate::syntax::*;
 use std::collections::BTreeSet;
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Hash)]
 enum Operation {
     Function(String),
     Member(String, String),
@@ -213,17 +214,13 @@ fn function(f: &FnDecl) -> Vec<Query> {
     out
 }
 fn nodes(p: &Program) -> Vec<Node> {
-    let mut ns: Vec<_> = p
-        .fns
-        .iter()
-        .map(|f| Node {
-            parameters: vec![],
-            operation: Operation::Function(f.name.clone()),
-            head: vec![],
-            queries: function(f),
-        })
-        .collect();
+    // A function with no ordinary parameters cannot carry an edge in the
+    // size-change graph, including when other functions call through it.
+    let mut ns = Vec::new();
     for f in &p.generics.functions {
+        if f.parameters.is_empty() {
+            continue;
+        }
         ns.push(Node {
             parameters: f.parameters.clone(),
             operation: Operation::Function(f.definition.name.clone()),
@@ -384,12 +381,23 @@ pub fn check(p: &Program) -> Result<(), String> {
         })
         .collect();
     let mut flows = vec![];
+    let mut destinations: FxMap<_, Vec<_>> = FxMap::default();
+    for (j, dst) in ns.iter().enumerate() {
+        if !dst.parameters.is_empty() {
+            destinations
+                .entry((&dst.operation, dst.head.len()))
+                .or_default()
+                .push(j);
+        }
+    }
     for (i, src) in ns.iter().enumerate() {
+        if src.parameters.is_empty() {
+            continue;
+        }
         for q in &src.queries {
-            for (j, dst) in ns.iter().enumerate() {
-                if q.operation != dst.operation || q.arguments.len() != dst.head.len() {
-                    continue;
-                }
+            let candidates = destinations.get(&(&q.operation, q.arguments.len()));
+            for &j in candidates.into_iter().flatten() {
+                let dst = &ns[j];
                 let (sp, unknown) = patterns(
                     &q.arguments
                         .iter()
