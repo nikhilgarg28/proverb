@@ -193,12 +193,7 @@ impl TargetCache {
 
     pub fn read_keyed<T: DeserializeOwned>(&self, stage: &str, key: Digest) -> Option<T> {
         let key = self.state_key(stage, key);
-        let record = read(&self.input_record(stage, key))?;
-        let (input, content) = record.split_at_checked(32)?;
-        if input != key {
-            return None;
-        }
-        let digest = blake3::Hash::from_bytes(content.try_into().ok()?);
+        let digest = read_mapping(&self.input_record(stage, key), &key)?;
         let bytes = fs::read(self.blob(&digest)).ok()?;
         if blake3::hash(&bytes) != digest {
             return None;
@@ -214,10 +209,7 @@ impl TargetCache {
         let path = self.blob(&digest);
         if publish_blob(&path, &bytes) {
             let key = self.state_key(stage, key);
-            let mut record = [0; 64];
-            record[..32].copy_from_slice(&key);
-            record[32..].copy_from_slice(digest.as_bytes());
-            write(&self.input_record(stage, key), &record);
+            write_mapping(&self.input_record(stage, key), &key, &digest);
         }
     }
 
@@ -247,7 +239,7 @@ impl TargetCache {
             .directory
             .join("module-keys")
             .join(key.to_hex().as_str());
-        let digest = blake3::Hash::from_bytes(read(&receipt)?.try_into().ok()?);
+        let digest = read_mapping(&receipt, key.as_bytes())?;
         let path = self.raw_module(&digest);
         let actual = blake3::Hasher::new()
             .update_reader(File::open(&path).ok()?)
@@ -262,12 +254,13 @@ impl TargetCache {
         if !publish_blob(&path, bytes) {
             return None;
         }
-        write(
+        write_mapping(
             &self
                 .directory
                 .join("module-keys")
                 .join(key.to_hex().as_str()),
-            digest.as_bytes(),
+            key.as_bytes(),
+            &digest,
         );
         Some(path)
     }
@@ -532,6 +525,24 @@ impl SourceArchive {
             pending: BTreeMap::new(),
         })
     }
+}
+
+// Bind each persisted input-to-content mapping to both sides. A complete,
+// checksummed record copied from a sibling path must still be a miss.
+fn read_mapping(path: &Path, key: &Digest) -> Option<blake3::Hash> {
+    let record = read(path)?;
+    let (input, content) = record.split_at_checked(32)?;
+    if input != key {
+        return None;
+    }
+    Some(blake3::Hash::from_bytes(content.try_into().ok()?))
+}
+
+fn write_mapping(path: &Path, key: &Digest, digest: &blake3::Hash) {
+    let mut record = [0; 64];
+    record[..32].copy_from_slice(key);
+    record[32..].copy_from_slice(digest.as_bytes());
+    write(path, &record);
 }
 
 // Publish complete bytes before their input receipt. Concurrent publishers of

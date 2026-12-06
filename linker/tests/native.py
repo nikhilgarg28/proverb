@@ -161,31 +161,6 @@ _start:
     assert subprocess.run([image]).returncode == 42
 
 
-def wrong_module_receipt(compiler, work):
-    package = work / "verify-receipt"
-    src = package / "src"
-    src.mkdir(parents=True)
-    manifest = package / "Proverb.toml"
-    manifest.write_text('[package]\nname = "verify_receipt"\n')
-    (src / "main.prvb").write_text("mod answer; fn main() -> u32 { answer::value() }\n")
-    (src / "answer.prvb").write_text("pub fn value() -> u32 { 7u32 }\n")
-    image = package / "image"
-    build = [compiler, "build", "--manifest-path", manifest, "-o", image, "--verify-incremental"]
-    run(*build)
-    receipts = list((package / "target").glob("proverb-cache/v1/*/module-keys/*"))
-    victim = receipts[0]
-    original = victim.read_bytes()
-    other = next(path for path in receipts if path.read_bytes() != original)
-    # Both checksums remain valid. Only a fresh native compilation can reject
-    # a valid object recorded under the wrong build key.
-    victim.write_bytes(other.read_bytes())
-    bad = subprocess.run(build, capture_output=True)
-    assert bad.returncode and b"fresh native object disagree" in bad.stderr, bad.stderr
-    assert subprocess.run([image]).returncode == 7
-    victim.write_bytes(original)
-    run(*build)
-
-
 def forced_move(linker, work):
     # Block the first generation in read(0) until the second has been published.
     entry = work / "wait.s"
@@ -748,5 +723,4 @@ if __name__ == "__main__":
         competing_generations(args.linker, Path(directory))
         fanout(args.linker, Path(directory), data=False)
         fanout(args.linker, Path(directory), data=True)
-        wrong_module_receipt(args.compiler, Path(directory))
         forced_move(str(Path(args.linker).resolve()), Path(directory))

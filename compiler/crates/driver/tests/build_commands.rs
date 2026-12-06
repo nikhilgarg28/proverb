@@ -3799,3 +3799,58 @@ pub fn value() -> u32 { if clock() == 0i64 { 0u32 } else { 42u32 } }
         text(&unsupported),
     );
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn module_receipts_bind_input_keys_and_verify_the_recorded_object() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"receipts\"\n");
+    w.write(
+        "src/main.prvb",
+        "mod answer; fn main() -> u32 { answer::value() }",
+    );
+    w.write("src/answer.prvb", "pub fn value() -> u32 { 7u32 }");
+    let args = ["build", "-o", "image"];
+    success(w.run(&args));
+    let paths: Vec<_> = glob::glob(
+        w.0.join("target/proverb-cache/v1/*/module-keys/*")
+            .to_str()
+            .unwrap(),
+    )
+    .unwrap()
+    .map(|p| p.unwrap())
+    .collect();
+    let victim = &paths[0];
+    let original = fs::read(victim).unwrap();
+    let other = paths
+        .iter()
+        .map(|p| fs::read(p).unwrap())
+        .find(|r| r[32..64] != original[32..64])
+        .unwrap();
+    // An intact record copied from another path must self-heal on ordinary builds.
+    fs::write(victim, &other).unwrap();
+    success(w.run(&args));
+    assert_eq!(fs::read(victim).unwrap(), original);
+    assert_eq!(
+        Command::new(w.0.join("image")).status().unwrap().code(),
+        Some(7)
+    );
+    // Even a well-formed mapping can name the wrong object if the producer
+    // has a keying bug. The independent replay must still detect that.
+    let mut forged = original[..32].to_vec();
+    forged.extend_from_slice(&other[32..64]);
+    forged.extend_from_slice(blake3::hash(&forged).as_bytes());
+    fs::write(victim, forged).unwrap();
+    let bad = w.run(&["build", "-o", "image", "--verify-incremental"]);
+    assert!(!bad.status.success());
+    assert!(
+        text(&bad).contains("fresh native object disagree"),
+        "{}",
+        text(&bad)
+    );
+    assert_eq!(
+        Command::new(w.0.join("image")).status().unwrap().code(),
+        Some(7)
+    );
+}

@@ -272,3 +272,7 @@ The COFF reader accepts both AMD64 ALLOC_LARGE encodings. The verifier consumes 
 ## Zero-filled Windows globals
 
 The linker assigns uninitialized COFF contributions aligned addresses after the last initialized writable byte. It reserves that virtual extent in the PE data section while writing just its initialized prefix. This works when every writable contribution is uninitialized and when a later object adds initialized data. Both cases agree with lld-link on entry, code, data RVAs and loaded section contents. Each 64 KiB zero-fill fixture occupies under 4 KiB on disk. The native execution fixture also reads the last zero-filled word and occupies 7,680 bytes including its unwind and relocation directories.
+
+## Binding native object receipts to their input
+
+A native module receipt now includes its input key alongside its output digest under the checksum. Copying a valid sibling receipt into the wrong slot produces a miss and a normal build repairs it. The CLI regression also installs a correctly checksummed mapping that deliberately names the wrong object for that input. Independent recompilation detects the disagreement and preserves the last runnable executable. The same mapping codec serves whole-frontend artifacts.
