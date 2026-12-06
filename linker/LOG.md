@@ -314,3 +314,7 @@ Windows Server 2022 successfully ran the earlier two-frame PE fixture and recove
 ## Cross-object ARM64 branches
 
 The clean Mach-O path places each text contribution at its requested alignment and resolves external BRANCH26 relocations from the ordinary object symbol table. Tests cover B and BL in both directions. The reader rejects an unexpected instruction, encoded addends, missing definitions and displacements beyond branch reach. The native execution fixture now tail-calls a function assembled into a second object.
+
+## Branch reach on Apple Silicon
+
+Distant branches share a three-instruction veneer per destination at the nearer end of the text. Moving all input contributions by a 16-byte-aligned prefix preserves their internal displacements. The veneer uses x16 and architectural 4 KiB ADRP pages inside a segment aligned to 16 KiB. A test places two branch sites more than 128 MiB apart and decodes both complete transfer paths against the target positions. When an island itself escapes branch reach the linker declines the image.

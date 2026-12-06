@@ -18,24 +18,30 @@ pub fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
     for input in inputs {
         text.append(input)?;
     }
-    for (site, name) in text.branches {
-        let target = text
-            .definitions
-            .get(&name)
-            .ok_or("unresolved ARM64 branch")?;
-        let displacement = (*target as i64 - site as i64) / 4;
-        if !(-(1 << 25)..(1 << 25)).contains(&displacement) {
-            return Err("ARM64 branch requires a range extension".into());
-        }
-        let bytes = &mut text.code[site..site + 4];
-        let op = u32::from_le_bytes(bytes[..].try_into()?);
-        bytes.copy_from_slice(&(op | (displacement as u32 & 0x03ff_ffff)).to_le_bytes());
-    }
-    let start = text
+    let start = *text
         .definitions
         .get(entry)
         .ok_or("missing Mach-O entry symbol")?;
-    executable(&text.code, *start as u64)
+    let prefix = text.resolve_branches()?;
+    executable(&text.code, (start + prefix) as u64)
+}
+
+fn branch_field(site: usize, target: usize) -> Option<u32> {
+    let words = (target as i64 - site as i64) / 4;
+    (-(1 << 25)..(1 << 25))
+        .contains(&words)
+        .then_some(words as u32 & 0x03ff_ffff)
+}
+
+// Mach-O ARM64 reserves x16 for linker-generated branch islands. ADRP operates
+// on architectural 4 KiB pages, independently of the segment alignment.
+fn veneer(site: usize, target: usize) -> [u32; 3] {
+    let from = TEXT_OFFSET + site;
+    let to = TEXT_OFFSET + target;
+    let pages = ((to >> 12) as i64 - (from >> 12) as i64) as u32;
+    let adrp = 0x90000010 | ((pages & 3) << 29) | (((pages >> 2) & 0x7ffff) << 5);
+    let add = 0x91000210 | (((to & 0xfff) as u32) << 10);
+    [adrp, add, 0xd61f0200]
 }
 
 #[derive(Default)]
@@ -46,6 +52,63 @@ struct Text {
 }
 
 impl Text {
+    fn resolve_branches(&mut self) -> Result<usize> {
+        // Put islands outside all input contributions. Moving the complete
+        // text by an aligned prefix preserves every intra-object displacement.
+        let length = self.code.len();
+        let mut head = BTreeMap::new();
+        let mut tail = BTreeMap::new();
+        for (&site, name) in &self.branches {
+            let target = *self
+                .definitions
+                .get(name)
+                .ok_or("unresolved ARM64 branch")?;
+            if branch_field(site, target).is_none() {
+                let slots = if site < length / 2 {
+                    &mut head
+                } else {
+                    &mut tail
+                };
+                let next = slots.len() * 12;
+                slots.entry(target).or_insert(next);
+            }
+        }
+        let prefix = (head.len() * 12).next_multiple_of(16);
+        self.code.resize(prefix + length + tail.len() * 12, 0);
+        if prefix > 0 {
+            self.code.copy_within(0..length, prefix);
+            self.code[..prefix].fill(0);
+        }
+        for (slots, base) in [(&head, 0), (&tail, prefix + length)] {
+            for (&target, &offset) in slots {
+                let index = base + offset;
+                for (i, word) in veneer(index, prefix + target).into_iter().enumerate() {
+                    self.code[index + i * 4..index + i * 4 + 4]
+                        .copy_from_slice(&word.to_le_bytes());
+                }
+            }
+        }
+        for (&site, name) in &self.branches {
+            let target = self.definitions[name];
+            let field = match branch_field(site, target) {
+                Some(field) => field,
+                None => {
+                    let island = if site < length / 2 {
+                        head[&target]
+                    } else {
+                        prefix + length + tail[&target]
+                    };
+                    branch_field(prefix + site, island)
+                        .ok_or("ARM64 branch cannot reach its island")?
+                }
+            };
+            let bytes = &mut self.code[prefix + site..prefix + site + 4];
+            let opcode = u32::from_le_bytes(bytes[..].try_into()?);
+            bytes.copy_from_slice(&(opcode | field).to_le_bytes());
+        }
+        Ok(prefix)
+    }
+
     fn append(&mut self, input: &[u8]) -> Result<()> {
         let file = MachOFile64::<LittleEndian>::parse(input)?;
         if file.architecture() != object::Architecture::Aarch64
@@ -377,6 +440,45 @@ mod tests {
             .unwrap();
         }
         obj.write().unwrap()
+    }
+
+    #[test]
+    fn distant_branches_reach_their_targets_through_position_independent_islands() {
+        let far = (1 << 27) + 4;
+        let mut text = Text::default();
+        text.code.resize(far + 4, 0);
+        for (site, name, target, opcode) in
+            [(0, "far", far, 0x94000000u32), (far, "near", 0, 0x14000000)]
+        {
+            text.definitions.insert(name.into(), target);
+            text.branches.insert(site, name.into());
+            text.code[site..site + 4].copy_from_slice(&opcode.to_le_bytes());
+        }
+        let prefix = text.resolve_branches().unwrap();
+        let word = |site| u32::from_le_bytes(text.code[site..site + 4].try_into().unwrap());
+        for (site, target, opcode) in [
+            (prefix, prefix + far, 0x94000000),
+            (prefix + far, prefix, 0x14000000),
+        ] {
+            let branch = word(site);
+            assert_eq!(branch & 0xfc00_0000, opcode);
+            let displacement = ((branch << 6) as i32 >> 6) as i64 * 4;
+            let island = (site as i64 + displacement) as usize;
+            let adrp = word(island);
+            let add = word(island + 4);
+            assert_eq!(adrp & 0x9f00001f, 0x90000010);
+            assert_eq!(add & 0xffc003ff, 0x91000210);
+            assert_eq!(word(island + 8), 0xd61f0200);
+            let pages = ((adrp >> 29) & 3) | (((adrp >> 5) & 0x7ffff) << 2);
+            let pages = (pages << 11) as i32 >> 11;
+            let page = ((TEXT_OFFSET + island) & !4095) as i64 + i64::from(pages) * 4096;
+            assert_eq!(
+                page + i64::from((add >> 10) & 4095),
+                (TEXT_OFFSET + target) as i64
+            );
+        }
+        assert_eq!(branch_field(0, (1 << 27) - 4), Some(0x01ff_ffff));
+        assert_eq!(branch_field(1 << 27, 0), Some(0x0200_0000));
     }
 
     #[test]
