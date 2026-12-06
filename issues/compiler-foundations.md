@@ -1152,3 +1152,9 @@ records the first successful arm before releasing the shared views, then
 moves the selected payload without rerunning the guard. Failure of every
 guard keeps the original enum available. The client checks observable
 guard writes, skips guards for a different tag and transfers a linear ticket.
+
+A named proof on a flat guarded binding can establish the exact constructor
+and payload while the linear parent is still live. Both inspection and the
+later move use the same source binding name in their respective Core
+branches. A proof naming another constructor rejects. After selection,
+reading the consumed parent in a fresh proposition rejects as well.

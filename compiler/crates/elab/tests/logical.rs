@@ -6422,3 +6422,20 @@ fn later_guard_cannot_move_its_provisional_payload() {
     let (_, diagnostics) = elaborate(&changed);
     assert!(diagnostics.contains("P0308"), "{diagnostics}");
 }
+
+#[test]
+fn guarded_place_evidence_names_the_tested_parent_and_payload() {
+    let source = include_str!("guarded-place-evidence.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let wrong = source.replace(
+        "prove(t === Ticket::Seat(n))",
+        "prove(t === Ticket::Row(n))",
+    );
+    let (_, errors) = elaborate(&wrong);
+    assert!(errors.contains("P0200"), "{errors}");
+    let moved = source.replace("prove(n === n)", "prove(t === Ticket::Seat(n)) by h");
+    let (_, errors) = elaborate(&moved);
+    assert!(errors.contains("P0303"), "{errors}");
+}

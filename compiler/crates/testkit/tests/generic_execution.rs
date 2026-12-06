@@ -2093,3 +2093,8 @@ fn generic_delivery_runs_only_its_own_guard_before_transfer() {
 fn repeated_payload_guards_commit_the_first_successful_arm() {
     assert_source_returns_42(include_str!("../../elab/tests/ordered-guard-transfer.prvb"));
 }
+
+#[test]
+fn named_guard_checks_the_linear_parent_before_transfer() {
+    assert_source_returns_42(include_str!("../../elab/tests/guarded-place-evidence.prvb"));
+}

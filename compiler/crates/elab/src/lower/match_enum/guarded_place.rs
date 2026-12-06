@@ -23,6 +23,7 @@ impl<'a> Lw<'a> {
         let mut guarded = vec![vec![]; variants.len()];
         let arms = || expr.children().filter(|n| n.kind() == K::MatchArm);
         let mut prefix = 0;
+        let mut guard_names = Vec::new();
         for arm in arms().take_while(|arm| arm.child(K::If).is_some()) {
             let pattern = arm_pattern(arm).ok_or_else(unsupported)?;
             let (_, tag) = self.payload_tag(pattern).ok_or_else(unsupported)?;
@@ -30,8 +31,7 @@ impl<'a> Lw<'a> {
                 return Err(unsupported());
             };
             let fields: Vec<_> = pattern.children().filter(|n| !n.is_token()).collect();
-            if arm.child(K::Ident).is_some()
-                || !fields.iter().any(|p| p.kind() == K::IdentPat)
+            if !fields.iter().any(|p| p.kind() == K::IdentPat)
                 || fields.iter().any(|p| {
                     p.kind() != K::WildPat
                         && (crate::pattern_binding(self.resolved, self.file, *p).is_none()
@@ -39,6 +39,9 @@ impl<'a> Lw<'a> {
                 })
             {
                 return Err(unsupported());
+            }
+            if let Some(name) = arm.child(K::Ident) {
+                guard_names.push((variants[tag].name.clone(), name.index()));
             }
             guarded[tag].push(GuardedVariant {
                 fields,
@@ -72,6 +75,7 @@ impl<'a> Lw<'a> {
         let mut states = vec![];
         let mut openings = vec![];
         let mut inspect = vec![];
+        let mut payload_names = Vec::with_capacity(variants.len());
         for (variant, candidate) in variants.iter().zip(&guarded) {
             let (binds, body) = if !candidate.is_empty() {
                 self.test_payload_guards(candidate, &parent, &selected, numbered)?
@@ -83,6 +87,7 @@ impl<'a> Lw<'a> {
             };
             states.push(std::mem::replace(&mut self.deferred, before.clone()));
             openings.push(std::mem::replace(&mut self.opened, opened.clone()));
+            payload_names.push(binds.clone());
             inspect.push(Arm {
                 variant: variant.name.clone(),
                 binds,
@@ -91,11 +96,12 @@ impl<'a> Lw<'a> {
         }
         self.deferred = meet(states).unwrap_or(before);
         self.opened = self.agree(last_token(expr), openings)?.unwrap_or(opened);
+        let names = (!guard_names.is_empty()).then_some(PatternNames::Cases(guard_names));
         self.emit_enum_match(
             expr,
             |arms| Stmt::CasePlace(proverb_core::CaseAccess::ShareBound, parent.clone(), arms),
             inspect,
-            None,
+            names.clone(),
             true,
         )?;
 
@@ -104,13 +110,9 @@ impl<'a> Lw<'a> {
         let subject = || Subject::MoveBound(parent.clone(), Some((ty, expr.span())));
         let suffix = self.plan_enum_arms(expr, subject(), owner, arguments, suffix_arms())?;
         let mut paths = suffix.paths.clone();
-        for (path, guards) in paths.iter_mut().zip(guarded) {
-            let Some(first) = guards.first() else {
+        for ((path, guards), slots) in paths.iter_mut().zip(guarded).zip(payload_names) {
+            if guards.is_empty() {
                 continue;
-            };
-            let slots = self.payload_slots(first.fields.len());
-            for candidate in &guards {
-                self.name_guard_fields(&candidate.fields, &slots)?;
             }
             *path = VariantPath {
                 selected_arm: (guards.len() > 1).then(|| selected.clone()),
@@ -132,7 +134,7 @@ impl<'a> Lw<'a> {
                 subject: subject(),
                 owner: Discriminant::Enum(owner),
                 paths,
-                names: None,
+                names,
             },
             dst.clone(),
             returning,
