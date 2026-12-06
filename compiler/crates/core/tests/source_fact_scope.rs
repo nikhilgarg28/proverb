@@ -57,27 +57,41 @@ fn assertion() -> Code {
 }
 
 #[test]
-fn a_scope_change_cannot_reuse_a_receipt_for_the_same_erased_body() {
+fn scope_receipts_ignore_locations_but_recheck_changed_fact_lifetimes() {
     use proverb_core::check_memo::CheckMemo;
     use source_fact_scope::{Declaration, ScopedFunction, check_program_with_memo};
 
     let relation = eq(v("x"), v("n"));
-    let before = block(vec![declare(), learn(), prove(relation.clone()), ret()]);
-    let after = block(vec![declare(), scope(1, learn()), prove(relation), ret()]);
+    let overlay = |binding, location| {
+        block(vec![
+            declare(),
+            binding,
+            Code::Located(location, Box::new(prove(relation.clone()))),
+            ret(),
+        ])
+    };
+    let before = overlay(learn(), 17);
+    let moved = overlay(learn(), 39);
+    let after = overlay(scope(1, learn()), 61);
     assert_eq!(before.erase(), after.erase());
     let program = program(&before, vec![], Ty::Unit);
-    let source = |code| ScopedFunction {
+    let source = |name: &str, code| ScopedFunction {
         declaration: Declaration::Ordinary(1),
-        diagnostic_name: "test".into(),
+        diagnostic_name: name.into(),
         code,
     };
     let mut memo = CheckMemo::new([0; 32], vec![]);
-    check_program_with_memo(&program, &[source(before.clone())], 1, &mut memo).unwrap();
+    check_program_with_memo(&program, &[source("test", before)], 1, &mut memo).unwrap();
     let mut warm = CheckMemo::new([0; 32], memo.receipts());
-    check_program_with_memo(&program, &[source(before)], 1, &mut warm).unwrap();
+    check_program_with_memo(&program, &[source("moved-test", moved)], 1, &mut warm).unwrap();
     assert_eq!(warm.reused, 2);
-    let error = check_program_with_memo(&program, &[source(after)], 1, &mut warm).unwrap_err();
-    assert!(error.contains("cannot prove"), "{error}");
+    let mut changed = CheckMemo::new([0; 32], warm.receipts());
+    let error = check_program_with_memo(&program, &[source("moved-test", after)], 1, &mut changed)
+        .unwrap_err();
+    assert!(
+        error.contains("moved-test: source site 61: cannot prove"),
+        "{error}"
+    );
 }
 
 #[test]

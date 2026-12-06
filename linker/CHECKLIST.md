@@ -68,6 +68,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Store ordinary lowered scope locations and name string literals relative to the owning item. Verify shifted source against clean output and identical historical encodings.
 - [x] Rebase typed proof statement byte spans after a preceding line edit. Compare replay with fresh lowering and checked core.
 - [x] Relocate typed proof syntax nodes and scopes when an earlier function grows or shrinks. Verify generic proof plans and fresh checked core.
+- [x] Key successful source-scope checks on the erased body and lexical overlay shape. Retest a moved diagnostic site and a changed fact lifetime against warm receipts.
 - [ ] W7: item-relative line positions, line tables by default, opt-in variable locations, split DWARF, Mach-O debug map and Windows PDB policy. Exercise backtraces and debugger launch.
 - [x] Run the Apple Silicon clone/patch/sign/execute spike in native CI with overlapping generations.
 - [x] Publish a new private PE generation while the original executable is running on Windows Server 2022.

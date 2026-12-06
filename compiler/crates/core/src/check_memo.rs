@@ -1,5 +1,6 @@
 //! Receipts for successful checks of runtime bodies in a prepared core program.
 use crate::intern::FxMap;
+use crate::source_fact_scope::Code;
 use crate::syntax::{FnDecl, Program, TypeParameter};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -102,7 +103,10 @@ impl CheckMemo {
             // Successful checking of the erased body alone says nothing
             // about the additional lexical restrictions of a source overlay.
             if let Some((_, scope)) = sources.get(&index) {
-                encode(&mut encoded, &mut item, scope);
+                encoded.clear();
+                scope_shape(&mut encoded, scope);
+                item.update(b"source scope shape v1");
+                item.update(&encoded);
             }
             let key = *item.finalize().as_bytes();
             plan.items.push(key);
@@ -154,6 +158,47 @@ impl CheckPlan<'_> {
                     (name, revision)
                 })
                 .collect(),
+        }
+    }
+}
+
+/// The checker has already validated that `code` erases to this exact body.
+/// Hash its control shape and scope IDs without encoding operands and
+/// statements again. Location IDs are only used to report failed checks.
+fn scope_shape(bytes: &mut Vec<u8>, code: &Code) {
+    match code {
+        Code::Leaf(_) => bytes.push(0),
+        Code::Block(children) => {
+            bytes.push(1);
+            bytes.extend_from_slice(&(children.len() as u64).to_le_bytes());
+            for child in children {
+                scope_shape(bytes, child);
+            }
+        }
+        Code::Ite(_, yes, no) => {
+            bytes.push(2);
+            scope_shape(bytes, yes);
+            scope_shape(bytes, no);
+        }
+        Code::Case(_, arms) | Code::CasePlace(_, _, arms) => {
+            bytes.push(3);
+            bytes.extend_from_slice(&(arms.len() as u64).to_le_bytes());
+            for arm in arms {
+                scope_shape(bytes, &arm.body);
+            }
+        }
+        Code::Loop(_, body) => {
+            bytes.push(4);
+            scope_shape(bytes, body);
+        }
+        Code::Scope(id, body) => {
+            bytes.push(5);
+            bytes.extend_from_slice(&id.to_le_bytes());
+            scope_shape(bytes, body);
+        }
+        Code::Located(_, body) => {
+            bytes.push(6);
+            scope_shape(bytes, body);
         }
     }
 }

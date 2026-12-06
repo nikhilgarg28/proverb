@@ -3895,7 +3895,9 @@ fn native_object_list_replays_checked_builds_and_audits_order() {
             .join(blake3::Hash::from(*digest).to_hex().as_str())
     };
     let objects = fs::read(blob(receipt[32..64].try_into().unwrap())).unwrap();
-    let wrong: Vec<_> = objects.chunks_exact(64).rev().flatten().copied().collect();
+    let (records, trailing) = objects.as_chunks::<64>();
+    assert!(trailing.is_empty());
+    let wrong: Vec<_> = records.iter().rev().flatten().copied().collect();
     assert_ne!(wrong, objects);
     let digest = blake3::hash(&wrong);
     fs::write(blob(digest.as_bytes()), wrong).unwrap();

@@ -488,3 +488,11 @@ The Linux linker tests read the emitted symbols and function-start bytes back in
 The type checker now looks for the scalar receipt before constructing the graph-specific body key. It keeps the resolved revision inputs so a downstream stage can still construct the exact key when needed. Elaborating a classified scalar body skips the full typed-proof syntax scan. The classifier excludes proof syntax, logical calls and contracts. A debug assertion compares the classification with the full scanner, and the ordinary proof propagation and Core admission still run.
 
 In thirteen paired Linux runs of the 32-module workload, median time after a one-body edit went from 55.28 to 52.53 ms. Type checking went from 5.72 to 5.24 ms and elaboration from 8.27 to 7.87 ms. Unchanged builds measured 16.20 and 16.42 ms. Cold builds measured 112.52 and 122.19 ms in the same run. The build still does whole-program erasure and preparation on changed source, and the single-body edit target remains open. All 80 driver tests and the 52-case clean-build comparison passed.
+
+## Source-scope receipts exclude diagnostic positions
+
+The checker first verifies that a lexical overlay erases to the exact checked body. The receipt hashes the full body once, followed by the overlay's structure and scope IDs. The overlay key skips duplicated statements and operands. It retains location wrappers while excluding their diagnostic numbers. The regression changes the site and diagnostic name, verifies reuse, then shortens the lifetime of a call guarantee and verifies rejection at the new site.
+
+The Lean source-scope model proves that changing one diagnostic wrapper's site number preserves its successful state and journal. This lemma describes the scope checker. The Rust encoding of receipt keys and the hash remain outside the model.
+
+In thirteen interleaved Linux runs of the 32-module workload, median source-scope checking on a body edit went from 3.50 to 2.52 ms. Median build time went from 49.39 to 47.65 ms and unchanged time from 15.39 to 15.68 ms. All seven source-scope tests, 80 driver tests and the 52-case clean-build comparison passed. The affected crates also passed strict Clippy after correcting a lint in the earlier reordered-object test.

@@ -333,6 +333,15 @@ private def enumArms (env : Env) (heads : List (String × Sym)) (decl : EnumDecl
       return (result.toList ++ others,a)
 end
 
+/-- Renumbering a diagnostic site preserves every successful state and journal. -/
+private theorem located_ok_iff (env : Env) (heads : List (String × Sym))
+    (body : Code) (state : State) (journal : Journal) (first second : Nat)
+    (result : Option State × Journal) :
+    run env heads (.located first body) state journal = .ok result ↔
+    run env heads (.located second body) state journal = .ok result := by
+  simp only [run]
+  cases run env heads body state journal <;> simp [Except.mapError]
+
 /-- Optional function-level source restriction. Ordinary core validation remains
 independent; the metadata supplies neither initial facts nor permissions. -/
 def checkFn (program : Program) (function : FnDecl) (code : Code)
