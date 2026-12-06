@@ -606,6 +606,34 @@ fn alive_moves_through_ordinary_parameters_and_results() {
 }
 
 #[test]
+fn ordinary_data_and_permissions_keep_their_argument_order() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+
+        fn inspect<k: Lifetime>(permission: &Alive(k)) -> u32 { 42 }
+        fn carry<k: Lifetime>(data: u32, permission: Alive(k)) -> u32 gives(Alive(k)) { data }
+        fn relay<k: Lifetime>() -> u32 needs(own: Alive(k)) gives(Alive(k)) {
+            carry(inspect(&own), own)
+        }
+    "#;
+    let (lowered, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&lowered.program).unwrap();
+
+    let consuming_first = source
+        .replace(
+            "data: u32, permission: Alive(k)",
+            "permission: Alive(k), data: u32",
+        )
+        .replace("carry(inspect(&own), own)", "carry(own, inspect(&own))");
+    let (_, diagnostics) = elaborate(&consuming_first);
+    assert!(
+        diagnostics.contains("no permission in scope matches the lifetime and passing mode"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn a_mutable_lending_scope_excludes_the_owner_and_forgets_the_old_value() {
     let source = r#"
         fn main() -> u32 {
