@@ -1453,3 +1453,11 @@ values. Branches and loops retain entry snapshots, and a saved proof can
 still refer to the old snapshot after a write. The source check rejects
 recapturing the changed formal. This step does not carry snapshot values
 through public runtime contracts, call outputs or aggregate payloads.
+
+Abstract snapshots now follow exact symbolic entry values through moves,
+copies and whole-place writes. A replacement sourced from another formal
+uses that formal's snapshot. The original snapshot remains available as a
+saved logical value. The body proof still rejects equating the replacement
+with the old value without evidence. A fresh opaque call result has no
+entry snapshot to reuse. Core continues to check the same private
+certificate representation through both compilation profiles.

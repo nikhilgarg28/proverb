@@ -345,31 +345,21 @@ impl Context<'_> {
             SnapshotSource::LogicalValue => return self.expr(place),
             SnapshotSource::Runtime(receiver) => receiver,
         };
-        if matches!(receiver, Receiver::Local(_))
-            && let Some(declaration) = self.snapshot_binding_declaration(place)
-            && let Some((_, capture)) = self
-                .entry_snapshot_values
-                .iter()
-                .find(|(d, _)| *d == declaration)
-        {
-            let capture = *capture;
-            let position = self
-                .parameters
-                .iter()
-                .position(|(d, _)| *d == declaration)
-                .expect("an entry snapshot belongs to a formal");
-            let bound = |position| Term::Bound {
-                index: (self.parameters.len() - 1 - position) as u32,
-            };
-            let entry = bound(position);
-            let snapshot = bound(capture);
-            let current = self.expr(place)?;
-            if current == entry {
-                return Ok(snapshot);
+        if matches!(receiver, Receiver::Local(_)) {
+            // Moves and copies retain the exact symbolic value of the
+            // operand. A fresh result or join binder has no entry snapshot.
+            if let Term::Bound { index } = self.expr(place)?
+                && let Some(entry) = self.parameters.len().checked_sub(index as usize + 1)
+                && let Some((source, snapshot)) = self.entry_snapshot_values.get(&entry)
+                && source == &receiver
+            {
+                return Ok(Term::Bound {
+                    index: (self.parameters.len() - 1 - snapshot) as u32,
+                });
             }
             return Err(unsupported(
                 place,
-                "a snapshot after changing this abstract argument",
+                "a snapshot of an abstract value without entry evidence",
             ));
         }
         let ty = self
@@ -380,72 +370,72 @@ impl Context<'_> {
         self.snapshot_value(place, &ty, value)
     }
 
-    fn snapshot_binding_declaration(&self, place: Node<'_>) -> Option<u32> {
-        if place.kind() == K::ParenExpr {
-            return self.snapshot_binding_declaration(one(place).ok()?);
-        }
-        if place.kind() != K::PathExpr {
-            return None;
-        }
-        let name = place
-            .child(K::PathSeg)?
-            .children()
-            .find(|n| matches!(n.kind(), K::Ident | K::SelfLower))?;
-        let Def::Local(local) = resolved_at(self.resolved, self.file, name.index())? else {
-            return None;
-        };
-        Some(local.decl)
-    }
-
     pub(super) fn bind_entry_snapshots(
         &mut self,
         body: Node<'_>,
         function: &proverb_core::FnDecl,
         post: &mut proverb_core::TypedPostcondition,
-        source_parameters: impl Iterator<Item = u32>,
+        generic: &[proverb_core::TypeParameter],
+        entry_model_start: usize,
     ) -> Result<()> {
         if !function.params.iter().any(|p| matches!(p.ty, Ty::Param(_))) {
             return Ok(());
         }
-        let parameters = source_parameters.collect::<Vec<_>>();
-        let mut requested = std::collections::BTreeMap::new();
+        let mut requested = std::collections::BTreeSet::new();
         any_descendant(body, &mut |node| {
             if node.kind() == K::SnapExpr
                 && let Ok(place) = one(node)
-                && let Some(declaration) = self.snapshot_binding_declaration(place)
-                && let Some(index) = parameters.iter().position(|d| *d == declaration)
-                && matches!(function.params[index].ty, Ty::Param(_))
-                && let Ok(SnapshotSource::Runtime(receiver @ Receiver::Local(_))) =
+                && let Ok(SnapshotSource::Runtime(Receiver::Local(declaration))) =
                     self.snapshot_source(place)
             {
-                requested.insert(index as u32, receiver);
+                requested.insert(declaration);
             }
             false
         });
-        for index in requested.keys().copied() {
-            let ty = &function.params[index as usize].ty;
-            if let Some(group) = post
-                .entry_snapshot_groups
-                .iter_mut()
-                .find(|g| &function.params[g[0] as usize].ty == ty)
-            {
-                group.push(index);
+        if requested.is_empty() {
+            return Ok(());
+        }
+        // The model telescope starts with one type per generic parameter.
+        // Include every formal of a requested type: a later read may see
+        // any of their entry values, even if it names a different place.
+        let receivers = generic
+            .iter()
+            .zip(&self.runtime_models)
+            .map(|(parameter, (receiver, _))| (parameter.name.as_str(), receiver))
+            .collect::<crate::HashMap<_, _>>();
+        let mut groups = Vec::<(Receiver, Vec<u32>)>::new();
+        for (index, parameter) in function.params.iter().enumerate() {
+            let Ty::Param(name) = &parameter.ty else {
+                continue;
+            };
+            let Some(Receiver::Local(declaration)) = receivers.get(name.as_str()).copied() else {
+                continue;
+            };
+            if !requested.contains(declaration) {
+                continue;
+            }
+            let receiver = Receiver::Local(*declaration);
+            if let Some((_, members)) = groups.iter_mut().find(|(r, _)| *r == receiver) {
+                members.push(index as u32);
             } else {
-                post.entry_snapshot_groups.push(vec![index]);
+                groups.push((receiver, vec![index as u32]));
             }
         }
+        post.entry_snapshot_groups = groups.iter().map(|(_, members)| members.clone()).collect();
         let domains =
             proverb_core::typed_postcondition::entry_snapshot_domains(&function.params, post)
                 .map_err(|e| Box::new(codes::core_rejected(body.span(), &e)))?;
         let mut domains = domains.into_iter();
-        for group in &post.entry_snapshot_groups {
+        for (receiver, group) in groups {
             self.snapshot_parameters
-                .push((requested[&group[0]].clone(), self.parameters.len()));
+                .push((receiver.clone(), self.parameters.len()));
             self.parameters
                 .push((u32::MAX, domains.next().expect("snapshot carrier")));
             for index in group {
-                self.entry_snapshot_values
-                    .push((parameters[*index as usize], self.parameters.len()));
+                self.entry_snapshot_values.insert(
+                    entry_model_start + index as usize,
+                    (receiver.clone(), self.parameters.len()),
+                );
                 self.parameters
                     .push((u32::MAX, domains.next().expect("entry snapshot value")));
             }

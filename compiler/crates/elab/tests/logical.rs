@@ -290,7 +290,7 @@ fn enum_snapshot_contracts_check_the_selected_variant_and_payload() {
 }
 
 #[test]
-fn abstract_entry_snapshots_use_the_original_argument() {
+fn abstract_entry_snapshots_follow_the_selected_value() {
     let (checked, diagnostics) = elaborate(include_str!("abstract-entry-snapshot.prvb"));
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&checked.program).unwrap();
@@ -305,8 +305,17 @@ fn abstract_entry_snapshots_use_the_original_argument() {
              prove(snap!(value) === before);
          }",
     );
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let (_, diagnostics) = elaborate(
+        "fn relay<T>(value: T) -> T { value }
+         fn bad<T>(value: T) {
+             let returned = relay(value);
+             let captured = snap!(returned);
+         }",
+    );
     assert!(
-        diagnostics.contains("a snapshot after changing this abstract argument"),
+        diagnostics.contains("a snapshot of an abstract value without entry evidence"),
         "{diagnostics}"
     );
 }

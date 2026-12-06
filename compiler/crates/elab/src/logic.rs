@@ -553,7 +553,7 @@ struct Context<'a> {
     member_parameters: Vec<(proverb_resolve::ItemId, usize, usize)>,
     self_snapshot_parameter: Option<usize>,
     snapshot_parameters: Vec<(Receiver, usize)>,
-    entry_snapshot_values: Vec<(u32, usize)>,
+    entry_snapshot_values: crate::HashMap<usize, (Receiver, usize)>,
     runtime_models: Vec<(Receiver, usize)>,
     resolved: &'a Resolved,
     checked: &'a Checked,
@@ -622,7 +622,7 @@ impl<'a> Context<'a> {
             member_parameters: vec![],
             self_snapshot_parameter: None,
             snapshot_parameters: vec![],
-            entry_snapshot_values: vec![],
+            entry_snapshot_values: crate::HashMap::default(),
             runtime_models: vec![],
             environment,
             rewrites: vec![],
@@ -2807,6 +2807,7 @@ fn postcondition(
     if source_parameters.clone().count() != core.params.len() {
         return Err(unsupported(decl, "this runtime parameter telescope"));
     }
+    let entry_model_start = cx.parameters.len();
     for (source, parameter) in source_parameters.clone().zip(&core.params) {
         let ty = model(&parameter.ty, cx.parameters.len())
             .ok_or_else(|| unsupported(decl, "this runtime snapshot type"))?;
@@ -2973,7 +2974,7 @@ fn postcondition(
         cx.parameters.push((u32::MAX, range));
     }
     if let Some(body) = snapshot_body {
-        cx.bind_entry_snapshots(body, core, &mut post, source_parameters)?;
+        cx.bind_entry_snapshots(body, core, &mut post, generic, entry_model_start)?;
     }
     let (_, goal) =
         proverb_core::typed_postcondition::obligation_in(program, core, &post, generic, bounds)

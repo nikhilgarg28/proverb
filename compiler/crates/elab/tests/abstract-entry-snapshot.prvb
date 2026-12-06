@@ -21,21 +21,41 @@ fn inspect_loop<T>(x: &T, mut run: bool) {
     }
 }
 
-fn retain_after_write<T>(x: &mut T, replacement: T) {
+fn retain_after_write<T>(x: &mut T, replacement: T, stage: bool) {
     let before = snap!(x);
-    x = replacement;
+    let incoming = snap!(replacement);
+    if stage {
+        let staged = replacement;
+        x = staged;
+    } else {
+        x = replacement;
+    }
+    prove(snap!(x) === incoming);
     prove(keep<T>(before) === before) by unfold!(keep<T>(before));
 }
 
+fn through_move<T: ?Discard>(value: T) -> T {
+    let held = value;
+    let captured = snap!(held);
+    prove(captured === snap!(held));
+    held
+}
+
+fn through_copy<T: Copy>(value: T) -> T {
+    let copied = value;
+    prove(snap!(copied) === snap!(value));
+    copied
+}
+
 fn main() -> u32 {
-    let mut a = 42u8;
+    let mut a = through_move(42u8);
     let b = 7u8;
-    let t = true;
+    let t = through_copy(true);
     let f = false;
     inspect(&a, &b, &t, 255u8, true);
     inspect(&t, &f, &a, 0u8, false);
     inspect(&a, &b, &b, 42u8, true);
     inspect_loop(&a, true);
-    retain_after_write(&mut a, 7u8);
+    retain_after_write(&mut a, 7u8, true);
     if a == 7u8 { 42 } else { 0 }
 }
