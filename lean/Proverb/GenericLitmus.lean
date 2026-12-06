@@ -750,6 +750,22 @@ private def permissionTransfer (test : PermissionTransferCase) : Program :=
     let main : FnDecl := { name := "main", ret := u32, body := some (.ret (.nat 42) []) }
     { perms := [("Token", true)], fns := [relay, caller, main] }
 
+private inductive PermissionBranchCase
+  | terminalArms | survivingArm | disagree
+
+private def permissionBranch (test : PermissionBranchCase) : Program :=
+  let terminal (name : String) := blk [
+    .step "relay" [.own "p"] [name], .ret .unit [name]]
+  let branch yes no := Stmt.caseE (.bool true) (.cons "true" [] yes (.cons "false" [] no .nil))
+  let body := match test with
+    | .terminalArms => branch (terminal "yes") (terminal "no")
+    | .survivingArm => blk [branch (terminal "yes") .skip, .ret .unit ["p"]]
+    | .disagree => blk [
+        branch (.step "relay" [.own "p"] ["yes"]) .skip, .ret .unit ["p"]]
+  let base := permissionTransfer .runtimeRoundTrip
+  { base with fns := base.fns.map fun f =>
+    if f.name == "caller" then { f with body := some body } else f }
+
 def tests : List Test := ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
@@ -913,6 +929,12 @@ def tests : List Test := ([32,64].flatMap fun width => [
     accept := false, prog := permissionTransfer .wrongIndex },
   { name := "an erased resource step cannot abandon a returned linear permission", rule := "core.check.return",
     accept := false, prog := permissionTransfer .leaveOwned },
+  { name := "both terminal arms can return the same owned input", rule := "core.check.return",
+    accept := true, prog := permissionBranch .terminalArms, run := some (.returned "42") },
+  { name := "a terminal arm does not consume the permission on a surviving path", rule := "core.check.join",
+    accept := true, prog := permissionBranch .survivingArm, run := some (.returned "42") },
+  { name := "continuing arms cannot disagree on the live permission", rule := "core.check.join",
+    accept := false, prog := permissionBranch .disagree },
   { name := "an owned permission crosses a call in an aggregate field", rule := "perm.fields",
     accept := true, prog := permissionFieldRoundTrip false, run := some (.returned "42") },
   { name := "a shared aggregate cannot be consumed to extract its permission", rule := "core.check.take",
