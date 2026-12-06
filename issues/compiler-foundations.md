@@ -15,6 +15,33 @@
 
 Use stand-alone client types and incorrect programs to check each feature across its source, Lean, Core and executable boundaries. Option, Result and std::mem implementations belong to the separate library work.
 
+## Remaining work ranked by impact on std
+
+The December 5 ranking uses the library probes on #78 and the implemented
+checkpoints on #87 (f21d3525) and #86 (4d82514e). Rank measures the number
+and importance of library APIs unblocked. A lower-ranked prerequisite can
+start earlier. Example method names identify clients of the compiler work.
+The Option, Result and std::mem implementations have separate owners.
+
+- [ ] **1. Verify ordinary generic enum contracts end to end.** Close the gaps exposed by proved extraction and by-value methods. Check match-shaped needs and gives, named and inferred constructor evidence about the entry value after moving a non-Copy payload, explicit proof arguments, and checked divergence on an impossible arm. Compile representative unwrap, unwrap_or, flatten and ok_or bodies with their published contracts intact. An incorrect precondition or returned tag must reject. Direct typed calls and the basic unreachable eliminator already work.
+- [ ] **2. Complete borrowed and move-sensitive matches.** Cover nested borrowed payloads, mutable payload bindings, and guards whose failure must preserve a linear value for a later arm. Keep evidence for the actual earlier pattern and guard failures through joins and loops. Finish exhaustiveness for nested alternatives and resolve the recorded fieldless-constructor consumption question. This supplies the bodies of observers and payload accessors across enum-based libraries.
+- [ ] **3. Finish generic std trait operations and models.** Select and lower equality, ordering, and other applicable ordinary std trait members using the actual implementation and its bounds. Complete the needed Model and Snap cases, including generic receivers, aggregates, signed snapshots and model equivalence. Check library-to-library and client calls in both compilation profiles. Reachable declarations, ordinary dictionaries and named supertraits already work in represented cases.
+- [ ] **4. Type and execute callbacks and closures.** Check callback arguments, results, contracts and captures, including movement, borrowing and scope. Carry invocation through Core, erasure and both compilation profiles. This unblocks map, and_then, filter and the lazy fallback families across Option, Result and iterators.
+- [ ] **5. Finish generic and mutable accessors with restoration proofs.** Return fields, active payloads and indexed places from generic bodies. Check typed final values, parent invariants and outstanding permissions at release through nested calls, branches and loops. Reject stale proofs and overlapping edits. This is the compiler foundation for get_mut, insert and mutable collection indexing.
+- [ ] **6. Return first-class shared references with the input lifetime.** Connect checked selector execution to source and lowering for fields, active payloads and bounded elements. Preserve the precise subplace, capture and key. A client must be able to store the result and use it with the original Alive(k). This enables as_ref and borrowed collection views. Scoped element access already runs, and Lean models first-class projection.
+- [ ] **7. Generalize permission contracts and resource laws.** Carry user-defined permissions and checked resource laws through needs/gives, ordinary mixed data and permission arguments/results, fields and control-flow joins. Check generic Token operations, associated permission requirements, Fungible evidence and unique determination of implicit needs. This is shared infrastructure for iterator needs, scopes, allocators and lifetime-backed APIs. Coordinate #86 with #46/#50.
+- [ ] **8. Dispatch using through Scope, Lend and LendMut.** Resolve enter/exit as ordinary trait methods, check the yielded pattern and pinned token, and clean up on every applicable exit. Erase ghost types and computations by the general rules. Exercise a user-defined non-lifetime scope with observable cleanup alongside shared and mutable lending.
+- [ ] **9. Execute Iterator and IntoIterator loops.** Lower the loop to the selected conversion and next calls. Cover owned, shared and mutable heads, wrapped receivers, lifetime-indexed associated iterator types, iterator permissions, pattern binding and cleanup on break, continue and return. Owned-head trait selection and item inference already work.
+- [ ] **10. Finish the lifetime resource lifecycle.** Make End return first-class death evidence, execute Lent and reclaim with the latest contents, and migrate Lifetime and Alive to the general resource machinery. Check wrong-key and double-reclaim rejection. This matters for owners that lend storage and then recover it. Much of the representation migration is transparent to ordinary shared readers.
+- [ ] **11. Admit scoped trusted proof assumptions.** Subject to RFC 0011, elaborate assume!(P) and assume!(_) to a checked, erased proof site owned by the exact trusted body. Replay authority on saved Core and emit the proposition, reason and provenance for the trust report. This unblocks trusted low-level implementations. Package trust authorization belongs to the build driver.
+- [ ] **12. Implement Try once RFC 0002 is settled.** Lower the approved branching and residual conversions and check ownership, facts and cleanup at early exits. This enables ? and try blocks for clients of fallible APIs. Libraries can already express the control flow with explicit matches.
+
+Each item requires a positive source client and a rejection that exercises
+its guarantee, the applicable independent Lean checks, source-level diagnostics
+for newly covered failures, and execution in the affected profiles and backends.
+Keep performance measurements with changes to measured stages. Use the library
+clients to track which API families actually become usable.
+
 ## Log
 
 ### 2026-12-05, owner requests foundational compiler work
