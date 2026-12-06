@@ -189,6 +189,12 @@ private partial def statement (j : Json) : Except String Stmt := do
   | ("Block",v) => return blk (← list statement v)
   | ("Var",v) => let a ← args v 2; return .var (← a[0]!.getStr?) (← ty a[1]!)
   | ("Assign",v) => let a ← args v 2; return .assign (← place a[0]!) (← rval a[1]!)
+  | ("Step",v) =>
+    let a ← args v 3
+    return .step (← a[0]!.getStr?) (← list larg a[1]!) (← list Json.getStr? a[2]!)
+  | ("StepInstance",v) =>
+    let a ← args v 3
+    return .stepInstance (← target a[0]!) (← list larg a[1]!) (← list Json.getStr? a[2]!)
   | ("Hold",v) => let a ← args v 3; return .hold (← a[0]!.getStr?) (← mode a[1]!) (← place a[2]!)
   | ("HoldCall",v) =>
     let a ← args v 5
