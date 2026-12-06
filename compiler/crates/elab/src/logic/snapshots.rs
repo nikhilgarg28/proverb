@@ -271,6 +271,7 @@ impl Context<'_> {
             Ty::Bool | Ty::Unit => return Ok(value),
             Ty::Int(width) => (*width, false),
             Ty::SInt(width) => (*width, true),
+            Ty::TargetInt(width @ (32 | 64), signed) => (*width, *signed),
             Ty::Named(_) | Ty::Apply(_, _, _) => {
                 if let Ok((shape, variants)) =
                     runtime_model::enum_snapshot(&self.traits.model_program, ty)

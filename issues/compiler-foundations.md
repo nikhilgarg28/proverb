@@ -1360,3 +1360,7 @@ checks empty, unsigned and signed variants across two generic
 instantiations. The certificates reject a different field, a different
 variant and a nonexistent payload position. A call returning an opaque
 enum still needs its own evidence, as do abstract and nested payloads.
+
+Snapshot conversion also handles `usize` and `isize` in aggregate
+payloads. The source test checks the actual maximum and minimum for each
+supported pointer width against its selected target.

@@ -43,6 +43,30 @@ fn opaque_enum_snapshots_use_the_actual_entry_payload_ranges() {
 }
 
 #[test]
+fn opaque_enum_snapshots_use_the_selected_target_width_for_payloads() {
+    let template = include_str!("opaque-enum-snapshot.prvb")
+        .replace("Packet<u8>", "Packet<usize>")
+        .replace("Write(i8)", "Write(isize)");
+    for (width, max, min) in [
+        (32, "4294967295usize", "-2147483648isize"),
+        (64, "18446744073709551615usize", "-9223372036854775808isize"),
+    ] {
+        let source = template.replace("255u8", max).replace("-128i8", min);
+        let resolved = resolve(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let target = proverb_target::Target {
+            pointer_width: proverb_target::PointerWidth::from_bits(width).unwrap(),
+            ..proverb_target::Target::host()
+        };
+        let checked = proverb_types::check_for_target(&resolved, 1, true, target);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let core = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(core.diags.is_empty(), "{}", core.render(&resolved));
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
 fn concrete_parameter_ranges_are_available_in_typed_bodies() {
     let source = include_str!("scalar-entry-snapshot.prvb");
     let resolved = resolve(PackageSource::from_example(source));

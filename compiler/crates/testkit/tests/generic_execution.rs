@@ -2218,5 +2218,12 @@ fn enum_snapshot_converts_a_known_payload_without_runtime_code() {
 
 #[test]
 fn enum_snapshot_converts_every_variant_with_checked_evidence() {
-    assert_source_returns_42(include_str!("../../elab/tests/opaque-enum-snapshot.prvb"));
+    let source = include_str!("../../elab/tests/opaque-enum-snapshot.prvb");
+    assert_source_returns_42(source);
+    let target_sized = source
+        .replace("Packet<u8>", "Packet<usize>")
+        .replace("Write(i8)", "Write(isize)")
+        .replace("255u8", &format!("{}usize", usize::MAX))
+        .replace("-128i8", &format!("{}isize", isize::MIN));
+    assert_source_returns_42(&target_sized);
 }
