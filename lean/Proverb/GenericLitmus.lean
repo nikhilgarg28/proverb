@@ -818,7 +818,24 @@ private def resourceStepInstance (test : ResourceInstanceCase) : Program :=
     fns := (base.fns.filter (·.name != "relay")).map fun f =>
       if f.name == "caller" then { f with body := some body } else f }
 
-def tests : List Test := ([32,64].flatMap fun width => [
+private def resourceInterfaceCases : List Test :=
+  let decl : TraitDecl := {
+    name := "Resource", resource := true, logicalModels := ["Self"]
+    logicalInterface := some LogicalWitness.resourceInterface }
+  let program (traits : List TraitDecl) : Program :=
+    {traits, fns := [{name := "main", ret := u32, body := some (.ret (.nat 42) [])}]}
+  [
+    { name := "a resource interface advertises its complete checked law layout", rule := "perm.resource",
+      accept := true, prog := program [decl], run := some (.returned "42") },
+    { name := "a resource interface with the wrong laws is rejected", rule := "perm.resource",
+      accept := false, prog := program [{decl with logicalInterface := some (.lam (.sort 1) (.constant "Nat" []))}] },
+    { name := "a resource marker without its logical interface is rejected", rule := "perm.resource",
+      accept := false, prog := program [{name := "Resource", resource := true}] },
+    { name := "a second resource interface identity is rejected", rule := "perm.resource",
+      accept := false, prog := program [decl, {decl with name := "Other"}] }
+  ]
+
+def tests : List Test := resourceInterfaceCases ++ ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
   {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,

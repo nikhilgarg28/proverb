@@ -126,8 +126,47 @@ def selected (p : Program) (context : Generics.Scope) (models : Models)
   let (result,state) ← selectWitness p context models evidence [] application {}
   return state.nodes.foldr (fun n body => .letE n.type n.value body) (useWitness state.nodes.length result)
 
+/-- The dependent layout a token rule can project from. The carrier comes
+first, followed by join, valid, empty, and the five laws of Resource. -/
+def resourceInterface : ProofKernel.Term :=
+  let b := ProofKernel.Term.bound
+  let pi := ProofKernel.Term.pi
+  let lam := ProofKernel.Term.lam
+  let app := ProofKernel.Term.app
+  let field (u v : Nat) (type rest : ProofKernel.Term) :=
+    app (app (.constant "PSigma" [u,v]) type) (lam type rest)
+  let join depth a z := app (app (b depth) a) z
+  let eq carrier lhs rhs := [carrier,lhs,rhs].foldl app (.constant "Eq" [1])
+  lam (.sort 1) <|
+    field 1 1 (pi (b 0) (pi (b 1) (b 2))) <|
+    field 1 1 (pi (b 1) (.sort 0)) <|
+    field 1 1 (b 2) <|
+    field 0 1 (pi (b 3) (pi (b 4) (eq (b 5) (join 4 (b 1) (b 0)) (join 4 (b 0) (b 1))))) <|
+    field 0 1 (pi (b 4) (pi (b 5) (pi (b 6)
+      (eq (b 7) (join 6 (join 6 (b 2) (b 1)) (b 0)) (join 6 (b 2) (join 6 (b 1) (b 0))))))) <|
+    field 0 1 (pi (b 5) (eq (b 6) (join 5 (b 0) (b 3)) (b 0))) <|
+    field 0 1 (pi (b 6) (pi (b 7) (pi (app (b 6) (join 7 (b 1) (b 0))) (app (b 7) (b 2))))) <|
+    field 0 0 (app (b 5) (b 4)) (.constant "True" [])
+
+private def checkResourceInterface (env : Lean.Environment) (p : Program) (t : TraitDecl) : Except String Unit := do
+  unless t.logicalModels == ["Self"] && !t.logicalSelfSnapshot &&
+      t.parameters.isEmpty && t.indices.isEmpty && t.bounds.isEmpty &&
+      t.associated.isEmpty && t.members.isEmpty do
+    throw "invalid Resource interface declaration"
+  let some actual := t.logicalInterface | throw "Resource declaration has no logical interface"
+  let family := ProofKernel.Term.pi (.sort 1) (.sort 1)
+  let term := [family,resourceInterface].foldl ProofKernel.Term.app (.constant "Eq.refl" [2])
+  let type := [family,resourceInterface,actual].foldl ProofKernel.Term.app (.constant "Eq" [2])
+  if let .error _ := ProofKernel.check env {definitions := p.logicalDefinitions,term,type} then
+    throw "Resource interface must declare join, valid, empty and their checked laws"
+
 def check (env : Lean.Environment) (p : Program) : Except String Unit := do
+  if (p.traits.filter (·.resource)).length > 1 then
+    throw "more than one Resource interface declaration"
   for t in p.traits do
+    if t.resource then
+      checkResourceInterface env p t
+      continue
     if (!t.logicalModels.isEmpty || t.logicalSelfSnapshot) && t.logicalInterface.isNone then
       throw "logical model binders require a declared interface"
     if let some interface := t.logicalInterface then

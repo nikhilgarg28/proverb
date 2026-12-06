@@ -902,6 +902,8 @@ structure AssociatedDecl where
 
 structure TraitDecl where
   name : String
+  /-- This declaration supplies the checked laws used by resource primitives. -/
+  resource : Bool := false
   /-- Closed checked type of this trait's erased logical witness. -/
   logicalInterface : Option ProofKernel.Term := none
   /-- Model binders named by Self or an ordinary trait parameter. -/

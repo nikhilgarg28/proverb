@@ -41,6 +41,23 @@ structure World (R : Type) where
   ledger : Ledger R
   issued : List Nat
 
+/-- The issuance history accounts for every occupied ledger entry. -/
+def World.Accounted (w : World R) : Prop := ∀ l, l ∉ w.issued → w.ledger l = []
+
+omit [Resource R] in
+theorem World.empty_accounted : World.Accounted (⟨fun _ => [], []⟩ : World R) :=
+  fun _ _ => rfl
+
+omit [Resource R] in
+private theorem accounted_set {w : World R} (h : w.Accounted)
+    {issued : List Nat} (retained : ∀ k, k ∈ w.issued → k ∈ issued)
+    {loc : Nat} (known : loc ∈ issued) (tokens : List R) :
+    World.Accounted ⟨w.ledger.set loc tokens, issued⟩ := by
+  intro k missing
+  have other : k ≠ loc := fun eq => missing (eq ▸ known)
+  have notIssued : k ∉ w.issued := fun mem => missing (retained k mem)
+  simpa [Ledger.set, other] using h k notIssued
+
 /-- Complete token rules including Create's historical freshness. `Step`
 is their ledger projection, whose validity-preservation proof is reused. -/
 inductive WorldStep : World R → World R → Prop
@@ -67,6 +84,40 @@ theorem WorldStep.project {w w' : World R} (s : WorldStep w w') : Step w.ledger 
 theorem WorldStep.valid {w w' : World R} (h : Inv w.ledger) (s : WorldStep w w') : Inv w'.ledger :=
   step_inv h s.project
 
+theorem WorldStep.accounted {w w' : World R} (step : WorldStep w w') (h : w.Accounted) :
+    w'.Accounted := by
+  have occupied {loc : Nat} (nonempty : w.ledger loc ≠ []) : loc ∈ w.issued := by
+    by_cases mem : loc ∈ w.issued
+    · exact mem
+    · exact False.elim (nonempty (h loc mem))
+  cases step with
+  | create loc v _ _ _ =>
+      exact accounted_set h (fun _ mem => List.mem_cons_of_mem _ mem) (by simp) [v]
+  | split loc a b rest entries =>
+      exact accounted_set h (fun _ mem => mem) (occupied (perm_cons_ne_nil entries)) (a :: b :: rest)
+  | merge loc a b rest entries =>
+      exact accounted_set h (fun _ mem => mem) (occupied (perm_cons_ne_nil entries)) (join a b :: rest)
+  | update loc a b rest entries _ =>
+      exact accounted_set h (fun _ mem => mem) (occupied (perm_cons_ne_nil entries)) (b :: rest)
+
+/-- Create needs only a proof of validity at an accounted world. A finite
+history leaves a fresh location available even when earlier locations are
+empty again. The chosen natural is internal to this ghost construction. -/
+theorem World.can_create {w : World R} (h : w.Accounted) {v : R} (hv : valid v) :
+    ∃ l w', l ∉ w.issued ∧ w'.ledger l = [v] ∧ WorldStep w w' := by
+  have bound (ks : List Nat) {k : Nat} (mem : k ∈ ks) : k ≤ ks.sum := by
+    induction ks with
+    | nil => cases mem
+    | cons a ks ih =>
+        rcases List.mem_cons.mp mem with eq | rest
+        · simp [eq, List.sum_cons]
+        · simp only [List.sum_cons]
+          exact Nat.le_trans (ih rest) (Nat.le_add_left ks.sum a)
+  let fresh := w.issued.sum + 1
+  have missing : fresh ∉ w.issued := fun mem => Nat.not_succ_le_self _ (bound _ mem)
+  exact ⟨fresh, ⟨w.ledger.set fresh [v], fresh :: w.issued⟩, missing,
+    by simp [Ledger.set], .create w fresh v missing (h fresh missing) hv⟩
+
 /-- Finishing all tokens never erases the fact that an origin was issued. -/
 theorem WorldStep.remembers {w w' : World R} (s : WorldStep w w') {l : Nat}
     (h : l ∈ w.issued) : l ∈ w'.issued := by
@@ -75,6 +126,12 @@ theorem WorldStep.remembers {w w' : World R} (s : WorldStep w w') {l : Nat}
 inductive WorldSteps : World R → World R → Prop
   | refl (w : World R) : WorldSteps w w
   | tail {a b c : World R} : WorldSteps a b → WorldStep b c → WorldSteps a c
+
+theorem WorldSteps.accounted {w w' : World R} (steps : WorldSteps w w') (h : w.Accounted) :
+    w'.Accounted := by
+  induction steps with
+  | refl => exact h
+  | tail _ step ih => exact step.accounted ih
 
 theorem WorldSteps.remembers {w w' : World R} (s : WorldSteps w w') {l : Nat}
     (h : l ∈ w.issued) : l ∈ w'.issued := by
