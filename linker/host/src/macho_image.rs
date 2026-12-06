@@ -1,10 +1,11 @@
-//! A thin macOS arm64 executable for a self-contained text contribution.
+//! A thin macOS arm64 executable assembled from ordinary text contributions.
 use super::Result;
 use object::{
     LittleEndian, Object, ObjectSection, ObjectSymbol, macho as m, read::macho::MachOFile64,
     write::macho as w,
 };
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
 const BASE: u64 = 1 << 32;
 const PAGE: usize = 16 << 10;
@@ -13,74 +14,148 @@ const SIGN_PAGE: usize = 4096;
 const SIGN_IDENTIFIER: &[u8; 8] = b"proverb\0";
 
 pub fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
-    let [input] = inputs else {
-        return Err("expected one self-contained Mach-O object".into());
-    };
-    let file = MachOFile64::<LittleEndian>::parse(input.as_slice())?;
-    if file.architecture() != object::Architecture::Aarch64
-        || file.kind() != object::ObjectKind::Relocatable
-        || file.macho_header().cpusubtype.get(LittleEndian) != m::CPU_SUBTYPE_ARM64_ALL.into()
-    {
-        return Err("expected an ordinary ARM64 Mach-O object".into());
+    let mut text = Text::default();
+    for input in inputs {
+        text.append(input)?;
     }
-    let mut commands = file.macho_load_commands()?;
-    while let Some(command) = commands.next()? {
-        match command.cmd() {
-            m::LC_SEGMENT_64 | m::LC_SYMTAB | m::LC_DYSYMTAB => (),
-            m::LC_BUILD_VERSION => {
-                let version: &m::BuildVersionCommand<LittleEndian> = command.data()?;
-                if version.platform.get(LittleEndian) != m::PLATFORM_MACOS
-                    || version.minos.get(LittleEndian).0 > 0xb0000
+    for (site, name) in text.branches {
+        let target = text
+            .definitions
+            .get(&name)
+            .ok_or("unresolved ARM64 branch")?;
+        let displacement = (*target as i64 - site as i64) / 4;
+        if !(-(1 << 25)..(1 << 25)).contains(&displacement) {
+            return Err("ARM64 branch requires a range extension".into());
+        }
+        let bytes = &mut text.code[site..site + 4];
+        let op = u32::from_le_bytes(bytes[..].try_into()?);
+        bytes.copy_from_slice(&(op | (displacement as u32 & 0x03ff_ffff)).to_le_bytes());
+    }
+    let start = text
+        .definitions
+        .get(entry)
+        .ok_or("missing Mach-O entry symbol")?;
+    executable(&text.code, *start as u64)
+}
+
+#[derive(Default)]
+struct Text {
+    code: Vec<u8>,
+    definitions: BTreeMap<String, usize>,
+    branches: BTreeMap<usize, String>,
+}
+
+impl Text {
+    fn append(&mut self, input: &[u8]) -> Result<()> {
+        let file = MachOFile64::<LittleEndian>::parse(input)?;
+        if file.architecture() != object::Architecture::Aarch64
+            || file.kind() != object::ObjectKind::Relocatable
+            || file.macho_header().cpusubtype.get(LittleEndian) != m::CPU_SUBTYPE_ARM64_ALL.into()
+        {
+            return Err("expected an ordinary ARM64 Mach-O object".into());
+        }
+        let mut commands = file.macho_load_commands()?;
+        while let Some(command) = commands.next()? {
+            match command.cmd() {
+                m::LC_SEGMENT_64 | m::LC_SYMTAB | m::LC_DYSYMTAB => (),
+                m::LC_BUILD_VERSION => {
+                    let version: &m::BuildVersionCommand<LittleEndian> = command.data()?;
+                    if version.platform.get(LittleEndian) != m::PLATFORM_MACOS
+                        || version.minos.get(LittleEndian).0 > 0xb0000
+                    {
+                        return Err("unsupported Mach-O build platform or minimum OS".into());
+                    }
+                }
+                _ => return Err("unsupported Mach-O object load command".into()),
+            }
+        }
+        let mut sections = file.sections();
+        let text = sections.next().ok_or("missing text section")?;
+        if sections.next().is_some()
+            || text.name()? != "__text"
+            || text.segment_name()? != Some("__TEXT")
+            || !text.align().is_power_of_two()
+            || text.align() > 16
+            || text.size() == 0
+            || text.size() > 256 << 20
+            || text.size() % 4 != 0
+        {
+            return Err("expected one ARM64 text section per object".into());
+        }
+        let object::SectionFlags::MachO {
+            flags,
+            reserved2: 0,
+        } = text.flags()
+        else {
+            return Err("expected Mach-O section flags".into());
+        };
+        if flags.0 & !(m::S_ATTR_PURE_INSTRUCTIONS | m::S_ATTR_SOME_INSTRUCTIONS).0 != 0
+            || text.data()?.len() as u64 != text.size()
+        {
+            return Err("unsupported Mach-O text attributes or extent".into());
+        }
+        let base = self
+            .code
+            .len()
+            .next_multiple_of(text.align().max(4) as usize);
+        if base as u64 + text.size() > 256 << 20 {
+            return Err("combined ARM64 text exceeds supported extent".into());
+        }
+        self.code.resize(base, 0);
+        self.code.extend_from_slice(text.data()?);
+        for symbol in file.symbols() {
+            if symbol.is_weak() {
+                return Err("unsupported weak Mach-O symbol".into());
+            }
+            if symbol.is_undefined() && symbol.is_global() {
+                continue;
+            }
+            if symbol.section_index() != Some(text.index()) {
+                return Err("unsupported Mach-O symbol".into());
+            }
+            if symbol.is_global() {
+                let offset = symbol
+                    .address()
+                    .checked_sub(text.address())
+                    .ok_or("invalid text symbol")?;
+                if offset >= text.size() || offset % 4 != 0 {
+                    return Err("invalid ARM64 text symbol".into());
+                }
+                if self
+                    .definitions
+                    .insert(symbol.name()?.to_owned(), base + offset as usize)
+                    .is_some()
                 {
-                    return Err("unsupported Mach-O build platform or minimum OS".into());
+                    return Err("duplicate Mach-O definition".into());
                 }
             }
-            _ => return Err("unsupported Mach-O object load command".into()),
         }
-    }
-    let mut sections = file.sections();
-    let text = sections.next().ok_or("missing text section")?;
-    if sections.next().is_some()
-        || text.name()? != "__text"
-        || text.segment_name()? != Some("__TEXT")
-        || !text.macho_relocations()?.is_empty()
-        || !text.align().is_power_of_two()
-        || text.align() > 16
-        || text.size() == 0
-        || text.size() > 256 << 20
-        || text.size() % 4 != 0
-    {
-        return Err("expected one relocation-free ARM64 text section".into());
-    }
-    let object::SectionFlags::MachO {
-        flags,
-        reserved2: 0,
-    } = text.flags()
-    else {
-        return Err("expected Mach-O section flags".into());
-    };
-    if flags.0 & !(m::S_ATTR_PURE_INSTRUCTIONS | m::S_ATTR_SOME_INSTRUCTIONS).0 != 0
-        || text.data()?.len() as u64 != text.size()
-    {
-        return Err("unsupported Mach-O text attributes or extent".into());
-    }
-    let mut start = None;
-    for symbol in file.symbols() {
-        if symbol.is_undefined() || symbol.is_weak() || symbol.section_index() != Some(text.index())
-        {
-            return Err("unsupported Mach-O symbol".into());
-        }
-        if symbol.name()? == entry && symbol.is_global() {
-            let value = symbol
-                .address()
-                .checked_sub(text.address())
-                .ok_or("invalid entry")?;
-            if value >= text.size() || value % 4 != 0 || start.replace(value).is_some() {
-                return Err("invalid or duplicate entry".into());
+        for raw in text.macho_relocations()? {
+            let r = raw.info(LittleEndian);
+            if r.r_type != m::ARM64_RELOC_BRANCH26 || !r.r_pcrel || r.r_length != 2 || !r.r_extern {
+                return Err("unsupported ARM64 text relocation".into());
+            }
+            let offset = r.r_address as usize;
+            if offset % 4 != 0 || offset as u64 + 4 > text.size() {
+                return Err("invalid ARM64 branch site".into());
+            }
+            let site = base + offset;
+            let op = u32::from_le_bytes(self.code[site..site + 4].try_into()?);
+            if op != 0x14000000 && op != 0x94000000 {
+                return Err("expected ARM64 B or BL with zero addend".into());
+            }
+            let symbol = file.symbol_by_index(object::SymbolIndex(r.r_symbolnum as usize))?;
+            if !symbol.is_global()
+                || self
+                    .branches
+                    .insert(site, symbol.name()?.to_owned())
+                    .is_some()
+            {
+                return Err("invalid or duplicate ARM64 branch reference".into());
             }
         }
+        Ok(())
     }
-    executable(text.data()?, start.ok_or("missing Mach-O entry symbol")?)
 }
 
 fn name(bytes: &[u8]) -> [u8; 16] {
@@ -257,4 +332,76 @@ fn executable(code: &[u8], entry: u64) -> Result<Vec<u8>> {
     }
     super::macho_pages::verify(&image)?;
     Ok(image)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use object::write::{Object as Writer, Relocation, StandardSection, Symbol, SymbolSection};
+
+    fn module(name: &str, words: &[u32], branch: Option<&str>) -> Vec<u8> {
+        let mut obj = Writer::new(
+            object::BinaryFormat::MachO,
+            object::Architecture::Aarch64,
+            object::Endianness::Little,
+        );
+        let section = obj.section_id(StandardSection::Text);
+        let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        obj.append_section_data(section, &bytes, 4);
+        let symbol = |name: &str, section| Symbol {
+            name: name.as_bytes().to_vec(),
+            value: 0,
+            size: 0,
+            kind: object::SymbolKind::Text,
+            scope: object::SymbolScope::Linkage,
+            weak: false,
+            section,
+            flags: object::SymbolFlags::None,
+        };
+        obj.add_symbol(symbol(name, SymbolSection::Section(section)));
+        if let Some(target) = branch {
+            let id = obj.add_symbol(symbol(target, SymbolSection::Undefined));
+            obj.add_relocation(
+                section,
+                Relocation {
+                    offset: 0,
+                    symbol: id,
+                    addend: 0,
+                    flags: object::RelocationFlags::MachO {
+                        r_type: m::ARM64_RELOC_BRANCH26,
+                        r_pcrel: true,
+                        r_length: 2,
+                    },
+                },
+            )
+            .unwrap();
+        }
+        obj.write().unwrap()
+    }
+
+    #[test]
+    fn resolves_forward_and_backward_branch26_and_refuses_bad_sites() {
+        let target = module("value", &[0x52800540, 0xd65f03c0], None);
+        for opcode in [0x14000000, 0x94000000] {
+            let caller = module("main", &[opcode], Some("value"));
+            for (inputs, offset, expected) in [
+                (vec![caller.clone(), target.clone()], 0, opcode | 1),
+                (
+                    vec![target.clone(), caller.clone()],
+                    8,
+                    opcode | 0x03ff_fffe,
+                ),
+            ] {
+                let image = link(&inputs, "_main").unwrap();
+                assert_eq!(
+                    image[TEXT_OFFSET + offset..TEXT_OFFSET + offset + 4],
+                    expected.to_le_bytes()
+                );
+            }
+            assert!(link(&[caller], "_main").is_err());
+        }
+        let bad = module("main", &[0xd503201f], Some("value"));
+        assert!(link(&[bad, target.clone()], "_main").is_err());
+        assert!(link(&[target.clone(), target], "_value").is_err());
+    }
 }

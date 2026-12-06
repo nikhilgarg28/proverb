@@ -310,3 +310,7 @@ The host test invokes rust-lld's Darwin linker on an ordinary ARM64 object. It a
 The standalone host lays out one text contribution with 16 KiB segment alignment, resolves the named entry and writes a SHA-256 ad hoc signature with 4 KiB code slots. The Linux differential fixture selects the second instruction and compares text and entry offsets against ld64.lld. A separate macOS CI gate verifies the signature with codesign and executes the image, expecting exit 42. Native execution is pending for this writer. Cross-object relocations, unwind metadata and warm updates remain open.
 
 Windows Server 2022 successfully ran the earlier two-frame PE fixture and recovered both caller contexts through RtlVirtualUnwind (workflow run 47602607326).
+
+## Cross-object ARM64 branches
+
+The clean Mach-O path places each text contribution at its requested alignment and resolves external BRANCH26 relocations from the ordinary object symbol table. Tests cover B and BL in both directions. The reader rejects an unexpected instruction, encoded addends, missing definitions and displacements beyond branch reach. The native execution fixture now tail-calls a function assembled into a second object.

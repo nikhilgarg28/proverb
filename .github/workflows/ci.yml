@@ -53,8 +53,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Exercise fresh signed generations on Apple Silicon
         run: python3 linker/tests/macos_publish.py --export "$RUNNER_TEMP/signed-images"
-      - name: Assemble the ARM64 Mach-O entry fixture
-        run: xcrun clang -arch arm64 -mmacosx-version-min=11.0 -c linker/tests/macho_entry.s -o "$RUNNER_TEMP/signed-images/entry.o"
+      - name: Assemble the ARM64 Mach-O branch fixture
+        run: |
+          for unit in entry value; do
+            xcrun clang -arch arm64 -mmacosx-version-min=11.0 -c "linker/tests/macho_$unit.s" -o "$RUNNER_TEMP/signed-images/$unit.o"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: signed-apple-images
@@ -104,7 +107,7 @@ jobs:
             linker/host/target/release/proverb-link audit-macho-pages "$image"
           done
       - name: Link an ordinary Apple assembler object
-        run: linker/host/target/release/proverb-link --target aarch64-apple-darwin --entry _main -o "$RUNNER_TEMP/proverb-macho" signed-apple-images/entry.o
+        run: linker/host/target/release/proverb-link --target aarch64-apple-darwin --entry _main -o "$RUNNER_TEMP/proverb-macho" signed-apple-images/entry.o signed-apple-images/value.o
       - uses: actions/upload-artifact@v4
         with:
           name: proverb-macho-image
