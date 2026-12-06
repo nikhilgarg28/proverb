@@ -205,7 +205,7 @@ def profile(args, work):
                         "-o", reference, *cached_baseline], check=True)
     native = ("proverb-clean", "proverb-audit", "proverb-seed", "proverb-edit", "proverb-noop")
     if args.reference_linker:
-        native += ("reference-clean", "reference-edit")
+        native += ("reference-clean", "reference-seed", "reference-edit")
     modes = [*native, *competitors]
 
     def command(mode, directory):
@@ -222,8 +222,9 @@ def profile(args, work):
                     "--previous", reference if reference_run else previous], (
                 cached_baseline if mode == "proverb-noop" else cached_edited
             )
-        if mode == "proverb-seed":
-            return [args.linker, *cache_flags, "--cache-dir", directory / "state"], cached_edited
+        if mode in ("proverb-seed", "reference-seed"):
+            executable = args.linker if mode == "proverb-seed" else args.reference_linker
+            return [executable, *cache_flags, "--cache-dir", directory / "state"], cached_edited
         if mode == "reference-clean":
             return [args.reference_linker], edited
         return [args.linker, *(["--audit"] if mode == "proverb-audit" else [])], edited

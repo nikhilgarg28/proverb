@@ -103,6 +103,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Compare clean phase timings against Wild and remove redundant ELF symbol bookkeeping and wide-integer conversion work. Verify the fixed-width relocation check against wide arithmetic and Lean.
 - [x] Match Wild's cache-free clean-link median from the same objects on both the Cranelift and scaled BLAKE3 fixtures. Report the clean cost of seeding state separately.
 - [x] Patch payload-only ELF edits using a recipe bound to an independently audited predecessor. Compare with a full audit and exercise digest-addressed replay with retained objects offline and damaged recipes.
+- [x] Replace the full-image section hashing pass at cache seeding with per-module ranges. Measure clean seeding and verify that the driver can still send a section delta against the same predecessor.
 - [ ] Make unchanged modules cheap in placement and independent verification. Rerun the two-edit benchmark against the best measured clean linker while preserving deterministic output and corruption detection.
   - [ ] Reuse audited module inventories by object digest. Compare ordinary and content-addressed object lists and count unchanged object bytes read, hashed and parsed on both paths.
   - [ ] Reuse the independently checked facts for retained sections. Exercise a moved caller, moved data, changed symbol resolution and corrupt predecessor state against the full audit.

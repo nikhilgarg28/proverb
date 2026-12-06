@@ -183,14 +183,13 @@ pub struct ModuleIndex(BTreeMap<[u8; 32], Vec<LinkedSection>>);
 struct LinkedSection {
     offset: usize,
     size: usize,
-    digest: Option<[u8; 32]>,
 }
 
 impl ModuleIndex {
     const MAX_BYTES: usize = 64 << 20;
 
     fn path(dir: &Path, generation: &blake3::Hash) -> PathBuf {
-        dir.join(format!("module-extents-v2-{generation}"))
+        dir.join(format!("module-extents-v3-{generation}"))
     }
 
     pub fn load(dir: &Path, generation: &blake3::Hash, image_len: usize) -> Option<Self> {
@@ -224,18 +223,7 @@ impl ModuleIndex {
                 if offset.checked_add(size)? > image_len {
                     return None;
                 }
-                let digest = if size >= 32 {
-                    let (digest, following) = rest.split_at_checked(32)?;
-                    rest = following;
-                    Some(digest.try_into().ok()?)
-                } else {
-                    None
-                };
-                extents.push(LinkedSection {
-                    offset,
-                    size,
-                    digest,
-                });
+                extents.push(LinkedSection { offset, size });
             }
             if modules.insert(key.try_into().ok()?, extents).is_some() {
                 return None;
@@ -253,9 +241,6 @@ impl ModuleIndex {
             for section in extents {
                 bytes.extend_from_slice(&(section.offset as u64).to_le_bytes());
                 bytes.extend_from_slice(&(section.size as u64).to_le_bytes());
-                if let Some(digest) = &section.digest {
-                    bytes.extend_from_slice(digest);
-                }
             }
         }
         if bytes.len() > Self::MAX_BYTES - 32 {
@@ -276,7 +261,6 @@ impl ModuleIndex {
                 .map(|s| LinkedSection {
                     offset: s.offset,
                     size: s.size,
-                    digest: None,
                 })
                 .collect(),
         );
@@ -313,30 +297,11 @@ impl ModuleIndex {
                 LinkedSection {
                     offset: s.offset,
                     size: s.size,
-                    digest: old.digest,
                 }
             })
             .collect();
         self.0.insert(*key.as_bytes(), moved);
         true
-    }
-
-    /// The driver can reference unchanged bytes when sending a new object.
-    /// This table only suggests references; the receiver checks the digest of
-    /// the complete reconstructed object before using it.
-    pub fn section_bytes(&mut self, image: &[u8]) -> BTreeMap<[u8; 32], u64> {
-        let mut bytes = BTreeMap::new();
-        for section in self.0.values_mut().flatten().filter(|s| s.size >= 32) {
-            let hash = section.digest.get_or_insert_with(|| {
-                *blake3::hash(&image[section.offset..section.offset + section.size]).as_bytes()
-            });
-            let offset = section.offset as u64;
-            bytes
-                .entry(*hash)
-                .and_modify(|pos: &mut u64| *pos = (*pos).min(offset))
-                .or_insert(offset);
-        }
-        bytes
     }
 }
 
@@ -345,7 +310,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn carry_section_digests_to_new_file_offsets() {
+    fn recover_sections_at_new_file_offsets() {
         let dir = tempfile::tempdir().unwrap();
         let payload = [7; 48];
         let key = blake3::hash(b"module inputs");
@@ -362,16 +327,13 @@ mod tests {
         };
         let mut previous = ModuleIndex::default();
         previous.record(&key, &[original]);
-        previous.section_bytes(&payload);
         previous.save(dir.path(), &generation).unwrap();
 
         let previous = ModuleIndex::load(dir.path(), &generation, payload.len()).unwrap();
         let mut next = ModuleIndex::default();
         let mut image = vec![0; moved.offset + moved.size];
         assert!(next.recover(&previous, &key, &[moved], &payload, &mut image));
-        let digest = *blake3::hash(&image[moved.offset..]).as_bytes();
         assert_eq!(image[moved.offset..], payload);
-        assert_eq!(next.0[key.as_bytes()][0].digest, Some(digest));
-        assert_eq!(next.section_bytes(&image), BTreeMap::from([(digest, 64)]));
+        assert_eq!(next.0[key.as_bytes()][0].offset, moved.offset);
     }
 }

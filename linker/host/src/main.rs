@@ -193,7 +193,7 @@ fn header(image: &mut [u8], entry: u64, segments: &[Segment]) {
 struct Generation {
     layout: placement::Plan,
     stubs: Vec<String>,
-    section_bytes: std::collections::BTreeMap<[u8; 32], u64>,
+    section_ranges: delta::ModuleRanges,
     module_extents: cache::ModuleIndex,
     recipe: Option<overlay::Recipe>,
 }
@@ -207,7 +207,7 @@ impl Generation {
         Self {
             layout: placement::load(dir, &anchor).unwrap_or_default(),
             stubs: stubs::previous(dir, &anchor),
-            section_bytes: Default::default(),
+            section_ranges: Default::default(),
             module_extents: cache::ModuleIndex::load(dir, key, size).unwrap_or_default(),
             recipe: None,
         }
@@ -216,7 +216,7 @@ impl Generation {
     fn save(&self, dir: &Path, key: &blake3::Hash) -> Result<()> {
         placement::save(dir, key, &self.layout)?;
         stubs::save(dir, key, &self.stubs)?;
-        delta::save_sections(dir, key, &self.section_bytes)?;
+        delta::save_sections(dir, key, &self.section_ranges)?;
         self.module_extents.save(dir, key)?;
         Ok(())
     }
@@ -506,8 +506,22 @@ fn link(
         );
     }
     profile.mark("audit");
-    let section_bytes = if previous_image_to_verify.is_none() {
-        module_extents.section_bytes(&image)
+    let section_ranges = if cache.is_some() && matches!(audit, Audit::Output) {
+        module_ids
+            .iter()
+            .zip(&import_indexes)
+            .zip(&sections.modules)
+            .filter(|((_, imports), _)| imports.is_some())
+            .map(|((&id, _), sections)| {
+                let ranges = sections
+                    .iter()
+                    .flatten()
+                    .filter(|s| s.size >= 32)
+                    .map(|s| (s.offset, s.size))
+                    .collect();
+                (id, ranges)
+            })
+            .collect()
     } else {
         Default::default()
     };
@@ -533,7 +547,7 @@ fn link(
         Generation {
             layout: plan,
             stubs: names,
-            section_bytes,
+            section_ranges,
             module_extents,
             recipe,
         },

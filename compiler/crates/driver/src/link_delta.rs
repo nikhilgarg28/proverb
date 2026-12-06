@@ -2,53 +2,99 @@
 //! the base executable. The receiver verifies the complete object's digest.
 use object::{Object, ObjectSection};
 use std::{
-    collections::HashMap,
-    fs,
-    io::{self, Write},
+    collections::{HashMap, HashSet},
+    fs::File,
+    io::{self, Read, Seek, SeekFrom, Write},
     path::Path,
 };
 
-pub struct SectionIndex(HashMap<[u8; 32], u64>);
+pub struct SectionIndex {
+    base: File,
+    modules: HashMap<[u8; 32], Vec<(u64, usize)>>,
+}
 
 impl SectionIndex {
-    pub fn load(cache: &Path, generation: &blake3::Hash) -> Option<Self> {
-        let bytes = fs::read(cache.join(format!("section-bytes-v1-{generation}"))).ok()?;
-        let (check, body) = bytes.split_at_checked(32)?;
-        let (rows, tail) = body.as_chunks::<40>();
-        if !tail.is_empty() || blake3::keyed_hash(generation.as_bytes(), body).as_bytes() != check {
+    pub fn load(cache: &Path, generation: &blake3::Hash, base: File) -> Option<Self> {
+        const MAX_INDEX: u64 = 64 << 20;
+        let mut bytes = Vec::new();
+        File::open(cache.join(format!("section-ranges-v2-{generation}")))
+            .ok()?
+            .take(MAX_INDEX + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        let (check, mut body) = bytes.split_at_checked(32)?;
+        if bytes.len() as u64 > MAX_INDEX
+            || blake3::keyed_hash(generation.as_bytes(), body).as_bytes() != check
+        {
             return None;
         }
-        let ranges = rows
-            .iter()
-            .map(|row| {
-                (
-                    row[..32].try_into().unwrap(),
-                    u64::from_le_bytes(row[32..].try_into().unwrap()),
-                )
-            })
-            .collect();
-        Some(Self(ranges))
+        let limit = base.metadata().ok()?.len();
+        let mut modules = HashMap::new();
+        while !body.is_empty() {
+            let (header, rest) = body.split_at_checked(40)?;
+            let module = <[u8; 32]>::try_from(&header[..32]).ok()?;
+            let count = usize::try_from(u64::from_le_bytes(header[32..].try_into().ok()?)).ok()?;
+            let (rows, tail) = rest.split_at_checked(count.checked_mul(16)?)?;
+            let mut ranges = Vec::with_capacity(count);
+            for row in rows.as_chunks::<16>().0 {
+                let offset = u64::from_le_bytes(row[..8].try_into().ok()?);
+                let length = u64::from_le_bytes(row[8..].try_into().ok()?);
+                if length < 32 || offset.checked_add(length)? > limit {
+                    return None;
+                }
+                ranges.push((offset, usize::try_from(length).ok()?));
+            }
+            if modules.insert(module, ranges).is_some() {
+                return None;
+            }
+            body = tail;
+        }
+        Some(Self { base, modules })
     }
 
-    pub fn write_object(&self, output: &mut impl Write, bytes: &[u8]) -> io::Result<u64> {
-        let mut matches = Vec::new();
-        if let Ok(file) = object::File::parse(bytes) {
-            for section in file.sections() {
-                let Some((offset, length)) = section.file_range() else {
-                    continue;
-                };
-                if length < 32 {
-                    continue;
-                }
-                let Ok(data) = section.data() else { continue };
-                if data.len() as u64 != length {
-                    continue;
-                }
-                if let Some(&base) = self.0.get(blake3::hash(data).as_bytes()) {
-                    matches.push((offset as usize, data.len(), base));
-                }
+    fn matches(&mut self, bytes: &[u8]) -> Option<Vec<(usize, usize, u64)>> {
+        let file = object::File::parse(bytes).ok()?;
+        let id =
+            <[u8; 32]>::try_from(file.section_by_name(".proverb.module.v1")?.data().ok()?).ok()?;
+        let previous = self.modules.get(&id)?;
+        let sections: Vec<_> = file
+            .sections()
+            .filter_map(|s| {
+                let (offset, size) = s.file_range()?;
+                let offset = usize::try_from(offset).ok()?;
+                let size = usize::try_from(size).ok()?;
+                (size >= 32).then_some((offset, bytes.get(offset..offset.checked_add(size)?)?))
+            })
+            .collect();
+        let needed: HashSet<_> = sections.iter().map(|(_, data)| data.len()).collect();
+        let mut hashes = HashMap::new();
+        let mut buffer = Vec::new();
+        for &(offset, length) in previous {
+            if !needed.contains(&length) {
+                continue;
+            }
+            buffer.resize(length, 0);
+            if self.base.seek(SeekFrom::Start(offset)).is_ok()
+                && self.base.read_exact(&mut buffer).is_ok()
+            {
+                hashes
+                    .entry(blake3::hash(&buffer))
+                    .and_modify(|old: &mut u64| *old = (*old).min(offset))
+                    .or_insert(offset);
             }
         }
+        Some(
+            sections
+                .into_iter()
+                .filter_map(|(offset, data)| {
+                    Some((offset, data.len(), *hashes.get(&blake3::hash(data))?))
+                })
+                .collect(),
+        )
+    }
+
+    pub fn write_object(&mut self, output: &mut impl Write, bytes: &[u8]) -> io::Result<u64> {
+        let mut matches = self.matches(bytes).unwrap_or_default();
         matches.sort_unstable();
         let mut cursor = 0;
         let mut reused = 0;

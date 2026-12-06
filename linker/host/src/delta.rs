@@ -4,20 +4,29 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
 
+pub type ModuleRanges = Vec<([u8; 32], Vec<(usize, usize)>)>;
+
 pub fn save_sections(
     dir: &Path,
     generation: &blake3::Hash,
-    sections: &BTreeMap<[u8; 32], u64>,
+    modules: &ModuleRanges,
 ) -> super::Result<()> {
-    let mut body = Vec::with_capacity(sections.len() * 40);
-    for (hash, offset) in sections {
-        body.extend_from_slice(hash);
-        body.extend_from_slice(&offset.to_le_bytes());
+    if modules.is_empty() {
+        return Ok(());
+    }
+    let mut body = Vec::new();
+    for (module, sections) in modules {
+        body.extend_from_slice(module);
+        body.extend_from_slice(&(sections.len() as u64).to_le_bytes());
+        for &(offset, length) in sections {
+            body.extend_from_slice(&(offset as u64).to_le_bytes());
+            body.extend_from_slice(&(length as u64).to_le_bytes());
+        }
     }
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     temp.write_all(blake3::keyed_hash(generation.as_bytes(), &body).as_bytes())?;
     temp.write_all(&body)?;
-    temp.persist(dir.join(format!("section-bytes-v1-{generation}")))?;
+    temp.persist(dir.join(format!("section-ranges-v2-{generation}")))?;
     Ok(())
 }
 

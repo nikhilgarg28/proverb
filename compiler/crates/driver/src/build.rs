@@ -40,7 +40,7 @@ impl LinkInputs<'_> {
         &self,
         command: &mut Command,
         generation: Option<blake3::Hash>,
-        sections: Option<&crate::link_delta::SectionIndex>,
+        mut sections: Option<crate::link_delta::SectionIndex>,
     ) -> std::io::Result<(std::process::Output, u64)> {
         use std::{io::Write, process::Stdio};
         let Some((base, emitted)) = generation.zip(self.emitted) else {
@@ -66,7 +66,7 @@ impl LinkInputs<'_> {
                     if let Some(bytes) = emitted.get(path) {
                         input.write_all(&(i as u64).to_le_bytes())?;
                         input.write_all(&(bytes.len() as u64).to_le_bytes())?;
-                        if let Some(index) = sections {
+                        if let Some(index) = sections.as_mut() {
                             reused += index.write_object(&mut input, bytes)?;
                         } else {
                             input.write_all(bytes)?;
@@ -126,20 +126,25 @@ pub(crate) fn try_dev_link(
         .arg(previous)
         .arg("-o")
         .arg(output);
-    let generation = if addressed && inputs.emitted.is_some_and(|e| !e.is_empty()) {
-        fs::File::open(previous).ok().and_then(|file| {
-            blake3::Hasher::new()
-                .update_reader(file)
-                .ok()
-                .map(|h| h.finalize())
-        })
+    let (generation, sections) = if addressed && inputs.emitted.is_some_and(|e| !e.is_empty()) {
+        fs::File::open(previous)
+            .ok()
+            .and_then(|mut file| {
+                let base = blake3::Hasher::new()
+                    .update_reader(&mut file)
+                    .ok()?
+                    .finalize();
+                let sections = cache.and_then(|c| {
+                    crate::link_delta::SectionIndex::load(c.linked_modules(), &base, file)
+                });
+                Some((Some(base), sections))
+            })
+            .unwrap_or_default()
     } else {
-        None
+        (None, None)
     };
-    let sections = generation
-        .zip(cache)
-        .and_then(|(base, c)| crate::link_delta::SectionIndex::load(c.linked_modules(), &base));
-    let result = inputs.execute(&mut command, generation, sections.as_ref());
+    let input_preparation_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let result = inputs.execute(&mut command, generation, sections);
     let reused_bytes = result.as_ref().map_or(0, |(_, n)| *n);
     let result = result.map(|(output, _)| output);
     let elapsed = started.elapsed().as_secs_f64() * 1000.0;
@@ -172,6 +177,7 @@ pub(crate) fn try_dev_link(
         .stages
         .push(serde_json::json!({"stage": stage, "ms": elapsed,
         "linker": if fallback.is_some() { "system" } else { "proverb" },
+        "input_preparation_ms": input_preparation_ms,
         "delta_section_bytes_referenced": reused_bytes,
         "delta_objects_sent": generation.and_then(|_| inputs.emitted.map(|e| e.len())).unwrap_or(0),
         "fallback_reason": fallback}));

@@ -629,3 +629,11 @@ These medians in milliseconds use 31 interleaved wall-clock samples and 13 separ
 | Cranelift, 98 objects, digest-addressed | 6.16 | 5.46 | 10.00 | 2.61 | 2.48 | 3.08 |
 
 The final build passed both benchmark gates again. BLAKE3 measured 17.72 ms clean and 13.20 ms edited against Wild's 27.14 ms clean. Cranelift measured 5.43 ms clean and 2.60 ms edited against Wild's 6.63 ms clean. The ordinary BLAKE3 path spent 5.51 ms reading and hashing cached objects whose current contents the caller had not identified. The addressed path opened the two changed objects and reused the audited evidence for the other 1,024. Cache seeding and ordinary-file edit validation remain separate costs.
+
+## Prepare delta references when a module changes
+
+A full link previously hashed every loadable section of 32 bytes or more for possible future delta frames. On the large BLAKE3 seed that optional index cost 6.69 ms. The linker now records only section ranges for compiler-indexed modules. The driver looks up the edited module by its stable identity and hashes its candidate ranges from the open predecessor file. An unavailable index leaves the literal object stream available. The frame still names the predecessor by digest and the linker checks the reconstructed object's digest. Linked-section reuse has a separate, smaller extents index.
+
+Across 31 interleaved samples against the prior revision, with 15 separate phase samples, the BLAKE3 seed fell from 40.03 to 34.31 ms. The indexed Cranelift seed fell from 10.68 to 9.99 ms and its index phase from 0.50 to 0.02 ms. Clean medians were 17.21 and 5.85 ms against Wild's 30.60 and 6.75 ms. Digest-addressed edits measured 13.43 and 2.74 ms. The native driver integration sent a section delta with actual predecessor references after a body edit and compared the result with a full audited link.
+
+The driver timings now expose `input_preparation_ms` before the linker subprocess. This covers the driver's predecessor read, digest and range-index load. Measuring that field on actual edits will distinguish transport overhead from linker time before changing how the driver hands off its blobs.

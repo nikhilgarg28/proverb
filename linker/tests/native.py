@@ -83,7 +83,7 @@ _start:
     assert image.read_bytes() == expected
     # The warm hit uses a single index and the previous executable. Damage to
     # that index rebuilds the module bytes without discarding valid placement.
-    extents, = cache.glob("module-extents-v2-*")
+    extents, = cache.glob("module-extents-v3-*")
     assert not any(len(path.name) == 64 for path in cache.iterdir())
     extents.write_bytes(b"damaged module extent index")
     assert b"reused 0 of 2" in run(*warm, capture_output=True).stderr
