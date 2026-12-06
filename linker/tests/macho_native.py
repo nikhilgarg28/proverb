@@ -52,6 +52,7 @@ def check(linker, root, expect_clone):
     assert image.read_bytes() == original
     link("linked target executable", "--audit")
     assert image.read_bytes() == original
+    subprocess.run([linker, "--entry", "_main", "--check-image", image, *inputs], check=True)
 
     generation, = cache.glob("generation-*")
     generation.write_bytes(b"damaged private generation")

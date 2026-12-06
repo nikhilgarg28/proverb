@@ -220,6 +220,25 @@ fn mach_o_replays_same_size_text_and_keeps_the_audited_branch_instruction() {
     assert_eq!(fs::read(&warm).unwrap(), expected);
 
     fs::write(&untouched, &retained).unwrap();
+    let check = |path: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_proverb-link"))
+            .args([
+                "--target",
+                "aarch64-apple-darwin",
+                "--entry",
+                "_main",
+                "--content-addressed",
+                "--check-image",
+            ])
+            .arg(&warm)
+            .args([path, &untouched])
+            .output()
+            .unwrap()
+    };
+    assert!(check(&edited).status.success());
+    let stale_image = check(&write(&caller(45, 0x9400_0000)));
+    assert!(!stale_image.status.success());
+    assert!(String::from_utf8_lossy(&stale_image.stderr).contains("full object audit"));
     let bad_branch = relink(&write(&caller(44, 0x9400_0001)));
     assert_eq!(bad_branch.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&bad_branch.stderr).contains("unsupported ARM64 relocation"));

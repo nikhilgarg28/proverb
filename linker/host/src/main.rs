@@ -632,13 +632,30 @@ fn run() -> Result<()> {
     if let Some(target) = target {
         let target = target.to_str().ok_or("invalid target name")?;
         if compiler_main
-            || check_image.is_some()
             || fallback.is_some()
-            || ((delta_input || audit_image) && target != "aarch64-apple-darwin")
+            || ((check_image.is_some() || delta_input || audit_image)
+                && target != "aarch64-apple-darwin")
         {
             return Err(Box::new(Unsupported(
                 "unsupported clean target link options".into(),
             )));
+        }
+        if let Some(image) = check_image {
+            if output.is_some() || delta_input {
+                return Err("Mach-O --check-image takes no output or delta input".into());
+            }
+            let ids = content_addressed.then(|| object_ids(&paths)).transpose()?;
+            let candidate = fs::read(image)?;
+            macho_pages::verify(&candidate)?;
+            let expected = macho_image::link(
+                &read_target_objects(&paths, ids.as_deref(), Default::default())?,
+                &entry,
+            )?;
+            return if candidate == expected {
+                Ok(())
+            } else {
+                Err("Mach-O image disagrees with the full object audit".into())
+            };
         }
         let cache = cache_dir.as_deref().and_then(cache::Cache::open);
         return clean_target(CleanTarget {
@@ -1064,6 +1081,26 @@ fn replay_macho(
     Ok(Some((image, recipe, edited)))
 }
 
+fn read_target_objects(
+    paths: &[PathBuf],
+    ids: Option<&[blake3::Hash]>,
+    mut streamed: std::collections::BTreeMap<usize, Vec<u8>>,
+) -> Result<Vec<Vec<u8>>> {
+    let mut requests: Vec<_> = paths
+        .iter()
+        .enumerate()
+        .map(|(i, path)| ObjectInput {
+            path,
+            expected: ids.map(|ids| ids[i]),
+            streamed: streamed.remove(&i),
+        })
+        .collect();
+    Ok(read_objects(&mut requests, ids.is_some())?
+        .into_iter()
+        .map(|(bytes, _)| bytes)
+        .collect())
+}
+
 fn clean_target(request: CleanTarget<'_>) -> Result<()> {
     let CleanTarget {
         paths,
@@ -1148,7 +1185,7 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
     };
     let base_id = base.as_deref().map(publish::image_digest);
     profile.mark("predecessor_read_and_digest");
-    let mut streamed = delta
+    let streamed = delta
         .and_then(|sections| delta::read(base.as_deref().zip(base_id.as_ref()), &ids, sections))
         .unwrap_or_default();
     profile.mark("delta");
@@ -1169,20 +1206,7 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
         (image, Some(recipe))
     } else {
         let inputs = if content_addressed {
-            let mut requests: Vec<_> = paths
-                .iter()
-                .zip(&ids)
-                .enumerate()
-                .map(|(i, (path, id))| ObjectInput {
-                    path,
-                    expected: Some(*id),
-                    streamed: streamed.remove(&i),
-                })
-                .collect();
-            read_objects(&mut requests, true)?
-                .into_iter()
-                .map(|(bytes, _)| bytes)
-                .collect()
+            read_target_objects(paths, Some(&ids), streamed)?
         } else {
             match loaded {
                 Some(inputs) => inputs,

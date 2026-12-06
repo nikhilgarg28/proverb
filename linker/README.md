@@ -46,6 +46,8 @@ The standalone Linux host also has an explicit AMD64 PE clean-link path. Run `pr
 
 Run `proverb-link audit-macho-pages IMAGE` to check the primary ad hoc SHA-256 code slots of a thin ARM64 Mach-O executable. This diagnostic checks complete coverage of the prefix before the embedded signature, including the last partial page. macOS checks signing policy and runs the result. The Mach-O writer handles ARM64 calls, range-extension islands, page-relative instructions, read-only literals, initialized data with pointer rebases, selected libSystem imports, and compact-unwind records for simple leaf and frame-pointer functions. Use `proverb-link --target aarch64-apple-darwin --entry _main -o OUTPUT OBJECTS...` to emit an ad hoc signed PIE for macOS 11 or later. Private Proverb function symbols remain available for LLDB breakpoints and backtraces.
 
+Use `proverb-link --target aarch64-apple-darwin --entry _main --check-image OUTPUT OBJECTS...` to check an existing image without publishing anything. This verifies the signature and compares the image against a full audited link from the ordered objects.
+
 ## Trimming historical native images
 
 Run `proverb-link gc-generations CACHE_DIR MAX_BYTES [IMAGE ...]` outside the build loop. The budget counts private generation files in one linker cache. Collection retains the newest stored generation and the digests of any image paths supplied, even when those files alone exceed the budget. It removes older private copies and their link receipts first. Public executables, placement records and cached objects survive collection. The driver shares these private images for native test runner reuse. Requesting an evicted generation again reconstructs it from the input objects.
