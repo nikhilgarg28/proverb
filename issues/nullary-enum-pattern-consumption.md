@@ -1,7 +1,8 @@
 # Consumption of an explicitly linear enum in a fieldless constructor arm
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** owner decision on 2026-12-06
 - **Rules:** `values.match.move`, `values.open.owned`
 
 The existing compiler acceptance test in
@@ -27,3 +28,11 @@ Raised while comparing path-specific moves with the compiler's existing
 positive test. Until the owner chooses, the compiler keeps the existing lowering of mixed
 source matches that explicitly name a fieldless constructor. A wildcard in
 that position uses the new per-arm ownership check.
+
+### 2026-12-06, owner decision
+
+Keep the ticket unless explicitly moved. A fieldless constructor on a
+place binds nothing and keeps the original value available in that arm.
+The arm must still satisfy the ordinary ownership rules for the value.
+An explicit whole-value scrutinee such as `match { ticket }` moves the
+ticket before selecting the arm. This confirms `values.match.move`.
