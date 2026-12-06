@@ -1101,3 +1101,10 @@ requirement, and consumes the original ticket after replacing it through the
 yielded place. Calling the accessor on a full enum rejects. Proving
 the stronger yield equation relating the reconstructed payload to next
 remains open.
+
+After storing Full(next), the accessor can now also prove out === next.
+Proof search builds a total observer of the payload from the checked
+constructor equation. The caller uses the public equation before writing
+through the view; omitting the equation or asking for a different value
+rejects. The get_or_insert client still requires conditional initialization
+and a yield guarantee that distinguishes the two possible entry tags.

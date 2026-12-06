@@ -6338,3 +6338,15 @@ fn accessor_with_an_owned_input_must_prove_its_release_contract() {
         assert!(diagnostics.contains("P0312"), "{diagnostics}");
     }
 }
+
+#[test]
+fn inserted_value_proof_depends_on_the_stored_field_and_public_contract() {
+    let source = include_str!("accessor-inserted-value.prvb");
+    for changed in [
+        source.replace("@(out === next), ", ""),
+        source.replace("prove(v === 7);", "prove(v === 8);"),
+    ] {
+        let (_, diagnostics) = elaborate(&changed);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}

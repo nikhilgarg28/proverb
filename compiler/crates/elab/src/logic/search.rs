@@ -166,6 +166,144 @@ fn distinct_pair_tags(ty: &Term, left: &Term, right: &Term, proof: &Term) -> Opt
     Some(discriminate(tag, unequal))
 }
 
+/// Find a field observer whose result distinguishes the requested payload
+/// values. For a dependent Boolean tag the other arm returns the known
+/// fallback, keeping the observer total on every possible enum value.
+fn payload_observer(
+    left: &Term,
+    right: &Term,
+    target: &Term,
+    initial: &Term,
+    selected: &Term,
+) -> Option<Term> {
+    if left == initial && right == selected {
+        return Some(lam(target.clone(), Term::Bound { index: 0 }));
+    }
+    let (head, args) = spine(left);
+    let (other, fields) = spine(right);
+    let (Term::Constant { name, levels }, [domain, family, first, tail], [_, _, next, rest]) =
+        (head, args.as_slice(), fields.as_slice())
+    else {
+        return None;
+    };
+    if name != "PSigma.mk" || levels != &[1, 1] || head != other {
+        return None;
+    }
+    let pair = apps(
+        cu("PSigma", levels.clone()),
+        [(*domain).clone(), (*family).clone()],
+    );
+    let project = |name| {
+        apps(
+            cu(name, levels.clone()),
+            [
+                shifted(domain, 1, 0),
+                shifted(family, 1, 0),
+                Term::Bound { index: 0 },
+            ],
+        )
+    };
+    if let Some(inner) = payload_observer(first, next, target, initial, selected) {
+        return Some(lam(pair, app(shifted(&inner, 1, 0), project("PSigma.fst"))));
+    }
+    let inner = payload_observer(tail, rest, target, initial, selected)?;
+    let Term::Lam { body, .. } = family else {
+        return None;
+    };
+    if !uses_binder(body, 0) {
+        return Some(lam(pair, app(shifted(&inner, 1, 0), project("PSigma.snd"))));
+    }
+    let tag = truth(first)?;
+    if truth(next) != Some(tag) {
+        return None;
+    }
+    let opposite = c(if tag { "Bool.false" } else { "Bool.true" });
+    let fallback = lam(app((*family).clone(), opposite), shifted(initial, 1, 0));
+    let (no, yes) = if tag {
+        (fallback, inner)
+    } else {
+        (inner, fallback)
+    };
+    let motive = lam(
+        c("Bool"),
+        pi(
+            app(shifted(family, 1, 0), Term::Bound { index: 0 }),
+            shifted(target, 2, 0),
+        ),
+    );
+    Some(lam(
+        pair,
+        apps(
+            cu("Bool.rec", vec![1]),
+            [
+                shifted(&motive, 1, 0),
+                shifted(&no, 1, 0),
+                shifted(&yes, 1, 0),
+                project("PSigma.fst"),
+                project("PSigma.snd"),
+            ],
+        ),
+    ))
+}
+
+fn payload_equation(
+    ty: &Term,
+    left: &Term,
+    right: &Term,
+    proof: &Term,
+    goal: &Term,
+) -> Option<Term> {
+    let (head, args) = spine(goal);
+    let (Term::Constant { name, levels }, [target, a, b]) = (head, args.as_slice()) else {
+        return None;
+    };
+    if name != "Eq" || levels != &[1] {
+        return None;
+    }
+    for (initial, selected, reverse) in [(a, b, false), (b, a, true)] {
+        let Some(observer) = payload_observer(left, right, target, initial, selected) else {
+            continue;
+        };
+        let observed = app(shifted(&observer, 2, 0), Term::Bound { index: 1 });
+        let original = shifted(initial, 2, 0);
+        let (a, b) = if reverse {
+            (observed, original)
+        } else {
+            (original, observed)
+        };
+        let motive = lam(
+            ty.clone(),
+            lam(
+                apps(
+                    cu("Eq", vec![1]),
+                    [
+                        shifted(ty, 1, 0),
+                        shifted(left, 1, 0),
+                        Term::Bound { index: 0 },
+                    ],
+                ),
+                apps(cu("Eq", vec![1]), [shifted(target, 2, 0), a, b]),
+            ),
+        );
+        let refl = apps(
+            cu("Eq.refl", vec![1]),
+            [(*target).clone(), (**initial).clone()],
+        );
+        return Some(apps(
+            cu("Eq.rec", vec![0, 1]),
+            [
+                ty.clone(),
+                left.clone(),
+                motive,
+                refl,
+                right.clone(),
+                proof.clone(),
+            ],
+        ));
+    }
+    None
+}
+
 /// Prove x <= x + d by induction, then specialize d to y - x. For closed
 /// numerals the kernel checks x + (y - x) = y by computation. The proof has
 /// the same shape for every numerical gap.
@@ -557,6 +695,10 @@ impl Context<'_> {
             {
                 if **ty == c("Bool") {
                     equations.push(((*left).clone(), (*right).clone(), proof.clone()));
+                } else if let Some(term) = payload_equation(ty, left, right, proof, &goal_key)
+                    && let Some(answer) = self.convert(term, goal)
+                {
+                    return Some(answer);
                 } else if let Some(impossible) = distinct_pair_tags(ty, left, right, proof)
                     && let Some(answer) = self.convert(
                         apps(cu("False.elim", vec![0]), [goal.clone(), impossible]),

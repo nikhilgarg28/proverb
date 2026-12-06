@@ -2057,3 +2057,10 @@ fn mutable_accessor_yield_fact_is_available_before_the_write() {
 fn accessor_replaces_parent_with_owned_input_before_yielding() {
     assert_source_returns_42(include_str!("../../elab/tests/accessor-owned-input.prvb"));
 }
+
+#[test]
+fn accessor_exposes_the_value_inserted_before_yield() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/accessor-inserted-value.prvb"
+    ));
+}
