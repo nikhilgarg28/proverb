@@ -1,0 +1,18 @@
+{
+  "question": "Do two unpacks of the same trait value introduce different types?",
+  "spec": [
+    "gen.dyn.unpack.fresh"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Same { fn same(&self, other: &Self) -> bool; }\n\nfn bad(d: &dyn<S: Same> Box<S>) -> bool {\n    using a = d.unpack<A>();\n    using b = d.unpack<B>();\n    a.same(&*b)\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "each unpack introduces its own type"
+  }
+}

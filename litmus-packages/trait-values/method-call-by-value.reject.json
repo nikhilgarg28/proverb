@@ -1,0 +1,18 @@
+{
+  "question": "Is a method call on a trait value rejected when the method takes its receiver by value?",
+  "spec": [
+    "gen.dyn.method"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Job { fn run(self) -> u32; }\n\nfn finish(j: dyn<S: Job> Box<S>) -> u32 { j.run() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "takes its receiver by value"
+  }
+}

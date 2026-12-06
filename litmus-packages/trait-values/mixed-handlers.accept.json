@@ -1,0 +1,17 @@
+{
+  "question": "Can one vector hold boxed handlers of different types, each called through an exclusive unpack?",
+  "spec": [
+    "gen.no-dyn",
+    "gen.dyn.type",
+    "gen.dyn.pack",
+    "gen.dyn.unpack"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Handler {\n    type Needs;\n    fn handle(&mut self, ev: u32) needs(&Needs);\n}\n\nstruct Logger { lines: u32 }\nstruct Latest { last: u32 }\nimpl Handler for Logger { type Needs = (); fn handle(&mut self, ev: u32) { self.lines = self.lines + 1; } }\nimpl Handler for Latest { type Needs = (); fn handle(&mut self, ev: u32) { self.last = ev; } }\n\nfn setup() -> Vec<dyn<S: Handler<Needs = ()>> Box<S>> {\n    let mut hs = Vec::new();\n    hs.push(pack Box::new(Logger { lines: 0 }));\n    hs.push(pack Box::new(Latest { last: 0 }));\n    hs\n}\n\nfn dispatch(hs: &mut Vec<dyn<S: Handler<Needs = ()>> Box<S>>, ev: u32) {\n    for h in &mut hs {\n        using b = h.unpack_mut<T>();\n        b.handle(ev);\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+  }
+}

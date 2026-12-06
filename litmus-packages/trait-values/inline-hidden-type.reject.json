@@ -1,0 +1,18 @@
+{
+  "question": "Is a trait value type that stores its hidden type inline rejected?",
+  "spec": [
+    "gen.dyn.layout"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nfn g(d: dyn<S: Show> (S, u32)) {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "is stored inline"
+  }
+}
