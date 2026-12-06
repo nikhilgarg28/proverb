@@ -1,0 +1,8 @@
+error[P0322]: `own` is available on only one path
+ --> app/main.prvb:8:5
+  |
+8 |     if take {
+  |     ^^^^^^^^^ the two paths that continue must agree on which permissions they own
+help: keep the same permissions on each path that reaches here
+
+the core checker accepts the program
