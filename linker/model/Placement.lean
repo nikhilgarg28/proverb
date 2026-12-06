@@ -116,6 +116,26 @@ theorem patch_writes {image written : Nat → UInt8} {limit start n : Nat}
     simp [i.isLt]
   · contradiction
 
+def copyFrom (prior image : Nat → UInt8) (priorLimit imageLimit oldStart newStart n : Nat) :
+    Option (Nat → UInt8) :=
+  if oldStart + n ≤ priorLimit then
+    patch image imageLimit newStart n (fun i => prior (oldStart + i.val))
+  else none
+
+-- The key is the vector of inputs to relocation, including virtual addresses.
+-- File offsets on either side are independent of that key.
+theorem copyFrom_matches_render {Inputs : Type} {n : Nat}
+    {prior image : Nat → UInt8} {priorLimit imageLimit oldStart newStart : Nat}
+    (render : Inputs → Fin n → UInt8) {oldInputs newInputs : Inputs}
+    (readable : oldStart + n ≤ priorLimit) (sameInputs : oldInputs = newInputs)
+    (audited : ∀ i : Fin n, prior (oldStart + i.val) = render oldInputs i) :
+    copyFrom prior image priorLimit imageLimit oldStart newStart n =
+      patch image imageLimit newStart n (render newInputs) := by
+  have payload : (fun i : Fin n => prior (oldStart + i.val)) = render newInputs := by
+    funext i
+    rw [audited i, sameInputs]
+  simp [copyFrom, readable, payload]
+
 -- Reclassification is permitted only when there are no live owners.
 def reclassify (live : List Nat) (newWidth : Nat) : Option Nat :=
   if live.isEmpty && newWidth > 0 then some newWidth else none

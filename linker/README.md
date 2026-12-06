@@ -17,7 +17,7 @@ python3 linker/tests/native.py "$PROVERB" "$PROVERB_LINK"
 
 Use `proverb build --dev-linker auto`, `proverb run --dev-linker auto` or `proverb test --dev-linker auto` for eligible Linux x86-64 development executables. The system linker is the default and handles release and C codegen. A missing linker or unsupported input uses the system path. A verification disagreement fails the build before publication.
 
-For a freestanding entry, give the standalone tool the ordered object files. An optional `--cache-dir` retains module receipts and canonical stub slots. `--previous` allows filesystem cloning. `--stats` reports receipt hits. Use the same cache for an audit of a generation built with persistent stub slots.
+For a freestanding entry, give the standalone tool the ordered object files. An optional `--cache-dir` retains generation images, module extents and canonical stub slots. `--previous` allows reuse of relocated sections and filesystem cloning. `--stats` reports reused objects and publication bytes. Use the same cache for an audit of a generation built with persistent stub slots.
 
 ```sh
 "$PROVERB_LINK" --audit --stats --cache-dir .link-state --previous demo -o demo start.o app.o
@@ -30,7 +30,7 @@ The current writer supports static PIE, local and strong symbols, ordinary text,
 
 Compiler-generated fatal checks use a private direct call in the standalone executable. On Linux the startup object writes the shared diagnostic and raises `SIGABRT`. The hosted fallback links a small adapter for that same call. Its symbol includes the diagnostic table digest so a stale standalone linker falls back through ordinary symbol resolution.
 
-A module receipt depends on the original object bytes, the actual linker/verifier executable, the placement of its sections and the addresses of its imported or canonical symbols. Cache hits still undergo an independent image audit. One shared executable arena provides stable canonical addresses. Internal direct calls use a local body symbol. Candidate images publish by renaming a fresh inode on the destination filesystem. Existing processes can finish on the previous inode.
+A generation's module index maps relocation inputs to the sections' offsets in that executable. The inputs cover the original object bytes, the actual linker/verifier executable, the sections' virtual addresses and the addresses of imported or canonical symbols. Reusing sections from the previous executable still requires an independent image audit. One shared executable arena provides stable canonical addresses. Internal direct calls use a local body symbol. Candidate images publish by renaming a fresh inode on the destination filesystem. Existing processes can finish on the previous inode.
 
 The x86-64 ELF writer preserves virtual extents by module identity, section spelling and permission class. Each executable digest identifies its placement and stub-slot snapshots. A growing section can move into a hole or extend its arena while neighboring sections retain their addresses. An invalid placement snapshot or excessive fragmentation triggers fresh placement. A changed link materializes the full candidate image. The driver identifies manifest modules by crate route and logical module path in a versioned, non-loadable ELF section. Ordinary objects without this section use the input ordinal. Reordering those objects can cause extra misses.
 
@@ -46,7 +46,7 @@ Run `proverb-link gc-generations CACHE_DIR MAX_BYTES [IMAGE ...]` outside the bu
 
 ## Measuring changes
 
-`tests/profile.py` takes the linker executable and the directory containing BLAKE3's portable C implementation. It measures identical cached input objects, validates the official digest after each execution, and reports medians for each available system linker. The C file is a benchmark input. `tests/profile_tests.py` runs two actual Proverb test packages through the public CLI and records cold, unchanged and one-test-edit times.
+`tests/profile.py` takes the linker executable and the directory containing BLAKE3's portable C implementation. It measures identical cached input objects, validates the official digest after each execution, and reports medians for each available system linker. Use `--module-copies` to measure how link time scales with the number of input objects. `tests/profile_tests.py` runs two actual Proverb test packages through the public CLI and records cold, unchanged and one-test-edit times.
 
 ```sh
 python3 linker/tests/profile.py "$PROVERB_LINK" /path/to/BLAKE3/c
