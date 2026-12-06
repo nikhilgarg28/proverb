@@ -6241,6 +6241,20 @@ fn mutable_enum_bindings_exclude_the_parent_and_require_replacement() {
             "P0307",
         ),
         (source.replace("value = incoming; old", "old"), "P0309"),
+        (
+            source.replace(
+                "p === Wrapped<T>::Full(old)",
+                "p === Wrapped<T>::Full(incoming)",
+            ),
+            "P0312",
+        ),
+        (
+            source.replace(
+                "final(p) === Wrapped<T>::Full(incoming)",
+                "final(p) === Wrapped<T>::Full(old)",
+            ),
+            "P0312",
+        ),
     ] {
         let (_, diagnostics) = elaborate(&change);
         assert!(diagnostics.contains(code), "{diagnostics}");

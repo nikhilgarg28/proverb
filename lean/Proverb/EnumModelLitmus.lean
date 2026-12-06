@@ -49,7 +49,31 @@ def sample (seed fault : Nat) : Program := Id.run do
       letv "x" ty (.enum name "One" [.bool true]),.ret (mv "x") []])},keep,main]}
   return p
 
-def tests : List Test := (List.range 4).flatMap fun seed => (List.range 8).map fun fault => {
+private def unaryEdit (written : Nat) : Program := Id.run do
+  let ty := Ty.named "Envelope"
+  let p : Program := {enums := [{name := "Envelope", plain := true, variants := [("Full",[u32])]}]}
+  let .ok model := RuntimeModel.type p [] ty | return p
+  let ctor := RuntimeModel.variantValue p [] ty "Full"
+  let .ok expected := ctor [.nat "42"] | return p
+  let .ok observed := ctor [.bound 0] | return p
+  let equation := eq model (.bound 1) observed
+  let edit : FnDecl := {
+    name := "edit", params := [⟨"p", .mut, ty⟩], ret := u32
+    body := some (.casePlace .mut (.loc "p") (.cons "Full" ["v"] (blk [
+      .drop (.loc "v"), .assign (.loc "v") (.use (.nat written)), .release "v", .ret (.nat 0) []]) .nil))
+    typedPostcondition := some {
+      condition := .lam model (.lam model (.lam (c "Nat") (eq model (.bound 1) expected)))
+      proof := .lam model (.lam (c "Nat") (.lam equation (refl model expected)))}}
+  return {p with fns := [edit, mainFn u32 [
+    letv "p" ty (.enum "Envelope" "Full" [.nat 7]),
+    letv "ignored" u32 (.call "edit" [.mut (.loc "p")] [] []),
+    .caseE (mv "p") (.cons "Full" ["value"] (.ret (mv "value") []) .nil)]]}
+
+def tests : List Test := [
+  {name := "a mutable enum payload proves its final enclosing variant", rule := "core.check.release",
+   accept := true, prog := unaryEdit 42, run := some (.returned "42")},
+  {name := "an old mutable payload certificate rejects a different write", rule := "core.check.release",
+   accept := false, prog := unaryEdit 7}] ++ (List.range 4).flatMap fun seed => (List.range 8).map fun fault => {
   name := s!"enum model {seed} certificate fault {fault}"
   rule := if fault == 0 then "types.logical.model.structural" else if fault == 7 then "core.check.construct" else "logic.theory"
   accept := fault == 0,prog := sample seed fault

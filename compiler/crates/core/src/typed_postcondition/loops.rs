@@ -764,7 +764,7 @@ fn enum_match<'a>(
     let test = subject.observation();
     let ty = d.operand_type(&state.locals, &test)?;
     let value = state.consume(d, &test)?;
-    let branches = enum_branches::derive(program, &d.models, &ty, &value, arms, &subject)?;
+    let branches = enum_branches::derive(program, &d.models, &ty, &value, arms, &subject, false)?;
     let mut goals = Vec::new();
     for branch in branches {
         let count = branch.domains.len() + 1;

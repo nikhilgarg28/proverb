@@ -1031,3 +1031,12 @@ The next typed acceptance case adds both guarantees to the exchange:
 the entry wrapper equals Full(old), and its final value equals Full(incoming).
 The current source checker reports P0300 on this body. Its runtime success
 and the storage theorem above cover different parts of that contract.
+
+For an exclusive binding of the sole field of a variant, both straight-line
+proof checkers now rebuild the parent model at release from the active tag
+and the field's latest value. The generic ticket exchange proves its entry
+and final guarantees. A second client proves a match-shaped contract for
+writing the payload when present and preserving an empty variant. Swapping
+the old and incoming values still satisfies ownership but invalidates the
+saved certificate in Rust and Lean. Typed multi-field restoration and
+loop-carried exclusive payload holds remain open.

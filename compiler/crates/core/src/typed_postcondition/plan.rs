@@ -208,7 +208,7 @@ impl Trace {
         self.next += 1;
         Ok(())
     }
-    fn remove(&mut self, name: &str) {
+    pub(super) fn remove(&mut self, name: &str) {
         self.readable.remove(name);
         self.unavailable.insert(name.to_owned(), self.next);
     }
@@ -294,7 +294,7 @@ impl Trace {
             }
             Stmt::Release(name) => {
                 if let Some(Local {
-                    origin: LocalOrigin::Exclusive(parent),
+                    origin: LocalOrigin::Exclusive(parent) | LocalOrigin::EnumPayload { parent, .. },
                     ..
                 }) = locals.get(name)
                 {

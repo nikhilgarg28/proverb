@@ -42,6 +42,7 @@ pub(super) fn derive<'a>(
     value: &Term,
     arms: &'a [Arm],
     subject: &Subject<'_>,
+    exclusive_unary: bool,
 ) -> Result<Vec<Branch<'a>>> {
     let (shape, variants) = crate::runtime_model::enum_model(program, models, ty)?;
     let tags = arms
@@ -62,6 +63,11 @@ pub(super) fn derive<'a>(
                 .find(|(_, arm)| arm.variant == tag)
                 .ok_or("typed enum match: missing declared variant")?;
             let expected_names = match subject {
+                Subject::Place(crate::CaseAccess::Borrow(crate::Mode::Mut), Place::Loc(_))
+                    if exclusive_unary && fields.len() == 1 && !arm.binds.is_empty() =>
+                {
+                    1
+                }
                 Subject::Place(crate::CaseAccess::Borrow(_), _) => 0,
                 Subject::Place(crate::CaseAccess::MoveBound | crate::CaseAccess::ShareBound, _)
                     if arm.binds.is_empty() =>

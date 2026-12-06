@@ -21,6 +21,10 @@ enum LocalOrigin {
     Binding,
     SharedHold,
     Exclusive(std::sync::Arc<str>),
+    EnumPayload {
+        parent: std::sync::Arc<str>,
+        variant: std::sync::Arc<str>,
+    },
 }
 
 impl LocalOrigin {
@@ -542,6 +546,42 @@ impl Derivation<'_> {
             declarations: self.declarations,
         })
     }
+    fn release(&self, locals: &mut Locals, name: &str) -> Result<()> {
+        let alias = locals
+            .remove(name)
+            .ok_or("typed release requires an active hold")?;
+        match alias.origin {
+            LocalOrigin::Binding => {
+                return Err("typed release requires an active hold".into());
+            }
+            LocalOrigin::SharedHold => {}
+            LocalOrigin::EnumPayload { parent, variant } => {
+                let field = alias.value.ok_or("typed release: unavailable enum field")?;
+                let parent = locals
+                    .get_mut(parent.as_ref())
+                    .ok_or("typed release: missing enum parent")?;
+                let program = self
+                    .declarations
+                    .program
+                    .ok_or("typed release: missing enum declarations")?;
+                parent.value = Some(crate::runtime_model::variant_value(
+                    program,
+                    &self.models,
+                    &parent.ty,
+                    &variant,
+                    &[field],
+                )?);
+            }
+            LocalOrigin::Exclusive(parent) => {
+                let value = alias.value.ok_or("typed release: unavailable held value")?;
+                locals
+                    .get_mut(parent.as_ref())
+                    .ok_or("typed release: missing parent")?
+                    .value = Some(value);
+            }
+        }
+        Ok(())
+    }
     fn body<const TRACE: bool>(
         &self,
         locals: &mut Locals,
@@ -756,24 +796,7 @@ impl Derivation<'_> {
                 };
                 locals.insert(alias.clone(), held);
             }
-            Stmt::Release(name) => {
-                let alias = locals
-                    .remove(name)
-                    .ok_or("typed release requires an active hold")?;
-                match alias.origin {
-                    LocalOrigin::Binding => {
-                        return Err("typed release requires an active hold".into());
-                    }
-                    LocalOrigin::SharedHold => {}
-                    LocalOrigin::Exclusive(parent) => {
-                        let value = alias.value.ok_or("typed release: unavailable held value")?;
-                        locals
-                            .get_mut(parent.as_ref())
-                            .ok_or("typed release: missing parent")?
-                            .value = Some(value);
-                    }
-                }
-            }
+            Stmt::Release(name) => self.release(locals, name)?,
             Stmt::End(name) => {
                 locals.remove(name);
             }
@@ -882,6 +905,7 @@ impl Derivation<'_> {
             &self.value(locals, &test)?,
             arms,
             &subject,
+            true,
         )?;
         let mut goals = Vec::new();
         let mut traces = Vec::new();
@@ -907,6 +931,22 @@ impl Derivation<'_> {
             {
                 child.operand(&moved)?;
             }
+            let payload_parent = match subject {
+                enum_branches::Subject::Place(
+                    crate::CaseAccess::Borrow(crate::Mode::Mut),
+                    Place::Loc(parent),
+                ) if !branch.arm.binds.is_empty() => {
+                    locals
+                        .get_mut(parent)
+                        .ok_or("typed enum match: missing parent")?
+                        .value = None;
+                    if let Some(trace) = &mut child {
+                        trace.remove(parent);
+                    }
+                    Some(parent.as_str())
+                }
+                _ => None,
+            };
             for (index, (ty, domain)) in branch.types.iter().zip(&branch.domains).enumerate() {
                 let name = branch.arm.binds.get(index);
                 next = next.shifted()?;
@@ -919,7 +959,12 @@ impl Derivation<'_> {
                     locals.insert(
                         name.clone(),
                         Local {
-                            origin: if matches!(
+                            origin: if let Some(parent) = payload_parent {
+                                LocalOrigin::EnumPayload {
+                                    parent: parent.into(),
+                                    variant: branch.arm.variant.as_str().into(),
+                                }
+                            } else if matches!(
                                 subject,
                                 enum_branches::Subject::Place(crate::CaseAccess::ShareBound, _)
                             ) {

@@ -258,7 +258,15 @@ private def holdParent : Mode → Place → Except String String
   | .mut, .loc n | .shr, .loc n | .shr, .field n _ => pure n
   | _, _ => throw "typed hold requires a whole local or a shared field of a whole record"
 
+private def unaryPayloadParent (subject : Stmt) (names : List String) : Except String (Option (String × String)) := do
+  if let .casePlace .mut place _ := subject then
+    if let [alias] := names then
+      let .loc parent := place | throw "typed exclusive enum match requires a whole local"
+      return some (alias, parent)
+  return none
+
 private structure HoldModels where
+  payloads : List (String × (String × Ty × String)) := []
   shared : List String := []
   /-- Each exclusive whole-place alias restores its immediate parent. -/
   parents : List (String × String) := []
@@ -360,7 +368,13 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
     body active finalNames p context models evidence ((alias,ty)::types)
       ((alias,some current)::remaining) inputs post rest
   | .release x :: rest => do
-    if let some parent := holds.parents.lookup x then
+    if let some (parent, ty, tag) := holds.payloads.lookup x then
+      let field ← value locals (.copy (.loc x)) p models types
+      let restored ← RuntimeModel.variantValue p models ty tag [field]
+      let next := (parent,some restored)::locals.filter (fun b => b.1 != parent && b.1 != x)
+      body {holds with payloads := holds.payloads.filter (·.1 != x)} finalNames p context
+        models evidence (types.filter (·.1 != x)) next inputs post rest
+    else if let some parent := holds.parents.lookup x then
       let current ← value locals (.copy (.loc x)) p models types
       let next := (parent,some current)::locals.filter (fun b => b.1 != parent && b.1 != x)
       body {holds with parents := holds.parents.filter (fun b => b.1 != x)} finalNames p context
@@ -376,7 +390,7 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
     let some (o,arms,access) := EnumBranch.observation subject | throw "typed match: missing case"
     let ty ← operandType types o p models
     if access.isSome || ty != .bool then
-      let branches ← EnumBranch.derive p models ty (← value locals o p models types) arms access
+      let branches ← EnumBranch.derive p models ty (← value locals o p models types) arms access true
       let goals ← branches.mapM fun branch => do
         unless branch.names.all (fun name => (types.lookup name).isNone) do
           throw "typed postcondition: payload binding shadows an existing place"
@@ -385,6 +399,10 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
         let nextLocals := (branch.names.zip (branch.values.map some)) ++
           locals.map (fun (name,value) => (name,value.map (shift count)))
         let held := if access == some .shareBound then {holds with shared := branch.names ++ holds.shared} else holds
+        let (held, nextLocals) ← match ← unaryPayloadParent subject branch.names with
+          | some (alias,parent) => pure ({held with payloads := (alias,(parent,ty,branch.tag))::held.payloads},
+              (parent,none)::nextLocals.filter (·.1 != parent))
+          | none => pure (held,nextLocals)
         let goal ← body held finalNames p context (shiftModels count models) (shiftEvidence count evidence)
           nextTypes nextLocals (inputs.map (shift count)) (shift count post)
           (branch.body :: rest)
@@ -531,6 +549,7 @@ structure LocalModel where
   value : Option LTerm
   deriving BEq, Repr, Inhabited
 structure PointState where
+  exclusivePayloads : List (String × (String × Ty × String)) := []
   exclusiveParents : List (String × String) := []
   sharedHolds : List String := []
   telescope : List PlanBinder
@@ -725,7 +744,13 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
           locals := {name := alias, ty, value := some current}::next.locals
           readable := alias::next.readable} post
       | .release x => do
-        if let some parent := s.exclusiveParents.lookup x then
+        if let some (parent,ty,tag) := s.exclusivePayloads.lookup x then
+          let restored ← RuntimeModel.variantValue p s.models ty tag [← s.capture x]
+          let next := s.assign parent (some restored)
+          after {next with
+            exclusivePayloads := next.exclusivePayloads.filter (·.1 != x)
+            locals := next.locals.filter (·.name != x), readable := next.readable.erase x} post
+        else if let some parent := s.exclusiveParents.lookup x then
           let next := s.assign parent (some (← s.capture x))
           after {next with
             exclusiveParents := next.exclusiveParents.filter (fun b => b.1 != x)
@@ -747,12 +772,14 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
         let ty ← operandType s.types operand p s.models
         if access.isSome || ty != .bool then
           let value ← value s.symbols operand p s.models s.types
-          let branches ← EnumBranch.derive p s.models ty value arms access
+          let branches ← EnumBranch.derive p s.models ty value arms access true
           let plans ← branches.mapM fun branch => do
             let consumed ← consumeOperand p s (EnumBranch.branchOperand subject operand branch.names)
             unless branch.names.all (fun name => (s.types.lookup name).isNone) do
               throw "proof-control plan: payload binding shadows an existing place"
             let mut state := if access == some .shareBound then {consumed with sharedHolds := branch.names ++ consumed.sharedHolds} else consumed
+            if let some (alias,parent) ← unaryPayloadParent subject branch.names then
+              state := {state.assign parent none with exclusivePayloads := (alias,(parent,ty,branch.tag))::state.exclusivePayloads}
             let mut binders := []
             for ((ty,domain),i) in (branch.types.zip branch.domains).zipIdx do
               let name := branch.names[i]?

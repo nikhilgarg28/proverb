@@ -697,7 +697,8 @@ impl Engine<'_> {
         let test = subject.observation();
         let ty = d.operand_type(&state.locals, &test)?;
         let value = state.consume(d, &test)?;
-        let branches = enum_branches::derive(program, &d.models, &ty, &value, arms, &subject)?;
+        let branches =
+            enum_branches::derive(program, &d.models, &ty, &value, arms, &subject, false)?;
         let mut reports = Vec::new();
         for branch in branches {
             let mut bs = binders.to_vec();
