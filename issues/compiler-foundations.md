@@ -959,3 +959,10 @@ impossible arm, and an equality using the other returned field all fail.
 The acceptance fixture has concrete callers of generic accessors.
 Generic dictionary callers, mutable accessors and restoration contracts
 remain separate work.
+
+Development dictionary callers now receive the actual place returned by
+a body-backed generic shared accessor. The extraction client reads
+through generic wrappers at bool and u32 and projects a field of a
+borrowed, non-Copy generic record. Release of the view restores the
+caller's frame slot. Both profiles retain the accessor's checked
+requirements and guarantees.

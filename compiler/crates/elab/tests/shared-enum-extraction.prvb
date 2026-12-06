@@ -13,12 +13,34 @@ fn get_err<T: ?Discard, E: ?Discard>(x: &Outcome<T,E>) -> (r: &E)
     match &x { Outcome::Value(_) => unreachable(_), Outcome::Error(e) => e }
 }
 
+fn read<T: Copy>(x: &Slot<T>) -> (r: T)
+    needs(@(match x { Slot::Full(_) => true, Slot::Empty => false }))
+    gives(@(x === Slot<T>::Full(r))) {
+    let held = &get(&x);
+    held
+}
+
+struct Ticket<T> { payload: T, code: u32 }
+
+fn code<T>(x: &Slot<Ticket<T>>) -> u32
+    needs(@(match x { Slot::Full(_) => true, Slot::Empty => false })) {
+    let ticket = &get(&x);
+    ticket.code
+}
+
 fn main() -> u32 {
     let slot = Slot::Full(7u32);
     let failed: Outcome<bool,u32> = Outcome::Error(42u32);
-    let one = &get(&slot);
+    let one = read(&slot);
     let error = &get_err(&failed);
     prove!(slot === Slot<u32>::Full(one));
     prove!(failed === Outcome<bool,u32>::Error(error));
-    if one == 7 { error } else { 0 }
+    let record = Slot::Full(Ticket { payload: false, code: 42u32 });
+    let actual = code(&record);
+    let flag = Slot::Full(true);
+    if read(&flag) {
+        if one == 7 {
+            if actual == error { actual } else { 0 }
+        } else { 0 }
+    } else { 0 }
 }

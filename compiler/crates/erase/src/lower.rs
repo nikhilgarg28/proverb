@@ -877,13 +877,20 @@ impl<'a, 'p> Lower<'a, 'p> {
                     let arguments = self.call_args(&f.params, args)?;
                     let pointer = self.slot(name, ty);
                     self.bind(name, Some(Binding::Alias(Place::Deref(pointer))));
-                    (
-                        Stmt::Assign(
-                            Place::Local(pointer),
-                            Value::Call(self.checked.functions[callee.as_str()], arguments),
-                        ),
-                        true,
-                    )
+                    let call = Stmt::Assign(
+                        Place::Local(pointer),
+                        Value::Call(self.checked.functions[callee.as_str()], arguments),
+                    );
+                    if let Some(dictionary::ProjectionOutputs::Hold(parameter)) =
+                        self.projection_outputs
+                    {
+                        self.projection_outputs = None;
+                        self.pending.push(StmtId(self.statements.len()));
+                        self.statements.push(call);
+                        (self.projection_store(*parameter, pointer)?, true)
+                    } else {
+                        (call, true)
+                    }
                 } else {
                     if let Some(mode) = f.intrinsic.and_then(c::Intrinsic::lifetime_accessor) {
                         let pointee = self.checked.ty(&f.ret)?.ok_or_else(|| {

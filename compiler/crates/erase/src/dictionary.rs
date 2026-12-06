@@ -244,6 +244,21 @@ fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)
         }
     };
     let body = match body {
+        c::Stmt::HoldCallInstance(alias, target, inputs, needs, gives) => {
+            mutable(&c::Place::Loc(alias.clone()));
+            for input in inputs {
+                if let c::Arg::Mut(place) = input {
+                    mutable(place);
+                }
+            }
+            c::Stmt::HoldCallInstance(
+                "$held call result".into(),
+                target.clone(),
+                args(inputs, &rename)?,
+                needs.clone(),
+                gives.clone(),
+            )
+        }
         c::Stmt::Hold(dst, c::Mode::Shr, source) => {
             let dst = c::Place::Loc(dst.clone());
             mutable(&dst);
@@ -718,15 +733,8 @@ impl Plan {
                         .generics
                         .functions
                         .iter()
-                        .find(|f| {
-                            f.definition.name == *function
-                                && f.definition
-                                    .intrinsic
-                                    .is_some_and(|i| i.lifetime_accessor().is_some())
-                        })
-                        .ok_or_else(|| {
-                            err("dictionary accessor requires a validated shared reference binding")
-                        })?;
+                        .find(|f| f.definition.name == *function)
+                        .ok_or_else(|| err("unknown dictionary accessor"))?;
                     let substitution = Substitution {
                         types: declaration
                             .parameters
@@ -742,6 +750,23 @@ impl Plan {
                             .zip(indices.iter().cloned())
                             .collect(),
                     };
+                    let definition = &declaration.definition;
+                    if definition.ret_mode == c::Mode::Shr
+                        && definition.body.is_some()
+                        && definition.intrinsic.is_none()
+                    {
+                        slots(
+                            program,
+                            p,
+                            &c::Stmt::Var(name.clone(), substitution.ty(&definition.ret)),
+                        )?;
+                        p.mark_projection(name);
+                        return Ok(());
+                    }
+                    let mode = definition
+                        .intrinsic
+                        .and_then(c::Intrinsic::lifetime_accessor)
+                        .ok_or_else(|| err("unsupported dictionary accessor binding"))?;
                     let captured = substitution.ty(&declaration.definition.params[0].ty);
                     let capture = format!("$shared accessor receiver {}", p.borrows.len());
                     if p.slots.iter().any(|(name, _)| *name == capture) {
@@ -751,11 +776,7 @@ impl Plan {
                         pointee: substitution.ty(&declaration.definition.ret),
                         capture: capture.clone(),
                         target: target.clone(),
-                        mode: declaration
-                            .definition
-                            .intrinsic
-                            .and_then(c::Intrinsic::lifetime_accessor)
-                            .unwrap(),
+                        mode,
                     };
                     if p.borrows.insert(name.clone(), recipe).is_some() {
                         return Err(err("shared accessors require distinct dictionary names"));
@@ -1071,6 +1092,18 @@ impl Plan {
                     modes[parameter(source.root())?] = *mode;
                     Ok(LayoutCallback {
                         body: c::Stmt::Hold("$held place".into(), *mode, place),
+                        modes,
+                        projected_outputs: Some(ProjectionOutputs::Hold(0)),
+                    })
+                })?
+            }
+            c::Stmt::HoldCallInstance(name, _, args, _, _) if !self.borrows.contains_key(name) => {
+                let mut roots = vec![name.clone()];
+                roots_args(args, &mut roots);
+                self.layout_operation(&roots, |names| {
+                    let (body, modes) = canonical(s, names)?;
+                    Ok(LayoutCallback {
+                        body,
                         modes,
                         projected_outputs: Some(ProjectionOutputs::Hold(0)),
                     })
