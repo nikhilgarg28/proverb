@@ -692,7 +692,14 @@ impl<'a, 'p> Lower<'a, 'p> {
                 let mut out = Vec::new();
                 let mut exit = None;
                 let mut seen = vec![false; decl.variants.len()];
-                let outputs = if matches!(tag_place, Some((c::CaseAccess::ShareBound, _))) {
+                let binds_addresses = matches!(
+                    tag_place,
+                    Some((
+                        c::CaseAccess::ShareBound | c::CaseAccess::Borrow(c::Mode::Mut),
+                        _
+                    ))
+                );
+                let outputs = if binds_addresses {
                     match self.projection_outputs.take() {
                         Some(dictionary::ProjectionOutputs::Case(arms)) => Some(arms),
                         Some(_) => return Err(Error::new("expected case projection outputs")),
@@ -720,7 +727,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                     let mut binds = Vec::new();
                     for (name, ty) in arm.binds.iter().zip(&decl.variants[v].1) {
                         if let Some(t) = self.checked.ty(ty)? {
-                            if matches!(tag_place, Some((c::CaseAccess::ShareBound, _))) {
+                            if binds_addresses {
                                 let ptr = self.pointer_type(t);
                                 let local = self.slot(name, ptr);
                                 self.bind(name, Some(Binding::Alias(Place::Deref(local))));
@@ -766,7 +773,10 @@ impl<'a, 'p> Lower<'a, 'p> {
                 }
                 let case = match tag_place {
                     Some((c::CaseAccess::MoveBound, place)) => Stmt::CaseMove(place, out),
-                    Some((c::CaseAccess::ShareBound, place)) => Stmt::CaseShared(place, out),
+                    Some((
+                        c::CaseAccess::ShareBound | c::CaseAccess::Borrow(c::Mode::Mut),
+                        place,
+                    )) => Stmt::CaseShared(place, out),
                     Some((c::CaseAccess::Borrow(_), place)) => Stmt::CasePlace(place, out),
                     None => Stmt::Case(o, out),
                 };
@@ -869,7 +879,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .source
                     .fn_(callee)
                     .ok_or_else(|| Error::new("unknown accessor"))?;
-                if f.body.is_some() && f.ret_mode == c::Mode::Shr {
+                if f.body.is_some() && f.ret_mode != c::Mode::Val {
                     let pointee = self.checked.ty(&f.ret)?.ok_or_else(|| {
                         Error::new("a logical accessor result has no runtime address")
                     })?;
@@ -877,13 +887,20 @@ impl<'a, 'p> Lower<'a, 'p> {
                     let arguments = self.call_args(&f.params, args)?;
                     let pointer = self.slot(name, ty);
                     self.bind(name, Some(Binding::Alias(Place::Deref(pointer))));
-                    (
-                        Stmt::Assign(
-                            Place::Local(pointer),
-                            Value::Call(self.checked.functions[callee.as_str()], arguments),
-                        ),
-                        true,
-                    )
+                    let call = Stmt::Assign(
+                        Place::Local(pointer),
+                        Value::Call(self.checked.functions[callee.as_str()], arguments),
+                    );
+                    if let Some(dictionary::ProjectionOutputs::Hold(parameter)) =
+                        self.projection_outputs
+                    {
+                        self.projection_outputs = None;
+                        self.pending.push(StmtId(self.statements.len()));
+                        self.statements.push(call);
+                        (self.projection_store(*parameter, pointer)?, true)
+                    } else {
+                        (call, true)
+                    }
                 } else {
                     if let Some(mode) = f.intrinsic.and_then(c::Intrinsic::lifetime_accessor) {
                         let pointee = self.checked.ty(&f.ret)?.ok_or_else(|| {
@@ -1064,7 +1081,7 @@ pub(super) fn function<'p>(
     let mut result = checked
         .ty(&f.ret)?
         .ok_or_else(|| Error::new("logical runtime return"))?;
-    if f.body.is_some() && f.ret_mode == c::Mode::Shr {
+    if f.body.is_some() && f.ret_mode != c::Mode::Val {
         result = l.pointer_type(result);
     }
     let body = match f.intrinsic {

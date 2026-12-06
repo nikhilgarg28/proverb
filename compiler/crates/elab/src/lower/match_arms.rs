@@ -111,6 +111,15 @@ impl<'a> Lw<'a> {
         Ok(Operand::Copy(self.borrowed_argument_place(subject, mode)?))
     }
 
+    pub(super) fn guard_uses_binding(&self, guard: Node<'_>, name: Node<'_>) -> bool {
+        let uses = &self.resolved.files[self.file.0 as usize].uses;
+        let start = uses.partition_point(|u| u.at < guard.index());
+        uses[start..]
+            .iter()
+            .take_while(|u| u.at < guard.end_index())
+            .any(|u| matches!(u.def, Def::Local(local) if local.decl == name.index()))
+    }
+
     pub(super) fn name_match_binding(
         &mut self,
         pat: Node<'_>,
@@ -124,40 +133,36 @@ impl<'a> Lw<'a> {
                 "a nested constant or constructor pattern",
             )
         })?;
-        if let Some(guard) = guard {
-            let uses = &self.resolved.files[self.file.0 as usize].uses;
-            let start = uses.partition_point(|u| u.at < guard.index());
-            let used_in_guard = uses[start..]
-                .iter()
-                .take_while(|u| u.at < guard.end_index())
-                .any(|u| matches!(u.def, Def::Local(local) if local.decl == name.index()));
-            if used_in_guard {
-                let ty = self
-                    .body
-                    .locals
-                    .get(&name.index())
-                    .ok_or_else(|| ny(pat.span(), "here", "this guarded binding's type"))?
-                    .ty;
-                if !self.tys.copy(ty) {
-                    self.guard_bindings.entry(guard.index()).or_default().push(
-                        GuardBinding::Inspect {
-                            slot: slot.to_owned(),
-                            name: name.text(self.text).to_owned(),
-                            at: name.span(),
-                        },
-                    );
-                } else if pat.child(K::Mut).is_some() {
-                    let ty = self.core_ty(ty, pat.span())?;
-                    let local = self.declare(name.index(), name.text(self.text));
-                    self.guard_bindings.entry(guard.index()).or_default().push(
-                        GuardBinding::Copy {
-                            local,
-                            slot: slot.to_owned(),
-                            ty,
-                        },
-                    );
-                    return Ok(());
-                }
+        if let Some(guard) = guard
+            && self.guard_uses_binding(guard, name)
+        {
+            let ty = self
+                .body
+                .locals
+                .get(&name.index())
+                .ok_or_else(|| ny(pat.span(), "here", "this guarded binding's type"))?
+                .ty;
+            if !self.tys.copy(ty) {
+                self.guard_bindings
+                    .entry(guard.index())
+                    .or_default()
+                    .push(GuardBinding::Inspect {
+                        slot: slot.to_owned(),
+                        name: name.text(self.text).to_owned(),
+                        at: name.span(),
+                    });
+            } else if pat.child(K::Mut).is_some() {
+                let ty = self.core_ty(ty, pat.span())?;
+                let local = self.declare(name.index(), name.text(self.text));
+                self.guard_bindings
+                    .entry(guard.index())
+                    .or_default()
+                    .push(GuardBinding::Copy {
+                        local,
+                        slot: slot.to_owned(),
+                        ty,
+                    });
+                return Ok(());
             }
         }
         self.names.insert(name.index(), slot.to_owned());
@@ -563,6 +568,7 @@ impl<'a> Lw<'a> {
             return Err(ny(at, "no fallback arm", "a non-exhaustive match"));
         };
         self.open();
+        self.restore_guard_copies(arm.body)?;
         let borrowed = if let Some(binding) = self.borrowed_arms.get(&arm.body.index()).cloned() {
             let index = self.aliases.len();
             self.hold_source_place(
@@ -688,7 +694,7 @@ impl<'a> Lw<'a> {
         Ok((self.end_branch(true), true))
     }
 
-    fn join_match_paths(
+    pub(super) fn join_match_paths(
         &mut self,
         yes_state: HashMap<u32, Given>,
         yes_open: Opened,

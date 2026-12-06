@@ -1,0 +1,50 @@
+#[derive(!Discard)]
+struct Ticket { seat: u32 }
+enum Delivery<T: ?Discard> { Mail(T, u32), Desk(T, u32) }
+
+fn stamp(n: &mut u32) { n = 99; }
+
+fn seat(t: Ticket) -> u32 {
+    let Ticket { seat } = t;
+    seat
+}
+fn read(t: Ticket, n: u32) -> u32 {
+    let value = seat(t);
+    if n == 7 { value } else { 0 }
+}
+fn original(d: Delivery<Ticket>) -> u32 {
+    match d {
+        Delivery::Mail(t, n) => read(t, n),
+        Delivery::Desk(t, n) => read(t, n),
+    }
+}
+
+fn dispatch(d: Delivery<Ticket>, first: bool, second: bool, visited: &mut bool) -> u32 {
+    match d {
+        Delivery::Mail(t, mut a) if { visited = true; stamp(&mut a); first } => {
+            let original_seat = seat(t);
+            if a == 99 { original_seat } else { 0 }
+        },
+        Delivery::Mail(t, mut b) if {
+            let was_original = b == 7;
+            b = 42;
+            was_original && second
+        } => {
+            let original_seat = seat(t);
+            if original_seat == 5 { b } else { 0 }
+        },
+        _ => original(d),
+    }
+}
+
+fn main() -> u32 {
+    let mut a_seen = false;
+    let mut b_seen = false;
+    let mut c_seen = false;
+    let mut d_seen = false;
+    let a = dispatch(Delivery::Mail(Ticket { seat: 9 }, 7), true, true, &mut a_seen);
+    let b = dispatch(Delivery::Mail(Ticket { seat: 5 }, 7), false, true, &mut b_seen);
+    let c = dispatch(Delivery::Mail(Ticket { seat: 11 }, 7), false, false, &mut c_seen);
+    let d = dispatch(Delivery::Desk(Ticket { seat: 23 }, 7), true, true, &mut d_seen);
+    if a_seen && b_seen && c_seen && !d_seen && a == 9 && c == 11 && d == 23 { b } else { 0 }
+}

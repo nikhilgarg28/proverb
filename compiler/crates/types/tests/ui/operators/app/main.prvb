@@ -37,3 +37,80 @@ fn copy_arg<T: Copy>(a: T) -> T { a }
 fn missing_copy<T: CanCompare>(a: T) -> T { copy_arg(a) }
 fn missing_discard<T: CanCompare + ?Discard>(a: T) -> T { identity(a) }
 fn has_copy<T: CanCompare + Copy>(a: T) -> T { copy_arg(a) }
+
+struct Pair<L, R> { left: L, right: R }
+impl<T> CanCompare for Pair<T, T> {
+    fn eq(&self, other: &Self) -> bool { true }
+}
+fn matching<T>(a: Pair<T, T>, b: Pair<T, T>) -> bool { a == b }
+fn mixed(a: Pair<u32, bool>, b: Pair<u32, bool>) -> bool { a != b }
+fn independent<T, U>(a: Pair<T, U>, b: Pair<T, U>) -> bool { a == b }
+
+use std::cmp::{PartialOrd, Ordering};
+struct Wrapper<T> { value: T }
+impl PartialOrd for Wrapper<u32> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { None }
+}
+fn ranked(a: Wrapper<u32>, b: Wrapper<u32>) -> bool { a < b }
+fn unranked(a: Wrapper<bool>, b: Wrapper<bool>) -> bool { a >= b }
+
+trait Eligible {}
+struct Good {}
+impl Eligible for Good {}
+struct Missing {}
+struct Conditional<T> { value: T }
+impl<T: Eligible> CanCompare for Conditional<T> {
+    fn eq(&self, other: &Self) -> bool { true }
+}
+fn concrete_good(a: Conditional<Good>, b: Conditional<Good>) -> bool { a == b }
+fn concrete_missing(a: Conditional<Missing>, b: Conditional<Missing>) -> bool { a == b }
+fn given<T: Eligible>(a: Conditional<T>, b: Conditional<T>) -> bool { a != b }
+fn missing<T>(a: Conditional<T>, b: Conditional<T>) -> bool { a != b }
+struct NeedsCopy<T: ?Discard> { value: T }
+impl<T: Copy> CanCompare for NeedsCopy<T> {
+    fn eq(&self, other: &Self) -> bool { true }
+}
+fn copies(a: NeedsCopy<u32>, b: NeedsCopy<u32>) -> bool { a == b }
+fn move_only(a: NeedsCopy<Good>, b: NeedsCopy<Good>) -> bool { a == b }
+
+trait Converts<T> {}
+impl Converts<bool> for Good {}
+struct Conversion<T, U> { a: T, b: U }
+impl<U, T: Converts<U>> CanCompare for Conversion<T, U> {
+    fn eq(&self, other: &Self) -> bool { true }
+}
+fn correct_args(a: Conversion<Good,bool>, b: Conversion<Good,bool>) -> bool { a == b }
+fn wrong_args(a: Conversion<Good,u32>, b: Conversion<Good,u32>) -> bool { a == b }
+fn known_args<T: Converts<U>,U>(a: Conversion<T,U>, b: Conversion<T,U>) -> bool { a == b }
+
+struct OnEquality<T> { value: T }
+impl<T: CanCompare> CanCompare for OnEquality<T> {
+    fn eq(&self, other: &Self) -> bool { true }
+}
+fn scalar_evidence(a: OnEquality<u32>, b: OnEquality<u32>) -> bool { a == b }
+fn no_scalar_evidence(a: OnEquality<Missing>, b: OnEquality<Missing>) -> bool { a != b }
+fn bounded_evidence<T: CanCompare>(a: OnEquality<T>, b: OnEquality<T>) -> bool { a == b }
+fn nested(a: OnEquality<Conditional<Good>>, b: OnEquality<Conditional<Good>>) -> bool { a == b }
+fn nested_missing(a: OnEquality<Conditional<Missing>>, b: OnEquality<Conditional<Missing>>) -> bool { a == b }
+fn inferred_literal() -> bool { OnEquality { value: 1 } == OnEquality { value: 2 } }
+
+struct OnTotal<T> { value: T }
+impl<T: Total> CanCompare for OnTotal<T> {
+    fn eq(&self, other: &Self) -> bool { true }
+}
+fn total_int(a: OnTotal<u32>, b: OnTotal<u32>) -> bool { a == b }
+fn partial_float(a: OnTotal<f32>, b: OnTotal<f32>) -> bool { a == b }
+fn total_pair(a: OnTotal<(bool,u32)>, b: OnTotal<(bool,u32)>) -> bool { a == b }
+fn partial_pair(a: OnTotal<(bool,f32)>, b: OnTotal<(bool,f32)>) -> bool { a == b }
+
+#[derive(!Discard)] struct Linear {}
+struct Phantom<T: ?Discard> {}
+impl<T> CanCompare for Phantom<T> {
+    fn eq(&self, other: &Self) -> bool { true }
+}
+fn discardable(a: Phantom<Good>, b: Phantom<Good>) -> bool { a == b }
+fn linear(a: Phantom<Linear>, b: Phantom<Linear>) -> bool { a == b }
+
+fn other_bound<T: CanCompare>(a: OnEquality<u32>, b: OnEquality<u32>) -> bool { a == b }
+fn other_bound_nested<T: CanCompare>(a: OnEquality<Conditional<Good>>, b: OnEquality<Conditional<Good>>) -> bool { a == b }
+fn other_bound_missing<T: CanCompare>(a: Conditional<Missing>, b: Conditional<Missing>) -> bool { a == b }

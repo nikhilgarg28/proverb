@@ -568,7 +568,61 @@ private def elementSelectorProgram (index bound : Nat) : Program := {
     .holdCall "element" "select" [.shr (.loc "values"), .val (.nat index)] [] [],
     letv "read" u32 (.use (cp "element")), .release "element", .ret (mv "read") [] ]] }
 
+private def payloadSelectorProgram (mode : Mode) : Program :=
+  let ty := Ty.named "Envelope"
+  let select : FnDecl := {
+    name := "select", params := [⟨"input",mode,ty⟩], retMode := .shr, ret := u32,
+    body := some (.casePlace .shareBound (.loc "input")
+      (.cons "Pair" ["a","b"] (.returnPlace (.loc "b") []) .nil)) }
+  let arg := if mode == .shr then Arg.shr (.loc "p") else Arg.val (mv "p")
+  { enums := [{name := "Envelope", plain := true, variants := [("Pair",[u32,u32])]}],
+    fns := [select, mainFn u32 [
+      letv "p" ty (.enum "Envelope" "Pair" [.nat 7,.nat 42]),
+      .holdCall "held" "select" [arg] [] [], letv "answer" u32 (.use (cp "held")),
+      .release "held", .ret (mv "answer") [] ]] }
+
+private def exclusivePayloadSelector (mode : Mode) (returned : String) : Program :=
+  let ty := Ty.named "Envelope"
+  let select : FnDecl := {
+    name := "select", params := [⟨"input",mode,ty⟩], retMode := .mut, ret := u32,
+    body := some (.casePlace .mut (.loc "input")
+      (.cons "Full" ["v"] (.returnPlace (.loc returned) []) .nil)) }
+  let arg := if mode == .shr then Arg.shr (.loc "p") else Arg.mut (.loc "p")
+  { enums := [{name := "Envelope", plain := true, variants := [("Full",[u32])]}],
+    fns := [select, mainFn u32 [
+      letv "p" ty (.enum "Envelope" "Full" [.nat 7]),
+      .holdCall "held" "select" [arg] [] [], .drop (.loc "held"),
+      .assign (.loc "held") (.use (.nat 42)), .release "held",
+      .caseE (mv "p") (.cons "Full" ["x"] (.ret (mv "x") []) .nil) ]] }
+
+private def editPair (body : List Stmt) : Program :=
+  let ty := Ty.named "Envelope"
+  { enums := [{name := "Envelope", plain := true, variants := [("Pair",[u32,u32])]}],
+    fns := [mainFn u32 [
+      letv "p" ty (.enum "Envelope" "Pair" [.nat 3,.nat 7]),
+      .casePlace .mut (.loc "p") (.cons "Pair" ["a","b"] (blk body) .nil),
+      .caseE (mv "p") (.cons "Pair" ["x","y"] (.ret (mv "y") []) .nil) ]] }
+
 private def selectorTests : List Test := [
+  {name := "an exclusive accessor updates its unary payload in place", rule := "core.check.accessor-def",
+   accept := true, run := some (.returned "42"), prog := exclusivePayloadSelector .mut "v"},
+  {name := "an exclusive payload accessor requires an exclusive parent", rule := "core.check.accessor-def",
+   accept := false, prog := exclusivePayloadSelector .shr "v"},
+  {name := "an exclusive payload accessor cannot substitute its parent for the selected field", rule := "core.check.accessor-def",
+   accept := false, prog := exclusivePayloadSelector .mut "input"},
+  {name := "exclusive enum bindings restore the latest payload", rule := "core.check.case",
+   accept := true, run := some (.returned "42"), prog := editPair [
+     .drop (.loc "b"), .assign (.loc "b") (.use (.nat 42)), .release "b", .release "a"]},
+  {name := "a remaining exclusive sibling keeps the enum inaccessible", rule := "core.check.hold",
+   accept := false, prog := editPair [.release "b", .drop (.loc "p"), .release "a"]},
+  {name := "an exclusive enum field must be restored before release", rule := "core.check.release",
+   accept := false, prog := editPair [.drop (.loc "b"), .release "b", .release "a"]},
+  {name := "an exclusive enum field outlives its reborrow", rule := "core.check.release",
+   accept := false, prog := editPair [.hold "inner" .shr (.loc "a"), .release "a", .release "inner", .release "b"]},
+  {name := "a shared accessor returns the selected enum payload address", rule := "core.check.accessor-def",
+   accept := true, run := some (.returned "42"), prog := payloadSelectorProgram .shr},
+  {name := "a shared accessor cannot escape a payload of an owned parameter", rule := "core.check.accessor-def",
+   accept := false, prog := payloadSelectorProgram .val},
   {name := "a shared accessor returns a bounded element", rule := "core.check.accessor-def",
    accept := true, run := some (.returned "42"), prog := elementSelectorProgram 1 2},
   {name := "an accessor element requires its own upper bound", rule := "core.check.accessor-def",

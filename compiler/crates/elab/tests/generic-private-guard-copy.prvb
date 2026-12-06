@@ -1,0 +1,51 @@
+#[derive(!Discard)]
+struct Ticket { seat: u32 }
+
+#[derive(Copy)]
+struct Badge { value: u32 }
+
+#[derive(!Discard)]
+enum Delivery<T: Copy> { Mail(Ticket, T), Desk(Ticket, T) }
+
+fn finish<T: Copy>(t: Ticket, value: T) -> T {
+    let Ticket { seat } = t;
+    value
+}
+
+fn original<T: Copy>(d: Delivery<T>) -> T {
+    match d {
+        Delivery::Mail(t, x) => finish(t, x),
+        Delivery::Desk(t, x) => finish(t, x),
+    }
+}
+
+fn replace<T: Copy>(out: &mut T, value: T) { out = value; }
+
+fn collect<T: Copy>(d: Delivery<T>, first: bool, second: bool, a: T, b: T) -> T {
+    match d {
+        Delivery::Mail(t, mut p) if { p = a; first } => finish(t, p),
+        Delivery::Mail(t, mut q) if { replace(&mut q, b); second } => finish(t, q),
+        _ => original(d),
+    }
+}
+
+fn label(d: Delivery<Badge>, take: bool) -> Badge {
+    match d {
+        Delivery::Mail(t, mut badge) if { badge.value = 42; take } => finish(t, badge),
+        _ => original(d),
+    }
+}
+
+fn main() -> u32 {
+    let a = Badge { value: 9 };
+    let b = Badge { value: 11 };
+    let c = Badge { value: 23 };
+    let z = Badge { value: 55 };
+    let p = collect(Delivery::Mail(Ticket { seat: 7 }, z), true, true, a, b);
+    let q = collect(Delivery::Mail(Ticket { seat: 7 }, z), false, true, a, b);
+    let r = collect(Delivery::Mail(Ticket { seat: 7 }, z), false, false, a, b);
+    let s = collect(Delivery::Desk(Ticket { seat: 7 }, c), true, true, a, b);
+    let t = label(Delivery::Mail(Ticket { seat: 7 }, z), false);
+    let u = label(Delivery::Mail(Ticket { seat: 7 }, z), true);
+    if p.value == 9 && q.value == 11 && r.value == 55 && s.value == 23 && t.value == 55 { u.value } else { 0 }
+}

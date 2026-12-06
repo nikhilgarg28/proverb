@@ -105,6 +105,25 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
                 false,
             );
         }
+        let tag = apps(
+            cu("Int.rec", vec![1]),
+            [
+                lam(c("Int"), c("Nat")),
+                lam(c("Nat"), b(0)),
+                lam(c("Nat"), a(c("Nat.succ"), b(0))),
+                a(c(constructor), n("41")),
+            ],
+        );
+        for expected in ["41", "42"] {
+            add(
+                "signed recursor selects its constructor and binds the stored natural",
+                r(
+                    refl(c("Nat"), tag.clone()),
+                    eq(c("Nat"), tag.clone(), n(expected)),
+                ),
+                (constructor == "Int.negSucc") == (expected == "42"),
+            );
+        }
         add(
             "signed constructor requires Nat",
             r(a(c(constructor), c("Bool.false")), c("Int")),
@@ -1074,6 +1093,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         "Nat.succ",
         "Nat.pred",
         "Nat.rec",
+        "Int.rec",
         "Nat.add",
         "Nat.mul",
         "Nat.sub",

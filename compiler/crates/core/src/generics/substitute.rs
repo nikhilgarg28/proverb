@@ -213,6 +213,8 @@ impl Substitution {
                 .collect(),
             gives_p: f.gives_p.iter().map(|t| self.term(t)).collect(),
             typed_postcondition: f.typed_postcondition.as_ref().map(|p| TypedPostcondition {
+                entry_range_parameters: p.entry_range_parameters.clone(),
+                entry_range_fields: p.entry_range_fields.clone(),
                 requirement: p.requirement.clone(),
                 models: p.models.iter().map(|t| self.ty(t)).collect(),
                 evidence: p.evidence.iter().map(|a| self.application(a)).collect(),
@@ -233,7 +235,7 @@ impl Substitution {
         out.body = f.body.as_ref().map(|s| self.statement(s));
         out
     }
-    pub fn member(&self, m: &GenericFnDecl) -> GenericFnDecl {
+    fn member_signature(&self, m: &GenericFnDecl) -> GenericFnDecl {
         GenericFnDecl {
             parameters: m.parameters.clone(),
             bounds: m.bounds.iter().map(|b| self.application(b)).collect(),
@@ -242,7 +244,7 @@ impl Substitution {
                 .iter()
                 .map(|(a, b)| (self.ty(a), self.ty(b)))
                 .collect(),
-            definition: self.function(&m.definition),
+            definition: self.signature(&m.definition),
             logical: m.logical,
         }
     }
@@ -406,13 +408,7 @@ pub fn fresh_signature(
             Term::Var(format!("final {}", renaming[&p.name])),
         );
     }
-    let mut out = subst.member(&GenericFnDecl {
-        definition: FnDecl {
-            body: None,
-            ..f.clone()
-        },
-        ..m.clone()
-    });
+    let mut out = subst.member_signature(m);
     for p in &mut out.parameters {
         if let Ty::Param(n) = &subst.types[&p.name] {
             p.name = n.clone();
@@ -441,7 +437,7 @@ pub fn substitute_parent(parent: &Substitution, m: &GenericFnDecl) -> GenericFnD
     for t in parent.indices.values() {
         term_variables(t, &mut indices);
     }
-    parent.member(&fresh_signature(m, types, indices))
+    parent.member_signature(&fresh_signature(m, types, indices))
 }
 
 /// Separate a shape's ordinary type structure from its logical arguments.

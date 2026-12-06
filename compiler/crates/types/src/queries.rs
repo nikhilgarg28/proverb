@@ -229,7 +229,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     .iter()
                     .find(|a| a.token == member)
                     .ok_or("unavailable associated member")?;
-                if a.indexed || self.store.read_len(l) == 0 {
+                if a.indexed || a.logical || self.store.read_len(l) == 0 {
                     return Err("unrepresented associated identity".into());
                 }
                 let name = a.name.clone();
@@ -342,7 +342,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let ps = parameters(&t.generics, false)?;
         let bounds = self.bounds(&t.bounds, true)?;
         let mut associated = vec![];
-        for a in &t.associated {
+        for a in t.associated.iter().filter(|a| !a.logical) {
             if a.indexed || a.value.is_some() {
                 return Err("unrepresented associated declaration".into());
             }
@@ -369,6 +369,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         self.program.generics.traits.push(core::TraitDecl {
             logical_interface: None,
             logical_models: vec![],
+            logical_self_snapshot: false,
             name: trait_name(id),
             parameters: ps,
             indices: vec![],
@@ -400,6 +401,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             let bounds = self.bounds(&imp.bounds, false)?;
             let mut associated = vec![];
             for a in &imp.associated {
+                if t.associated
+                    .iter()
+                    .any(|member| member.logical && member.name == a.name)
+                {
+                    continue;
+                }
                 let node = self.reader.tree(imp.file).node(a.node);
                 if a.indexed
                     || node.child(K::WhereClause).is_some()
@@ -771,6 +778,50 @@ pub(crate) fn normalize(
     decode(store, sigs, &result, trait_scope)
 }
 
+/// Recover ordinary implementation arguments from this receiver, without
+/// trying to validate unrelated implementations of the comparison trait.
+pub(crate) fn comparison_arguments(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut impl Store,
+    scope: &FnSig,
+    implementation: &crate::items::ImplSig,
+    receiver: Ty,
+) -> Result<Option<Vec<Ty>>> {
+    let node = reader.tree(implementation.file).node(implementation.node);
+    if node.child(K::WhereClause).is_some()
+        || implementation
+            .generics
+            .iter()
+            .any(|p| p.kind != GenericKind::Type)
+        || implementation.interface_args.as_deref() != Some(&[])
+    {
+        return Err("unrepresented comparison implementation prerequisites".into());
+    }
+    let caller_trait = scope.trait_owner.is_some();
+    let mut b = Builder::new(reader, sigs, &*store);
+    let head = b.encode(implementation.self_ty, false)?;
+    let actual = b.encode(receiver, caller_trait)?;
+    let ps = parameters(&implementation.generics, false)?;
+    let Some(matched) = matching::match_receiver(&head, &actual, &ps, &[]) else {
+        return Ok(None);
+    };
+    if !matched.constraints.is_empty() {
+        return Err("unrepresented comparison index obligations".into());
+    }
+    ps.iter()
+        .map(|p| {
+            let argument = matched
+                .substitution
+                .types
+                .get(&p.name)
+                .ok_or("undetermined comparison parameter")?;
+            decode(store, sigs, argument, caller_trait)
+        })
+        .collect::<Result<_>>()
+        .map(Some)
+}
+
 /// Only missing evidence permits trying the owning iteration protocol. The
 /// conversion and its iterator reuse the same checked declaration environment.
 pub(crate) fn iteration_item(
@@ -933,6 +984,7 @@ pub(crate) fn extend_method_bounds(
             members: vec![],
             logical_interface: None,
             logical_models: vec![],
+            logical_self_snapshot: false,
         });
     }
     termination::check(&builder.program)?;
@@ -996,7 +1048,6 @@ pub(crate) fn call_requirements(
     if actual.len() != callee.generics.len() {
         return Err("unresolved generic argument count".into());
     }
-    let mut b = Builder::new(reader, sigs, store);
     if reader
         .tree(callee.file)
         .node(callee.node)
@@ -1005,52 +1056,90 @@ pub(crate) fn call_requirements(
     {
         return Err("unrepresented function prerequisites".into());
     }
-    b.generic_bounds(callee.file, &callee.generics)?;
-    let trait_scope = scope.trait_owner.is_some();
-    // Well-formedness and classes of a bare parameter depend only on the
-    // parameter declaration. A class-only call needs no implementation graph.
-    let parameter_classes_only = required.is_empty()
+    parameter_requirements(
+        reader,
+        sigs,
+        store,
+        scope,
+        (callee.file, &callee.generics),
+        actual,
+        required,
+    )
+}
+
+/// Applies to both a selected function and a selected operator implementation.
+pub(crate) fn parameter_requirements(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    scope: &FnSig,
+    (file, generics): (FileId, &[Generic]),
+    actual: &[Ty],
+    required: &[TraitApplication],
+) -> Result<CallEvidence> {
+    if actual.is_empty() && generics.is_empty() && required.is_empty() {
+        return Ok(CallEvidence::Satisfied(Vec::new()));
+    }
+    // Scalars have intrinsic classes and bare parameters carry their own.
+    // Neither needs nominal trait implementations to establish these facts.
+    let intrinsic_classes_only = required.is_empty()
         && !actual.is_empty()
-        && callee.generics.iter().all(|p| p.kind == GenericKind::Type)
-        && actual
+        && generics.iter().all(|p| p.kind == GenericKind::Type)
+        && actual.iter().all(|t| {
+            matches!(
+                store.kind(*t),
+                Kind::Param(_) | Kind::Bool | Kind::Int(_) | Kind::Float(_) | Kind::Char
+            )
+        });
+    let check = |bounds: &[TraitApplication]| -> Result<CallEvidence> {
+        let mut b = Builder::new(reader, sigs, store);
+        b.generic_bounds(file, generics)?;
+        let trait_scope = scope.trait_owner.is_some();
+        let context = b.function_scope(scope, bounds)?;
+        let args = actual
             .iter()
-            .all(|t| matches!(store.kind(*t), Kind::Param(_)));
-    let bounds = if parameter_classes_only {
-        &[][..]
-    } else {
-        &scope.bounds
+            .zip(generics)
+            .enumerate()
+            .filter(|(_, (_, p))| p.kind == GenericKind::Type)
+            .map(|(i, (t, p))| Ok((i, b.encode(*t, trait_scope)?, p)))
+            .collect::<Result<Vec<_>>>()?;
+        let goals = b.bounds(required, trait_scope)?;
+        b.finish()?;
+        let mut env = Environment::new(&b.program);
+        for (i, t, p) in &args {
+            if env.well_formed(&context, t).is_err() {
+                return Ok(CallEvidence::Missing(RequirementFailure::TypeArgument(*i)));
+            }
+            if p.copy || !p.maybe_linear {
+                let c = env.classes(&context, t)?;
+                if p.copy && !c.copy {
+                    return Ok(CallEvidence::Missing(RequirementFailure::Copy(*i)));
+                }
+                if !p.maybe_linear && !c.discard {
+                    return Ok(CallEvidence::Missing(RequirementFailure::Discard(*i)));
+                }
+            }
+        }
+        for (i, goal) in goals.iter().enumerate() {
+            if env.evidence(&context, goal).is_err() {
+                return Ok(CallEvidence::Missing(RequirementFailure::Bound(i)));
+            }
+        }
+        Ok(CallEvidence::Satisfied(source_implementations(&b, &env)))
     };
-    let context = b.function_scope(scope, bounds)?;
-    let args = actual
-        .iter()
-        .zip(&callee.generics)
-        .enumerate()
-        .filter(|(_, (_, p))| p.kind == GenericKind::Type)
-        .map(|(i, (t, p))| Ok((i, b.encode(*t, trait_scope)?, p)))
-        .collect::<Result<Vec<_>>>()?;
-    let goals = b.bounds(required, trait_scope)?;
-    b.finish()?;
-    let mut env = Environment::new(&b.program);
-    for (i, t, p) in &args {
-        if env.well_formed(&context, t).is_err() {
-            return Ok(CallEvidence::Missing(RequirementFailure::TypeArgument(*i)));
-        }
-        if p.copy || !p.maybe_linear {
-            let c = env.classes(&context, t)?;
-            if p.copy && !c.copy {
-                return Ok(CallEvidence::Missing(RequirementFailure::Copy(*i)));
-            }
-            if !p.maybe_linear && !c.discard {
-                return Ok(CallEvidence::Missing(RequirementFailure::Discard(*i)));
-            }
+    if intrinsic_classes_only || scope.bounds.is_empty() {
+        return check(&[]);
+    }
+    let verdict = check(&scope.bounds);
+    if verdict.is_err() {
+        // An unrelated assumed trait can have implementations outside the
+        // source query fragment. An independent proof still holds in the
+        // caller's stronger scope. Failure in a weaker scope proves nothing.
+        if let Ok(evidence @ CallEvidence::Satisfied(_)) = check(&[]) {
+            return Ok(evidence);
         }
     }
-    for (i, goal) in goals.iter().enumerate() {
-        if env.evidence(&context, goal).is_err() {
-            return Ok(CallEvidence::Missing(RequirementFailure::Bound(i)));
-        }
-    }
-    Ok(CallEvidence::Satisfied(source_implementations(&b, &env)))
+    verdict
 }
 
 fn source_implementations<S>(builder: &Builder<'_, '_, S>, env: &Environment<'_>) -> Vec<ImplId> {

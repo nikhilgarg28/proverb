@@ -513,6 +513,11 @@ fn assert_source_returns_42(source: &str) {
 }
 
 #[test]
+fn concrete_entry_snapshots_erase_in_each_compile_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/scalar-entry-snapshot.prvb"));
+}
+
+#[test]
 fn a_shared_accessor_yields_the_chosen_move_only_field() {
     assert_source_returns_42(include_str!("../../elab/tests/shared-accessor-field.prvb"));
 }
@@ -1049,6 +1054,7 @@ fn generic_core_matches_lean_in_both_profiles_and_backends() {
                 | "generic witness models and dependent bounds retain their order"
                 | "distinct witness bounds retain slots when their instances coincide"
                 | "duplicate declared witness bounds share one slot"
+                | "logical witnesses carry the type of their converted values"
         ) && !fixture.name.ends_with("dispatch retains source identity")
             && !fixture
                 .name
@@ -1085,7 +1091,7 @@ fn generic_core_matches_lean_in_both_profiles_and_backends() {
         count += 1;
     }
     assert_eq!(
-        count, 31,
+        count, 32,
         "every selected generic behavioral case must execute"
     );
 }
@@ -1959,8 +1965,12 @@ fn ordered_match_arms_execute_the_first_successful_body() {
         include_str!("../../elab/tests/guarded-bool-match.prvb"),
         include_str!("../../elab/tests/guarded-enum-match.prvb"),
         include_str!("../../elab/tests/borrowed-enum-match.prvb"),
+        include_str!("../../elab/tests/shared-accessor-payload.prvb"),
+        include_str!("../../elab/tests/generic-shared-accessor-payload.prvb"),
+        include_str!("../../elab/tests/shared-enum-extraction.prvb"),
         include_str!("../../elab/tests/borrowed-enum-proofs.prvb"),
         include_str!("../../elab/tests/enum-arm-move.prvb"),
+        include_str!("../../elab/tests/enum-library-contracts.prvb"),
         include_str!("../../elab/tests/enum-tag-keeps-place.prvb"),
         include_str!("../../elab/tests/ordered-enum-wildcard.prvb"),
     ] {
@@ -2013,4 +2023,200 @@ fn block_conditions_are_distinct_from_their_branches() {
 #[test]
 fn comparisons_and_guarded_matches_run_while_record_fields_are_held() {
     assert_source_returns_42(include_str!("../../elab/tests/open-record-comparison.prvb"));
+}
+
+#[test]
+fn generic_exchange_and_swap_restore_linear_places() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-linear-exchange.prvb"
+    ));
+}
+
+#[test]
+fn consuming_a_generic_record_proves_the_extracted_field() {
+    assert_source_returns_42(include_str!("../../elab/tests/typed-linear-destruct.prvb"));
+}
+
+#[test]
+fn sibling_tag_matches_keep_guard_order_across_payloads() {
+    assert_source_returns_42(include_str!("../../elab/tests/sibling-tag-match.prvb"));
+}
+
+#[test]
+fn mutable_payload_bindings_edit_the_original_enum() {
+    assert_source_returns_42(include_str!("../../elab/tests/mutable-enum-binding.prvb"));
+}
+
+#[test]
+fn mutable_payload_accessor_can_replace_a_linear_ticket() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/mutable-accessor-payload.prvb"
+    ));
+}
+
+#[test]
+fn mutable_accessor_yield_fact_is_available_before_the_write() {
+    assert_source_returns_42(include_str!("../../elab/tests/mutable-accessor-yield.prvb"));
+}
+
+#[test]
+fn accessor_replaces_parent_with_owned_input_before_yielding() {
+    assert_source_returns_42(include_str!("../../elab/tests/accessor-owned-input.prvb"));
+}
+
+#[test]
+fn accessor_exposes_the_value_inserted_before_yield() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/accessor-inserted-value.prvb"
+    ));
+}
+
+#[test]
+fn conditional_accessor_retains_or_inserts_the_payload() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/accessor-conditional-initialization.prvb"
+    ));
+}
+
+#[test]
+fn boolean_payload_patterns_capture_both_fields_before_a_guard_changes_the_parent() {
+    assert_source_returns_42(include_str!("../../elab/tests/sibling-bool-match.prvb"));
+}
+
+#[test]
+fn guarded_ticket_moves_only_on_success() {
+    assert_source_returns_42(include_str!("../../elab/tests/guarded-place-transfer.prvb"));
+}
+
+#[test]
+fn generic_delivery_runs_only_its_own_guard_before_transfer() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/guarded-generic-transfer.prvb"
+    ));
+}
+
+#[test]
+fn repeated_payload_guards_commit_the_first_successful_arm() {
+    assert_source_returns_42(include_str!("../../elab/tests/ordered-guard-transfer.prvb"));
+}
+
+#[test]
+fn named_guard_checks_the_linear_parent_before_transfer() {
+    assert_source_returns_42(include_str!("../../elab/tests/guarded-place-evidence.prvb"));
+}
+
+#[test]
+fn successful_arm_can_mutate_a_payload_inspected_by_its_guard() {
+    assert_source_returns_42(include_str!("../../elab/tests/mutable-after-guard.prvb"));
+}
+
+#[test]
+fn a_failed_mutating_guard_leaves_the_next_arm_its_own_copy() {
+    assert_source_returns_42(include_str!("../../elab/tests/private-guard-copy.prvb"));
+}
+
+#[test]
+fn same_variant_fallback_binds_its_own_proof_after_a_failed_guard() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/named-guard-fallthrough.prvb"
+    ));
+}
+
+#[test]
+fn a_guard_keeps_the_sign_bits_of_its_private_float_copies() {
+    assert_source_returns_42(include_str!("../../elab/tests/float-guard-copy.prvb"));
+}
+
+#[test]
+fn guards_keep_private_copies_of_generic_and_concrete_aggregates() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-private-guard-copy.prvb"
+    ));
+}
+
+#[test]
+fn bounded_equality_dispatches_to_the_selected_standard_trait() {
+    assert_comparison_package_returns_42(include_str!("../../elab/tests/partial-eq-dispatch.prvb"));
+}
+
+#[test]
+fn concrete_equality_loads_conditional_implementations_from_std() {
+    assert_comparison_package_returns_42(include_str!(
+        "../../elab/tests/conditional-eq-dispatch.prvb"
+    ));
+}
+
+fn assert_comparison_package_returns_42(source: &str) {
+    use proverb_resolve::{PackageSource, resolve};
+
+    let mut packages = PackageSource::from_example(source);
+    packages
+        .iter_mut()
+        .find(|p| p.name == "std")
+        .unwrap()
+        .standard = true;
+    let resolved = resolve(packages);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
+}
+
+#[test]
+fn generic_trait_models_follow_each_parameter_at_concrete_calls() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/parametric-implementation-model.prvb"
+    ));
+}
+
+#[test]
+fn associated_runtime_outputs_and_proofs_use_the_selected_implementation() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/mixed-associated-witness.prvb"
+    ));
+}
+
+#[test]
+fn logical_associated_types_erase_after_source_witnesses_are_checked() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/logical-associated-witness.prvb"
+    ));
+}
+
+#[test]
+fn scalar_receiver_snapshots_survive_source_checking_and_erase() {
+    assert_source_returns_42(include_str!("../../elab/tests/snapshot-self-witness.prvb"));
+}
+
+#[test]
+fn record_snapshots_and_enum_snapshot_signatures_erase() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/aggregate-snapshot-witness.prvb"
+    ));
+}
+
+#[test]
+fn enum_snapshot_observers_erase() {
+    assert_source_returns_42(include_str!("../../elab/tests/enum-snapshot-observer.prvb"));
+}
+
+#[test]
+fn enum_snapshot_converts_a_known_payload_without_runtime_code() {
+    assert_source_returns_42(include_str!("../../elab/tests/enum-snapshot-capture.prvb"));
+}
+
+#[test]
+fn enum_snapshot_converts_every_variant_with_checked_evidence() {
+    assert_source_returns_42(include_str!("../../elab/tests/opaque-enum-snapshot.prvb"));
 }

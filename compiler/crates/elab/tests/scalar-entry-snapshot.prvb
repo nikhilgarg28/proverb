@@ -1,0 +1,24 @@
+logic fn unsigned(x: Snap<u8>) -> @(x === x) { _ }
+logic fn signed(x: Snap<i8>) -> @(x === x) { _ }
+logic fn target(x: Snap<usize>) -> @(x === x) { _ }
+
+fn check<T>(tag: T, byte: u8, delta: &i8, count: usize, enabled: bool) -> (r: u8)
+    needs(@(enabled === true))
+    gives(@(r === byte))
+{
+    tag;
+    prove(enabled === true);
+    unsigned(snap!(byte));
+    signed(snap!(delta));
+    loop {
+        target(snap!(count));
+        break;
+    }
+    byte
+}
+
+fn main() -> u8 {
+    let delta: i8 = -128;
+    check(true, 255u8, &delta, 0usize, true);
+    check(65535u16, 42u8, &delta, 0usize, true)
+}

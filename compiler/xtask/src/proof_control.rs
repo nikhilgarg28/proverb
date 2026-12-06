@@ -167,6 +167,11 @@ fn generated(seed: usize) -> (Value, bool) {
                     "before",
                     json!({"kind":"boundProof","id":6,"type":constant("True"),"proof":constant("True.intro")}),
                 ),
+                event(
+                    &[0, 0],
+                    "before",
+                    json!({"kind":"boundValue","id":7,"type":constant("Bool"),"value":constant("Bool.true")}),
+                ),
                 site(&[0, 0], "before", 0),
                 event(&[0], "after", json!({"kind":"leave","scope":1})),
                 site(&[1], "before", 1),
@@ -221,6 +226,10 @@ fn generated(seed: usize) -> (Value, bool) {
                 0,
                 event(&[], "before", json!({"kind":"enter","parent":1,"scope":2})),
             );
+            expected = false;
+        }
+        7 => {
+            events.insert(0,event(&[],"before",json!({"kind":"boundValue","id":100,"type":constant("Bool"),"value":constant("True.intro")})));
             expected = false;
         }
         _ => {}
@@ -381,6 +390,11 @@ fn parse_event(value: &Value) -> Result<Event, String> {
                 id: n("id")?,
                 ty: t("type")?,
                 proof: t("proof")?,
+            },
+            Some("boundValue") => EventKind::BoundValue {
+                id: n("id")?,
+                ty: t("type")?,
+                value: t("value")?,
             },
             Some("exportProof") => EventKind::ExportProof {
                 target: n("target")?,
@@ -566,7 +580,7 @@ fn rust(request: &Value) -> Result<Value, String> {
         let locals=s.locals.iter().map(|(n,c)|json!({"name":n,"type":c.ty,"value":c.value,"readable":c.readable,"exclusive_parent":c.exclusive_parent.as_deref()})).collect::<Vec<_>>();
         let models=s.models.iter().map(|(n,t)|json!([n,t])).collect::<Vec<_>>();
         let facts=p.source.facts.iter().map(|f|{
-            let origin=match &f.origin{FactOrigin::Runtime{origin,..}=>json!({"kind":"runtime","category":match origin {control::Origin::EntryRequirement=>"requirement",control::Origin::CallGuarantee=>"call",control::Origin::ComparisonFacts=>"comparison",control::Origin::BranchGuard(_)=>"guard",control::Origin::EnumGuard(_)=>"enumGuard",_=>"invalid"}}),FactOrigin::JoinValue(site,name)=>json!({"kind":"joinValue","site":site,"name":name}),FactOrigin::Named(id)=>json!({"kind":"named","id":id}),FactOrigin::Anonymous(id)=>json!({"kind":"anonymous","id":id})};
+            let origin=match &f.origin{FactOrigin::Runtime{origin,..}=>json!({"kind":"runtime","category":match origin {control::Origin::EntryRequirement=>"requirement",control::Origin::CallGuarantee=>"call",control::Origin::ComparisonFacts=>"comparison",control::Origin::BranchGuard(_)=>"guard",control::Origin::EnumGuard(_)=>"enumGuard",_=>"invalid"}}),FactOrigin::JoinValue(site,name)=>json!({"kind":"joinValue","site":site,"name":name}),FactOrigin::Named(id)=>json!({"kind":"named","id":id}),FactOrigin::NamedValue(id)=>json!({"kind":"namedValue","id":id}),FactOrigin::Anonymous(id)=>json!({"kind":"anonymous","id":id})};
             json!({"origin":origin,"owner":f.owner,"type":f.ty,"proof":f.proof})
         }).collect::<Vec<_>>();
         let rewrites=p.source.rewrites.iter().map(|r|json!({"id":r.id,"owner":r.owner,"model":r.model,"left":r.left,"right":r.right,"proof":r.proof})).collect::<Vec<_>>();

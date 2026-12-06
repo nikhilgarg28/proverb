@@ -208,7 +208,7 @@ impl Trace {
         self.next += 1;
         Ok(())
     }
-    fn remove(&mut self, name: &str) {
+    pub(super) fn remove(&mut self, name: &str) {
         self.readable.remove(name);
         self.unavailable.insert(name.to_owned(), self.next);
     }
@@ -220,6 +220,18 @@ impl Trace {
                 "typed proof plan: {name} has no readable current value"
             ))
         }
+    }
+    fn call_arguments(&mut self, args: &[crate::Arg]) -> Result<()> {
+        for arg in args {
+            match arg {
+                crate::Arg::Val(o) => self.operand(o)?,
+                crate::Arg::Shr(Place::Loc(name)) | crate::Arg::Mut(Place::Loc(name)) => {
+                    self.read(name)?
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
     pub(super) fn operand(&mut self, operand: &Operand) -> Result<()> {
         match operand {
@@ -245,7 +257,7 @@ impl Trace {
     }
     fn consume(&mut self, statement: &Stmt, open: Option<&str>, locals: &Locals) -> Result<()> {
         match statement {
-            Stmt::Unpack(name) => {
+            Stmt::Unpack(name) | Stmt::Destruct(name) => {
                 self.read(name)?;
                 self.remove(name);
             }
@@ -276,9 +288,13 @@ impl Trace {
                 self.readable.insert(alias.clone());
                 self.unavailable.remove(alias);
             }
+            Stmt::HoldCall(alias, _, args, _, _) | Stmt::HoldCallInstance(alias, _, args, _, _) => {
+                self.call_arguments(args)?;
+                self.bind(alias);
+            }
             Stmt::Release(name) => {
                 if let Some(Local {
-                    origin: LocalOrigin::Exclusive(parent),
+                    origin: LocalOrigin::Exclusive(parent) | LocalOrigin::EnumPayload { parent, .. },
                     ..
                 }) = locals.get(name)
                 {
@@ -288,9 +304,9 @@ impl Trace {
                 }
                 self.remove(name);
             }
-            Stmt::Var(name, _) | Stmt::End(name) | Stmt::Drop(Place::Loc(name)) => {
-                self.remove(name)
-            }
+            Stmt::Var(name, _)
+            | Stmt::End(name)
+            | Stmt::Drop(Place::Loc(name) | Place::Field(name, _)) => self.remove(name),
             Stmt::Assign(Place::Loc(name), value) => {
                 match value {
                     crate::RVal::Use(o) => self.operand(o)?,
@@ -309,14 +325,7 @@ impl Trace {
                         self.observed_operand(b, open)?;
                     }
                     crate::RVal::Call(_, args, ..) | crate::RVal::Instance(_, args, ..) => {
-                        for arg in args {
-                            match arg {
-                                crate::Arg::Val(o) => self.operand(o)?,
-                                crate::Arg::Shr(Place::Loc(name))
-                                | crate::Arg::Mut(Place::Loc(name)) => self.read(name)?,
-                                _ => {}
-                            }
-                        }
+                        self.call_arguments(args)?;
                     }
                     _ => {}
                 }

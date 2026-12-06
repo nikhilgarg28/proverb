@@ -1,0 +1,19 @@
+enum Packet<T> { Pair(T, T), Single(T) }
+
+struct Ticket { code: u32, valid: bool }
+
+fn select<T>(input: &Packet<T>) -> (r: &T)
+    gives(@(match input { Packet::Pair(_, b) => r === b, Packet::Single(a) => r === a })) {
+    match &input {
+        Packet::Single(only) => only,
+        Packet::Pair(_, second) => second
+    }
+}
+
+fn main() -> u32 {
+    let pair = Packet::Pair(7u32, 42u32);
+    let single = Packet::Single(Ticket { code: 9u32, valid: true });
+    let second = &select(&pair);
+    let only = &select(&single);
+    if only.code == 9 { second } else { 0 }
+}

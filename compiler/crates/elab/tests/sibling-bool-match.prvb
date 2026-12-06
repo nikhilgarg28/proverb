@@ -1,0 +1,31 @@
+enum Flags { Both(bool, bool), Empty }
+fn read(p: &Flags) -> (r: u32)
+    gives(@(match p {
+        Flags::Both(a,b) => if a { if b { r === 4 } else { r === 3 } }
+                            else { if b { r === 2 } else { r === 1 } },
+        Flags::Empty => r === 0,
+    })) {
+    match &p {
+        Flags::Both(false, false) => 1,
+        Flags::Both(false, true) => 2,
+        Flags::Both(true, false) => 3,
+        Flags::Both(true, true) => 4,
+        Flags::Empty => 0,
+    }
+}
+fn change(p: &mut Flags) -> u32 {
+    match &mut p {
+        Flags::Both(true, _) if { p = Flags::Both(false, false); false } => 0,
+        Flags::Both(_, true) => 42,
+        _ => 0,
+    }
+}
+fn main() -> u32 {
+    let mut p = Flags::Both(true, true);
+    let saved = change(&mut p);
+    let b = Flags::Both(false, true);
+    let c = Flags::Both(true, false);
+    let d = Flags::Both(true, true);
+    if read(&p) == 1 && read(&b) == 2 &&
+        read(&c) == 3 && read(&d) == 4 { saved } else { 0 }
+}

@@ -1,0 +1,120 @@
+// file: app/main.prvb
+use std::cmp::PartialEq as Compare;
+use std::class::{Copy, Discard};
+use std::logical::{False, ModelOf};
+
+#[derive(!Discard)]
+struct Badge { code: u32, serial: u32 }
+
+impl Compare for Badge {
+    logic fn equivalent(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop { a.code === b.code }
+
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@((r === true ==> Self::equivalent(self, other))
+             && (r === false ==> (Self::equivalent(self, other) ==> False)))) {
+        rewrite Self::equivalent(self, other) => self.code === other.code using
+            unfold!(Self::equivalent(self, other));
+        self.code == other.code
+    }
+}
+
+trait Read: Compare {}
+impl Read for Badge {}
+
+fn equal<T: Compare + ?Discard>(a: &T, b: &T) -> (r: bool)
+    gives(@((r === true ==> T::equivalent(a, b))
+             && (r === false ==> (T::equivalent(a, b) ==> False)))) {
+    a == b
+}
+fn inherited<T: Read + ?Discard>(a: &T, b: &T) -> bool { a == b }
+fn different<T: Compare + ?Discard>(a: &T, b: &T) -> bool { a != b }
+
+fn compares_temporary<T: Compare + Copy>(a: &T) -> bool { a == identity<T>(a) }
+fn identity<T: Copy>(a: T) -> T { a }
+
+struct Pair<T: Copy> { left: T, right: bool }
+fn disjoint<T: Compare + Copy>(mut p: Pair<T>, b: T) -> bool {
+    let matched = p.left == { p.right = true; b };
+    matched && p.right
+}
+
+trait Factory { type Item: Compare + ?Discard; }
+struct Supplier {}
+impl Factory for Supplier { type Item = Badge; }
+
+fn associated<T: Factory>(a: &T::Item, b: &T::Item) -> bool { a == b }
+
+struct Packet<T: ?Discard> { payload: T }
+
+impl<T: Compare + ?Discard> Compare for Packet<T> {
+    logic fn equivalent(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop {
+        T::equivalent(a.payload, b.payload)
+    }
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@((r === true ==> Self::equivalent(self, other))
+             && (r === false ==> (Self::equivalent(self, other) ==> False)))) {
+        rewrite Self::equivalent(self, other) => T::equivalent(self.payload, other.payload) using
+            unfold!(Self::equivalent(self, other));
+        self.payload == other.payload
+    }
+}
+
+fn concrete(a: &Badge, b: &Badge) -> (r: bool)
+    gives(@((r === true ==> Badge::equivalent(a, b))
+             && (r === false ==> (Badge::equivalent(a, b) ==> False)))) { a == b }
+
+fn checked_packets<T: Compare + ?Discard>(a: &Packet<T>, b: &Packet<T>) -> bool { a == b }
+
+fn serial(value: Badge) -> u32 {
+    let Badge { code, serial } = value;
+    serial
+}
+
+fn main() -> u32 {
+    let a = Badge { code: 3, serial: 42 };
+    let b = Badge { code: 3, serial: 9 };
+    let c = Badge { code: 4, serial: 7 };
+    let accepted = equal<Badge>(&a, &b) && inherited<Badge>(&a, &b) && associated<Supplier>(&a, &b);
+    let denied = different<Badge>(&a, &c);
+    let other = different<Badge>(&a, &b);
+    let direct = concrete(&a, &b) && a != c;
+    let left = Packet { payload: a };
+    let right = Packet { payload: b };
+    let nested = checked_packets<Badge>(&left, &right) && left == right;
+    let Packet { payload: a } = left;
+    let Packet { payload: b } = right;
+    let sa = serial(a);
+    let sb = serial(b);
+    let sc = serial(c);
+    let enabled = true;
+    let temp = compares_temporary<bool>(&enabled);
+    let disjoint = disjoint<bool>(Pair { left: true, right: false }, true);
+    if direct && nested && disjoint && temp && accepted && denied && !other && sb == 9 && sc == 7 { sa } else { 0 }
+}
+
+// file: std/cmp/lib.prvb
+use std::logical::{False, ModelOf};
+
+// A checked relation used to isolate runtime comparison dispatch from the
+// pending associated model bounds of the full standard library.
+pub trait PartialEq {
+    logic fn equivalent(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@((r === true ==> Self::equivalent(self, other))
+             && (r === false ==> (Self::equivalent(self, other) ==> False))));
+}
+
+impl PartialEq for bool {
+    logic fn equivalent(a: bool, b: bool) -> Prop { a === b }
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@((r === true ==> Self::equivalent(self, other))
+             && (r === false ==> (Self::equivalent(self, other) ==> False)))) {
+        rewrite Self::equivalent(self, other) => self === other using
+            unfold!(Self::equivalent(self, other));
+        self == other
+    }
+}
+
+// file: std/logical/lib.prvb
+
+// file: std/class/lib.prvb

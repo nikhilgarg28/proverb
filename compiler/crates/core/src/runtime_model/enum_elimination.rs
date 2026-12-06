@@ -3,6 +3,88 @@
 //! still submit the assembled term and its result type to the proof kernel.
 use super::*;
 
+/// A model value whose branches can use the equation for the actual
+/// constructor. The equations are premises of an ordinary eliminator.
+pub struct Observed<'a> {
+    variants: &'a [Vec<Term>],
+    payload_type: Term,
+    tail_type: Term,
+    tail: Term,
+    value: Term,
+    pub ty: Term,
+}
+
+impl<'a> Observed<'a> {
+    pub fn new(variants: &'a [Vec<Term>], origin: &ModelOrigin, value: Term) -> Result<Self> {
+        let payload_type = enum_payload_type(variants)?;
+        let (tail_type, _) = marker(origin)?;
+        let fields = std::slice::from_ref(&payload_type);
+        let ty = product_type(fields, tail_type.clone())?;
+        let tail = suffix(fields, &tail_type, value.clone(), 1)?;
+        Ok(Self {
+            variants,
+            payload_type,
+            tail_type,
+            tail,
+            value,
+            ty,
+        })
+    }
+
+    fn with_payload(&self, payload: Term, depth: u32) -> Result<Term> {
+        product_value(
+            &[shift(&self.payload_type, depth, 0)?],
+            shift(&self.tail_type, depth, 0)?,
+            &[payload],
+            shift(&self.tail, depth, 0)?,
+        )
+    }
+
+    fn equation(&self, constructor: Term, depth: u32) -> Result<Term> {
+        Ok(apps(
+            c("Eq", &[1]),
+            [
+                shift(&self.ty, depth, 0)?,
+                shift(&self.value, depth, 0)?,
+                constructor,
+            ],
+        ))
+    }
+
+    pub fn branch(&self, variant: usize, fields: &[Term]) -> Result<(Term, Term)> {
+        let depth = fields
+            .len()
+            .try_into()
+            .map_err(|_| "too many enum fields")?;
+        let variants = self
+            .variants
+            .iter()
+            .map(|types| types.iter().map(|ty| shift(ty, depth, 0)).collect())
+            .collect::<Result<Vec<Vec<_>>>>()?;
+        let constructor =
+            self.with_payload(enum_payload_value(&variants, variant, fields)?, depth)?;
+        Ok((self.equation(constructor.clone(), depth)?, constructor))
+    }
+
+    pub fn finish(&self, level: u32, result: &Term, handlers: &[Term]) -> Result<Term> {
+        let payload = project(
+            std::slice::from_ref(&self.payload_type),
+            &self.tail_type,
+            self.value.clone(),
+            0,
+        )?;
+        let constructor = self.with_payload(Term::Bound { index: 0 }, 1)?;
+        let motive = lam(
+            self.payload_type.clone(),
+            pi(self.equation(constructor, 1)?, shift(result, 2, 0)?),
+        );
+        Ok(app(
+            eliminate(level, self.variants, &motive, handlers, payload)?,
+            apps(c("Eq.refl", &[1]), [self.ty.clone(), self.value.clone()]),
+        ))
+    }
+}
+
 pub fn eliminate(
     level: u32,
     variants: &[Vec<Term>],
@@ -132,5 +214,53 @@ mod tests {
             env.check(value, c("Nat", &[])).is_err(),
             "an unselected wrong-typed arm still needs checking"
         );
+    }
+
+    #[test]
+    fn dependent_enum_handlers_reconstruct_the_observed_tag() {
+        let variants = vec![vec![c("Nat", &[])], vec![c("Nat", &[])]];
+        let origin = ModelOrigin {
+            name: "Packet".into(),
+            arguments: vec![],
+        };
+        let subject = Observed::new(&variants, &origin, Term::Bound { index: 0 }).unwrap();
+        let convert = |exchange_tags: bool| {
+            let handlers = (0..2)
+                .map(|index| {
+                    let variant = if exchange_tags { 1 - index } else { index };
+                    let (guard, value) = subject
+                        .branch(variant, &[Term::Bound { index: 0 }])
+                        .unwrap();
+                    lam(c("Nat", &[]), lam(guard, shift(&value, 1, 0).unwrap()))
+                })
+                .collect::<Vec<_>>();
+            lam(
+                subject.ty.clone(),
+                subject.finish(1, &subject.ty, &handlers).unwrap(),
+            )
+        };
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let converter_type = pi(subject.ty.clone(), subject.ty.clone());
+        env.check(convert(false), converter_type.clone()).unwrap();
+        assert!(env.check(convert(true), converter_type).is_err());
+        let payload_type = enum_payload_type(&variants).unwrap();
+        let (marker_type, marker) = marker(&origin).unwrap();
+        for variant in 0..2 {
+            let payload = enum_payload_value(&variants, variant, &[n(255)]).unwrap();
+            let packet = product_value(
+                std::slice::from_ref(&payload_type),
+                marker_type.clone(),
+                &[payload],
+                marker.clone(),
+            )
+            .unwrap();
+            let reconstructed = app(convert(false), packet.clone());
+            let goal = apps(
+                c("Eq", &[1]),
+                [subject.ty.clone(), reconstructed, packet.clone()],
+            );
+            let reflexive = apps(c("Eq.refl", &[1]), [subject.ty.clone(), packet]);
+            env.check(reflexive, goal).unwrap();
+        }
     }
 }

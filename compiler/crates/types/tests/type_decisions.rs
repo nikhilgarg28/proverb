@@ -49,3 +49,105 @@ fn integer_methods_use_declared_signatures() {
     assert!(errors("fn f(x: u8) -> u8 { x.wrapping_shl(1u8) }").contains("P0200"));
     assert!(errors("fn f(x: u8) -> u8 { x.leading_zeros() }").contains("P0200"));
 }
+
+#[test]
+fn operators_retain_only_their_selected_dictionaries() {
+    let source = "use std::cmp::PartialEq as Equal;
+        trait Eligible {}
+        struct Yes {} struct Other {} struct No {}
+        impl Eligible for Yes {} impl Eligible for Other {}
+        struct Inner<T> { value: T }
+        impl<T: Eligible> Equal for Inner<T> { fn eq(&self, other: &Self) -> bool { true } }
+        struct Outer<T> { value: T }
+        impl<T: Equal> Equal for Outer<T> { fn eq(&self, other: &Self) -> bool { true } }
+        fn compare(a: Outer<Inner<Yes>>, b: Outer<Inner<Yes>>) -> bool { a == b && a != b }
+        fn unavailable(a: (Outer<Inner<Yes>>, No), b: (Outer<Inner<Yes>>, No)) -> bool { a == b }";
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let typed = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(typed.errors(), 1, "{}", typed.render(&resolved));
+    let checked_body = |function: &str| {
+        let index = typed
+            .sigs
+            .fns
+            .iter()
+            .position(|f| f.name == function)
+            .unwrap();
+        typed.bodies[index].as_ref().unwrap()
+    };
+    let selected = |function: &str| {
+        let body = checked_body(function);
+        body.implementations
+            .iter()
+            .map(|id| {
+                let implementation = &typed.sigs.impls[id.0 as usize];
+                let proverb_types::Kind::Adt(id, _) =
+                    typed.sigs.interner.global_kind(implementation.self_ty)
+                else {
+                    panic!("expected a nominal dictionary")
+                };
+                resolved.world.item(id).name.as_str()
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut witnesses = selected("compare");
+    witnesses.sort_unstable();
+    assert_eq!(witnesses, ["Inner", "Outer", "Yes"]);
+    assert!(selected("unavailable").is_empty());
+    let calls = &checked_body("compare").calls;
+    assert_eq!(calls.len(), 2);
+    for call in calls.values() {
+        let method = &typed.sigs.fns[call.function.0 as usize];
+        assert_eq!(method.name, "eq");
+        assert!(
+            method
+                .trait_owner
+                .is_some_and(|id| resolved.world.is_std_item(id, "cmp", "PartialEq"))
+        );
+    }
+    assert!(checked_body("unavailable").calls.is_empty());
+}
+
+#[test]
+fn nested_exhaustiveness_keeps_sibling_constraints_together() {
+    let source = "enum Side { Left, Right } enum Pair<T> { Both(T, T) }
+        enum Boxed { Wrap(Pair<Side>) }
+        fn f(x: Boxed) -> bool { match x {
+            Boxed::Wrap(Pair::Both(Side::Left, _)) => true,
+            Boxed::Wrap(Pair::Both(Side::Right, Side::Left)) => false,
+            Boxed::Wrap(Pair::Both(Side::Right, Side::Right)) => true,
+        } }";
+    assert!(errors(source).is_empty(), "{}", errors(source));
+    for replacement in ["if false => true", "if true => true"] {
+        let incomplete = source.replace(
+            "Side::Right)) => true",
+            &format!("Side::Right)) {replacement}"),
+        );
+        assert!(
+            errors(&incomplete).contains("P0214"),
+            "{}",
+            errors(&incomplete)
+        );
+    }
+}
+
+#[test]
+fn boolean_payload_coverage_matches_each_subset_of_the_product() {
+    let values = [(false, false), (false, true), (true, false), (true, true)];
+    for mask in 1..16 {
+        let mut source =
+            String::from("enum Flags { Pair(bool, bool) } fn f(x: Flags) -> bool { match x {");
+        for (i, (a, b)) in values.iter().enumerate() {
+            if mask & (1 << i) != 0 {
+                source.push_str(&format!("Flags::Pair({a}, {b}) => true,"));
+            }
+        }
+        source.push_str("} }");
+        let diagnostics = errors(&source);
+        if mask == 15 {
+            assert!(diagnostics.is_empty(), "{diagnostics}");
+        } else {
+            assert!(diagnostics.contains("P0214"), "{source}: {diagnostics}");
+        }
+    }
+}

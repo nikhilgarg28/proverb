@@ -248,16 +248,31 @@ impl Match {
     }
 }
 
+/// Match an applied receiver in the caller's scope. Index constraints are
+/// retained for the caller to discharge after choosing the declaration.
+pub fn match_receiver(
+    head: &Ty,
+    actual: &Ty,
+    parameters: &[TypeParameter],
+    indices: &[String],
+) -> Option<Match> {
+    let mut matched = Match::default();
+    matched
+        .ty(head, actual, parameters, indices)
+        .then_some(matched)
+}
+
 pub fn match_application(d: &ImplDecl, a: &TraitApplication) -> Option<Match> {
-    let mut m = Match::default();
-    (d.application.name == a.name
-        && m.ty(
-            &d.application.receiver,
-            &a.receiver,
-            &d.parameters,
-            &d.indices,
-        )
-        && m.types(&d.application.types, &a.types, &d.parameters, &d.indices)
+    if d.application.name != a.name {
+        return None;
+    }
+    let mut m = match_receiver(
+        &d.application.receiver,
+        &a.receiver,
+        &d.parameters,
+        &d.indices,
+    )?;
+    (m.types(&d.application.types, &a.types, &d.parameters, &d.indices)
         && m.indices(&d.application.indices, &a.indices, &d.indices))
     .then_some(m)
 }

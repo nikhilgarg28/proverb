@@ -137,7 +137,7 @@ type-numeric/lexicographic.reject.prvb:6 P0312: not yet: a permission in a contr
 type-numeric/logical-division.reject.prvb:5 P0312: not yet: this logical expression
 type-numeric/logical-result.reject.prvb:5 P0200: reported
 type-numeric/logical-witness-field.reject.prvb:6 P0205: reported
-type-numeric/match-replace.reject.prvb:9 P0307: not yet: a borrowed enum payload alias or nested pattern
+type-numeric/match-replace.reject.prvb:9 P0307: reported
 type-numeric/nested-accessor.reject.prvb:13 P0307: stopped: P0217 on line 7
 type-numeric/no-saturating-right.reject.prvb:5 P0203: reported
 type-numeric/no-saturating-shift.reject.prvb:5 P0203: reported

@@ -167,6 +167,7 @@ pub enum Stmt {
     CasePlace(Place, Vec<Arm>),
     CaseMove(Place, Vec<Arm>),
     /// Store addresses of the selected fields in the arm's pointer locals.
+    /// Core checks shared and exclusive access before erasure.
     CaseShared(Place, Vec<Arm>),
     Loop(usize, StmtId),
     Break(usize),

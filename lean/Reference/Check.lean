@@ -47,6 +47,7 @@ structure BSt where
   resultModes : Std.HashMap Nat Mode := {}
   /-- Literal and negation checks wait for all uses to fix inferred types. -/
   literals : Array (Nat × Ty × Nat × Bool) := #[]
+  comparisons : Array (Nat × Ty × Bool) := #[]
   negations : Array (Nat × Ty) := #[]
   requirements : Array (Nat × FnSig × Array Ty) := #[]
   errors : Array (String × Nat) := #[]
@@ -278,24 +279,50 @@ private def variantIndex (f : SFile) (p : Nat) (owner : String) : B (Option Nat)
   let .variant decl index ← nameOf tok | return none
   return if decl == owner then some index else none
 
-/-- An outer payload is covered if one field is itself covered by every tag
-and the patterns in all its other fields accept any value. -/
+/-- A row denotes a conjunction on its fields. For each possible head
+constructor, check just the rows compatible with it, expanding payload
+patterns in front of the remaining columns. An absent pattern is a wildcard. -/
+private partial def coversRows (f : SFile) (types : List Ty)
+    (rows : List (List (Option Nat))) : B Bool := do
+  if rows.isEmpty then return false
+  let ty :: tail := types | return true
+  let wild (head : Option Nat) : B Bool := do
+    if let some p := head then wholePattern f p else return true
+  if ← rows.anyM (fun row => row.allM wild) then return true
+  let defaults ← rows.filterM (fun row => wild row.head?.join)
+  let rest := defaults.map List.tail!
+  if defaults.length == rows.length then return ← coversRows f tail rest
+  let ty ← shallow ty
+  let alternatives : List (List Ty) ← do
+    match ty with
+    | .bool => pure [[], []]
+    | .adt key args =>
+      if let some a := (← read).w.adts[key]? then
+        if a.kind == "EnumItem" then
+          pure (a.variants.toList.map fun (_, fields) => fields.map (·.subst args.toArray))
+        else pure []
+      else pure []
+    | _ => pure []
+  if alternatives.isEmpty then return ← coversRows f tail rest
+  for (fields, index) in alternatives.zipIdx do
+    let mut candidates := rest.map (List.replicate fields.length none ++ ·)
+    for row in rows do
+      let (some p) :: suffix := row | continue
+      let tag ← match ty with
+        | .bool => pure (if f.has p "True" then some 0 else if f.has p "False" then some 1 else none)
+        | .adt owner _ => variantIndex f p owner
+        | _ => pure none
+      if tag == some index then
+        let args := (f.nodes p).toList
+        if args.length == fields.length then
+          candidates := (args.map some ++ suffix) :: candidates
+    if !(← coversRows f (fields ++ tail) candidates) then return false
+  return true
+
 private def payloadCovered (f : SFile) (pats : Array Nat) (fields : List Ty)
     (parameters : List Ty) : B Bool := do
-  for (ty, slot) in fields.zipIdx do
-    let .adt owner _ ← shallow (ty.subst parameters.toArray) | continue
-    let some inner := (← read).w.adts[owner]? | continue
-    if inner.kind != "EnumItem" || inner.variants.isEmpty then continue
-    let mut seen : Std.HashSet Nat := {}
-    for pat in pats do
-      let parts := f.nodes pat
-      let some sub := parts[slot]? | continue
-      let some tag ← variantIndex f sub owner | continue
-      if (← (f.nodes sub).allM (wholePattern f)) &&
-         (← (parts.eraseIdxIfInBounds slot).allM (wholePattern f)) then
-        seen := seen.insert tag
-    if seen.size == inner.variants.size then return true
-  return false
+  let rows := pats.toList.map (fun p => (f.nodes p).toList.map some)
+  coversRows f (fields.map (·.subst parameters.toArray)) (rows.filter (·.length == fields.length))
 
 /-- Coverage of the represented flat patterns. A guarded arm may always
 fail. Each variant must cover its entire payload on an unguarded path. -/
@@ -774,8 +801,7 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
   if ["==", "!=", "<", ">", "<=", ">="].contains op then
     let a ← expr l none
     let _ ← expr r (some a)
-    let ok ← if op == "==" || op == "!=" then hasEq a else hasOrd a
-    if !ok then report "P0206" n
+    modify fun st => {st with comparisons := st.comparisons.push (n,a,op == "==" || op == "!=")}
     let t := Ty.bool
     expect n t exp
     return t
@@ -813,11 +839,6 @@ partial def numeric (t : Ty) (bool : Bool) (float : Bool) : B Bool := do
     | _ => return true
   | _ => return false
 
-/-- Whether a type implements a canonical standard comparison trait. -/
-partial def implements (key : String) (names : List String) : B Bool := do
-  let w := (← read).w
-  return ((w.comparisonIfaces[key]?).getD #[]).any (names.contains ·)
-
 private partial def availableMethodBounds (actual : Ty) : B (Array TraitApplication) := do
   let w := (← read).w
   let actual ← zonk actual
@@ -835,31 +856,42 @@ private partial def abstractComparison (actual : Ty) (names : List String) : B B
   return (← availableMethodBounds actual).any fun b =>
     (comparisonTraitName w (.item b.key)).any names.contains
 
-/-- Equality availability (T1/T4); aggregate bounds apply even when empty.
-This does not prove relation laws or implement generic instance selection. -/
-partial def hasEq (t : Ty) : B Bool := do
-  match ← shallow t with
-  | .int _ | .float _ | .bool | .char | .str | .ptr _ => return true
-  | t@(.param _) | t@(.assoc ..) => abstractComparison t ["PartialEq","Eq"]
-  | .unknown | .error | .var _ | .never => return true
-  | .tuple ts => ts.allM hasEq
-  | .array t _ | .slice t => hasEq t
-  | .adt k as =>
-    let w := (← read).w
-    if standardComparisonAggregate w k then as.allM hasEq else implements k ["PartialEq", "Eq"]
+/-- Check the prerequisites of a matching comparison implementation. -/
+partial def implements (key : String) (actual : Ty) (names : List String) : B Bool := do
+  let cx ← read
+  let receiver ← zonk actual
+  for (name, candidate) in cx.w.comparisonIfaces[key]?.getD #[] do
+    if !names.contains name then continue
+    let .ok (args, required) := Queries.comparisonPrerequisites cx.w cx.sc candidate receiver | continue
+    let mut pending := #[]
+    let mut valid := true
+    for goal in required do
+      if (← availableMethodBounds goal.receiver).contains goal then continue
+      if let some comparison := comparisonTraitName cx.w (.item goal.key) then
+        unless goal.arguments.isEmpty && (← hasComparison goal.receiver [comparison]) do
+          valid := false
+          break
+      else pending := pending.push goal
+    if valid then
+      if let .ok none := Queries.checkRequirements cx.w cx.sc cx.sig.bounds args pending then return true
+  return false
 
-/-- Ordering availability (T2/T3/T5), not the runtime comparison result. -/
-partial def hasOrd (t : Ty) : B Bool := do
+partial def hasComparison (t : Ty) (names : List String) : B Bool := do
   match ← shallow t with
-  | .int _ | .float _ | .char | .bool | .ptr _ => return true
-  | t@(.param _) | t@(.assoc ..) => abstractComparison t ["PartialOrd","Ord"]
+  | .int _ | .bool | .char | .ptr _ => return true
+  | .float _ => return names.contains "PartialEq" || names.contains "PartialOrd"
+  | .str => return names.contains "PartialEq" || names.contains "Eq"
+  | t@(.param _) | t@(.assoc ..) => abstractComparison t names
   | .unknown | .error | .var _ | .never => return true
-  | .tuple ts => ts.allM hasOrd
-  | .array t _ | .slice t => hasOrd t
+  | .tuple ts => ts.allM (hasComparison · names)
+  | .array elem _ | .slice elem => hasComparison elem names
   | .adt k args =>
-    if standardComparisonAggregate (← read).w k then args.allM hasOrd
-    else implements k ["PartialOrd", "Ord"]
-  | _ => return false
+    if standardComparisonAggregate (← read).w k then args.allM (hasComparison · names)
+    else implements k (.adt k args) names
+
+partial def hasEq (t : Ty) : B Bool := hasComparison t ["PartialEq","Eq"]
+
+partial def hasOrd (t : Ty) : B Bool := hasComparison t ["PartialOrd","Ord"]
 
 partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
@@ -1726,6 +1758,9 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
       let t ← resolvedType l.ty
       locals := locals.insert d { l with ty := t }
     modify fun st => { st with exprs, locals }
+    for (n, t, equality) in (← get).comparisons do
+      let ok ← if equality then hasEq t else hasOrd t
+      if !ok then report "P0206" n
     for (n, t) in (← get).negations do
       if let .int name ← zonk t then
         if !signed name then report "P0206" n

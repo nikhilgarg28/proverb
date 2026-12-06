@@ -221,6 +221,8 @@ def fnDecl (f : FnDecl) : String := jobj ([
     ("condition",(Lean.toJson p.condition).compress),
     ("proof",(Lean.toJson p.proof).compress)] ++
     (p.requirement.toList.map fun r => ("requirement",(Lean.toJson r).compress)) ++
+    (if p.entryRangeParameters.isEmpty then [] else [("entry_range_parameters",jarr (p.entryRangeParameters.map toString))]) ++
+    (if p.entryRangeFields.isEmpty then [] else [("entry_range_fields",(Lean.toJson p.entryRangeFields).compress)]) ++
     (if p.models.isEmpty then [] else [("models",jarr (p.models.map ty))]) ++
     (if p.evidence.isEmpty then [] else [("evidence",jarr (p.evidence.map application))]) ++
     (p.proofArguments.toList.map fun a => ("proof_arguments",jobj [
@@ -264,6 +266,7 @@ def genericEnum (d : GenericEnumDecl) : String := jobj [
 
 def traitDecl (d : TraitDecl) : String := jobj (
   (if d.logicalModels.isEmpty then [] else [("logical_models",strs d.logicalModels)]) ++
+  (if d.logicalSelfSnapshot then [("logical_self_snapshot",jbool true)] else []) ++
   (d.logicalInterface.toList.map fun t => ("logical_interface", (Lean.toJson t).compress)) ++ [
   ("name",jstr d.name),("parameters",jarr (d.parameters.map typeParameter)),
   ("indices",strs d.indices),("bounds",jarr (d.bounds.map application)),
@@ -359,8 +362,8 @@ def fuzzLine (seed : Nat) : String :=
     ("outcome", jstr (outcome (runMain p))), ("program", program p)]
 
 /-! Random questions for the proof search: some facts and a goal, built from
-a few variables, literals small and at the bound of `linear`, sums,
-differences, products, and one function the search knows nothing of. -/
+a few variables, small and large literals, sums, differences, products, and
+one function the search knows nothing of. -/
 
 def rnd (s n : Nat) : Nat × Nat :=
   let s := (s * 1103515245 + 12345) % 2147483648
@@ -368,17 +371,20 @@ def rnd (s n : Nat) : Nat × Nat :=
 
 def searchVars : List Term := ["a", "b", "c", "d"].map Term.var
 
-/-- With `big`, sometimes a literal at the bound of `linear` or past it. -/
+/-- With `big`, sometimes a large literal: about the largest `u64`, about the
+largest `i128`, where the compiler's arithmetic changes representation, or
+past the largest `u128`. -/
 def genLit (s : Nat) (big : Bool) : Term × Nat :=
   let (k, s) := rnd s 40
-  if big && k == 0 then (.nat 4611686018427387904, s)        -- the bound
-  else if big && k == 1 then (.nat 4611686018427387905, s)   -- past it
+  if big && k == 0 then (.nat (2^64 - 1), s)
+  else if big && k == 1 then (.nat (2^127 - 1), s)
+  else if big && k == 4 then (.nat (2^127), s)
   else if big && k == 2 then (.nat (2^128 + 17), s)
   else if k == 2 then (.nat 2147483648, s)
   else let (n, s) := rnd s 5; (.nat n, s)
 
 /-- Products and rewritten equalities include large literals, exercising
-unbounded evaluation as well as the independent limits of `linear`. -/
+unbounded evaluation and numbers of any size in `linear`. -/
 partial def genArith (s depth : Nat) (big : Bool) : Term × Nat :=
   let (k, s) := rnd s (if depth == 0 then 4 else 12)
   if k < 3 then let (i, s) := rnd s 4; (searchVars.getD i (.nat 0), s)

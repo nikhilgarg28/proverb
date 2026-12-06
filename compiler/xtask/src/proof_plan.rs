@@ -63,6 +63,8 @@ pub(super) fn post(ty: &Ty, same: bool) -> TypedPostcondition {
         constant("True")
     };
     TypedPostcondition {
+        entry_range_parameters: vec![],
+        entry_range_fields: vec![],
         requirement: None,
         models: vec![],
         evidence: vec![],

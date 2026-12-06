@@ -344,7 +344,16 @@ pub enum FactOrigin {
     Runtime { path: Vec<usize>, origin: Origin },
     JoinValue(u32, String),
     Named(u32),
+    NamedValue(u32),
     Anonymous(u32),
+}
+impl FactOrigin {
+    pub fn binding(&self) -> Option<u32> {
+        match self {
+            Self::Named(id) | Self::NamedValue(id) => Some(*id),
+            _ => None,
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fact {
@@ -394,6 +403,11 @@ pub enum EventKind {
         id: u32,
         ty: Term,
         proof: Term,
+    },
+    BoundValue {
+        id: u32,
+        ty: Term,
+        value: Term,
     },
     ExportProof {
         target: u32,
@@ -688,17 +702,28 @@ impl SourceContext {
                 self.rewrites.retain(|r| r.owner != *scope);
             }
             EventKind::Site(_) => {}
-            EventKind::Proved { id, ty, proof } | EventKind::BoundProof { id, ty, proof } => {
-                let origin = if matches!(event, EventKind::Proved { .. }) {
-                    FactOrigin::Anonymous(*id)
-                } else {
-                    FactOrigin::Named(*id)
+            EventKind::Proved { id, ty, proof }
+            | EventKind::BoundProof { id, ty, proof }
+            | EventKind::BoundValue {
+                id,
+                ty,
+                value: proof,
+            } => {
+                let (origin, level) = match event {
+                    EventKind::Proved { .. } => (FactOrigin::Anonymous(*id), 0),
+                    EventKind::BoundValue { .. } => (FactOrigin::NamedValue(*id), 1),
+                    _ => (FactOrigin::Named(*id), 0),
                 };
-                if self.facts.iter().any(|f| f.origin == origin) {
+                if self.facts.iter().any(|f| {
+                    f.origin == origin
+                        || origin
+                            .binding()
+                            .is_some_and(|id| f.origin.binding() == Some(id))
+                }) {
                     return Err("a source fact was introduced twice".into());
                 }
                 check_at(environment, state, proof.clone(), ty.clone())?;
-                check_at(environment, state, ty.clone(), Term::Sort { level: 0 })?;
+                check_at(environment, state, ty.clone(), Term::Sort { level })?;
                 self.facts.push(Fact {
                     origin,
                     owner: self.owner(),
@@ -718,7 +743,7 @@ impl SourceContext {
                 if self
                     .facts
                     .iter()
-                    .any(|f| f.owner == *target && f.origin == FactOrigin::Named(*id))
+                    .any(|f| f.owner == *target && f.origin.binding() == Some(*id))
                 {
                     return Err("kept proof assignments require a checked template and are not represented here".into());
                 }

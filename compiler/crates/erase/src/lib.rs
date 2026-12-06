@@ -522,6 +522,9 @@ fn erase_monomorphic(
             });
             mapped.push(id);
         }
+        if function.result.0 >= base {
+            function.result = mapped[function.result.0 - base];
+        }
         for local in &mut function.locals {
             if local.ty.0 >= base {
                 local.ty = mapped[local.ty.0 - base];

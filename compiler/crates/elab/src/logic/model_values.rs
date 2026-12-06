@@ -3,7 +3,7 @@
 use super::*;
 
 impl Context<'_> {
-    /// A model annotation does not waive the source type's generic requirements.
+    /// Model and snapshot annotations retain the source type's generic requirements.
     /// Pure logical bodies bypass runtime expression typing, so check them here.
     pub(super) fn model_requirements(&self, receiver: &Receiver, at: Node<'_>) -> Result<()> {
         let (id, arguments) = match receiver {
@@ -91,6 +91,13 @@ impl Context<'_> {
         annotation: Option<Node<'_>>,
         value: Option<Node<'_>>,
     ) {
+        if let Some(receiver) = annotation
+            .and_then(|n| self.declared_snapshot(n))
+            .or_else(|| value.and_then(|n| self.snapshot_value_receiver(n)))
+        {
+            self.snapshot_values.insert(declaration, receiver);
+            return;
+        }
         let receiver = annotation
             .and_then(|n| self.declared_model(n))
             .or_else(|| value.and_then(|n| self.model_value_receiver(n)));
@@ -337,8 +344,10 @@ impl Context<'_> {
             .skip_while(|n| n.kind() != K::Dot)
             .find(|n| n.kind() == K::Ident)
             .ok_or_else(|| unsupported(expression, "this model field"))?;
-        let receiver = self
-            .model_value_receiver(base)
+        let snapshot = self.snapshot_value_receiver(base);
+        let receiver = snapshot
+            .clone()
+            .or_else(|| self.model_value_receiver(base))
             .ok_or_else(|| unsupported(base, "this model field's source type"))?;
         let adt_id = match &receiver {
             Receiver::Item(id) | Receiver::Applied(id, _) => *id,
@@ -374,6 +383,12 @@ impl Context<'_> {
             ));
         }
         let value = self.expr(base)?;
+        if snapshot.is_some() {
+            return self
+                .traits
+                .snapshot_field(&receiver, value, name.text(self.text))
+                .ok_or_else(|| unsupported(expression, "this snapshot field"));
+        }
         let available = self
             .runtime_models
             .iter()

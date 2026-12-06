@@ -61,7 +61,23 @@ def sample (seed fault : Nat) : Program := Id.run do
     {post with condition := .lam model (.lam model (eq (c "Nat") (.bound 0) (.bound 1)))}},main]}
   return p
 
-def tests : List Test := (List.range 4).flatMap fun seed => (List.range 6).map fun fault => {
+private def extractedField (field : String) : Program :=
+  {structs := [{name := "Ticket",fields := [("row",u32),("seat",u32)],linear := true}]
+   fns := [{
+     name := "main",ret := u32,
+     body := some (blk [
+       letv "t" (.named "Ticket") (.struct "Ticket" [("row",.nat 7),("seat",.nat 42)]),
+       .destruct "t", letv "v" u32 (.use (.copy (.field "t" field))),
+       .drop (.field "t" "row"), .ret (cp "v") []]),
+     typedPostcondition := some {
+       condition := .lam (c "Nat") (eq (c "Nat") (.bound 0) (.nat "42")),
+       proof := refl (c "Nat") (.nat "42")}}]}
+
+def tests : List Test := [
+  {name := "a consuming record pattern proves the selected field value",rule := "values.open.move",
+   accept := true,prog := extractedField "seat",run := some (.returned "42")},
+  {name := "a consuming record pattern cannot prove the sibling field value",rule := "values.open.move",
+   accept := false,prog := extractedField "row"}] ++ (List.range 4).flatMap fun seed => (List.range 6).map fun fault => {
   name := s!"aggregate model {seed} certificate fault {fault}"
   rule := if fault == 0 then "types.logical.model.structural" else "logic.theory"
   accept := fault == 0,prog := sample seed fault

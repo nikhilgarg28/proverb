@@ -71,6 +71,8 @@ fn later_branches_compose_every_predecessor_without_losing_old_captures() {
     let copy = |name: &str| Operand::Copy(Place::Loc(name.into()));
     let assign = |value| Stmt::Assign(Place::Loc("answer".into()), RVal::Use(Operand::Nat(value)));
     let post = TypedPostcondition {
+        entry_range_parameters: vec![],
+        entry_range_fields: vec![],
         requirement: None,
         models: vec![],
         evidence: vec![],

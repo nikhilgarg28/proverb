@@ -24,7 +24,7 @@ pub enum CaseAccess {
 }
 
 /// A logical term.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Term {
     Var(String),
     Nat(u64),
@@ -37,7 +37,7 @@ pub enum Term {
     App(Box<Term>, Box<Term>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Ty {
     /// Bound ordinary parameter; never a forgeable empty struct.
     Param(String),
@@ -381,7 +381,15 @@ pub struct TypedPostcondition {
     /// Optional closed requirement over entry parameter models.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requirement: Option<crate::proof_kernel::Term>,
-    /// Closed predicate over entry parameter models and then the result model.
+    /// Concrete integer parameter positions used for entry facts in this
+    /// body certificate. Specialization preserves the selected positions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entry_range_parameters: Vec<u32>,
+    /// Entry parameter positions with nonempty paths of physical record fields.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entry_range_fields: Vec<(u32, Vec<u32>)>,
+    /// Parameter entry models, mutable parameter finals, then the result model.
+    /// An exclusive accessor also binds the final model of its yielded place.
     pub condition: crate::proof_kernel::Term,
     /// Proof of the obligation derived independently from the actual body.
     pub proof: crate::proof_kernel::Term,
@@ -498,7 +506,7 @@ fn default_discard() -> bool {
     true
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TraitApplication {
     pub name: String,
     pub receiver: Ty,
@@ -508,7 +516,7 @@ pub struct TraitApplication {
     pub indices: Vec<Term>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CallTarget {
     Function(String, Vec<Ty>, Vec<Term>),
     Member(Box<TraitApplication>, String, Vec<Ty>, Vec<Term>),
@@ -571,6 +579,9 @@ pub struct TraitDecl {
     /// Model telescope: Self or names of this trait's ordinary parameters.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub logical_models: Vec<String>,
+    /// Pass the structural snapshot type of Self after the model telescope.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub logical_self_snapshot: bool,
     #[serde(default)]
     pub parameters: Vec<TypeParameter>,
     #[serde(default)]
@@ -692,5 +703,22 @@ mod decimal_nat {
             return Err(D::Error::custom("a logical natural must be decimal digits"));
         }
         s.parse().map_err(D::Error::custom)
+    }
+}
+
+impl Stmt {
+    /// The accessor call that creates a hold, including its logical arguments.
+    pub fn held_call(&self) -> Option<(&str, RVal)> {
+        match self {
+            Self::HoldCall(alias, f, args, needs, gives) => Some((
+                alias,
+                RVal::Call(f.clone(), args.clone(), needs.clone(), gives.clone()),
+            )),
+            Self::HoldCallInstance(alias, f, args, needs, gives) => Some((
+                alias,
+                RVal::Instance(f.clone(), args.clone(), needs.clone(), gives.clone()),
+            )),
+            _ => None,
+        }
     }
 }

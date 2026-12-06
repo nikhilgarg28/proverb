@@ -12,19 +12,25 @@
 //! every input, including where a limit makes them give up, so a change to
 //! either is a change to both. `cargo xtask diff-core` compares them.
 //!
+//! Numbers have no limit on their size, as in the model's `Int`. The
+//! procedure first computes in `i128`, keeping every number within 2^62 so
+//! that no step overflows (`num`). If a number would leave that range, it
+//! solves the problem again from the start with integers of any size. The
+//! steps are the same either way, so the answer is too.
+//!
 //! The procedure answers "proved" only when there is no solution. It is
 //! not complete: it gives up past the limits below, it uses a case
 //! distinction only where one side of it is ruled out, and over the
 //! integers the elimination with rounding does not find every
 //! contradiction.
 
+mod num;
+
 use crate::intern::{ADD, EQ, FxMap, LE, LT, MUL, NE, NOT, SUB};
 use crate::store::{Node, Store, TermId};
-
-/// No constant or coefficient may be larger than this in size. A problem
-/// in which one would be is not proved. Two numbers within the bound are
-/// multiplied, and two such products added, without leaving `i128`.
-const BOUND: i128 = 1 << 62;
+use num::Number;
+use num_bigint::BigInt;
+use std::cmp::Ordering;
 
 /// The most inequalities a system may have, before and after an atom is
 /// eliminated.
@@ -33,50 +39,55 @@ const MAX_ROWS: usize = 256;
 /// The most case distinctions considered.
 const MAX_SPLITS: usize = 16;
 
+/// A number left the range of `i128` computation; the problem is solved
+/// again with integers of any size.
+struct TooLarge;
+
 /// `c + Σ k·atom`. The terms are in order of atom, with no zero
 /// coefficient.
-#[derive(Clone, PartialEq, Eq, Debug)]
-struct Form {
-    c: i128,
-    ts: Vec<(u32, i128)>,
+#[derive(Clone, PartialEq, Debug)]
+struct Form<N> {
+    c: N,
+    ts: Vec<(u32, N)>,
 }
 
-impl Form {
-    fn constant(c: i128) -> Form {
+impl<N: Number> Form<N> {
+    fn constant(c: N) -> Self {
         Form { c, ts: Vec::new() }
     }
 
-    fn atom(i: u32) -> Form {
+    fn atom(i: u32) -> Self {
         Form {
-            c: 0,
-            ts: vec![(i, 1)],
+            c: N::zero(),
+            ts: vec![(i, N::one())],
         }
     }
 
-    fn scale(&self, k: i128) -> Form {
-        if k == 0 {
-            return Form::constant(0);
+    fn scale(&self, k: &N) -> Self {
+        if k.is_zero() {
+            return Form::constant(N::zero());
         }
         Form {
-            c: k * self.c,
-            ts: self.ts.iter().map(|&(i, a)| (i, k * a)).collect(),
+            c: k.mul(&self.c),
+            ts: self.ts.iter().map(|(i, a)| (*i, k.mul(a))).collect(),
         }
     }
 
-    fn add(&self, g: &Form) -> Form {
+    fn add(&self, g: &Self) -> Self {
         let mut ts = Vec::with_capacity(self.ts.len() + g.ts.len());
         let (mut x, mut y) = (0, 0);
         while x < self.ts.len() && y < g.ts.len() {
-            let ((i, a), (j, b)) = (self.ts[x], g.ts[y]);
+            let ((i, a), (j, b)) = (&self.ts[x], &g.ts[y]);
             if i < j {
-                ts.push((i, a));
+                ts.push((*i, a.clone()));
                 x += 1;
             } else if j < i {
-                ts.push((j, b));
+                ts.push((*j, b.clone()));
                 y += 1;
             } else {
-                if a + b != 0 {
-                    ts.push((i, a + b));
+                let s = a.add(b);
+                if !s.is_zero() {
+                    ts.push((*i, s));
                 }
                 x += 1;
                 y += 1;
@@ -85,95 +96,106 @@ impl Form {
         ts.extend_from_slice(&self.ts[x..]);
         ts.extend_from_slice(&g.ts[y..]);
         Form {
-            c: self.c + g.c,
+            c: self.c.add(&g.c),
             ts,
         }
     }
 
-    fn sub(&self, g: &Form) -> Form {
-        self.add(&g.scale(-1))
+    fn sub(&self, g: &Self) -> Self {
+        self.add(&g.scale(&N::minus_one()))
     }
 
-    fn coeff(&self, i: u32) -> i128 {
+    fn coeff(&self, i: u32) -> N {
         self.ts
             .iter()
-            .find(|&&(j, _)| j == i)
-            .map_or(0, |&(_, a)| a)
+            .find(|(j, _)| *j == i)
+            .map_or_else(N::zero, |(_, a)| a.clone())
     }
 
-    fn without(&self, i: u32) -> Form {
+    /// The sign of the coefficient of atom `i`.
+    fn sign(&self, i: u32) -> Ordering {
+        self.ts
+            .iter()
+            .find(|(j, _)| *j == i)
+            .map_or(Ordering::Equal, |(_, a)| a.sign())
+    }
+
+    fn without(&self, i: u32) -> Self {
         Form {
-            c: self.c,
-            ts: self.ts.iter().copied().filter(|&(j, _)| j != i).collect(),
+            c: self.c.clone(),
+            ts: self.ts.iter().filter(|(j, _)| *j != i).cloned().collect(),
         }
     }
 
     fn within(&self) -> bool {
-        self.c.abs() <= BOUND && self.ts.iter().all(|&(_, a)| a.abs() <= BOUND)
+        self.c.within() && self.ts.iter().all(|(_, a)| a.within())
     }
 
     /// The greatest common divisor of the coefficients; 0 if there are none.
-    fn gcd(&self) -> i128 {
-        self.ts.iter().fold(0, |g, &(_, a)| gcd(g, a.abs()))
+    fn gcd(&self) -> N {
+        self.ts.iter().fold(N::zero(), |g, (_, a)| g.gcd(a))
     }
 
     /// The form with `sol` in place of atom `i`.
-    fn subst(&self, i: u32, sol: &Form) -> Form {
+    fn subst(&self, i: u32, sol: &Self) -> Self {
         let a = self.coeff(i);
-        if a == 0 {
+        if a.is_zero() {
             return self.clone();
         }
-        self.without(i).add(&sol.scale(a))
+        self.without(i).add(&sol.scale(&a))
     }
 
     /// `f <= 0` over the integers, with the coefficients divided by their
     /// common divisor and the constant rounded up.
-    fn tighten(&self) -> Form {
+    fn tighten(&self) -> Self {
         let g = self.gcd();
-        if g <= 1 {
+        if g.is_zero() || g.is_unit() {
             return self.clone();
         }
         Form {
-            c: -((-self.c).div_euclid(g)),
-            ts: self.ts.iter().map(|&(i, a)| (i, a / g)).collect(),
+            c: self.c.neg().div_euclid(&g).neg(),
+            ts: self.ts.iter().map(|(i, a)| (*i, a.div_exact(&g))).collect(),
         }
     }
 }
 
-fn gcd(mut a: i128, mut b: i128) -> i128 {
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    a
-}
-
-fn checked(f: Form) -> Option<Form> {
-    f.within().then_some(f)
+fn checked<N: Number>(f: Form<N>) -> Result<Form<N>, TooLarge> {
+    if f.within() { Ok(f) } else { Err(TooLarge) }
 }
 
 /// One side of a case distinction: forms equal to zero and forms at most
 /// zero.
-type Side = (Vec<Form>, Vec<Form>);
+type Side<N> = (Vec<Form<N>>, Vec<Form<N>>);
 
 /// What is assumed.
-#[derive(Default)]
-struct Problem {
+struct Problem<N> {
     /// The atoms met so far, by term.
     atoms: FxMap<TermId, u32>,
     /// For each atom that is a difference `a - b`: the atom and the forms
     /// of `a` and `b`.
-    subs: Vec<(u32, Form, Form)>,
+    subs: Vec<(u32, Form<N>, Form<N>)>,
     /// Forms equal to zero.
-    eqs: Vec<Form>,
+    eqs: Vec<Form<N>>,
     /// Forms at most zero.
-    les: Vec<Form>,
+    les: Vec<Form<N>>,
     /// Forms other than zero.
-    nes: Vec<Form>,
+    nes: Vec<Form<N>>,
     /// Propositions that are not arithmetic, with whether each holds.
     props: Vec<(TermId, bool)>,
 }
 
-impl Problem {
+impl<N: Number> Problem<N> {
+    fn new() -> Self {
+        Problem {
+            atoms: FxMap::default(),
+            subs: Vec::new(),
+            eqs: Vec::new(),
+            les: Vec::new(),
+            nes: Vec::new(),
+            props: Vec::new(),
+        }
+    }
+
     /// The atom of a term, and whether it is new.
     fn atom(&mut self, t: TermId) -> (u32, bool) {
         let next = self.atoms.len() as u32;
@@ -191,12 +213,14 @@ impl Problem {
     /// is an atom of its own, since on the naturals it is `a - b` only
     /// where `b <= a`; that is recorded and used as a case distinction.
     /// Anything else is an atom.
-    fn lin(&mut self, st: &Store, t: TermId) -> Option<Form> {
-        if let Node::Nat(n) = st.node(t) {
-            return checked(Form::constant(i128::from(n)));
-        }
-        if matches!(st.node(t), Node::BigNat(_)) {
-            return None; // deliberately beyond the separate coefficient limit
+    fn lin(&mut self, st: &Store, t: TermId) -> Result<Form<N>, TooLarge> {
+        match st.node(t) {
+            Node::Nat(n) => return checked(Form::constant(N::of_u64(n))),
+            Node::BigNat(i) => {
+                let n = N::of_big(st.big_nat_value(i)).ok_or(TooLarge)?;
+                return checked(Form::constant(n));
+            }
+            _ => {}
         }
         if let Some((op, a, b)) = st.as_binary(t)
             && (op == ADD || op == MUL || op == SUB)
@@ -207,29 +231,28 @@ impl Problem {
                 return checked(fa.add(&fb));
             }
             if op == MUL && fa.ts.is_empty() {
-                return checked(fb.scale(fa.c));
+                return checked(fb.scale(&fa.c));
             }
             if op == MUL && fb.ts.is_empty() {
-                return checked(fa.scale(fb.c));
+                return checked(fa.scale(&fb.c));
             }
             let (i, new) = self.atom(t);
             if new && op == SUB {
                 self.subs.push((i, fa, fb));
             }
-            return Some(Form::atom(i));
+            return Ok(Form::atom(i));
         }
-        Some(Form::atom(self.atom(t).0))
+        Ok(Form::atom(self.atom(t).0))
     }
 
-    /// Assume a proposition, or with `pos` false, its negation. `None`: a
-    /// number went past the bound.
-    fn assume(&mut self, st: &Store, pos: bool, t: TermId) -> Option<()> {
+    /// Assume a proposition, or with `pos` false, its negation.
+    fn assume(&mut self, st: &Store, pos: bool, t: TermId) -> Result<(), TooLarge> {
         match st.node(t) {
             Node::Bool(b) => {
                 if b != pos {
-                    self.les.push(Form::constant(1));
+                    self.les.push(Form::constant(N::one()));
                 }
-                return Some(());
+                return Ok(());
             }
             Node::App(f, x) if st.node(f) == Node::Const(NOT) => {
                 return self.assume(st, !pos, x);
@@ -241,14 +264,18 @@ impl Problem {
             .filter(|&(op, ..)| matches!(op, LT | LE | EQ | NE))
         else {
             self.props.push((t, pos));
-            return Some(());
+            return Ok(());
         };
         let fa = self.lin(st, a)?;
         let fb = self.lin(st, b)?;
         let d = checked(fa.sub(&fb))?;
-        let one = Form::constant(1);
+        let one = Form::constant(N::one());
         if op == LT {
-            let f = if pos { d.add(&one) } else { d.scale(-1) };
+            let f = if pos {
+                d.add(&one)
+            } else {
+                d.scale(&N::minus_one())
+            };
             self.les.push(checked(f)?);
         } else if op == LE {
             let f = if pos { d } else { one.sub(&d) };
@@ -258,43 +285,49 @@ impl Problem {
         } else {
             self.nes.push(d);
         }
-        Some(())
+        Ok(())
     }
+}
+
+/// How the removal of equalities ends early.
+enum Stop {
+    NoSolution,
+    TooLarge,
 }
 
 /// Remove the equalities. One with a coefficient of 1 or -1 is solved for
 /// the first such atom and substituted everywhere; any other becomes two
-/// inequalities. `Err(true)`: there is no solution. `Err(false)`: a number
-/// went past the bound.
-fn elim_eqs(mut eqs: Vec<Form>, mut les: Vec<Form>) -> Result<Vec<Form>, bool> {
+/// inequalities.
+fn elim_eqs<N: Number>(mut eqs: Vec<Form<N>>, mut les: Vec<Form<N>>) -> Result<Vec<Form<N>>, Stop> {
     for k in 0..eqs.len() {
         let e = &eqs[k];
         if e.ts.is_empty() {
-            if e.c == 0 {
+            if e.c.is_zero() {
                 continue;
             }
-            return Err(true);
+            return Err(Stop::NoSolution);
         }
         let g = e.gcd();
-        if e.c.rem_euclid(g) != 0 {
-            return Err(true);
+        if !e.c.rem_euclid(&g).is_zero() {
+            return Err(Stop::NoSolution);
         }
         let e = Form {
-            c: e.c / g,
-            ts: e.ts.iter().map(|&(i, a)| (i, a / g)).collect(),
+            c: e.c.div_exact(&g),
+            ts: e.ts.iter().map(|(i, a)| (*i, a.div_exact(&g))).collect(),
         };
-        match e.ts.iter().find(|&&(_, a)| a == 1 || a == -1) {
-            Some(&(i, a)) => {
-                let sol = e.without(i).scale(-a);
+        match e.ts.iter().find(|(_, a)| a.is_unit()) {
+            Some((i, a)) => {
+                let i = *i;
+                let sol = e.without(i).scale(&a.neg());
                 for f in eqs[k + 1..].iter_mut().chain(les.iter_mut()) {
                     *f = f.subst(i, &sol);
                 }
                 if !eqs[k + 1..].iter().chain(&les).all(Form::within) {
-                    return Err(false);
+                    return Err(Stop::TooLarge);
                 }
             }
             None => {
-                let negated = e.scale(-1);
+                let negated = e.scale(&N::minus_one());
                 les.push(e);
                 les.push(negated);
             }
@@ -305,11 +338,14 @@ fn elim_eqs(mut eqs: Vec<Form>, mut les: Vec<Form>) -> Result<Vec<Form>, bool> {
 
 /// The atom to eliminate: the one whose elimination makes the fewest rows,
 /// and of those the first.
-fn choose(natoms: u32, les: &[Form]) -> Option<u32> {
+fn choose<N: Number>(natoms: u32, les: &[Form<N>]) -> Option<u32> {
     let mut best: Option<(u32, usize)> = None;
     for i in 0..natoms {
-        let pos = les.iter().filter(|f| f.coeff(i) > 0).count();
-        let neg = les.iter().filter(|f| f.coeff(i) < 0).count();
+        let pos = les
+            .iter()
+            .filter(|f| f.sign(i) == Ordering::Greater)
+            .count();
+        let neg = les.iter().filter(|f| f.sign(i) == Ordering::Less).count();
         if pos + neg == 0 {
             continue;
         }
@@ -323,12 +359,12 @@ fn choose(natoms: u32, les: &[Form]) -> Option<u32> {
 /// Whether inequalities `f <= 0` have no integer solution, by eliminating
 /// one atom at a time: each row in which it is positive is added to each
 /// in which it is negative so that it cancels.
-fn fm(natoms: u32, mut les: Vec<Form>) -> bool {
+fn fm<N: Number>(natoms: u32, mut les: Vec<Form<N>>) -> Result<bool, TooLarge> {
     for _ in 0..=natoms {
         if les.len() > MAX_ROWS {
-            return false;
+            return Ok(false);
         }
-        let mut rows: Vec<Form> = Vec::with_capacity(les.len());
+        let mut rows: Vec<Form<N>> = Vec::with_capacity(les.len());
         for f in &les {
             let f = f.tighten();
             if !rows.contains(&f) {
@@ -336,79 +372,93 @@ fn fm(natoms: u32, mut les: Vec<Form>) -> bool {
             }
         }
         if !rows.iter().all(Form::within) {
-            return false;
+            return Err(TooLarge);
         }
-        if rows.iter().any(|f| f.ts.is_empty() && f.c > 0) {
-            return true;
+        if rows
+            .iter()
+            .any(|f| f.ts.is_empty() && f.c.sign() == Ordering::Greater)
+        {
+            return Ok(true);
         }
         rows.retain(|f| !f.ts.is_empty());
         let Some(i) = choose(natoms, &rows) else {
-            return false;
+            return Ok(false);
         };
-        let pos: Vec<&Form> = rows.iter().filter(|f| f.coeff(i) > 0).collect();
-        let neg: Vec<&Form> = rows.iter().filter(|f| f.coeff(i) < 0).collect();
-        let mut next: Vec<Form> = rows.iter().filter(|f| f.coeff(i) == 0).cloned().collect();
+        let pos: Vec<&Form<N>> = rows
+            .iter()
+            .filter(|f| f.sign(i) == Ordering::Greater)
+            .collect();
+        let neg: Vec<&Form<N>> = rows
+            .iter()
+            .filter(|f| f.sign(i) == Ordering::Less)
+            .collect();
+        let mut next: Vec<Form<N>> = rows
+            .iter()
+            .filter(|f| f.sign(i) == Ordering::Equal)
+            .cloned()
+            .collect();
         if next.len() + pos.len() * neg.len() > MAX_ROWS {
-            return false;
+            return Ok(false);
         }
         for p in &pos {
             for n in &neg {
-                next.push(p.scale(-n.coeff(i)).add(&n.scale(p.coeff(i))));
+                next.push(p.scale(&n.coeff(i).neg()).add(&n.scale(&p.coeff(i))));
             }
         }
         les = next;
     }
-    false
+    Ok(false)
 }
 
-fn unsat(natoms: u32, eqs: &[Form], les: &[Form]) -> bool {
+fn unsat<N: Number>(natoms: u32, eqs: &[Form<N>], les: &[Form<N>]) -> Result<bool, TooLarge> {
     match elim_eqs(eqs.to_vec(), les.to_vec()) {
-        Err(b) => b,
+        Err(Stop::NoSolution) => Ok(true),
+        Err(Stop::TooLarge) => Err(TooLarge),
         Ok(les) => fm(natoms, les),
     }
 }
 
 /// `d != 0`: `d <= -1` or `d >= 1`.
-fn ne_split(d: &Form) -> (Side, Side) {
-    let one = Form::constant(1);
+fn ne_split<N: Number>(d: &Form<N>) -> (Side<N>, Side<N>) {
+    let one = Form::constant(N::one());
     ((vec![], vec![d.add(&one)]), (vec![], vec![one.sub(d)]))
 }
 
 /// An atom `s` for `a - b`: `b <= a` and `s = a - b`, or `a < b` and
 /// `s <= 0`. The second holds whether the difference stops at zero, as on
 /// the naturals, or goes below it, as on the integers.
-fn sub_split((i, fa, fb): &(u32, Form, Form)) -> (Side, Side) {
+fn sub_split<N: Number>((i, fa, fb): &(u32, Form<N>, Form<N>)) -> (Side<N>, Side<N>) {
     (
         (vec![Form::atom(*i).sub(fa).add(fb)], vec![fb.sub(fa)]),
         (
             vec![],
-            vec![fa.sub(fb).add(&Form::constant(1)), Form::atom(*i)],
+            vec![fa.sub(fb).add(&Form::constant(N::one())), Form::atom(*i)],
         ),
     )
 }
 
-fn with(base: &[Form], more: &[Form]) -> Vec<Form> {
+fn with<N: Number>(base: &[Form<N>], more: &[Form<N>]) -> Vec<Form<N>> {
     base.iter().chain(more).cloned().collect()
 }
 
 /// Use the case distinctions: where one side of a distinction has no
 /// solution, the other holds and is assumed. This is repeated until there
 /// is no solution at all or nothing more is learnt.
-fn cases(
+fn cases<N: Number>(
     natoms: u32,
-    mut eqs: Vec<Form>,
-    mut les: Vec<Form>,
-    mut splits: Vec<(Side, Side)>,
-) -> bool {
+    mut eqs: Vec<Form<N>>,
+    mut les: Vec<Form<N>>,
+    mut splits: Vec<(Side<N>, Side<N>)>,
+) -> Result<bool, TooLarge> {
     for _ in 0..splits.len() {
         let mut rest = Vec::new();
         let mut changed = false;
         for (a, b) in splits {
-            if unsat(natoms, &with(&eqs, &a.0), &with(&les, &a.1)) {
+            if unsat(natoms, &with(&eqs, &a.0), &with(&les, &a.1))? {
                 eqs.extend(b.0);
                 les.extend(b.1);
                 changed = true;
-            } else if unsat(natoms, &with(&eqs, &b.0), &with(&les, &b.1)) {
+            } else if unsat(natoms, &with(&eqs, &b.0), &with(&les, &b.1))? {
                 eqs.extend(a.0);
                 les.extend(a.1);
                 changed = true;
@@ -417,32 +467,27 @@ fn cases(
             }
         }
         if !changed {
-            return false;
+            return Ok(false);
         }
-        if unsat(natoms, &eqs, &les) {
-            return true;
+        if unsat(natoms, &eqs, &les)? {
+            return Ok(true);
         }
         splits = rest;
     }
-    false
+    Ok(false)
 }
 
-/// Whether `q` follows from `known` by linear arithmetic. Both are taken
-/// as given: the caller has rewritten and evaluated them.
-pub fn linear(st: &Store, known: &[TermId], q: TermId) -> bool {
-    let mut p = Problem::default();
+/// The procedure with one kind of number.
+fn solve<N: Number>(st: &Store, known: &[TermId], q: TermId) -> Result<bool, TooLarge> {
+    let mut p = Problem::<N>::new();
     for &f in known {
-        if p.assume(st, true, f).is_none() {
-            return false;
-        }
+        p.assume(st, true, f)?;
     }
-    if p.assume(st, false, q).is_none() {
-        return false;
-    }
+    p.assume(st, false, q)?;
     if p.props.iter().any(|&(t, b)| p.props.contains(&(t, !b))) {
-        return true;
+        return Ok(true);
     }
-    let splits: Vec<(Side, Side)> = p
+    let splits: Vec<(Side<N>, Side<N>)> = p
         .nes
         .iter()
         .rev()
@@ -450,18 +495,27 @@ pub fn linear(st: &Store, known: &[TermId], q: TermId) -> bool {
         .chain(p.subs.iter().rev().map(sub_split))
         .take(MAX_SPLITS)
         .collect();
-    let side = |s: &Side| s.0.iter().chain(&s.1).all(Form::within);
+    let side = |s: &Side<N>| s.0.iter().chain(&s.1).all(Form::within);
     if !splits.iter().all(|(a, b)| side(a) && side(b)) {
-        return false;
+        return Err(TooLarge);
     }
     let natoms = p.atoms.len() as u32;
-    unsat(natoms, &p.eqs, &p.les) || cases(natoms, p.eqs, p.les, splits)
+    Ok(unsat(natoms, &p.eqs, &p.les)? || cases(natoms, p.eqs, p.les, splits)?)
+}
+
+/// Whether `q` follows from `known` by linear arithmetic. Both are taken
+/// as given: the caller has rewritten and evaluated them.
+pub fn linear(st: &Store, known: &[TermId], q: TermId) -> bool {
+    solve::<i128>(st, known, q)
+        .or_else(|TooLarge| solve::<BigInt>(st, known, q))
+        .unwrap_or_else(|TooLarge| unreachable!("integers of any size are never too large"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::intern::Names;
+    use num_bigint::BigInt;
 
     struct Rng(u64);
     impl Rng {
@@ -474,33 +528,44 @@ mod tests {
         }
     }
 
-    fn arith(st: &mut Store, rng: &mut Rng, vars: &[TermId], depth: u32) -> TermId {
+    /// A literal: small, or with `large`, sometimes about 2^40 or about
+    /// the largest `u64`, so that the procedure's arithmetic leaves
+    /// `i128`.
+    fn literal(st: &mut Store, rng: &mut Rng, large: bool) -> TermId {
+        match rng.next(if large { 6 } else { 1 }) {
+            1 => st.nat((1 << 40) + rng.next(7)),
+            2 => st.nat(u64::MAX - rng.next(7)),
+            _ => st.nat(rng.next(4)),
+        }
+    }
+
+    fn arith(st: &mut Store, rng: &mut Rng, vars: &[TermId], depth: u32, large: bool) -> TermId {
         match rng.next(if depth == 0 { 3 } else { 8 }) {
             0 | 1 => vars[rng.next(vars.len() as u64) as usize],
-            2 => st.nat(rng.next(4)),
+            2 => literal(st, rng, large),
             k => {
-                let a = arith(st, rng, vars, depth - 1);
-                let b = arith(st, rng, vars, depth - 1);
+                let a = arith(st, rng, vars, depth - 1, large);
+                let b = arith(st, rng, vars, depth - 1, large);
                 st.mk2([ADD, ADD, SUB, SUB, MUL][k as usize - 3], a, b)
             }
         }
     }
 
-    fn prop(st: &mut Store, rng: &mut Rng, vars: &[TermId]) -> TermId {
-        let a = arith(st, rng, vars, 2);
-        let b = arith(st, rng, vars, 2);
+    fn prop(st: &mut Store, rng: &mut Rng, vars: &[TermId], large: bool) -> TermId {
+        let a = arith(st, rng, vars, 2, large);
+        let b = arith(st, rng, vars, 2, large);
         let p = st.mk2([LT, LE, EQ, NE][rng.next(4) as usize], a, b);
         if rng.next(4) == 0 { st.negated(p) } else { p }
     }
 
     /// The value of a term where the variables have the given values. With
     /// `natural`, a difference stops at zero.
-    fn value(st: &Store, t: TermId, vars: &[TermId], at: &[i64], natural: bool) -> i64 {
+    fn value(st: &Store, t: TermId, vars: &[TermId], at: &[i64], natural: bool) -> BigInt {
         if let Node::Nat(n) = st.node(t) {
-            return n as i64;
+            return n.into();
         }
         if let Some(i) = vars.iter().position(|&v| v == t) {
-            return at[i];
+            return at[i].into();
         }
         let (op, a, b) = st.as_binary(t).expect("an operation");
         let (a, b) = (
@@ -510,7 +575,7 @@ mod tests {
         match op {
             ADD => a + b,
             MUL => a * b,
-            SUB if natural => (a - b).max(0),
+            SUB if natural => (a - b).max(BigInt::ZERO),
             SUB => a - b,
             _ => unreachable!(),
         }
@@ -541,6 +606,17 @@ mod tests {
     /// stops at zero and for the integers with one that does not.
     #[test]
     fn what_linear_proves_is_true() {
+        proved_is_true(false);
+    }
+
+    /// The same, with literals large enough that the procedure's
+    /// arithmetic leaves `i128`.
+    #[test]
+    fn what_linear_proves_with_large_numbers_is_true() {
+        proved_is_true(true);
+    }
+
+    fn proved_is_true(large: bool) {
         let mut names = Names::default();
         let mut st = Store::default();
         let vars: Vec<TermId> = ["a", "b", "c"]
@@ -554,9 +630,9 @@ mod tests {
         let (mut proved, mut from_facts_that_hold) = (0, 0);
         for round in 0..20000 {
             let facts: Vec<TermId> = (0..rng.next(4))
-                .map(|_| prop(&mut st, &mut rng, &vars))
+                .map(|_| prop(&mut st, &mut rng, &vars, large))
                 .collect();
-            let goal = prop(&mut st, &mut rng, &vars);
+            let goal = prop(&mut st, &mut rng, &vars, large);
             if !linear(&st, &facts, goal) {
                 continue;
             }
@@ -584,17 +660,56 @@ mod tests {
         );
     }
 
+    /// Where the `i128` computation finishes, it gives the answer that
+    /// integers of any size give; with large literals it sometimes does
+    /// not finish, and the answer then comes from integers of any size.
+    #[test]
+    fn the_two_kinds_of_number_agree() {
+        let mut names = Names::default();
+        let mut st = Store::default();
+        let vars: Vec<TermId> = ["a", "b", "c"]
+            .iter()
+            .map(|v| {
+                let n = names.intern(v);
+                st.var(n)
+            })
+            .collect();
+        let mut rng = Rng(5);
+        let (mut finished, mut too_large) = (0, 0);
+        for round in 0..20000 {
+            let large = round % 2 == 1;
+            let facts: Vec<TermId> = (0..rng.next(4))
+                .map(|_| prop(&mut st, &mut rng, &vars, large))
+                .collect();
+            let goal = prop(&mut st, &mut rng, &vars, large);
+            let any = solve::<BigInt>(&st, &facts, goal).unwrap_or_else(|_| unreachable!());
+            match solve::<i128>(&st, &facts, goal) {
+                Ok(fast) => {
+                    finished += 1;
+                    assert_eq!(fast, any, "round {round}");
+                }
+                Err(TooLarge) => too_large += 1,
+            }
+            assert_eq!(linear(&st, &facts, goal), any, "round {round}");
+        }
+        assert!(
+            finished > 10000 && too_large > 1000,
+            "{finished}, {too_large}"
+        );
+    }
+
+    /// Whether `k·x op n` follows from facts of the same shape.
     fn ask(
-        facts: &[(crate::intern::Name, u64, u64)],
-        goal: (crate::intern::Name, u64, u64),
+        facts: &[(crate::intern::Name, u128, u128)],
+        goal: (crate::intern::Name, u128, u128),
     ) -> bool {
         let mut st = Store::default();
         let mut names = Names::default();
         let x = st.var(names.intern("x"));
-        let cmp = |st: &mut Store, (op, k, n): (crate::intern::Name, u64, u64)| {
-            let k = st.nat(k);
+        let cmp = |st: &mut Store, (op, k, n): (crate::intern::Name, u128, u128)| {
+            let k = st.big_nat(k.into());
             let kx = st.mk2(MUL, k, x);
-            let n = st.nat(n);
+            let n = st.big_nat(n.into());
             st.mk2(op, kx, n)
         };
         let facts: Vec<TermId> = facts.iter().map(|&f| cmp(&mut st, f)).collect();
@@ -602,15 +717,23 @@ mod tests {
         linear(&st, &facts, goal)
     }
 
-    /// A number past the bound is not reasoned with, and one at it is.
+    /// Numbers of any size are reasoned with: the largest `u64`, the
+    /// largest `u128`, and coefficients whose products leave `i128`.
     #[test]
-    fn the_bound_on_numbers() {
-        let b = BOUND as u64;
-        assert!(ask(&[(LT, 1, b - 2)], (LE, 1, b - 1)));
-        assert!(!ask(&[(LT, 1, b)], (LE, 1, b + 1)));
-        // within the bound as written, past it once scaled
-        assert!(ask(&[(LE, 2, 6)], (LE, 1, 3)));
-        assert!(!ask(&[(LE, b, 6)], (LE, 2 * b, 12)));
+    fn numbers_of_any_size() {
+        let m = u128::from(u64::MAX);
+        assert!(ask(&[(LT, 1, m)], (LE, 1, m - 1)));
+        assert!(!ask(&[(LT, 1, m)], (LE, 1, m - 2)));
+        let top = u128::MAX;
+        assert!(ask(&[(LT, 1, top)], (LE, 1, top - 1)));
+        assert!(!ask(&[(LT, 1, top)], (LE, 1, top - 2)));
+        // a coefficient past what the procedure once allowed, once scaled
+        let b = 1u128 << 62;
+        assert!(ask(&[(LE, b, 6)], (LE, 2 * b, 12)));
+        // large coefficients that differ between the fact and the goal
+        let (p, q) = (m, m - 2);
+        assert!(ask(&[(LE, p, 5 * p)], (LE, q, 5 * q)));
+        assert!(!ask(&[(LE, p, 5 * p)], (LE, q, 5 * q - 1)));
     }
 
     /// More case distinctions than the limit: those past it are not used.

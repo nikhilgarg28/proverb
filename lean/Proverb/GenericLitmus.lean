@@ -153,6 +153,21 @@ private def borrowedTag : Program := {
     letv "b" u32 (.instance (.function "inspect" [u32] []) [.shr (.loc "present")] [] []),
     letv "zero" .bool (.prim "eq" (cp "a") (.nat 0)), ite (cp "zero") (.ret (mv "b") []) (.ret (.nat 1) [])]] }
 
+private def genericPayloadSelector (mode : Mode) : Program :=
+  let packet (element : Ty) := Ty.apply "Packet" [element] []
+  let arg := if mode == .shr then Arg.shr (.loc "p") else Arg.val (mv "p")
+  { genericEnums := [{parameters := [{name := "T"}], definition := {
+      name := "Packet", plain := true, variants := [("Pair",[.param "T",.param "T"])]}}]
+    genericFns := [{parameters := [{name := "T"}], definition := {
+      name := "select", params := [⟨"input",mode,packet (.param "T")⟩],
+      retMode := .shr, ret := .param "T",
+      body := some (.casePlace .shareBound (.loc "input")
+        (.cons "Pair" ["first","second"] (.returnPlace (.loc "second") []) .nil))}}]
+    fns := [mainFn u32 [
+      letv "p" (packet u32) (.variant (packet u32) "Pair" [.nat 7,.nat 42]),
+      .holdCallInstance "view" (.function "select" [u32] []) [arg] [] [],
+      letv "answer" u32 (.use (cp "view")), .release "view", .ret (mv "answer") [] ]] }
+
 private def binderCapture : Program := {
   structs := [{name := "S",fields := [],plain := true}]
   traits := [{
@@ -719,6 +734,10 @@ def tests : List Test := ([32,64].flatMap fun width => [
     accept := true,prog := enumChoice,run := some (.returned "42")},
   {name := "generic borrowed enum inspection handles distinct payload layouts",rule := "core.check.case",
     accept := true,prog := borrowedTag,run := some (.returned "42")},
+  {name := "a generic shared accessor returns its selected payload",rule := "core.check.accessor-def",
+    accept := true,prog := genericPayloadSelector .shr,run := some (.returned "42")},
+  {name := "a generic accessor cannot return a payload of its owned input",rule := "core.check.accessor-def",
+    accept := false,prog := genericPayloadSelector .val},
   {name := "a concrete generic function address uses one callable entry",rule := "core.check.fn-address",
     accept := true,prog := genericAddress,run := some (.returned "42")},
   {name := "function and implementation member retain distinct declaration identities",rule := "core.check.instance",

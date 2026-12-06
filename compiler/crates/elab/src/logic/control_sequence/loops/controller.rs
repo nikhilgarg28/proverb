@@ -199,7 +199,10 @@ impl Controller {
         // Capture the failed-condition witness before lexical cleanup removes
         // the guard. It describes the exit's current values, not an old head.
         let condition = if !backedge && frame.condition.is_some() {
-            let (equations, conditions) = replay.join_equations(&current.joined)?;
+            let (equations, conditions) = replay.join_equations(
+                &current.joined.point.source,
+                current.joined.point.state.domains.len(),
+            )?;
             let old_equations = std::mem::replace(&mut cx.join_rewrites, equations);
             let old_conditions = cx
                 .join_conditions

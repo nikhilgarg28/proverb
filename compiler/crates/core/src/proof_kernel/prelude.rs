@@ -8,7 +8,8 @@ pub(super) fn arity(name: &str) -> Option<usize> {
         "Eq.rec" | "PSigma" | "PSigma.mk" | "PSigma.fst" | "PSigma.snd" | "PUnit.rec" => 2,
         "Int" | "Int.ofNat" | "Int.negSucc" => 0,
         "Nat.le" | "Nat.le.refl" | "Nat.le.step" | "Nat.le.rec" => 0,
-        "Nat.rec" | "Bool.rec" | "False.elim" | "Eq" | "Eq.refl" | "PUnit" | "PUnit.unit" => 1,
+        "Int.rec" | "Nat.rec" | "Bool.rec" | "False.elim" | "Eq" | "Eq.refl" | "PUnit"
+        | "PUnit.unit" => 1,
         "Nat" | "Nat.zero" | "Nat.succ" | "Nat.pred" | "Nat.add" | "Nat.mul" | "Nat.sub"
         | "Bool" | "Bool.false" | "Bool.true" | "True" | "True.intro" | "False" | "And"
         | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr" | "Or.elim" => 0,
@@ -224,6 +225,26 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
                                 pi("h", eq(v("a"), v("b")), motive(v("b"), v("h"))),
                             ),
                         ),
+                    ),
+                ),
+            )
+        }
+        "Int.rec" => {
+            let branch = |constructor| {
+                pi(
+                    "n",
+                    nat.clone(),
+                    app(v("motive"), app(c(constructor), v("n"))),
+                )
+            };
+            pi(
+                "motive",
+                arrow(c("Int"), T::Sort(u)),
+                arrow(
+                    branch("Int.ofNat"),
+                    arrow(
+                        branch("Int.negSucc"),
+                        pi("i", c("Int"), app(v("motive"), v("i"))),
                     ),
                 ),
             )

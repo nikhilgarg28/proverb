@@ -78,6 +78,20 @@ fn a_fixture_survives_a_round_trip() {
 }
 
 #[test]
+fn typed_obligations_walk_long_straight_line_bodies() {
+    let mut program = Fixture::from_json(include_str!(
+        "../../../../litmus-core/generic-typed-identity-proves-its-result-under-an-abstract-model.accept.json"
+    ))
+    .unwrap()
+    .program;
+    let function = &mut program.generics.functions[0].definition;
+    let mut statements = vec![Stmt::Block(vec![Stmt::Skip; 4]); 128];
+    statements.push(function.body.take().unwrap());
+    function.body = Some(Stmt::Block(statements));
+    check_program(&program).unwrap();
+}
+
+#[test]
 fn replay_checks_the_signature_of_a_function_whose_address_was_taken() {
     let mut program = Fixture::from_json(include_str!(
         "../../../../litmus-core/a-call-through-a-function-pointer.accept.json"

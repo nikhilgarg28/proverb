@@ -12,6 +12,7 @@ enum Slot {
 
 pub(super) struct OpenRecord {
     pub(super) parent: String,
+    destructured: bool,
     original: Term,
     slots: Vec<(String, Slot)>,
     readers: HashMap<String, usize>,
@@ -24,6 +25,7 @@ impl OpenRecord {
         d: &Derivation<'_>,
         locals: &mut Locals,
         parent: &str,
+        destructured: bool,
     ) -> Result<Box<Self>> {
         let record = locals
             .get_mut(parent)
@@ -42,12 +44,30 @@ impl OpenRecord {
             .collect();
         Ok(Box::new(Self {
             parent: parent.to_owned(),
+            destructured,
             original,
             slots,
             readers: HashMap::new(),
             domains,
             tail,
         }))
+    }
+
+    /// Destructuring reads the fields into pattern bindings. Once extraction
+    /// finishes, the temporary has no whole model to expose to later proofs.
+    pub(super) fn continues(&self, stmt: &Stmt) -> bool {
+        !self.destructured
+            || match stmt {
+                Stmt::Skip | Stmt::Block(_) | Stmt::Var(..) => true,
+                Stmt::Assign(
+                    Place::Loc(_),
+                    crate::RVal::Use(
+                        Operand::Move(Place::Field(parent, _))
+                        | Operand::Copy(Place::Field(parent, _)),
+                    ),
+                ) => parent == &self.parent,
+                _ => false,
+            }
     }
 
     pub(super) fn under_binders(&self, count: u32) -> Result<Box<Self>> {
@@ -67,6 +87,7 @@ impl OpenRecord {
             .collect::<Result<_>>()?;
         Ok(Box::new(Self {
             parent: self.parent.clone(),
+            destructured: self.destructured,
             original: lift(&self.original)?,
             domains: self.domains.iter().map(lift).collect::<Result<_>>()?,
             tail: lift(&self.tail)?,

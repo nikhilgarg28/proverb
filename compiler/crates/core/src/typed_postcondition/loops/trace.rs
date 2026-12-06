@@ -697,7 +697,8 @@ impl Engine<'_> {
         let test = subject.observation();
         let ty = d.operand_type(&state.locals, &test)?;
         let value = state.consume(d, &test)?;
-        let branches = enum_branches::derive(program, &d.models, &ty, &value, arms, &subject)?;
+        let branches =
+            enum_branches::derive(program, &d.models, &ty, &value, arms, &subject, false)?;
         let mut reports = Vec::new();
         for branch in branches {
             let mut bs = binders.to_vec();
@@ -875,10 +876,12 @@ pub fn derive(
         evidence,
         declarations,
     };
+    let range = entry_range_premise(Some(program), &d.models, &function.params, post)?;
     let entry_domains = scope
         .domains
         .iter()
         .chain(&domains)
+        .chain(&range)
         .cloned()
         .collect::<Vec<_>>();
     let mut binders = entry_domains
@@ -890,11 +893,16 @@ pub fn derive(
             domain: domain.clone(),
         })
         .collect::<Vec<_>>();
-    let required = declarations.requirement(&d.models, &d.evidence, post, &inputs)?;
     let mut state = State {
         locals,
         order: names.clone(),
     };
+    if range.is_some() {
+        d = d.shifted()?;
+        state = state.shifted(1)?;
+        inputs = inputs.iter().map(|v| shift(v, 0)).collect::<Result<_>>()?;
+    }
+    let required = declarations.requirement(&d.models, &d.evidence, post, &inputs)?;
     if let Some(premise) = &required {
         binders.push(Binder {
             path: vec![],

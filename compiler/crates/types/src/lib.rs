@@ -17,7 +17,9 @@ pub mod replay;
 pub mod ty;
 
 pub use check::{Body, BodyCall, BodyLocal, Lending};
-pub use items::{AdtKind, AdtSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs};
+pub use items::{
+    AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
+};
 pub use queries::{
     class_evidence, class_evidence_in_body, implementation_dependencies, unsupported_supertrait,
 };

@@ -35,6 +35,13 @@ fn generated(seed: usize) -> (Value, bool) {
         vec![]
     };
     let mut caller = function("caller", &ty, Stmt::Skip, true);
+    if matches!(ty, Ty::Int(_)) && (seed / 4).is_multiple_of(2) {
+        caller
+            .typed_postcondition
+            .as_mut()
+            .unwrap()
+            .entry_range_parameters = vec![0];
+    }
     if generic {
         let post = caller.typed_postcondition.as_mut().unwrap();
         post.models = vec![ty.clone()];
