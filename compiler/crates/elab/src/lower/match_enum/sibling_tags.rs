@@ -4,63 +4,84 @@ use super::*;
 
 #[derive(Clone)]
 struct Row<'a> {
-    tests: Vec<(usize, ItemId, usize)>,
+    tests: Vec<(String, Node<'a>)>,
     arm: Candidate<'a>,
 }
 
-// Only split columns constrained by a candidate that can still win. A
-// complete unguarded row makes all later rows unreachable on this path.
-fn specialize<'a>(
-    slots: &[String],
-    mut rows: Vec<Row<'a>>,
-    checked: &Checked,
-    reached: &mut FastSet<u32>,
-) -> VariantPath<'a> {
-    if let Some(stop) = rows
-        .iter()
-        .position(|r| r.tests.is_empty() && r.arm.guard.is_none())
-    {
-        rows.truncate(stop + 1);
-    }
-    if let Some(&(column, owner, _)) = rows.iter().find_map(|row| row.tests.first()) {
-        let paths = (0..checked.sigs.adts[&owner].variants.len())
-            .map(|tag| {
-                let selected = rows
-                    .iter()
-                    .filter_map(|row| {
-                        let test = row.tests.iter().position(|t| t.0 == column);
-                        let mut selected = row.clone();
-                        if let Some(i) = test {
-                            if selected.tests.remove(i).2 != tag {
-                                return None;
-                            }
-                        }
-                        Some(selected)
-                    })
-                    .collect();
-                specialize(slots, selected, checked, reached)
-            })
-            .collect();
-        VariantPath {
-            sibling: Some((slots[column].clone(), owner, paths)),
-            ..Default::default()
-        }
-    } else {
-        let candidates = rows
-            .into_iter()
-            .map(|row| {
-                reached.insert(row.arm.body.index());
-                row.arm
-            })
-            .collect();
-        VariantPath {
-            candidates,
-            ..Default::default()
-        }
-    }
-}
-
 impl<'a> Lw<'a> {
+    fn tag_tree(&self, pattern: Node<'a>) -> bool {
+        pattern.kind() == K::WildPat
+            || (self.payload_tag(pattern).is_some()
+                && pattern
+                    .children()
+                    .filter(|n| !n.is_token())
+                    .all(|n| self.tag_tree(n)))
+    }
+
+    // A row constrains the slots bound by earlier case splits. Open a
+    // nested payload only after its enclosing constructor has matched.
+    fn specialize_tags(
+        &mut self,
+        mut rows: Vec<Row<'a>>,
+        reached: &mut FastSet<u32>,
+    ) -> VariantPath<'a> {
+        if let Some(stop) = rows
+            .iter()
+            .position(|r| r.tests.is_empty() && r.arm.guard.is_none())
+        {
+            rows.truncate(stop + 1);
+        }
+        let Some((slot, pattern)) = rows.iter().find_map(|r| r.tests.first()).cloned() else {
+            let candidates = rows
+                .into_iter()
+                .map(|row| {
+                    reached.insert(row.arm.body.index());
+                    row.arm
+                })
+                .collect();
+            return VariantPath {
+                candidates,
+                ..Default::default()
+            };
+        };
+        let (owner, _) = self
+            .payload_tag(pattern)
+            .expect("validated constructor pattern");
+        let mut paths = Vec::new();
+        for (tag, variant) in self.checked.sigs.adts[&owner].variants.iter().enumerate() {
+            let mut binds = Vec::new();
+            let mut selected = Vec::new();
+            for row in &rows {
+                let mut row = row.clone();
+                if let Some(test) = row.tests.iter().position(|(name, _)| name == &slot) {
+                    let (_, pattern) = row.tests.remove(test);
+                    if self.payload_tag(pattern) != Some((owner, tag)) {
+                        continue;
+                    }
+                    for (i, field) in pattern.children().filter(|c| !c.is_token()).enumerate() {
+                        if field.kind() == K::WildPat {
+                            continue;
+                        }
+                        if binds.is_empty() {
+                            binds = self.payload_slots(variant.payload.len());
+                        }
+                        row.tests.push((binds[i].clone(), field));
+                    }
+                }
+                selected.push(row);
+            }
+            let mut path = self.specialize_tags(selected, reached);
+            if path.sibling.is_some() {
+                path.binds = binds;
+            }
+            paths.push(path);
+        }
+        VariantPath {
+            sibling: Some((slot, owner, paths)),
+            ..Default::default()
+        }
+    }
+
     pub(super) fn sibling_tag_paths(
         &mut self,
         expr: Node<'a>,
@@ -95,14 +116,12 @@ impl<'a> Lw<'a> {
                     if field.kind() == K::WildPat {
                         continue;
                     }
-                    let Some((owner, variant)) = self.payload_tag(field) else {
-                        return Ok(None);
-                    };
-                    if !tag_pattern(field) {
+                    if !self.tag_tree(field) {
                         return Ok(None);
                     }
+                    several |= !tag_pattern(field);
                     several |= *first.entry(tag).or_insert(column) != column;
-                    tests.push((column, owner, variant));
+                    tests.push((column, field));
                 }
                 Some(tag)
             };
@@ -112,13 +131,7 @@ impl<'a> Lw<'a> {
                 [guard, body] => (Some(*guard), *body),
                 _ => return Ok(None),
             };
-            patterns.push((
-                outer,
-                Row {
-                    tests,
-                    arm: Candidate { guard, body },
-                },
-            ));
+            patterns.push((outer, (tests, Candidate { guard, body })));
         }
         if !several {
             return Ok(None);
@@ -133,20 +146,30 @@ impl<'a> Lw<'a> {
                 .map(|(_, row)| row.clone())
                 .collect();
             let slots = if matches!(subject, Subject::Value(_))
-                || rows.iter().any(|row| !row.tests.is_empty())
+                || rows.iter().any(|(tests, _)| !tests.is_empty())
             {
                 self.payload_slots(variant.payload.len())
             } else {
                 Vec::new()
             };
-            let mut path = specialize(&slots, rows, self.checked, &mut reached);
+            let rows = rows
+                .into_iter()
+                .map(|(tests, arm)| Row {
+                    tests: tests
+                        .into_iter()
+                        .map(|(i, p)| (slots[i].clone(), p))
+                        .collect(),
+                    arm,
+                })
+                .collect();
+            let mut path = self.specialize_tags(rows, &mut reached);
             if path.sibling.is_some() || matches!(subject, Subject::Value(_)) {
                 path.binds = slots;
             }
             paths.push(path);
         }
-        for (arm, (_, row)) in arms().zip(patterns) {
-            if !reached.contains(&row.arm.body.index()) {
+        for (arm, (_, (_, candidate))) in arms().zip(patterns) {
+            if !reached.contains(&candidate.body.index()) {
                 reject_unvisited_proofs(self.resolved, self.checked, self.body, self.file, &[arm])?;
             }
         }

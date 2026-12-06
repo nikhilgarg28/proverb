@@ -1004,3 +1004,8 @@ stand-alone client checks all four combinations of two fieldless tags,
 and then reads the replacement through the original owner. The Lean Core
 checker accepts the generated program. Named equations across sibling
 tests, bound payloads on that path and deeper nesting remain open.
+
+Tag-only matches can also descend through additional generic enum
+wrappers before testing sibling payloads. The included client handles
+both an absent wrapper payload and a present pair. Removing the arm for
+the deeply nested Right/Right combination is a source coverage error.
