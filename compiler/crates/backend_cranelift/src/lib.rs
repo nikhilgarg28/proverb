@@ -465,6 +465,7 @@ fn emit_impl(
         && part.is_some()
         && !native.optimize;
     let colocated_partitions = cfg!(target_os = "macos") && part.is_some();
+    let stable_names = stable_symbols || (colocated_partitions && !native.optimize);
     let libc = cranelift_module::default_libcall_names();
     let test_runtime = native.runtime == Runtime::LinuxTest;
     let libcalls = if test_runtime {
@@ -514,7 +515,7 @@ fn emit_impl(
         };
         // The resolved core name includes the declaring item's namespace. Hex
         // escapes arbitrary spelling losslessly, inside the reserved C prefix.
-        let name = if stable_symbols {
+        let name = if stable_names {
             use std::fmt::Write;
             let mut name = String::from("pv_dev_");
             for byte in f.name.bytes() {

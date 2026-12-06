@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import re
 import select
+import shlex
 import signal
 import subprocess
 import tempfile
@@ -236,6 +237,10 @@ def check_driver(proverb, linker, root):
     run = subprocess.run([proverb, "run", *options], cwd=root, env=env)
     assert run.returncode == 43, run.returncode
     read_link("proverb")
+    debugger_check = shlex.quote(str(Path(__file__).with_name("macho_backtrace.py").resolve()))
+    subprocess.run(["xcrun", "lldb", "--batch", "-o", f"command script import {debugger_check}",
+                    "-o", "check_compiler_frames apple_link::values::value apple_link::main", program],
+                   check=True, timeout=30)
     (src / "main.prvb").write_text("fn main() { assert(false); }\n")
     env["PROVERB_LINK"] = str(root / "missing-proverb-link")
     build("system")

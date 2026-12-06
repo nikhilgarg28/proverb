@@ -1,4 +1,4 @@
-"""LLDB command for the native assembler fixture in macho_entry.s."""
+"""LLDB checks for a native assembler fixture and a compiler-generated program."""
 import lldb
 
 
@@ -38,5 +38,33 @@ def check_frames(debugger, command, result, internal_dict):
         process.Kill()
 
 
+def check_compiler_frames(debugger, command, result, internal_dict):
+    target = debugger.GetSelectedTarget()
+    leaf, caller = ["pv_dev_" + name.encode().hex() for name in command.split()]
+    breakpoint = target.BreakpointCreateByName(leaf)
+    if breakpoint.GetNumLocations() != 1:
+        result.SetError(f"could not resolve the named Proverb leaf {leaf}")
+        return
+    error = lldb.SBError()
+    process = target.Launch(target.GetLaunchInfo(), error)
+    if error.Fail():
+        result.SetError(str(error))
+        return
+    try:
+        thread = process.GetSelectedThread()
+        if thread.GetStopReason() != lldb.eStopReasonBreakpoint:
+            result.SetError("program failed to stop in its Proverb leaf")
+            return
+        frames = [thread.GetFrameAtIndex(i) for i in range(3)]
+        names = [(frame.GetFunctionName() or "").lstrip("_") for frame in frames]
+        if names != [leaf, caller, "main"]:
+            result.SetError(f"unexpected Proverb stack {names}")
+        else:
+            result.AppendMessage("recovered the Proverb leaf, caller and C entry")
+    finally:
+        process.Kill()
+
+
 def __lldb_init_module(debugger, internal_dict):
     debugger.HandleCommand("command script add -f macho_backtrace.check_frames check_proverb_frames")
+    debugger.HandleCommand("command script add -f macho_backtrace.check_compiler_frames check_compiler_frames")
