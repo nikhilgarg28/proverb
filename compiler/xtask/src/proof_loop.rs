@@ -2,7 +2,9 @@
 //! or whole-program admission. Callee signatures alone are not trusted proofs.
 use crate::proof_plan::{bound, constant, copy, function, lam, moved};
 use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
-use proverb_core::{Arg, FnDecl, Operand, Place, Program, RVal, Stmt, Ty, TypeParameter};
+use proverb_core::{
+    Arg, EntrySnapshotPlace, FnDecl, Operand, Place, Program, RVal, Stmt, Ty, TypeParameter,
+};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -51,9 +53,9 @@ fn generated(seed: usize) -> (Value, bool) {
             lam(bound(0), lam(bound(1), constant("True"))),
         );
         if bad_snapshot_group {
-            post.entry_snapshot_groups = vec![vec![0, 0]];
+            post.entry_snapshot_groups = vec![vec![EntrySnapshotPlace::Parameter(0); 2]];
         } else if (seed / 4).is_multiple_of(2) {
-            post.entry_snapshot_groups = vec![vec![0]];
+            post.entry_snapshot_groups = vec![vec![EntrySnapshotPlace::Parameter(0)]];
         }
     }
     let k = (seed / 4) % 14;

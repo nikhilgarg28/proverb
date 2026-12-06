@@ -87,12 +87,12 @@ impl Paths {
                 || !post.entry_range_fields.is_empty()
                 || !post.entry_range_variants.is_empty()
         });
-        let snapshot_count = f
-            .typed_postcondition
-            .as_ref()
-            .map(|post| proverb_core::typed_postcondition::entry_snapshot_domains(&f.params, post))
-            .transpose()?
-            .map_or(0, |domains| domains.len());
+        let snapshot_count = f.typed_postcondition.as_ref().map_or(0, |post| {
+            post.entry_snapshot_groups
+                .iter()
+                .map(|group| 1 + group.len())
+                .sum()
+        });
         let parameter_end = entry_count - usize::from(has_entry_ranges) - snapshot_count;
         s.binders.iter().map(|b|{
             let path=||self.path(&b.path);

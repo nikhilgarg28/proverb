@@ -4,7 +4,9 @@
 //! It complements normal ownership/type checks; unsupported bodies fail closed.
 use crate::logical_witness::Scope;
 use crate::proof_kernel::{CheckedLogicEnv, Term};
-use crate::runtime_model::{conjoin_ranges, enum_range, integer_range_at_path};
+use crate::runtime_model::{
+    conjoin_ranges, enum_range, integer_range_at_path, snapshot_field_type,
+};
 use crate::syntax::{FnDecl, Mode, Operand, Place, Stmt, Ty, TypeParameter, TypedPostcondition};
 use std::collections::HashMap;
 mod calls;
@@ -1446,7 +1448,7 @@ pub fn declaration_terms_in(
     let (scope, domains, result_predicate, models) =
         contract_scope(declarations, function, parameters, bounds)?;
     entry_range_premise(Some(program), &models, &function.params, post)?;
-    entry_snapshot_domains(&function.params, post)?;
+    entry_snapshot_domains(Some(program), &function.params, post)?;
     let type_ = scope.close(
         domains
             .iter()
@@ -1507,6 +1509,7 @@ pub fn entry_range_premise(
 /// A private certificate must hold for arbitrary entry snapshots. Only
 /// argument positions and their shared type determine the telescope.
 pub fn entry_snapshot_domains(
+    program: Option<&crate::Program>,
     params: &[crate::Param],
     post: &TypedPostcondition,
 ) -> Result<Vec<Term>> {
@@ -1517,27 +1520,45 @@ pub fn entry_snapshot_domains(
     let mut seen = std::collections::HashSet::new();
     let mut previous = None;
     for group in &post.entry_snapshot_groups {
-        let first = *group
+        let first = group
             .first()
             .ok_or("typed postcondition: empty entry snapshot group")?;
-        if previous.is_some_and(|index| index >= first)
-            || group.windows(2).any(|pair| pair[0] >= pair[1])
+        if previous.is_some_and(|position| position >= first.position())
+            || group
+                .windows(2)
+                .any(|pair| pair[0].position() >= pair[1].position())
         {
             return Err("typed postcondition: unordered entry snapshots".into());
         }
-        previous = Some(first);
-        let param = |index: u32| {
-            params
-                .get(index as usize)
-                .ok_or("typed postcondition: unknown entry snapshot parameter")
-        };
-        let ty = &param(first)?.ty;
+        previous = Some(first.position());
+        let mut group_type = None;
         domains.push(Term::Sort { level: 1 });
-        for (index, position) in group.iter().enumerate() {
-            if !seen.insert(*position) {
+        for (index, place) in group.iter().enumerate() {
+            let (parameter, path) = place.position();
+            if !seen.insert((parameter, path)) {
                 return Err("typed postcondition: duplicate entry snapshot".into());
             }
-            if &param(*position)?.ty != ty {
+            let parameter = params
+                .get(parameter as usize)
+                .ok_or("typed postcondition: unknown entry snapshot parameter")?;
+            let field_type;
+            let ty = match place {
+                crate::EntrySnapshotPlace::Parameter(_) => &parameter.ty,
+                crate::EntrySnapshotPlace::Field(..) => {
+                    if path.is_empty() {
+                        return Err("typed postcondition: empty entry snapshot field path".into());
+                    }
+                    let program = program
+                        .ok_or("typed postcondition: entry snapshot needs a record declaration")?;
+                    field_type = path.iter().try_fold(parameter.ty.clone(), |ty, field| {
+                        snapshot_field_type(program, &ty, *field)
+                    })?;
+                    &field_type
+                }
+            };
+            if index == 0 {
+                group_type = Some(ty.clone());
+            } else if group_type.as_ref() != Some(ty) {
                 return Err("typed postcondition: entry snapshots have different types".into());
             }
             domains.push(Term::Bound {
@@ -1668,7 +1689,7 @@ fn obligation_scoped(
         &function.params,
         post,
     )?;
-    let snapshots = entry_snapshot_domains(&function.params, post)?;
+    let snapshots = entry_snapshot_domains(declarations.program, &function.params, post)?;
     for _ in 0..(usize::from(entry_range.is_some()) + snapshots.len()) {
         derivation = derivation.shifted()?;
         locals = shifted(&locals)?;

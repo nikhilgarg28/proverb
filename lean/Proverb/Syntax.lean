@@ -831,6 +831,24 @@ instance : Lean.ToJson EnumRangeField where
     | .direct i => Lean.toJson i
     | .nested positions => Lean.toJson positions
 
+structure EntrySnapshotPlace where
+  parameter : Nat
+  path : List Nat := []
+  deriving BEq, Repr, Inhabited
+
+instance : Lean.FromJson EntrySnapshotPlace where
+  fromJson? j := do
+    match j with
+    | .arr _ =>
+      let (parameter, path) ← Lean.fromJson? (α := Nat × List Nat) j
+      if path.isEmpty then throw "an entry snapshot field needs a path"
+      return ⟨parameter,path⟩
+    | _ => return ⟨← j.getNat?,[]⟩
+
+instance : Lean.ToJson EntrySnapshotPlace where
+  toJson place :=
+    if place.path.isEmpty then Lean.toJson place.parameter else Lean.toJson (place.parameter,place.path)
+
 structure TypedPostcondition where
   /-- Types whose logical models instantiate the closed predicate/certificate.
   Substitution retains these arguments through specialization. -/
@@ -853,9 +871,9 @@ structure TypedPostcondition where
   entryRangeFields : List (Nat × List Nat) := []
   /-- A parameter position and selected integer field paths for each variant. -/
   entryRangeVariants : List (Nat × List (List EnumRangeField)) := []
-  /-- Each group selects entry arguments of one type. A body certificate
-  quantifies over a snapshot type and arbitrary values for those arguments. -/
-  entrySnapshotGroups : List (List Nat) := []
+  /-- Each group selects entry arguments or record fields of one type. A
+  body certificate quantifies over a snapshot type and values for those places. -/
+  entrySnapshotGroups : List (List EntrySnapshotPlace) := []
   /-- A call destination and its selected integer paths. The empty path selects the whole result. -/
   callResultRangeFields : List (String × List (List Nat)) := []
   /-- A call destination and the selected integer field paths for each returned variant. -/

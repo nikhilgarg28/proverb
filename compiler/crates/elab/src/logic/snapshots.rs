@@ -1,6 +1,6 @@
 //! Snapshot annotations and checked reads of runtime places.
 use super::*;
-use proverb_core::{Ty, runtime_model};
+use proverb_core::{EntrySnapshotPlace, Ty, runtime_model};
 
 /// The finite certificate holds the model value and a proof of its range.
 fn integer_snapshot(integer: proverb_types::IntTy, target: proverb_target::Target) -> (Term, Term) {
@@ -17,6 +17,13 @@ struct SnapshotScope {
     models: runtime_model::Models,
     snapshots: runtime_model::Models,
     receivers: crate::HashMap<String, Receiver>,
+}
+
+pub(super) struct EntrySnapshotField {
+    receiver: Receiver,
+    model_projection: Term,
+    /// The projection was recorded immediately before extending the telescope.
+    snapshot: usize,
 }
 
 fn has_abstract_payload(ty: &Ty) -> bool {
@@ -435,6 +442,21 @@ impl Context<'_> {
                 index: (self.parameters.len() - 1 - snapshot) as u32,
             });
         }
+        if !matches!(value, Term::Bound { .. })
+            && let Some(field) = self.entry_snapshot_fields.iter().find(|field| {
+                &field.receiver == receiver
+                    && field.snapshot < self.parameters.len()
+                    && traits::shifted(
+                        &field.model_projection,
+                        (self.parameters.len() - field.snapshot) as u32,
+                        0,
+                    ) == value
+            })
+        {
+            return Ok(Term::Bound {
+                index: (self.parameters.len() - 1 - field.snapshot) as u32,
+            });
+        }
         Err(unsupported(
             place,
             "a snapshot of an abstract value without entry evidence",
@@ -449,7 +471,7 @@ impl Context<'_> {
         generic: &[proverb_core::TypeParameter],
         entry_model_start: usize,
     ) -> Result<()> {
-        if !function.params.iter().any(|p| matches!(p.ty, Ty::Param(_))) {
+        if !function.params.iter().any(|p| has_abstract_payload(&p.ty)) {
             return Ok(());
         }
         let mut requested = std::collections::BTreeSet::new();
@@ -466,51 +488,106 @@ impl Context<'_> {
             return Ok(());
         }
         // The model telescope starts with one type per generic parameter.
-        // Include every formal of a requested type: a later read may see
-        // any of their entry values, even if it names a different place.
+        // Include every represented field of a requested type. A later
+        // read may see any of their entry values through a different place.
         let receivers = generic
             .iter()
             .zip(&self.runtime_models)
-            .map(|(parameter, (receiver, _))| (parameter.name.as_str(), receiver))
+            .map(|(parameter, (receiver, _))| (parameter.name.as_str(), receiver.clone()))
             .collect::<crate::HashMap<_, _>>();
-        let mut groups = Vec::<(Receiver, Vec<u32>)>::new();
+        let program = &self.traits.model_program;
+        let mut groups = Vec::<(Receiver, Vec<EntrySnapshotPlace>)>::new();
         for (index, parameter) in function.params.iter().enumerate() {
-            let Ty::Param(name) = &parameter.ty else {
-                continue;
-            };
-            let Some(Receiver::Local(declaration)) = receivers.get(name.as_str()).copied() else {
-                continue;
-            };
-            if !requested.contains(declaration) {
+            if !has_abstract_payload(&parameter.ty) {
                 continue;
             }
-            let receiver = Receiver::Local(*declaration);
-            if let Some((_, members)) = groups.iter_mut().find(|(r, _)| *r == receiver) {
-                members.push(index as u32);
-            } else {
-                groups.push((receiver, vec![index as u32]));
+            for (path, name) in runtime_model::record_parameter_fields(program, &parameter.ty) {
+                let Some(receiver @ Receiver::Local(declaration)) = receivers.get(name.as_str())
+                else {
+                    continue;
+                };
+                if !requested.contains(declaration) {
+                    continue;
+                }
+                let entry = if path.is_empty() {
+                    EntrySnapshotPlace::Parameter(index as u32)
+                } else {
+                    EntrySnapshotPlace::Field(index as u32, path)
+                };
+                if let Some((_, members)) = groups.iter_mut().find(|(r, _)| r == receiver) {
+                    members.push(entry);
+                } else {
+                    groups.push((receiver.clone(), vec![entry]));
+                }
             }
         }
         post.entry_snapshot_groups = groups.iter().map(|(_, members)| members.clone()).collect();
-        let domains =
-            proverb_core::typed_postcondition::entry_snapshot_domains(&function.params, post)
-                .map_err(|e| Box::new(codes::core_rejected(body.span(), &e)))?;
+        let domains = proverb_core::typed_postcondition::entry_snapshot_domains(
+            Some(program),
+            &function.params,
+            post,
+        )
+        .map_err(|e| Box::new(codes::core_rejected(body.span(), &e)))?;
         let mut domains = domains.into_iter();
         for (receiver, group) in groups {
             self.snapshot_parameters
                 .push((receiver.clone(), self.parameters.len()));
             self.parameters
                 .push((u32::MAX, domains.next().expect("snapshot carrier")));
-            for index in group {
-                self.entry_snapshot_values.insert(
-                    entry_model_start + index as usize,
-                    (receiver.clone(), self.parameters.len()),
-                );
+            for place in group {
+                let (index, path) = place.position();
+                let entry = entry_model_start + index as usize;
+                let snapshot = self.parameters.len();
+                if path.is_empty() {
+                    self.entry_snapshot_values
+                        .insert(entry, (receiver.clone(), snapshot));
+                } else {
+                    let model_projection = self
+                        .entry_field_projection(
+                            &receivers,
+                            &function.params[index as usize].ty,
+                            entry,
+                            path,
+                        )
+                        .ok_or_else(|| {
+                            unsupported(body, "the model projection of an entry snapshot field")
+                        })?;
+                    self.entry_snapshot_fields.push(EntrySnapshotField {
+                        receiver: receiver.clone(),
+                        model_projection,
+                        snapshot,
+                    });
+                }
                 self.parameters
                     .push((u32::MAX, domains.next().expect("entry snapshot value")));
             }
         }
         Ok(())
+    }
+
+    fn entry_field_projection(
+        &mut self,
+        receivers: &crate::HashMap<&str, Receiver>,
+        ty: &Ty,
+        entry: usize,
+        path: &[u32],
+    ) -> Option<Term> {
+        let program = &self.traits.model_program;
+        let mut models = runtime_model::Models::new();
+        for (&name, receiver) in receivers {
+            models.insert(name.to_owned(), self.model(receiver)?);
+        }
+        let mut parent = ty.clone();
+        let mut value = Term::Bound {
+            index: (self.parameters.len() - 1 - entry) as u32,
+        };
+        for index in path.iter().map(|index| *index as usize) {
+            let (shape, types) = runtime_model::struct_model(program, &models, &parent).ok()?;
+            let (tail, _) = runtime_model::marker(&shape.origin).ok()?;
+            value = runtime_model::project(&types, &tail, value, index).ok()?;
+            parent = shape.fields.get(index)?.1.clone();
+        }
+        self.comparison_form(&value)
     }
 
     fn snapshot_value(

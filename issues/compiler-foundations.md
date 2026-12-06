@@ -1469,3 +1469,10 @@ retains the aggregate's declaration, snapshot type arguments, active tag
 and bounded concrete fields. The source case includes a packet carrying
 a linear ticket and rejects the wrong payload or variant. An opaque
 generic enum or a payload from an opaque call still needs capture evidence.
+
+Private body certificates now capture incoming generic records and their
+nested abstract fields. The selected physical field path belongs to a specific
+entry parameter. Rust and Lean validate the paths, their types and uniqueness.
+The tests distinguish two same-type arguments and sibling fields, and show a
+whole-record replacement using its new snapshot without invalidating the saved
+one. Opaque generic enums and snapshot evidence across calls remain open.

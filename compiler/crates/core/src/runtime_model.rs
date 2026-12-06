@@ -376,43 +376,70 @@ pub fn model_type(program: Option<&Program>, models: &Models, ty: &Ty) -> Result
     derive::<false>(program, models, ty, &[], &[])
 }
 
+pub fn snapshot_field_type(program: &Program, ty: &Ty, field: u32) -> Result<Ty> {
+    // A specialized record has a model origin but still has the declared
+    // physical field types. This selects one field for a private binder.
+    let (record, _) = shape(program, ty)?;
+    record
+        .fields
+        .into_iter()
+        .nth(field as usize)
+        .map(|(_, ty)| ty)
+        .ok_or_else(|| "unknown entry snapshot field".into())
+}
+
+fn visit_record_leaves(
+    program: &Program,
+    ty: &Ty,
+    active: &mut Vec<String>,
+    path: &mut Vec<u32>,
+    leaf: &mut impl FnMut(&Ty, &[u32]),
+) {
+    let (Ty::Named(name) | Ty::Apply(name, ..)) = ty else {
+        leaf(ty, path);
+        return;
+    };
+    if active.contains(name) {
+        return;
+    }
+    let Ok((record, _)) = shape(program, ty) else {
+        return;
+    };
+    if !record.snapshot_complete {
+        return;
+    }
+    active.push(name.clone());
+    for (index, (_, field)) in record.fields.iter().enumerate() {
+        path.push(index as u32);
+        visit_record_leaves(program, field, active, path, leaf);
+        path.pop();
+    }
+    active.pop();
+}
+
+/// Select abstract type parameters behind transparent record fields. Enum
+/// payloads depend on the active tag and need separate evidence.
+pub fn record_parameter_fields(program: &Program, ty: &Ty) -> Vec<(Vec<u32>, String)> {
+    let mut fields = vec![];
+    visit_record_leaves(program, ty, &mut vec![], &mut vec![], &mut |ty, path| {
+        if let Ty::Param(name) = ty {
+            fields.push((path.to_vec(), name.clone()));
+        }
+    });
+    fields
+}
+
 /// Enumerate concrete integer paths through structurally represented records.
 /// The certificate stores only paths. Its checker resolves them against the
 /// actual declaration again, including after specialization.
 pub fn record_integer_fields(program: &Program, ty: &Ty) -> Vec<Vec<u32>> {
-    fn visit(
-        program: &Program,
-        ty: &Ty,
-        active: &mut Vec<String>,
-        path: &mut Vec<u32>,
-        result: &mut Vec<Vec<u32>>,
-    ) {
-        match ty {
-            Ty::Int(_) | Ty::SInt(_) | Ty::TargetInt(..) if !path.is_empty() => {
-                result.push(path.clone());
-            }
-            Ty::Named(name) | Ty::Apply(name, ..) if !active.contains(name) => {
-                let Ok((record, _)) = shape(program, ty) else {
-                    return;
-                };
-                if !record.snapshot_complete {
-                    return;
-                }
-                active.push(name.clone());
-                for (i, (_, field)) in record.fields.iter().enumerate() {
-                    path.push(i as u32);
-                    visit(program, field, active, path, result);
-                    path.pop();
-                }
-                active.pop();
-            }
-            _ => {}
+    let mut fields = vec![];
+    visit_record_leaves(program, ty, &mut vec![], &mut vec![], &mut |ty, path| {
+        if !path.is_empty() && matches!(ty, Ty::Int(_) | Ty::SInt(_) | Ty::TargetInt(..)) {
+            fields.push(path.to_vec());
         }
-    }
-
-    let mut result = vec![];
-    visit(program, ty, &mut vec![], &mut vec![], &mut result);
-    result
+    });
+    fields
 }
 fn integer_range(ty: &Ty, value: Term) -> Result<Term> {
     let (width, signed) = match ty {

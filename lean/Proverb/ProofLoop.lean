@@ -552,7 +552,7 @@ def obligation (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : Lis
   let close (term : Term) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi term)
   let required ← TypedPostcondition.requirementAt program {parameters,bounds} state.models state.evidence post inputs
   let goal := required.elim goal (fun r => .pi r (shift 1 goal))
-  let snapshots ← TypedPostcondition.entrySnapshotDomains f post
+  let snapshots ← TypedPostcondition.entrySnapshotDomains program f post
   let goal := snapshots.foldr ProofKernel.Term.pi (shift snapshots.length goal)
   let goal := (← TypedPostcondition.entryRangePremise program state.models f post).elim goal (fun r => .pi r (shift 1 goal))
   return (close result,close goal)

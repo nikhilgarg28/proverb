@@ -685,7 +685,7 @@ private def abstractEntrySnapshotTests : List Test :=
       params := [{name := "x",mode := .shr,ty},{name := "y",mode := .shr,ty}]
       body := some (.ret .unit [])
       typedPostcondition := some {
-        models := [ty], entrySnapshotGroups := groups
+        models := [ty], entrySnapshotGroups := groups.map (·.map fun i => ⟨i,[]⟩)
         condition := .lam (.sort 1) (.lam (.bound 0) (.lam (.bound 1) (.lam (.constant "PUnit" [1]) (c "True"))))
         proof := domains.foldr ProofKernel.Term.lam assertion }}}
   let main := mainFn u32 [
@@ -700,6 +700,55 @@ private def abstractEntrySnapshotTests : List Test :=
     {name := "a repeated formal does not supply another entry snapshot",rule := "logic.capture",
       accept := false,prog := {genericFns := [checked false [[0,0]]]}}
   ]
+
+private def entryRecordSnapshotCase (groups : List (List EntrySnapshotPlace)) (swap : Bool) : Program :=
+  let parameter := Ty.param "T"
+  let inner := Ty.apply "SnapshotPair" [parameter] []
+  let outer := Ty.apply "SnapshotEntry" [parameter] []
+  let parameters : List TypeParameter := [{name := "T"}]
+  let program : Program := {genericStructs := [
+    {parameters,definition := {name := "SnapshotPair",fields := [("left",parameter),("right",parameter),("code",.int 8)]}},
+    {parameters,definition := {name := "SnapshotEntry",fields := [("inner",inner)]}}]}
+  match RuntimeModel.type program [("T",.bound 0)] outer,
+      RuntimeModel.type program [("T",.bound 1)] outer with
+  | .error reason, _ | _, .error reason => panic! reason
+  | .ok model, .ok secondModel =>
+    let assertion : LTerm := .letE
+      (apps (.constant "Eq" [1]) [.bound 2,.bound 1,.bound (if swap then 0 else 1)])
+      (apps (.constant "Eq.refl" [1]) [.bound 2,.bound 1]) (c "True.intro")
+    let domains : List LTerm := [.sort 1, model, secondModel, .sort 1, .bound 0, .bound 1]
+    {program with genericFns := [{parameters,definition := {
+      name := "inspect_fields",ret := .unit,
+      params := [{name := "x",mode := .shr,ty := outer},{name := "y",mode := .shr,ty := outer}],
+      body := some (.ret .unit []), typedPostcondition := some {
+        models := [parameter],entrySnapshotGroups := groups,
+        condition := .lam (.sort 1) (.lam model (.lam secondModel
+          (.lam (.constant "PUnit" [1]) (c "True")))),
+        proof := domains.foldr ProofKernel.Term.lam assertion}}}]}
+
+def generatedEntryRecordSnapshot (seed : Nat) : Program × Bool :=
+  let first : EntrySnapshotPlace := ⟨0,[0,seed / 5 % 2]⟩
+  let second := match seed % 5 with
+    | 2 => first
+    | 3 => ⟨1,[0,3]⟩
+    | 4 => ⟨1,[0,2]⟩
+    | _ => ⟨1,[0,seed / 10 % 2]⟩
+  (entryRecordSnapshotCase [[first,second]] (seed % 5 == 1),seed % 5 == 0)
+
+def generatedEntryRecordSnapshotChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let (program,expected) := generatedEntryRecordSnapshot seed
+    (checkProgram program (some env)).isOk == expected
+
+private def entryRecordSnapshotTests : List Test :=
+  ["an entry record snapshot group accepts nested field positions",
+   "entry record snapshot values for two formals cannot be swapped",
+   "an entry record snapshot group cannot repeat one path",
+   "an entry record snapshot group cannot name an absent field",
+   "an entry record snapshot group cannot merge different field types"].zipIdx |>.map fun (name,i) =>
+    let (prog,accept) := generatedEntryRecordSnapshot i
+    let prog := if accept then {prog with fns := [mainFn u32 [.ret (.nat 42) []]]} else prog
+    {name,rule := "logic.capture",prog,accept,run := if accept then some (.returned "42") else none}
 
 private def constructedAbstractSnapshotTests : List Test :=
   let parameter := Ty.param "T"
@@ -745,7 +794,7 @@ private def constructedAbstractSnapshotTests : List Test :=
           letv "packet" packet (.variant packet "Read" [mv "row"]),
           .ret (mv "packet") []])
         typedPostcondition := some {
-          models := [parameter],entrySnapshotGroups := [[0,1]],proof
+          models := [parameter],entrySnapshotGroups := [[⟨0,[]⟩,⟨1,[]⟩]],proof
           condition := .lam (.sort 1) (.lam (.bound 0) (.lam (.bound 1) (.lam resultType (c "True"))))}}}
     let finishPayload := blk [
       .unpack "payload", letv "item" u32 (.use (.move (.field "payload" "item"))),
@@ -766,7 +815,7 @@ private def constructedAbstractSnapshotTests : List Test :=
         accept := false,prog := {declarations with genericFns := [inspect wrongTag]}}
     ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ constructedAbstractSnapshotTests ++ [
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ entryRecordSnapshotTests ++ constructedAbstractSnapshotTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

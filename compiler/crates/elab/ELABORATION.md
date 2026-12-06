@@ -535,9 +535,13 @@ These operations erase. A runtime body can capture an entry value of
 abstract type wherever the current model still identifies that value,
 including after a move, copy or assignment. Its private certificate
 quantifies over the snapshot carrier and a distinct entry snapshot for each
-argument of the requested type. A saved snapshot keeps its identity after
-a write. Constructed records and known enum constructors can combine
-abstract entry snapshots with concrete field snapshots. Their field types,
+argument or represented record field of the requested type. A capture of an
+incoming generic record uses the actual entry projections for its abstract
+fields and ordinary bounded snapshots for its concrete fields. The projection
+has to compute to the original field of the same entry value. A saved
+snapshot keeps its identity after a write. Constructed records and known
+enum constructors can combine abstract entry snapshots with concrete field
+snapshots. Their field types,
 nominal declaration and variant come from the structural representation.
 An opaque enum variant or fresh abstract payload still needs capture
 evidence. Public runtime contracts and logical member telescopes do

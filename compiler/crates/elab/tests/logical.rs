@@ -343,6 +343,35 @@ fn constructed_generic_snapshots_preserve_payloads_and_tags() {
 }
 
 #[test]
+fn abstract_record_entry_snapshots_select_the_exact_field_and_version() {
+    let source = include_str!("abstract-record-entry-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    for (from, to, code) in [
+        (
+            "let selected = snap!(input.row.item);",
+            "let selected = snap!(other.row.item);",
+            "P0200",
+        ),
+        (
+            "let selected = snap!(input.row.item);",
+            "let selected = snap!(input.row.other);",
+            "P0200",
+        ),
+        (
+            "prove(snap!(slot.row.item) === replacement);",
+            "prove(snap!(slot.row.item) === before);",
+            "P0312",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&source.replace(from, to));
+        assert!(diagnostics.contains(code), "{diagnostics}");
+    }
+}
+
+#[test]
 fn constructed_generic_snapshots_require_evidence_for_the_current_payload() {
     let (_, diagnostics) = elaborate(
         "struct Row<T> { item: T }

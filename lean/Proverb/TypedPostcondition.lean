@@ -701,21 +701,25 @@ def entryRangePremise (program : Program) (models : RuntimeModel.Models)
   return conjoinRanges (facts ++ variants)
 
 /-- A private proof checks for every assignment of snapshots to the selected
-entry arguments. The public predicate does not receive these binders. -/
-def entrySnapshotDomains (f : FnDecl) (post : Proverb.TypedPostcondition) :
+entry places. The public predicate does not receive these binders. -/
+def entrySnapshotDomains (p : Program) (f : FnDecl) (post : Proverb.TypedPostcondition) :
     Except String (List LTerm) := do
   let groups := post.entrySnapshotGroups
   let positions := groups.flatten
   let first := groups.filterMap List.head?
-  unless first == first.mergeSort && positions == positions.eraseDups do
+  let ordered (a b : EntrySnapshotPlace) :=
+    a.parameter < b.parameter || (a.parameter == b.parameter && (a.path == b.path || a.path.lex b.path))
+  unless first == first.mergeSort ordered && positions == positions.eraseDups do
     throw "typed postcondition: invalid entry snapshot grouping"
+  let placeType (place : EntrySnapshotPlace) := do
+    let some parameter := f.params[place.parameter]? | throw "typed postcondition: unknown entry snapshot parameter"
+    place.path.foldlM (RuntimeModel.snapshotFieldType p) parameter.ty
   let domains ← groups.mapM fun group => do
-    let i :: _ := group | throw "typed postcondition: empty entry snapshot group"
-    let some root := f.params[i]? | throw "typed postcondition: unknown entry snapshot parameter"
-    unless group == group.mergeSort do throw "typed postcondition: unordered entry snapshots"
-    for position in group do
-      let some param := f.params[position]? | throw "typed postcondition: unknown entry snapshot parameter"
-      unless param.ty == root.ty do throw "typed postcondition: entry snapshots have different types"
+    let first :: rest := group | throw "typed postcondition: empty entry snapshot group"
+    unless group == group.mergeSort ordered do throw "typed postcondition: unordered entry snapshots"
+    let ty ← placeType first
+    for place in rest do
+      unless (← placeType place) == ty do throw "typed postcondition: entry snapshots have different types"
     return .sort 1 :: (List.range group.length).map ProofKernel.Term.bound
   return domains.flatten
 
@@ -736,7 +740,7 @@ def checkDeclaration (env : Lean.Environment) (p : Program) (f : FnDecl)
   checkRequirement env p.logicalDefinitions p f parameters bounds post
   let (scope,domains,resultType) ← contractScope p f parameters bounds
   let _ ← entryRangePremise p (shiftModels f.params.length scope.models) f post
-  let _ ← entrySnapshotDomains f post
+  let _ ← entrySnapshotDomains p f post
   let type := scope.domains.foldr ProofKernel.Term.pi
     (domains.foldr ProofKernel.Term.pi (← resultPredicate p f scope resultType))
   let condition ← applyEvidence p {parameters,bounds} scope.models scope.evidence post post.condition
@@ -759,7 +763,7 @@ def obligation (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostc
   let goal ← body {} (← bodyContract f post) p {parameters,bounds} boundModels boundEvidence (f.params.map fun p => (p.name,p.ty)) values inputs condition [code]
   let required ← requirementAt p {parameters,bounds} boundModels boundEvidence post inputs
   let goal := required.elim goal (implies · goal)
-  let snapshots ← entrySnapshotDomains f post
+  let snapshots ← entrySnapshotDomains p f post
   let goal := snapshots.foldr ProofKernel.Term.pi (shift snapshots.length goal)
   let goal := (← entryRangePremise p boundModels f post).elim goal (implies · goal)
   let close (t : LTerm) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi t)
@@ -1160,7 +1164,7 @@ def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedP
   let (s,condition) := match ← entryRangePremise p s.models f post with
     | none => (s,condition)
     | some domain => (s.enter {origin := .entryRanges,domain},shift 1 condition)
-  let snapshots ← entrySnapshotDomains f post
+  let snapshots ← entrySnapshotDomains p f post
   let s := snapshots.foldl (fun s domain => s.enter {origin := .entrySnapshot,domain}) s
   let condition := shift snapshots.length condition
   let required ← requirementAt p {parameters,bounds} s.models s.evidence post (s.entryInputs.map Prod.snd)

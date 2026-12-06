@@ -50,6 +50,11 @@ private def shape (p : Program) : Ty → Except String (StructShape × List Ty)
       (n,Generics.subst substitution [] t)},arguments)
   | _ => throw "runtime model: this struct type is not represented"
 
+def snapshotFieldType (p : Program) (ty : Ty) (field : Nat) : Except String Ty := do
+  let (record,_) ← shape p ty
+  let some (_,ty) := record.fields[field]? | throw "unknown entry snapshot field"
+  return ty
+
 def integerSnapshot (width : Nat) (signed : Bool) : Term × Term :=
   let domain := c (if signed then "Int" else "Nat")
   let magnitude := if signed then

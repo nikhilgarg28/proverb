@@ -878,7 +878,7 @@ pub fn derive(
         declarations,
     };
     let range = entry_range_premise(Some(program), &d.models, &function.params, post)?;
-    let snapshots = entry_snapshot_domains(&function.params, post)?;
+    let snapshots = entry_snapshot_domains(Some(program), &function.params, post)?;
     let entry_domains = scope
         .domains
         .iter()

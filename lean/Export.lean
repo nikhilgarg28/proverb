@@ -499,6 +499,21 @@ def main (args : List String) : IO UInt32 := do
           ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
       IO.println s!"wrote {count} generated generic certificates to {file}"
       pure 0
+  | ["entry-record-snapshot", n, file] =>
+      let some count := n.toNat? | do IO.eprintln "entry-record-snapshot: the count is not a number"; pure 1
+      Lean.initSearchPath (← Lean.findSysroot)
+      let env ← Lean.importModules #[{module := `Init}] {}
+      let h ← IO.FS.Handle.mk file .write
+      for seed in [0:count] do
+        let (p,expected) := TypedPostconditionLitmus.generatedEntryRecordSnapshot seed
+        let (v,e) := Export.verdict (checkProgram p (some env))
+        if (v == "accept") != expected then
+          IO.eprintln s!"entry-record-snapshot seed {seed} disagrees with its planted expectation"
+          return 1
+        h.putStrLn (Export.jobj [("seed",toString seed),("verdict",Export.jstr v),
+          ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
+      IO.println s!"wrote {count} generated entry record snapshots to {file}"
+      pure 0
   | ["comparison-certificate", n, file] =>
       let some count := n.toNat? | do IO.eprintln "comparison-certificate: the count is not a number"; pure 1
       Lean.initSearchPath (← Lean.findSysroot)

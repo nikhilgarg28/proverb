@@ -13,6 +13,23 @@ pub enum Mode {
     Mut,
 }
 
+/// A zero-based argument or its path of zero-based record fields at entry.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum EntrySnapshotPlace {
+    Parameter(u32),
+    Field(u32, Vec<u32>),
+}
+
+impl EntrySnapshotPlace {
+    pub fn position(&self) -> (u32, &[u32]) {
+        match self {
+            Self::Parameter(parameter) => (*parameter, &[]),
+            Self::Field(parameter, fields) => (*parameter, fields),
+        }
+    }
+}
+
 /// The discriminator is observed before the selected arm can transfer any payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CaseAccess {
@@ -411,10 +428,10 @@ pub struct TypedPostcondition {
     /// Entry parameter positions with selected integer field paths for each variant.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entry_range_variants: Vec<(u32, EnumRangePaths)>,
-    /// Same-type entry argument groups whose snapshots are abstract in the
+    /// Same-type entry place groups whose snapshots are abstract in the
     /// body certificate. The public predicate does not receive these values.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub entry_snapshot_groups: Vec<Vec<u32>>,
+    pub entry_snapshot_groups: Vec<Vec<EntrySnapshotPlace>>,
     /// Call destinations and selected integer paths. An empty path selects the whole result.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub call_result_range_fields: Vec<(String, Vec<Vec<u32>>)>,
