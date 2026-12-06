@@ -352,3 +352,17 @@ requires agreement between the paths of its separate inspection
 dispatch. This work still transfers the existing sealed `Alive`
 permission. The generic token primitives and permission-bearing
 logical aggregates still need compiler support.
+
+### 2026-12-06, generic resource-step calls
+
+A free resource step can instantiate an ordinary generic argument while
+retaining its logical indices. Core checks the instantiated permission
+arguments and includes the selected declaration in its resource-step
+cycle check. Lean and Rust exercise the exact index, rejection of
+runtime targets, and rejection of a recursive erased call. The
+development backend erases the checked call without a dictionary
+entry. Release specializes and checks the step before erasing it.
+
+Source forwarding through an abstract type parameter is tested with
+`Alive`. This path does not yet carry typed pure step operands or
+instantiate a checked `Resource` witness for the primitive token rules.
