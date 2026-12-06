@@ -644,25 +644,26 @@ fn run() -> Result<()> {
     }
     if let Some(target) = target {
         if compiler_main
-            || content_addressed
             || delta_input
-            || cache_dir.is_some()
-            || previous.is_some()
             || check_image.is_some()
             || fallback.is_some()
-            || stats
             || audit_image
         {
             return Err(Box::new(Unsupported(
                 "unsupported clean target link options".into(),
             )));
         }
-        let link = match target.to_str() {
-            Some("aarch64-apple-darwin") => macho_image::link,
-            Some("x86_64-pc-windows-msvc") => pe_image::link,
-            _ => return Err(Box::new(Unsupported("unsupported linker target".into()))),
-        };
-        return clean_target(&paths, &entry, &output.ok_or("missing output")?, link);
+        let cache = cache_dir.as_deref().and_then(cache::Cache::open);
+        return clean_target(
+            &paths,
+            &entry,
+            &output.ok_or("missing output")?,
+            target.to_str().ok_or("invalid target name")?,
+            cache.as_ref(),
+            previous.as_deref(),
+            stats,
+            content_addressed,
+        );
     }
     let startup =
         compiler_main.then_some(include_bytes!(concat!(env!("OUT_DIR"), "/start.o")).as_slice());
@@ -670,16 +671,7 @@ fn run() -> Result<()> {
     let expected = if content_addressed {
         let mut ids = Vec::with_capacity(paths.len() + usize::from(compiler_main));
         ids.extend(startup.map(blake3::hash));
-        for path in &paths {
-            if path.extension().is_none_or(|ext| ext != "o") {
-                return Err("expected a digest-named object".into());
-            }
-            ids.push(blake3::Hash::from_hex(
-                path.file_stem()
-                    .and_then(|s| s.to_str())
-                    .ok_or("invalid object digest")?,
-            )?);
-        }
+        ids.extend(object_ids(&paths)?);
         Some(ids)
     } else {
         None
@@ -840,7 +832,7 @@ fn run() -> Result<()> {
             if let Some(((cache, key), digest)) = receipt.zip(generation.as_ref())
                 && let Err(error) = cache.remember_image(
                     &key,
-                    &cache::Cache::history_key(&key, base_digest.as_ref()),
+                    Some(&cache::Cache::history_key(&key, base_digest.as_ref())),
                     &bytes,
                     digest,
                     tmp.as_file(),
@@ -881,12 +873,37 @@ fn report_publication(publication: &publish::Publication, size: usize) {
     );
 }
 
+fn object_ids(paths: &[PathBuf]) -> Result<Vec<blake3::Hash>> {
+    paths
+        .iter()
+        .map(|path| {
+            if path.extension().is_none_or(|ext| ext != "o") {
+                return Err("expected a digest-named object".into());
+            }
+            let id = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or("invalid object digest")?;
+            Ok(blake3::Hash::from_hex(id)?)
+        })
+        .collect()
+}
+
 fn clean_target(
     paths: &[PathBuf],
     entry: &str,
     output: &Path,
-    link: fn(&[Vec<u8>], &str) -> Result<Vec<u8>>,
+    target: &str,
+    cache: Option<&cache::Cache>,
+    previous: Option<&Path>,
+    stats: bool,
+    content_addressed: bool,
 ) -> Result<()> {
+    let link = match target {
+        "aarch64-apple-darwin" => macho_image::link,
+        "x86_64-pc-windows-msvc" => pe_image::link,
+        _ => return Err(Box::new(Unsupported("unsupported linker target".into()))),
+    };
     if let Ok(out) = output.canonicalize()
         && paths
             .iter()
@@ -894,19 +911,75 @@ fn clean_target(
     {
         return Err("output aliases an input".into());
     }
-    let inputs = paths
-        .iter()
-        .map(fs::read)
-        .collect::<std::io::Result<Vec<_>>>()?;
-    let image = link(&inputs, entry).map_err(|e| Unsupported(e.to_string()))?;
+    let load_inputs = || {
+        paths
+            .iter()
+            .map(fs::read)
+            .collect::<std::io::Result<Vec<_>>>()
+    };
+    let mut loaded = None;
+    let ids = if content_addressed {
+        object_ids(paths)?
+    } else if cache.is_some() {
+        loaded
+            .insert(load_inputs()?)
+            .iter()
+            .map(|b| blake3::hash(b))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    // PE and Mach-O clean placement is deterministic for an ordered input list.
+    // Scope this request separately from ELF, whose layout also depends on lineage.
+    let request = cache.map(|cache| {
+        let mut hash = blake3::Hasher::new_derive_key("Proverb target image request v1");
+        hash.update(target.as_bytes());
+        hash.update(cache.image_key(entry, &ids).as_bytes());
+        (cache, hash.finalize())
+    });
     let mut pending = tempfile::NamedTempFile::new_in(
         output
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new(".")),
     )?;
-    use std::io::Write;
-    pending.write_all(&image)?;
+    if let Some((cache, key)) = &request
+        && let Some((seed, image)) = cache.historical_image(key)
+    {
+        let publication = publish::write_image(pending.as_file_mut(), Some(&seed), &image)?;
+        if stats {
+            eprintln!("reused target executable");
+            if content_addressed {
+                eprintln!("object inputs read: 0");
+            }
+            report_publication(&publication, image.len());
+        }
+        return commit_output(pending, output);
+    }
+    let inputs = match loaded {
+        Some(inputs) => inputs,
+        None => load_inputs()?,
+    };
+    if content_addressed
+        && inputs
+            .iter()
+            .zip(&ids)
+            .any(|(bytes, id)| blake3::hash(bytes) != *id)
+    {
+        return Err("object bytes disagree with requested digest".into());
+    }
+    let image = link(&inputs, entry).map_err(|e| Unsupported(e.to_string()))?;
+    let publication = publish::write_image(pending.as_file_mut(), previous, &image)?;
+    if let Some((cache, key)) = request
+        && let Err(error) =
+            cache.remember_image(&key, None, &image, &blake3::hash(&image), pending.as_file())
+    {
+        eprintln!("executable receipt write: {error}");
+    }
+    if stats {
+        eprintln!("linked target executable");
+        report_publication(&publication, image.len());
+    }
     commit_output(pending, output)
 }
 
@@ -928,6 +1001,87 @@ fn main() -> ExitCode {
             } else {
                 ExitCode::FAILURE
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod target_cache_tests {
+    use super::*;
+    use object::write::{Object, StandardSection, Symbol, SymbolSection};
+
+    #[test]
+    fn exact_requests_work_offline_and_damaged_generations_rebuild() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = cache::Cache::open(&dir.path().join("cache")).unwrap();
+        let output = dir.path().join("out");
+        for (format, arch, target, entry, body) in [
+            (
+                object::BinaryFormat::MachO,
+                object::Architecture::Aarch64,
+                "aarch64-apple-darwin",
+                "_main",
+                &[0xc0, 3, 0x5f, 0xd6][..],
+            ),
+            (
+                object::BinaryFormat::Coff,
+                object::Architecture::X86_64,
+                "x86_64-pc-windows-msvc",
+                "main",
+                &[0xc3][..],
+            ),
+        ] {
+            let mut obj = Object::new(format, arch, object::Endianness::Little);
+            let text = obj.section_id(StandardSection::Text);
+            obj.append_section_data(text, body, 4);
+            obj.add_symbol(Symbol {
+                name: b"main".to_vec(),
+                value: 0,
+                size: 0,
+                kind: object::SymbolKind::Text,
+                scope: object::SymbolScope::Linkage,
+                weak: false,
+                section: SymbolSection::Section(text),
+                flags: object::SymbolFlags::None,
+            });
+            let bytes = obj.write().unwrap();
+            let input = dir.path().join(format!("{}.o", blake3::hash(&bytes)));
+            fs::write(&input, &bytes).unwrap();
+            let render = |name, target| {
+                clean_target(
+                    std::slice::from_ref(&input),
+                    name,
+                    &output,
+                    target,
+                    Some(&cache),
+                    Some(&output),
+                    false,
+                    true,
+                )
+            };
+            render(entry, target).unwrap();
+            let good = fs::read(&output).unwrap();
+            fs::remove_file(&input).unwrap();
+            fs::write(&output, b"damaged public output").unwrap();
+            render(entry, target).unwrap();
+            assert_eq!(fs::read(&output).unwrap(), good);
+            assert!(render("other", target).is_err());
+            let other_target = if format == object::BinaryFormat::Coff {
+                "aarch64-apple-darwin"
+            } else {
+                "x86_64-pc-windows-msvc"
+            };
+            assert!(render(entry, other_target).is_err());
+            let generation = cache
+                .directory()
+                .join(format!("generation-{}", blake3::hash(&good)));
+            fs::write(&generation, b"damaged private output").unwrap();
+            fs::write(&input, b"wrong object content").unwrap();
+            assert!(render(entry, target).is_err());
+            assert_eq!(fs::read(&output).unwrap(), good);
+            fs::write(&input, &bytes).unwrap();
+            render(entry, target).unwrap();
+            assert_eq!(fs::read(&generation).unwrap(), good);
         }
     }
 }

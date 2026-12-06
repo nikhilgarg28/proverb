@@ -79,7 +79,7 @@ impl Cache {
     pub fn remember_image(
         &self,
         key: &blake3::Hash,
-        history: &blake3::Hash,
+        history: Option<&blake3::Hash>,
         image: &[u8],
         digest: &blake3::Hash,
         candidate: &File,
@@ -96,7 +96,7 @@ impl Cache {
             }
             copy.persist(&path)?;
         }
-        for key in [key, history] {
+        for key in std::iter::once(key).chain(history) {
             let mut tmp = tempfile::NamedTempFile::new_in(&self.directory)?;
             tmp.write_all(digest.as_bytes())?;
             tmp.write_all(blake3::keyed_hash(key.as_bytes(), digest.as_bytes()).as_bytes())?;
