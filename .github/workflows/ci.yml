@@ -87,10 +87,17 @@ jobs:
           cargo test --locked --release --manifest-path linker/host/Cargo.toml
           cargo build --locked --release --manifest-path linker/host/Cargo.toml
       - name: Exercise signed builds and tests on Apple Silicon
+        shell: bash
         env:
           PROVERB: ${{ github.workspace }}/compiler/target/debug/proverb
         run: |
-          python3 linker/tests/macho_native.py linker/host/target/release/proverb-link "$PROVERB" --expect-clone
+          python3 linker/tests/macho_native.py linker/host/target/release/proverb-link "$PROVERB" --expect-clone \
+            2>&1 | tee "$RUNNER_TEMP/macho-native-smoke.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.apple_linker_build.outcome == 'success' }}
+        with:
+          name: macho-native-smoke
+          path: ${{ runner.temp }}/macho-native-smoke.log
       - name: Compare identical Cranelift objects with Apple ld
         if: ${{ !cancelled() && steps.apple_linker_build.outcome == 'success' }}
         env:

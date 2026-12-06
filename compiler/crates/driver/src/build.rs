@@ -216,7 +216,7 @@ fn normalized(path: &Path) -> PathBuf {
     }
     out
 }
-fn protect(path: &Path, inputs: &[PathBuf]) -> Result<()> {
+pub(crate) fn protect(path: &Path, inputs: &[PathBuf]) -> Result<()> {
     let target = normalized(path);
     if inputs.iter().any(|p| {
         normalized(p) == target
@@ -1065,7 +1065,7 @@ pub(crate) fn cranelift_objects(
     })
 }
 
-fn save_report(report: &serde_json::Value, path: &Path) -> Result<()> {
+pub(crate) fn save_report(report: &serde_json::Value, path: &Path) -> Result<()> {
     let scratch = Scratch::new(path)?;
     let file = scratch.write(
         "report.json",

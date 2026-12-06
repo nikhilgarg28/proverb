@@ -329,6 +329,7 @@ const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS
   --backend c|cranelift         select code generation for the test runner
 \
   --dev-linker system|auto      use the development linker when supported
+  --timings-json PATH           write a machine-readable timing report
 \
   --release                     use the release profile
 \
@@ -469,11 +470,19 @@ pub fn command(args: &[String]) -> ExitCode {
         }
     };
     let mut timings = Timings::new();
-    let result = run(&options, flags, &mut timings);
-    if options.timings {
+    let mut result = run(&options, flags, &mut timings);
+    if options.timings || options.timings_json.is_some() {
         let mut report = timings.report(&options, matches!(result, Ok(true)), None);
         report["command"] = "test".into();
-        Timings::print(&report);
+        if options.timings {
+            Timings::print(&report);
+        }
+        if result.is_ok()
+            && let Some(path) = &options.timings_json
+            && let Err(err) = crate::build::save_report(&report, path)
+        {
+            result = Err(err);
+        }
     }
     match result {
         Ok(true) => ExitCode::SUCCESS,
@@ -537,6 +546,9 @@ fn run(options: &Options, flags: HarnessOptions, timings: &mut Timings) -> Resul
             let loaded = pipeline::load(&config, timings, &mut inputs, Some(package))?;
             plans.push((loaded, config, directory));
         }
+    }
+    if let Some(path) = &options.timings_json {
+        crate::build::protect(path, &inputs)?;
     }
     let mut checked = Vec::with_capacity(plans.len());
     for (loaded, config, _) in &plans {

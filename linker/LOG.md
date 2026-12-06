@@ -724,3 +724,16 @@ Mach-O relocations with the external bit set use symbol-table indices. The refer
 The first two Apple Silicon CI samples used seven interleaved measurements on the same 25 Cranelift objects. The system-link median was 34.75 ms and 33.86 ms. Proverb clean medians were 7.29 ms and 6.66 ms, seeded medians were 8.79 ms and 10.30 ms, exact restore medians were 7.19 ms and 7.65 ms, and two-object edits took 7.25 ms and 9.79 ms. The edited links patched both modules and matched the full audit. The runs used a three-core macOS 15 runner and a 124 kB object set. They establish a baseline for this fixture. The repository test workloads still fell back on a local symbol reference in those runs, so their end-to-end timings describe the system fallback. [First native run](https://github.com/nikhilgarg28/proverb/actions/runs/47636421980/job/146040544024)
 
 The native test path keeps a predecessor for each test selection and stores its launcher and function-address table alongside digest-addressed Cranelift objects. The compiler can pass newly emitted objects to the linker when a test is edited. The predecessor is a hint, and the link recipe validates the current input order and digests. A missing or corrupted hint uses normal linking. The Mach-O recipe now fingerprints the original four bytes at each relocation site and copies only the text between those sites. A test replays a changed function with a retained object offline, compares the image to a full audit and verifies that a changed relocation instruction is rejected without publishing.
+
+### First passing end-to-end Apple Silicon run
+
+The native smoke test passed signed programs, concurrent publication, a portable C ABI caller, and an LLDB breakpoint that recovered the compiler-generated leaf, its caller and the C entry. The standalone benchmark linked the same 25 objects seven times per mode. Medians were 31.11 ms for Apple ld, 5.88 ms for a clean Proverb link, 9.39 ms when seeding a new cache, 5.40 ms on an exact restore, and 7.26 ms for the two-object edit. Replay patched two objects and matched the full audit. The edited image ran in 2.77 ms from exec to exit, and the Apple ld image ran in 2.86 ms. [Apple Silicon job](https://github.com/nikhilgarg28/proverb/actions/runs/47637963317/job/146045436730)
+
+Five interleaved pairs on each repository workload measured the CLI through test completion. The opt-in policy had zero fallbacks in 20 native link attempts and reused a cached runner on 20 more invocations. Each cell is the opt-in median followed by the system median, in seconds.
+
+| Package | Cold | No edit | One test edited | Focused |
+|---|---:|---:|---:|---:|
+| `linker` | 1.98 / 6.56 | 1.72 / 5.80 | 1.97 / 6.12 | 1.57 / 5.73 |
+| `examples/code-organization` | 1.79 / 5.28 | 1.80 / 5.16 | 1.72 / 5.25 | 1.55 / 5.27 |
+
+The opt-in link stage itself took 6–8 ms. The difference in edit-to-test latency includes driver work, such as avoiding system toolchain discovery on the opt-in path. Both cached no-edit runners skipped linking. Treat these hosted-runner numbers as evidence for the two measured workloads. The default remains the system linker while the unsupported-input surface and other Apple Silicon installations gain coverage.
