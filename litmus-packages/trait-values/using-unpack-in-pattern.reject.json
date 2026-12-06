@@ -1,0 +1,19 @@
+{
+  "question": "Is an unpack scope rejected inside a `using` pattern of several scopes?",
+  "spec": [
+    "ops.using",
+    "gen.dyn.unpack"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nfn both(x: &dyn<S: Show> Box<S>, y: &dyn<S: Show> Box<S>) -> u32 {\n    using (a, b) = (x.unpack<A>(), y.unpack<B>());\n    a.show() + b.show()\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "an unpack scope is entered by its own `using`"
+  }
+}

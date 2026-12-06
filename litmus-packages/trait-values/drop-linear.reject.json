@@ -9,7 +9,7 @@
     "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nfn lose(d: dyn<S: Show + ?Discard> Box<S>) {}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   },
   "error": {
     "path": "app/main.prvb",

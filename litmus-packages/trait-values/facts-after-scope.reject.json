@@ -6,10 +6,10 @@
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Gauge {\n    logic fn level(s: Self) -> Nat;\n    fn read(&self) -> (n: u32) gives(@(n === Self::level(self)));\n}\n\nfn twice(g: &dyn<S: Gauge> Box<S>) -> (a: u32, c: u32) gives(@(a === c)) {\n    let (a, c) = { using b = g.unpack<T>(); (b.read(), b.read()) };\n    (a, c)\n}\n"
+    "app/main.prvb": "trait Gauge {\n    logic fn level(m: ModelOf<Self>) -> Nat;\n    fn read(&self) -> (n: u32) gives(@(n === Self::level(self)));\n}\n\nfn twice(g: &dyn<S: Gauge> Box<S>) -> (a: u32, c: u32) gives(@(a === c)) {\n    let (a, c) = { using b = g.unpack<T>(); (b.read(), b.read()) };\n    (a, c)\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   },
   "error": {
     "path": "app/main.prvb",

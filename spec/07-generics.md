@@ -162,9 +162,8 @@ r[gen.no-dyn]
 There are no trait values: no dynamic dispatch through a trait.
 
 *Proposed revision under RFC 0012, not accepted:* A trait is not a type.
-Trait values are the values of trait value types
-([gen.dyn.type](23-trait-values.md)), and a trait is dispatched on at run
-time only by unpacking one.
+The trait values are the values of trait value types
+([gen.dyn.type](23-trait-values.md)).
 
 ## Compilation of generics
 

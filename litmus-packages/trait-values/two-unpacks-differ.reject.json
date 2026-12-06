@@ -9,7 +9,7 @@
     "app/main.prvb": "trait Same { fn same(&self, other: &Self) -> bool; }\n\nfn bad(d: &dyn<S: Same> Box<S>) -> bool {\n    using a = d.unpack<A>();\n    using b = d.unpack<B>();\n    a.same(&*b)\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   },
   "error": {
     "path": "app/main.prvb",
