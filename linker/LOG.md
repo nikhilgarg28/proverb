@@ -404,3 +404,11 @@ Runner reuse resolves the selected executable before fingerprinting it. A regula
 Native test selections now point at the linker's digest-named executable. The driver hashes the image before restoring it. An absent or damaged image triggers the usual link path, including after off-path collection. The collector removes checksummed request receipts that point to generations it evicted while keeping placement metadata available for already published executables.
 
 Seven Linux replays of each repository workload kept 90,624 bytes of linker images after one test edit in the linker package and 33,184 bytes in code organization. Each cache contained a cold and an edited generation and zero bytes of duplicate driver test executables. The median edited run took 56.54 and 27.73 ms respectively. Focused runs reused the existing image for all samples.
+
+## Binary frontend snapshots
+
+Whole frontend snapshots use a versioned MessagePack format. The encoder keeps field names because core declarations omit some optional fields. The decoder requires one complete record after validating the blob digest. The existing clean-build oracle and corruption test still check recovery. The parser, runner metadata and public core files retain their existing formats.
+
+Nine interleaved runs per codec built a 32-module package with 16 functions per module, repeated the build, changed one body and restored it. The first snapshot shrank from 320,977 to 214,467 bytes. Median unchanged snapshot read and decode dropped from 3.50 to 2.55 ms. Median measured compiler time was 20.09 versus 18.23 ms unchanged, 49.39 versus 46.56 ms for the body edit, and 24.40 versus 23.76 ms on undo. Cold builds measured 104.42 versus 107.33 ms. The 1.25× body-edit target remains open.
+
+The first Apple Silicon executable written by this linker passed strict codesign verification and returned 42 on the native runner in [CI run 47605523015](https://github.com/nikhilgarg28/proverb/actions/runs/47605523015). The later fixture that combines cross-object relocations, loader rebases and LLDB stack walking is awaiting its native runner.

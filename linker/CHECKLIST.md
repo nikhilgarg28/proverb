@@ -37,6 +37,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [ ] W12: canonicalize resolved binders and references, retain semantically relevant names, transfer identities for unambiguous exact-content renames/moves, and expose hidden identity symbols alongside readable names. Test ambiguity, changed bodies, private and external names and module moves.
 - [x] W10 extension: measure undo, branches, renames and moves alongside store size and recomputation counts in the benchmark history.
 - [x] Store lowered bodies and structural match-proof paths in a binary module archive, compare decoded lowerings structurally in the warm oracle, and open independent module archives concurrently.
+- [x] Store whole frontend snapshots in a versioned binary format. Verify clean equivalence and corrupted-cache recovery, and measure encoding size and warm decode time against JSON.
 - [ ] W4/W5: derive downstream revisions without rebuilding, decode on demand, use per-module binary archives, and erase and prepare per item. Measure the 1.25× single-body/no-edit target.
 - [x] W6: expose codegen verification, retain it in CI, differential tests and release, and qualify the development default. Retain runtime IR verification until per-item erasure has qualified.
 - [x] Prove sorted-extent bounds and pairwise disjointness, equal-width slot alignment, empty-page reclassification and bounded byte-patch framing in Lean. Compare the native snapshot reader and compiled Proverb predicate against 400 model cases.
@@ -76,6 +77,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Place Mach-O initialized data in a writable, non-executable segment. Emit dyld rebases for ordinary aligned absolute pointers and audit their sites and values before publication.
 - [x] Link ARM64 compact-unwind rows for frameless leaves and ordinary FP/LR frames. Compare instruction-address lookups with ld64.lld and exercise gaps, page boundaries and overlaps.
 - [x] Reuse exact Mach-O and PE requests across edits and undo, publish into a fresh inode, and reject corrupt private generations. Exercise digest-addressed hits with both formats’ objects offline.
+- [x] Verify the first cross-linked signed Mach-O image with codesign and execute it on Apple Silicon.
 - [ ] Target qualification: Mach-O arm64 unwind/fixups/veneers and PE/COFF relocations, unwind and executable sharing. Test overlapping generations on each OS.
 - [x] Measure opt-in native binary edits against clean system-linked executions, record attempted links and fallback reasons separately for binaries and tests, and verify whole-image reuse rejects changed bytes or entry points.
 - [x] Stream exact generation restores through a bounded buffer, authenticating the candidate during copy or after clone. Measure both a small runnable workload and a large image.

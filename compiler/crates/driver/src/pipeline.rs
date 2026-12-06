@@ -490,9 +490,8 @@ fn load_impl(
                 .map(|m| module_identity(std_route.as_bytes(), &m.logical_path)),
         );
         if let (Some(key), Some(target_cache)) = (frontend_key, &cache) {
-            let remembered: Option<Frontend> = timings.lookup("frontend-cache-read", || {
-                target_cache.read_keyed("frontend.json", key)
-            });
+            let remembered: Option<Frontend> =
+                timings.lookup("frontend-cache-read", || target_cache.read_frontend(key));
             if let Some((program, locations, tests)) = remembered
                 && let Some(locations) = source_locations(&sources, &parsed, locations)
             {
@@ -702,11 +701,7 @@ fn load_impl(
             .map(|l| (&l.name, l.file, l.declaration))
             .collect();
         timings.measure("frontend-cache-write", || {
-            cache.write_keyed(
-                "frontend.json",
-                key,
-                &(&elaborated.program, origins, &tests),
-            );
+            cache.write_frontend(key, &(&elaborated.program, origins, &tests));
         });
     }
     let files = resolved

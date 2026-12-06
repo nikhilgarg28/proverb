@@ -226,7 +226,7 @@ impl TargetCache {
 
     fn state_store(&self, stage: &str) -> (&Path, &Digest) {
         match stage {
-            "frontend.json" | "test-discovery" => {
+            "frontend-msgpack-v1" | "test-discovery" => {
                 (&self.frontend_directory, &self.frontend_context)
             }
             "core-check" | "source-core-check" => (&self.checker_directory, &self.checker_context),
@@ -254,6 +254,20 @@ impl TargetCache {
             .0
             .join("blobs")
             .join(digest.to_hex().as_str())
+    }
+
+    pub fn read_frontend<T: DeserializeOwned>(&self, key: Digest) -> Option<T> {
+        let bytes = self.read_keyed_bytes("frontend-msgpack-v1", key)?;
+        let cursor = std::io::Cursor::new(&bytes);
+        let mut decoder = rmp_serde::Deserializer::new(cursor);
+        let value = serde::Deserialize::deserialize(&mut decoder).ok()?;
+        (decoder.position() == bytes.len() as u64).then_some(value)
+    }
+
+    pub fn write_frontend(&self, key: Digest, value: &impl Serialize) {
+        if let Ok(bytes) = rmp_serde::to_vec_named(value) {
+            self.write_keyed_bytes("frontend-msgpack-v1", key, &bytes);
+        }
     }
 
     pub fn read_keyed<T: DeserializeOwned>(&self, stage: &str, key: Digest) -> Option<T> {
