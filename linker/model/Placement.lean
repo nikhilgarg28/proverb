@@ -39,6 +39,34 @@ theorem disjoint {limit cursor : Nat} {xs : List Extent}
     simp only [validate, Bool.and_eq_true, decide_eq_true_eq] at ok
     exact .cons (fun b mem => (bounds ok.2 b mem).1) (ih ok.2)
 
+-- The snapshot reader accepts exactly the three ELF protection classes.
+-- Placement lookup uses the class requested by the current input section.
+structure ArenaRow where
+  flags : Nat
+  owner : Nat
+  extent : Extent
+
+def reusable (r : ArenaRow) (flags owner size alignment : Nat) : Bool :=
+  decide (4 ≤ r.flags ∧ r.flags ≤ 6 ∧ r.flags = flags ∧ r.owner = owner ∧
+    0 < size ∧ size ≤ r.extent.capacity ∧ 0 < alignment ∧ r.extent.start % alignment = 0)
+
+theorem reuse_matches_request {r : ArenaRow} {flags owner size alignment : Nat}
+    (ok : reusable r flags owner size alignment = true) :
+    (flags = 4 ∨ flags = 5 ∨ flags = 6) ∧ r.owner = owner ∧ r.flags = flags ∧
+      size ≤ r.extent.capacity ∧ r.extent.start % alignment = 0 := by
+  simp only [reusable, decide_eq_true_eq] at ok
+  obtain ⟨lo, hi, cls, sameOwner, _, capacity, _, aligned⟩ := ok
+  exact ⟨by omega, sameOwner, cls, capacity, aligned⟩
+
+def arenaBase (flags : Nat) : Nat := 4096 + (flags - 4) * 268435456
+
+theorem distinct_arenas_disjoint {a b : ArenaRow}
+    (first : 4 ≤ a.flags) (order : a.flags < b.flags)
+    (bounded : a.extent.stop ≤ 268435456) :
+    arenaBase a.flags + a.extent.stop ≤ arenaBase b.flags + b.extent.start := by
+  unfold arenaBase
+  omega
+
 -- A page has equal-sized slots. The positive class width is shared by all
 -- live allocations until the last one is released.
 def slot (width index : Nat) : Extent := ⟨index * width, width⟩

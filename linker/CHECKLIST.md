@@ -28,12 +28,13 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [ ] W4/W5: derive downstream revisions without rebuilding, decode on demand, use per-module binary archives, and erase and prepare per item. Measure the 1.25× single-body/no-edit target.
 - [x] W6: expose codegen verification, retain it in CI, differential tests and release, and qualify the development default. Retain runtime IR verification until per-item erasure has qualified.
 - [x] Prove sorted-extent bounds and pairwise disjointness, equal-width slot alignment, empty-page reclassification and bounded byte-patch framing in Lean. Compare the native snapshot reader and compiled Proverb predicate against 400 model cases.
-- [ ] ELF storage: prove disjoint ownership, reclassification, alignment, bounded plan framing and safe reconstruction of permissions from serialized state. Mutate stale slots and overlapping placements.
+- [x] ELF storage: prove disjoint ownership, reclassification, alignment, bounded plan framing and safe reconstruction of permissions from serialized state. Mutate stale slots and overlapping placements.
 - [x] Force code and data moves with 24 independent referrers and validate receipt counts and execution.
 - [x] Preserve unchanged module virtual extents on growth, reuse holes, reject corrupt placement and independently audit earlier stub generations after the set of canonical symbols changes.
 - [x] Index actual ELF relocation targets by referring module and bind module receipts to the selected addresses. A declared but unused data symbol stays reusable after the definition moves.
 - [x] Reclaim obsolete stub slots when their history fills the reservation. Fail over when the current live set exceeds capacity. Exercise both thresholds.
 - [x] Interrupt a link after candidate creation, then race six publishers against repeated execs and audit the winning image. Exercise a section larger than 1 MiB.
+- [x] Add and remove the only incoming call to a canonical function in an unchanged object. Check reuse, independent audit and execution of all three generations.
 - [ ] ELF warm link: deterministic persistent section placement, indexed reverse dependencies, versioned generation-bound metadata, crash/concurrency tests, large sections and stub overflow. Force high-fanout code/data moves and reachability changes.
 - [x] Independently check ELF section file mappings, canonical reference placement, fixed header fields and padding. Reject mutations to the header, a page gap and the unused tail of a forwarding stub.
 - [ ] Compiler handoff: deterministic object index and compiler delta input. Compare each path byte-for-byte from the same base. Complete verifier mutation coverage of synthesized bytes, permissions and missing dependencies.

@@ -356,22 +356,31 @@ def audit_stub_generations(linker, work):
     directory = work / "stub-lineage"
     directory.mkdir()
     cache = directory / "cache"
+    # Both definitions exist in every generation. Only the importing object
+    # changes, making a previously unreferenced canonical function reachable.
+    provider = directory / "provider.o"
+    asm = directory / "provider.s"
+    asm.write_text(".text\n" + "".join(
+        f".globl {name}\n.type {name},@function\n{name}: add ${value},%edi\nret\n"
+        for name, value in (("pv_dev_61", 3), ("pv_dev_62", 7))))
+    run("as", "-o", provider, asm)
     generations = []
-    for index, names in enumerate([["pv_dev_62"], ["pv_dev_61", "pv_dev_62"]]):
+    for index, names in enumerate([["pv_dev_62"], ["pv_dev_61", "pv_dev_62"], ["pv_dev_61"]]):
         asm = directory / f"{index}.s"
         obj = asm.with_suffix(".o")
         exe = directory / f"image-{index}"
         calls = "".join(f"call {name}\n" for name in names)
-        defs = "".join(f".globl {name}\n.type {name},@function\n{name}: ret\n" for name in names)
-        asm.write_text(".globl _start\n_start:\n" + calls +
-                       "xor %edi,%edi\nmov $60,%eax\nsyscall\n" + defs)
+        asm.write_text(".globl _start\n_start:\nxor %edi,%edi\n" + calls + "mov $60,%eax\nsyscall\n")
         run("as", "-o", obj, asm)
         previous = ["--previous", generations[-1][0]] if generations else []
-        run(linker, "--audit", "--cache-dir", cache, *previous, "-o", exe, obj)
+        linked = run(linker, "--stats", "--audit", "--cache-dir", cache, *previous, "-o", exe,
+                     obj, provider, capture_output=True)
+        if previous:
+            assert b"reused 1 of 2" in linked.stderr, linked.stderr
         generations.append((exe, obj))
-    for exe, obj in generations:
-        run(linker, "--cache-dir", cache, "--check-image", exe, obj)
-        run(exe)
+    for (exe, obj), expected in zip(generations, [7, 10, 3], strict=True):
+        run(linker, "--cache-dir", cache, "--check-image", exe, obj, provider)
+        assert subprocess.run([exe]).returncode == expected
     # A changed byte beyond the five-byte jump must fail the independent
     # verifier even though execution of the stub never reaches it.
     exe, obj = generations[0]
@@ -379,7 +388,7 @@ def audit_stub_generations(linker, work):
     damaged[-1] ^= 1
     candidate = directory / "stub-tail"
     candidate.write_bytes(damaged)
-    result = subprocess.run([linker, "--check-image", candidate, obj], capture_output=True)
+    result = subprocess.run([linker, "--check-image", candidate, obj, provider], capture_output=True)
     assert result.returncode and b"padding" in result.stderr, result.stderr
 
 

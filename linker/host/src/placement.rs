@@ -214,6 +214,25 @@ mod tests {
     }
 
     #[test]
+    fn stale_permission_and_owner_cannot_satisfy_an_extent_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let generation = blake3::hash(b"stale ownership");
+        let old = Extent {
+            start: PAGE,
+            capacity: 16,
+        };
+        let key = (5, [1; 32]);
+        for stale in [(4, key.1), (5, [2; 32]), (7, key.1)] {
+            save(dir.path(), &generation, &Plan::from([(stale, old)])).unwrap();
+            let loaded = load(dir.path(), &generation);
+            assert_eq!(loaded.is_some(), stale.0 != 7);
+            let plan = allocate(&[(key, 16, 16)], &loaded.unwrap_or_default()).unwrap();
+            assert_eq!(plan.len(), 1);
+            assert_eq!(plan[&key].start, 0);
+        }
+    }
+
+    #[test]
     fn decoder_agrees_with_lean_on_extent_pairs() {
         let expected = include_str!("../../model/extent-pairs.txt").trim();
         let dir = tempfile::tempdir().unwrap();

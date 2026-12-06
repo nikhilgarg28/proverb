@@ -137,3 +137,9 @@ An exhausted forwarding table now compacts its historical order when the active 
 ## Executing during publication
 
 Racing six linkers against repeated executions of the same output exposed ETXTBSY on Linux. The final rename made the new inode visible while the publisher still held a writable descriptor. The publisher now closes that descriptor before rename. The regression also interrupts a platform fallback after temporary output creation, confirms the old generation survives, validates the winner against its object, and restores the first image byte-for-byte. Both inputs have a text section larger than 1 MiB. Three consecutive runs passed after the fix.
+
+## Extent ownership and reachability
+
+The Lean placement model now proves that a reused row has the requested owner, capacity, alignment and ELF protection class, and that in-bounds extents from different permission arenas cannot overlap. This complements the within-arena proof and bounded byte writer. The host mutation test supplies checksummed snapshots from the wrong owner or class and checks that they confer no placement; a write-execute tag is rejected during decode. These are properties of the placement model, with differential and mutation tests at the Rust decoder boundary. OS mapping and filesystem publication are outside the proof.
+
+The reachability fixture now changes only the importer across three generations. An unchanged provider acquires a first caller for one function and loses the last caller for another. Its module bytes hit on both edits. Each generation passes an independent byte audit and executes with a distinct observable result.
