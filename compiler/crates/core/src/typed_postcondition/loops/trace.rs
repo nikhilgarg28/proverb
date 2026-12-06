@@ -916,6 +916,7 @@ pub fn derive(
         selections: &post.call_result_snapshots,
         fields: &post.call_result_snapshot_fields,
         variants: &post.call_result_snapshot_variants,
+        finals: &post.call_final_snapshots,
         carriers: &carriers,
         depth: 0,
     };

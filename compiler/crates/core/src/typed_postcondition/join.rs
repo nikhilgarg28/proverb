@@ -1305,6 +1305,7 @@ impl FlowState {
                     origin,
                     Origin::CallFinal(_)
                         | Origin::CallResult(_)
+                        | Origin::CallFinalSnapshot(_)
                         | Origin::CallSnapshot(_)
                         | Origin::CallFieldSnapshot(..)
                         | Origin::CallVariantSnapshot(..)

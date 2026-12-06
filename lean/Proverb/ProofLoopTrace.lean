@@ -163,8 +163,8 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
           domain := out.domain} : Binder)
         let facts : List Binder := step.guarantee.toList.map fun domain =>
           ⟨.ordinary (.callGuarantee path),domain⟩
-        let snapshots : List Binder := step.snapshots.map fun (variant,fields,domain) =>
-          ⟨.ordinary (TypedPostcondition.callSnapshotOrigin path name variant fields),domain⟩
+        let snapshots : List Binder := step.snapshots.map fun (output,domain) =>
+          ⟨.ordinary (TypedPostcondition.callSnapshotOrigin path output),domain⟩
         let binders := outputBinders ++ facts ++ snapshots
         let n := binders.length
         let report ← after step.state (telescope ++ binders) (inputs.map (shift n)) (shift n post) (shiftFrames n frames)

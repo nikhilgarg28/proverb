@@ -158,6 +158,14 @@ impl Derivation<'_> {
         if let Some(fact) = guarantee {
             binders.push((control::Origin::CallGuarantee, fact));
         }
+        for &(place, ty) in &outputs[..final_count] {
+            if let Some(&group) = CallOutputRanges::select(self.call_snapshots.finals, place) {
+                let domain = self
+                    .call_snapshots
+                    .domain(group, ty, Mode::Mut, binders.len())?;
+                binders.push((control::Origin::CallFinalSnapshot(place.to_owned()), domain));
+            }
+        }
         if let Some(&group) = CallOutputRanges::select(self.call_snapshots.selections, destination)
         {
             let domain =

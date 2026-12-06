@@ -1590,6 +1590,12 @@ fn entry_snapshots(
     let selections = &post.call_result_snapshots;
     let fields = &post.call_result_snapshot_fields;
     let variants = &post.call_result_snapshot_variants;
+    let finals = &post.call_final_snapshots;
+    if finals.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+        return Err(
+            "typed postcondition: mutable call snapshot places must be strictly increasing".into(),
+        );
+    }
     if selections.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
         return Err(
             "typed postcondition: call snapshot destinations must be strictly increasing".into(),
@@ -1611,6 +1617,7 @@ fn entry_snapshots(
     }
     let groups = selections
         .iter()
+        .chain(finals)
         .map(|(_, group)| group)
         .chain(
             fields
@@ -1704,7 +1711,11 @@ fn entry_snapshots(
             };
             domains.push(domain);
         }
-        if !selections.is_empty() || !fields.is_empty() || !variants.is_empty() {
+        if !selections.is_empty()
+            || !fields.is_empty()
+            || !variants.is_empty()
+            || !finals.is_empty()
+        {
             carriers.push((group_type.expect("nonempty group"), position));
         }
     }
@@ -1724,6 +1735,7 @@ struct CallSnapshots<'a> {
     selections: &'a [(String, u32)],
     fields: &'a [(String, crate::CallSnapshotPaths)],
     variants: &'a [(String, crate::CallVariantSnapshotPaths)],
+    finals: &'a [(String, u32)],
     carriers: &'a [SnapshotCarrier],
     depth: usize,
 }
@@ -1738,10 +1750,12 @@ impl CallSnapshots<'_> {
 
     fn domain(self, group: u32, output: &Ty, mode: Mode, bound: usize) -> Result<Term> {
         let (ty, index) = &self.carriers[group as usize];
-        if mode != Mode::Val || output != ty {
-            return Err(
-                "typed postcondition: call snapshot has the wrong result type or mode".into(),
-            );
+        if output != ty || mode == Mode::Shr {
+            return Err(match mode {
+                Mode::Mut => "typed postcondition: a mutable call snapshot has the wrong type",
+                _ => "typed postcondition: call snapshot has the wrong result type or mode",
+            }
+            .into());
         }
         let index = u32::try_from(index + self.depth + bound)
             .map_err(|_| "typed postcondition: call snapshot binder overflow")?;
@@ -1889,6 +1903,7 @@ fn obligation_scoped(
         selections: &post.call_result_snapshots,
         fields: &post.call_result_snapshot_fields,
         variants: &post.call_result_snapshot_variants,
+        finals: &post.call_final_snapshots,
         carriers: &carriers,
         depth: 0,
     };
@@ -2054,6 +2069,7 @@ pub(crate) fn discharge_evidence(
         call_result_snapshots: post.call_result_snapshots.clone(),
         call_result_snapshot_fields: post.call_result_snapshot_fields.clone(),
         call_result_snapshot_variants: post.call_result_snapshot_variants.clone(),
+        call_final_snapshots: post.call_final_snapshots.clone(),
         call_result_range_fields: post.call_result_range_fields.clone(),
         call_result_range_variants: post.call_result_range_variants.clone(),
         call_final_range_fields: post.call_final_range_fields.clone(),

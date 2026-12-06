@@ -479,6 +479,30 @@ fn generic_enum_call_snapshots_follow_actual_constructor_payloads() {
 }
 
 #[test]
+fn abstract_mutable_call_finals_are_distinct_from_entry_siblings_and_return() {
+    let source = include_str!("abstract-mutable-final-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    for unrelated in ["before", "other", "old_first"] {
+        let wrong = source.replace(
+            "prove(snap!(a) === after);",
+            &format!("prove(snap!(a) === {unrelated});"),
+        );
+        let (_, diagnostics) = elaborate(&wrong);
+        assert!(diagnostics.contains("P0312"), "{unrelated}: {diagnostics}");
+    }
+
+    let wrong = source.replace(
+        "prove(snap!(old) === returned);",
+        "prove(snap!(old) === image);",
+    );
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
 fn typed_trait_body_proofs_leave_an_absent_contract_absent() {
     let source = include_str!("private-trait-body-snapshot.prvb");
     let (checked, diagnostics) = elaborate(source);

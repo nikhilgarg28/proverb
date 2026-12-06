@@ -1,0 +1,65 @@
+#[derive(!Discard)]
+struct Ticket { seat: u32 }
+struct Previous<T: ?Discard> { first: T, second: T }
+
+fn replace_both<T: ?Discard>(first: &mut T, second: &mut T, x: T, y: T) -> Previous<T> {
+    let old_first = first;
+    first = x;
+    let old_second = second;
+    second = y;
+    Previous { first: old_first, second: old_second }
+}
+
+fn capture<T: ?Discard>(a: &mut T, b: &mut T, x: T, y: T) -> Previous<T> {
+    let before = snap!(a);
+    let old = replace_both(&mut b, &mut a, x, y);
+    let after = snap!(a);
+    let other = snap!(b);
+    let old_first = snap!(old.first);
+    prove(snap!(a) === after);
+    prove(snap!(b) === other);
+    prove(snap!(old.first) === old_first);
+    old
+}
+
+enum Replaced<T> { Old(T), Empty }
+
+fn replace<T: Copy>(out: &mut T, value: T) -> Replaced<T> {
+    let old = out;
+    out = value;
+    Replaced::Old(old)
+}
+
+fn repeat<T: Copy>(first: T, second: T) -> T {
+    let mut slot = first;
+    let mut again = true;
+    let mut last = false;
+    while again {
+        let result = replace(&mut slot, second);
+        let image = snap!(slot);
+        prove(snap!(slot) === image);
+        match result {
+            Replaced::Old(old) => {
+                let returned = snap!(old);
+                prove(snap!(old) === returned);
+            },
+            Replaced::Empty => {},
+        };
+        again = !last;
+        last = true;
+    }
+    slot
+}
+
+
+fn main() -> u32 {
+    let mut first = Ticket { seat: 7 };
+    let mut second = Ticket { seat: 8 };
+    let old = capture(&mut first, &mut second, Ticket { seat: 40 }, Ticket { seat: 2 });
+    let Previous { first: x, second: y } = old;
+    let Ticket { seat: old_second } = x;
+    let Ticket { seat: old_first } = y;
+    let Ticket { seat: a } = first;
+    let Ticket { seat: b } = second;
+    if a == 2 && b == 40 && old_first == 7 && old_second == 8 { repeat(7u32, 42u32) } else { 0 }
+}

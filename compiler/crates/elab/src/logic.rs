@@ -2937,6 +2937,7 @@ fn postcondition(
             call_result_snapshots: vec![],
             call_result_snapshot_fields: vec![],
             call_result_snapshot_variants: vec![],
+            call_final_snapshots: vec![],
             requirement,
             proof_arguments: None,
             evidence,

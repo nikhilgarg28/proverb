@@ -288,6 +288,7 @@ fn typed_certificates_require_the_typed_source_policy() {
         call_result_snapshots: vec![],
         call_result_snapshot_fields: vec![],
         call_result_snapshot_variants: vec![],
+        call_final_snapshots: vec![],
         call_result_range_fields: vec![],
         call_result_range_variants: vec![],
         call_final_range_fields: vec![],

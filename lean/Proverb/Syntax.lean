@@ -885,7 +885,7 @@ structure TypedPostcondition where
   /-- Each group selects entry arguments or record fields of one type. A
   body certificate quantifies over a snapshot type and values for those places. -/
   entrySnapshotGroups : List (List EntrySnapshotPlace) := []
-  /-- Result types whose private snapshot carriers follow the entry groups. -/
+  /-- Call output types whose private snapshot carriers follow the entry groups. -/
   callResultSnapshotTypes : List Ty := []
   /-- Owned call destinations and their private snapshot carrier positions. -/
   callResultSnapshots : List (String × Nat) := []
@@ -893,6 +893,8 @@ structure TypedPostcondition where
   callResultSnapshotFields : List (String × List (List Nat × Nat)) := []
   /-- Selected variants and payload paths at owned call destinations. -/
   callResultSnapshotVariants : List (String × List (Nat × List (List Nat × Nat))) := []
+  /-- Whole mutable arguments and their private snapshot carrier positions. -/
+  callFinalSnapshots : List (String × Nat) := []
   /-- A call destination and its selected integer paths. The empty path selects the whole result. -/
   callResultRangeFields : List (String × List (List Nat)) := []
   /-- A call destination and the selected integer field paths for each returned variant. -/

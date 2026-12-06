@@ -1544,3 +1544,13 @@ payloads bound by a match, including after moving the result. Tests
 exercise both variants, a fieldless variant, a linear payload and a stale
 snapshot from an earlier call. Nested enum payloads, abstract mutable
 call finals and public snapshot contracts remain open.
+
+A call now supplies a new private snapshot for a whole mutable argument of
+abstract type. Both Core checkers select these arguments in mutable formal
+order, even when the caller lists its locals in another order. The return
+and each mutable final have separate witnesses. A source client replaces
+two linear tickets and captures their finals alongside fields of the
+returned record. The checker rejects reuse of the entry, the other final,
+or a returned field to prove the selected final. Abstract aggregate
+mutable finals, projected mutable arguments, and public abstract snapshot
+contracts still need support.

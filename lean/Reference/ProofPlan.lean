@@ -224,7 +224,7 @@ private def proofArguments (j : Json) : Except String ProofArguments := do
   fields j ["models","evidence"]
   return {models := ← items ty j "models",evidence := ← items application j "evidence"}
 private def postcondition (j : Json) : Except String Proverb.TypedPostcondition := do
-  fields j ["models","evidence","condition","proof","body_only","proof_arguments","requirement","entry_range_parameters","entry_range_fields","entry_range_variants","entry_snapshot_groups","call_result_snapshot_types","call_result_snapshots","call_result_snapshot_fields","call_result_snapshot_variants","call_result_range_fields","call_result_range_variants","call_final_range_fields","call_final_range_variants"]
+  fields j ["models","evidence","condition","proof","body_only","proof_arguments","requirement","entry_range_parameters","entry_range_fields","entry_range_variants","entry_snapshot_groups","call_result_snapshot_types","call_result_snapshots","call_result_snapshot_fields","call_result_snapshot_variants","call_final_snapshots","call_result_range_fields","call_result_range_variants","call_final_range_fields","call_final_range_variants"]
   return {
     models := ← items ty j "models"
     evidence := ← items application j "evidence"
@@ -239,6 +239,7 @@ private def postcondition (j : Json) : Except String Proverb.TypedPostcondition 
     callResultSnapshots := ← items fromJson? j "call_result_snapshots"
     callResultSnapshotFields := ← items fromJson? j "call_result_snapshot_fields"
     callResultSnapshotVariants := ← items fromJson? j "call_result_snapshot_variants"
+    callFinalSnapshots := ← items fromJson? j "call_final_snapshots"
     entryRangeVariants := ← items fromJson? j "entry_range_variants"
     callResultRangeFields := ← items fromJson? j "call_result_range_fields"
     callResultRangeVariants := ← items fromJson? j "call_result_range_variants"

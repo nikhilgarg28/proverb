@@ -88,10 +88,12 @@ impl Paths {
                 || !post.entry_range_variants.is_empty()
         });
         let snapshot_count = f.typed_postcondition.as_ref().map_or(0, |post| {
-            post.entry_snapshot_groups
-                .iter()
-                .map(|group| 1 + group.len())
-                .sum()
+            post.call_result_snapshot_types.len()
+                + post
+                    .entry_snapshot_groups
+                    .iter()
+                    .map(|group| 1 + group.len())
+                    .sum::<usize>()
         });
         let parameter_end = entry_count - usize::from(has_entry_ranges) - snapshot_count;
         s.binders.iter().map(|b|{
@@ -104,6 +106,7 @@ impl Paths {
                 Origin::Entry(i)=>{let p=&f.params[*i-(parameter_end-f.params.len())];json!({"kind":"parameter","name":p.name,"type":p.ty})},
                 Origin::CallFinal(name)=>json!({"kind":"callFinal","path":path()?,"name":name,"type":self.types.get(name).ok_or("trace comparison: missing call result type")?}),
                 Origin::CallResult(name)=>json!({"kind":"callResult","path":path()?,"name":name,"type":self.types.get(name).ok_or("trace comparison: missing call result type")?}),
+                Origin::CallFinalSnapshot(name)=>json!({"kind":"callFinalSnapshot","path":path()?,"name":name}),
                 Origin::CallSnapshot(name)=>json!({"kind":"callSnapshot","path":path()?,"name":name}),
                 Origin::CallFieldSnapshot(name,_,fields)=>json!({"kind":"callFieldSnapshot","path":path()?,"name":name,"fields":fields}),
                 Origin::CallVariantSnapshot(name,_,variant,fields)=>json!({"kind":"callVariantSnapshot","path":path()?,"name":name,"variant":variant,"fields":fields}),

@@ -450,6 +450,9 @@ pub struct TypedPostcondition {
     /// Selected constructor payloads of owned call results.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub call_result_snapshot_variants: Vec<(String, CallVariantSnapshotPaths)>,
+    /// Whole mutable actuals and their private snapshot carrier positions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_final_snapshots: Vec<(String, u32)>,
     /// Call destinations and selected integer paths. An empty path selects the whole result.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub call_result_range_fields: Vec<(String, Vec<Vec<u32>>)>,

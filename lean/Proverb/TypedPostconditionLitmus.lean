@@ -1097,6 +1097,57 @@ private def callVariantSnapshotTests : List Test :=
     let (prog,accept) := generatedCallVariantSnapshot fault
     {name,rule := "logic.capture",accept,prog,run := if accept then some (.returned "42") else none}
 
+private def mutableCallSnapshot (fault : Nat) (reverse : Bool) : Program :=
+  let ty := Ty.param "T"
+  let parameters : List TypeParameter := [{name := "T"}]
+  let overwrite : GenericFnDecl := {parameters,definition := {
+    name := "overwrite",ret := .unit,
+    params := [⟨"first",.mut,ty⟩,⟨"second",.mut,ty⟩,⟨"x",.val,ty⟩,⟨"y",.val,ty⟩],
+    body := some (blk [
+      .drop (.loc "first"),.assign (.loc "first") (.use (mv "x")),
+      .drop (.loc "second"),.assign (.loc "second") (.use (mv "y")),
+      .ret .unit []])}}
+  let carrier : LTerm := .bound 6
+  let chosen : LTerm := .bound (if reverse then 0 else 1)
+  let expected : LTerm := if fault == 1 then .bound (if reverse then 1 else 0)
+    else if fault == 2 then .bound 5 else chosen
+  let assertion := .letE (recursiveEq carrier chosen expected) (recursiveRefl carrier chosen) (c "True.intro")
+  let domains := [.sort 1,.bound 0,.bound 1,.bound 2,.bound 3,.sort 1,.bound 0,
+    .bound 6,.bound 7,.constant "PUnit" [1],.bound 4,.bound 5]
+  let first := if reverse then "b" else "a"
+  let second := if reverse then "a" else "b"
+  let checked : GenericFnDecl := {parameters,definition := {
+    name := "inspectFinal",ret := ty,
+    params := [⟨"a",.val,ty⟩,⟨"b",.val,ty⟩,⟨"x",.val,ty⟩,⟨"y",.val,ty⟩],
+    body := some (blk [
+      letv "unit" .unit (.instance (.function "overwrite" [ty] [])
+        [.mut (.loc first),.mut (.loc second),.val (mv "x"),.val (mv "y")] [] []),
+      .drop (.loc "b"),.ret (mv "a") []]),
+    typedPostcondition := some {
+      models := [ty],entrySnapshotGroups := [[⟨0,[],none⟩]], bodyOnly := true
+      callFinalSnapshots := [("a",if fault == 3 then 1 else 0),(if fault == 4 then "unit" else "b",0)],
+      condition := ([.sort 1,.bound 0,.bound 1,.bound 2,.bound 3,.bound 4] : List LTerm).foldr
+        ProofKernel.Term.lam (c "True"),
+      proof := domains.foldr ProofKernel.Term.lam assertion}}}
+  let main := mainFn u32 [
+    letv "result" u32 (.instance (.function "inspectFinal" [u32] [])
+      [.val (.nat 7),.val (.nat 9),.val (.nat 12),.val (.nat 42)] [] []),
+    .ret (mv "result") []]
+  {genericFns := [overwrite,checked],fns := if fault == 0 then [main] else []}
+
+def generatedMutableCallSnapshot (seed : Nat) : Program × Bool :=
+  let fault := seed % 5
+  (mutableCallSnapshot fault (seed / 5 % 2 == 0),fault == 0)
+
+private def mutableCallSnapshotTests : List Test :=
+  ["mutable call snapshots follow the actual whole arguments",
+   "one mutable final snapshot cannot certify another",
+   "a mutable final snapshot does not reuse the entry snapshot",
+   "a mutable final snapshot requires an existing carrier",
+   "a call return cannot substitute for a mutable final snapshot"].zipIdx |>.map fun (name,fault) =>
+    let (prog,accept) := generatedMutableCallSnapshot fault
+    {name,rule := "logic.capture",accept,prog,run := if accept then some (.returned "42") else none}
+
 private def constructedAbstractSnapshotTests : List Test :=
   let parameter := Ty.param "T"
   let row := Ty.apply "SnapshotRow" [parameter] []
@@ -1162,7 +1213,7 @@ private def constructedAbstractSnapshotTests : List Test :=
         accept := false,prog := {declarations with genericFns := [inspect wrongTag]}}
     ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ entryRecordSnapshotTests ++ entryEnumSnapshotTests ++ matchedEntrySnapshotTests ++ callSnapshotTests ++ callFieldSnapshotTests ++ callVariantSnapshotTests ++ constructedAbstractSnapshotTests ++ [
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ entryRecordSnapshotTests ++ entryEnumSnapshotTests ++ matchedEntrySnapshotTests ++ callSnapshotTests ++ callFieldSnapshotTests ++ callVariantSnapshotTests ++ mutableCallSnapshotTests ++ constructedAbstractSnapshotTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

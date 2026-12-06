@@ -62,6 +62,7 @@ private def ordinaryOrigin (origin : TypedPostcondition.BinderOrigin) : Json :=
       [("path",path site),("name",toJson name),("fields",toJson fields)]
   | .callVariantSnapshot site name variant fields => tagged "callVariantSnapshot"
       [("path",path site),("name",toJson name),("variant",toJson variant),("fields",toJson fields)]
+  | .callFinalSnapshot site name => tagged "callFinalSnapshot" [("path",path site),("name",toJson name)]
   | .callGuarantee site => tagged "callGuarantee" [("path",path site)]
   | .comparisonResult site name => tagged "comparisonResult" [("path",path site),("name",.str name)]
   | .comparisonFacts site => tagged "comparisonFacts" [("path",path site)]

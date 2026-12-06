@@ -229,6 +229,7 @@ def fnDecl (f : FnDecl) : String := jobj ([
     (if p.callResultSnapshots.isEmpty then [] else [("call_result_snapshots",(Lean.toJson p.callResultSnapshots).compress)]) ++
     (if p.callResultSnapshotFields.isEmpty then [] else [("call_result_snapshot_fields",(Lean.toJson p.callResultSnapshotFields).compress)]) ++
     (if p.callResultSnapshotVariants.isEmpty then [] else [("call_result_snapshot_variants",(Lean.toJson p.callResultSnapshotVariants).compress)]) ++
+    (if p.callFinalSnapshots.isEmpty then [] else [("call_final_snapshots",(Lean.toJson p.callFinalSnapshots).compress)]) ++
     (if p.entryRangeVariants.isEmpty then [] else [("entry_range_variants",(Lean.toJson p.entryRangeVariants).compress)]) ++
     (if p.callResultRangeFields.isEmpty then [] else [("call_result_range_fields",(Lean.toJson p.callResultRangeFields).compress)]) ++
     (if p.callResultRangeVariants.isEmpty then [] else [("call_result_range_variants",(Lean.toJson p.callResultRangeVariants).compress)]) ++
@@ -532,6 +533,8 @@ def main (args : List String) : IO UInt32 := do
       exportEntrySnapshots "call-field-snapshot" n file TypedPostconditionLitmus.generatedCallFieldSnapshot
   | ["call-variant-snapshot", n, file] =>
       exportEntrySnapshots "call-variant-snapshot" n file TypedPostconditionLitmus.generatedCallVariantSnapshot
+  | ["mutable-call-snapshot", n, file] =>
+      exportEntrySnapshots "mutable-call-snapshot" n file TypedPostconditionLitmus.generatedMutableCallSnapshot
   | ["comparison-certificate", n, file] =>
       let some count := n.toNat? | do IO.eprintln "comparison-certificate: the count is not a number"; pure 1
       Lean.initSearchPath (← Lean.findSysroot)

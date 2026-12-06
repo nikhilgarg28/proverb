@@ -80,6 +80,7 @@ fn later_branches_compose_every_predecessor_without_losing_old_captures() {
         call_result_snapshots: vec![],
         call_result_snapshot_fields: vec![],
         call_result_snapshot_variants: vec![],
+        call_final_snapshots: vec![],
         call_result_range_fields: vec![],
         call_result_range_variants: vec![],
         call_final_range_fields: vec![],

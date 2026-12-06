@@ -125,16 +125,28 @@ fn select_call_snapshots(
     program: &proverb_core::Program,
     post: &mut proverb_core::TypedPostcondition,
 ) {
-    use proverb_core::{Place, RVal, Stmt};
-    let mut types = crate::HashMap::default();
+    use proverb_core::{Arg, Place, RVal, Stmt};
+    let mut types = function
+        .params
+        .iter()
+        .map(|p| (p.name.as_str(), &p.ty))
+        .collect::<crate::HashMap<_, _>>();
     let mut destinations = std::collections::BTreeSet::new();
+    let mut finals = std::collections::BTreeSet::new();
     for statement in runtime::body_statements(function) {
         match statement {
             Stmt::Var(name, ty) if has_abstract_payload(ty) => {
                 types.insert(name.as_str(), ty);
             }
-            Stmt::Assign(Place::Loc(name), RVal::Call(..) | RVal::Instance(..)) => {
+            Stmt::Assign(
+                Place::Loc(name),
+                RVal::Call(_, args, ..) | RVal::Instance(_, args, ..),
+            ) => {
                 destinations.insert(name.as_str());
+                finals.extend(args.iter().filter_map(|arg| match arg {
+                    Arg::Mut(Place::Loc(name)) => Some(name.as_str()),
+                    _ => None,
+                }));
             }
             _ => {}
         }
@@ -144,6 +156,7 @@ fn select_call_snapshots(
     post.call_result_snapshots.clear();
     post.call_result_snapshot_fields.clear();
     post.call_result_snapshot_variants.clear();
+    post.call_final_snapshots.clear();
     let mut group_for = |parameter: &str| {
         let receiver @ Receiver::Local(declaration) = receivers.get(parameter)? else {
             return None;
@@ -168,6 +181,13 @@ fn select_call_snapshots(
             });
         Some(group as u32)
     };
+    for name in finals {
+        if let Some(Ty::Param(parameter)) = types.get(name)
+            && let Some(group) = group_for(parameter)
+        {
+            post.call_final_snapshots.push((name.to_owned(), group));
+        }
+    }
     for name in destinations {
         let Some(&ty) = types.get(name) else { continue };
         if let Ty::Param(parameter) = ty {
@@ -636,31 +656,38 @@ impl Context<'_> {
         let mut fields = Vec::new();
         let mut variants = crate::HashMap::<usize, EnumSnapshots>::default();
         for (snapshot, binder) in state.binders.iter().enumerate() {
-            let destination = match &binder.origin {
+            let (destination, mutable_final) = match &binder.origin {
+                Origin::CallFinalSnapshot(name) => (name, true),
                 Origin::CallSnapshot(name)
                 | Origin::CallFieldSnapshot(name, ..)
-                | Origin::CallVariantSnapshot(name, ..) => name,
+                | Origin::CallVariantSnapshot(name, ..) => (name, false),
                 _ => continue,
             };
-            // The result and snapshot belong to one actual call transition.
-            // Model equality or repeated writes to a destination cannot pair them.
+            // Pair the witness with the matching raw output in this call.
+            // A mutable argument and the return may use the same local.
             let previous = state.binders[..snapshot]
                 .iter()
                 .enumerate()
                 .rev()
-                .find(|(_, prior)| {
-                    !matches!(
-                        prior.origin,
-                        Origin::CallGuarantee
-                            | Origin::CallSnapshot(_)
-                            | Origin::CallFieldSnapshot(..)
-                            | Origin::CallVariantSnapshot(..)
-                    )
+                .take_while(|(_, prior)| {
+                    prior.path == binder.path
+                        && matches!(
+                            prior.origin,
+                            Origin::CallFinal(_)
+                                | Origin::CallResult(_)
+                                | Origin::CallGuarantee
+                                | Origin::CallFinalSnapshot(_)
+                                | Origin::CallSnapshot(_)
+                                | Origin::CallFieldSnapshot(..)
+                                | Origin::CallVariantSnapshot(..)
+                        )
+                })
+                .find(|(_, prior)| match &prior.origin {
+                    Origin::CallFinal(name) => mutable_final && name == destination,
+                    Origin::CallResult(name) => !mutable_final && name == destination,
+                    _ => false,
                 });
-            if let Some((result, prior)) = previous
-                && prior.path == binder.path
-                && matches!(&prior.origin, Origin::CallResult(name) if name == destination)
-            {
+            if let Some((result, _)) = previous {
                 match &binder.origin {
                     Origin::CallVariantSnapshot(_, ty, variant, path) => {
                         let Some(carrier) = guarded_snapshot_carrier(&binder.domain, snapshot)

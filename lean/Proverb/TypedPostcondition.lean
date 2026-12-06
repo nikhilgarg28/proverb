@@ -423,6 +423,7 @@ structure CallRanges where
   deriving BEq, Inhabited
 
 structure CallSnapshot where
+  mutableFinal : Bool := false
   variant : Option Nat := none
   fields : List Nat
   ty : Ty
@@ -430,6 +431,11 @@ structure CallSnapshot where
   deriving BEq, Repr, Inhabited
 
 abbrev CallSnapshots := List (String × CallSnapshot)
+
+inductive SnapshotOutput where
+  | mutableFinal (name : String)
+  | result (name : String) (variant : Option Nat) (fields : List Nat)
+  deriving BEq, Repr, Inhabited
 
 def shiftCallSnapshots (n : Nat) (snapshots : CallSnapshots) : CallSnapshots :=
   snapshots.map fun (name,snapshot) => (name,{snapshot with carrier := shift n snapshot.carrier})
@@ -465,19 +471,28 @@ private def snapshotPlaceType (p : Program) (root : Ty) (variant : Option Nat) (
 /-- The independent result snapshots follow the ordinary outputs and facts.
     Each path must select the carrier type in the callee's physical result. -/
 def callSnapshotDomains (program : Program) (models : Models) (snapshots : CallSnapshots)
-    (destination : String) (callee : FnDecl) (outputs facts : Nat) :
-    Except String (List (Option Nat × List Nat × LTerm)) := do
-  let selected := snapshots.filterMap fun (name,snapshot) => if name == destination then some snapshot else none
-  selected.zipIdx.mapM fun (snapshot,index) => do
+    (destination : String) (callee : FnDecl) (outputs : List CallOutput) (facts : Nat) :
+    Except String (List (SnapshotOutput × LTerm)) := do
+  let mut finals : List (SnapshotOutput × LTerm) := []
+  for output in outputs.dropLast do
+    if let some (_,snapshot) := snapshots.find? (fun (name,s) => name == output.place && s.mutableFinal) then
+      unless output.ty == snapshot.ty do throw "typed postcondition: a mutable call snapshot has the wrong type"
+      let domain := shift (outputs.length + facts + finals.length) snapshot.carrier
+      finals := finals ++ [(SnapshotOutput.mutableFinal output.place,domain)]
+  let selected := snapshots.filterMap fun (name,snapshot) =>
+    if name == destination && !snapshot.mutableFinal then some snapshot else none
+  let results ← selected.zipIdx.mapM fun (snapshot,index) => do
     let ty ← snapshotPlaceType program callee.ret snapshot.variant snapshot.fields
     unless callee.retMode == .val && ty == snapshot.ty do
       throw "typed postcondition: call snapshot has the wrong result type or mode"
-    let bound := outputs + facts + index
+    let aboveResult := facts + finals.length + index
+    let bound := outputs.length + aboveResult
     let carrier := shift bound snapshot.carrier
     let domain ← match snapshot.variant with
       | none => pure carrier
-      | some tag => enumSnapshotDomain program (shiftModels bound models) callee.ret tag (.bound (facts+index)) carrier
-    return (snapshot.variant,snapshot.fields,domain)
+      | some tag => enumSnapshotDomain program (shiftModels bound models) callee.ret tag (.bound aboveResult) carrier
+    return (SnapshotOutput.result destination snapshot.variant snapshot.fields,domain)
+  return finals ++ results
 
 private structure BodyContract where
   finalNames : List String
@@ -626,8 +641,8 @@ private partial def body (holds : HoldModels) (contract : BodyContract) (p : Pro
       (out.place,some (ProofKernel.Term.bound 0))::(shiftLocals ls).filter (fun q => q.1 != out.place)) locals
     let bind (goal : LTerm) := outputs.foldr (fun out g => ProofKernel.Term.pi out.domain g) goal
     let fact ← callFacts p context models evidence contract.ranges callee arguments outputs
-    let snapshots ← callSnapshotDomains p models holds.snapshots x callee n fact.toList.length
-    let extra := fact.toList ++ snapshots.map (·.2.2)
+    let snapshots ← callSnapshotDomains p models holds.snapshots x callee outputs fact.toList.length
+    let extra := fact.toList ++ snapshots.map Prod.snd
     let count := n + extra.length
     let goal ← body (holds.lift count) contract p context (shiftModels count models) (shiftEvidence count evidence)
       types (next.map fun (name,v) => (name,v.map (shift extra.length)))
@@ -808,6 +823,9 @@ def entrySnapshots (p : Program) (models : Models) (f : FnDecl)
   let destinations := post.callResultSnapshots.map Prod.fst
   unless destinations == destinations.mergeSort && destinations == destinations.eraseDups do
     throw "typed postcondition: call snapshot destinations must be strictly increasing"
+  let finals := post.callFinalSnapshots.map Prod.fst
+  unless finals == finals.mergeSort && finals == finals.eraseDups do
+    throw "typed postcondition: mutable call snapshot places must be strictly increasing"
   let fieldDestinations := post.callResultSnapshotFields.map Prod.fst
   unless fieldDestinations == fieldDestinations.mergeSort && fieldDestinations == fieldDestinations.eraseDups do
     throw "typed postcondition: call field snapshot destinations must be strictly increasing"
@@ -825,14 +843,18 @@ def entrySnapshots (p : Program) (models : Models) (f : FnDecl)
     unless !positions.isEmpty && positions == positions.mergeSort && positions == positions.eraseDups do
       throw "typed postcondition: call snapshot variants must be strictly increasing"
     for (_,paths) in variants do validatePaths paths
-  let selections : List (String × Option Nat × List Nat × Nat) :=
-    (post.callResultSnapshots.map fun (name,group) => (name,none,[],group)) ++
-    (post.callResultSnapshotFields.flatMap fun (name,fields) => fields.map fun (path,group) => (name,none,path,group)) ++
+  let selections : List (SnapshotOutput × Nat) :=
+    (post.callFinalSnapshots.map fun (name,group) => (.mutableFinal name,group)) ++
+    (post.callResultSnapshots.map fun (name,group) => (.result name none [],group)) ++
+    (post.callResultSnapshotFields.flatMap fun (name,fields) => fields.map fun (path,group) => (.result name none path,group)) ++
     (post.callResultSnapshotVariants.flatMap fun (name,variants) =>
-      variants.flatMap fun (variant,fields) => fields.map fun (path,group) => (name,some variant,path,group))
-  let results ← selections.mapM fun (destination,variant,fields,group) => do
+      variants.flatMap fun (variant,fields) => fields.map fun (path,group) => (.result name (some variant) path,group))
+  let results ← selections.mapM fun (output,group) => do
     let some (ty,position) := carriers[group]? | throw "typed postcondition: unknown call snapshot group"
-    return (destination,{variant,fields,ty,carrier := .bound (domains.length - 1 - position)})
+    let carrier : LTerm := .bound (domains.length - 1 - position)
+    return match output with
+    | .mutableFinal name => (name,{mutableFinal := true,fields := [],ty,carrier})
+    | .result name variant fields => (name,{variant,fields,ty,carrier})
   return ⟨domains,results⟩
 
 def entrySnapshotDomains (p : Program) (models : Models) (f : FnDecl)
@@ -938,6 +960,7 @@ inductive BinderOrigin where
   | callSnapshot (site : StatementPath) (name : String)
   | callFieldSnapshot (site : StatementPath) (name : String) (fields : List Nat)
   | callVariantSnapshot (site : StatementPath) (name : String) (variant : Nat) (fields : List Nat)
+  | callFinalSnapshot (site : StatementPath) (name : String)
   | entryRequirement
   | entryRanges
   | callGuarantee (site : StatementPath)
@@ -951,11 +974,11 @@ inductive BinderOrigin where
   | sourceJoinValue (site : Nat) (name : String)
   deriving BEq, Repr, Inhabited
 
-def callSnapshotOrigin (site : StatementPath) (name : String) (variant : Option Nat)
-    (fields : List Nat) : BinderOrigin :=
-  match variant with
-  | some tag => .callVariantSnapshot site name tag fields
-  | none => if fields.isEmpty then .callSnapshot site name else .callFieldSnapshot site name fields
+def callSnapshotOrigin (site : StatementPath) : SnapshotOutput → BinderOrigin
+  | .mutableFinal name => .callFinalSnapshot site name
+  | .result name (some tag) fields => .callVariantSnapshot site name tag fields
+  | .result name none fields =>
+    if fields.isEmpty then .callSnapshot site name else .callFieldSnapshot site name fields
 structure PlanBinder where
   origin : BinderOrigin
   /-- This type is scoped over the preceding telescope prefix. -/
@@ -1160,9 +1183,9 @@ private partial def planBody (contract : BodyContract) (control : Bool) (p : Pro
         let next := (outputs.zip binders).foldl (fun state (out,binder) =>
           (state.enter binder).assign out.place (some (.bound 0))) consumed
         let fact ← callFacts p context s.models s.evidence contract.ranges callee arguments outputs
-        let snapshots ← callSnapshotDomains p s.models s.snapshots x callee outputs.length fact.toList.length
+        let snapshots ← callSnapshotDomains p s.models s.snapshots x callee outputs fact.toList.length
         let extra : List PlanBinder := (fact.toList.map fun domain => ⟨.callGuarantee path,domain⟩) ++
-          (snapshots.map fun (variant,fields,domain) => ⟨callSnapshotOrigin path x variant fields,domain⟩)
+          (snapshots.map fun (output,domain) => ⟨callSnapshotOrigin path output,domain⟩)
         let tail ← after (extra.foldl PointState.enter next) (shift (outputs.length + extra.length) post)
         let continuation := (binders ++ extra).foldr Plan.intro tail
         let required ← if fact.isSome then callRequirement p context s.models s.evidence callee arguments else pure none
