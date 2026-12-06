@@ -69,11 +69,9 @@ impl Cache {
         hash.finalize()
     }
 
-    pub fn historical_image(&self, key: &blake3::Hash) -> Option<(PathBuf, Vec<u8>)> {
+    pub fn historical_image(&self, key: &blake3::Hash) -> Option<(File, blake3::Hash)> {
         let digest = self.image_digest(key)?;
-        let path = self.generation(&digest);
-        let bytes = fs::read(&path).ok()?;
-        (blake3::hash(&bytes) == digest).then_some((path, bytes))
+        Some((File::open(self.generation(&digest)).ok()?, digest))
     }
 
     pub fn remember_image(

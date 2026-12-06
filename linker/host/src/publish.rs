@@ -2,7 +2,7 @@
 //! filesystem can write the complete candidate directly.
 use std::{
     fs::File,
-    io::{self, Write},
+    io::{self, Read, Seek, Write},
     os::unix::fs::FileExt,
     path::Path,
 };
@@ -30,6 +30,47 @@ pub fn write_image(
         cloned: false,
         written: bytes.len(),
     })
+}
+
+/// Restore and authenticate an exact generation into a fresh private file.
+/// A mismatching or unreadable generation leaves an empty candidate for a clean link.
+pub fn restore_image(
+    new: &mut File,
+    mut source: File,
+    expected: blake3::Hash,
+) -> io::Result<Option<(Publication, usize)>> {
+    let cloned = rustix::fs::ioctl_ficlone(&*new, &source).is_ok();
+    let mut hash = blake3::Hasher::new();
+    let mut total = 0usize;
+    let mut buffer = [0u8; 32768];
+    loop {
+        let input = if cloned { &mut *new } else { &mut source };
+        let count = match input.read(&mut buffer) {
+            Ok(0) => {
+                if hash.finalize() == expected {
+                    return Ok(Some((
+                        Publication {
+                            cloned,
+                            written: if cloned { 0 } else { total },
+                        },
+                        total,
+                    )));
+                }
+                break;
+            }
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        hash.update(&buffer[..count]);
+        if !cloned {
+            new.write_all(&buffer[..count])?;
+        }
+        total += count;
+    }
+    new.set_len(0)?;
+    new.rewind()?;
+    Ok(None)
 }
 
 const PATCH_PAGE: usize = 4096;

@@ -72,4 +72,5 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Reuse exact Mach-O and PE requests across edits and undo, publish into a fresh inode, and reject corrupt private generations. Exercise digest-addressed hits with both formats’ objects offline.
 - [ ] Target qualification: Mach-O arm64 unwind/fixups/veneers and PE/COFF relocations, unwind and executable sharing. Test overlapping generations on each OS.
 - [x] Measure opt-in native binary edits against clean system-linked executions, record attempted links and fallback reasons separately for binaries and tests, and verify whole-image reuse rejects changed bytes or entry points.
+- [x] Stream exact generation restores through a bounded buffer, authenticating the candidate during copy or after clone. Measure both a small runnable workload and a large image.
 - [ ] Driver policy and qualification: time clean/incremental/platform paths, copy vs clone, startup, teardown, bytes and disk usage on growing applications, branch switches, proof-only edits and filtered tests. Log fallback rate and reasons. Tune selection with hysteresis and promote defaults only on qualifying targets.

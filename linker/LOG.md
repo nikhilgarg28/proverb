@@ -352,3 +352,9 @@ The native macOS job now launches the cross-linked fixture under LLDB. It breaks
 ## Reusing complete Mach-O and PE generations
 
 The Linux host now shares the private generation store and publication code across all three output formats. Mach-O and PE clean layouts are deterministic, so each receipt binds the linker identity, target, entry and ordered object digests independently of the previous image. A private image must match its digest before reuse. A content-addressed hit opens zero objects. Tests remove the objects, damage the public and private images separately, change the entry and target, and replace an input with bytes that disagree with its name. They check output integrity and recovery for both formats. A changed request still invokes the clean target writer; incremental relocation on an edit remains open.
+
+## Streaming exact-generation restores
+
+A historical hit opens the generation once. On filesystems that clone, the host hashes the fresh clone. On other filesystems it hashes each 32 KiB chunk as it writes it. A damaged generation resets the private candidate before retrying the ordinary link. This removes a full-image allocation from the historical restore path.
+
+On Linux, 23 interleaved samples restoring an 8 MiB PE fixture from a digest-addressed request with its object offline took 8.42 ms median before and 6.29 ms after. The 19,557-byte BLAKE3 workload took 1.13 ms before and 1.23 ms after for a historical restore (17 samples each, separate runs). Each BLAKE3 executable returned the expected digest. The observed gain was confined to the large-image fixture.

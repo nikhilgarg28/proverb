@@ -777,26 +777,23 @@ fn run() -> Result<()> {
             .as_ref()
             .filter(|digest| cache.matches_image(&key, digest))
             .and(base.as_deref());
-        let historical = if current.is_none() {
+        let restored = if let Some(bytes) = current {
+            let published = publish::write_image(tmp.as_file_mut(), previous.as_deref(), bytes)?;
+            Some((published, bytes.len()))
+        } else if let Some((source, digest)) =
             cache.historical_image(&cache::Cache::history_key(&key, base_digest.as_ref()))
+        {
+            publish::restore_image(tmp.as_file_mut(), source, digest)?
         } else {
             None
         };
-        let retained = current
-            .map(|bytes| (previous.as_deref(), bytes))
-            .or_else(|| {
-                historical
-                    .as_ref()
-                    .map(|(path, bytes)| (Some(path.as_path()), bytes.as_slice()))
-            });
-        if let Some((seed, bytes)) = retained {
-            let publication = publish::write_image(tmp.as_file_mut(), seed, bytes)?;
+        if let Some((publication, size)) = restored {
             if stats {
                 eprintln!("reused audited executable");
                 if content_addressed {
                     eprintln!("object inputs read: 0");
                 }
-                report_publication(&publication, bytes.len());
+                report_publication(&publication, size);
             }
             return commit_output(tmp, &out);
         }
@@ -944,15 +941,16 @@ fn clean_target(
             .unwrap_or(Path::new(".")),
     )?;
     if let Some((cache, key)) = &request
-        && let Some((seed, image)) = cache.historical_image(key)
+        && let Some((source, digest)) = cache.historical_image(key)
+        && let Some((publication, size)) =
+            publish::restore_image(pending.as_file_mut(), source, digest)?
     {
-        let publication = publish::write_image(pending.as_file_mut(), Some(&seed), &image)?;
         if stats {
             eprintln!("reused target executable");
             if content_addressed {
                 eprintln!("object inputs read: 0");
             }
-            report_publication(&publication, image.len());
+            report_publication(&publication, size);
         }
         return commit_output(pending, output);
     }
