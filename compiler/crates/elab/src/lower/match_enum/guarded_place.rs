@@ -227,6 +227,13 @@ impl<'a> Lw<'a> {
             Kind::Int(ty) => self.integer_operand(ty, "0".into()),
             Kind::Bool => Operand::Bool(false),
             Kind::Char => Operand::Char(0),
+            Kind::Float(width @ (32 | 64)) => {
+                let int = if width == 32 { IntTy::U32 } else { IntTy::U64 };
+                return Some(RVal::Unary(
+                    proverb_core::UnaryOp::FloatFromBits,
+                    self.integer_operand(int, "0".into()),
+                ));
+            }
             Kind::Tuple(types) if self.tys.list_empty(types) => Operand::Unit,
             _ => return None,
         }))

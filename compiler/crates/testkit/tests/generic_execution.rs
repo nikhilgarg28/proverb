@@ -2115,3 +2115,8 @@ fn same_variant_fallback_binds_its_own_proof_after_a_failed_guard() {
         "../../elab/tests/named-guard-fallthrough.prvb"
     ));
 }
+
+#[test]
+fn a_guard_keeps_the_sign_bits_of_its_private_float_copies() {
+    assert_source_returns_42(include_str!("../../elab/tests/float-guard-copy.prvb"));
+}

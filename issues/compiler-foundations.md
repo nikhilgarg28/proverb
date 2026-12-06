@@ -1190,3 +1190,8 @@ separate source scopes and describe the payload visible on each path.
 A proof in an ordinary arm for a disjoint tag can still hit P0301
 because that body is emitted in both dispatches, and proof replay
 requires a single location for each written proof.
+
+Floating-point guard copies now use the same private storage. The initial
+value is built from zero bits at the exact source width. The successful
+arm observes the negative-zero bits the guard wrote, and the failure and
+different-variant paths observe the original positive values.

@@ -141,9 +141,19 @@ private def larg (j : Json) : Except String LArg := do
   | ("Shr",v) => return .shr (← v.getStr?)
   | ("Mut",v) => return .mut (← v.getStr?)
   | _ => throw "invalid: unknown logical argument"
+private def unary (j : Json) : Except String UnaryOp := do
+  match ← j.getStr? with
+  | "CharCode" => return .charCode
+  | "CharFrom" => return .charFrom
+  | "FloatFromBits" => return .floatFromBits
+  | "FloatToBits" => return .floatToBits
+  | _ => throw "invalid: unknown unary operation"
 private def rval (j : Json) : Except String RVal := do
   match ← tag j with
   | ("Use",v) => return .use (← operand v)
+  | ("Unary",v) =>
+    let a ← args v 2
+    return .unary (← unary a[0]!) (← operand a[1]!)
   | ("Array",v) => return .array (← list operand v)
   | ("EmptyArray",v) => return .emptyArray (← ty v)
   | ("ArrayRepeat",v) => let a ← args v 2; return .arrayRepeat (← operand a[0]!) (← a[1]!.getNat?)
