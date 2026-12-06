@@ -825,13 +825,28 @@ pub(crate) fn function(
     let ret_span = f.ret_span.unwrap_or(f.name_span);
     let ret = lw.core_ty(f.ret, ret_span)?;
     let intrinsic = names.lifetime_bindings.get(&id).copied();
-    if f.ret_mode != Mode::Val && !intrinsic.is_some_and(|i| i.lifetime_accessor().is_some()) {
-        return Err(ny(
-            ret_span,
-            "returned by a mode",
-            "an accessor, a function that returns by `&` or `&mut`",
-        ));
-    }
+    let projected =
+        if f.ret_mode != Mode::Val && !intrinsic.is_some_and(|i| i.lifetime_accessor().is_some()) {
+            let unsupported = || {
+                ny(
+                    ret_span,
+                    "returned by a mode",
+                    "an accessor, a function that returns by `&` or `&mut`",
+                )
+            };
+            if !Lw::shared_projection_signature(f)
+                || typed_contract
+                || decl.child(K::Needs).is_some()
+                || decl.child(K::Gives).is_some()
+                || matches!(ret, CTy::Slice(_) | CTy::Str)
+            {
+                return Err(unsupported());
+            }
+            let block = decl.child(K::Block).ok_or_else(unsupported)?;
+            Some(lw.shared_projection_body(block, ret_span)?)
+        } else {
+            None
+        };
     // what the function needs and gives, as propositions over its
     // parameters and its result
     let mut needs_p = Vec::new();
@@ -869,7 +884,9 @@ pub(crate) fn function(
     if block.is_none() && f.trait_owner.is_none() && trusted.is_none() {
         return Err(ny(f.name_span, "no body", "a function with no body"));
     }
-    if let Some(block) = block {
+    if let Some(projection) = projected {
+        lw.emit(projection);
+    } else if let Some(block) = block {
         let unit = matches!(ret, CTy::Unit);
         let value = if lw.proof_root.is_some() {
             lw.block_return(block)?;
@@ -1298,6 +1315,11 @@ impl<'a> Lw<'a> {
             return Err(ny(pat.span(), "here", "an alias with a pattern"));
         }
         let inner = first_expr(init).ok_or_else(|| ny(init.span(), "here", "this alias"))?;
+        if self.ordinary_projection(inner) && init.child(K::Mut).is_none() {
+            let name = name_tok.text(self.text);
+            let core = self.declare(name_tok.index(), name);
+            return self.hold_projection(inner, core, name.to_owned());
+        }
         if let Some((_, result_mode)) = self.reference_accessor(inner) {
             let requested = if init.child(K::Mut).is_some() {
                 Mode::Mut
@@ -1430,6 +1452,136 @@ impl<'a> Lw<'a> {
             temporary: false,
             guard_binding: false,
         });
+    }
+
+    fn shared_projection_signature(f: &FnSig) -> bool {
+        if f.ret_mode != Mode::Shr || !f.generics.is_empty() || f.trait_owner.is_some() {
+            return false;
+        }
+        let modes = f
+            .receiver
+            .map(|(mode, _)| mode)
+            .into_iter()
+            .chain(f.params.iter().map(|p| p.mode));
+        modes.clone().all(|m| m != Mode::Mut) && modes.filter(|m| *m == Mode::Shr).count() == 1
+    }
+
+    fn shared_projection_body(&mut self, expr: Node<'a>, at: Span) -> R<Stmt> {
+        let unsupported = || {
+            ny(
+                at,
+                "returned by a mode",
+                "an accessor, a function that returns by `&` or `&mut`",
+            )
+        };
+        match expr.kind() {
+            K::Block => {
+                let mut statements = expr.children().filter(|n| !n.is_token());
+                let stmt = statements
+                    .next()
+                    .filter(|s| s.kind() == K::ExprStmt)
+                    .ok_or_else(unsupported)?;
+                let value = first_expr(stmt).ok_or_else(unsupported)?;
+                if statements.next().is_some()
+                    || (stmt.child(K::Semi).is_some() && value.kind() != K::ReturnExpr)
+                {
+                    return Err(unsupported());
+                }
+                self.shared_projection_body(value, at)
+            }
+            K::RefExpr | K::ParenExpr | K::ReturnExpr => {
+                self.shared_projection_body(first_expr(expr).ok_or_else(unsupported)?, at)
+            }
+            K::IfExpr => {
+                let (test, yes, Some(no)) = expr.conditional_parts().ok_or_else(unsupported)?
+                else {
+                    return Err(unsupported());
+                };
+                if !matches!(test.kind(), K::PathExpr | K::Lit) {
+                    return Err(unsupported());
+                }
+                Ok(Stmt::Ite(
+                    self.operand(test)?,
+                    Box::new(self.shared_projection_body(yes, at)?),
+                    Box::new(self.shared_projection_body(no, at)?),
+                ))
+            }
+            K::PathExpr | K::FieldExpr => {
+                if expr.kind() == K::FieldExpr
+                    && !first_expr(expr).is_some_and(|e| e.kind() == K::PathExpr)
+                {
+                    return Err(unsupported());
+                }
+                let place = self.place(expr)?;
+                if !matches!(&place, Place::Loc(x) | Place::Field(x, _) if self.shared.contains(x))
+                {
+                    return Err(unsupported());
+                }
+                Ok(Stmt::ReturnPlace(place, vec![]))
+            }
+            _ => Err(unsupported()),
+        }
+    }
+
+    fn ordinary_projection(&self, e: Node<'_>) -> bool {
+        self.body.calls.get(&e.index()).is_some_and(|call| {
+            let signature = &self.checked.sigs.fns[call.function.0 as usize];
+            Self::shared_projection_signature(signature)
+                && self
+                    .resolved
+                    .world
+                    .file(signature.file)
+                    .parsed
+                    .tree
+                    .node(signature.node)
+                    .child(K::Block)
+                    .is_some()
+                && !self
+                    .tys
+                    .names
+                    .lifetime_bindings
+                    .contains_key(&call.function)
+        })
+    }
+
+    fn hold_projection(&mut self, expression: Node<'a>, core: String, name: String) -> R<()> {
+        let called = if expression.kind() == K::MethodCall {
+            self.method_call(expression)?
+        } else {
+            self.call(expression)?
+        };
+        let RVal::Call(target, args, perms, gives) = called else {
+            return Err(ny(
+                expression.span(),
+                "here",
+                "a shared accessor requiring generic dispatch",
+            ));
+        };
+        let Some(parent) = args.iter().find_map(|a| match a {
+            Arg::Shr(p) => Some(p),
+            _ => None,
+        }) else {
+            return Err(ny(
+                expression.span(),
+                "here",
+                "a shared accessor without its borrowed parent",
+            ));
+        };
+        let place = parent.clone();
+        self.emit(Stmt::HoldCall(core.clone(), target, args, perms, gives));
+        self.aliases.push(Alias {
+            core,
+            place,
+            mode: Mode::Shr,
+            depth: self.scopes.len(),
+            name,
+            shown: expression.text(self.text).to_owned(),
+            at: expression.span(),
+            lifetime: None,
+            temporary: false,
+            guard_binding: false,
+        });
+        Ok(())
     }
 
     fn reference_accessor(
@@ -1858,6 +2010,15 @@ impl<'a> Lw<'a> {
                 )),
             },
             K::Lit if e.child(K::Str).is_some() => self.text_place(e.child(K::Str).unwrap()),
+            K::CallExpr | K::MethodCall if self.ordinary_projection(e) => {
+                let temporary = self.fresh_name();
+                self.hold_projection(e, temporary.clone(), e.text(self.text).to_owned())?;
+                self.aliases
+                    .last_mut()
+                    .expect("just bound the accessor")
+                    .temporary = true;
+                Ok(Place::Loc(temporary))
+            }
             K::MethodCall if self.reference_accessor(e).is_some() => {
                 let temporary = self.fresh_name();
                 self.hold_reference_accessor(e, temporary.clone(), e.text(self.text).to_owned())?;
@@ -1979,7 +2140,9 @@ impl<'a> Lw<'a> {
         match e.kind() {
             K::ParenExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
             K::PathExpr => self.local_of(e).is_some(),
-            K::MethodCall => self.reference_accessor(e).is_some(),
+            K::CallExpr | K::MethodCall => {
+                self.reference_accessor(e).is_some() || self.ordinary_projection(e)
+            }
             K::FieldExpr | K::IndexExpr => first_expr(e).is_some_and(|b| self.is_place(b)),
             K::Lit => e.child(K::Str).is_some_and(|t| {
                 let text = t.text(self.text);
@@ -2143,6 +2306,9 @@ impl<'a> Lw<'a> {
                     }
                     _ => Err(ny(e.span(), "here", "bitwise negation of a non-integer")),
                 }
+            }
+            K::CallExpr | K::MethodCall if self.ordinary_projection(e) => {
+                Ok(RVal::Use(self.operand(e)?))
             }
             K::CallExpr => self.call(e),
             K::CastExpr => {
@@ -3462,7 +3628,12 @@ impl<'a> Lw<'a> {
         let continuing = self.statement_inner(s)?;
         if continuing {
             for i in (existing..self.aliases.len()).rev() {
-                if self.aliases[i].temporary {
+                // A named result can keep a temporary accessor parent until block exit.
+                if self.aliases[i].temporary
+                    && !self.aliases[i + 1..]
+                        .iter()
+                        .any(|child| root(&child.place) == self.aliases[i].core)
+                {
                     self.release_alias(i, s.span(), true)?;
                     self.aliases.remove(i);
                 }

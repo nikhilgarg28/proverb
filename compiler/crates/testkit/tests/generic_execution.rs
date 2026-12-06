@@ -513,6 +513,11 @@ fn assert_source_returns_42(source: &str) {
 }
 
 #[test]
+fn a_shared_accessor_yields_the_chosen_move_only_field() {
+    assert_source_returns_42(include_str!("../../elab/tests/shared-accessor-field.prvb"));
+}
+
+#[test]
 fn checked_scalar_snapshot_reads_erase_in_both_profiles() {
     assert_source_returns_42(include_str!("../../elab/tests/snapshot-reads.prvb"));
 }

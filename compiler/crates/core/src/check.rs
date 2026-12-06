@@ -2178,14 +2178,39 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     /// core.check.return.
     fn check_return(&mut self, s: &mut Sym, o: IOperand, gives: &[Name]) -> Chk<()> {
+        if self.sig.ret_mode != Mode::Val {
+            return Err("an accessor must return a place".into());
+        }
         if let Some(h) = s.holds.first() {
             return Err(format!(
                 "at return, the hold {} is still in force (core.check.hold.exit)",
                 self.n(h.name)
             ));
         }
-        let (d, sig) = (self.d, self.sig);
         let (t, ty) = self.eval_op(s, o)?;
+        self.finish_return(s, t, ty, gives)
+    }
+
+    fn check_return_place(&mut self, s: &mut Sym, place: IPlace, gives: &[Name]) -> Chk<()> {
+        if self.sig.ret_mode != Mode::Shr {
+            return Err("a shared accessor result is required".into());
+        }
+        if !matches!(place, IPlace::Loc(x) | IPlace::Field(x, _) if self.param_mode(x) == Some(Mode::Shr))
+        {
+            return Err("the returned place must be rooted in a shared parameter".into());
+        }
+        if !s.holds.is_empty() {
+            return Err("passing an outstanding hold is not yet supported".into());
+        }
+        let ty = self.place_ty(s, place)?;
+        let FC::Whole(value) = self.read_fc(s, place)? else {
+            return Err("the returned place is not whole".into());
+        };
+        self.finish_return(s, value, ty, gives)
+    }
+
+    fn finish_return(&mut self, s: &mut Sym, t: TermId, ty: TyId, gives: &[Name]) -> Chk<()> {
+        let (d, sig) = (self.d, self.sig);
         if ty != self.st.import_ty(&d.store, sig.ret) {
             return Err("the returned value has the wrong type".to_string());
         }
@@ -2904,6 +2929,10 @@ impl<'a, 'p> Cx<'a, 'p> {
                 self.conts.push((*l, std::mem::take(s)));
                 Ok(false)
             }
+            IStmt::ReturnPlace(place, gives) => {
+                self.check_return_place(s, *place, lists.names(*gives))?;
+                Ok(false)
+            }
             IStmt::Ret(o, gives) => {
                 self.check_return(s, *o, lists.names(*gives))?;
                 Ok(false)
@@ -3461,7 +3490,37 @@ impl<'p> Worker<'p> {
         }
         let Some(body) = &f.body else { return Ok(()) };
         if sig.ret_mode != Mode::Val {
-            return Err("an accessor with a body is outside this model".to_string());
+            fn direct_projection(body: &Stmt) -> bool {
+                match body {
+                    Stmt::ReturnPlace(..) => true,
+                    Stmt::Ite(_, yes, no) => direct_projection(yes) && direct_projection(no),
+                    Stmt::CaseE(_, arms) => matches!(arms.as_slice(), [yes, no] if
+                        yes.variant == "true" && no.variant == "false" &&
+                        yes.binds.is_empty() && no.binds.is_empty() &&
+                        direct_projection(&yes.body) && direct_projection(&no.body)),
+                    Stmt::Block(stmts) => {
+                        let mut body = stmts.iter().filter(|s| !matches!(s, Stmt::Skip));
+                        body.next().is_some_and(direct_projection) && body.next().is_none()
+                    }
+                    _ => false,
+                }
+            }
+            if sig.ret_mode != Mode::Shr
+                || !direct_projection(body)
+                || d.store.is_unsized(sig.ret.0)
+                || sig.typed_postcondition
+                || !sig.lresults.is_empty()
+                || sig.params.iter().any(|p| p.mode == Mode::Mut)
+                || sig
+                    .params
+                    .iter()
+                    .enumerate()
+                    .any(|(i, p)| sig.params[..i].iter().any(|q| q.name == p.name))
+                || sig.needs.iter().any(|p| p.mode == Mode::Mut)
+                || sig.gives_p_final.contains(&true)
+            {
+                return Err("this accessor body requires a restoration certificate".into());
+            }
         }
         if sig.perm_param {
             return Err("a permission is not a runtime parameter".to_string());

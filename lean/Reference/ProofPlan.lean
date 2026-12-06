@@ -197,6 +197,7 @@ private partial def statement (j : Json) : Except String Stmt := do
   | ("Unpack",v) => return .unpack (← v.getStr?)
   | ("Destruct",v) => return .destruct (← v.getStr?)
   | ("Pack",v) => return .pack (← v.getStr?)
+  | ("ReturnPlace",v) => let a ← args v 2; return .returnPlace (← place a[0]!) (← list Json.getStr? a[1]!)
   | ("Ret",v) => let a ← args v 2; return .ret (← operand a[0]!) (← list Json.getStr? a[1]!)
   | ("Ite",v) =>
     let a ← args v 3

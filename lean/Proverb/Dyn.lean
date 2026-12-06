@@ -418,6 +418,7 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
     | .brk l => pure (.brk l, st)
     | .cont l => pure (.cont l, st)
     | .ret o _ => do let v ← evalOperand st o; pure (.ret v, st)
+    | .returnPlace p _ => do pure (.ret (.ref (← argPlace st p)), st)
     | .eliminateFalse => stuck "reached an elimination of False"
     | .abort => .error .abort
     | .end_ x =>
@@ -442,7 +443,10 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
             else if d.body.isNone then do
               let addr ← accessTrusted f args st
               pure (.next, st.bind x (.ref addr))
-            else stuck s!"{f}: an accessor with a body is outside this model"
+            else do
+              let (.ref addr, st') ← callFn prog n f args st
+                | stuck "accessor did not return a place"
+              pure (.next, st'.bind x (.ref addr))
         | none => stuck s!"call of unknown function {f}"
     | .holdCallInstance x target args _ _ => do
         let (.ref addr, st') ← callInstance prog n target args st

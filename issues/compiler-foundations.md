@@ -746,3 +746,15 @@ type checking as well as when the frontend retains the typed body. This
 checks result shape and mutability. Proving that a local or alias
 originates in a permitted caller root, and executing an ordinary accessor
 body through Core, remain separate obligations.
+
+A concrete source function or inherent method with one shared parent can
+return that parent or one of its direct fields, including a Boolean choice
+between fields. Both Core checkers require each return to select storage
+rooted in a shared parameter and to have the declared type. The caller
+retains the parent while it holds the result. An unnamed read releases
+the hold after its statement. A named borrow through a temporary accessor
+keeps that parent until the borrow ends. The Lean interpreter and native
+backends return the selected address. The source fixture reads non-Copy
+fields without moving them. First-class same-key Ref projection, generic
+and exclusive accessor bodies, typed accessor contracts, and returning
+through arbitrary nested paths remain open.

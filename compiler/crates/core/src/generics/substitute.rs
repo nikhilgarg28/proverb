@@ -158,6 +158,7 @@ impl Substitution {
                 Stmt::CasePlace(*mode, p.clone(), self.case_arms(arms))
             }
             Stmt::Loop(n, b) => Stmt::Loop(n.clone(), Box::new(self.statement(b))),
+            Stmt::ReturnPlace(p, gs) => Stmt::ReturnPlace(p.clone(), gs.clone()),
             Stmt::Ret(o, gs) => Stmt::Ret(self.operand(o), gs.clone()),
             Stmt::Prove(t) => Stmt::Prove(self.term(t)),
             Stmt::Let(n, t) => Stmt::Let(n.clone(), self.term(t)),

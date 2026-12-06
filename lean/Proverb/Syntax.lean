@@ -750,6 +750,8 @@ inductive Stmt where
   | brk (l : String)
   | cont (l : String)
   | ret (o : Operand) (gives : List String)
+  /-- The single-component form of return places. -/
+  | returnPlace (p : Place) (gives : List String)
   | abort
   /-- Terminal elimination of False, justified by the checked body certificate. -/
   | eliminateFalse
