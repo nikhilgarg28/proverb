@@ -40,4 +40,5 @@ rayon = "1"
 proverb-testkit = { path = "../testkit" }
 
 [build-dependencies]
+blake3 = "1"
 cc = "1"

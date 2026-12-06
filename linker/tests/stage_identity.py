@@ -1,4 +1,4 @@
-"""Build two parser revisions in isolation and check Cargo's cache namespace."""
+"""Exercise cache revisions with independent changes to compiler stages."""
 import json
 import os
 from pathlib import Path
@@ -18,10 +18,13 @@ def revision(root, package="proverb-syntax", variable="PROVERB_SYNTAX_REVISION")
         msg = json.loads(line)
         if msg["reason"] == "build-script-executed" and package in msg["package_id"]:
             return dict(msg["env"]).get(variable)
-    raise AssertionError("Cargo omitted the parser build script")
+    raise AssertionError(f"Cargo omitted the {package} build script")
 
 
 def check(root):
+    os.environ["CARGO_TARGET_DIR"] = str(root / "target")
+    os.environ["CARGO_BUILD_BUILD_DIR"] = str(root / "build")
+    root = root / "compiler"
     # Keep the workspace shape and the locked dependency versions.
     stage = root / "crates/syntax"
     for name in ("syntax", "core", "target_config"):
@@ -53,8 +56,44 @@ def check(root):
         assert revision(root) == before
         path.write_bytes(original)
         assert checker() == checked
-    os.environ["RUSTFLAGS"] = "--cfg parser_identity_probe"
+    for name in ("driver", "resolve", "types", "elab", "std", "package", "backend_cranelift"):
+        shutil.copytree(ROOT / "compiler/crates" / name, root / "crates" / name)
+    shutil.copytree(ROOT / "std", root.parent / "std")
+    (root / "crates/driver/probe.rs").write_text("")
+    (root / "crates/driver/Cargo.toml").write_text(
+        '[package]\nname = "proverb-driver"\nversion = "0.0.0"\nedition = "2024"\nautobins = false\n'
+        '[lib]\npath = "probe.rs"\n[build-dependencies]\nblake3 = "1"\ncc = "1"\n'
+    )
+    # Compile only the production build script. Other local sources serve as
+    # fingerprint inputs without requiring a second full driver build.
+    manifest = root / "Cargo.toml"
+    manifest.write_text(manifest.read_text().replace(
+        '"crates/*"',
+        '"crates/syntax", "crates/core", "crates/target_config", "crates/driver"',
+    ))
+
+    def frontend():
+        return revision(root, "proverb-driver", "PROVERB_FRONTEND_REVISION")
+
+    front = frontend()
+    assert front and len(bytes.fromhex(front)) == 32
+    checked = checker()
+    before = revision(root)
+    backend = root / "crates/backend_cranelift/src/lib.rs"
+    selected = [root / "crates/elab/src/lib.rs", root.parent / "std/prim/int.template"]
+    for path in [backend, *selected]:
+        original = path.read_bytes()
+        path.write_bytes(original + b"\n// Stage revision probe.\n")
+        assert (frontend() != front) == (path in selected), path
+        assert checker() == checked
+        assert revision(root) == before
+        path.write_bytes(original)
+        assert frontend() == front
+
+    os.environ["RUSTFLAGS"] = "--cfg stage_identity_probe"
     assert revision(root) is None
+    assert checker() is None
+    assert frontend() is None
 
 
 if __name__ == "__main__":

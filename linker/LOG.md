@@ -366,3 +366,11 @@ The core checker and syntax parser now use a shared build-time fingerprint routi
 A release CLI test builds a library, replaces the driver executable and observes one parsed source file and one core function reused. A separate offline build probe edits the parser, checker and target-layout dependency independently, then undoes each edit and verifies the observed revisions. The remaining source and backend stages still use broader namespaces.
 
 Windows Server 2022 also passed the updated native PE execution and unwind test in [run 47604879566](https://github.com/nikhilgarg28/proverb/actions/runs/47604879566). It exercised the generated caller and larger callee frame under RtlVirtualUnwind.
+
+## Frontend snapshot compatibility
+
+Whole frontend snapshots and test registration now have a stage-specific namespace. Its revision includes the driver sources, syntax, resolution, types, elaboration, core checking, package selection, target layout, the embedded standard library, build configuration and the lockfile. Parser and checker receipts retain their narrower revisions. Local package selection, configuration and source projection still participate in cache keys. Custom Rust flags or wrappers select the whole-tool fallback. Native object and per-item source caches still use the broader tool namespace.
+
+The driver integration test copies the driver to a different inode and observes a frontend hit, a parser hit and a reused core body. The offline build probe changes a Cranelift source file, an elaboration source file and the embedded integer template independently and checks the resulting frontend, parser and checker revisions. The frontend corruption test now damages the stage-specific blob and checks recovery.
+
+The 49-case warm-versus-clean oracle passed at 32 modules and 16 functions per module. Five separate runs without the extra oracle work had median wall times of 119.78 ms cold, 20.75 ms unchanged, 50.24 ms after one body edit and 32.47 ms on undo. The custom linker handled all of those samples. The body edit took 2.42 times the unchanged build, so the 1.25× target remains open.

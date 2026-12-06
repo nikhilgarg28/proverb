@@ -3,7 +3,11 @@
 use std::fmt::Write;
 use std::path::PathBuf;
 
+#[path = "../../stage_revision.rs"]
+mod stage_revision;
+
 fn main() {
+    frontend_revision();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
         && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
     {
@@ -62,4 +66,35 @@ fn main() {
     out.push(']');
     let dest = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("pages.rs");
     std::fs::write(dest, out).unwrap();
+}
+
+// Frontend snapshots include successful source proofs and test registration.
+// Hash their complete local implementation closure, including the embedded std.
+fn frontend_revision() {
+    stage_revision::emit(
+        "Proverb selected frontend snapshot v1",
+        "PROVERB_FRONTEND_REVISION",
+        &[
+            "../syntax/src",
+            "../syntax/Cargo.toml",
+            "../syntax/build.rs",
+            "../resolve/src",
+            "../resolve/Cargo.toml",
+            "../types/src",
+            "../types/Cargo.toml",
+            "../elab/src",
+            "../elab/Cargo.toml",
+            "../core/src",
+            "../core/Cargo.toml",
+            "../core/build.rs",
+            "../target_config/src",
+            "../target_config/Cargo.toml",
+            "../package/src",
+            "../package/Cargo.toml",
+            "../std/src",
+            "../std/Cargo.toml",
+            "../std/build.rs",
+            "../../../std",
+        ],
+    );
 }

@@ -1848,7 +1848,7 @@ fn known_values() {}
 
 #[cfg(target_os = "linux")]
 #[test]
-fn parse_trees_and_core_receipts_survive_replacement_of_the_driver() {
+fn frontend_and_core_artifacts_survive_replacement_of_the_driver() {
     if proverb_syntax::CACHE_REVISION.is_none() {
         return;
     }
@@ -1868,6 +1868,9 @@ fn parse_trees_and_core_receipts_survive_replacement_of_the_driver() {
             .unwrap(),
     );
     assert_reuse(&second, "parse-files", 1, 0);
+    if option_env!("PROVERB_FRONTEND_REVISION").is_some() {
+        assert_reuse(&second, "frontend", 1, 0);
+    }
     if proverb_core::check_memo::CACHE_REVISION.is_some() {
         assert_reuse(&second, "core-check", 1, 0);
     }
@@ -1951,7 +1954,7 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
         assert_reuse(&reverted, "parse-files", 2, 0);
         assert_reuse(&reverted, "core-check", 3, 0);
     }
-    for context in fs::read_dir(w.0.join("target/proverb-cache/v1")).unwrap() {
+    for context in fs::read_dir(w.0.join("target/proverb-cache/frontend-v1")).unwrap() {
         for blob in fs::read_dir(context.unwrap().path().join("blobs")).unwrap() {
             fs::write(blob.unwrap().path(), "corrupt").unwrap();
         }

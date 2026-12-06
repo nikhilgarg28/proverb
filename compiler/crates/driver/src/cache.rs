@@ -22,6 +22,8 @@ pub struct TargetCache {
     context: Digest,
     checker_context: Digest,
     checker_directory: PathBuf,
+    frontend_context: Digest,
+    frontend_directory: PathBuf,
     source: Mutex<BTreeMap<(&'static str, usize), ArchiveCell>>,
 }
 
@@ -141,6 +143,17 @@ impl TargetCache {
             }
         }
         let mut checker = hash.clone();
+        let mut frontend = hash.clone();
+        if let Some(revision) = option_env!("PROVERB_FRONTEND_REVISION") {
+            frontend.update(revision.as_bytes());
+        } else {
+            frontend.update(&tool);
+        }
+        let frontend_context = *frontend.finalize().as_bytes();
+        let frontend_directory = resolution
+            .cache_root
+            .join("frontend-v1")
+            .join(blake3::Hash::from(frontend_context).to_hex().as_str());
         hash.update(&tool);
         if let Some(revision) = proverb_core::check_memo::CACHE_REVISION {
             checker.update(revision.as_bytes());
@@ -164,6 +177,8 @@ impl TargetCache {
             context,
             checker_directory,
             checker_context,
+            frontend_directory,
+            frontend_context,
             source: Mutex::default(),
         })
     }
@@ -192,6 +207,9 @@ impl TargetCache {
 
     fn state_store(&self, stage: &str) -> (&Path, &Digest) {
         match stage {
+            "frontend.json" | "test-discovery" => {
+                (&self.frontend_directory, &self.frontend_context)
+            }
             "core-check" | "source-core-check" => (&self.checker_directory, &self.checker_context),
             _ => (&self.directory, &self.context),
         }
@@ -646,6 +664,8 @@ mod source_archive_tests {
             context: [0; 32],
             checker_context: [1; 32],
             checker_directory: scratch.path.join("checked"),
+            frontend_context: [2; 32],
+            frontend_directory: scratch.path.join("frontend"),
             source: Mutex::default(),
         };
         let save = |cache: &TargetCache, slot, revision| {
