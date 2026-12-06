@@ -126,6 +126,33 @@ Ldispatch:
                 child.kill()
 
 
+def check_runtime_binding(linker, root):
+    asm = root / "runtime-binding.s"
+    obj = root / "runtime-binding.o"
+    image = root / "runtime-binding"
+    asm.write_text(""".text
+.p2align 2
+.globl _main
+_main:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    adrp x0, _argument@PAGE
+    add x0, x0, _argument@PAGEOFF
+    adrp x16, _strlen@GOTPAGE
+    ldr x16, [x16, _strlen@GOTPAGEOFF]
+    blr x16
+    ldp x29, x30, [sp], #16
+    ret
+.section __TEXT,__const
+.globl _argument
+_argument:
+    .asciz "012345678901234567890123456789012345678901"
+""")
+    assemble(asm, obj)
+    subprocess.run([linker, "--entry", "_main", "--audit", "-o", image, obj], check=True)
+    verify(image)
+
+
 def check_cranelift(proverb, root):
     app = root / "main.prvb"
     app.write_text("fn value() -> u32 { 42u32 } fn main() -> u32 { value() }\n")
@@ -203,6 +230,7 @@ def check_driver(proverb, linker, root):
     assert run.returncode == 43, run.returncode
     read_link("proverb")
     (src / "main.prvb").write_text("fn main() { assert(false); }\n")
+    env["PROVERB_LINK"] = str(root / "missing-proverb-link")
     build("system")
     aborted = subprocess.run([program], capture_output=True, text=True)
     assert aborted.returncode == -signal.SIGABRT, aborted
@@ -233,6 +261,7 @@ if __name__ == "__main__":
         linker = args.linker.resolve()
         check(linker, root, args.expect_clone)
         check_concurrent_publication(linker, root)
+        check_runtime_binding(linker, root)
         if args.proverb:
             proverb = args.proverb.resolve()
             check_cranelift(proverb, root)

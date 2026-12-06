@@ -4,7 +4,10 @@ use object::{
     LittleEndian, Object, ObjectSection, ObjectSymbol, macho as m, read::macho::MachOFile64,
     write::macho as w,
 };
-use std::{collections::BTreeMap, ops::Range};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 unsafe extern "C" {
     fn proverb_link_check_branch26(site: u32, target: u32, original: u32, word: u32) -> bool;
@@ -29,6 +32,7 @@ pub fn link_image(
     for input in inputs {
         text.append(input, record)?;
     }
+    text.reserve_got()?;
     let start = *text
         .definitions
         .get(entry)
@@ -38,9 +42,10 @@ pub fn link_image(
         super::macho_unwind::encode(&mut text.unwind_rows, (TEXT_OFFSET + prefix).try_into()?)?;
     text.resolve_page_refs(prefix)?;
     let rebases = text.resolve_pointers(prefix)?;
-    let image = executable(&text, &rebases, start + prefix, prefix)?;
-    text.audit_rebases(&image, prefix).map_err(|error| {
-        std::io::Error::other(format!("independent Mach-O rebase audit: {error}"))
+    let binds = text.bind_program();
+    let image = executable(&text, &rebases, &binds, start + prefix, prefix)?;
+    text.audit_fixups(&image, prefix).map_err(|error| {
+        std::io::Error::other(format!("independent Mach-O fixup audit: {error}"))
     })?;
     let recipe = if record {
         for (_, offset) in text.replay_spans.iter_mut().flatten() {
@@ -158,6 +163,8 @@ struct Text {
     data: Vec<u8>,
     data_symbols: BTreeMap<String, usize>,
     pointers: BTreeMap<usize, String>,
+    got: BTreeMap<String, usize>,
+    imports: BTreeMap<usize, String>,
     branches: BTreeMap<usize, String>,
     page_refs: BTreeMap<usize, (String, PageRef)>,
     replay_spans: Vec<Option<(Range<usize>, usize)>>,
@@ -166,9 +173,72 @@ struct Text {
 enum PageRef {
     Adrp,
     Offset { scale: u32 },
+    GotAdrp,
+    GotLoad,
 }
 
 impl Text {
+    fn reserve_got(&mut self) -> Result<()> {
+        let names: BTreeSet<_> = self
+            .page_refs
+            .values()
+            .filter_map(|(name, kind)| {
+                matches!(kind, PageRef::GotAdrp | PageRef::GotLoad).then_some(name.clone())
+            })
+            .collect();
+        for name in names {
+            let site = self.data.len().next_multiple_of(8);
+            if site + 8 > 256 << 20 {
+                return Err("combined Mach-O data exceeds supported extent".into());
+            }
+            if self.definitions.contains_key(&name)
+                || self.constant_symbols.contains_key(&name)
+                || self.data_symbols.contains_key(&name)
+            {
+                self.pointers.insert(site, name.clone());
+            } else if matches!(
+                name.as_str(),
+                "_abort"
+                    | "_fputs"
+                    | "___stderrp"
+                    | "_malloc"
+                    | "_free"
+                    | "_memcpy"
+                    | "_memmove"
+                    | "_memset"
+                    | "_strlen"
+            ) {
+                // All these non-weak runtime symbols come from the one
+                // LC_LOAD_DYLIB entry for libSystem, at ordinal 1.
+                self.imports.insert(site, name.clone());
+            } else {
+                return Err(format!("unsupported Mach-O runtime import {name}").into());
+            }
+            self.data.resize(site + 8, 0);
+            self.got.insert(name, site);
+        }
+        Ok(())
+    }
+
+    fn bind_program(&self) -> Vec<u8> {
+        if self.imports.is_empty() {
+            return Vec::new();
+        }
+        let mut program = vec![
+            m::BIND_OPCODE_SET_DYLIB_ORDINAL_IMM.0 | 1,
+            m::BIND_OPCODE_SET_TYPE_IMM.0 | m::BIND_TYPE_POINTER.0,
+        ];
+        for (&site, name) in &self.imports {
+            program.push(m::BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM.0);
+            program.extend_from_slice(name.as_bytes());
+            program.push(0);
+            program.push(m::BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB.0 | 2); // __DATA
+            uleb(&mut program, site);
+            program.push(m::BIND_OPCODE_DO_BIND.0);
+        }
+        program.push(m::BIND_OPCODE_DONE.0);
+        program
+    }
     fn resolve_branches(&mut self) -> Result<usize> {
         // Put islands outside all input contributions. Moving the complete
         // text by an aligned prefix preserves every intra-object displacement.
@@ -259,14 +329,26 @@ impl Text {
 
     // Read the emitted loader program through an independent interpreter.
     // Every decoded site must match exactly one ordinary-object relocation.
-    fn audit_rebases(&self, image: &[u8], prefix: usize) -> Result<()> {
+    fn audit_fixups(&self, image: &[u8], prefix: usize) -> Result<()> {
         let file = MachOFile64::<LittleEndian>::parse(image)?;
         let mut commands = file.macho_load_commands()?;
         let mut data = None;
         let mut index = 0;
         let mut expected = self.pointers.iter();
+        let mut imports = self.imports.iter();
         let mut found_info = false;
+        let mut found_libsystem = false;
         while let Some(command) = commands.next()? {
+            if let Some(dylib) = command.dylib()? {
+                if found_libsystem
+                    || command.cmd() != m::LC_LOAD_DYLIB
+                    || command.string(LittleEndian, dylib.dylib.name)?
+                        != b"/usr/lib/libSystem.B.dylib"
+                {
+                    return Err("unexpected Mach-O library binding target".into());
+                }
+                found_libsystem = true;
+            }
             if command.cmd() == m::LC_SEGMENT_64 {
                 let seg: &m::SegmentCommand64<LittleEndian> = command.data()?;
                 if seg.segname == name(b"__DATA") {
@@ -305,10 +387,65 @@ impl Text {
                         return Err("wrong Mach-O preferred pointer".into());
                     }
                 }
+                let mut bindings = info.binds(LittleEndian, image, 8)?;
+                while let Some(row) = bindings.next()? {
+                    let (&site, name) = imports.next().ok_or("unexpected runtime binding")?;
+                    let offset = self.data_start() + site;
+                    if row.kind != m::BIND_TYPE_POINTER
+                        || Some(row.segment_index) != data
+                        || row.segment_offset != site as u64
+                        || row.symbol != name.as_bytes()
+                        || row.dylib.index() != Some(1)
+                        || row.addend != 0
+                        || row.flags.0 != 0
+                        || image.get(offset..offset + 8) != Some(&[0; 8][..])
+                    {
+                        return Err("Mach-O runtime binding does not match its GOT slot".into());
+                    }
+                }
             }
         }
-        if !found_info || expected.next().is_some() || (data.is_some() == self.data.is_empty()) {
-            return Err("incomplete Mach-O rebase coverage".into());
+        if !found_info
+            || !found_libsystem
+            || expected.next().is_some()
+            || imports.next().is_some()
+            || (data.is_some() == self.data.is_empty())
+        {
+            return Err("incomplete Mach-O fixup coverage".into());
+        }
+        let data_base = self.data_start();
+        for (&offset, (name, kind)) in &self.page_refs {
+            let site = TEXT_OFFSET + prefix + offset;
+            let target = data_base + self.got.get(name).copied().unwrap_or(0);
+            let word = || -> Result<u32> {
+                Ok(u32::from_le_bytes(
+                    image
+                        .get(site..site + 4)
+                        .ok_or("missing relocated GOT instruction")?
+                        .try_into()?,
+                ))
+            };
+            match kind {
+                PageRef::GotAdrp => {
+                    let word = word()?;
+                    let immediate = (((word >> 5) & 0x7ffff) << 2) | ((word >> 29) & 3);
+                    let displacement = i64::from(((immediate as i32) << 11) >> 11) * 4096;
+                    if word & 0x9f00_0000 != 0x9000_0000
+                        || (site as i64 & !4095) + displacement != (target as i64 & !4095)
+                    {
+                        return Err("wrong Mach-O GOT page address".into());
+                    }
+                }
+                PageRef::GotLoad => {
+                    let word = word()?;
+                    if word & 0xffc0_0000 != 0xf940_0000
+                        || (((word >> 10) & 4095) as usize * 8) != target & 4095
+                    {
+                        return Err("wrong Mach-O GOT page offset".into());
+                    }
+                }
+                _ => (),
+            }
         }
         Ok(())
     }
@@ -340,10 +477,16 @@ impl Text {
 
     fn resolve_page_refs(&mut self, prefix: usize) -> Result<()> {
         for (&offset, (name, kind)) in &self.page_refs {
-            let target = self.target_offset(name, prefix)?;
+            let target = match kind {
+                PageRef::GotAdrp | PageRef::GotLoad => {
+                    self.data_start() - TEXT_OFFSET + self.got[name]
+                }
+                _ => self.target_offset(name, prefix)?,
+            };
             let site = prefix + offset;
             let bits = match kind {
-                PageRef::Adrp => page_field(site, target),
+                PageRef::Adrp | PageRef::GotAdrp => page_field(site, target),
+                PageRef::GotLoad => page_offset_field(target) >> 3,
                 PageRef::Offset { scale } => {
                     let offset = (TEXT_OFFSET + target) & 0xfff;
                     if !offset.is_multiple_of(1 << scale) {
@@ -574,6 +717,12 @@ impl Text {
                 (m::ARM64_RELOC_PAGE21, true) if op & !31 == 0x90000000 => {
                     self.page_refs.insert(site, (name, PageRef::Adrp));
                 }
+                (m::ARM64_RELOC_GOT_LOAD_PAGE21, true) if op & !31 == 0x90000000 => {
+                    self.page_refs.insert(site, (name, PageRef::GotAdrp));
+                }
+                (m::ARM64_RELOC_GOT_LOAD_PAGEOFF12, false) if op & 0xffff_fc00 == 0xf940_0000 => {
+                    self.page_refs.insert(site, (name, PageRef::GotLoad));
+                }
                 (m::ARM64_RELOC_PAGEOFF12, false) if op & !1023 == 0x91000000 => {
                     self.page_refs
                         .insert(site, (name, PageRef::Offset { scale: 0 }));
@@ -621,7 +770,13 @@ fn name(bytes: &[u8]) -> [u8; 16] {
     field
 }
 
-fn executable(text: &Text, rebases: &[u8], entry: usize, prefix: usize) -> Result<Vec<u8>> {
+fn executable(
+    text: &Text,
+    rebases: &[u8],
+    binds: &[u8],
+    entry: usize,
+    prefix: usize,
+) -> Result<Vec<u8>> {
     let code = &text.code;
     let constants = &text.constants;
     let const_start = (TEXT_OFFSET + code.len()).next_multiple_of(16);
@@ -675,7 +830,23 @@ fn executable(text: &Text, rebases: &[u8], entry: usize, prefix: usize) -> Resul
         strings.extend(name.as_bytes());
         strings.push(0);
     }
-    let functions_off = data_end + rebases.len().next_multiple_of(8);
+    let defined_count = u32::try_from(symbols.len() as u64 / enc.nlist_size())?;
+    for name in text.imports.values() {
+        enc.nlist(
+            &mut symbols,
+            &w::Nlist {
+                n_strx: strings.len().try_into()?,
+                n_type: m::N_EXT | m::N_UNDF.into(),
+                n_sect: 0,
+                n_desc: m::SymbolDesc(1 << 8), // 1-based libSystem ordinal
+                n_value: 0,
+            },
+        );
+        strings.extend(name.as_bytes());
+        strings.push(0);
+    }
+    let bind_off = data_end + rebases.len().next_multiple_of(8);
+    let functions_off = bind_off + binds.len().next_multiple_of(8);
     let symoff = functions_off + functions.len();
     let stroff = symoff + symbols.len();
     let signed_len = (stroff + strings.len()).next_multiple_of(16);
@@ -819,8 +990,12 @@ fn executable(text: &Text, rebases: &[u8], entry: usize, prefix: usize) -> Resul
                 data_end as u32
             },
             rebase_size: rebases.len() as u32,
-            bind_off: 0,
-            bind_size: 0,
+            bind_off: if binds.is_empty() {
+                0
+            } else {
+                bind_off.try_into()?
+            },
+            bind_size: binds.len().try_into()?,
             weak_bind_off: 0,
             weak_bind_size: 0,
             lazy_bind_off: 0,
@@ -842,8 +1017,9 @@ fn executable(text: &Text, rebases: &[u8], entry: usize, prefix: usize) -> Resul
     enc.dysymtab_command(
         &mut commands,
         &w::DysymtabCommand {
-            nextdefsym: count,
-            iundefsym: count,
+            nextdefsym: defined_count,
+            iundefsym: defined_count,
+            nundefsym: count - defined_count,
             ..Default::default()
         },
     );
@@ -912,6 +1088,8 @@ fn executable(text: &Text, rebases: &[u8], entry: usize, prefix: usize) -> Resul
     image.extend_from_slice(&text.data);
     image.resize(data_end, 0);
     image.extend_from_slice(rebases);
+    image.resize(bind_off, 0);
+    image.extend_from_slice(binds);
     image.resize(functions_off, 0);
     image.extend_from_slice(&functions);
     image.extend_from_slice(&symbols);
@@ -1004,6 +1182,35 @@ mod tests {
             }
         }
         obj.write().unwrap()
+    }
+
+    #[test]
+    fn runtime_slots_bind_to_libsystem_and_audit_the_got_relocation() {
+        let words = [0x90000010, 0xf9400210, 0xd61f0200];
+        let relocations = [
+            (0, m::ARM64_RELOC_GOT_LOAD_PAGE21, true),
+            (4, m::ARM64_RELOC_GOT_LOAD_PAGEOFF12, false),
+        ];
+        let input = reloc_module("main", &words, Some("strlen"), &relocations);
+        let mut image = link(std::slice::from_ref(&input), "_main").unwrap();
+        let mut expected = Text::default();
+        expected.append(&input, false).unwrap();
+        expected.reserve_got().unwrap();
+        assert_eq!(
+            expected.imports.get(&0).map(String::as_str),
+            Some("_strlen")
+        );
+        expected.audit_fixups(&image, 0).unwrap();
+        image[TEXT_OFFSET + 5] ^= 4;
+        assert!(expected.audit_fixups(&image, 0).is_err());
+
+        let unknown = reloc_module("main", &words, Some("missing"), &relocations);
+        assert!(
+            link(&[unknown], "_main")
+                .unwrap_err()
+                .to_string()
+                .contains("unsupported Mach-O runtime import _missing")
+        );
     }
 
     #[test]
@@ -1125,7 +1332,7 @@ mod tests {
         }
         let mut damaged = image.clone();
         damaged[expected.data_start()] ^= 1;
-        assert!(expected.audit_rebases(&damaged, 0).is_err());
+        assert!(expected.audit_fixups(&damaged, 0).is_err());
         let file = MachOFile64::<LittleEndian>::parse(image.as_slice()).unwrap();
         let data = file.section_by_name("__data").unwrap();
         let entry = file.section_by_name("__text").unwrap().address();
@@ -1141,7 +1348,7 @@ mod tests {
                 assert_eq!(info.rebase_size.get(LittleEndian), 11);
                 let mut missing = image.clone();
                 missing[info.rebase_off.get(LittleEndian) as usize] = 0;
-                assert!(expected.audit_rebases(&missing, 0).is_err());
+                assert!(expected.audit_fixups(&missing, 0).is_err());
                 let mut rows = info.rebases(LittleEndian, image.as_slice(), 8).unwrap();
                 while let Some(row) = rows.next().unwrap() {
                     assert_eq!(row.kind, m::REBASE_TYPE_POINTER);
