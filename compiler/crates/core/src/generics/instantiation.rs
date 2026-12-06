@@ -173,6 +173,7 @@ fn statement(s: &Stmt, out: &mut Vec<Query>) {
             }
         }
         Stmt::Loop(_, b) => statement(b, out),
+        Stmt::StepInstance(call, ..) => target(call, out),
         Stmt::HoldCallInstance(_, call, args, _, _) => {
             target(call, out);
             for arg in args {

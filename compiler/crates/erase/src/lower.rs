@@ -1018,8 +1018,12 @@ impl<'a, 'p> Lower<'a, 'p> {
                 let id = self.slot(name, ty);
                 (Stmt::Assign(Place::Local(id), Value::Address(p)), true)
             }
-            c::Stmt::EnterInstance(..) | c::Stmt::HoldCallInstance(..) => {
-                return Err(Error::new("a generic scope entry was not prepared"));
+            c::Stmt::EnterInstance(..)
+            | c::Stmt::HoldCallInstance(..)
+            | c::Stmt::StepInstance(..) => {
+                return Err(Error::new(
+                    "a statement's generic declaration instance was not prepared",
+                ));
             }
             c::Stmt::Lend(name, target, _, _) => {
                 let p = Place::Local(self.local(target)?);

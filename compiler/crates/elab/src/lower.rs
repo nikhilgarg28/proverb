@@ -700,8 +700,6 @@ pub(crate) fn function(
             || f.trait_owner.is_some()
             || ordinary_permissions.inputs != f.params.len()
             || !f.logical_results.is_empty()
-            || !f.bounds.is_empty()
-            || f.generics.iter().any(|g| g.opaque_index.is_none())
             || (!ordinary_permissions.output
                 && !matches!(checked.sigs.interner.global_kind(f.ret), Kind::Tuple(parts)
                 if checked.sigs.interner.global_list(parts).is_empty()))

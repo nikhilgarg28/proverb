@@ -22,6 +22,12 @@ and, on the Lean side, in `lean/Proverb/Syntax.lean` with the writer in
 Constructor names are those of `src/syntax.rs`. A record's keys are its
 field names there.
 
+An erased resource step may use `StepInstance` with a free generic call
+target, a list of permission arguments and a list of result names. Core
+checks the instantiated signature and includes the declaration in the
+resource-step cycle check. Preparation rewrites it to a checked `Step`.
+An erased step needs no runtime dictionary entry.
+
 ## Retained logical model identity
 
 Concrete struct and enum declarations may carry `model_origin`, an object with a source

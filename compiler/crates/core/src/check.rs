@@ -2509,7 +2509,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 Ok(true)
             }
             IStmt::UnpreparedInstance => {
-                Err("a scope or accessor instance was not prepared".into())
+                Err("a statement's generic declaration instance was not prepared".into())
             }
             IStmt::Var(x, t) => {
                 let t = self.scoped_ty(s, *t);

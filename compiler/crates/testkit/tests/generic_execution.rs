@@ -103,7 +103,10 @@ fn source_permission_transfer_survives_erasure() {
         #[derive(!Discard)]
         struct Envelope<k: Lifetime> { data: u32, permission: Alive(k) }
 
-        logic fn pass<k: Lifetime>(permission: Alive(k)) -> Alive(k) { permission }
+        logic fn pass<T, k: Lifetime>(permission: Alive(k)) -> Alive(k) { permission }
+        logic fn forward<T, k: Lifetime>(permission: Alive(k)) -> Alive(k) {
+            pass<T, k>(permission)
+        }
         fn pack<k: Lifetime>(data: u32, permission: Alive(k)) -> Envelope<k> {
             Envelope { data, permission }
         }
@@ -112,7 +115,7 @@ fn source_permission_transfer_survives_erasure() {
             loop {
                 match data {
                     42 if data == 42u32 => {
-                        let carried = pass(permission);
+                        let carried = forward<u32, k>(permission);
                         let envelope = pack(data, carried);
                         let Envelope { data: answer, permission: returned } = envelope;
                         return answer;

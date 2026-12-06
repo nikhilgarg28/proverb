@@ -178,6 +178,9 @@ impl Substitution {
                 needs.clone(),
                 gives.clone(),
             ),
+            Stmt::StepInstance(target, needs, gives) => {
+                Stmt::StepInstance(self.target(target), needs.clone(), gives.clone())
+            }
             Stmt::EnterInstance(value, enter, exit, place, binds) => Stmt::EnterInstance(
                 value.clone(),
                 self.target(enter),
