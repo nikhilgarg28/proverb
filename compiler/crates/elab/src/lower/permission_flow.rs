@@ -231,6 +231,14 @@ impl<'a> Lw<'a> {
         evaluated: Option<Vec<LArg>>,
     ) -> R<(Vec<LArg>, Vec<String>)> {
         let names = self.tys.names;
+        if names.lifetime_needs.is_empty()
+            && names.lifetime_gives.is_empty()
+            && arguments.is_none()
+            && binds.is_none()
+            && ordinary_result.is_none()
+        {
+            return Ok((Vec::new(), Vec::new()));
+        }
         let ordinary = names
             .ordinary_permissions
             .get(&id)
