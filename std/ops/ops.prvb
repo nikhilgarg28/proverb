@@ -9,10 +9,6 @@ pub fn unreachable(p: @False) -> ! { match p {} }
 // (`ops.assert`).
 pub fn assert(c: bool) gives(@c) { .. }
 
-// `unreachable(p: @False) -> !` (`logic.unreachable`) is still found
-// through the compiler's provisional names: the surface grammar has no
-// `!` type to declare it with (std/README.md).
-
 // -- The `?` protocol (proposed, RFC 0002; `ops.try.trait`) -------------------
 //
 // RFC 0002 is proposed, not accepted (issues/try-blocks.md). These

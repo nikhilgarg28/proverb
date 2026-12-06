@@ -59,7 +59,7 @@ impl<T: ?Discard> Option<T> {
 
     pub fn unwrap(self) -> (x: T)
         needs(@(match self { Some(_) => true, None => false }))
-        gives(@(self === Some(x)))
+        gives(@(self === Option<T>::Some(x)))
     {
         match self { Some(x) => x, None => unreachable(_) }
     }
@@ -67,13 +67,13 @@ impl<T: ?Discard> Option<T> {
     // the value inside, as a place
     pub fn get(&self) -> (r: &T)
         needs(@(match self { Some(_) => true, None => false }))
-        gives(@(self === Some(r)))
+        gives(@(self === Option<T>::Some(r)))
     { .. }
 
     // the value inside, as a place that may be changed
     pub fn get_mut(&mut self) -> (r: &mut T)
         needs(@(match self { Some(_) => true, None => false }))
-        gives(@(self === Some(r)), @(final(self) === Some(final(r))))
+        gives(@(self === Option<T>::Some(r)), @(final(self) === Option<T>::Some(final(r))))
     { .. }
 
     pub fn unwrap_or_else(self, f: || -> T) -> (x: T)
@@ -103,13 +103,13 @@ impl<T: ?Discard> Option<T> {
     }
 
     pub fn and_then<U: ?Discard>(self, f: |T| -> Option<U>) -> (r: Option<U>)
-        gives(@(match self { Some(_) => true, None => r === None }))
+        gives(@(match self { Some(_) => true, None => r === Option<U>::None }))
     {
         match self { Some(x) => f(x), None => None }
     }
 
     pub fn ok_or_else<E: ?Discard>(self, err: || -> E) -> (r: Result<T, E>)
-        gives(@(match self { Some(x) => r === Ok(x), None => match r { Ok(_) => false, Err(_) => true } }))
+        gives(@(match self { Some(x) => r === Result<T, E>::Ok(x), None => match r { Ok(_) => false, Err(_) => true } }))
     {
         match self { Some(x) => Ok(x), None => Err(err()) }
     }
@@ -123,29 +123,29 @@ impl<T: ?Discard> Option<T> {
     // -- In place ------------------------------------------------------------
 
     pub fn take(&mut self) -> (r: Option<T>)
-        gives(@(r === self), @(final(self) === None))
+        gives(@(r === self), @(final(self) === Option<T>::None))
     { .. }
 
     pub fn take_if(&mut self, predicate: |&mut T| -> bool) -> (r: Option<T>)
-        gives(@(match r { Some(_) => final(self) === None, None => true }))
+        gives(@(match r { Some(_) => final(self) === Option<T>::None, None => true }))
     { .. }
 
     pub fn replace(&mut self, value: T) -> (r: Option<T>)
-        gives(@(r === self), @(final(self) === Some(value)))
+        gives(@(r === self), @(final(self) === Option<T>::Some(value)))
     { .. }
 
     // the value inside after `self` is set to `Some(value)`
     pub fn insert(&mut self, value: T) -> (r: &mut T)
         needs(@(match self { Some(_) => false, None => true }))
-        gives(@(final(self) === Some(final(r))))
+        gives(@(final(self) === Option<T>::Some(final(r))))
     { .. }
 
     // -- Combining options ---------------------------------------------------
 
     pub fn zip<U: ?Discard>(self, other: Option<U>) -> (r: Option<(T, U)>)
         gives(@(match self {
-            Some(a) => match other { Some(b) => r === Some((a, b)), None => r === None },
-            None => r === None,
+            Some(a) => match other { Some(b) => r === Option<(T, U)>::Some((a, b)), None => r === Option<(T, U)>::None },
+            None => r === Option<(T, U)>::None,
         }))
     { .. }
 }
@@ -163,13 +163,13 @@ impl<T> Option<T> {
     }
 
     pub fn ok_or<E>(self, err: E) -> (r: Result<T, E>)
-        gives(@(match self { Some(x) => r === Ok(x), None => r === Err(err) }))
+        gives(@(match self { Some(x) => r === Result<T, E>::Ok(x), None => r === Result<T, E>::Err(err) }))
     {
         match self { Some(x) => Ok(x), None => Err(err) }
     }
 
     pub fn and<U>(self, other: Option<U>) -> (r: Option<U>)
-        gives(@(match self { Some(_) => r === other, None => r === None }))
+        gives(@(match self { Some(_) => r === other, None => r === Option<U>::None }))
     {
         match self { Some(_) => other, None => None }
     }
@@ -182,7 +182,7 @@ impl<T> Option<T> {
 
     pub fn xor(self, other: Option<T>) -> (r: Option<T>)
         gives(@(match self {
-            Some(_) => match other { Some(_) => r === None, None => r === self },
+            Some(_) => match other { Some(_) => r === Option<T>::None, None => r === self },
             None => r === other,
         }))
     {
@@ -193,7 +193,7 @@ impl<T> Option<T> {
     }
 
     pub fn filter(self, predicate: |&T| -> bool) -> (r: Option<T>)
-        gives(@(match self { Some(_) => true, None => r === None }),
+        gives(@(match self { Some(_) => true, None => r === Option<T>::None }),
               @(match r { Some(_) => r === self, None => true }))
     {
         match self {
@@ -204,18 +204,18 @@ impl<T> Option<T> {
 
     pub fn get_or_insert(&mut self, value: T) -> (r: &mut T)
         gives(@(match self { Some(x) => r === x, None => r === value }),
-              @(final(self) === Some(final(r))))
+              @(final(self) === Option<T>::Some(final(r))))
     { .. }
 
     pub fn get_or_insert_with(&mut self, f: || -> T) -> (r: &mut T)
         gives(@(match self { Some(x) => r === x, None => true }),
-              @(final(self) === Some(final(r))))
+              @(final(self) === Option<T>::Some(final(r))))
     { .. }
 }
 
 impl<T: ?Discard> Option<Option<T>> {
     pub fn flatten(self) -> (r: Option<T>)
-        gives(@(match self { Some(inner) => r === inner, None => r === None }))
+        gives(@(match self { Some(inner) => r === inner, None => r === Option<T>::None }))
     {
         match self { Some(inner) => inner, None => None }
     }
@@ -224,9 +224,9 @@ impl<T: ?Discard> Option<Option<T>> {
 impl<T: ?Discard, E: ?Discard> Option<Result<T, E>> {
     pub fn transpose(self) -> (r: Result<Option<T>, E>)
         gives(@(match self {
-            Some(Ok(x)) => r === Ok(Some(x)),
-            Some(Err(e)) => r === Err(e),
-            None => r === Ok(None),
+            Some(Ok(x)) => r === Result<Option<T>, E>::Ok(Option<T>::Some(x)),
+            Some(Err(e)) => r === Result<Option<T>, E>::Err(e),
+            None => r === Result<Option<T>, E>::Ok(Option<T>::None),
         }))
     {
         match self {

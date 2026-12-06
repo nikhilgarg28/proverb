@@ -215,3 +215,19 @@ Found while writing them, each still open:
   [closure-interface-family](closure-interface-family.md)), so
   `unwrap_or_default`, `?` with error conversion and storable callbacks
   have no declaration yet.
+
+### 2026-12-05, Option and Result on the foundations of #86 and #87
+
+Every `std` struct, enum, trait, implementation and inherent method a
+program reaches is now elaborated. With their contracts as written, no
+`Option` or `Result` method compiles: each contract translates and is then
+not established (P0312), or, for `unwrap`, `get` and the other proved
+extractions, the precondition is not translated. With the contracts
+removed, these run: `is_some`, `is_none`, `unwrap_or`, `or`, `and`, `xor`,
+`flatten`, `ok_or`, `Result::is_ok`, `ok`, `unwrap_or` and `and`. Contract
+constructors now carry their type arguments (`Option<U>::None`), since a
+bare constructor whose arguments nothing fixes is not translated. The
+remaining work is tracked in
+[compiler-foundations](compiler-foundations.md): proving variant-shaped
+contracts (item 1), trait members such as `==` (item 3), closures (item 4),
+mutable accessors (item 5), `as_ref` (item 6) and `?` (item 12).
