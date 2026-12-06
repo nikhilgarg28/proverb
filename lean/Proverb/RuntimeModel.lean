@@ -118,7 +118,7 @@ private partial def derive (snapshot : Bool) (p : Program) (models : Models) (ac
       | .int _ | .targetInt _ false | .char => return c "Nat"
       | .sint _ | .targetInt _ true => return c "Int"
       | .bool => return c "Bool"
-      | .unit => return unit
+      | .unit | .fnPtr .. | .externFn .. => return unit
       | _ => throw "runtime model: this runtime type is not represented"
 
 def type (p : Program) (models : Models) (ty : Ty) : Except String Term := derive false p models [] [] ty

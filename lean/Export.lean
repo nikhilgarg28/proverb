@@ -558,6 +558,8 @@ def main (args : List String) : IO UInt32 := do
       exportEntrySnapshots "runtime-snapshot-bound" n file LogicalWitnessLitmus.generatedRuntimeSnapshotBound
   | ["bound-entry-snapshot", n, file] =>
       exportEntrySnapshots "bound-entry-snapshot" n file LogicalWitnessLitmus.generatedBoundEntrySnapshot
+  | ["indirect-call-certificate", n, file] =>
+      exportEntrySnapshots "indirect-call-certificate" n file TypedPostconditionLitmus.generatedIndirectCall
   | ["generic-receiver-snapshot", n, file] =>
       exportEntrySnapshots "generic-receiver-snapshot" n file LogicalWitnessLitmus.generatedReceiverSnapshot
   | ["mutable-call-snapshot", n, file] =>

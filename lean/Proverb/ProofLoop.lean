@@ -72,6 +72,7 @@ def State.operandType (state : State) (operand : Operand) (program : Program := 
   | .integer bits signed _ => pure (if signed then .sint bits else .int bits)
   | .targetInteger bits signed _ => pure (.targetInt bits signed)
   | .unit => pure .unit
+  | .fnAddr _ | .fnInstance _ => TypedPostcondition.runtimeOperandType program state.types state.models operand
   | _ => throw "proof loop: this operand type is not represented"
 
 def State.assign (state : State) (name : String) (value : Option Term) : State :=
@@ -134,6 +135,7 @@ private def valueEffects : RVal → Except String (List String)
   | .enum _ _ arguments | .variant _ _ arguments => return (← arguments.mapM consumed).flatten
   | .prim _ a b => return (← consumed a) ++ (← consumed b)
   | .call _ args _ _ | .instance _ args _ _ => return (← args.mapM argumentEffects).flatten
+  | .callPtr pointer args => return (← consumed pointer) ++ (← args.mapM argumentEffects).flatten
   | _ => throw "proof loop: runtime value effects are not represented"
 
 mutual
@@ -392,11 +394,13 @@ structure CallTransition where
 
 def callTransition (p : Program) (context : Generics.Scope) (state : State) (dst : String)
     (call : RVal) : Except String CallTransition := do
-  let (callee,args) ← TypedPostcondition.runtimeCallee p call
+  let (callee,args) ← TypedPostcondition.runtimeCallee p state.types state.models call
   unless TypedPostcondition.representedSignature callee && state.types.lookup dst == some callee.ret do
     throw "proof loop: this call signature or destination is not represented"
   let outputs ← TypedPostcondition.callOutputs p state.models callee args dst
-  let mut next := state
+  let mut next ← match call with
+    | .callPtr pointer _ => state.consume pointer p
+    | _ => pure state
   let mut arguments := []
   for (arg,param) in args.zip callee.params do
     let operand ← TypedPostcondition.entryOperand arg

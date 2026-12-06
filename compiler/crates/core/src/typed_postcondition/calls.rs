@@ -85,14 +85,14 @@ impl Derivation<'_> {
         &self,
         destination: &str,
         destination_type: &Ty,
-        call: &crate::RVal,
+        callee: &FnDecl,
+        actuals: &[crate::Arg],
         mut capture: impl FnMut(&Operand, &Ty) -> Result<Term>,
     ) -> Result<Transition> {
-        let (callee, actuals) = self.callee(call)?;
         if callee.ret_mode == Mode::Mut {
             return Err("typed exclusive call requires a release-time contract".into());
         }
-        contract_shape(&callee)?;
+        contract_shape(callee)?;
         if destination_type != &callee.ret {
             return Err("typed postcondition: call result type mismatch".into());
         }
@@ -484,8 +484,10 @@ impl Derivation<'_> {
             .get(destination)
             .ok_or("typed postcondition: missing call destination")?
             .ty;
-        let transition =
-            self.call_transition(destination, ty, call, |o, _| self.value(locals, o))?;
+        let (callee, actuals) = self.callee(locals, call)?;
+        let transition = self.call_transition(destination, ty, &callee, actuals, |o, _| {
+            self.value(locals, o)
+        })?;
         transition.update_places(locals)?;
         self.continue_call::<TRACE>(locals, inputs, transition, rest, trace)
     }

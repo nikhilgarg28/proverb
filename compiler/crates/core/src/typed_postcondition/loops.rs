@@ -88,7 +88,12 @@ fn effects(code: &Stmt) -> Result<Effects> {
                     consumed(a, &mut writes)?;
                     consumed(b, &mut writes)?;
                 }
-                crate::RVal::Call(_, args, _, _) | crate::RVal::Instance(_, args, _, _) => {
+                crate::RVal::Call(_, args, _, _)
+                | crate::RVal::Instance(_, args, _, _)
+                | crate::RVal::CallPtr(_, args) => {
+                    if let crate::RVal::CallPtr(pointer, _) = value {
+                        consumed(pointer, &mut writes)?;
+                    }
                     for arg in args {
                         match arg {
                             crate::Arg::Val(o) => consumed(o, &mut writes)?,
@@ -267,7 +272,11 @@ impl State {
             .ok_or("typed loop: missing call destination")?
             .ty
             .clone();
-        let transition = d.call_transition(name, &ty, call, |operand, expected| {
+        let (callee, actuals) = d.callee(&self.locals, call)?;
+        if let crate::RVal::CallPtr(pointer, _) = call {
+            self.consume(d, pointer)?;
+        }
+        let transition = d.call_transition(name, &ty, &callee, actuals, |operand, expected| {
             let actual = if *operand == Operand::Unit {
                 Ty::Unit
             } else {

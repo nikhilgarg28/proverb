@@ -208,6 +208,10 @@ the ordinary Core permission channel. The permission checker verifies its
 carrier, mode and index independently of the typed proof obligation. Omission retains the existing legacy path. No certificate field has runtime
 storage or changes the function-pointer eligibility rule.
 
+An indirect call's certificate uses the function pointer's signature and
+binds fresh models for its result and each mutable argument's final value.
+The erased model of the pointer itself is unit.
+
 The optional `entry_snapshot_groups` selects abstract entry snapshot binders
 for the private body proof. A place is a zero-based formal position,
 `[formal, [field, ...]]` for a record field, or

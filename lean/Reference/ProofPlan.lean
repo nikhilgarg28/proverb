@@ -44,6 +44,13 @@ private partial def legacy (j : Json) : Except String Proverb.Term := do
   | ("App",v) => let a ← args v 2; return .app (← legacy a[0]!) (← legacy a[1]!)
   | (name,_) => throw s!"unsupported: logical-index constructor {name}"
 
+private def mode (j : Json) : Except String Mode := do
+  match ← j.getStr? with
+  | "Val" => return .val
+  | "Shr" => return .shr
+  | "Mut" => return .mut
+  | _ => throw "invalid: unknown argument mode"
+
 private partial def ty (j : Json) : Except String Ty := do
   match ← tag j with
   | ("Bool",_) => return .bool
@@ -57,6 +64,8 @@ private partial def ty (j : Json) : Except String Ty := do
   | ("Named",v) => return .named (← v.getStr?)
   | ("Ptr",v) => return .ptr (← ty v)
   | ("Slice",v) => return .slice (← ty v)
+  | ("FnPtr",v) => let a ← args v 2; return .fnPtr (← list (pair mode ty) a[0]!) (← ty a[1]!)
+  | ("ExternFn",v) => let a ← args v 2; return .externFn (← list ty a[0]!) (← ty a[1]!)
   | ("Array",v) => let a ← args v 2; return .array (← ty a[0]!) (← a[1]!.getNat?)
   | ("Indexed",v) => let a ← args v 2; return .indexed (← a[0]!.getStr?) (← list legacy a[1]!)
   | ("Perm",v) => let a ← args v 2; return .perm (← a[0]!.getStr?) (← legacy a[1]!)
@@ -69,12 +78,6 @@ private partial def ty (j : Json) : Except String Ty := do
       (← a[4]!.getStr?) (← list legacy a[5]!)
   | (name,_) => throw s!"unsupported: runtime type constructor {name}"
 
-private def mode (j : Json) : Except String Mode := do
-  match ← j.getStr? with
-  | "Val" => return .val
-  | "Shr" => return .shr
-  | "Mut" => return .mut
-  | _ => throw "invalid: unknown argument mode"
 private def linkage (j : Json) : Except String Linkage := do
   match ← tag j with
   | ("Internal",_) => return .internal
@@ -165,6 +168,7 @@ private def rval (j : Json) : Except String RVal := do
   | ("Prim",v) => let a ← args v 3; return .prim (← a[0]!.getStr?) (← operand a[1]!) (← operand a[2]!)
   | ("Call",v) => let a ← args v 4; return .call (← a[0]!.getStr?) (← list arg a[1]!) (← list larg a[2]!) (← list Json.getStr? a[3]!)
   | ("Instance",v) => let a ← args v 4; return .instance (← target a[0]!) (← list arg a[1]!) (← list larg a[2]!) (← list Json.getStr? a[3]!)
+  | ("CallPtr",v) => let a ← args v 2; return .callPtr (← operand a[0]!) (← list arg a[1]!)
   | (name,_) => throw s!"unsupported: runtime operation {name}"
 
 def decodeCaseAccess (j : Json) : Except String CaseAccess := do

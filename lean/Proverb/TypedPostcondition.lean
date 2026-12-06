@@ -41,7 +41,7 @@ private def value (locals : Locals) (operand : Operand) (p : Program := {}) (mod
     match n with
     | .ofNat k => pure (.app (c "Int.ofNat") (.nat (toString k)))
     | .negSucc k => pure (.app (c "Int.negSucc") (.nat (toString k)))
-  | .unit => .ok (.constant "PUnit.unit" [1])
+  | .unit | .fnAddr _ | .fnInstance _ => .ok (.constant "PUnit.unit" [1])
   | _ => .error "typed postcondition: this operand is not represented"
 
 /-- Models read from actual runtime operand syntax and declared field layouts. -/
@@ -172,7 +172,7 @@ def representedSignature (f : FnDecl) : Bool :=
 private def borrowedArguments (args : List LArg) : Bool :=
   args.all fun arg => match arg with | .shr _ => true | _ => false
 
-private def callee (p : Program) : RVal → Except String (FnDecl × List Arg)
+private def directCallee (p : Program) : RVal → Except String (FnDecl × List Arg)
   | .call name args loans [] => do
     unless borrowedArguments loans do throw "typed postcondition: this permission transfer is not represented"
     let some f := p.fns.find? (·.name == name) | throw "typed postcondition: unknown callee"
@@ -197,13 +197,33 @@ private def callee (p : Program) : RVal → Except String (FnDecl × List Arg)
     return (Generics.substFn ((member.parameters.map (·.name)).zip types) [] {member.definition with body := none},args)
   | _ => .error "typed postcondition: this call is not represented"
 
+def runtimeOperandType (p : Program) (types : Types) (models : Models) (operand : Operand) :
+    Except String Ty := do
+  let address := match operand with
+    | .fnAddr name => some (RVal.call name [] [] [])
+    | .fnInstance target => some (RVal.instance target [] [] [])
+    | _ => none
+  let some call := address | operandType types operand p models
+  let (f,_) ← directCallee p call
+  return if f.linkage == .internal then .fnPtr (f.params.map fun p => (p.mode,p.ty)) f.ret
+    else .externFn (f.params.map (·.ty)) f.ret
+
+private def callee (p : Program) (types : Types) (models : Models) : RVal → Except String (FnDecl × List Arg)
+  | .callPtr pointer args => do
+    let .fnPtr parameters result ← runtimeOperandType p types models pointer
+      | throw "typed postcondition: expected an ordinary function pointer"
+    let params := parameters.zipIdx |>.map fun ((mode,ty),index) =>
+      ({name := toString index,mode,ty} : Param)
+    return ({name := "",params,ret := result},args)
+  | call => directCallee p call
+
 private def heldCall? : Stmt → Option (String × RVal)
   | .holdCall x f args loans binds => some (x,.call f args loans binds)
   | .holdCallInstance x f args loans binds => some (x,.instance f args loans binds)
   | _ => none
 
 private def sharedResultType (p : Program) (types : Types) (name : String) (call : RVal) : Except String Ty := do
-  let (f,_) ← callee p call
+  let (f,_) ← callee p types [] call
   unless f.retMode == .shr && (f.typedPostcondition.bind publicContract).isSome && f.params.all (·.mode != .mut) do
     throw "typed hold-call requires a contracted shared accessor"
   if (types.lookup name).isSome then throw "typed hold shadows an existing place"
@@ -217,8 +237,8 @@ def primitiveComparisonFacts (op : String) (ty : Ty) (left right result : LTerm)
 
 /-- Resolve the already declared runtime call identity for an independent
 control-flow VC extension. This supplies a signature, never a body proof. -/
-def runtimeCallee (program : Program) (call : RVal) : Except String (FnDecl × List Arg) :=
-  callee program call
+def runtimeCallee (program : Program) (types : Types) (models : Models) (call : RVal) : Except String (FnDecl × List Arg) :=
+  callee program types models call
 
 def predicateInScope (program : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence)
     (post : Proverb.TypedPostcondition) (term : LTerm) : Except String LTerm :=
@@ -591,7 +611,7 @@ private partial def body (holds : HoldModels) (contract : BodyContract) (p : Pro
           | .set x v => ls := (x,v)::ls.filter (fun binding => binding.1 != x)
         return ← body holds contract p context models evidence ts ls inputs post rest next
     if let some (name,call) := heldCall? stmt then
-      let (f,args) ← callee p call
+      let (f,args) ← callee p types models call
       if f.retMode == .mut then
         let (release, domain, required, early) ← exclusiveCall p context models evidence types locals name f args
         let held := holds.lift 1
@@ -645,7 +665,7 @@ private partial def body (holds : HoldModels) (contract : BodyContract) (p : Pro
     return .pi (c "Bool") (.pi facts goal)
   | .assign (.loc x) call :: rest => do
     if (locals.lookup x).isNone then throw s!"typed postcondition: undeclared local {x}"
-    let (callee,args) ← callee p call
+    let (callee,args) ← callee p types models call
     unless representedSignature callee do
       throw "typed postcondition: this call signature is not represented"
     let outputs ← callOutputs p models callee args x
@@ -1137,7 +1157,7 @@ private partial def planBody (contract : BodyContract) (control : Bool) (p : Pro
         | .set x v => state := state.assign x v
       return before (← after state post next)
     if let some (alias,call) := heldCall? code then
-      let (f,args) ← callee p call
+      let (f,args) ← callee p s.types s.models call
       if f.retMode == .mut then
         let (r,domain,required,early) ← exclusiveCall p context s.models s.evidence s.types s.symbols alias f args
         discard <| s.capture r.parent
@@ -1201,13 +1221,16 @@ private partial def planBody (contract : BodyContract) (control : Bool) (p : Pro
         pure (.intro result (.intro fact next))
       | .assign (.loc x) call => do
         if (s.locals.find? (·.name == x)).isNone then throw "proof-site plan: undeclared destination"
-        let (callee,args) ← callee p call
+        let (callee,args) ← callee p s.types s.models call
         unless representedSignature callee do
           throw "proof-site plan: this call signature is not represented"
         let outputs ← callOutputs p s.models callee args x
         let operands ← args.mapM entryOperand
         let arguments ← operands.mapM (fun o => value s.symbols o p s.models s.types)
-        let consumed ← operands.foldlM (consumeOperand p) s
+        let initial ← match call with
+          | .callPtr pointer _ => consumeOperand p s pointer
+          | _ => pure s
+        let consumed ← operands.foldlM (consumeOperand p) initial
         let binders := outputs.zipIdx.map fun (out,i) => ({
           origin := if i+1 == outputs.length then .callResult path out.place out.ty else .callFinal path out.place out.ty
           domain := out.domain} : PlanBinder)

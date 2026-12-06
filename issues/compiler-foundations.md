@@ -1711,3 +1711,11 @@ The proof still distinguishes entry snapshots from opaque results and
 later mutable finals. Public contracts on those actual abstract values
 and the associated equivalence bounds for the standard comparison
 traits remain open.
+
+Both typed Core proof checkers now handle an indirect call using the
+function pointer's signature. The transition binds a fresh result and
+fresh mutable finals, with no contract derived from the address. The
+model tests reject proofs that infer a fixed result or reuse the mutable
+argument's entry value. Closure captures remain open. The named-pointer
+source work exposed the assertion example tracked in
+[function-pointer-result-assertion.md](function-pointer-result-assertion.md).

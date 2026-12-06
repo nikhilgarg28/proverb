@@ -197,7 +197,7 @@ fn value_in(
     operand: &Operand,
 ) -> Result<Term> {
     match operand {
-        Operand::Unit => Ok(Term::Constant {
+        Operand::Unit | Operand::FnAddr(_) | Operand::FnInstance(_) => Ok(Term::Constant {
             name: "PUnit.unit".into(),
             levels: vec![1],
         }),
@@ -479,6 +479,35 @@ impl Derivation<'_> {
         if *operand == Operand::Unit {
             return Ok(Ty::Unit);
         }
+        let address_call = match operand {
+            Operand::FnAddr(name) => Some(crate::RVal::Call(name.clone(), vec![], vec![], vec![])),
+            Operand::FnInstance(target) => Some(crate::RVal::Instance(
+                target.clone(),
+                vec![],
+                vec![],
+                vec![],
+            )),
+            _ => None,
+        };
+        if let Some(call) = address_call {
+            let (signature, _) = self.callee(locals, &call)?;
+            let result = Box::new(signature.ret.clone());
+            return if signature.linkage.is_internal() {
+                Ok(Ty::FnPtr(
+                    signature
+                        .params
+                        .iter()
+                        .map(|p| (p.mode, p.ty.clone()))
+                        .collect(),
+                    result,
+                ))
+            } else {
+                Ok(Ty::ExternFn(
+                    signature.params.iter().map(|p| p.ty.clone()).collect(),
+                    result,
+                ))
+            };
+        }
         operand_type(locals, operand)
     }
     fn construct(&self, locals: &Locals, ty: &Ty, fields: &[(String, Operand)]) -> Result<Term> {
@@ -521,6 +550,7 @@ impl Derivation<'_> {
     }
     fn callee<'b>(
         &'b self,
+        locals: &Locals,
         call: &'b crate::RVal,
     ) -> Result<(std::borrow::Cow<'b, FnDecl>, &'b [crate::Arg])> {
         let borrowed = |args: &[crate::LArg]| args.iter().all(|a| matches!(a, crate::LArg::Shr(_)));
@@ -615,6 +645,43 @@ impl Derivation<'_> {
                 (
                     std::borrow::Cow::Owned(substitution.signature(&member.definition)),
                     arguments,
+                )
+            }
+            crate::RVal::CallPtr(pointer, args) => {
+                let Ty::FnPtr(params, ret) = self.operand_type(locals, pointer)? else {
+                    return Err("typed postcondition: expected an ordinary function pointer".into());
+                };
+                let params = params
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (mode, ty))| crate::Param {
+                        name: index.to_string(),
+                        mode,
+                        ty,
+                    })
+                    .collect();
+                // An indirect call has only its signature. The address
+                // operand never selects a contract in the proof model.
+                (
+                    std::borrow::Cow::Owned(FnDecl {
+                        name: String::new(),
+                        trusted: None,
+                        intrinsic: None,
+                        resource_step: false,
+                        linkage: crate::Linkage::Internal,
+                        params,
+                        lparams: vec![],
+                        needs: vec![],
+                        needs_p: vec![],
+                        ret: *ret,
+                        gives: vec![],
+                        gives_p: vec![],
+                        typed_postcondition: None,
+                        body: None,
+                        lresults: vec![],
+                        ret_mode: Mode::Val,
+                    }),
+                    args,
                 )
             }
             _ => return Err("typed postcondition: this call is not represented".into()),
@@ -841,7 +908,7 @@ impl Derivation<'_> {
                 }
                 Stmt::HoldCall(..) | Stmt::HoldCallInstance(..) => {
                     let (name, call) = statement.held_call().expect("hold call");
-                    let (callee, args) = self.callee(&call)?;
+                    let (callee, args) = self.callee(locals, &call)?;
                     if callee.ret_mode == Mode::Mut {
                         let transition =
                             self.begin_accessor(locals, name, &callee, args, trace.as_deref_mut())?;

@@ -1213,7 +1213,50 @@ private def constructedAbstractSnapshotTests : List Test :=
         accept := false,prog := {declarations with genericFns := [inspect wrongTag]}}
     ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ entryRecordSnapshotTests ++ entryEnumSnapshotTests ++ matchedEntrySnapshotTests ++ callSnapshotTests ++ callFieldSnapshotTests ++ callVariantSnapshotTests ++ mutableCallSnapshotTests ++ constructedAbstractSnapshotTests ++ [
+def generatedIndirectCall (seed : Nat) : Program × Bool :=
+  let fault := seed % 2 == 1
+  let mutation := seed / 2 % 2 == 1
+  let width := if seed / 4 % 2 == 0 then 32 else 64
+  let ty := Ty.int width
+  let literal := fun n : Int => Operand.integer width false n
+  let mode := if mutation then Mode.mut else .val
+  let result := if mutation then Ty.unit else ty
+  let code := if mutation then blk [
+      letv "before" ty (.use (mv "value")), .end_ "before",
+      .assign (.loc "value") (.use (literal 42)), retU]
+      else Stmt.ret (mv "value") []
+  let target : FnDecl := {
+    name := "callback"
+    params := [⟨"value",mode,ty⟩]
+    ret := result
+    body := some code}
+  let initial : Int := if mutation then 7 else 42
+  let old := nat initial.toNat
+  let argument := if mutation then Arg.mut (.loc "argument") else .val (mv "argument")
+  let actual := if mutation then "argument" else "result"
+  let assertion := if fault then eq (.bound 0) old else c "True"
+  let proof := if fault then refl old else c "True.intro"
+  let domains : List LTerm := if mutation then [c "Nat",.constant "PUnit" [1]] else [c "Nat"]
+  let main := {mainFn ty [
+    letv "operation" (.fnPtr [(mode,ty)] result) (.use (.fnAddr "callback")),
+    letv "argument" ty (.use (literal initial)),
+    letv "result" result (.callPtr (cp "operation") [argument]),
+    .ret (mv actual) []] with
+    typedPostcondition := some {
+      condition := .lam (c "Nat") assertion
+      proof := domains.foldr ProofKernel.Term.lam proof}}
+  ({fns := [target,main]},!fault)
+
+private def indirectCallTests : List Test :=
+  [("an indirect call admits a certificate that needs no result fact",0),
+   ("an indirect call supplies no fact about the result",1),
+   ("a mutable indirect call supplies a fresh final model",2),
+   ("a mutable indirect call forgets the entry value",3)].map fun (name,seed) =>
+    let (prog,accept) := generatedIndirectCall seed
+    {name,rule := "core.check.call-pointer",prog,accept,
+      run := if accept then some (.returned "42") else none}
+
+def tests : List Test := indirectCallTests ++ comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ entryRecordSnapshotTests ++ entryEnumSnapshotTests ++ matchedEntrySnapshotTests ++ callSnapshotTests ++ callFieldSnapshotTests ++ callVariantSnapshotTests ++ mutableCallSnapshotTests ++ constructedAbstractSnapshotTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

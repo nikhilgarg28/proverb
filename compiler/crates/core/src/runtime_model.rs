@@ -654,7 +654,7 @@ fn derive<const SNAPSHOT: bool>(
         Ty::Int(_) | Ty::TargetInt(_, false) | Ty::Char => Ok(c("Nat", &[])),
         Ty::SInt(_) | Ty::TargetInt(_, true) => Ok(c("Int", &[])),
         Ty::Bool => Ok(c("Bool", &[])),
-        Ty::Unit => Ok(c("PUnit", &[1])),
+        Ty::Unit | Ty::FnPtr(..) | Ty::ExternFn(..) => Ok(c("PUnit", &[1])),
         _ => Err("runtime model: this runtime type is not represented".into()),
     }
 }
