@@ -781,12 +781,12 @@ fn run() -> Result<()> {
             .filter(|digest| cache.matches_image(&key, digest))
             .and(base.as_deref());
         let restored = if let Some(bytes) = current {
-            let published = publish::write_image(tmp.as_file_mut(), previous.as_deref(), bytes)?;
+            let published = publish::write_image(&mut tmp, previous.as_deref(), bytes)?;
             Some((published, bytes.len()))
         } else if let Some((source, digest)) =
             cache.historical_image(&cache::Cache::history_key(&key, base_digest.as_ref()))
         {
-            publish::restore_image(tmp.as_file_mut(), source, digest)?
+            publish::restore_image(&mut tmp, source, digest)?
         } else {
             None
         };
@@ -921,7 +921,7 @@ fn run() -> Result<()> {
                     }
                 });
             profile.mark("sidecar_write");
-            let publication = publish::write_image(tmp.as_file_mut(), previous.as_deref(), &bytes)?;
+            let publication = publish::write_image(&mut tmp, previous.as_deref(), &bytes)?;
             profile.mark("publication");
             if let Some(((cache, key), digest)) = receipt.zip(generation.as_ref())
                 && let Err(error) = cache.remember_image(
@@ -1063,8 +1063,7 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
     if !audit
         && let Some((cache, key)) = &request
         && let Some((source, digest)) = cache.historical_image(key)
-        && let Some((publication, size)) =
-            publish::restore_image(pending.as_file_mut(), source, digest)?
+        && let Some((publication, size)) = publish::restore_image(&mut pending, source, digest)?
     {
         if stats {
             eprintln!("reused target executable");
@@ -1108,7 +1107,7 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
         Err(error) if error.is::<std::io::Error>() => return Err(error),
         Err(error) => return Err(Box::new(Unsupported(error.to_string()))),
     };
-    let publication = publish::write_image(pending.as_file_mut(), previous, &image)?;
+    let publication = publish::write_image(&mut pending, previous, &image)?;
     if let Some((cache, key)) = request
         && let Err(error) = cache.remember_image(
             &key,

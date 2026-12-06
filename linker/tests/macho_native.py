@@ -1,12 +1,13 @@
 """Exercise the actual standalone linker and its generation cache on Apple Silicon."""
 
+import argparse
 import json
 import os
 from pathlib import Path
 import platform
+import select
 import signal
 import subprocess
-import sys
 import tempfile
 
 
@@ -16,13 +17,17 @@ def verify(executable, expected=42):
     assert status == expected, f"{executable} exited with {status} (expected {expected})"
 
 
-def check(linker, root):
+def assemble(source, output):
+    subprocess.run(["xcrun", "clang", "-arch", "arm64", "-mmacosx-version-min=11.0",
+                    "-c", source, "-o", output], check=True)
+
+
+def check(linker, root, expect_clone):
     inputs = []
     for name in ("entry", "value"):
         asm = Path(__file__).with_name(f"macho_{name}.s")
         obj = root / f"{name}.o"
-        subprocess.run(["xcrun", "clang", "-arch", "arm64", "-mmacosx-version-min=11.0",
-                        "-c", asm, "-o", obj], check=True)
+        assemble(asm, obj)
         inputs.append(obj)
     cache = root / "cache"
     image = root / "image"
@@ -33,11 +38,14 @@ def check(linker, root):
         result = subprocess.run([*command, *options], check=True, capture_output=True, text=True)
         assert expected in result.stderr, result.stderr
         verify(image)
+        return result.stderr
 
     link("linked target executable")
     original = image.read_bytes()
     with image.open("rb") as old:
-        link("reused target executable")
+        report = link("reused target executable")
+        if expect_clone:
+            assert "publication cloned=true written=0" in report, report
         assert image.stat().st_ino != os.fstat(old.fileno()).st_ino
     assert image.read_bytes() == original
     link("linked target executable", "--audit")
@@ -53,6 +61,69 @@ def check(linker, root):
     assert rejected.returncode == 2, rejected.stderr
     assert image.read_bytes() == original
     verify(image)
+
+
+def check_concurrent_publication(linker, root):
+    entry_source = Path(__file__).with_name("macho_entry.s").read_text()
+    # The child announces that its old generation is running, then blocks
+    # until the parent replaces the output and allows it to read its own data.
+    entry_source = entry_source.replace("    bl _dispatch", """    cmp w0, #2
+    b.lt Ldispatch
+    sub sp, sp, #16
+    mov w0, #1
+    mov x1, sp
+    mov w2, #1
+    mov w3, #82
+    strb w3, [sp]
+    mov x16, #4
+    svc #0x80
+    mov w0, #0
+    mov x1, sp
+    mov w2, #1
+    mov x16, #3
+    svc #0x80
+    add sp, sp, #16
+Ldispatch:
+    bl _dispatch""", 1)
+    assembly = root / "waiting.s"
+    entry = root / "waiting.o"
+    assembly.write_text(entry_source)
+    assemble(assembly, entry)
+
+    value_source = Path(__file__).with_name("macho_value.s").read_text()
+    definition = root / "answer.s"
+    old = root / "old.o"
+    edited = root / "edited.o"
+    definition.write_text(value_source)
+    assemble(definition, old)
+    definition.write_text(value_source.replace(".long 42", ".long 43"))
+    assemble(definition, edited)
+
+    image = root / "concurrent-image"
+    command = [linker, "--entry", "_main", "--cache-dir", root / "concurrent-cache",
+               "--previous", image, "-o", image, entry]
+    subprocess.run([*command, old], check=True)
+    old_inode = image.stat().st_ino
+    with subprocess.Popen([image, "wait"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+        try:
+            ready, _, _ = select.select([child.stdout], [], [], 10)
+            assert ready and child.stdout.read(1) == b"R", "old executable did not start"
+            writers = [subprocess.Popen([*command, edited, "--audit"]) for _ in range(3)]
+            try:
+                for writer in writers:
+                    assert writer.wait(timeout=10) == 0, writer.returncode
+            finally:
+                for writer in writers:
+                    if writer.poll() is None:
+                        writer.kill()
+                        writer.wait()
+            assert old_inode != image.stat().st_ino
+            verify(image, 43)
+            child.communicate(b"x", timeout=10)
+            assert child.returncode == 42, child.returncode
+        finally:
+            if child.poll() is None:
+                child.kill()
 
 
 def check_cranelift(proverb, root):
@@ -146,12 +217,18 @@ def check_hosted_tests(proverb, root):
 if __name__ == "__main__":
     if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
         raise SystemExit("requires Apple Silicon macOS")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("linker", type=Path)
+    parser.add_argument("proverb", type=Path, nargs="?")
+    parser.add_argument("--expect-clone", action="store_true")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        linker = Path(sys.argv[1]).resolve()
-        check(linker, root)
-        if len(sys.argv) > 2:
-            proverb = Path(sys.argv[2]).resolve()
+        linker = args.linker.resolve()
+        check(linker, root, args.expect_clone)
+        check_concurrent_publication(linker, root)
+        if args.proverb:
+            proverb = args.proverb.resolve()
             check_cranelift(proverb, root)
             check_driver(proverb, linker, root)
             check_hosted_tests(proverb, root)

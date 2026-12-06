@@ -125,7 +125,7 @@ impl Cache {
             // Published outputs are writable by the caller. Give the cache a
             // separate inode even when both paths are on the same filesystem.
             let mut copy = tempfile::NamedTempFile::new_in(&self.directory)?;
-            if !super::publish::try_clone(copy.as_file(), candidate) {
+            if !super::publish::try_clone(&mut copy, candidate) {
                 copy.write_all(image)?;
             }
             copy.persist(&path)?;

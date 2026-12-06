@@ -7,6 +7,7 @@ use std::{
     path::Path,
     sync::OnceLock,
 };
+use tempfile::NamedTempFile;
 
 pub struct Publication {
     pub cloned: bool,
@@ -34,29 +35,53 @@ pub fn image_digest(bytes: &[u8]) -> blake3::Hash {
     blake3::hash(bytes)
 }
 
-// The Linux ioctl accepts an existing private destination descriptor. macOS
-// cloning needs a new destination pathname, so use the copy path here.
 #[cfg(target_os = "linux")]
-pub fn try_clone(destination: &File, source: &File) -> bool {
-    rustix::fs::ioctl_ficlone(destination, source).is_ok()
+pub fn try_clone(destination: &mut NamedTempFile, source: &File) -> bool {
+    rustix::fs::ioctl_ficlone(destination.as_file(), source).is_ok()
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn try_clone(_destination: &File, _source: &File) -> bool {
+#[cfg(target_os = "macos")]
+pub fn try_clone(destination: &mut NamedTempFile, source: &File) -> bool {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    // APFS requires a nonexistent destination. Clone inside a private
+    // directory and keep the original tempfile intact until the last rename.
+    let clone = || -> io::Result<File> {
+        let parent = destination.path().parent().unwrap_or(Path::new("."));
+        let directory = tempfile::tempdir_in(parent)?;
+        rustix::fs::fclonefileat(
+            source,
+            File::open(directory.path())?,
+            "image",
+            rustix::fs::CloneFlags::NOOWNERCOPY,
+        )?;
+        let path = directory.path().join("image");
+        let file = File::options().read(true).write(true).open(&path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        fs::rename(&path, destination.path())?;
+        Ok(file)
+    };
+    if let Ok(file) = clone() {
+        *destination.as_file_mut() = file;
+        return true;
+    }
     false
 }
 
 pub fn write_image(
-    new: &mut File,
+    new: &mut NamedTempFile,
     previous: Option<&Path>,
     bytes: &[u8],
 ) -> io::Result<Publication> {
-    if let Some(base) = previous.and_then(|p| File::open(p).ok())
+    // Linux clones file data alone. On macOS only clone private cache images
+    // or our own candidates, since fclonefileat also copies file metadata.
+    if cfg!(target_os = "linux")
+        && let Some(base) = previous.and_then(|p| File::open(p).ok())
         && try_clone(new, &base)
     {
         return Ok(Publication {
             cloned: true,
-            written: patch_clone(new, bytes)?,
+            written: patch_clone(new.as_file(), bytes)?,
         });
     }
     new.write_all(bytes)?;
@@ -69,11 +94,12 @@ pub fn write_image(
 /// Restore and authenticate an exact generation into a fresh private file.
 /// A mismatching or unreadable generation leaves an empty candidate for a clean link.
 pub fn restore_image(
-    new: &mut File,
+    new: &mut NamedTempFile,
     mut source: File,
     expected: blake3::Hash,
 ) -> io::Result<Option<(Publication, usize)>> {
     let cloned = try_clone(new, &source);
+    let new = new.as_file_mut();
     let mut hash = blake3::Hasher::new();
     let mut total = 0usize;
     let mut buffer = [0u8; 32768];
