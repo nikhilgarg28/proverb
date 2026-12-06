@@ -309,22 +309,54 @@ impl TargetCache {
 
     pub fn publish_source_artifacts(&self) {
         let groups = std::mem::take(&mut *self.source.lock().unwrap());
-        let mut scratch = None;
+        let mut publication = None;
         for ((stage, module), cell) in groups {
             let Some(archive) = cell.get() else { continue };
             let archive = archive.lock().unwrap();
             if archive.pending.is_empty() {
                 continue;
             }
-            if scratch.is_none() {
-                scratch = Scratch::new(&self.directory.join("source-archives")).ok();
+            if publication.is_none() {
+                if fs::create_dir_all(&self.directory).is_err() {
+                    return;
+                }
+                // This inode is permanent. Locking the replaceable archive
+                // itself would allow another writer to lock its successor.
+                let Ok(guard) = File::options()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(self.directory.join("source-publication.guard"))
+                else {
+                    return;
+                };
+                if guard.lock().is_err() {
+                    return;
+                }
+                let Ok(scratch) = Scratch::new(&self.directory.join("source-archives")) else {
+                    return;
+                };
+                publication = Some((guard, scratch));
             }
-            let Some(scratch) = &scratch else { return };
+            let (_, scratch) = publication.as_ref().unwrap();
             let temporary = scratch.path.join("archive");
+            let path = self.source_archive(stage, module);
+            // Merge against the last published archive. The snapshot used for
+            // lookup may precede an independent compiler's successful writes.
+            let latest = read(&path)
+                .and_then(SourceArchive::decode)
+                .unwrap_or_default();
             let mut entries = Vec::new();
-            for (slot, (revision, range)) in &archive.entries {
-                if !archive.pending.contains_key(slot) {
-                    entries.push((*slot, *revision, &archive.bytes[range.clone()]));
+            for (slot, versions) in &latest.entries {
+                let pending = archive.pending.get(slot);
+                let retained = versions
+                    .iter()
+                    .filter(|(key, _)| pending.is_none_or(|(new_key, _)| new_key != key));
+                let capacity = SOURCE_HISTORY - usize::from(pending.is_some());
+                let skip = retained.clone().count().saturating_sub(capacity);
+                for (key, range) in retained.skip(skip) {
+                    entries.push((*slot, *key, &latest.bytes[range.clone()]));
                 }
             }
             entries.extend(
@@ -341,14 +373,13 @@ impl TargetCache {
                 wire.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
                 wire.extend_from_slice(bytes);
             }
-            let path = self.source_archive(stage, module);
             if fs::create_dir_all(self.directory.join(stage)).is_ok()
                 && write_checked_file(&temporary, &wire).is_ok()
             {
                 let _ = fs::rename(&temporary, path);
             }
         }
-        if let Some(scratch) = scratch {
+        if let Some((_guard, scratch)) = publication {
             let _ = fs::remove_dir_all(scratch.path);
         }
     }
@@ -391,8 +422,12 @@ impl proverb_types::replay::SourceCache for TargetCache {
         revision: Digest,
     ) -> Option<Vec<u8>> {
         self.with_archive(stage, module, |archive| {
-            let (key, range) = archive.entries.get(&slot)?;
-            (*key == revision).then(|| archive.bytes[range.clone()].to_vec())
+            let (_, range) = archive
+                .entries
+                .get(&slot)?
+                .iter()
+                .find(|(key, _)| *key == revision)?;
+            Some(archive.bytes[range.clone()].to_vec())
         })
     }
 
@@ -458,12 +493,15 @@ impl proverb_types::replay::SourceCache for VerifySource<'_> {
     }
 }
 
+const SOURCE_HISTORY: usize = 4;
+type SlotVersions = Vec<(Digest, Range<usize>)>;
+
 /// One atomic archive per module and stage. Payloads are decoded by their
 /// owning stage, and unrelated entries stay in their original wire form.
 #[derive(Default)]
 struct SourceArchive {
     bytes: Vec<u8>,
-    entries: BTreeMap<usize, (Digest, Range<usize>)>,
+    entries: BTreeMap<usize, SlotVersions>,
     pending: BTreeMap<usize, (Digest, Vec<u8>)>,
 }
 
@@ -480,9 +518,12 @@ impl SourceArchive {
             let end = start
                 .checked_add(length)
                 .filter(|end| *end <= bytes.len())?;
-            if entries.insert(slot, (revision, start..end)).is_some() {
+            let versions: &mut SlotVersions = entries.entry(slot).or_default();
+            if versions.len() >= SOURCE_HISTORY || versions.iter().any(|(key, _)| *key == revision)
+            {
                 return None;
             }
+            versions.push((revision, start..end));
             offset = end;
         }
         Some(Self {
@@ -542,4 +583,50 @@ fn write_checked_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut stream = File::create(path)?;
     stream.write_all(bytes)?;
     stream.write_all(blake3::hash(bytes).as_bytes())
+}
+
+#[cfg(test)]
+mod source_archive_tests {
+    use super::*;
+    use proverb_types::replay::SourceCache;
+
+    #[test]
+    fn independent_publishers_merge_and_bound_each_slots_history() {
+        let scratch = Scratch::new(&std::env::temp_dir().join("archive-history"))
+            .ok()
+            .unwrap();
+        let cache = || TargetCache {
+            directory: scratch.path.clone(),
+            context: [0; 32],
+            source: Mutex::default(),
+        };
+        let save = |cache: &TargetCache, slot, revision| {
+            SourceCache::write(cache, "typed-body", 0, slot, [revision; 32], vec![revision]);
+        };
+        let load =
+            |slot, revision| SourceCache::read(&cache(), "typed-body", 0, slot, [revision; 32]);
+        let slow = cache();
+        save(&slow, 1, 42);
+        let fast = cache();
+        save(&fast, 0, 1);
+        fast.publish_source_artifacts();
+        slow.publish_source_artifacts();
+        assert_eq!(load(0, 1), Some(vec![1]));
+        for revision in 2..=5 {
+            let cache = cache();
+            save(&cache, 0, revision);
+            cache.publish_source_artifacts();
+        }
+        assert_eq!(load(1, 42), Some(vec![42]));
+        assert_eq!(load(0, 1), None);
+        for revision in 2..=5 {
+            assert_eq!(load(0, revision), Some(vec![revision]));
+        }
+        let replacement = cache();
+        SourceCache::write(&replacement, "typed-body", 0, 0, [3; 32], vec![9]);
+        replacement.publish_source_artifacts();
+        assert_eq!(load(0, 3), Some(vec![9]));
+        assert_eq!(load(0, 2), Some(vec![2]));
+        fs::remove_dir_all(scratch.path).unwrap();
+    }
 }

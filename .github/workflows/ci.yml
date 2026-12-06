@@ -148,6 +148,15 @@ jobs:
         run: |
           set -o pipefail
           python linker/tests/store_bench.py replay linker/tests/store-bench/target/release/proverb-store-bench store-traces | tee store-results.json
+      - name: Report measured medians in the check annotations
+        shell: python
+        run: |
+          import json
+          from pathlib import Path
+          sample = json.loads(Path("store-results.json").read_text())
+          for backend, phases in sample["median_ms"].items():
+              times = ", ".join(f"{phase} {ms} ms" for phase, ms in phases.items())
+              print(f"::notice title={backend} storage timings::{times}")
       - uses: actions/upload-artifact@v4
         with:
           name: store-results-${{ matrix.os }}

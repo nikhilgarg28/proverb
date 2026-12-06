@@ -35,21 +35,24 @@ def capture(compiler, traces):
                     for path in sorted((root / "target/proverb-cache/v1").glob(f"*/{stage}/[0-9]*")):
                         payload = path.read_bytes()[:-32]  # archive-wide checksum trailer
                         pos = 0
+                        newest = {}
                         while pos < len(payload):
                             slot, revision, size = struct.unpack_from("<Q32sQ", payload, pos)
                             pos += 48
                             end = pos + size
                             assert end <= len(payload)
+                            newest[slot] = (revision, pos, end)
+                            pos = end
+                        for slot, (revision, start, end) in newest.items():
                             domain = f"{stage}/{path.name}/{slot}/".encode()
                             input_key = domain + revision
-                            content = hashlib.sha256(payload[pos:end]).digest()
+                            content = hashlib.sha256(payload[start:end]).digest()
                             if previous.get(input_key, content) != content:
                                 changed_encodings[stage] = changed_encodings.get(stage, 0) + 1
                             previous[input_key] = content
                             key = hashlib.sha256(input_key + content).digest()
-                            out.write(key + struct.pack("<I", size))
-                            out.write(payload[pos:end])
-                            pos = end
+                            out.write(key + struct.pack("<I", end - start))
+                            out.write(payload[start:end])
                             entries += 1
             assert entries > 500, (phase, entries)
             # These ordinary runtime bodies have item-relative source positions.
