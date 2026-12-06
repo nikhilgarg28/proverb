@@ -357,9 +357,9 @@ def fixture (t : Litmus.Test) (kernelEnvironment : Option Lean.Environment := no
       ("outcome", jstr (outcome (runMain t.prog)))]),
     ("program", program t.prog)]
 
-def fuzzLine (seed : Nat) : String :=
+def fuzzLine (seed : Nat) (env : Lean.Environment) : String :=
   let p := Fuzz.genProgram seed
-  let (v, e) := verdict (checkProgram p)
+  let (v, e) := verdict (checkProgram p (some env))
   jobj [("seed", toString seed), ("verdict", jstr v), ("error", jopt (e.map jstr)),
     ("outcome", jstr (outcome (runMain p))), ("program", program p)]
 
@@ -445,9 +445,11 @@ def main (args : List String) : IO UInt32 := do
       pure 0
   | ["fuzz", n, file] =>
       let some count := n.toNat? | do IO.eprintln "fuzz: the count is not a number"; pure 1
+      Lean.initSearchPath (← Lean.findSysroot)
+      let env ← Lean.importModules #[{module := `Init}] {}
       let h ← IO.FS.Handle.mk file .write
       for seed in [0:count] do
-        h.putStrLn (Export.fuzzLine seed)
+        h.putStrLn (Export.fuzzLine seed env)
       IO.println s!"wrote {count} random programs to {file}"
       pure 0
   | ["witness", n, file] =>

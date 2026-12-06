@@ -818,21 +818,48 @@ private def resourceStepInstance (test : ResourceInstanceCase) : Program :=
     fns := (base.fns.filter (·.name != "relay")).map fun f =>
       if f.name == "caller" then { f with body := some body } else f }
 
-private def resourceInterfaceCases : List Test :=
-  let decl : TraitDecl := {
+private def resourceDecl : TraitDecl := {
     name := "Resource", resource := true, logicalModels := ["Self"]
     logicalInterface := some LogicalWitness.resourceInterface }
-  let program (traits : List TraitDecl) : Program :=
-    {traits, fns := [{name := "main", ret := u32, body := some (.ret (.nat 42) [])}]}
+
+private def resourceProgram (traits : List TraitDecl) : Program :=
+  {traits, fns := [{name := "main", ret := u32, body := some (.ret (.nat 42) [])}]}
+
+def createInput (count : Nat) (value : ProofKernel.Term) (passProof : Bool) : Program :=
+  let program := resourceProgram [resourceDecl]
+  let context : Generics.Scope := {
+    parameters := [{name := "R"}], bounds := [{name := resourceDecl.name, receiver := .param "R"}] }
+  -- R, its Resource witness, then distinct contributions of R. The proof
+  -- in scope is about the first contribution.
+  let values := (List.range count).map fun i => ProofKernel.Term.bound (i + 1)
+  let result : Except String ProofKernel.Definition := do
+    let (_, validityOfA) ← LogicalWitness.createRequirement program context values (.param "R") (.bound (count - 1))
+    let (domains, requirement) ← LogicalWitness.createRequirement program context
+      (values ++ [validityOfA]) (.param "R") value
+    let proof := if passProof then .bound 0 else .constant "True.intro" []
+    return {name := "create-input", type := domains.foldr .pi requirement, value := domains.foldr .lam proof}
+  match result with
+  | .ok definition => {program with logicalDefinitions := [definition]}
+  | .error message => panic! message
+
+private def resourceInterfaceCases : List Test :=
   [
     { name := "a resource interface advertises its complete checked law layout", rule := "perm.resource",
-      accept := true, prog := program [decl], run := some (.returned "42") },
+      accept := true, prog := resourceProgram [resourceDecl], run := some (.returned "42") },
     { name := "a resource interface with the wrong laws is rejected", rule := "perm.resource",
-      accept := false, prog := program [{decl with logicalInterface := some (.lam (.sort 1) (.constant "Nat" []))}] },
+      accept := false, prog := resourceProgram [{resourceDecl with logicalInterface := some (.lam (.sort 1) (.constant "Nat" []))}] },
     { name := "a resource marker without its logical interface is rejected", rule := "perm.resource",
-      accept := false, prog := program [{name := "Resource", resource := true}] },
+      accept := false, prog := resourceProgram [{name := "Resource", resource := true}] },
     { name := "a second resource interface identity is rejected", rule := "perm.resource",
-      accept := false, prog := program [decl, {decl with name := "Other"}] }
+      accept := false, prog := resourceProgram [resourceDecl, {resourceDecl with name := "Other"}] },
+    { name := "create operands accept validity for the exact contribution", rule := "perm.rules",
+      accept := true, prog := createInput 2 (.bound 2) true, run := some (.returned "42") },
+    { name := "create operands reject validity of a different contribution", rule := "perm.rules",
+      accept := false, prog := createInput 2 (.bound 1) true },
+    { name := "create operands reject a contribution of a different carrier", rule := "perm.rules",
+      accept := false, prog := createInput 2 (.constant "Bool.true" []) true },
+    { name := "create operands reject a proof of an unrelated proposition", rule := "perm.rules",
+      accept := false, prog := createInput 2 (.bound 2) false }
   ]
 
 def tests : List Test := resourceInterfaceCases ++ ([32,64].flatMap fun width => [
