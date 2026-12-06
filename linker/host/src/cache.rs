@@ -125,7 +125,7 @@ impl Cache {
             // Published outputs are writable by the caller. Give the cache a
             // separate inode even when both paths are on the same filesystem.
             let mut copy = tempfile::NamedTempFile::new_in(&self.directory)?;
-            if rustix::fs::ioctl_ficlone(copy.as_file(), candidate).is_err() {
+            if !super::publish::try_clone(copy.as_file(), candidate) {
                 copy.write_all(image)?;
             }
             copy.persist(&path)?;

@@ -71,6 +71,22 @@ jobs:
       - name: Exercise PE generation handoff with a live executable
         run: python linker/tests/windows_publish.py
 
+  apple-native-linker:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the native Proverb compiler
+        working-directory: compiler
+        run: cargo build --locked --package proverb-driver
+      - name: Build and run the native development linker
+        env:
+          PROVERB: ${{ github.workspace }}/compiler/target/debug/proverb
+        run: |
+          cargo test --locked --release --manifest-path linker/host/Cargo.toml
+          cargo build --locked --release --manifest-path linker/host/Cargo.toml
+          python3 linker/tests/macho_native.py linker/host/target/release/proverb-link
+
   reproducible-linux-c:
     needs: apple-generation-publication
     runs-on: ubuntu-latest

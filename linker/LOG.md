@@ -680,3 +680,11 @@ Nine interleaved pairs on each repository package, using `python3 linker/tests/p
 | `examples/code-organization` | 60.78 / 75.40 | 13.97 / 15.05 | 33.27 / 47.40 | 13.41 / 14.83 |
 
 All 36 opt-in link attempts in these runs succeeded on the native path. Another 36 invocations reused a cached runner. The Linux rollout policy stays opt-in through `--dev-linker auto` for eligible Cranelift development builds. The fast path covers the measured edits, with independent audit on a full rebuild and system fallback for unsupported inputs. Clean seeding still costs more than Wild clean in both standalone fixtures. Broader native dependency coverage and Linux clone-filesystem measurements are needed before promoting a default or introducing a cost-based selector.
+
+## Bootstrap the host on Apple Silicon
+
+The earlier macOS execution tests ran images linked on Linux. The Apple Silicon host builds the same scalar Proverb verification library through the existing C backend, since the native compiler still gates Cranelift to Linux x86-64. The host defaults to the ARM64 Mach-O writer. It uses the fresh-file copy path for publication and exact generation restores. Adding APFS cloning needs a private, nonexistent destination name, whereas the Linux clone call takes the descriptor of an already-created temporary file.
+
+The native CI test builds the host, links the ordinary two-object fixture, verifies the signature with `codesign` and runs it. It also checks that an exact restore publishes a fresh inode, a damaged private generation is rebuilt, and an unsupported object leaves the public output intact. The driver and its current hosted C path remain available while we qualify the Cranelift port and incremental support.
+
+The compiler's native ABI has separate internal calls and C adapters. Cranelift already has an Apple AArch64 calling convention, but Proverb's foreign aggregate classifier is written for x86-64 System V. The macOS port needs dedicated boundary checks against Clang before enabling those adapters. The existing Mach-O writer loads libSystem but has no general dynamic binding path. Compiler-generated libc calls therefore need a supported runtime strategy or system-linker fallback.

@@ -24,25 +24,33 @@ fn main() {
         env::var("TARGET").unwrap(),
         "the bootstrap currently requires a native build"
     );
-    assert_eq!(env::var("CARGO_CFG_TARGET_OS").unwrap(), "linux");
-    assert_eq!(env::var("CARGO_CFG_TARGET_ARCH").unwrap(), "x86_64");
-    println!("cargo:rerun-if-changed=src/start-x86_64.s");
-    println!("cargo:rerun-if-changed=../../compiler/abort_messages.rs");
-    println!(
-        "cargo:rerun-if-changed=../../compiler/crates/backend_cranelift/src/abort_messages.txt"
-    );
-    abort_messages::assemble(&out);
-    run(Command::new("as")
-        .arg("-I")
-        .arg(&out)
-        .args(["--64", "src/start-x86_64.s", "-o"])
-        .arg(out.join("start.o")));
+    let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
+    let backend = match (os.as_str(), arch.as_str()) {
+        ("linux", "x86_64") => {
+            println!("cargo:rerun-if-changed=src/start-x86_64.s");
+            println!("cargo:rerun-if-changed=../../compiler/abort_messages.rs");
+            println!(
+                "cargo:rerun-if-changed=../../compiler/crates/backend_cranelift/src/abort_messages.txt"
+            );
+            abort_messages::assemble(&out);
+            run(Command::new("as")
+                .arg("-I")
+                .arg(&out)
+                .args(["--64", "src/start-x86_64.s", "-o"])
+                .arg(out.join("start.o")));
+            "cranelift"
+        }
+        // Bootstrap the scalar verifier with the supported native C backend.
+        ("macos", "aarch64") => "c",
+        _ => panic!("proverb-link cannot build natively for {arch}-{os}"),
+    };
     let object = out.join("audit.o");
     run(Command::new(compiler)
         .args([
             "build",
             "--backend",
-            "cranelift",
+            backend,
             "--emit",
             "obj",
             "--lib",

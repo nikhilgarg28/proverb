@@ -1,6 +1,6 @@
 # Proverb development linker
 
-This independent package links a freestanding Linux x86-64 executable from ordinary relocatable ELF objects. The Proverb library operates on slices, slot bitmaps and integer addresses. A Rust host reads objects, places sections, resolves names, emits the ELF image and publishes the executable. The host uses the compiled Proverb library for size classes and independent relocation checks.
+This independent package links executables from ordinary relocatable objects. The Proverb library operates on slices, slot bitmaps and integer addresses. A Rust host reads objects, places sections, resolves names, emits the image and publishes the executable. The host uses the compiled Proverb library for size classes and independent relocation checks.
 
 ## Build and run
 
@@ -14,6 +14,8 @@ export PROVERB_LINK="$PWD/linker/host/target/release/proverb-link"
 "$PROVERB" test --manifest-path linker/Proverb.toml --lib
 python3 linker/tests/native.py "$PROVERB" "$PROVERB_LINK"
 ```
+
+On Apple Silicon, use the same compiler and host build commands with Xcode Command Line Tools installed. The host bootstraps the Proverb library through C and defaults to the ARM64 Mach-O target. Run `python3 linker/tests/macho_native.py "$PROVERB_LINK"` to verify signing, execution and generation recovery on macOS.
 
 Use `proverb build --dev-linker auto`, `proverb run --dev-linker auto` or `proverb test --dev-linker auto` for eligible Linux x86-64 development executables. The system linker is the default and handles release and C codegen. A missing linker or unsupported input uses the system path. A verification disagreement fails the build before publication.
 

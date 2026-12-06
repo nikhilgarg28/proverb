@@ -114,3 +114,12 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
   - [x] Qualify with a digest-addressed two-object edited-link median at or below half Wild's clean median on both fixtures. Report ordinary object paths separately and keep mold in the broader comparison when available.
 - [x] Compare cold, no-op, edited and filtered test runs under both driver policies on two repository packages. Record native attempts, cache hits, fallback reasons and retained image sizes.
 - [ ] Driver policy and qualification: time clean/incremental/platform paths, copy vs clone, startup, teardown, bytes and disk usage on growing applications, branch switches, proof-only edits and filtered tests. Log fallback rate and reasons. Tune selection with hysteresis and promote defaults only on qualifying targets.
+
+## Apple Silicon development builds
+
+- [ ] Build the standalone host natively and verify its signed outputs, fresh-inode publication and cache recovery in macOS CI.
+- [ ] Qualify Cranelift's ARM64 Mach-O objects against the system linker, including the Darwin C ABI at runtime and foreign call boundaries.
+- [ ] Enable the opt-in `build`, `run` and `test` paths. Compare program and test behavior with the system link, including abort reporting and unsupported-input fallback.
+- [ ] Carry verified object and section deltas into Mach-O replay. Compare edited bytes with a full audit and exercise changed layout, import bindings, fixups, unwind and signature coverage.
+- [ ] Qualify clone and copy publication with overlapping runs, concurrent writers and damaged state. Exercise debugger launch and backtraces on compiler-generated code.
+- [ ] Compare clean, seeded, unchanged and edited links against Apple's linker on the same objects. Measure end-to-end edits and fallback frequency before selecting a rollout policy.

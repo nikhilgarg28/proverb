@@ -34,13 +34,25 @@ pub fn image_digest(bytes: &[u8]) -> blake3::Hash {
     blake3::hash(bytes)
 }
 
+// The Linux ioctl accepts an existing private destination descriptor. macOS
+// cloning needs a new destination pathname, so use the copy path here.
+#[cfg(target_os = "linux")]
+pub fn try_clone(destination: &File, source: &File) -> bool {
+    rustix::fs::ioctl_ficlone(destination, source).is_ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn try_clone(_destination: &File, _source: &File) -> bool {
+    false
+}
+
 pub fn write_image(
     new: &mut File,
     previous: Option<&Path>,
     bytes: &[u8],
 ) -> io::Result<Publication> {
     if let Some(base) = previous.and_then(|p| File::open(p).ok())
-        && rustix::fs::ioctl_ficlone(&*new, &base).is_ok()
+        && try_clone(new, &base)
     {
         return Ok(Publication {
             cloned: true,
@@ -61,7 +73,7 @@ pub fn restore_image(
     mut source: File,
     expected: blake3::Hash,
 ) -> io::Result<Option<(Publication, usize)>> {
-    let cloned = rustix::fs::ioctl_ficlone(&*new, &source).is_ok();
+    let cloned = try_clone(new, &source);
     let mut hash = blake3::Hasher::new();
     let mut total = 0usize;
     let mut buffer = [0u8; 32768];

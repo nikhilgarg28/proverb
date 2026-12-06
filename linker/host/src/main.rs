@@ -27,6 +27,10 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const PAGE: usize = 4096;
+#[cfg(target_os = "linux")]
+const ELF_STARTUP: Option<&[u8]> = Some(include_bytes!(concat!(env!("OUT_DIR"), "/start.o")));
+#[cfg(not(target_os = "linux"))]
+const ELF_STARTUP: Option<&[u8]> = None;
 
 unsafe extern "C" {
     fn proverb_link_extent_fits(cursor: u32, start: u32, end: u32, limit: u32) -> bool;
@@ -569,7 +573,7 @@ fn run() -> Result<()> {
     if args.next_if(|arg| arg == "gc-generations").is_some() {
         return retention::collect(args);
     }
-    let mut target = None;
+    let mut target = cfg!(target_os = "macos").then(|| "aarch64-apple-darwin".into());
     let mut compiler_main = false;
     let mut content_addressed = false;
     let mut delta_input = false;
@@ -649,8 +653,14 @@ fn run() -> Result<()> {
         });
     }
     let mut profile = Profile(stats.then(Instant::now));
-    let startup =
-        compiler_main.then_some(include_bytes!(concat!(env!("OUT_DIR"), "/start.o")).as_slice());
+    let startup = if compiler_main {
+        Some(
+            ELF_STARTUP
+                .ok_or_else(|| Unsupported("ELF startup unavailable on this host".into()))?,
+        )
+    } else {
+        None
+    };
     let cache = cache_dir.as_deref().and_then(cache::Cache::open);
     let expected = if content_addressed {
         let mut ids = Vec::with_capacity(paths.len() + usize::from(compiler_main));
