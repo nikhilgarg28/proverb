@@ -821,6 +821,11 @@ fn erased_steps_retain_generic_arguments_through_elaboration() {
     "#;
     let (lowered, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
+    let resource = lowered.program.generics.traits.iter().find(|t| t.resource);
+    assert_eq!(
+        resource.map(|t| t.name.as_str()),
+        Some("std::perm::Resource")
+    );
     assert!(
         lowered
             .program

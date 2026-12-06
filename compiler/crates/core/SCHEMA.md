@@ -28,6 +28,12 @@ checks the instantiated signature and includes the declaration in the
 resource-step cycle check. Preparation rewrites it to a checked `Step`.
 An erased step needs no runtime dictionary entry.
 
+A trait declaration may set `resource` to mark the program's `Resource`
+interface. The checker requires the single carrier model binder `Self`
+and a logical witness family convertible to the dependent layout for
+`join`, `valid`, `empty` and their five laws. Implementations still
+supply witnesses through ordinary kernel checking.
+
 ## Retained logical model identity
 
 Concrete struct and enum declarations may carry `model_origin`, an object with a source

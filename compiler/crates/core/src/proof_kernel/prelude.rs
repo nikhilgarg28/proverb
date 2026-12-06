@@ -26,6 +26,7 @@ enum T {
     Sort(u32),
     App(Box<T>, Box<T>),
     Pi(&'static str, Box<T>, Box<T>),
+    Lam(&'static str, Box<T>, Box<T>),
 }
 fn v(n: &'static str) -> T {
     T::V(n)
@@ -66,17 +67,74 @@ fn close(t: &T, ctx: &mut Vec<&'static str>) -> Term {
             r#fn: Box::new(close(f, ctx)),
             arg: Box::new(close(a, ctx)),
         },
-        T::Pi(n, a, b) => {
+        T::Pi(n, a, b) | T::Lam(n, a, b) => {
             let domain = close(a, ctx);
             ctx.push(n);
             let body = close(b, ctx);
             ctx.pop();
-            Term::Pi {
-                domain: Box::new(domain),
-                body: Box::new(body),
+            let domain = Box::new(domain);
+            let body = Box::new(body);
+            if matches!(t, T::Lam(..)) {
+                Term::Lam { domain, body }
+            } else {
+                Term::Pi { domain, body }
             }
         }
     }
+}
+
+/// The dependent witness family used when checking primitive resource rules.
+/// The field order is part of the checked Core representation.
+pub(crate) fn resource_interface() -> Term {
+    let lam = |name, domain, body| T::Lam(name, Box::new(domain), Box::new(body));
+    let carrier = || v("R");
+    let over_a = |body| pi("a", carrier(), body);
+    let over_ab = |body| over_a(pi("b", carrier(), body));
+    let join = |left, right| apps(v("join"), [left, right]);
+    let valid = |value| app(v("valid"), value);
+    let eq = |left, right| apps(cu("Eq", 1), [carrier(), left, right]);
+    let fields = [
+        ("join", 1, 1, arrow(carrier(), arrow(carrier(), carrier()))),
+        ("valid", 1, 1, arrow(carrier(), T::Sort(0))),
+        ("empty", 1, 1, carrier()),
+        (
+            "comm",
+            0,
+            1,
+            over_ab(eq(join(v("a"), v("b")), join(v("b"), v("a")))),
+        ),
+        (
+            "assoc",
+            0,
+            1,
+            over_ab(pi(
+                "c",
+                carrier(),
+                eq(
+                    join(join(v("a"), v("b")), v("c")),
+                    join(v("a"), join(v("b"), v("c"))),
+                ),
+            )),
+        ),
+        ("unit", 0, 1, over_a(eq(join(v("a"), v("empty")), v("a")))),
+        (
+            "valid_part",
+            0,
+            1,
+            over_ab(arrow(valid(join(v("a"), v("b"))), valid(v("a")))),
+        ),
+        ("valid_empty", 0, 0, valid(v("empty"))),
+    ];
+    let witness = fields
+        .into_iter()
+        .rev()
+        .fold(c("True"), |rest, (name, u, v, ty)| {
+            apps(
+                T::C("PSigma", vec![u, v]),
+                [ty.clone(), lam(name, ty, rest)],
+            )
+        });
+    close(&lam("R", T::Sort(1), witness), &mut Vec::new())
 }
 pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
     if arity(name) != Some(levels.len()) {
