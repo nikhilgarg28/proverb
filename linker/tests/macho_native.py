@@ -239,14 +239,16 @@ def check_driver(proverb, linker, root):
     read_link("proverb")
     debugger_check = shlex.quote(str(Path(__file__).with_name("macho_backtrace.py").resolve()))
     subprocess.run(["xcrun", "lldb", "--batch", "-o", f"command script import {debugger_check}",
-                    "-o", "check_compiler_frames apple_link::values::value apple_link::main", program],
+                    "-o", "check_compiler_frames apple_link::values::value main", program],
                    check=True, timeout=30)
     (src / "main.prvb").write_text("fn main() { assert(false); }\n")
-    env["PROVERB_LINK"] = str(root / "missing-proverb-link")
-    build("system")
-    aborted = subprocess.run([program], capture_output=True, text=True)
-    assert aborted.returncode == -signal.SIGABRT, aborted
-    assert aborted.stderr == "proverb: assertion failed\n", aborted.stderr
+    for policy in ("proverb", "system"):
+        if policy == "system":
+            env["PROVERB_LINK"] = str(root / "missing-proverb-link")
+        build(policy)
+        aborted = subprocess.run([program], capture_output=True, text=True)
+        assert aborted.returncode == -signal.SIGABRT, aborted
+        assert aborted.stderr == "proverb: assertion failed\n", aborted.stderr
 
 
 def check_test_runner(proverb, linker, root):

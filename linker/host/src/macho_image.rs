@@ -163,13 +163,24 @@ struct Text {
     constant_symbols: BTreeMap<String, usize>,
     data: Vec<u8>,
     data_symbols: BTreeMap<String, usize>,
-    pointers: BTreeMap<usize, String>,
-    got: BTreeMap<String, usize>,
+    pointers: BTreeMap<usize, AddressTarget>,
+    got: BTreeMap<AddressTarget, usize>,
     import_stubs: BTreeMap<String, usize>,
     imports: BTreeMap<usize, String>,
-    branches: BTreeMap<usize, String>,
-    page_refs: BTreeMap<usize, (String, PageRef)>,
+    branches: BTreeMap<usize, AddressTarget>,
+    page_refs: BTreeMap<usize, (AddressTarget, PageRef)>,
     replay_spans: Vec<Option<(Range<usize>, usize)>>,
+}
+
+// A Mach-O symbol-index relocation can name a local nlist entry even
+// when its extern bit is set. Local addresses are bound to the object
+// contribution that defined them, regardless of the nlist spelling.
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+enum AddressTarget {
+    Global(String),
+    Text(usize),
+    Constant(usize),
+    Data(usize),
 }
 
 enum PageRef {
@@ -202,8 +213,12 @@ impl Text {
         let calls: BTreeSet<_> = self
             .branches
             .values()
-            .filter(|name| !self.definitions.contains_key(*name))
-            .cloned()
+            .filter_map(|target| match target {
+                AddressTarget::Global(name) if !self.definitions.contains_key(name) => {
+                    Some(name.clone())
+                }
+                _ => None,
+            })
             .collect();
         for name in calls {
             if !runtime_function(&name)
@@ -221,10 +236,10 @@ impl Text {
             for word in [0x9000_0010u32, 0xf940_0210, 0xd61f_0200] {
                 self.code.extend_from_slice(&word.to_le_bytes());
             }
+            let target = AddressTarget::Global(name.clone());
             self.page_refs
-                .insert(site, (name.clone(), PageRef::GotAdrp));
-            self.page_refs
-                .insert(site + 4, (name.clone(), PageRef::GotLoad));
+                .insert(site, (target.clone(), PageRef::GotAdrp));
+            self.page_refs.insert(site + 4, (target, PageRef::GotLoad));
             self.import_stubs.insert(name, site);
         }
         let names: BTreeSet<_> = self
@@ -234,27 +249,29 @@ impl Text {
                 matches!(kind, PageRef::GotAdrp | PageRef::GotLoad).then_some(name.clone())
             })
             .collect();
-        for name in names {
+        for target in names {
             let site = self.data.len().next_multiple_of(8);
             if site + 8 > 256 << 20 {
                 return Err("combined Mach-O data exceeds supported extent".into());
             }
-            if self.definitions.contains_key(&name)
-                || self.constant_symbols.contains_key(&name)
-                || self.data_symbols.contains_key(&name)
+            if let AddressTarget::Global(name) = &target
+                && !self.definitions.contains_key(name)
+                && !self.constant_symbols.contains_key(name)
+                && !self.data_symbols.contains_key(name)
             {
-                self.pointers.insert(site, name.clone());
-            } else if runtime_function(&name)
-                || matches!(name.as_str(), "___stderrp" | "___stack_chk_guard")
-            {
+                if !runtime_function(name)
+                    && !matches!(name.as_str(), "___stderrp" | "___stack_chk_guard")
+                {
+                    return Err(format!("unsupported Mach-O runtime import {name}").into());
+                }
                 // All these non-weak runtime symbols come from the one
                 // LC_LOAD_DYLIB entry for libSystem, at ordinal 1.
                 self.imports.insert(site, name.clone());
             } else {
-                return Err(format!("unsupported Mach-O runtime import {name}").into());
+                self.pointers.insert(site, target.clone());
             }
             self.data.resize(site + 8, 0);
-            self.got.insert(name, site);
+            self.got.insert(target, site);
         }
         Ok(())
     }
@@ -284,12 +301,15 @@ impl Text {
         let length = self.code.len();
         let mut head = BTreeMap::new();
         let mut tail = BTreeMap::new();
-        let target_for = |name: &str| {
-            self.definitions
+        let target_for = |target: &AddressTarget| match target {
+            AddressTarget::Text(offset) => Ok(*offset),
+            AddressTarget::Global(name) => self
+                .definitions
                 .get(name)
                 .or_else(|| self.import_stubs.get(name))
                 .copied()
-                .ok_or("unresolved ARM64 branch")
+                .ok_or("unresolved ARM64 branch"),
+            _ => Err("ARM64 branch to a non-text symbol"),
         };
         for (&site, name) in &self.branches {
             let target = target_for(name)?;
@@ -368,6 +388,15 @@ impl Text {
                 .data_symbols
                 .get(name)
                 .ok_or("unresolved Mach-O symbol")?)
+    }
+
+    fn address_offset(&self, target: &AddressTarget, prefix: usize) -> Result<usize> {
+        Ok(match target {
+            AddressTarget::Global(name) => self.target_offset(name, prefix)?,
+            AddressTarget::Text(offset) => prefix + offset,
+            AddressTarget::Constant(offset) => self.code.len().next_multiple_of(16) + offset,
+            AddressTarget::Data(offset) => self.data_start() - TEXT_OFFSET + offset,
+        })
     }
 
     fn audit_output(&self, image: &[u8], entry: usize, prefix: usize) -> Result<()> {
@@ -555,7 +584,7 @@ impl Text {
                 found_info = true;
                 let mut rows = info.rebases(LittleEndian, image, 8)?;
                 while let Some(row) = rows.next()? {
-                    let (&site, name) = expected.next().ok_or("unexpected loader rebase")?;
+                    let (&site, target) = expected.next().ok_or("unexpected loader rebase")?;
                     if row.kind != m::REBASE_TYPE_POINTER
                         || Some(row.segment_index) != data
                         || row.segment_offset != site as u64
@@ -567,7 +596,7 @@ impl Text {
                         .get(offset..offset + 8)
                         .ok_or("missing preferred pointer")?;
                     if u64::from_le_bytes(bytes.try_into()?)
-                        != BASE + (TEXT_OFFSET + self.target_offset(name, prefix)?) as u64
+                        != BASE + (TEXT_OFFSET + self.address_offset(target, prefix)?) as u64
                     {
                         return Err("wrong Mach-O preferred pointer".into());
                     }
@@ -599,11 +628,11 @@ impl Text {
             return Err("incomplete Mach-O fixup coverage".into());
         }
         let data_base = self.data_start();
-        for (&offset, (name, kind)) in &self.page_refs {
+        for (&offset, (reference, kind)) in &self.page_refs {
             let site = TEXT_OFFSET + prefix + offset;
             let target = match kind {
-                PageRef::GotAdrp | PageRef::GotLoad => data_base + self.got[name],
-                _ => TEXT_OFFSET + self.target_offset(name, prefix)?,
+                PageRef::GotAdrp | PageRef::GotLoad => data_base + self.got[reference],
+                _ => TEXT_OFFSET + self.address_offset(reference, prefix)?,
             };
             let word = || -> Result<u32> {
                 Ok(u32::from_le_bytes(
@@ -661,8 +690,8 @@ impl Text {
         program.push(m::REBASE_OPCODE_SET_TYPE_IMM.0 | m::REBASE_TYPE_POINTER.0);
         let mut run_start = 0;
         let mut count = 0;
-        for (&site, name) in &self.pointers {
-            let address = BASE + (TEXT_OFFSET + self.target_offset(name, prefix)?) as u64;
+        for (&site, target) in &self.pointers {
+            let address = BASE + (TEXT_OFFSET + self.address_offset(target, prefix)?) as u64;
             self.data[site..site + 8].copy_from_slice(&address.to_le_bytes());
             if count != 0 && site != run_start + count * 8 {
                 write_rebase_run(&mut program, run_start, count);
@@ -679,12 +708,12 @@ impl Text {
     }
 
     fn resolve_page_refs(&mut self, prefix: usize) -> Result<()> {
-        for (&offset, (name, kind)) in &self.page_refs {
+        for (&offset, (reference, kind)) in &self.page_refs {
             let target = match kind {
                 PageRef::GotAdrp | PageRef::GotLoad => {
-                    self.data_start() - TEXT_OFFSET + self.got[name]
+                    self.data_start() - TEXT_OFFSET + self.got[reference]
                 }
-                _ => self.target_offset(name, prefix)?,
+                _ => self.address_offset(reference, prefix)?,
             };
             let site = prefix + offset;
             let bits = match kind {
@@ -780,26 +809,6 @@ impl Text {
             } else {
                 const_base = base;
             }
-            for raw in relocations {
-                let r = raw.info(LittleEndian);
-                let offset = r.r_address as usize;
-                let site = base + offset;
-                if r.r_type != m::ARM64_RELOC_UNSIGNED
-                    || r.r_length != 3
-                    || r.r_pcrel
-                    || !r.r_extern
-                    || !site.is_multiple_of(8)
-                    || offset as u64 + 8 > section.size()
-                    || buffer[site..site + 8] != [0; 8]
-                {
-                    return Err("expected aligned Mach-O data pointer with zero addend".into());
-                }
-                let sym = file.symbol_by_index(object::SymbolIndex(r.r_symbolnum as usize))?;
-                if !sym.is_global() || self.pointers.insert(site, sym.name()?.to_owned()).is_some()
-                {
-                    return Err("invalid or overlapping Mach-O pointer relocation".into());
-                }
-            }
         }
         let text = text.ok_or("missing text section")?;
         if !text.align().is_power_of_two()
@@ -838,6 +847,7 @@ impl Text {
             self.unwind_rows
                 .extend(super::macho_unwind::read(&file, u, &text, base)?);
         }
+        let mut locals = BTreeMap::new();
         for symbol in file.symbols() {
             if !symbol.is_global()
                 && unwind
@@ -869,13 +879,17 @@ impl Text {
                     const_base,
                 )
             };
+            let offset = symbol
+                .address()
+                .checked_sub(section.address())
+                .ok_or("invalid symbol offset")?;
+            if offset > section.size() || (is_text && !offset.is_multiple_of(4)) {
+                return Err("invalid Mach-O symbol offset".into());
+            }
+            let position = origin + offset as usize;
             if symbol.is_global() {
-                let offset = symbol
-                    .address()
-                    .checked_sub(section.address())
-                    .ok_or("invalid symbol offset")?;
-                if offset >= section.size() || (is_text && !offset.is_multiple_of(4)) {
-                    return Err("invalid Mach-O symbol offset".into());
+                if offset == section.size() {
+                    return Err("invalid Mach-O definition at end of section".into());
                 }
                 let name = symbol.name()?;
                 if self.definitions.contains_key(name)
@@ -891,7 +905,50 @@ impl Text {
                 } else {
                     &mut self.constant_symbols
                 };
-                table.insert(name.to_owned(), origin + offset as usize);
+                table.insert(name.to_owned(), position);
+            } else if offset < section.size() {
+                let target = if is_text {
+                    AddressTarget::Text(position)
+                } else if is_data {
+                    AddressTarget::Data(position)
+                } else {
+                    AddressTarget::Constant(position)
+                };
+                locals.insert(symbol.index().0, target);
+            }
+        }
+        let target_for = |index: u32| -> Result<_> {
+            let symbol = file.symbol_by_index(object::SymbolIndex(index as usize))?;
+            let name = symbol.name()?;
+            let target = if symbol.is_global() {
+                AddressTarget::Global(name.to_owned())
+            } else {
+                locals
+                    .get(&(index as usize))
+                    .cloned()
+                    .ok_or_else(|| format!("unsupported Mach-O local reference to {name}"))?
+            };
+            Ok((name, target))
+        };
+        if let Some(section) = &data {
+            for raw in section.macho_relocations()? {
+                let r = raw.info(LittleEndian);
+                let offset = r.r_address as usize;
+                let site = data_base + offset;
+                if r.r_type != m::ARM64_RELOC_UNSIGNED
+                    || r.r_length != 3
+                    || r.r_pcrel
+                    || !r.r_extern
+                    || !site.is_multiple_of(8)
+                    || offset as u64 + 8 > section.size()
+                    || self.data[site..site + 8] != [0; 8]
+                {
+                    return Err("expected aligned Mach-O data pointer with zero addend".into());
+                }
+                let (_, target) = target_for(r.r_symbolnum)?;
+                if self.pointers.insert(site, target).is_some() {
+                    return Err("overlapping Mach-O pointer relocations".into());
+                }
             }
         }
         for raw in text.macho_relocations()? {
@@ -905,35 +962,31 @@ impl Text {
             }
             let site = base + offset;
             let op = u32::from_le_bytes(self.code[site..site + 4].try_into()?);
-            let symbol = file.symbol_by_index(object::SymbolIndex(r.r_symbolnum as usize))?;
-            if !symbol.is_global()
-                || self.branches.contains_key(&site)
-                || self.page_refs.contains_key(&site)
-            {
-                return Err("invalid or duplicate ARM64 reference".into());
+            if self.branches.contains_key(&site) || self.page_refs.contains_key(&site) {
+                return Err(format!("overlapping ARM64 relocations at __text+{offset:#x}").into());
             }
-            let name = symbol.name()?.to_owned();
+            let (name, target) = target_for(r.r_symbolnum)?;
             match (r.r_type, r.r_pcrel) {
                 (m::ARM64_RELOC_BRANCH26, true) if matches!(op, 0x14000000 | 0x94000000) => {
-                    self.branches.insert(site, name);
+                    self.branches.insert(site, target);
                 }
                 (m::ARM64_RELOC_PAGE21, true) if op & !31 == 0x90000000 => {
-                    self.page_refs.insert(site, (name, PageRef::Adrp));
+                    self.page_refs.insert(site, (target, PageRef::Adrp));
                 }
                 (m::ARM64_RELOC_GOT_LOAD_PAGE21, true) if op & !31 == 0x90000000 => {
-                    self.page_refs.insert(site, (name, PageRef::GotAdrp));
+                    self.page_refs.insert(site, (target, PageRef::GotAdrp));
                 }
                 (m::ARM64_RELOC_GOT_LOAD_PAGEOFF12, false) if op & 0xffff_fc00 == 0xf940_0000 => {
-                    self.page_refs.insert(site, (name, PageRef::GotLoad));
+                    self.page_refs.insert(site, (target, PageRef::GotLoad));
                 }
                 (m::ARM64_RELOC_PAGEOFF12, false) if op & !1023 == 0x91000000 => {
                     self.page_refs
-                        .insert(site, (name, PageRef::Offset { scale: 0 }));
+                        .insert(site, (target, PageRef::Offset { scale: 0 }));
                 }
                 // LDR{B,H,W,X} with unsigned scaled immediate and zero addend.
                 (m::ARM64_RELOC_PAGEOFF12, false) if op & 0x3fff_fc00 == 0x3940_0000 => {
                     self.page_refs
-                        .insert(site, (name, PageRef::Offset { scale: op >> 30 }));
+                        .insert(site, (target, PageRef::Offset { scale: op >> 30 }));
                 }
                 _ => {
                     return Err(format!(
@@ -1388,6 +1441,89 @@ mod tests {
     }
 
     #[test]
+    fn keeps_same_named_local_literals_in_their_defining_objects() {
+        fn object_with_literal(name: &str, literal: u32) -> Vec<u8> {
+            let mut object = Writer::new(
+                object::BinaryFormat::MachO,
+                object::Architecture::Aarch64,
+                object::Endianness::Little,
+            );
+            let text = object.section_id(StandardSection::Text);
+            let constant = object.section_id(StandardSection::ReadOnlyData);
+            let code = [0x9000_0000u32, 0xb940_0000, 0xd65f_03c0];
+            let code: Vec<_> = code.into_iter().flat_map(u32::to_le_bytes).collect();
+            object.append_section_data(text, &code, 4);
+            object.append_section_data(constant, &literal.to_le_bytes(), 4);
+            let symbol = |name: &str, section, kind, scope| Symbol {
+                name: name.as_bytes().to_vec(),
+                value: 0,
+                size: 0,
+                kind,
+                scope,
+                weak: false,
+                section: SymbolSection::Section(section),
+                flags: object::SymbolFlags::None,
+            };
+            object.add_symbol(symbol(
+                name,
+                text,
+                object::SymbolKind::Text,
+                object::SymbolScope::Linkage,
+            ));
+            let id = object.add_symbol(symbol(
+                "L_literal",
+                constant,
+                object::SymbolKind::Data,
+                object::SymbolScope::Compilation,
+            ));
+            for (offset, r_type, r_pcrel) in [
+                (0, m::ARM64_RELOC_PAGE21, true),
+                (4, m::ARM64_RELOC_PAGEOFF12, false),
+            ] {
+                object
+                    .add_relocation(
+                        text,
+                        Relocation {
+                            offset,
+                            symbol: id,
+                            addend: 0,
+                            flags: object::RelocationFlags::MachO {
+                                r_type,
+                                r_pcrel,
+                                r_length: 2,
+                            },
+                        },
+                    )
+                    .unwrap();
+            }
+            object.write().unwrap()
+        }
+
+        let inputs = [
+            object_with_literal("main", 42),
+            object_with_literal("other", 57),
+        ];
+        let mut image = link(&inputs, "_main").unwrap();
+        let mut expected = Text::default();
+        for input in &inputs {
+            expected.append(input, false).unwrap();
+        }
+        expected.audit_fixups(&image, 0).unwrap();
+        let first_load = TEXT_OFFSET + 4;
+        let second_load = first_load + 12;
+        let word = |offset| u32::from_le_bytes(image[offset..offset + 4].try_into().unwrap());
+        assert_eq!(word(second_load) - word(first_load), 1 << 10);
+        let parsed = MachOFile64::<LittleEndian>::parse(&*image).unwrap();
+        assert!(
+            parsed
+                .symbols()
+                .all(|symbol| !symbol.name().unwrap().contains("L_literal"))
+        );
+        image[second_load + 1] ^= 4;
+        assert!(expected.audit_fixups(&image, 0).is_err());
+    }
+
+    #[test]
     fn runtime_slots_bind_to_libsystem_and_audit_the_got_relocation() {
         let words = [0x90000010, 0xf9400210, 0xd61f0200];
         let relocations = [
@@ -1694,7 +1830,8 @@ mod tests {
             [(0, "far", far, 0x94000000u32), (far, "near", 0, 0x14000000)]
         {
             text.definitions.insert(name.into(), target);
-            text.branches.insert(site, name.into());
+            text.branches
+                .insert(site, AddressTarget::Global(name.into()));
             text.code[site..site + 4].copy_from_slice(&opcode.to_le_bytes());
         }
         let prefix = text.resolve_branches().unwrap();
