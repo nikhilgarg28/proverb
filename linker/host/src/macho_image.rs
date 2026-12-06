@@ -44,9 +44,10 @@ pub fn link_image(
     let rebases = text.resolve_pointers(prefix)?;
     let binds = text.bind_program();
     let image = executable(&text, &rebases, &binds, start + prefix, prefix)?;
-    text.audit_fixups(&image, prefix).map_err(|error| {
-        std::io::Error::other(format!("independent Mach-O fixup audit: {error}"))
-    })?;
+    text.audit_output(&image, start + prefix, prefix)
+        .map_err(|error| {
+            std::io::Error::other(format!("independent Mach-O image audit: {error}"))
+        })?;
     let recipe = if record {
         for (_, offset) in text.replay_spans.iter_mut().flatten() {
             *offset += TEXT_OFFSET + prefix;
@@ -364,6 +365,106 @@ impl Text {
                 .data_symbols
                 .get(name)
                 .ok_or("unresolved Mach-O symbol")?)
+    }
+
+    fn audit_output(&self, image: &[u8], entry: usize, prefix: usize) -> Result<()> {
+        let file = MachOFile64::<LittleEndian>::parse(image)?;
+        let text_end = self.data_start();
+        let data_end = text_end + self.data.len().next_multiple_of(PAGE);
+        let linkedit_len = image
+            .len()
+            .checked_sub(data_end)
+            .ok_or("truncated Mach-O image")?;
+        let mut expected = vec![
+            (b"__PAGEZERO".as_slice(), 0, BASE, 0, 0, m::VmProt(0)),
+            (
+                b"__TEXT".as_slice(),
+                BASE,
+                text_end as u64,
+                0,
+                text_end as u64,
+                m::VM_PROT_READ | m::VM_PROT_EXECUTE,
+            ),
+        ];
+        if !self.data.is_empty() {
+            let length = (data_end - text_end) as u64;
+            expected.push((
+                b"__DATA",
+                BASE + text_end as u64,
+                length,
+                text_end as u64,
+                length,
+                m::VM_PROT_READ | m::VM_PROT_WRITE,
+            ));
+        }
+        expected.push((
+            b"__LINKEDIT",
+            BASE + data_end as u64,
+            linkedit_len.next_multiple_of(PAGE) as u64,
+            data_end as u64,
+            linkedit_len as u64,
+            m::VM_PROT_READ,
+        ));
+        let mut segments = expected.into_iter();
+        let mut entries = 0;
+        let mut commands = file.macho_load_commands()?;
+        while let Some(command) = commands.next()? {
+            if let Some(main) = command.entry_point()? {
+                entries += 1;
+                if main.entryoff.get(LittleEndian) != (TEXT_OFFSET + entry) as u64 {
+                    return Err("Mach-O entry does not point to the requested symbol".into());
+                }
+            }
+            if command.cmd() == m::LC_SEGMENT_64 {
+                let seg: &m::SegmentCommand64<LittleEndian> = command.data()?;
+                let (label, address, size, offset, length, protections) =
+                    segments.next().ok_or("unexpected Mach-O segment")?;
+                if seg.segname != name(label)
+                    || seg.vmaddr.get(LittleEndian) != address
+                    || seg.vmsize.get(LittleEndian) != size
+                    || seg.fileoff.get(LittleEndian) != offset
+                    || seg.filesize.get(LittleEndian) != length
+                    || seg.initprot.get(LittleEndian) != protections
+                    || seg.maxprot.get(LittleEndian) != protections
+                {
+                    return Err("Mach-O segment mapping or protection differs from layout".into());
+                }
+            }
+        }
+        if entries != 1 || segments.next().is_some() {
+            return Err("incomplete Mach-O entry or segment table".into());
+        }
+
+        for (label, segment, offset, bytes) in [
+            ("__text", "__TEXT", TEXT_OFFSET, &self.code),
+            (
+                "__const",
+                "__TEXT",
+                (TEXT_OFFSET + self.code.len()).next_multiple_of(16),
+                &self.constants,
+            ),
+            ("__unwind_info", "__TEXT", self.unwind_start(), &self.unwind),
+            ("__data", "__DATA", text_end, &self.data),
+        ] {
+            let section = file.section_by_name(label);
+            if bytes.is_empty() && label != "__text" {
+                if section.is_some() {
+                    return Err("unexpected empty Mach-O output section".into());
+                }
+                continue;
+            }
+            let section = section.ok_or("missing Mach-O output section")?;
+            if section.segment_name()? != Some(segment)
+                || section.address() != BASE + offset as u64
+                || section.file_range() != Some((offset as u64, bytes.len() as u64))
+                || section.data()? != bytes
+            {
+                return Err(
+                    format!("Mach-O output section {label} does not match linked bytes").into(),
+                );
+            }
+        }
+        self.audit_fixups(image, prefix)
     }
 
     // Read the emitted loader program through an independent interpreter.
@@ -1278,6 +1379,35 @@ mod tests {
         assert!(expected.audit_fixups(&image, 0).is_err());
         let data_call = module("main", &[0x94000000, 0xd65f03c0], Some("__stderrp"));
         assert!(link(&[data_call], "_main").is_err());
+    }
+
+    #[test]
+    fn independently_audits_signed_entry_and_segment_protection() {
+        let input = module("main", &[0x5280_0540, 0xd65f_03c0], None);
+        let image = link(std::slice::from_ref(&input), "_main").unwrap();
+        let mut expected = Text::default();
+        expected.append(&input, false).unwrap();
+        expected.audit_output(&image, 0, 0).unwrap();
+        let file = MachOFile64::<LittleEndian>::parse(&*image).unwrap();
+        let mut commands = file.macho_load_commands().unwrap();
+        let mut offset = 32;
+        while let Some(command) = commands.next().unwrap() {
+            let field = if command.cmd() == m::LC_MAIN {
+                Some(offset + 8)
+            } else if command.cmd() == m::LC_SEGMENT_64 && &command.raw_data()[8..14] == b"__TEXT" {
+                Some(offset + 60)
+            } else {
+                None
+            };
+            if let Some(field) = field {
+                let mut edited = image.clone();
+                edited[field] ^= 2;
+                super::super::macho_pages::resign(&mut edited).unwrap();
+                super::super::macho_pages::verify(&edited).unwrap();
+                assert!(expected.audit_output(&edited, 0, 0).is_err());
+            }
+            offset += command.raw_data().len();
+        }
     }
 
     #[test]
