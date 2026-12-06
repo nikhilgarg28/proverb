@@ -90,14 +90,14 @@ pub fn allocate(requests: &[(Key, usize, usize)], previous: &Plan) -> Result<Pla
 }
 
 fn path(dir: &Path, generation: &blake3::Hash) -> std::path::PathBuf {
-    dir.join(format!("placement-v2-{generation}"))
+    dir.join(format!("placement-v3-{generation}"))
 }
 
 pub fn load(dir: &Path, generation: &blake3::Hash) -> Option<Plan> {
     let bytes = fs::read(path(dir, generation)).ok()?;
     let (checksum, body) = bytes.split_at_checked(32)?;
     let (rows, tail) = body.as_chunks::<56>();
-    if checksum != blake3::hash(body).as_bytes() || !tail.is_empty() {
+    if checksum != blake3::keyed_hash(generation.as_bytes(), body).as_bytes() || !tail.is_empty() {
         return None;
     }
     let mut plan = Plan::new();
@@ -146,7 +146,7 @@ pub fn save(dir: &Path, generation: &blake3::Hash, plan: &Plan) -> Result<()> {
         bytes.extend(module);
     }
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    temp.write_all(blake3::hash(&bytes).as_bytes())?;
+    temp.write_all(blake3::keyed_hash(generation.as_bytes(), &bytes).as_bytes())?;
     temp.write_all(&bytes)?;
     temp.persist(path(dir, generation))?;
     Ok(())
@@ -199,6 +199,18 @@ mod tests {
         save(dir.path(), image, &plan).unwrap();
         assert!(load(dir.path(), image).is_none());
         assert!(load(dir.path(), &blake3::hash(b"other generation")).is_none());
+    }
+
+    #[test]
+    fn copied_valid_sidecar_cannot_seed_another_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = blake3::hash(b"old");
+        let new = blake3::hash(b"new");
+        let plan = allocate(&[((5, [1; 32]), 64, 16)], &Plan::new()).unwrap();
+        save(dir.path(), &old, &plan).unwrap();
+        assert!(load(dir.path(), &old).is_some());
+        fs::copy(path(dir.path(), &old), path(dir.path(), &new)).unwrap();
+        assert!(load(dir.path(), &new).is_none());
     }
 
     #[test]

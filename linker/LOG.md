@@ -125,3 +125,5 @@ Windows Server 2022 passed the overlapping-generation publication test on PR #91
 ## ELF referrers and receipt keys
 
 The relocation walk builds a reverse index from each nonlocal binding to the modules whose placed sections use it. Receipt keys include a deterministic digest of those names and their effective addresses after stub selection. This removes a scan of each input symbol table during receipt construction. The index is rebuilt when an exact image receipt misses. The data-move fixture verifies that all 24 actual referrers miss while a module with an unused undefined declaration hits. The function-move fixture retains all 24 callers through canonical stubs. Both run the resulting executable and independent image audit.
+
+Placement snapshot v3 binds its checksum to the executable generation digest. A valid snapshot copied under a different generation’s filename now misses. The linked image and current objects remain independently auditable.

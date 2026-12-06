@@ -342,7 +342,7 @@ def grow_earlier_module(linker, work):
     link(16)
     assert b"reused 2 of 3" in link(8192)
     # Losing generation metadata discards only the placement optimization.
-    for metadata in cache.glob("placement-v2-*"):
+    for metadata in cache.glob("placement-v3-*"):
         metadata.write_bytes(b"interrupted write")
     link(8192)
 
