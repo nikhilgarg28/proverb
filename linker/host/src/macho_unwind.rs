@@ -11,6 +11,20 @@ pub struct Row {
     encoding: u32,
 }
 
+fn supported_encoding(word: u32) -> bool {
+    const PAIRS: u32 = 0x00000f1f;
+    const STACK: u32 = 0x00fff000;
+    match word & 0xff00_0000 {
+        0x04000000 => word & !(0x04000000 | PAIRS) == 0,
+        0x02000000 => {
+            // Each saved X or D register pair occupies one 16-byte stack unit.
+            word & !(0x02000000 | STACK | PAIRS) == 0
+                && ((word & STACK) >> 12) >= (word & PAIRS).count_ones()
+        }
+        _ => false,
+    }
+}
+
 pub fn read(
     file: &MachOFile64<'_, LE>,
     input: &MachOSection64<'_, '_, LE>,
@@ -69,8 +83,7 @@ pub fn read(
         let start = start.ok_or("missing compact-unwind function relocation")?;
         let length = u32::from_le_bytes(record[8..12].try_into()?);
         let encoding = u32::from_le_bytes(record[12..16].try_into()?);
-        // Ordinary frame with the FP/LR pair, or a frameless leaf with no saved registers.
-        if !matches!(encoding, 0x04000000 | 0x02000000)
+        if !supported_encoding(encoding)
             || record[16..] != [0; 16]
             || length == 0
             || length % 4 != 0
@@ -193,6 +206,22 @@ mod tests {
             result = Some(encoding);
         }
         result
+    }
+
+    #[test]
+    fn frame_masks_and_stack_extent_match_the_arm64_record() {
+        for mask in 0u32..4096 {
+            let pairs = mask.count_ones();
+            let valid = mask & !0xf1f == 0;
+            assert_eq!(supported_encoding(0x04000000 | mask), valid);
+            assert_eq!(supported_encoding(0x02000000 | pairs << 12 | mask), valid);
+            if pairs > 0 {
+                assert!(!supported_encoding(0x02000000 | (pairs - 1) << 12 | mask));
+            }
+        }
+        for mode in [0x03000000, 0x05000000, 0x14000000, 0x44000000] {
+            assert!(!supported_encoding(mode));
+        }
     }
 
     #[test]
