@@ -1,0 +1,14 @@
+{
+  "question": "Is a trait value's model known to be unchanged by a shared unpack?",
+  "spec": [
+    "gen.dyn.model"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nfn look(d: &mut dyn<S: Show> Box<S>) -> u32 gives(@(final(d) === d)) {\n    using b = d.unpack<T>();\n    b.show()\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+  }
+}
