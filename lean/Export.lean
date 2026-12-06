@@ -150,6 +150,7 @@ partial def stmt : Stmt → String
   | .var x t => con "Var" [jstr x, ty t]
   | .assign p r => con "Assign" [place p, rval r]
   | .step g largs binds => con "Step" [jstr g, jarr (largs.map larg), strs binds]
+  | .stepInstance f largs binds => con "StepInstance" [target f, jarr (largs.map larg), strs binds]
   | .take k p => con "Take" [jstr k, place p]
   | .put p k => con "Put" [place p, jstr k]
   | .unpack x => con "Unpack" [jstr x]

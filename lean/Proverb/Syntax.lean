@@ -710,6 +710,7 @@ inductive Stmt where
   | var (x : String) (t : Ty)
   | assign (p : Place) (r : RVal)
   | step (g : String) (largs : List LArg) (binds : List String)
+  | stepInstance (target : CallTarget) (largs : List LArg) (binds : List String)
   | take (k : String) (p : Place)
   | put (p : Place) (k : String)
   | unpack (x : String)

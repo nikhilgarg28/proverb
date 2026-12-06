@@ -796,6 +796,28 @@ private def permissionMatch (different : Bool) : Program :=
   { base with enums := [choice], fns := base.fns.map fun f =>
     if f.name == "caller" then { f with body := some body } else f }
 
+private inductive ResourceInstanceCase
+  | transfer | wrongIndex | runtimeTarget | cycle
+
+private def resourceStepInstance (test : ResourceInstanceCase) : Program :=
+  let base := permissionTransfer .runtimeRoundTrip
+  let relay := (base.fn? "relay").get!
+  let parameters : List TypeParameter := [{ name := "Carrier" }]
+  let target (ty : Ty) (key : Term) := CallTarget.function relay.name [ty] [key]
+  let relay := match test with
+    | .runtimeTarget => { relay with resourceStep := false }
+    | .cycle => { relay with body := some (blk [
+        .stepInstance (target (.param "Carrier") (tv "key")) [.own "p"] ["out"], .ret .unit ["out"]]) }
+    | _ => relay
+  let key := match test with
+    | .wrongIndex => Term.const "different key"
+    | _ => tv "key"
+  let body := blk [.stepInstance (target .bool key) [.own "p"] ["out"], .ret .unit ["out"]]
+  { base with
+    genericFns := [{ parameters, definition := relay }]
+    fns := (base.fns.filter (·.name != "relay")).map fun f =>
+      if f.name == "caller" then { f with body := some body } else f }
+
 def tests : List Test := ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
@@ -975,6 +997,14 @@ def tests : List Test := ([32,64].flatMap fun width => [
     accept := true, prog := permissionMatch false, run := some (.returned "42") },
   { name := "continuing enum arms cannot disagree on the live permission", rule := "core.check.join",
     accept := false, prog := permissionMatch true },
+  { name := "an erased step can instantiate a generic resource declaration", rule := "core.check.step",
+    accept := true, prog := resourceStepInstance .transfer, run := some (.returned "42") },
+  { name := "an erased step instance checks the explicit token index", rule := "core.check.step",
+    accept := false, prog := resourceStepInstance .wrongIndex },
+  { name := "an erased step instance cannot hide a runtime call", rule := "core.check.step",
+    accept := false, prog := resourceStepInstance .runtimeTarget },
+  { name := "an erased step instance cannot hide a cyclic call", rule := "logic.fn.total",
+    accept := false, prog := resourceStepInstance .cycle },
   { name := "an owned permission crosses a call in an aggregate field", rule := "perm.fields",
     accept := true, prog := permissionFieldRoundTrip false, run := some (.returned "42") },
   { name := "a shared aggregate cannot be consumed to extract its permission", rule := "core.check.take",
