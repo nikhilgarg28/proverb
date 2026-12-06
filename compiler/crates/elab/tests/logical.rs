@@ -6406,3 +6406,19 @@ fn provisional_generic_payload_cannot_be_consumed_by_its_guard() {
     let (_, diagnostics) = elaborate(&changed);
     assert!(diagnostics.contains("P0308"), "{diagnostics}");
 }
+
+#[test]
+fn later_guard_cannot_move_its_provisional_payload() {
+    let source = include_str!("ordered-guard-transfer.prvb");
+    let changed = source
+        .replace(
+            "fn collect",
+            "fn transfer<T: ?Discard>(t: T) -> T { t }\nfn collect",
+        )
+        .replace(
+            "inspect(&b, second)",
+            "{ let moved = transfer(b); inspect(&moved, second) }",
+        );
+    let (_, diagnostics) = elaborate(&changed);
+    assert!(diagnostics.contains("P0308"), "{diagnostics}");
+}

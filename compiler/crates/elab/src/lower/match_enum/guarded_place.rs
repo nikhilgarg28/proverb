@@ -20,7 +20,7 @@ impl<'a> Lw<'a> {
     ) -> R<()> {
         let unsupported = || ny(expr.span(), "here", "this guarded move from an enum place");
         let variants = &self.checked.sigs.adts[&owner].variants;
-        let mut guarded = vec![None; variants.len()];
+        let mut guarded = vec![vec![]; variants.len()];
         let arms = || expr.children().filter(|n| n.kind() == K::MatchArm);
         let mut prefix = 0;
         for arm in arms().take_while(|arm| arm.child(K::If).is_some()) {
@@ -31,7 +31,6 @@ impl<'a> Lw<'a> {
             };
             let fields: Vec<_> = pattern.children().filter(|n| !n.is_token()).collect();
             if arm.child(K::Ident).is_some()
-                || guarded[tag].is_some()
                 || !fields.iter().any(|p| p.kind() == K::IdentPat)
                 || fields.iter().any(|p| {
                     p.kind() != K::WildPat
@@ -41,7 +40,7 @@ impl<'a> Lw<'a> {
             {
                 return Err(unsupported());
             }
-            guarded[tag] = Some(GuardedVariant {
+            guarded[tag].push(GuardedVariant {
                 fields,
                 guard,
                 body,
@@ -58,19 +57,28 @@ impl<'a> Lw<'a> {
         {
             return Err(unsupported());
         }
-        let selected = Place::Loc(self.temp(CTy::Bool));
+        // One matching guard per tag needs just its Boolean result. When a
+        // tag has alternatives, zero means fall through; a successful
+        // guard records the unique syntax node of its selected body.
+        let numbered = guarded.iter().any(|cases| cases.len() > 1);
+        let selected = Place::Loc(self.temp(if numbered { CTy::Int(32) } else { CTy::Bool }));
+        let miss = if numbered {
+            Operand::Nat(0)
+        } else {
+            Operand::Bool(false)
+        };
         let before = self.deferred.clone();
         let opened = self.opened.clone();
         let mut states = vec![];
         let mut openings = vec![];
         let mut inspect = vec![];
         for (variant, candidate) in variants.iter().zip(&guarded) {
-            let (binds, body) = if let Some(candidate) = candidate {
-                self.test_payload_guard(candidate, &parent, &selected)?
+            let (binds, body) = if !candidate.is_empty() {
+                self.test_payload_guards(candidate, &parent, &selected, numbered)?
             } else {
                 (
                     vec![],
-                    Stmt::Assign(selected.clone(), RVal::Use(Operand::Bool(false))),
+                    Stmt::Assign(selected.clone(), RVal::Use(miss.clone())),
                 )
             };
             states.push(std::mem::replace(&mut self.deferred, before.clone()));
@@ -96,20 +104,24 @@ impl<'a> Lw<'a> {
         let subject = || Subject::MoveBound(parent.clone(), Some((ty, expr.span())));
         let suffix = self.plan_enum_arms(expr, subject(), owner, arguments, suffix_arms())?;
         let mut paths = suffix.paths.clone();
-        for (path, candidate) in paths.iter_mut().zip(guarded) {
-            let Some(candidate) = candidate else { continue };
-            let slots = self.payload_slots(candidate.fields.len());
-            for (field, slot) in candidate.fields.iter().zip(&slots) {
-                if field.kind() != K::WildPat {
-                    self.name_match_binding(*field, slot, None)?;
-                }
+        for (path, guards) in paths.iter_mut().zip(guarded) {
+            let Some(first) = guards.first() else {
+                continue;
+            };
+            let slots = self.payload_slots(first.fields.len());
+            for candidate in &guards {
+                self.name_guard_fields(&candidate.fields, &slots)?;
             }
             *path = VariantPath {
+                selected_arm: (guards.len() > 1).then(|| selected.clone()),
                 binds: slots,
-                candidates: vec![Candidate {
-                    guard: None,
-                    body: candidate.body,
-                }],
+                candidates: guards
+                    .into_iter()
+                    .map(|candidate| Candidate {
+                        guard: None,
+                        body: candidate.body,
+                    })
+                    .collect(),
                 ..Default::default()
             };
         }
@@ -145,27 +157,37 @@ impl<'a> Lw<'a> {
             (self.end_branch(ended), ended)
         };
         self.join_match_paths(yes_state, yes_open, !continues, ended, expr.span())?;
-        self.emit_conditional(
-            Operand::Move(selected),
-            yes,
-            no,
-            continues || !ended,
-            expr.span(),
-        )
+        let matched = if numbered {
+            self.selected_test(&selected, "ne", 0)
+        } else {
+            Operand::Move(selected)
+        };
+        self.emit_conditional(matched, yes, no, continues || !ended, expr.span())
     }
 
-    fn test_payload_guard(
+    fn name_guard_fields(&mut self, fields: &[Node<'a>], slots: &[String]) -> R<()> {
+        for (field, slot) in fields.iter().zip(slots) {
+            if field.kind() != K::WildPat {
+                self.name_match_binding(*field, slot, None)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn test_payload_guards(
         &mut self,
-        candidate: &GuardedVariant<'a>,
+        cases: &[GuardedVariant<'a>],
         parent: &Place,
         selected: &Place,
+        numbered: bool,
     ) -> R<(Vec<String>, Stmt)> {
         self.open();
-        let views = self.payload_slots(candidate.fields.len());
-        for (field, name) in candidate.fields.iter().zip(&views) {
-            if field.kind() != K::WildPat {
-                self.name_match_binding(*field, name, None)?;
-            }
+        let first = &cases[0];
+        let views = self.payload_slots(first.fields.len());
+        for case in cases {
+            self.name_guard_fields(&case.fields, &views)?;
+        }
+        for (field, name) in first.fields.iter().zip(&views) {
             self.aliases.push(Alias {
                 core: name.clone(),
                 place: parent.clone(),
@@ -179,8 +201,76 @@ impl<'a> Lw<'a> {
                 guard_binding: true,
             });
         }
-        self.compute_into(candidate.guard, selected.clone())?;
-        self.release(self.scopes.len(), candidate.guard.span(), true)?;
+        if numbered {
+            self.guard_choice(cases, selected)?;
+        } else {
+            self.compute_into(first.guard, selected.clone())?;
+        }
+        self.release(self.scopes.len(), first.guard.span(), true)?;
         Ok((views, self.end_branch(false)))
+    }
+
+    fn guard_choice(&mut self, cases: &[GuardedVariant<'a>], selected: &Place) -> R<()> {
+        let Some((first, rest)) = cases.split_first() else {
+            self.emit(Stmt::Assign(selected.clone(), RVal::Use(Operand::Nat(0))));
+            return Ok(());
+        };
+        let test = self.operand(first.guard)?;
+        self.settle();
+        let yes = Stmt::Assign(
+            selected.clone(),
+            RVal::Use(Operand::Nat(u64::from(first.body.index()))),
+        );
+        let before = self.deferred.clone();
+        let opened = self.opened.clone();
+        self.open();
+        self.guard_choice(rest, selected)?;
+        let no = self.end_branch(false);
+        self.join_match_paths(before, opened, false, false, first.guard.span())?;
+        self.emit_conditional(test, yes, no, true, first.guard.span())
+    }
+
+    fn selected_test(&mut self, selected: &Place, operator: &str, id: u32) -> Operand {
+        let test = Place::Loc(self.temp(CTy::Bool));
+        self.emit(Stmt::Assign(
+            test.clone(),
+            RVal::Prim(
+                operator.into(),
+                Operand::Copy(selected.clone()),
+                Operand::Nat(u64::from(id)),
+            ),
+        ));
+        Operand::Move(test)
+    }
+
+    /// Guards have already executed while the fields were borrowed. Dispatch
+    /// only on the recorded choice after the selected variant has been moved.
+    pub(super) fn selected_guard_body(
+        &mut self,
+        selected: &Place,
+        cases: &[Candidate<'a>],
+        dst: Option<Place>,
+        returning: bool,
+        at: Span,
+    ) -> R<(Stmt, bool)> {
+        let (first, rest) = cases
+            .split_first()
+            .expect("selected variant has a binding arm");
+        if rest.is_empty() {
+            return self.guarded_candidates(cases, dst, returning, at);
+        }
+        self.open();
+        let test = self.selected_test(selected, "eq", first.body.index());
+        let before = self.deferred.clone();
+        let opened = self.opened.clone();
+        let (yes, yes_ended) =
+            self.guarded_candidates(std::slice::from_ref(first), dst.clone(), returning, at)?;
+        let yes_state = std::mem::replace(&mut self.deferred, before);
+        let yes_open = std::mem::replace(&mut self.opened, opened);
+        let (no, no_ended) = self.selected_guard_body(selected, rest, dst, returning, at)?;
+        self.join_match_paths(yes_state, yes_open, yes_ended, no_ended, at)?;
+        let ended = yes_ended && no_ended;
+        self.emit_conditional(test, yes, no, !ended, at)?;
+        Ok((self.end_branch(ended), ended))
     }
 }

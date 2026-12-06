@@ -13,6 +13,7 @@ struct VariantPath<'a> {
     candidates: Vec<Candidate<'a>>,
     keeps_whole_field: bool,
     retains_subject: bool,
+    selected_arm: Option<Place>,
     inner: Option<Box<TagBranches<'a>>>,
     sibling: Option<(String, Discriminant, Vec<VariantPath<'a>>)>,
 }
@@ -696,6 +697,16 @@ impl<'a> Lw<'a> {
                     }),
                 };
                 !self.emit_dispatch(expr, dispatch, dst.clone(), returning)?
+            } else if let Some(selected) = path.selected_arm {
+                let (body, ended) = self.selected_guard_body(
+                    &selected,
+                    &path.candidates,
+                    dst.clone(),
+                    returning,
+                    expr.span(),
+                )?;
+                self.emit(body);
+                ended
             } else {
                 if let Subject::InspectTags { holds, .. } = &subject {
                     for name in holds.iter().rev() {

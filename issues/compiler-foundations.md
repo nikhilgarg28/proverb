@@ -1145,3 +1145,10 @@ only that variant's payload. The guards can pass a linear field by shared
 borrow. Moving it inside the guard rejects. A successful arm may consume
 the field, and a failed guard leaves the whole generic enum for the suffix.
 Repeated guards for one tag still need ordered selection.
+
+A single variant may now have several leading guards on immutable payload
+bindings. Guards inspect the same live fields in source order. Elaboration
+records the first successful arm before releasing the shared views, then
+moves the selected payload without rerunning the guard. Failure of every
+guard keeps the original enum available. The client checks observable
+guard writes, skips guards for a different tag and transfers a linear ticket.
