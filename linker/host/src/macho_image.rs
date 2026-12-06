@@ -225,19 +225,22 @@ impl Text {
         if self.pointers.is_empty() {
             return Ok(program);
         }
-        program.push(0x11); // SET_TYPE_IMM POINTER
+        program.push(m::REBASE_OPCODE_SET_TYPE_IMM.0 | m::REBASE_TYPE_POINTER.0);
+        let mut run_start = 0;
+        let mut count = 0;
         for (&site, name) in &self.pointers {
             let address = BASE + (TEXT_OFFSET + self.target_offset(name, prefix)?) as u64;
             self.data[site..site + 8].copy_from_slice(&address.to_le_bytes());
-            program.push(0x22); // SET_SEGMENT_AND_OFFSET_ULEB, __DATA at index 2
-            let mut value = site;
-            while value >= 128 {
-                program.push((value as u8 & 127) | 128);
-                value >>= 7;
+            if count != 0 && site != run_start + count * 8 {
+                write_rebase_run(&mut program, run_start, count);
+                count = 0;
             }
-            program.push(value as u8);
-            program.push(0x51); // DO_REBASE_IMM_TIMES 1
+            if count == 0 {
+                run_start = site;
+            }
+            count += 1;
         }
+        write_rebase_run(&mut program, run_start, count);
         program.push(0); // DONE
         Ok(program)
     }
@@ -474,6 +477,26 @@ impl Text {
             }
         }
         Ok(())
+    }
+}
+
+fn write_rebase_run(program: &mut Vec<u8>, start: usize, count: usize) {
+    fn uleb(program: &mut Vec<u8>, mut value: usize) {
+        while value >= 128 {
+            program.push((value as u8 & 127) | 128);
+            value >>= 7;
+        }
+        program.push(value as u8);
+    }
+
+    // __PAGEZERO and __TEXT occupy the first two segment indices.
+    program.push(m::REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB.0 | 2);
+    uleb(program, start);
+    if count <= 15 {
+        program.push(m::REBASE_OPCODE_DO_REBASE_IMM_TIMES.0 | count as u8);
+    } else {
+        program.push(m::REBASE_OPCODE_DO_REBASE_ULEB_TIMES.0);
+        uleb(program, count);
     }
 }
 
@@ -818,7 +841,7 @@ mod tests {
         );
         obj.section_id(StandardSection::Text);
         let section = obj.section_id(StandardSection::Data);
-        obj.append_section_data(section, &[0; 264], 8);
+        obj.append_section_data(section, &[0; 2056], 8);
         let id = obj.add_symbol(Symbol {
             name: b"main".to_vec(),
             value: 0,
@@ -829,11 +852,12 @@ mod tests {
             section: SymbolSection::Undefined,
             flags: object::SymbolFlags::None,
         });
-        for offset in [0, 256] {
+        let sites: Vec<usize> = (0..1024).step_by(8).chain([2048]).collect();
+        for &site in &sites {
             obj.add_relocation(
                 section,
                 Relocation {
-                    offset,
+                    offset: site as u64,
                     symbol: id,
                     addend: 0,
                     flags: object::RelocationFlags::MachO {
@@ -866,6 +890,7 @@ mod tests {
                 segments.push((seg.segname, seg.initprot.get(LittleEndian)));
             }
             if let Some(info) = command.dyld_info().unwrap() {
+                assert_eq!(info.rebase_size.get(LittleEndian), 11);
                 let mut missing = image.clone();
                 missing[info.rebase_off.get(LittleEndian) as usize] = 0;
                 assert!(expected.audit_rebases(&missing, 0).is_err());
@@ -881,7 +906,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(slots, [0, 256]);
+        assert_eq!(slots, sites);
         assert_eq!(
             segments[2],
             (name(b"__DATA"), m::VM_PROT_READ | m::VM_PROT_WRITE)

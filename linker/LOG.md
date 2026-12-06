@@ -338,3 +338,5 @@ The five-backend replay of the compiler archive trace passed on Windows Server 2
 ## Apple writable pointers and ASLR
 
 The Mach-O writer resolves aligned unsigned 64-bit data relocations with zero addends. It places initialized data in a separate read/write segment and emits the preferred addresses plus a dyld rebase stream in __LINKEDIT. A separate decoder evaluates that stream before publication and checks its coverage against the input relocation sites and preferred pointer values. Tests include a multi-byte offset, a damaged pointer and a missing loader entry. The native fixture now calls a function through a writable pointer so that execution also exercises the system loader. Native qualification is still pending. Chained fixups and imported pointers remain outside this subset.
+
+Adjacent pointer slots share one dyld count operation. The regression fixture emits 11 bytes of rebase instructions for a run of 128 pointers and one distant pointer. The previous per-site encoding required 502 bytes for those same offsets. The independent decoder visits all 129 sites.
