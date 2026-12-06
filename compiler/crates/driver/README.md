@@ -36,11 +36,16 @@ On Linux x86-64, `build --dev-linker auto` and `run --dev-linker auto` try
 the independently built `proverb-link` for eligible Cranelift executables.
 Set `PROVERB_LINK` to its executable or install it on PATH. Unsupported
 objects and absent tools use the normal host link command. A failing
-relocation audit stops publication. Hosted test runners still require the
-system linker. The default is `--dev-linker system`. See [the linker
-crate](../../../linker/README.md) for the supported input subset and tests.
+relocation audit stops publication. On the same target, `test --dev-linker
+auto` builds an eligible Cranelift test runner with a private abort and memory
+runtime. The driver can reuse a previously linked runner for the same code
+and a compatible test selection. Runtime imports outside the standalone
+subset go through the system linker. The default is `--dev-linker system`.
+See [the linker crate](../../../linker/README.md) for the supported input subset.
 
-For package builds, `--verify-incremental` recomputes source artifacts, core checking and partitioned Cranelift objects. It fails on a disagreement and preserves the published executable. For Linux development tests the driver supplies the native launcher and falls back to hosted linking when a runtime dependency requires it.
+For package builds, `--verify-incremental` recomputes source artifacts, core
+checking and partitioned Cranelift objects. It fails on a disagreement and
+preserves the published executable.
 
 ## Artifacts and profiles
 

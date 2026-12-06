@@ -20,7 +20,7 @@ def sample(proverb, manifest, selection=()):
     if selection:
         assert len(run.stdout.splitlines()) == 1 and run.stdout.rstrip().endswith(" ... ok"), run.stdout
     stages = {"wall_ms": (time.perf_counter_ns() - start) / 1e6}
-    for name in ("test-link", "test-children", "test-startup-work"):
+    for name in ("test-link", "test-native-link", "test-children", "test-startup-work"):
         match = re.search(rf"^\s*{name}\s+([\d.]+) ms", run.stderr, re.M)
         if match:
             stages[name] = float(match.group(1))

@@ -53,6 +53,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Compiler handoff: deterministic object index and compiler delta input. Compare each path byte-for-byte from the same base. Complete verifier mutation coverage of synthesized bytes, permissions and missing dependencies.
 - [x] W8 stage A on Linux x86-64: supply a native launcher and emit its relative dispatch table. Validate the nonce and numeric report through the existing process harness.
 - [x] Run the standalone test-report protocol through both Linux x86-64 entry paths, including malformed selections, and measure focused hosted test reuse and fallback reasons on two repository packages.
+- [x] Run Linux Cranelift assertion and aggregate-copy workloads through the native launcher. Verify fatal diagnostics, numbered report handling, continued scheduling, system fallback and filtered runner reuse after a cache hit.
 - [ ] W8: emit native child launcher and selection table, qualify hosted filtered tests and standalone report-channel behavior. Move the launcher to std::test after the entry/report protocol and I/O trust boundary are settled.
 - [x] Store ordinary lowered scope locations and name string literals relative to the owning item. Verify shifted source against clean output and identical historical encodings.
 - [x] Rebase typed proof statement byte spans after a preceding line edit. Compare replay with fresh lowering and checked core.

@@ -810,6 +810,9 @@ fn build(
             && !options.release
             && std::env::var_os("CI").is_none(),
         optimize: options.release,
+        test_runtime: cfg!(all(target_os = "linux", target_arch = "x86_64"))
+            && options.auto_dev_linker
+            && !options.release,
         retain_ir: false,
     };
     let source_key = loaded.frontend_key.and_then(|key| {
@@ -826,8 +829,14 @@ fn build(
         }
         Some(*hash.finalize().as_bytes())
     });
+    let native_revision = if native.test_runtime && options.backend == Backend::Cranelift {
+        artifacts.native_runner_revision(source_key)
+    } else {
+        None
+    };
     if !options.verify_incremental
-        && let Some(cached) = artifacts.reuse_runner(source_key, tests, scratch, timings)?
+        && let Some(cached) =
+            artifacts.reuse_runner(native_revision, source_key, tests, scratch, timings)?
     {
         return Ok(cached);
     }
@@ -953,6 +962,12 @@ fn build(
             options.verify_incremental,
             timings,
         )? {
+            timings.measure("test-artifact-write", || {
+                let stable = native_revision.filter(|revision| {
+                    artifacts.native_runner_revision(source_key).as_ref() == Some(revision)
+                });
+                artifacts.remember_native_runner(stable, &executable, tests);
+            });
             return Ok((executable, tests.to_vec()));
         }
     }

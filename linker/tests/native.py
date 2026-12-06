@@ -644,10 +644,47 @@ fail: movabs $0x89abcdef00000001, %rax
 invalid: mov $2, %eax
          ret
 trap: ud2
+memory:
+    sub $24, %rsp
+    movabs $0x6867666564636261, %rax
+    mov %rax, (%rsp)
+    lea 1(%rsp), %rdi
+    mov %rsp, %rsi
+    mov $7, %edx
+    call pv_test_memmove
+    lea 1(%rsp), %rcx
+    cmp %rcx, %rax
+    jne bad_memory
+    movabs $0x6766656463626161, %rcx
+    cmp %rcx, (%rsp)
+    jne bad_memory
+    mov %rsp, %rdi
+    lea 1(%rsp), %rsi
+    mov $7, %edx
+    call pv_test_memmove
+    cmp %rsp, %rax
+    jne bad_memory
+    movabs $0x6767666564636261, %rcx
+    cmp %rcx, (%rsp)
+    jne bad_memory
+    mov %rsp, %rdi
+    mov $0x1234, %esi
+    mov $8, %edx
+    call pv_test_memset
+    cmp %rsp, %rax
+    jne bad_memory
+    movabs $0x3434343434343434, %rcx
+    cmp %rcx, (%rsp)
+    jne bad_memory
+    xor %eax, %eax
+    add $24, %rsp
+    ret
+bad_memory:
+    ud2
 .section .rodata
 .globl pv_test_count, pv_test_entries
-pv_test_count: .quad 4
-pv_test_entries: .long pass - ., fail - ., invalid - ., trap - .
+pv_test_count: .quad 5
+pv_test_entries: .long pass - ., fail - ., invalid - ., trap - ., memory - .
 .section .note.GNU-stack,"",@progbits
 """)
     obj = work / "reports.o"
@@ -657,16 +694,72 @@ pv_test_entries: .long pass - ., fail - ., invalid - ., trap - .
     for name, command in [("host", ["cc"]), ("native", [linker, "--audit", "--entry", "pv_test_start"])]:
         image = work / ("report-" + name)
         run(*command, "-o", image, obj, launcher)
-        for index, response in [("0", b"P\n"), ("1", b"F" + bytes.fromhex("efcdab89"))]:
+        for index, response in [("0", b"P\n"), ("1", b"F" + bytes.fromhex("efcdab89")), ("4", b"P\n")]:
             run(image, index, report, nonce)
             assert report.read_bytes() == nonce.encode() + response
-        for index, token in [("2", nonce), ("4", nonce), ("", nonce), ("+0", nonce),
+        for index, token in [("2", nonce), ("5", nonce), ("", nonce), ("+0", nonce),
                              ("0xyz", nonce), ("9" * 30, nonce), ("3", nonce[:-1]),
                              ("3", nonce + "x")]:
             report.unlink(missing_ok=True)
             assert subprocess.run([image, index, report, token]).returncode == 2
             assert not report.exists()
         assert subprocess.run([image, "0", work / "missing" / "report", nonce]).returncode == 2
+
+
+def compiler_test_abort(compiler, linker, work):
+    """A generated fatal check must fail its child and preserve its diagnostic."""
+    root = work / "native-test-abort"
+    (root / "src").mkdir(parents=True)
+    (root / "Proverb.toml").write_text('[package]\nname = "native-test-abort"\n')
+    (root / "src/lib.prvb").write_text("""
+#[test] fn a_fails() { assert(false); }
+#[test] fn b_runs_after_failure() { assert(true); }
+""")
+    modes = [
+        ("auto", Path(linker).resolve(), False),
+        ("auto", root / "missing-linker", True),
+        ("system", Path(linker).resolve(), False),
+    ]
+    source = root / "src/lib.prvb"
+    original = source.read_text()
+    for index, (mode, program, fallback) in enumerate(modes):
+        # Vary the input so cache hits cannot hide an untested link route.
+        env = dict(os.environ, PROVERB_LINK=str(program))
+        source.write_text(original.replace("assert(true);", f"assert({index}u32 == {index}u32);"))
+
+        def run_tests(*selection):
+            return subprocess.run(
+                [compiler, "test", "--lib", "--dev-linker", mode, "--timings",
+                 *selection, "--", "--format", "json", "--test-threads", "1"],
+                cwd=root, env=env, capture_output=True, text=True,
+            )
+
+        result = run_tests()
+        assert result.returncode == 1, (result.stdout, result.stderr)
+        assert ("dev linker fallback:" in result.stderr) == fallback, result.stderr
+        if mode == "auto":
+            assert "test-native-link" in result.stderr, result.stderr
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        outcomes = {event["name"]: event for event in events if event["event"] == "finished"}
+        assert outcomes["a_fails"]["status"] == "failed", events
+        assert outcomes["a_fails"]["stderr"]["text"] == "proverb: assertion failed\n", events
+        assert outcomes["a_fails"]["code"] is None, events
+        assert outcomes["b_runs_after_failure"]["status"] == "ok", events
+        if index == 0:
+            focused = run_tests("b_runs_after_failure")
+            assert focused.returncode == 0, (focused.stdout, focused.stderr)
+            assert "test-executable            1 reused" in focused.stderr, focused.stderr
+            assert "test-native-link" not in focused.stderr, focused.stderr
+            finished = [row for line in focused.stdout.splitlines()
+                        if (row := json.loads(line))["event"] == "finished"]
+            assert [row["name"] for row in finished] == ["b_runs_after_failure"]
+            artifacts = root.glob("target/proverb-cache/v1/*/test-artifacts/*")
+            executable, = (path for path in artifacts if path.read_bytes().startswith(b"\x7fELF"))
+            executable.write_bytes(b"damaged native runner")
+            rebuilt = run_tests()
+            assert rebuilt.returncode == 1, (rebuilt.stdout, rebuilt.stderr)
+            assert "test-native-link" in rebuilt.stderr, rebuilt.stderr
+
 
 
 def fanout(linker, work, data, count=24):
@@ -720,6 +813,7 @@ if __name__ == "__main__":
         generation_collection(args.linker, Path(directory))
         grow_sibling_section(args.linker, Path(directory))
         standalone_reports(args.linker, Path(directory))
+        compiler_test_abort(str(Path(args.compiler).resolve()), args.linker, Path(directory))
         competing_generations(args.linker, Path(directory))
         fanout(args.linker, Path(directory), data=False)
         fanout(args.linker, Path(directory), data=True)

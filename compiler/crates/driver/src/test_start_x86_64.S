@@ -105,4 +105,65 @@ main:
     mov $2, %eax
     ret
 .size main, .-main
+
+# A compiler-generated fatal check passes a static message and its length.
+# Write it directly to the harness's stderr pipe, then terminate without a report.
+.globl pv_test_abort
+.hidden pv_test_abort
+.type pv_test_abort,@function
+pv_test_abort:
+    mov %rsi, %rdx
+    mov %rdi, %rsi
+    mov $2, %edi
+.Labort_write:
+    mov $1, %eax
+    syscall
+    cmp $-4, %rax
+    je .Labort_write
+    test %rax, %rax
+    jle .Labort_exit
+    add %rax, %rsi
+    sub %rax, %rdx
+    jne .Labort_write
+.Labort_exit:
+    mov $134, %edi
+    mov $231, %eax
+    syscall
+    ud2
+.size pv_test_abort, .-pv_test_abort
+
+# Platform calling conventions for private Cranelift memory libcalls.
+.globl pv_test_memmove
+.hidden pv_test_memmove
+.type pv_test_memmove,@function
+pv_test_memmove:
+    mov %rdi, %rax
+    mov %rdx, %rcx
+    test %rcx, %rcx
+    je .Lcopy_done
+    cmp %rsi, %rdi
+    jbe .Lcopy_forward
+    lea -1(%rsi,%rcx), %rsi
+    lea -1(%rdi,%rcx), %rdi
+    std
+    rep movsb
+    cld
+    ret
+.Lcopy_forward:
+    rep movsb
+.Lcopy_done:
+    ret
+.size pv_test_memmove, .-pv_test_memmove
+
+.globl pv_test_memset
+.hidden pv_test_memset
+.type pv_test_memset,@function
+pv_test_memset:
+    mov %rdi, %r8
+    mov %esi, %eax
+    mov %rdx, %rcx
+    rep stosb
+    mov %r8, %rax
+    ret
+.size pv_test_memset, .-pv_test_memset
 .section .note.GNU-stack,"",@progbits

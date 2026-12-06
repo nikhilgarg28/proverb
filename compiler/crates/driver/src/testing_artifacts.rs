@@ -101,17 +101,7 @@ impl TestArtifacts<'_> {
             (self.cache, self.runner_revision(source), key, path)
             && path.is_file()
         {
-            let runner = Runner {
-                revision,
-                artifact: *key.as_bytes(),
-                tests: tests.to_vec(),
-            };
-            cache.write_keyed(
-                "test-runner-selection",
-                selection_key(revision, tests),
-                &runner,
-            );
-            cache.write_keyed("test-runner-latest", revision, &runner);
+            remember_runner(cache, revision, key, tests);
         }
         Ok(executable)
     }
@@ -165,8 +155,43 @@ impl TestArtifacts<'_> {
         Ok((executable, key))
     }
 
+    pub fn native_runner_revision(&self, source: Option<[u8; 32]>) -> Option<[u8; 32]> {
+        self.cache?;
+        let mut hash = blake3::Hasher::new_derive_key("Proverb standalone test executable v1");
+        hash.update(&source?);
+        let linker = crate::build::dev_linker();
+        let paths = std::env::var_os("PATH")?;
+        let path = find_tool(&linker, &paths)?;
+        hash.update(hash_file(&path)?.as_bytes());
+        let env: std::collections::BTreeMap<_, _> = std::env::vars_os().collect();
+        for (key, value) in env {
+            encode(
+                &mut hash,
+                &(key.as_encoded_bytes(), value.as_encoded_bytes()),
+            );
+        }
+        Some(*hash.finalize().as_bytes())
+    }
+
+    pub fn remember_native_runner(
+        &self,
+        revision: Option<[u8; 32]>,
+        executable: &Path,
+        tests: &[usize],
+    ) {
+        let (Some(cache), Some(revision)) = (self.cache, revision) else {
+            return;
+        };
+        if let Ok(bytes) = fs::read(executable) {
+            let key = blake3::hash(&bytes);
+            cache::write(&cache.test_artifact(key), &bytes);
+            remember_runner(cache, revision, key, tests);
+        }
+    }
+
     pub fn reuse_runner(
         &self,
+        native_revision: Option<[u8; 32]>,
         source: Option<[u8; 32]>,
         tests: &[usize],
         scratch: &Scratch,
@@ -175,24 +200,35 @@ impl TestArtifacts<'_> {
         let Some(cache) = self.cache else {
             return Ok(None);
         };
-        let Some(revision) = self.runner_revision(source) else {
-            return Ok(None);
-        };
-        let runner: Option<Runner> = cache
-            .read_keyed("test-runner-selection", selection_key(revision, tests))
-            .or_else(|| cache.read_keyed("test-runner-latest", revision));
-        if let Some(runner) = runner
-            && runner.revision == revision
-            && tests
-                .iter()
-                .all(|id| runner.tests.binary_search(id).is_ok())
-        {
-            let key = blake3::Hash::from(runner.artifact);
-            let cached = timings.lookup("test-artifact-read", || read(&cache.test_artifact(key)));
-            if let Some(bytes) = cached {
-                let executable = restore(scratch, runner_name(), &bytes, true)?;
-                timings.reuse("test-executable", 1, 0);
-                return Ok(Some((executable, runner.tests)));
+        for (revision, native) in [
+            (native_revision, true),
+            (self.runner_revision(source), false),
+        ] {
+            let Some(revision) = revision else { continue };
+
+            let runner: Option<Runner> = cache
+                .read_keyed("test-runner-selection", selection_key(revision, tests))
+                .or_else(|| cache.read_keyed("test-runner-latest", revision));
+            if let Some(runner) = runner
+                && runner.revision == revision
+                && tests
+                    .iter()
+                    .all(|id| runner.tests.binary_search(id).is_ok())
+            {
+                let key = blake3::Hash::from(runner.artifact);
+                let path = cache.test_artifact(key);
+                let cached = timings.lookup("test-artifact-read", || {
+                    if native {
+                        cache::read(&path).filter(|bytes| blake3::hash(bytes) == key)
+                    } else {
+                        read(&path)
+                    }
+                });
+                if let Some(bytes) = cached {
+                    let executable = restore(scratch, runner_name(), &bytes, true)?;
+                    timings.reuse("test-executable", 1, 0);
+                    return Ok(Some((executable, runner.tests)));
+                }
             }
         }
         Ok(None)
@@ -265,6 +301,20 @@ impl TestArtifacts<'_> {
         }
         Ok(output)
     }
+}
+
+fn remember_runner(cache: &TargetCache, revision: [u8; 32], key: blake3::Hash, tests: &[usize]) {
+    let runner = Runner {
+        revision,
+        artifact: *key.as_bytes(),
+        tests: tests.to_vec(),
+    };
+    cache.write_keyed(
+        "test-runner-selection",
+        selection_key(revision, tests),
+        &runner,
+    );
+    cache.write_keyed("test-runner-latest", revision, &runner);
 }
 
 fn runner_name() -> &'static str {
@@ -340,29 +390,30 @@ fn tool_environment(cc: &OsStr) -> Vec<(OsString, OsString)> {
         .collect()
 }
 
+fn find_tool(name: &OsStr, paths: &OsStr) -> Option<PathBuf> {
+    let path = Path::new(name);
+    if path.components().count() > 1 || path.is_absolute() {
+        fs::canonicalize(path).ok()
+    } else {
+        std::env::split_paths(paths)
+            .map(|dir| dir.join(path))
+            .find(|path| path.is_file())
+            .and_then(|path| fs::canonicalize(path).ok())
+    }
+}
+
 fn compiler_context(cc: &OsStr, environment: &[(OsString, OsString)]) -> Option<blake3::Hash> {
     if !cfg!(any(target_os = "linux", target_os = "macos")) {
         return None;
     }
     let paths = std::env::var_os("PATH")?;
-    let find = |name: &OsStr| {
-        let path = Path::new(name);
-        if path.components().count() > 1 {
-            fs::canonicalize(path).ok()
-        } else {
-            std::env::split_paths(&paths)
-                .map(|dir| dir.join(path))
-                .find(|path| path.is_file())
-                .and_then(|path| fs::canonicalize(path).ok())
-        }
-    };
     let mut hash = blake3::Hasher::new();
     encode(
         &mut hash,
         &std::env::current_dir().ok()?.as_os_str().as_encoded_bytes(),
     );
     for tool in [cc, OsStr::new("as"), OsStr::new("ld")] {
-        let path = find(tool)?;
+        let path = find_tool(tool, &paths)?;
         encode(&mut hash, &path.as_os_str().as_encoded_bytes());
         hash.update(hash_file(&path)?.as_bytes());
     }

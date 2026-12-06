@@ -106,6 +106,7 @@ fn sample(
             &proverb_backend_cranelift::NativeOptions {
                 skip_verifier: false,
                 optimize,
+                test_runtime: false,
                 retain_ir: false,
             },
         )?;

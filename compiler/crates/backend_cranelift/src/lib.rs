@@ -26,6 +26,8 @@ use std::time::Instant;
 pub struct NativeOptions {
     pub skip_verifier: bool,
     pub optimize: bool,
+    /// Use the Linux test launcher's private runtime entry points.
+    pub test_runtime: bool,
     /// Retain textual Cranelift IR for diagnostics/profiling; off by default.
     pub retain_ir: bool,
 }
@@ -97,9 +99,16 @@ struct Job {
     decl: Decl,
     kind: Kind,
 }
+enum Abort {
+    Hosted {
+        fputs: Decl,
+        abort: Decl,
+        stderr: DataId,
+    },
+    TestRunner(Decl),
+}
+
 struct Imports {
-    fputs: Decl,
-    abort: Decl,
     malloc: Decl,
     free: Decl,
     wide_div_rem: Option<[Decl; 4]>,
@@ -113,7 +122,7 @@ struct Shared<'a> {
     addresses: &'a [Option<Decl>],
     imports: &'a Imports,
     messages: &'a [(DataId, usize)],
-    stderr: DataId,
+    abort: &'a Abort,
     statics: &'a [Option<DataId>],
     bindings: &'a BTreeMap<String, Binding>,
     target: cranelift_codegen::isa::TargetFrontendConfig,
@@ -237,7 +246,7 @@ impl<'a, 'p> NativeProgram<'a, 'p> {
     }
 
     pub fn object_context(&self) -> String {
-        isa_context(self.isa.as_ref())
+        isa_context(self.isa.as_ref(), self.native)
     }
 
     pub fn emit_part(
@@ -255,15 +264,16 @@ impl<'a, 'p> NativeProgram<'a, 'p> {
 
 /// Code bytes are reusable only when the effective ISA and settings agree.
 pub fn object_context(native: &NativeOptions) -> Result<String> {
-    Ok(isa_context(native_isa(native)?.as_ref()))
+    Ok(isa_context(native_isa(native)?.as_ref(), native))
 }
 
-fn isa_context(isa: &dyn cranelift_codegen::isa::TargetIsa) -> String {
+fn isa_context(isa: &dyn cranelift_codegen::isa::TargetIsa, native: &NativeOptions) -> String {
     use std::fmt::Write;
     let mut identity = format!("{}\n{}\n", isa.triple(), isa.flags());
     for flag in isa.isa_flags() {
         writeln!(identity, "{flag}").unwrap();
     }
+    writeln!(identity, "test_runtime={}", native.test_runtime).unwrap();
     identity
 }
 
@@ -399,7 +409,13 @@ fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::
     let mut flags = settings::builder();
     for (name, value) in [
         ("opt_level", if native.optimize { "speed" } else { "none" }),
-        ("is_pic", "true"),
+        // Test modules use only nearby references. On x86-64 this emits
+        // PC-relative LEA instead of routing private addresses through a GOT.
+        ("is_pic", if native.test_runtime { "false" } else { "true" }),
+        (
+            "use_colocated_libcalls",
+            if native.test_runtime { "true" } else { "false" },
+        ),
         (
             "enable_verifier",
             if native.skip_verifier && !native.optimize {
@@ -436,8 +452,17 @@ fn emit_impl(
     let stable_symbols = cfg!(all(target_os = "linux", target_arch = "x86_64"))
         && part.is_some()
         && !native.optimize;
-    let mut builder = ObjectBuilder::new(isa, "proverb", cranelift_module::default_libcall_names())
-        .map_err(|e| e.to_string())?;
+    let libc = cranelift_module::default_libcall_names();
+    let libcalls = if native.test_runtime {
+        Box::new(move |call| match call {
+            ir::LibCall::Memcpy | ir::LibCall::Memmove => "pv_test_memmove".into(),
+            ir::LibCall::Memset => "pv_test_memset".into(),
+            _ => libc(call),
+        })
+    } else {
+        libc
+    };
+    let mut builder = ObjectBuilder::new(isa, "proverb", libcalls).map_err(|e| e.to_string())?;
     builder.per_function_section(stable_symbols);
     let mut module = ObjectModule::new(builder);
     let declare =
@@ -558,12 +583,14 @@ fn emit_impl(
             result: result.map_or(abi::Pass::Void, abi::Pass::Scalar),
             sret: false,
         };
-        declare(&mut module, name, abi, NativeLinkage::Import)
+        let mut decl = declare(&mut module, name, abi, NativeLinkage::Import)?;
+        // The standalone image supplies a nearby definition. If linking
+        // hosted, the platform linker supplies a nearby PLT entry.
+        decl.local = native.test_runtime;
+        Ok(decl)
     };
     use ir::types::{I32, I64, I128};
     let mut imports = Imports {
-        fputs: imported("fputs", &[I64, I64], Some(I32))?,
-        abort: imported("abort", &[], None)?,
         malloc: imported("malloc", &[I64], Some(I64))?,
         free: imported("free", &[I64], None)?,
         wide_div_rem: if p
@@ -582,26 +609,33 @@ fn emit_impl(
         },
         external: BTreeMap::new(),
     };
+    let abort = if native.test_runtime {
+        Abort::TestRunner(imported("pv_test_abort", &[I64, I64], None)?)
+    } else {
+        Abort::Hosted {
+            fputs: imported("fputs", &[I64, I64], Some(I32))?,
+            abort: imported("abort", &[], None)?,
+            stderr: module
+                .declare_data("stderr", NativeLinkage::Import, false, false)
+                .map_err(|e| e.to_string())?,
+        }
+    };
     for &id in prepared.called() {
         let f = &p.functions[id];
         if defines(id)
             && f.body.is_none()
             && let Some(Binding::External(name)) = prepared.options().bindings.get(&f.name)
         {
-            imports.external.insert(
-                id,
-                declare(
-                    &mut module,
-                    name,
-                    Abi::c(p, f, layouts)?,
-                    NativeLinkage::Import,
-                )?,
-            );
+            let mut decl = declare(
+                &mut module,
+                name,
+                Abi::c(p, f, layouts)?,
+                NativeLinkage::Import,
+            )?;
+            decl.local = native.test_runtime;
+            imports.external.insert(id, decl);
         }
     }
-    let stderr = module
-        .declare_data("stderr", NativeLinkage::Import, false, false)
-        .map_err(|e| e.to_string())?;
     let mut messages = Vec::new();
     for message in MESSAGES {
         let id = module
@@ -671,7 +705,7 @@ fn emit_impl(
         addresses: &addresses,
         imports: &imports,
         messages: &messages,
-        stderr,
+        abort: &abort,
         statics: &statics,
         bindings: &prepared.options().bindings,
         target: module.target_config(),
@@ -685,6 +719,20 @@ fn emit_impl(
             job.decl.abi.sig.clone(),
         );
         lower::function(&mut context.func, &shared, job)?;
+        if native.test_runtime {
+            for callee in context.func.dfg.ext_funcs.values_mut() {
+                if matches!(
+                    callee.name,
+                    ir::ExternalName::LibCall(
+                        ir::LibCall::Memcpy | ir::LibCall::Memmove | ir::LibCall::Memset
+                    )
+                ) {
+                    // The frontend helpers declare these as arbitrary libc
+                    // imports. Here they bind to the nearby test launcher.
+                    callee.colocated = true;
+                }
+            }
+        }
         let text = native.retain_ir.then(|| context.func.display().to_string());
         let lower_work_ms = started.elapsed().as_secs_f64() * 1000.0;
         let started = Instant::now();
@@ -707,7 +755,17 @@ fn emit_impl(
             .buffer
             .relocs()
             .iter()
-            .map(|r| ModuleReloc::from_mach_reloc(r, &context.func, job.decl.id))
+            .map(|r| {
+                let mut relocation = ModuleReloc::from_mach_reloc(r, &context.func, job.decl.id);
+                use cranelift_codegen::binemit::Reloc;
+                if native.test_runtime && relocation.kind == Reloc::X86CallPCRel4 {
+                    // A hosted fallback can route direct calls to functions
+                    // supplied by shared libraries through the platform PLT.
+                    // Address-taking relocations keep the data PC32 kind.
+                    relocation.kind = Reloc::X86CallPLTRel4;
+                }
+                relocation
+            })
             .collect::<Vec<_>>();
         Ok((
             code.buffer.min_alignment as u64,

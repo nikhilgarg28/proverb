@@ -88,6 +88,10 @@ impl LinkInputs<'_> {
     }
 }
 
+pub(crate) fn dev_linker() -> std::ffi::OsString {
+    std::env::var_os("PROVERB_LINK").unwrap_or_else(|| "proverb-link".into())
+}
+
 // The optional standalone linker reports unsupported inputs with status 2.
 // Keep the normal host command and original objects for the fallback path.
 pub(crate) fn try_dev_link(
@@ -99,7 +103,7 @@ pub(crate) fn try_dev_link(
     audit: bool,
     timings: &mut Timings,
 ) -> Result<bool> {
-    let program = std::env::var_os("PROVERB_LINK").unwrap_or_else(|| "proverb-link".into());
+    let program = dev_linker();
     let mut command = Command::new(&program);
     let addressed = cache.is_some_and(|c| inputs.paths.iter().all(|p| c.is_module_blob(p)));
     if addressed {
@@ -513,6 +517,7 @@ fn build(
                             && !options.release
                             && std::env::var_os("CI").is_none(),
                         optimize: options.release,
+                        test_runtime: false,
                         retain_ir: options.emit == Emit::Clif,
                     };
                     if options.emit == Emit::Exe && loaded.cache.is_some() {
