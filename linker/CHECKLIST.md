@@ -89,7 +89,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Reuse exact Mach-O and PE requests across edits and undo, publish into a fresh inode, and reject corrupt private generations. Exercise digest-addressed hits with both formats’ objects offline.
 - [x] Verify the first cross-linked signed Mach-O image with codesign and execute it on Apple Silicon.
 - [x] Emit Mach-O symbols and function starts at their final addresses and include both in the signed image. Verify the records locally after the Apple debugger skipped a frameless caller.
-- [ ] Target qualification: Mach-O arm64 unwind/fixups/veneers and PE/COFF relocations, unwind and executable sharing. Test overlapping generations on each OS.
+- [x] Qualify the supported native fixtures for Mach-O arm64 unwind, fixups and veneers and for AMD64 PE/COFF relocations, unwind and executable sharing. Exercise overlapping generations on both OSes.
 - [x] Measure opt-in native binary edits against clean system-linked executions, record attempted links and fallback reasons separately for binaries and tests, and verify whole-image reuse rejects changed bytes or entry points.
 - [x] Stream exact generation restores through a bounded buffer, authenticating the candidate during copy or after clone. Measure both a small runnable workload and a large image.
 - [x] Reuse ELF module sections from the prior image with one generation-bound extent index. Check shifted file offsets, corrupt index recovery, independent auditing and link time as the module count grows.
