@@ -269,13 +269,13 @@ structure OpenPayloads where
   fields : List (String × Option LTerm)
   deriving BEq, Repr, Inhabited
 
-private def OpenPayloads.holds (group : OpenPayloads) (name : String) : Bool :=
+def OpenPayloads.holds (group : OpenPayloads) (name : String) : Bool :=
   group.fields.any fun (alias, released) => alias == name && released.isNone
 
-private def OpenPayloads.lift (group : OpenPayloads) (n : Nat) : OpenPayloads :=
+def OpenPayloads.lift (group : OpenPayloads) (n : Nat) : OpenPayloads :=
   {group with fields := group.fields.map fun (alias,released) => (alias,released.map (shift n))}
 
-private def restoredPayload (p : Program) (models : Models) (groups : List OpenPayloads)
+def restoredPayload (p : Program) (models : Models) (groups : List OpenPayloads)
     (group : OpenPayloads) (alias : String) (value : LTerm) :
     Except String (List OpenPayloads × Option (String × LTerm)) := do
   let fields := group.fields.map fun (name, saved) => (name, if name == alias then some value else saved)
@@ -343,7 +343,7 @@ private def holdParent : Mode → Place → Except String String
   | .mut, .loc n | .shr, .loc n | .shr, .field n _ => pure n
   | _, _ => throw "typed hold requires a whole local or a shared field of a whole record"
 
-private def openPayloadGroup (subject : Stmt) (names : List String) (ty : Ty) (tag : String) :
+def openPayloadGroup (subject : Stmt) (names : List String) (ty : Ty) (tag : String) :
     Except String (Option OpenPayloads) := do
   if let .casePlace .mut place _ := subject then
     unless names.isEmpty do
@@ -757,7 +757,7 @@ private partial def body (holds : HoldModels) (contract : BodyContract) (p : Pro
     let some (o,arms,access) := EnumBranch.observation subject | throw "typed match: missing case"
     let ty ← operandType types o p models
     if access.isSome || ty != .bool then
-      let branches ← EnumBranch.derive p models ty (← value locals o p models types) arms access true
+      let branches ← EnumBranch.derive p models ty (← value locals o p models types) arms access
       let goals ← branches.mapM fun branch => do
         unless branch.names.all (fun name => (types.lookup name).isNone) do
           throw "typed postcondition: payload binding shadows an existing place"
@@ -1330,7 +1330,7 @@ private partial def planBody (contract : BodyContract) (control : Bool) (p : Pro
         let ty ← operandType s.types operand p s.models
         if access.isSome || ty != .bool then
           let value ← value s.symbols operand p s.models s.types
-          let branches ← EnumBranch.derive p s.models ty value arms access true
+          let branches ← EnumBranch.derive p s.models ty value arms access
           let plans ← branches.mapM fun branch => do
             let consumed ← consumeOperand p s (EnumBranch.branchOperand subject operand branch.names)
             unless branch.names.all (fun name => (s.types.lookup name).isNone) do

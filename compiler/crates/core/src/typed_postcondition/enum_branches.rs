@@ -25,6 +25,50 @@ impl<'a> Subject<'a> {
             Self::Place(_, p) => Cow::Owned(Operand::Copy((*p).clone())),
         }
     }
+
+    pub(super) fn open_payloads(
+        &self,
+        locals: &mut Locals,
+        arm: &Arm,
+    ) -> Result<Option<std::sync::Arc<str>>> {
+        let Self::Place(crate::CaseAccess::Borrow(crate::Mode::Mut), Place::Loc(parent)) = self
+        else {
+            return Ok(None);
+        };
+        if arm.binds.is_empty() {
+            return Ok(None);
+        }
+        let local = locals
+            .get_mut(parent)
+            .ok_or("typed enum match: missing parent")?;
+        let original = std::mem::replace(&mut local.origin, LocalOrigin::Binding);
+        let count = arm.binds.len();
+        local.value = None;
+        local.origin = LocalOrigin::OpenEnum(Box::new(OpenEnum {
+            original,
+            variant: arm.variant.as_str().into(),
+            fields: vec![None; count],
+            remaining: count,
+        }));
+        Ok(Some(parent.as_str().into()))
+    }
+
+    pub(super) fn payload_origin(
+        &self,
+        parent: Option<&std::sync::Arc<str>>,
+        field: usize,
+    ) -> LocalOrigin {
+        if let Some(parent) = parent {
+            LocalOrigin::EnumPayload {
+                parent: parent.clone(),
+                field,
+            }
+        } else if matches!(self, Self::Place(crate::CaseAccess::ShareBound, _)) {
+            LocalOrigin::SharedHold
+        } else {
+            LocalOrigin::Binding
+        }
+    }
 }
 
 pub(super) struct Branch<'a> {
@@ -42,7 +86,6 @@ pub(super) fn derive<'a>(
     value: &Term,
     arms: &'a [Arm],
     subject: &Subject<'_>,
-    exclusive_payloads: bool,
 ) -> Result<Vec<Branch<'a>>> {
     let (shape, variants) = crate::runtime_model::enum_model(program, models, ty)?;
     let tags = arms
@@ -64,7 +107,7 @@ pub(super) fn derive<'a>(
                 .ok_or("typed enum match: missing declared variant")?;
             let expected_names = match subject {
                 Subject::Place(crate::CaseAccess::Borrow(crate::Mode::Mut), Place::Loc(_))
-                    if exclusive_payloads && !arm.binds.is_empty() =>
+                    if !arm.binds.is_empty() =>
                 {
                     fields.len()
                 }

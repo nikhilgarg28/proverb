@@ -1743,3 +1743,10 @@ a later branch binder. A source function proves its typed guarantee
 about a two-field enum after editing both fields in a guard, and its
 caller can use the restored model. Mutable payload holds in typed loop
 certificates and multi-field accessor yields remain open.
+
+Typed loop obligations and source replay now restore mutable enum payloads.
+Loop effect analysis propagates changes through a bound payload to the
+parent, including nested payloads. The source examples exercise a real
+backedge and a typed return, and a break followed by a runtime read. The
+post-break proof join still needs to connect an explicitly kept equation
+about a mutable formal to its restored enum model.

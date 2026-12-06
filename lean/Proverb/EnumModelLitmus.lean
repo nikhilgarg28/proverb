@@ -69,7 +69,7 @@ private def unaryEdit (written : Nat) : Program := Id.run do
     letv "ignored" u32 (.call "edit" [.mut (.loc "p")] [] []),
     .caseE (mv "p") (.cons "Full" ["value"] (.ret (mv "value") []) .nil)]]}
 
-private def multiPayloadEdit (reverse : Bool) (written : Nat) : Program := Id.run do
+def multiPayloadEdit (reverse : Bool) (written : Nat) (looped := false) : Program := Id.run do
   let ty := Ty.named "Envelope"
   let p : Program := {enums := [{
     name := "Envelope", plain := true, variants := [("Full",[u32,u32])]}]}
@@ -84,18 +84,30 @@ private def multiPayloadEdit (reverse : Bool) (written : Nat) : Program := Id.ru
   let branch (value : Bool) := eq bool (.bound 3) (c (if value then "Bool.true" else "Bool.false"))
   let goals := [true,false].map fun value => .pi (branch value) (eq model restored restored)
   let proofs := [true,false].map fun value => .lam (branch value) (refl model restored)
+  let bodyProof := [nat,nat,equation].foldr ProofKernel.Term.lam
+    (apps (c "And.intro") (goals ++ proofs))
+  let bodyGoal := [nat,nat,equation].foldr ProofKernel.Term.pi (apps (c "And") goals)
+  let proof := if looped then
+    let proposition := ProofKernel.Term.sort 0
+    let stepType := ProofKernel.Term.pi (c "True") (ProofLoop.shift 3 bodyGoal)
+    let stepProof := ProofKernel.Term.lam (c "True") (ProofLoop.shift 3 bodyProof)
+    let property := apps (c "And") [.bound 0,.pi (.bound 0) (ProofLoop.shift 3 bodyGoal)]
+    let handler := ProofKernel.Term.pi proposition (.pi property (.bound 2))
+    let package := apps (c "And.intro") [c "True",stepType,c "True.intro",stepProof]
+    ProofKernel.Term.lam proposition (.lam handler (apps (.bound 0) [c "True",package]))
+    else bodyProof
+  let code := Stmt.casePlace .mut (.loc "p") (.cons "Full" ["left","right"] (blk [
+    .drop (.loc "left"), .assign (.loc "left") (.use (mv "first")),
+    .drop (.loc "right"), .assign (.loc "right") (.use (.nat written)),
+    .release (if reverse then "right" else "left"),
+    .caseE (cp "flag") (.cons "true" [] .skip (.cons "false" [] .skip .nil)),
+    .release (if reverse then "left" else "right"), .ret (.nat 0) []]) .nil)
   let edit : FnDecl := {
     name := "edit", params := [⟨"p",.mut,ty⟩,⟨"first",.val,u32⟩,⟨"flag",.val,.bool⟩], ret := u32
-    body := some (.casePlace .mut (.loc "p") (.cons "Full" ["left","right"] (blk [
-      .drop (.loc "left"), .assign (.loc "left") (.use (mv "first")),
-      .drop (.loc "right"), .assign (.loc "right") (.use (.nat written)),
-      .release (if reverse then "right" else "left"),
-      .caseE (cp "flag") (.cons "true" [] .skip (.cons "false" [] .skip .nil)),
-      .release (if reverse then "left" else "right"), .ret (.nat 0) []]) .nil))
+    body := some (if looped then .loop "restore-loop" code else code)
     typedPostcondition := some {
       condition := .lam model (.lam nat (.lam bool (.lam model (.lam nat (eq model (.bound 1) promised)))))
-      proof := [model,nat,bool,nat,nat,equation].foldr ProofKernel.Term.lam
-        (apps (c "And.intro") (goals ++ proofs))}}
+      proof := [model,nat,bool].foldr ProofKernel.Term.lam proof}}
   return {p with fns := [edit, mainFn u32 [
     letv "p" ty (.enum "Envelope" "Full" [.nat 7,.nat 8]),
     letv "ignored" u32 (.call "edit" [.mut (.loc "p"),.val (.nat 11),.val (.bool false)] [] []),

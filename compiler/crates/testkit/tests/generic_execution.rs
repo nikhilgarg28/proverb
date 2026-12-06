@@ -2417,6 +2417,13 @@ fn mutable_enum_payloads_restore_a_typed_final_contract() {
 }
 
 #[test]
+fn mutable_enum_payloads_restore_across_loop_transfers() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/loop-mutable-sibling-payloads.prvb"
+    ));
+}
+
+#[test]
 fn abstract_mutable_final_snapshots_erase_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/abstract-mutable-final-snapshot.prvb"

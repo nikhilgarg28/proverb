@@ -238,6 +238,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
         for source in [
             include_str!("../../crates/elab/tests/loop-call-requirement.prvb"),
             include_str!("../../crates/elab/tests/loop-mutable-finals.prvb"),
+            include_str!("../../crates/elab/tests/loop-mutable-sibling-payloads.prvb"),
             include_str!("../../crates/elab/tests/runtime-model-snapshot-bound.prvb"),
             include_str!("../../crates/elab/tests/runtime-model-snapshot-capture.prvb"),
             r#"

@@ -430,21 +430,19 @@ impl Engine<'_> {
                         continue;
                     }
                 }
-                Stmt::End(name) | Stmt::Release(name) => {
-                    if matches!(code, Stmt::Release(_))
-                        && !state
-                            .locals
-                            .get(name)
-                            .is_some_and(|l| matches!(l.origin, LocalOrigin::SharedHold))
-                    {
-                        return Err("typed release requires a selected shared payload".into());
-                    }
+                Stmt::End(name) => {
                     state.locals.remove(name);
                     state.order.retain(|n| n != name);
                     {
                         pending = after.into();
                         continue;
                     }
+                }
+                Stmt::Release(name) => {
+                    d.release(&mut state.locals, name)?;
+                    state.order.retain(|n| n != name);
+                    pending = after.into();
+                    continue;
                 }
                 Stmt::EliminateFalse => Report::terminal(c("False")),
                 Stmt::Ret(o, permissions) if permissions.is_empty() => {
@@ -697,8 +695,7 @@ impl Engine<'_> {
         let test = subject.observation();
         let ty = d.operand_type(&state.locals, &test)?;
         let value = state.consume(d, &test)?;
-        let branches =
-            enum_branches::derive(program, &d.models, &ty, &value, arms, &subject, false)?;
+        let branches = enum_branches::derive(program, &d.models, &ty, &value, arms, &subject)?;
         let mut reports = Vec::new();
         for branch in branches {
             let mut bs = binders.to_vec();

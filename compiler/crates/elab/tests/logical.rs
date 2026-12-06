@@ -6403,6 +6403,19 @@ fn typed_contracts_rebuild_a_mutable_enum_from_all_its_released_payloads() {
 }
 
 #[test]
+fn mutable_sibling_payloads_restore_before_loop_transfers() {
+    let source = include_str!("loop-mutable-sibling-payloads.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let altered = source.replacen("right = 42;", "right = 8;", 1);
+    assert_ne!(altered, source);
+    let (_, diagnostics) = elaborate(&altered);
+    assert!(diagnostics.contains("error[P0312]"), "{diagnostics}");
+}
+
+#[test]
 fn borrowed_constructor_proofs_describe_the_value_at_dispatch() {
     let source = include_str!("borrowed-enum-proofs.prvb");
     let (core, diagnostics) = elaborate(source);

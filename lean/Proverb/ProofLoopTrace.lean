@@ -173,12 +173,8 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
       | .drop (.loc name) => do
         unless state.types.lookup name |>.isSome do throw "proof loop trace: unknown disposed place"
         after (state.assign name none) telescope inputs post frames
-      | .end_ name | .release name => do
-        if let .release _ := code then
-          unless state.sharedPayloads.contains name do throw "typed release requires a selected shared payload"
-        after {state with
-          sharedPayloads := state.sharedPayloads.erase name
-          types := state.types.filter (·.1 != name),locals := state.locals.filter (·.1 != name)} telescope inputs post frames
+      | .end_ name => after (state.endPlace name) telescope inputs post frames
+      | .release name => after (← state.release program name) telescope inputs post frames
       | .eliminateFalse => pure {goal := .constant "False" []}
       | .ret operand [] => do
         unless (← state.operandType operand program) == state.resultType do throw "proof loop trace: return type mismatch"
@@ -189,15 +185,8 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
         if access.isSome || ty != .bool then
           let branches ← EnumBranch.derive program state.models ty (← state.read operand program) arms access
           let reports ← branches.mapM fun branch => do
-            let consumed ← state.consume (EnumBranch.branchOperand subject operand branch.names) program
-            unless branch.names.all (fun name => (state.types.lookup name).isNone) do
-              throw "proof loop trace: payload binding shadows an existing place"
             let count := branch.domains.length+1
-            let next := consumed.shift count
-            let next := {next with
-              sharedPayloads := if access == some .shareBound then branch.names ++ next.sharedPayloads else next.sharedPayloads
-              types := next.types ++ branch.names.zip branch.types
-              locals := next.locals ++ branch.names.zip (branch.values.map some)}
+            let next ← state.enterEnumArm program subject operand ty access branch
             let payloads := (branch.types.zip branch.domains).zipIdx.map fun ((ty,domain),i) =>
               ({origin := .ordinary (.enumPayload path branch.tag branch.names[i]? ty),domain} : Binder)
             let added := payloads ++ [{origin := .ordinary (.enumGuard path branch.tag),domain := branch.equation}]

@@ -36,6 +36,7 @@ def shiftEvidence := TypedPostcondition.shiftEvidence
 
 structure State where
   sharedPayloads : List String := []
+  openPayloads : List TypedPostcondition.OpenPayloads := []
   types : List (String × Ty)
   locals : List (String × Option Term)
   resultType : Ty
@@ -50,6 +51,7 @@ structure State where
 
 def State.shift (state : State) (n : Nat) : State :=
   {state with
+    openPayloads := state.openPayloads.map (·.lift n)
     locals := state.locals.map fun (name,value) => (name,value.map (ProofLoop.shift n))
     models := shiftModels n state.models,evidence := shiftEvidence n state.evidence
     callSnapshots := TypedPostcondition.shiftCallSnapshots n state.callSnapshots
@@ -97,6 +99,37 @@ def State.variant (state : State) (program : Program) (name : String) (ty : Ty)
   let value ← TypedPostcondition.runtimeVariant program state.models state.types state.locals ty tag arguments
   let next ← arguments.foldlM (fun state operand => state.consume operand program) state
   pure (next.assign name (some value))
+
+def State.endPlace (state : State) (name : String) : State :=
+  {state with
+    sharedPayloads := state.sharedPayloads.erase name
+    types := state.types.filter (·.1 != name)
+    locals := state.locals.filter (·.1 != name)}
+
+def State.release (state : State) (program : Program) (name : String) : Except String State := do
+  if let some group := state.openPayloads.find? (·.holds name) then
+    let value ← state.read (.copy (.loc name)) program
+    let (openPayloads,restored) ← TypedPostcondition.restoredPayload
+      program state.models state.openPayloads group name value
+    let next := {state.endPlace name with openPayloads}
+    return restored.elim next fun (parent,value) => next.assign parent (some value)
+  unless state.sharedPayloads.contains name do throw "typed release requires a selected payload"
+  return state.endPlace name
+
+def State.enterEnumArm (state : State) (program : Program) (subject : Stmt)
+    (operand : Operand) (ty : Ty) (access : Option CaseAccess) (branch : EnumBranch.Branch) :
+    Except String State := do
+  unless branch.names.all (fun name => (state.types.lookup name).isNone) do
+    throw "proof loop: payload binding shadows an existing place"
+  let consumed ← state.consume (EnumBranch.branchOperand subject operand branch.names) program
+  let next := consumed.shift (branch.domains.length+1)
+  let next := {next with
+    sharedPayloads := if access == some .shareBound then branch.names ++ next.sharedPayloads else next.sharedPayloads
+    types := next.types ++ branch.names.zip branch.types
+    locals := next.locals ++ branch.names.zip (branch.values.map some)}
+  if let some group ← TypedPostcondition.openPayloadGroup subject branch.names ty branch.tag then
+    return {next.assign group.parent none with openPayloads := group :: next.openPayloads}
+  return next
 
 structure Frame where
   label : String
@@ -155,8 +188,7 @@ private def effects : Stmt → Except String Effects
       if exit == .normal then
         paths := mergeEffects paths (second.map fun (e,more) => (e,(names ++ more).eraseDups))
     return paths
-  | .casePlace .moveBound p arms => armEffects arms (some p)
-  | .casePlace _ _ arms => armEffects arms none
+  | .casePlace access place arms => armEffects arms (some (access,place))
   | .caseE operand arms => do
     let branches ← armEffects arms none
     let used ← consumed operand
@@ -176,14 +208,17 @@ private def effects : Stmt → Except String Effects
       | .returned => paths := mergeEffects paths [(exit,(repeated ++ names).eraseDups)]
     return paths
   | _ => throw "proof loop: statement effects are not represented"
-private def armEffects : Arms → Option Place → Except String Effects
+private def armEffects : Arms → Option (CaseAccess × Place) → Except String Effects
   | .nil, _ => pure []
   | .cons _ names body rest, place => do
     let mut paths ← effects body
-    if let some p := place then
+    if let some (.moveBound,p) := place then
       unless names.isEmpty do
         let used ← consumed (.move p)
         paths := paths.map fun (exit,writes) => (exit,(used ++ writes).eraseDups)
+    else if let some (.borrow .mut,.loc parent) := place then
+      paths := paths.map fun (exit,writes) =>
+        if names.any writes.contains then (exit,(parent::writes).eraseDups) else (exit,writes)
     return mergeEffects paths (← armEffects rest place)
 end
 
@@ -467,12 +502,9 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
     unless state.types.lookup name |>.isSome do throw "proof loop: unknown disposed place"
     body program context (state.assign name none) inputs post frames rest
   | .release name :: rest => do
-    unless state.sharedPayloads.contains name do throw "typed release requires a selected shared payload"
-    body program context state inputs post frames (.end_ name :: rest)
+    body program context (← state.release program name) inputs post frames rest
   | .end_ name :: rest =>
-    body program context {state with
-      sharedPayloads := state.sharedPayloads.erase name
-      types := state.types.filter (·.1 != name),locals := state.locals.filter (·.1 != name)} inputs post frames rest
+    body program context (state.endPlace name) inputs post frames rest
   | .eliminateFalse :: _ => pure (.constant "False" [])
   | .ret operand [] :: _ => do
     unless (← state.operandType operand program) == state.resultType do
@@ -484,15 +516,8 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
     if access.isSome || ty != .bool then
       let branches ← EnumBranch.derive program state.models ty (← state.read operand program) arms access
       let goals ← branches.mapM fun branch => do
-        let consumed ← state.consume (EnumBranch.branchOperand subject operand branch.names) program
-        unless branch.names.all (fun name => (state.types.lookup name).isNone) do
-          throw "proof loop: payload binding shadows an existing place"
         let count := branch.domains.length+1
-        let next := consumed.shift count
-        let next := {next with
-          sharedPayloads := if access == some .shareBound then branch.names ++ next.sharedPayloads else next.sharedPayloads
-          types := next.types ++ branch.names.zip branch.types
-          locals := next.locals ++ branch.names.zip (branch.values.map some)}
+        let next ← state.enterEnumArm program subject operand ty access branch
         let goal ← body program context next (inputs.map (shift count)) (shift count post)
           (shiftFrames count frames) (branch.body::rest)
         pure (branch.domains.foldr ProofKernel.Term.pi (.pi branch.equation goal))

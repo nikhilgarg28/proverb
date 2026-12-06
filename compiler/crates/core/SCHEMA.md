@@ -259,8 +259,8 @@ Executable entry points cannot require a proof from the host.
 A typed mutable enum case derives its payload model binders from the
 selected constructor. Releasing a payload hold records that field's final
 model. After all payload holds end, the checker restores the parent model
-with those fields in declaration order. This applies to ordinary typed
-function bodies. Loop certificates still omit mutable enum payload holds.
+with those fields in declaration order. In a loop, effects on payload
+aliases propagate to the parent when determining which places are carried.
 
 Ordinary generic certificates quantify abstract model types. `models` applies
 the closed predicate/certificate to the corresponding models and is substituted

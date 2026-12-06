@@ -1156,7 +1156,6 @@ impl Derivation<'_> {
             &self.value(locals, &test)?,
             arms,
             &subject,
-            true,
         )?;
         let mut goals = Vec::new();
         let mut traces = Vec::new();
@@ -1182,30 +1181,10 @@ impl Derivation<'_> {
             {
                 child.operand(&moved)?;
             }
-            let payload_parent = match subject {
-                enum_branches::Subject::Place(
-                    crate::CaseAccess::Borrow(crate::Mode::Mut),
-                    Place::Loc(parent),
-                ) if !branch.arm.binds.is_empty() => {
-                    let local = locals
-                        .get_mut(parent)
-                        .ok_or("typed enum match: missing parent")?;
-                    let original = std::mem::replace(&mut local.origin, LocalOrigin::Binding);
-                    let fields = branch.arm.binds.len();
-                    local.value = None;
-                    local.origin = LocalOrigin::OpenEnum(Box::new(OpenEnum {
-                        original,
-                        variant: branch.arm.variant.as_str().into(),
-                        fields: vec![None; fields],
-                        remaining: fields,
-                    }));
-                    if let Some(trace) = &mut child {
-                        trace.remove(parent);
-                    }
-                    Some(parent.as_str())
-                }
-                _ => None,
-            };
+            let payload_parent = subject.open_payloads(&mut locals, branch.arm)?;
+            if let (Some(trace), Some(parent)) = (&mut child, &payload_parent) {
+                trace.remove(parent);
+            }
             for (index, (ty, domain)) in branch.types.iter().zip(&branch.domains).enumerate() {
                 let name = branch.arm.binds.get(index);
                 next = next.shifted()?;
@@ -1218,19 +1197,7 @@ impl Derivation<'_> {
                     locals.insert(
                         name.clone(),
                         Local {
-                            origin: if let Some(parent) = payload_parent {
-                                LocalOrigin::EnumPayload {
-                                    parent: parent.into(),
-                                    field: index,
-                                }
-                            } else if matches!(
-                                subject,
-                                enum_branches::Subject::Place(crate::CaseAccess::ShareBound, _)
-                            ) {
-                                LocalOrigin::SharedHold
-                            } else {
-                                LocalOrigin::Binding
-                            },
+                            origin: subject.payload_origin(payload_parent.as_ref(), index),
                             ty: ty.clone(),
                             value: Some(Term::Bound { index: 0 }),
                         },
