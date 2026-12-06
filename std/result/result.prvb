@@ -63,13 +63,17 @@ impl<T: ?Discard, E: ?Discard> Result<T, E> {
     pub fn get(&self) -> (r: &T)
         needs(@(match self { Ok(_) => true, Err(_) => false }))
         gives(@(self === Result<T, E>::Ok(r)))
-    { .. }
+    {
+        match &self { Ok(x) => x, Err(_) => unreachable(_) }
+    }
 
     // the error inside, as a place
     pub fn get_err(&self) -> (r: &E)
         needs(@(match self { Ok(_) => false, Err(_) => true }))
         gives(@(self === Result<T, E>::Err(r)))
-    { .. }
+    {
+        match &self { Ok(_) => unreachable(_), Err(e) => e }
+    }
 
     pub fn unwrap_or_else(self, f: |E| -> T) -> (x: T)
         gives(@(match self { Ok(y) => x === y, Err(_) => true }))

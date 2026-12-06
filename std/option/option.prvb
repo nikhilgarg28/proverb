@@ -68,13 +68,17 @@ impl<T: ?Discard> Option<T> {
     pub fn get(&self) -> (r: &T)
         needs(@(match self { Some(_) => true, None => false }))
         gives(@(self === Option<T>::Some(r)))
-    { .. }
+    {
+        match &self { Some(x) => x, None => unreachable(_) }
+    }
 
     // the value inside, as a place that may be changed
     pub fn get_mut(&mut self) -> (r: &mut T)
         needs(@(match self { Some(_) => true, None => false }))
         gives(@(self === Option<T>::Some(r)), @(final(self) === Option<T>::Some(final(r))))
-    { .. }
+    {
+        match &mut self { Some(x) => x, None => unreachable(_) }
+    }
 
     pub fn unwrap_or_else(self, f: || -> T) -> (x: T)
         gives(@(match self { Some(y) => x === y, None => true }))
@@ -138,7 +142,10 @@ impl<T: ?Discard> Option<T> {
     pub fn insert(&mut self, value: T) -> (r: &mut T)
         needs(@(match self { Some(_) => false, None => true }))
         gives(@(final(self) === Option<T>::Some(final(r))))
-    { .. }
+    {
+        self = Some(value);
+        match &mut self { Some(x) => x, None => unreachable(_) }
+    }
 
     // -- Combining options ---------------------------------------------------
 
@@ -224,8 +231,10 @@ impl<T: ?Discard> Option<Option<T>> {
 impl<T: ?Discard, E: ?Discard> Option<Result<T, E>> {
     pub fn transpose(self) -> (r: Result<Option<T>, E>)
         gives(@(match self {
-            Some(Ok(x)) => r === Result<Option<T>, E>::Ok(Option<T>::Some(x)),
-            Some(Err(e)) => r === Result<Option<T>, E>::Err(e),
+            Some(inner) => match inner {
+                Ok(x) => r === Result<Option<T>, E>::Ok(Option<T>::Some(x)),
+                Err(e) => r === Result<Option<T>, E>::Err(e),
+            },
             None => r === Result<Option<T>, E>::Ok(Option<T>::None),
         }))
     {
