@@ -28,7 +28,7 @@ pub fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
         .ok_or("missing Mach-O entry symbol")?;
     let prefix = text.resolve_branches()?;
     text.resolve_page_refs(prefix)?;
-    executable(&text.code, (start + prefix) as u64)
+    executable(&text.code, &text.constants, (start + prefix) as u64)
 }
 
 fn branch_field(site: usize, target: usize) -> Option<u32> {
@@ -61,13 +61,15 @@ fn veneer(site: usize, target: usize) -> [u32; 3] {
 struct Text {
     code: Vec<u8>,
     definitions: BTreeMap<String, usize>,
+    constants: Vec<u8>,
+    constant_symbols: BTreeMap<String, usize>,
     branches: BTreeMap<usize, String>,
     page_refs: BTreeMap<usize, (String, PageRef)>,
 }
 
 enum PageRef {
     Adrp,
-    Add,
+    Offset { scale: u32 },
 }
 
 impl Text {
@@ -139,15 +141,25 @@ impl Text {
 
     fn resolve_page_refs(&mut self, prefix: usize) -> Result<()> {
         for (&offset, (name, kind)) in &self.page_refs {
-            let target = prefix
-                + self
-                    .definitions
-                    .get(name)
-                    .ok_or("unresolved ARM64 page reference")?;
+            let target = if let Some(offset) = self.definitions.get(name) {
+                prefix + offset
+            } else {
+                self.code.len().next_multiple_of(16)
+                    + self
+                        .constant_symbols
+                        .get(name)
+                        .ok_or("unresolved ARM64 page reference")?
+            };
             let site = prefix + offset;
             let bits = match kind {
                 PageRef::Adrp => page_field(site, target),
-                PageRef::Add => page_offset_field(target),
+                PageRef::Offset { scale } => {
+                    let offset = (TEXT_OFFSET + target) & 0xfff;
+                    if offset % (1 << scale) != 0 {
+                        return Err("unaligned ARM64 page-offset target".into());
+                    }
+                    ((offset as u32) >> scale) << 10
+                }
             };
             let bytes = &mut self.code[site..site + 4];
             let op = u32::from_le_bytes(bytes[..].try_into()?);
@@ -179,14 +191,48 @@ impl Text {
                 _ => return Err("unsupported Mach-O object load command".into()),
             }
         }
-        let mut sections = file.sections();
-        let text = sections.next().ok_or("missing text section")?;
-        if sections.next().is_some()
-            || text.name()? != "__text"
-            || text.segment_name()? != Some("__TEXT")
-            || !text.align().is_power_of_two()
+        let mut text = None;
+        let mut constant = None;
+        for section in file.sections() {
+            match (section.segment_name()?, section.name()?) {
+                (Some("__TEXT"), "__text") if text.is_none() => text = Some(section),
+                (Some("__TEXT"), "__const") if constant.is_none() => constant = Some(section),
+                _ => return Err("unsupported or duplicate Mach-O section".into()),
+            }
+        }
+        let const_base = if let Some(section) = &constant {
+            let object::SectionFlags::MachO {
+                flags,
+                reserved2: 0,
+            } = section.flags()
+            else {
+                return Err("invalid Mach-O constant attributes".into());
+            };
+            if flags.0 != 0
+                || !section.align().is_power_of_two()
+                || section.align() > 16
+                || !section.macho_relocations()?.is_empty()
+            {
+                return Err("unsupported Mach-O constant layout or relocations".into());
+            }
+            let base = self
+                .constants
+                .len()
+                .next_multiple_of(section.align() as usize);
+            if base as u64 + section.size() > 256 << 20
+                || section.data()?.len() as u64 != section.size()
+            {
+                return Err("invalid Mach-O constant extent".into());
+            }
+            self.constants.resize(base, 0);
+            self.constants.extend_from_slice(section.data()?);
+            base
+        } else {
+            0
+        };
+        let text = text.ok_or("missing text section")?;
+        if !text.align().is_power_of_two()
             || text.align() > 16
-            || text.size() == 0
             || text.size() > 256 << 20
             || text.size() % 4 != 0
         {
@@ -220,24 +266,36 @@ impl Text {
             if symbol.is_undefined() && symbol.is_global() {
                 continue;
             }
-            if symbol.section_index() != Some(text.index()) {
-                return Err("unsupported Mach-O symbol".into());
-            }
+            let is_text = symbol.section_index() == Some(text.index());
+            let (section, origin) = if is_text {
+                (&text, base)
+            } else {
+                (
+                    constant
+                        .as_ref()
+                        .filter(|s| symbol.section_index() == Some(s.index()))
+                        .ok_or("unsupported Mach-O symbol")?,
+                    const_base,
+                )
+            };
             if symbol.is_global() {
                 let offset = symbol
                     .address()
-                    .checked_sub(text.address())
-                    .ok_or("invalid text symbol")?;
-                if offset >= text.size() || offset % 4 != 0 {
-                    return Err("invalid ARM64 text symbol".into());
+                    .checked_sub(section.address())
+                    .ok_or("invalid symbol offset")?;
+                if offset >= section.size() || (is_text && offset % 4 != 0) {
+                    return Err("invalid Mach-O symbol offset".into());
                 }
-                if self
-                    .definitions
-                    .insert(symbol.name()?.to_owned(), base + offset as usize)
-                    .is_some()
-                {
+                let name = symbol.name()?;
+                if self.definitions.contains_key(name) || self.constant_symbols.contains_key(name) {
                     return Err("duplicate Mach-O definition".into());
                 }
+                let table = if is_text {
+                    &mut self.definitions
+                } else {
+                    &mut self.constant_symbols
+                };
+                table.insert(name.to_owned(), origin + offset as usize);
             }
         }
         for raw in text.macho_relocations()? {
@@ -267,7 +325,13 @@ impl Text {
                     self.page_refs.insert(site, (name, PageRef::Adrp));
                 }
                 (m::ARM64_RELOC_PAGEOFF12, false) if op & !1023 == 0x91000000 => {
-                    self.page_refs.insert(site, (name, PageRef::Add));
+                    self.page_refs
+                        .insert(site, (name, PageRef::Offset { scale: 0 }));
+                }
+                // LDR{B,H,W,X} with unsigned scaled immediate and zero addend.
+                (m::ARM64_RELOC_PAGEOFF12, false) if op & 0x3fff_fc00 == 0x3940_0000 => {
+                    self.page_refs
+                        .insert(site, (name, PageRef::Offset { scale: op >> 30 }));
                 }
                 _ => return Err("unsupported ARM64 instruction relocation or addend".into()),
             }
@@ -282,8 +346,9 @@ fn name(bytes: &[u8]) -> [u8; 16] {
     field
 }
 
-fn executable(code: &[u8], entry: u64) -> Result<Vec<u8>> {
-    let signed_len = (TEXT_OFFSET + code.len()).next_multiple_of(PAGE);
+fn executable(code: &[u8], constants: &[u8], entry: u64) -> Result<Vec<u8>> {
+    let const_start = (TEXT_OFFSET + code.len()).next_multiple_of(16);
+    let signed_len = (const_start + constants.len()).next_multiple_of(PAGE);
     let pages = signed_len.div_ceil(SIGN_PAGE);
     let directory_len = 88 + SIGN_IDENTIFIER.len() + pages * 32;
     let signature_len = 24 + directory_len;
@@ -315,7 +380,7 @@ fn executable(code: &[u8], entry: u64) -> Result<Vec<u8>> {
         0,
         signed_len as u64,
         rx,
-        1,
+        1 + u32::from(!constants.is_empty()),
     );
     enc.section_header(
         &mut commands,
@@ -334,6 +399,25 @@ fn executable(code: &[u8], entry: u64) -> Result<Vec<u8>> {
             reserved3: 0,
         },
     );
+    if !constants.is_empty() {
+        enc.section_header(
+            &mut commands,
+            &w::SectionHeader {
+                sectname: name(b"__const"),
+                segname: name(b"__TEXT"),
+                addr: BASE + const_start as u64,
+                size: constants.len() as u64,
+                offset: const_start as u32,
+                align: 4,
+                reloff: 0,
+                nreloc: 0,
+                flags: m::S_REGULAR.into(),
+                reserved1: 0,
+                reserved2: 0,
+                reserved3: 0,
+            },
+        );
+    }
     segment(
         &mut commands,
         b"__LINKEDIT",
@@ -366,7 +450,9 @@ fn executable(code: &[u8], entry: u64) -> Result<Vec<u8>> {
     enc.load_command(&mut commands, m::LC_LOAD_DYLINKER, &loader);
     let mut identity = blake3::Hasher::new_derive_key("Proverb arm64 executable UUID v1");
     identity.update(&entry.to_le_bytes());
+    identity.update(&(code.len() as u64).to_le_bytes());
     identity.update(code);
+    identity.update(constants);
     enc.load_command(
         &mut commands,
         m::LC_UUID,
@@ -418,6 +504,8 @@ fn executable(code: &[u8], entry: u64) -> Result<Vec<u8>> {
     }
     image.resize(TEXT_OFFSET, 0);
     image.extend_from_slice(code);
+    image.resize(const_start, 0);
+    image.extend_from_slice(constants);
     image.resize(signed_len, 0);
     // Embedded signature with one ad hoc CodeDirectory v0x20400.
     for word in [
@@ -535,6 +623,71 @@ mod tests {
         words[1] |= 1 << 10;
         let bad = reloc_module("main", &words, Some("value"), &relocs);
         assert!(Text::default().append(&bad).is_err());
+    }
+
+    #[test]
+    fn reads_a_literal_from_an_independently_placed_constant_contribution() {
+        let mut obj = Writer::new(
+            object::BinaryFormat::MachO,
+            object::Architecture::Aarch64,
+            object::Endianness::Little,
+        );
+        obj.section_id(StandardSection::Text);
+        let section = obj.add_section(
+            b"__TEXT".to_vec(),
+            b"__const".to_vec(),
+            object::SectionKind::ReadOnlyData,
+        );
+        obj.append_section_data(section, &[0, 0, 0, 42], 16);
+        obj.add_symbol(Symbol {
+            name: b"literal".to_vec(),
+            value: 3,
+            size: 0,
+            kind: object::SymbolKind::Data,
+            scope: object::SymbolScope::Linkage,
+            weak: false,
+            section: SymbolSection::Section(section),
+            flags: object::SymbolFlags::None,
+        });
+        let data = obj.write().unwrap();
+        let relocs = [
+            (0, m::ARM64_RELOC_PAGE21, true),
+            (4, m::ARM64_RELOC_PAGEOFF12, false),
+        ];
+        let caller = reloc_module(
+            "main",
+            &[0x90000010, 0x39400200, 0xd65f03c0],
+            Some("literal"),
+            &relocs,
+        );
+        let objects = [data, caller];
+        let image = link(&objects, "_main").unwrap();
+        let file = MachOFile64::<LittleEndian>::parse(image.as_slice()).unwrap();
+        let literal = file.section_by_name("__const").unwrap();
+        assert_eq!(literal.data().unwrap(), &[0, 0, 0, 42]);
+        assert_eq!(literal.address() % 16, 0);
+        let field = u32::from_le_bytes(image[TEXT_OFFSET + 4..TEXT_OFFSET + 8].try_into().unwrap());
+        assert_eq!(
+            (field >> 10) & 4095,
+            ((literal.address() + 3) % 4096) as u32
+        );
+        assert!(link(&objects, "_literal").is_err());
+    }
+
+    #[test]
+    fn scaled_page_offsets_use_the_load_width() {
+        let target = module("literal", &[0, 0], None);
+        let relocs = [(0, m::ARM64_RELOC_PAGEOFF12, false)];
+        for scale in 0..=3 {
+            let op = 0x39400220 | (scale << 30);
+            let source = reloc_module("main", &[op, 0xd65f03c0], Some("literal"), &relocs);
+            let image = link(&[source, target.clone()], "_main").unwrap();
+            let word = u32::from_le_bytes(image[TEXT_OFFSET..TEXT_OFFSET + 4].try_into().unwrap());
+            assert_eq!((word >> 10 & 4095) << scale, 1032);
+            assert_eq!(word & !(4095 << 10), op);
+        }
+        let source = reloc_module("main", &[0xf9400220], Some("literal"), &relocs);
+        assert!(link(&[source, target], "_main").is_err());
     }
 
     #[test]

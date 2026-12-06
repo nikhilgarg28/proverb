@@ -326,3 +326,11 @@ The PAGE21 and unshifted 64-bit ADD PAGEOFF12 handlers resolve against final tex
 ## ARM64 branch audit in Proverb
 
 The writer passes the emitted instruction, original opcode, site and selected body or island to the compiled Proverb checker. A direction-sensitive subtraction checks reach without signed casts or overflow. The predicate rejects a call changed into a jump even if its destination still matches. Lean proves the mathematical reach interval and uniqueness of the field. The host still selects the symbol and island, and the proof covers the arithmetic model. It does not certify Mach-O symbol resolution or the compiler translation.
+
+## Apple read-only literals
+
+The writer lays out ordinary __TEXT,__const contributions after the code and branch islands. Their alignments and symbol offsets survive packing. ADRP/ADD can materialize their addresses. Integer LDR instructions encode page offsets in units of the access width, so a misaligned target must be rejected before publication. Tests cover byte, halfword, word and doubleword loads, a constant symbol at byte offset three, and refusal to use a constant as an executable entry. The native fixture reads its return value from a second object's constant section.
+
+## Windows storage replay
+
+The five-backend replay of the compiler archive trace passed on Windows Server 2022 as well as Linux and macOS in [CI run 47603324237](https://github.com/nikhilgarg28/proverb/actions/runs/47603324237). On Windows, packed storage took 7.76 ms cold, 2.18 ms unchanged and 2.24 ms for the body edit. LMDB took 14.49, 1.33 and 7.88 ms respectively. These are storage replay medians. Packed storage remains the portable default for this workload.

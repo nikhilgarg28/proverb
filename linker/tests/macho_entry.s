@@ -7,5 +7,6 @@ _main:
     b _dispatch
 .globl _value
 _value:
-    mov w0, #42
+    adrp x16, _answer@PAGE
+    ldr w0, [x16, _answer@PAGEOFF]
     ret
