@@ -72,6 +72,13 @@ impl TargetCache {
         self.directory.join("linked-modules")
     }
 
+    /// The standalone linker publishes the audited generation before returning.
+    /// Test runner receipts reference that image. A missing or evicted image
+    /// is a cache miss even when the driver's receipt is still present.
+    pub fn linked_generation(&self, digest: &blake3::Hash) -> PathBuf {
+        self.linked_modules().join(format!("generation-{digest}"))
+    }
+
     pub fn check_memo(&self, stage: &str, revision: Option<Digest>) -> CheckMemo {
         let load = |key| {
             let blob = self.read_keyed_bytes(stage, key)?;

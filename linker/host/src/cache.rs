@@ -8,6 +8,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub const IMAGE_RECEIPT_PREFIX: &str = "image-v1-";
+
+pub fn image_receipt_digest(path: &Path, key: &blake3::Hash) -> Option<blake3::Hash> {
+    let record = fs::read(path).ok()?;
+    let (digest, checksum) = record.split_at_checked(32)?;
+    if checksum != blake3::keyed_hash(key.as_bytes(), digest).as_bytes() {
+        return None;
+    }
+    Some(blake3::Hash::from_bytes(digest.try_into().ok()?))
+}
+
 pub struct Cache {
     directory: PathBuf,
     tool: blake3::Hash,
@@ -37,18 +48,13 @@ impl Cache {
     }
 
     fn image_receipt(&self, key: &blake3::Hash) -> PathBuf {
-        self.directory.join(format!("image-v1-{key}"))
+        self.directory.join(format!("{IMAGE_RECEIPT_PREFIX}{key}"))
     }
 
     // The receipt binds the content address to the exact ordered link request.
     // A copied receipt cannot substitute another request's executable.
     fn image_digest(&self, key: &blake3::Hash) -> Option<blake3::Hash> {
-        let record = fs::read(self.image_receipt(key)).ok()?;
-        let (digest, checksum) = record.split_at_checked(32)?;
-        if checksum != blake3::keyed_hash(key.as_bytes(), digest).as_bytes() {
-            return None;
-        }
-        Some(blake3::Hash::from_bytes(digest.try_into().ok()?))
+        image_receipt_digest(&self.image_receipt(key), key)
     }
 
     pub fn matches_image(&self, key: &blake3::Hash, digest: &blake3::Hash) -> bool {

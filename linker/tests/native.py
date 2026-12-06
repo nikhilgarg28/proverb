@@ -486,9 +486,14 @@ def generation_collection(linker, work):
         os.utime(blob, (100 + i, 100 + i))
     other = cache / "unrelated"
     other.write_text("keep")
+    unrelated_receipt = cache / ("image-v1-" + "a" * 64)
+    unrelated_receipt.write_text("foreign data")
+    assert len(list(cache.glob("image-v1-*"))) == 7
     result = run(linker, "gc-generations", cache, "0", images[0], capture_output=True)
     assert b"removed 1 cached generations" in result.stdout
     assert other.read_text() == "keep"
+    assert unrelated_receipt.read_text() == "foreign data"
+    assert len(list(cache.glob("image-v1-*"))) == 5
     for i, (image, obj) in enumerate(zip(images, objects)):
         assert subprocess.run([image]).returncode == i
         run(linker, "--check-image", image, "--cache-dir", cache, obj)
@@ -763,20 +768,34 @@ def compiler_test_abort(compiler, linker, work):
             finished = [row for line in focused.stdout.splitlines()
                         if (row := json.loads(line))["event"] == "finished"]
             assert [row["name"] for row in finished] == ["b_runs_after_failure"]
-            artifacts = root.glob("target/proverb-cache/v1/*/test-artifacts/*")
-            executable, = (path for path in artifacts if path.read_bytes().startswith(b"\x7fELF"))
+            cache, = root.glob("target/proverb-cache/v1/*/linked-modules")
+            executable, = cache.glob("generation-*")
+            assert not list(cache.parent.glob("test-artifacts/*"))
             executable.write_bytes(b"damaged native runner")
             rebuilt = run_tests()
             assert rebuilt.returncode == 1, (rebuilt.stdout, rebuilt.stderr)
             assert "test-native-link" in rebuilt.stderr, rebuilt.stderr
+            assert executable.read_bytes().startswith(b"\x7fELF")
+
+            # Add a newer generation, then ask retention to evict the test image.
+            source.write_text(source.read_text() + "\n#[test] fn c_another_test() {}\n")
+            assert run_tests().returncode == 1
+            newest, = (path for path in cache.glob("generation-*") if path != executable)
+            os.utime(executable, (100, 100))
+            os.utime(newest, (101, 101))
+            run(Path(linker).resolve(), "gc-generations", cache, "0")
+            assert not executable.exists()
+            source.write_text(original.replace("assert(true);", "assert(0u32 == 0u32);"))
+            after_eviction = run_tests()
+            assert after_eviction.returncode == 1, after_eviction.stderr
+            assert "test-native-link" in after_eviction.stderr, after_eviction.stderr
+            assert executable.exists()
             selected_linker.unlink()
             selected_linker.write_text("#!/bin/sh\necho replacement linker >&2\nexit 2\n")
             selected_linker.chmod(0o700)
             fallback_after_change = run_tests()
             assert fallback_after_change.returncode == 1, fallback_after_change.stderr
             assert "dev linker fallback: replacement linker" in fallback_after_change.stderr
-
-
 
 
 def fanout(linker, work, data, count=24):

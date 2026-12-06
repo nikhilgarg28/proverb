@@ -55,6 +55,7 @@ pub fn collect(mut args: impl Iterator<Item = OsString>) -> Result<()> {
     if let Some(newest) = generations.last() {
         keep.insert(newest.2);
     }
+    let mut evicted = HashSet::new();
     let mut removed = 0;
     for (_, name, digest, bytes) in generations {
         if total <= budget {
@@ -66,10 +67,39 @@ pub fn collect(mut args: impl Iterator<Item = OsString>) -> Result<()> {
         match fs::remove_file(directory.join(name)) {
             Ok(()) => {
                 removed += 1;
+                evicted.insert(digest);
                 total -= bytes;
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => total -= bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                total -= bytes;
+                evicted.insert(digest);
+            }
             Err(e) => return Err(e.into()),
+        }
+    }
+    if !evicted.is_empty() {
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(key) = name
+                .to_str()
+                .and_then(|n| n.strip_prefix(super::cache::IMAGE_RECEIPT_PREFIX))
+                .and_then(|s| blake3::Hash::from_hex(s).ok())
+            else {
+                continue;
+            };
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let path = entry.path();
+            if super::cache::image_receipt_digest(&path, &key).is_some_and(|d| evicted.contains(&d))
+            {
+                match fs::remove_file(&path) {
+                    Ok(()) => (),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                    Err(e) => return Err(e.into()),
+                }
+            }
         }
     }
     println!("removed {removed} cached generations; {total} bytes retained");

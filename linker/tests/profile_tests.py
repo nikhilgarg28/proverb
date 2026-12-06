@@ -33,7 +33,12 @@ def sample(proverb, manifest, selection=()):
         outcome = "native"
     else:
         outcome = "system path"
-    return stages, outcome
+    cache = manifest.parent / "target/proverb-cache/v1"
+    storage = {
+        "linker_images": sum(path.stat().st_size for path in cache.glob("*/linked-modules/generation-*")),
+        "driver_test_artifacts": sum(path.stat().st_size for path in cache.glob("*/test-artifacts/*")),
+    }
+    return stages, outcome, storage
 
 
 def run(args):
@@ -58,13 +63,19 @@ def run(args):
                 measurements["focused"].append(sample(args.proverb, manifest, [test_name]))
         medians = {}
         outcomes = {}
+        storage = {}
         for mode, samples in measurements.items():
-            rows = [times for times, _ in samples]
+            rows = [times for times, _, _ in samples]
             medians[mode] = {key: statistics.median(row[key] for row in rows if key in row)
                              for key in sorted(set().union(*rows))}
-            outcomes[mode] = Counter(outcome for _, outcome in samples)
+            outcomes[mode] = Counter(outcome for _, outcome, _ in samples)
+            storage[mode] = {
+                key: statistics.median(sizes[key] for _, _, sizes in samples)
+                for key in samples[0][2]
+            }
         print(json.dumps({"package": package.name, "runs": args.samples,
-                          "link_outcomes": outcomes, "median_ms": medians}, indent=2))
+                          "link_outcomes": outcomes, "median_ms": medians,
+                          "median_cache_bytes": storage}, indent=2))
 
 
 if __name__ == "__main__":

@@ -157,7 +157,7 @@ impl TestArtifacts<'_> {
 
     pub fn native_runner_revision(&self, source: Option<[u8; 32]>) -> Option<[u8; 32]> {
         self.cache?;
-        let mut hash = blake3::Hasher::new_derive_key("Proverb standalone test executable v1");
+        let mut hash = blake3::Hasher::new_derive_key("Proverb standalone test executable v2");
         hash.update(&source?);
         let linker = crate::build::dev_linker();
         let paths = std::env::var_os("PATH")?;
@@ -189,8 +189,9 @@ impl TestArtifacts<'_> {
         };
         if let Ok(bytes) = fs::read(executable) {
             let key = blake3::hash(&bytes);
-            cache::write(&cache.test_artifact(key), &bytes);
-            remember_runner(cache, revision, key, tests);
+            if cache.linked_generation(&key).is_file() {
+                remember_runner(cache, revision, key, tests);
+            }
         }
     }
 
@@ -221,12 +222,12 @@ impl TestArtifacts<'_> {
                     .all(|id| runner.tests.binary_search(id).is_ok())
             {
                 let key = blake3::Hash::from(runner.artifact);
-                let path = cache.test_artifact(key);
                 let cached = timings.lookup("test-artifact-read", || {
                     if native {
-                        cache::read(&path).filter(|bytes| blake3::hash(bytes) == key)
+                        let bytes = fs::read(cache.linked_generation(&key)).ok()?;
+                        (blake3::hash(&bytes) == key).then_some(bytes)
                     } else {
-                        read(&path)
+                        read(&cache.test_artifact(key))
                     }
                 });
                 if let Some(bytes) = cached {

@@ -398,3 +398,9 @@ The native integration test exercises both copy directions, byte fill, the numer
 Seven Linux replays of each repository package used Proverb for every cold and edited link and restored a native runner for every unchanged or focused run. Median wall times for cold, unchanged, single test edit and focused runs were 110.73, 33.60, 64.33 and 25.58 ms for the linker package and 63.81, 14.33, 33.80 and 13.44 ms for code organization. Median link times on the one-test edit were 4.26 and 3.61 ms. Earlier hosted fallback samples took 17.25 and 17.26 ms for the system link alone, following a failed native attempt.
 
 Runner reuse resolves the selected executable before fingerprinting it. A regular file without execute permission earlier on PATH cannot stand in for the linker that actually ran. The native fixture shadows the executable with such a file, follows the real linker to its installation, replaces it after caching a suite, and verifies that the new linker runs instead of restoring the old executable.
+
+## One stored image per native test generation
+
+Native test selections now point at the linker's digest-named executable. The driver hashes the image before restoring it. An absent or damaged image triggers the usual link path, including after off-path collection. The collector removes checksummed request receipts that point to generations it evicted while keeping placement metadata available for already published executables.
+
+Seven Linux replays of each repository workload kept 90,624 bytes of linker images after one test edit in the linker package and 33,184 bytes in code organization. Each cache contained a cold and an edited generation and zero bytes of duplicate driver test executables. The median edited run took 56.54 and 27.73 ms respectively. Focused runs reused the existing image for all samples.

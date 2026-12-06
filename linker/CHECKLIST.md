@@ -32,6 +32,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Retain audited executable generations by content and restore exact past requests across distinct placement histories. Test cache damage and public-output mutation.
 - [x] Trim private ELF generation images off the build path against a logical byte budget, preserve explicit pins and verify evicted requests rebuild exactly.
 - [x] Keep four published revisions per module item in the packed source and native-function caches. Merge concurrent publishers and test separate edits, eviction and same-revision replacement.
+- [x] Store native test runners in the linker generation cache and trim their historical images through the same byte budget. Exercise corrupt images, eviction, rebuild and stale link-receipt collection.
 - [ ] W11: benchmark small-entry backends, move stage artifacts and linker generations into an immutable store, and retain multiple input-key revisions. Exercise edit/undo and branch switches, namespace deletion, pinned generations, off-path size-budget trimming and local-only proof receipts.
 - [ ] W12: canonicalize resolved binders and references, retain semantically relevant names, transfer identities for unambiguous exact-content renames/moves, and expose hidden identity symbols alongside readable names. Test ambiguity, changed bodies, private and external names and module moves.
 - [x] W10 extension: measure undo, branches, renames and moves alongside store size and recomputation counts in the benchmark history.

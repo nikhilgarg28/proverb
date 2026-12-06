@@ -38,9 +38,9 @@ The standalone Linux host also has an explicit AMD64 PE clean-link path. Run `pr
 
 Run `proverb-link audit-macho-pages IMAGE` to check the primary ad hoc SHA-256 code slots of a thin ARM64 Mach-O executable. This diagnostic checks complete coverage of the prefix before the embedded signature, including the last partial page. macOS supplies the checks for signing identity, entitlements and execution. The standalone host can also clean-link ARM64 text objects containing B/BL relocations, range-extension islands and ADRP/ADD references and scaled integer loads, read-only literals and initialized writable data with pointer rebases, and compact-unwind records for simple leaf and frame-pointer functions with `proverb-link --target aarch64-apple-darwin --entry _main -o OUTPUT OBJECTS...`. It emits a signed PIE for macOS 11 or later. The driver still uses the platform linker for macOS.
 
-## Trimming historical ELF images
+## Trimming historical native images
 
-Run `proverb-link gc-generations CACHE_DIR MAX_BYTES [IMAGE ...]` outside the build loop. The budget counts private generation files in one linker cache. Collection retains the newest stored generation and the digests of any image paths supplied, even when those files alone exceed the budget. It removes older private copies first. Public executables, placement records used by debuggers and cached objects survive collection. Requesting an evicted generation again reconstructs it from the input objects.
+Run `proverb-link gc-generations CACHE_DIR MAX_BYTES [IMAGE ...]` outside the build loop. The budget counts private generation files in one linker cache. Collection retains the newest stored generation and the digests of any image paths supplied, even when those files alone exceed the budget. It removes older private copies and their link receipts first. Public executables, placement records and cached objects survive collection. The driver shares these private images for native test runner reuse. Requesting an evicted generation again reconstructs it from the input objects.
 
 ## Measuring changes
 
