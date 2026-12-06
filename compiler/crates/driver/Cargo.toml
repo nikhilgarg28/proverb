@@ -10,6 +10,7 @@ name = "proverb"
 path = "src/main.rs"
 
 [dependencies]
+proverb-build-identity = { path = "../build_identity" }
 proverb-package = { path = "../package" }
 proverb-target = { path = "../target_config" }
 proverb-codegen = { path = "../codegen" }

@@ -12,7 +12,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 type Digest = [u8; 32];
 
@@ -23,42 +23,7 @@ pub struct TargetCache {
 }
 
 fn compiler() -> Option<Digest> {
-    static EXECUTABLE_DIGEST: OnceLock<Option<Digest>> = OnceLock::new();
-    *EXECUTABLE_DIGEST.get_or_init(|| {
-        let mut hash = blake3::Hasher::new();
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::unix::fs::MetadataExt;
-            // Query the executing inode even if an installer has replaced its path.
-            // Only use this shortcut with a session identity and subsecond timestamps.
-            if let (Ok(meta), Ok(boot)) = (
-                fs::metadata("/proc/self/exe"),
-                fs::read("/proc/sys/kernel/random/boot_id"),
-            ) && boot.len() == 37
-                && meta.ino() != 0
-                && meta.ctime_nsec() != 0
-            {
-                hash.update(b"local compiler inode v1");
-                hash.update(&boot);
-                encode(
-                    &mut hash,
-                    &(
-                        meta.dev(),
-                        meta.ino(),
-                        meta.len(),
-                        meta.ctime(),
-                        meta.ctime_nsec(),
-                        meta.mtime(),
-                        meta.mtime_nsec(),
-                    ),
-                );
-                return Some(*hash.finalize().as_bytes());
-            }
-        }
-        hash.update_reader(File::open(std::env::current_exe().ok()?).ok()?)
-            .ok()?;
-        Some(*hash.finalize().as_bytes())
-    })
+    proverb_build_identity::current().map(|hash| *hash.as_bytes())
 }
 
 pub fn encode(hash: &mut blake3::Hasher, data: &impl Serialize) {

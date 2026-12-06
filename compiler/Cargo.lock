@@ -600,6 +600,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-build-identity"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+]
+
+[[package]]
 name = "proverb-codegen"
 version = "0.0.0"
 dependencies = [
@@ -630,6 +637,7 @@ dependencies = [
  "proverb-backend-c",
  "proverb-backend-cranelift",
  "proverb-backend-llvm",
+ "proverb-build-identity",
  "proverb-codegen",
  "proverb-core",
  "proverb-elab",

@@ -19,13 +19,9 @@ impl Cache {
     }
     pub fn open(directory: &Path) -> Option<Self> {
         fs::create_dir_all(directory).ok()?;
-        // Incorporate the actual verifier and linker binary, including bootstrap changes.
-        let mut hash = blake3::Hasher::new();
-        hash.update_reader(File::open(std::env::current_exe().ok()?).ok()?)
-            .ok()?;
         Some(Self {
             directory: directory.to_owned(),
-            tool: hash.finalize(),
+            tool: proverb_build_identity::current()?,
         })
     }
 
