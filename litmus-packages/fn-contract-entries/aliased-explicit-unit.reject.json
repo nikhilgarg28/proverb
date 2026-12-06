@@ -1,0 +1,16 @@
+{
+  "question": "Do explicit mutable unit borrows check ordinary place overlap?",
+  "spec": [
+    "fn.contract.unit"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() needs(&mut (), &mut ()) {}\npub fn client() { let mut mark: () = (); f() # (&mut mark, &mut mark); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "overlapping mutable contract arguments"
+  }
+}

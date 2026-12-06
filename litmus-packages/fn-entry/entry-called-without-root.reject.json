@@ -1,0 +1,17 @@
+{
+  "question": "Is an entry's needs block granted when the entry is called from Proverb code?",
+  "spec": [
+    "fn.entry.roots",
+    "fn.contract.find"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn main() -> u32 needs(Abort) {\n    0u32\n}\n\n// An ordinary call: the grant belongs to the boundary and not to the function.\nfn again() -> u32 {\n    main()\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no permission of type Abort"
+  }
+}

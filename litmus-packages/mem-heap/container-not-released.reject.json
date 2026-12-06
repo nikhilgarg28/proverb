@@ -1,0 +1,16 @@
+{
+  "question": "May a container go out of scope without being given back to its allocator?",
+  "spec": [
+    "mem.alloc.heap"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::alloc::{System, SYS};\nuse std::vec::{Vec};\n\n// No container implements Drop: it is released by a call that takes the allocator.\nfn leak() {\n    let mut v: Vec<SYS, u8> = Vec::new();\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`v` must be consumed"
+  }
+}

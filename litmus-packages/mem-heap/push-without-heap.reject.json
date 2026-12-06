@@ -1,0 +1,16 @@
+{
+  "question": "Can a function that holds no Heap allocate from the system allocator it made?",
+  "spec": [
+    "mem.alloc.heap"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::alloc::{System, SYS};\nuse std::vec::{Vec};\n\nfn helper(v: &mut Vec<SYS, u8>) -> Result<(), u8> {\n    let mut sys = System;\n    v.push(&mut sys, 7u8)\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no permission of type Heap"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Is an addition accepted when nothing bounds its result?",
+  "spec": [
+    "ops.no-test"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "// No test is compiled, so the bound is owed.\nfn count(events: u64) -> u64 {\n    events + 1\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

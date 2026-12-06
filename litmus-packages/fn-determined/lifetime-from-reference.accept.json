@@ -1,0 +1,12 @@
+{
+  "question": "Does a generic parameter that occurs in an ordinary parameter's type determine a `needs` entry?",
+  "spec": [
+    "fn.contract.determined"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\n// k occurs in the type of r, so a call fixes it by passing a reference.\nfn peek<k: Lifetime>(r: Ref<k, Vec<u32>>) -> usize\n    needs(&Alive(k))\n{\n    r.len()\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}

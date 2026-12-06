@@ -1,0 +1,16 @@
+{
+  "question": "Can the expected result type supply a generic index used by gives?",
+  "spec": [
+    "fn.contract.determined.gives"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::{Lifetime, Ref};\nfn make<k: Lifetime>() -> Ref<k, u32> gives(@(k === k)) { loop {} }\nfn caller<k: Lifetime>() -> Ref<k, u32> { make() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "supply an explicit argument for k"
+  }
+}
