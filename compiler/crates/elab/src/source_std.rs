@@ -16,6 +16,7 @@ pub(crate) struct Selection {
 enum Dependency {
     Function(FnId),
     TypeDeclaration(ItemId),
+    Trait(ItemId),
     Implementation(ImplId),
 }
 
@@ -36,20 +37,16 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
     let mut observe = |file: FileId, def: Def, out: &mut Vec<Dependency>| match def {
         Def::Item(id) | Def::Variant(id, _) if w.in_std(w.item(id).module) => {
             let first_use = match w.item(id).kind {
-                ItemKind::Interface if w.is_std_item(id, "perm", "Resource") => {
-                    selected.logical_traits.insert(id);
+                ItemKind::Interface => {
+                    out.push(Dependency::Trait(id));
                     false
                 }
-                ItemKind::Interface => selected.traits.insert(id),
                 ItemKind::Prop => selected.logical_props.insert(id),
                 ItemKind::Struct | ItemKind::Enum | ItemKind::Union => selected.types.insert(id),
                 _ => false,
             };
             if first_use {
                 out.push(Dependency::TypeDeclaration(id));
-                if let Some(tr) = sigs.traits.get(&id) {
-                    out.extend(tr.methods.iter().copied().map(Dependency::Function));
-                }
             }
             out.extend(sigs.fn_of_item.get(&id).copied().map(Dependency::Function));
         }
@@ -88,6 +85,9 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
             let f = &sigs.fns[call.function.0 as usize];
             if !w.in_std(w.file(f.file).module) {
                 continue;
+            }
+            if let Some(interface) = f.trait_owner {
+                pending.push(Dependency::Trait(interface));
             }
             if let Some(owner) = f.owner {
                 if sigs.impls[owner.0 as usize].interface.is_some() {
@@ -168,6 +168,20 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                     implementation.file,
                     file.parsed.tree.node(implementation.node),
                 )
+            }
+            Dependency::Trait(id) => {
+                if w.is_std_item(id, "perm", "Resource") {
+                    selected.logical_traits.insert(id);
+                    continue;
+                }
+                if !selected.traits.insert(id) {
+                    continue;
+                }
+                if let Some(tr) = sigs.traits.get(&id) {
+                    pending.extend(tr.methods.iter().copied().map(Dependency::Function));
+                }
+                let item = w.item(id);
+                (item.file, w.file(item.file).parsed.tree.node(item.node))
             }
             Dependency::TypeDeclaration(id) => {
                 let item = w.item(id);

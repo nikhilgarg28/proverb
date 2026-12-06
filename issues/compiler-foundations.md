@@ -1215,3 +1215,13 @@ that compares one field of a linear record. Generic callers can prove the
 exported contract and later consume both operands. The fixture supplies
 a small replacement for std::cmp. The full standard library still
 requires logical model equivalence and the associated Model result.
+
+Nominal equality and disequality also retain the selected PartialEq
+member. The comparison checker keeps the chosen implementation at the
+root of the obligation, including the concrete dictionaries needed by its
+conditional bounds. The package fixture compares nested standard-library
+records using a primitive leaf implementation and no comparison trait
+import at the client. The separate linear-record fixture checks a
+concrete comparison's declared proof contract. The real std comparison
+interfaces still need their model relations, including logical models
+whose shape depends on a generic receiver's type arguments.

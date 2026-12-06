@@ -44,6 +44,10 @@ impl Factory for Supplier { type Item = Badge; }
 
 fn associated<T: Factory>(a: &T::Item, b: &T::Item) -> bool { a == b }
 
+fn concrete(a: &Badge, b: &Badge) -> (r: bool)
+    gives(@((r === true ==> Badge::equivalent(a, b))
+             && (r === false ==> (Badge::equivalent(a, b) ==> False)))) { a == b }
+
 fn serial(value: Badge) -> u32 {
     let Badge { code, serial } = value;
     serial
@@ -56,13 +60,14 @@ fn main() -> u32 {
     let accepted = equal<Badge>(&a, &b) && inherited<Badge>(&a, &b) && associated<Supplier>(&a, &b);
     let denied = different<Badge>(&a, &c);
     let other = different<Badge>(&a, &b);
+    let concrete = concrete(&a, &b) && a != c;
     let sa = serial(a);
     let sb = serial(b);
     let sc = serial(c);
     let enabled = true;
     let temp = compares_temporary<bool>(&enabled);
     let disjoint = disjoint<bool>(Pair { left: true, right: false }, true);
-    if disjoint && temp && accepted && denied && !other && sb == 9 && sc == 7 { sa } else { 0 }
+    if concrete && disjoint && temp && accepted && denied && !other && sb == 9 && sc == 7 { sa } else { 0 }
 }
 
 // file: std/cmp/lib.prvb

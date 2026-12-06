@@ -66,14 +66,17 @@ fn operators_retain_only_their_selected_dictionaries() {
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let typed = proverb_types::check_with_locals(&resolved, 1);
     assert_eq!(typed.errors(), 1, "{}", typed.render(&resolved));
-    let selected = |function: &str| {
+    let checked_body = |function: &str| {
         let index = typed
             .sigs
             .fns
             .iter()
             .position(|f| f.name == function)
             .unwrap();
-        let body = typed.bodies[index].as_ref().unwrap();
+        typed.bodies[index].as_ref().unwrap()
+    };
+    let selected = |function: &str| {
+        let body = checked_body(function);
         body.implementations
             .iter()
             .map(|id| {
@@ -91,6 +94,18 @@ fn operators_retain_only_their_selected_dictionaries() {
     witnesses.sort_unstable();
     assert_eq!(witnesses, ["Inner", "Outer", "Yes"]);
     assert!(selected("unavailable").is_empty());
+    let calls = &checked_body("compare").calls;
+    assert_eq!(calls.len(), 2);
+    for call in calls.values() {
+        let method = &typed.sigs.fns[call.function.0 as usize];
+        assert_eq!(method.name, "eq");
+        assert!(
+            method
+                .trait_owner
+                .is_some_and(|id| resolved.world.is_std_item(id, "cmp", "PartialEq"))
+        );
+    }
+    assert!(checked_body("unavailable").calls.is_empty());
 }
 
 #[test]

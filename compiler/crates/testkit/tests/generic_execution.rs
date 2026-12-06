@@ -2130,9 +2130,19 @@ fn guards_keep_private_copies_of_generic_and_concrete_aggregates() {
 
 #[test]
 fn bounded_equality_dispatches_to_the_selected_standard_trait() {
+    assert_comparison_package_returns_42(include_str!("../../elab/tests/partial-eq-dispatch.prvb"));
+}
+
+#[test]
+fn concrete_equality_loads_conditional_implementations_from_std() {
+    assert_comparison_package_returns_42(include_str!(
+        "../../elab/tests/conditional-eq-dispatch.prvb"
+    ));
+}
+
+fn assert_comparison_package_returns_42(source: &str) {
     use proverb_resolve::{PackageSource, resolve};
 
-    let source = include_str!("../../elab/tests/partial-eq-dispatch.prvb");
     let mut packages = PackageSource::from_example(source);
     packages
         .iter_mut()

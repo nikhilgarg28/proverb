@@ -978,6 +978,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         let mut implementations = Vec::new();
+        let mut comparison_calls = Vec::new();
+        let mut comparison_receivers = std::collections::HashSet::new();
         for (node, span, ty) in std::mem::take(&mut self.comparisons) {
             let op = &self.text[span.start as usize..span.end as usize];
             let ordered = !matches!(op, "==" | "!=");
@@ -985,12 +987,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 && !ordered
                 && let Some(member) = self.bounded_eq_member(ty)
             {
-                self.calls.push((node, member, vec![ty]));
+                comparison_calls.push((node, member, vec![self.final_type(ty)]));
                 continue;
             }
             let mut selected = Vec::new();
-            if self.comparable(ty, ordered, &mut selected) {
+            let (comparable, implementation) = self.comparable(ty, ordered, &mut selected);
+            if comparable {
                 retain_implementations(&mut implementations, selected);
+                if self.cx.locals
+                    && !ordered
+                    && let Some(member) = implementation.and_then(|id| self.nominal_eq_member(id))
+                {
+                    let receiver = self.final_type(ty);
+                    if comparison_receivers.insert(receiver) {
+                        self.retain_comparison_dependencies(member, receiver, &mut implementations);
+                    }
+                    comparison_calls.push((node, member, vec![receiver]));
+                }
             } else {
                 let what = if ordered {
                     "ordering is defined on numbers and characters, and on types that implement `PartialOrd`"
@@ -1061,6 +1074,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 _ => {}
             }
         }
+        // Operator applications were checked above, using the component
+        // comparison rules. Retain them in the same table as explicit calls.
+        calls.extend(comparison_calls);
         let mut locals: Vec<(Span, String, String)> = Vec::new();
         let all: Vec<(Span, String, Ty, Mode)> = self
             .locals
@@ -4002,107 +4018,141 @@ impl<'c, 'r> Fcx<'c, 'r> {
         &mut self,
         adt: ItemId,
         actual: Ty,
-        interfaces: &[&str],
+        interface: &str,
         component_rule: bool,
         selected: &mut Vec<ImplId>,
-    ) -> bool {
+    ) -> Option<ImplId> {
         let actual = self.zonk(actual);
         let sigs = self.cx.sigs;
         let world = &self.cx.reader.resolved.world;
-        sigs.impls_of.get(&adt).into_iter().flatten().any(|id| {
-            let implementation = &sigs.impls[id.0 as usize];
-            let Some((Def::Item(tr), _)) = &implementation.interface else {
-                return false;
-            };
-            if !interfaces
-                .iter()
-                .any(|name| world.is_std_item(*tr, "cmp", name))
-            {
-                return false;
-            }
-            // T1/T2 specify component-wise availability for the two std enums.
-            if component_rule {
-                let matches = crate::coherence::receiver_may_match(
-                    sigs,
-                    &self.tys,
-                    implementation.self_ty,
-                    actual,
-                );
-                if matches && self.cx.locals {
-                    selected.push(*id);
-                }
-                return matches;
-            }
-            let Ok(Some(arguments)) = crate::queries::comparison_arguments(
-                &self.cx.reader,
-                sigs,
-                &mut self.tys,
-                self.f,
-                implementation,
-                actual,
-            ) else {
-                return false;
-            };
-            let mut required = Vec::new();
-            let mut prerequisites = Vec::new();
-            for bound in &implementation.bounds {
-                let goal = TraitApplication {
-                    interface: bound.interface,
-                    receiver: self.tys.subst(bound.receiver, &arguments),
-                    arguments: bound
-                        .arguments
-                        .iter()
-                        .map(|t| self.tys.subst(*t, &arguments))
-                        .collect(),
+        sigs.impls_of
+            .get(&adt)
+            .into_iter()
+            .flatten()
+            .copied()
+            .find(|id| {
+                let implementation = &sigs.impls[id.0 as usize];
+                let Some((Def::Item(tr), _)) = &implementation.interface else {
+                    return false;
                 };
-                if self.available_method_bounds(goal.receiver).contains(&goal) {
-                    continue;
+                if !world.is_std_item(*tr, "cmp", interface) {
+                    return false;
                 }
-                // Inline bounds apply to an ordinary parameter matched inside
-                // the nominal receiver. Recursing on it inspects a proper subterm.
-                if let Some(name) = ["Eq", "PartialEq", "Ord", "PartialOrd"]
-                    .into_iter()
-                    .find(|name| world.is_std_item(goal.interface, "cmp", name))
-                {
-                    if !goal.arguments.is_empty()
-                        || !self.comparable_as(goal.receiver, &[name], &mut prerequisites)
-                    {
-                        return false;
+                // T1/T2 specify component-wise availability for the two std enums.
+                if component_rule {
+                    let matches = crate::coherence::receiver_may_match(
+                        sigs,
+                        &self.tys,
+                        implementation.self_ty,
+                        actual,
+                    );
+                    if matches && self.cx.locals {
+                        selected.push(*id);
                     }
-                } else {
-                    required.push(goal);
+                    return matches;
                 }
-            }
-            let Ok(crate::queries::CallEvidence::Satisfied(dictionaries)) =
-                crate::queries::parameter_requirements(
+                let Ok(Some(arguments)) = crate::queries::comparison_arguments(
                     &self.cx.reader,
                     sigs,
-                    &self.tys,
+                    &mut self.tys,
                     self.f,
-                    (implementation.file, &implementation.generics),
-                    &arguments,
-                    &required,
-                )
-            else {
-                return false;
-            };
-            if self.cx.locals {
-                retain_implementations(
-                    selected,
-                    prerequisites.into_iter().chain(dictionaries).chain([*id]),
-                );
-            }
-            true
+                    implementation,
+                    actual,
+                ) else {
+                    return false;
+                };
+                let mut required = Vec::new();
+                let mut prerequisites = Vec::new();
+                for bound in &implementation.bounds {
+                    let goal = TraitApplication {
+                        interface: bound.interface,
+                        receiver: self.tys.subst(bound.receiver, &arguments),
+                        arguments: bound
+                            .arguments
+                            .iter()
+                            .map(|t| self.tys.subst(*t, &arguments))
+                            .collect(),
+                    };
+                    if self.available_method_bounds(goal.receiver).contains(&goal) {
+                        continue;
+                    }
+                    // Inline bounds apply to an ordinary parameter matched inside
+                    // the nominal receiver. Recursing on it inspects a proper subterm.
+                    if let Some(name) = ["Eq", "PartialEq", "Ord", "PartialOrd"]
+                        .into_iter()
+                        .find(|name| world.is_std_item(goal.interface, "cmp", name))
+                    {
+                        if !goal.arguments.is_empty()
+                            || !self.comparable_as(goal.receiver, &[name], &mut prerequisites)
+                        {
+                            return false;
+                        }
+                    } else {
+                        required.push(goal);
+                    }
+                }
+                let Ok(crate::queries::CallEvidence::Satisfied(dictionaries)) =
+                    crate::queries::parameter_requirements(
+                        &self.cx.reader,
+                        sigs,
+                        &self.tys,
+                        self.f,
+                        (implementation.file, &implementation.generics),
+                        &arguments,
+                        &required,
+                    )
+                else {
+                    return false;
+                };
+                if self.cx.locals {
+                    retain_implementations(
+                        selected,
+                        prerequisites.into_iter().chain(dictionaries).chain([*id]),
+                    );
+                }
+                true
+            })
+    }
+
+    fn nominal_comparison(
+        &mut self,
+        id: ItemId,
+        args: List,
+        actual: Ty,
+        interfaces: &[&str],
+        selected: &mut Vec<ImplId>,
+    ) -> Option<ImplId> {
+        let world = &self.cx.reader.resolved.world;
+        let standard_aggregate =
+            world.is_std_item(id, "option", "Option") || world.is_std_item(id, "result", "Result");
+        if standard_aggregate
+            && !(0..self.tys.list(args).len())
+                .all(|i| self.comparable_as(self.tys.at(args, i), interfaces, selected))
+        {
+            return None;
+        }
+        interfaces.iter().find_map(|interface| {
+            self.comparison_impl(id, actual, interface, standard_aggregate, selected)
         })
     }
 
-    fn comparable(&mut self, t: Ty, ordered: bool, selected: &mut Vec<ImplId>) -> bool {
+    fn comparable(
+        &mut self,
+        t: Ty,
+        ordered: bool,
+        selected: &mut Vec<ImplId>,
+    ) -> (bool, Option<ImplId>) {
         let interfaces = if ordered {
             ["PartialOrd", "Ord"]
         } else {
             ["PartialEq", "Eq"]
         };
-        self.comparable_as(t, &interfaces, selected)
+        if let Kind::Adt(id, args) = self.kind(t) {
+            let implementation = self.nominal_comparison(id, args, t, &interfaces, selected);
+            (implementation.is_some(), implementation)
+        } else {
+            (self.comparable_as(t, &interfaces, selected), None)
+        }
     }
 
     fn comparable_as(&mut self, t: Ty, interfaces: &[&str], selected: &mut Vec<ImplId>) -> bool {
@@ -4126,20 +4176,67 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::ScopedIndex(..) => false,
             Kind::Tuple(l) => (0..self.tys.list(l).len())
                 .all(|i| self.comparable_as(self.tys.at(l, i), interfaces, selected)),
-            Kind::Adt(id, args) => {
-                let world = &self.cx.reader.resolved.world;
-                let standard_aggregate = world.is_std_item(id, "option", "Option")
-                    || world.is_std_item(id, "result", "Result");
-                if standard_aggregate
-                    && !(0..self.tys.list(args).len())
-                        .all(|i| self.comparable_as(self.tys.at(args, i), interfaces, selected))
-                {
-                    return false;
-                }
-                self.comparison_impl(id, t, interfaces, standard_aggregate, selected)
-            }
+            Kind::Adt(id, args) => self
+                .nominal_comparison(id, args, t, interfaces, selected)
+                .is_some(),
             Kind::Array(t, _) | Kind::Slice(t) => self.comparable_as(t, interfaces, selected),
         }
+    }
+
+    /// A component can support the syntax through the primitive rule, but
+    /// a nominal method that calls its dictionary needs the ordinary impl.
+    fn retain_comparison_dependencies(
+        &self,
+        member: FnId,
+        receiver: Ty,
+        implementations: &mut Vec<ImplId>,
+    ) {
+        let f = &self.cx.sigs.fns[member.0 as usize];
+        let application = TraitApplication {
+            interface: f.trait_owner.expect("comparison trait member"),
+            receiver,
+            arguments: vec![],
+        };
+        if let Ok(crate::queries::CallEvidence::Satisfied(selected)) =
+            crate::queries::call_requirements(
+                &self.cx.reader,
+                self.cx.sigs,
+                &self.tys,
+                self.f,
+                f,
+                &[receiver],
+                &[application],
+            )
+        {
+            retain_implementations(implementations, selected);
+        }
+    }
+
+    fn nominal_eq_member(&self, implementation: ImplId) -> Option<FnId> {
+        let sigs = self.cx.sigs;
+        let header = &sigs.impls[implementation.0 as usize];
+        let Some((Def::Item(trait_id), _)) = header.interface else {
+            return None;
+        };
+        if !self
+            .cx
+            .reader
+            .resolved
+            .world
+            .is_std_item(trait_id, "cmp", "PartialEq")
+            || !header.interface_args.as_ref().is_some_and(Vec::is_empty)
+        {
+            return None;
+        }
+        sigs.traits
+            .get(&trait_id)?
+            .methods
+            .iter()
+            .copied()
+            .find(|id| {
+                let f = &sigs.fns[id.0 as usize];
+                f.name == "eq" && f.generics.len() == 1
+            })
     }
 
     fn bounded_eq_member(&mut self, ty: Ty) -> Option<FnId> {
