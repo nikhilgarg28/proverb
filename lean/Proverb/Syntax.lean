@@ -853,6 +853,9 @@ structure TypedPostcondition where
   entryRangeFields : List (Nat × List Nat) := []
   /-- A parameter position and selected integer field paths for each variant. -/
   entryRangeVariants : List (Nat × List (List EnumRangeField)) := []
+  /-- Each group selects entry arguments of one type. A body certificate
+  quantifies over a snapshot type and arbitrary values for those arguments. -/
+  entrySnapshotGroups : List (List Nat) := []
   /-- A call destination and its selected integer paths. The empty path selects the whole result. -/
   callResultRangeFields : List (String × List (List Nat)) := []
   /-- A call destination and the selected integer field paths for each returned variant. -/

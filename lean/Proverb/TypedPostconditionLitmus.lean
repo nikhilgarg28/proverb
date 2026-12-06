@@ -671,7 +671,37 @@ private def guardedEnumSnapshotContracts : List Test :=
           .ret .unit []])]}}
     ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ [
+private def abstractEntrySnapshotTests : List Test :=
+  let ty := Ty.param "T"
+  let checked (compareOther : Bool) (groups : List (List Nat)) : GenericFnDecl :=
+    let assertion : LTerm := .letE
+      (apps (.constant "Eq" [1]) [.bound 2,.bound 1,.bound (if compareOther then 0 else 1)])
+      (apps (.constant "Eq.refl" [1]) [.bound 2,.bound 1]) (c "True.intro")
+    let domains : List LTerm := [.sort 1,.bound 0,.bound 1,.sort 1,.bound 0,.bound 1]
+    {
+    parameters := [{name := "T"}]
+    definition := {
+      name := "inspect_both", ret := .unit
+      params := [{name := "x",mode := .shr,ty},{name := "y",mode := .shr,ty}]
+      body := some (.ret .unit [])
+      typedPostcondition := some {
+        models := [ty], entrySnapshotGroups := groups
+        condition := .lam (.sort 1) (.lam (.bound 0) (.lam (.bound 1) (.lam (.constant "PUnit" [1]) (c "True"))))
+        proof := domains.foldr ProofKernel.Term.lam assertion }}}
+  let main := mainFn u32 [
+    letv "a" u32 (.use (.nat 42)), letv "b" u32 (.use (.nat 7)),
+    letv "unit" .unit (.instance (.function "inspect_both" [u32] []) [.shr (.loc "a"),.shr (.loc "b")] [] []),
+    .ret (.nat 42) []]
+  [
+    {name := "an erased body proof quantifies over its generic entry snapshots",rule := "logic.capture",
+      accept := true,run := some (.returned "42"),prog := {genericFns := [checked false [[0,1]]],fns := [main]}},
+    {name := "different generic entry arguments do not share a snapshot",rule := "logic.capture",
+      accept := false,prog := {genericFns := [checked true [[0,1]]]}},
+    {name := "a repeated formal does not supply another entry snapshot",rule := "logic.capture",
+      accept := false,prog := {genericFns := [checked false [[0,0]]]}}
+  ]
+
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

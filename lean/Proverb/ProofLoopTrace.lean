@@ -291,6 +291,11 @@ def derive (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : List Fn
     | none => (state,telescope,inputs,condition)
     | some domain => (state.shift 1,telescope ++ [({origin := .ordinary .entryRanges,domain} : Binder)],
         inputs.map (shift 1),shift 1 condition)
+  let snapshots ← TypedPostcondition.entrySnapshotDomains f post
+  let telescope := telescope ++ snapshots.map (fun domain => ({origin := .ordinary .entrySnapshot,domain} : Binder))
+  let state := state.shift snapshots.length
+  let inputs := inputs.map (shift snapshots.length)
+  let condition := shift snapshots.length condition
   let required ← TypedPostcondition.requirementAt program {parameters,bounds} state.models state.evidence post inputs
   let report ← match required with
     | none => analyze requested program {parameters,bounds} state telescope inputs condition [] [([],some code)]

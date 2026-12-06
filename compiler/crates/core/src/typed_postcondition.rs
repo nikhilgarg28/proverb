@@ -1446,6 +1446,7 @@ pub fn declaration_terms_in(
     let (scope, domains, result_predicate, models) =
         contract_scope(declarations, function, parameters, bounds)?;
     entry_range_premise(Some(program), &models, &function.params, post)?;
+    entry_snapshot_domains(&function.params, post)?;
     let type_ = scope.close(
         domains
             .iter()
@@ -1501,6 +1502,50 @@ pub fn entry_range_premise(
         let (ty, root) = parameter_model(*position)?;
         enum_range(p, models, ty, root, fields)
     })))
+}
+
+/// A private certificate must hold for arbitrary entry snapshots. Only
+/// argument positions and their shared type determine the telescope.
+pub fn entry_snapshot_domains(
+    params: &[crate::Param],
+    post: &TypedPostcondition,
+) -> Result<Vec<Term>> {
+    if post.entry_snapshot_groups.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut domains = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut previous = None;
+    for group in &post.entry_snapshot_groups {
+        let first = *group
+            .first()
+            .ok_or("typed postcondition: empty entry snapshot group")?;
+        if previous.is_some_and(|index| index >= first)
+            || group.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err("typed postcondition: unordered entry snapshots".into());
+        }
+        previous = Some(first);
+        let param = |index: u32| {
+            params
+                .get(index as usize)
+                .ok_or("typed postcondition: unknown entry snapshot parameter")
+        };
+        let ty = &param(first)?.ty;
+        domains.push(Term::Sort { level: 1 });
+        for (index, position) in group.iter().enumerate() {
+            if !seen.insert(*position) {
+                return Err("typed postcondition: duplicate entry snapshot".into());
+            }
+            if &param(*position)?.ty != ty {
+                return Err("typed postcondition: entry snapshots have different types".into());
+            }
+            domains.push(Term::Bound {
+                index: index as u32,
+            });
+        }
+    }
+    Ok(domains)
 }
 
 #[derive(Clone, Copy)]
@@ -1623,7 +1668,8 @@ fn obligation_scoped(
         &function.params,
         post,
     )?;
-    if entry_range.is_some() {
+    let snapshots = entry_snapshot_domains(&function.params, post)?;
+    for _ in 0..(usize::from(entry_range.is_some()) + snapshots.len()) {
         derivation = derivation.shifted()?;
         locals = shifted(&locals)?;
         inputs = inputs
@@ -1640,6 +1686,7 @@ fn obligation_scoped(
                 .iter()
                 .chain(&domains)
                 .chain(&entry_range)
+                .chain(&snapshots)
                 .cloned()
                 .collect(),
         );
@@ -1683,6 +1730,10 @@ fn obligation_scoped(
             false,
         )
     };
+    let goal = snapshots
+        .into_iter()
+        .rev()
+        .fold(goal, |body, domain| pi(domain, body));
     let goal = match entry_range {
         Some(premise) => pi(premise, goal),
         None => goal,
@@ -1782,6 +1833,7 @@ pub(crate) fn discharge_evidence(
         entry_range_parameters: post.entry_range_parameters.clone(),
         entry_range_fields: post.entry_range_fields.clone(),
         entry_range_variants: post.entry_range_variants.clone(),
+        entry_snapshot_groups: post.entry_snapshot_groups.clone(),
         call_result_range_fields: post.call_result_range_fields.clone(),
         call_result_range_variants: post.call_result_range_variants.clone(),
         call_final_range_fields: post.call_final_range_fields.clone(),

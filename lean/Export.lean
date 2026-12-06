@@ -223,6 +223,7 @@ def fnDecl (f : FnDecl) : String := jobj ([
     (p.requirement.toList.map fun r => ("requirement",(Lean.toJson r).compress)) ++
     (if p.entryRangeParameters.isEmpty then [] else [("entry_range_parameters",jarr (p.entryRangeParameters.map toString))]) ++
     (if p.entryRangeFields.isEmpty then [] else [("entry_range_fields",(Lean.toJson p.entryRangeFields).compress)]) ++
+    (if p.entrySnapshotGroups.isEmpty then [] else [("entry_snapshot_groups",(Lean.toJson p.entrySnapshotGroups).compress)]) ++
     (if p.entryRangeVariants.isEmpty then [] else [("entry_range_variants",(Lean.toJson p.entryRangeVariants).compress)]) ++
     (if p.callResultRangeFields.isEmpty then [] else [("call_result_range_fields",(Lean.toJson p.callResultRangeFields).compress)]) ++
     (if p.callResultRangeVariants.isEmpty then [] else [("call_result_range_variants",(Lean.toJson p.callResultRangeVariants).compress)]) ++

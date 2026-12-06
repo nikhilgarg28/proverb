@@ -345,12 +345,112 @@ impl Context<'_> {
             SnapshotSource::LogicalValue => return self.expr(place),
             SnapshotSource::Runtime(receiver) => receiver,
         };
+        if matches!(receiver, Receiver::Local(_))
+            && let Some(declaration) = self.snapshot_binding_declaration(place)
+            && let Some((_, capture)) = self
+                .entry_snapshot_values
+                .iter()
+                .find(|(d, _)| *d == declaration)
+        {
+            let capture = *capture;
+            let position = self
+                .parameters
+                .iter()
+                .position(|(d, _)| *d == declaration)
+                .expect("an entry snapshot belongs to a formal");
+            let bound = |position| Term::Bound {
+                index: (self.parameters.len() - 1 - position) as u32,
+            };
+            let entry = bound(position);
+            let snapshot = bound(capture);
+            let current = self.expr(place)?;
+            if current == entry {
+                return Ok(snapshot);
+            }
+            return Err(unsupported(
+                place,
+                "a snapshot after changing this abstract argument",
+            ));
+        }
         let ty = self
             .traits
             .snapshot_receiver_type(&receiver)
             .ok_or_else(|| unsupported(place, "a snapshot of this place type"))?;
         let value = self.expr(place)?;
         self.snapshot_value(place, &ty, value)
+    }
+
+    fn snapshot_binding_declaration(&self, place: Node<'_>) -> Option<u32> {
+        if place.kind() == K::ParenExpr {
+            return self.snapshot_binding_declaration(one(place).ok()?);
+        }
+        if place.kind() != K::PathExpr {
+            return None;
+        }
+        let name = place
+            .child(K::PathSeg)?
+            .children()
+            .find(|n| matches!(n.kind(), K::Ident | K::SelfLower))?;
+        let Def::Local(local) = resolved_at(self.resolved, self.file, name.index())? else {
+            return None;
+        };
+        Some(local.decl)
+    }
+
+    pub(super) fn bind_entry_snapshots(
+        &mut self,
+        body: Node<'_>,
+        function: &proverb_core::FnDecl,
+        post: &mut proverb_core::TypedPostcondition,
+        source_parameters: impl Iterator<Item = u32>,
+    ) -> Result<()> {
+        if !function.params.iter().any(|p| matches!(p.ty, Ty::Param(_))) {
+            return Ok(());
+        }
+        let parameters = source_parameters.collect::<Vec<_>>();
+        let mut requested = std::collections::BTreeMap::new();
+        any_descendant(body, &mut |node| {
+            if node.kind() == K::SnapExpr
+                && let Ok(place) = one(node)
+                && let Some(declaration) = self.snapshot_binding_declaration(place)
+                && let Some(index) = parameters.iter().position(|d| *d == declaration)
+                && matches!(function.params[index].ty, Ty::Param(_))
+                && let Ok(SnapshotSource::Runtime(receiver @ Receiver::Local(_))) =
+                    self.snapshot_source(place)
+            {
+                requested.insert(index as u32, receiver);
+            }
+            false
+        });
+        for index in requested.keys().copied() {
+            let ty = &function.params[index as usize].ty;
+            if let Some(group) = post
+                .entry_snapshot_groups
+                .iter_mut()
+                .find(|g| &function.params[g[0] as usize].ty == ty)
+            {
+                group.push(index);
+            } else {
+                post.entry_snapshot_groups.push(vec![index]);
+            }
+        }
+        let domains =
+            proverb_core::typed_postcondition::entry_snapshot_domains(&function.params, post)
+                .map_err(|e| Box::new(codes::core_rejected(body.span(), &e)))?;
+        let mut domains = domains.into_iter();
+        for group in &post.entry_snapshot_groups {
+            self.snapshot_parameters
+                .push((requested[&group[0]].clone(), self.parameters.len()));
+            self.parameters
+                .push((u32::MAX, domains.next().expect("snapshot carrier")));
+            for index in group {
+                self.entry_snapshot_values
+                    .push((parameters[*index as usize], self.parameters.len()));
+                self.parameters
+                    .push((u32::MAX, domains.next().expect("entry snapshot value")));
+            }
+        }
+        Ok(())
     }
 
     fn snapshot_value(&mut self, place: Node<'_>, ty: &Ty, value: Term) -> Result<Term> {

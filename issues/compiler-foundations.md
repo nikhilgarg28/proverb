@@ -1444,3 +1444,12 @@ substitute ModelOf<T> or the snapshot of another type parameter for Snap<T>.
 Capturing a live abstract value requires checked snapshot evidence at
 its actual program point. Logical member telescopes and runtime contracts
 do not yet carry that evidence.
+
+A generic runtime body can now capture a direct abstract formal while it
+still holds its entry value. Both Core checkers require the private body
+certificate to hold for every assignment of snapshots to the selected
+arguments. Arguments of one type share the carrier and have independent
+values. Branches and loops retain entry snapshots, and a saved proof can
+still refer to the old snapshot after a write. The source check rejects
+recapturing the changed formal. This step does not carry snapshot values
+through public runtime contracts, call outputs or aggregate payloads.

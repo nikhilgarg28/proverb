@@ -87,13 +87,20 @@ impl Paths {
                 || !post.entry_range_fields.is_empty()
                 || !post.entry_range_variants.is_empty()
         });
-        let parameter_end = entry_count - usize::from(has_entry_ranges);
+        let snapshot_count = f
+            .typed_postcondition
+            .as_ref()
+            .map(|post| proverb_core::typed_postcondition::entry_snapshot_domains(&f.params, post))
+            .transpose()?
+            .map_or(0, |domains| domains.len());
+        let parameter_end = entry_count - usize::from(has_entry_ranges) - snapshot_count;
         s.binders.iter().map(|b|{
             let path=||self.path(&b.path);
             let origin=match &b.origin {
                 Origin::Entry(i) if *i<parameters.len()=>json!({"kind":"model","name":parameters[*i].name}),
                 Origin::Entry(i) if *i<parameter_end-f.params.len()=>json!({"kind":"evidence","application":s.evidence[*i-parameters.len()].0}),
                 Origin::Entry(i) if *i == parameter_end && has_entry_ranges=>json!({"kind":"entryRanges"}),
+                Origin::Entry(i) if *i >= parameter_end=>json!({"kind":"entrySnapshot"}),
                 Origin::Entry(i)=>{let p=&f.params[*i-(parameter_end-f.params.len())];json!({"kind":"parameter","name":p.name,"type":p.ty})},
                 Origin::CallFinal(name)=>json!({"kind":"callFinal","path":path()?,"name":name,"type":self.types.get(name).ok_or("trace comparison: missing call result type")?}),
                 Origin::CallResult(name)=>json!({"kind":"callResult","path":path()?,"name":name,"type":self.types.get(name).ok_or("trace comparison: missing call result type")?}),

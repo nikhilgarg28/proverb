@@ -191,6 +191,16 @@ the ordinary Core permission channel. The permission checker verifies its
 carrier, mode and index independently of the typed proof obligation. Omission retains the existing legacy path. No certificate field has runtime
 storage or changes the function-pointer eligibility rule.
 
+The optional `entry_snapshot_groups` selects abstract entry snapshot binders
+for the private body proof. Each nonempty group lists distinct, increasing,
+zero-based formal positions of one type. Groups are ordered by their first
+position, and each position may occur once. After the entry models and their
+range premise, each group binds an arbitrary snapshot type and a separate
+value of that type per selected argument. The checker proves the body
+obligation for every assignment to these binders. They do not extend the
+callable predicate, and specialization preserves the grouping even when
+different type parameters instantiate to the same runtime type.
+
 An optional `requirement` is a closed predicate of the entry parameter models.
 The certificate may assume it at entry. Each direct caller must prove the
 predicate at its actual arguments before it can use the result guarantee.

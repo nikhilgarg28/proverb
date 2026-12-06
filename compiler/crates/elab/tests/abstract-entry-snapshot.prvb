@@ -1,0 +1,41 @@
+logic fn keep<T>(value: Snap<T>) -> Snap<T> { value }
+
+fn inspect<T, U>(x: &T, y: &T, other: &U, byte: u8, read_x: bool) {
+    let before = snap!(x);
+    let second = snap!(y);
+    let third = snap!(other);
+    let bounded = snap!(byte);
+    if read_x {
+        prove(keep<T>(snap!(x)) === before) by unfold!(keep<T>(snap!(x)));
+    } else {
+        prove(keep<T>(snap!(y)) === second) by unfold!(keep<T>(snap!(y)));
+    }
+    prove(keep<U>(snap!(other)) === third) by unfold!(keep<U>(snap!(other)));
+}
+
+fn inspect_loop<T>(x: &T, mut run: bool) {
+    let before = snap!(x);
+    while run {
+        prove(keep<T>(snap!(x)) === before) by unfold!(keep<T>(snap!(x)));
+        run = false;
+    }
+}
+
+fn retain_after_write<T>(x: &mut T, replacement: T) {
+    let before = snap!(x);
+    x = replacement;
+    prove(keep<T>(before) === before) by unfold!(keep<T>(before));
+}
+
+fn main() -> u32 {
+    let mut a = 42u8;
+    let b = 7u8;
+    let t = true;
+    let f = false;
+    inspect(&a, &b, &t, 255u8, true);
+    inspect(&t, &f, &a, 0u8, false);
+    inspect(&a, &b, &b, 42u8, true);
+    inspect_loop(&a, true);
+    retain_after_write(&mut a, 7u8);
+    if a == 7u8 { 42 } else { 0 }
+}

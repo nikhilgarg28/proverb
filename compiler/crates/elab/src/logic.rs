@@ -553,6 +553,7 @@ struct Context<'a> {
     member_parameters: Vec<(proverb_resolve::ItemId, usize, usize)>,
     self_snapshot_parameter: Option<usize>,
     snapshot_parameters: Vec<(Receiver, usize)>,
+    entry_snapshot_values: Vec<(u32, usize)>,
     runtime_models: Vec<(Receiver, usize)>,
     resolved: &'a Resolved,
     checked: &'a Checked,
@@ -621,6 +622,7 @@ impl<'a> Context<'a> {
             member_parameters: vec![],
             self_snapshot_parameter: None,
             snapshot_parameters: vec![],
+            entry_snapshot_values: vec![],
             runtime_models: vec![],
             environment,
             rewrites: vec![],
@@ -2828,7 +2830,7 @@ fn postcondition(
             .reduce(|a, b| apps(c("And"), [a, b]))
             .map(|proposition| cx.close(proposition, true));
         let entry_count = cx.parameters.len();
-        for (source, parameter) in source_parameters.zip(&core.params) {
+        for (source, parameter) in source_parameters.clone().zip(&core.params) {
             if parameter.mode == proverb_core::Mode::Mut {
                 let ty = model(&parameter.ty, cx.parameters.len())
                     .ok_or_else(|| unsupported(decl, "this mutable parameter's final model"))?;
@@ -2914,6 +2916,7 @@ fn postcondition(
                     .map(|positions| (i as u32, positions))
                 })
                 .collect(),
+            entry_snapshot_groups: vec![],
             requirement,
             proof_arguments: None,
             evidence,
@@ -2953,10 +2956,10 @@ fn postcondition(
         core.typed_postcondition = Some(post);
         return Ok((definition, *level));
     }
-    if decl
+    let snapshot_body = decl
         .child(K::Block)
-        .is_some_and(|block| any_descendant(block, &mut |node| node.kind() == K::SnapExpr))
-    {
+        .filter(|block| any_descendant(*block, &mut |node| node.kind() == K::SnapExpr));
+    if snapshot_body.is_some() {
         runtime::call_ranges(core, &cx.traits.model_program, &mut post);
     }
     if let Some(range) = proverb_core::typed_postcondition::entry_range_premise(
@@ -2968,6 +2971,9 @@ fn postcondition(
     .map_err(|e| Box::new(codes::core_rejected(decl.span(), &e)))?
     {
         cx.parameters.push((u32::MAX, range));
+    }
+    if let Some(body) = snapshot_body {
+        cx.bind_entry_snapshots(body, core, &mut post, source_parameters)?;
     }
     let (_, goal) =
         proverb_core::typed_postcondition::obligation_in(program, core, &post, generic, bounds)

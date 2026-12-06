@@ -700,6 +700,25 @@ def entryRangePremise (program : Program) (models : RuntimeModel.Models)
     variantRange program models parameter.ty (.bound (f.params.length - 1 - i)) positions
   return conjoinRanges (facts ++ variants)
 
+/-- A private proof checks for every assignment of snapshots to the selected
+entry arguments. The public predicate does not receive these binders. -/
+def entrySnapshotDomains (f : FnDecl) (post : Proverb.TypedPostcondition) :
+    Except String (List LTerm) := do
+  let groups := post.entrySnapshotGroups
+  let positions := groups.flatten
+  let first := groups.filterMap List.head?
+  unless first == first.mergeSort && positions == positions.eraseDups do
+    throw "typed postcondition: invalid entry snapshot grouping"
+  let domains ← groups.mapM fun group => do
+    let i :: _ := group | throw "typed postcondition: empty entry snapshot group"
+    let some root := f.params[i]? | throw "typed postcondition: unknown entry snapshot parameter"
+    unless group == group.mergeSort do throw "typed postcondition: unordered entry snapshots"
+    for position in group do
+      let some param := f.params[position]? | throw "typed postcondition: unknown entry snapshot parameter"
+      unless param.ty == root.ty do throw "typed postcondition: entry snapshots have different types"
+    return .sort 1 :: (List.range group.length).map ProofKernel.Term.bound
+  return domains.flatten
+
 def checkRequirement (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (p : Program) (f : FnDecl) (parameters : List TypeParameter) (bounds : List TraitApplication)
     (post : Proverb.TypedPostcondition) : Except String Unit := do
@@ -717,6 +736,7 @@ def checkDeclaration (env : Lean.Environment) (p : Program) (f : FnDecl)
   checkRequirement env p.logicalDefinitions p f parameters bounds post
   let (scope,domains,resultType) ← contractScope p f parameters bounds
   let _ ← entryRangePremise p (shiftModels f.params.length scope.models) f post
+  let _ ← entrySnapshotDomains f post
   let type := scope.domains.foldr ProofKernel.Term.pi
     (domains.foldr ProofKernel.Term.pi (← resultPredicate p f scope resultType))
   let condition ← applyEvidence p {parameters,bounds} scope.models scope.evidence post post.condition
@@ -739,6 +759,8 @@ def obligation (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostc
   let goal ← body {} (← bodyContract f post) p {parameters,bounds} boundModels boundEvidence (f.params.map fun p => (p.name,p.ty)) values inputs condition [code]
   let required ← requirementAt p {parameters,bounds} boundModels boundEvidence post inputs
   let goal := required.elim goal (implies · goal)
+  let snapshots ← entrySnapshotDomains f post
+  let goal := snapshots.foldr ProofKernel.Term.pi (shift snapshots.length goal)
   let goal := (← entryRangePremise p boundModels f post).elim goal (implies · goal)
   let close (t : LTerm) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi t)
   pure (close (← resultPredicate p f scope resultType),close goal)
@@ -782,6 +804,7 @@ inductive BinderOrigin where
   | model (name : String)
   | logicalEvidence (application : TraitApplication)
   | parameter (name : String) (ty : Ty)
+  | entrySnapshot
   | callFinal (site : StatementPath) (name : String) (ty : Ty)
   | callResult (site : StatementPath) (name : String) (ty : Ty)
   | entryRequirement
@@ -1137,6 +1160,9 @@ def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedP
   let (s,condition) := match ← entryRangePremise p s.models f post with
     | none => (s,condition)
     | some domain => (s.enter {origin := .entryRanges,domain},shift 1 condition)
+  let snapshots ← entrySnapshotDomains f post
+  let s := snapshots.foldl (fun s domain => s.enter {origin := .entrySnapshot,domain}) s
+  let condition := shift snapshots.length condition
   let required ← requirementAt p {parameters,bounds} s.models s.evidence post (s.entryInputs.map Prod.snd)
   let contract ← bodyContract f post
   let result ← match required with

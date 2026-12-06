@@ -878,11 +878,13 @@ pub fn derive(
         declarations,
     };
     let range = entry_range_premise(Some(program), &d.models, &function.params, post)?;
+    let snapshots = entry_snapshot_domains(&function.params, post)?;
     let entry_domains = scope
         .domains
         .iter()
         .chain(&domains)
         .chain(&range)
+        .chain(&snapshots)
         .cloned()
         .collect::<Vec<_>>();
     let mut binders = entry_domains
@@ -898,7 +900,7 @@ pub fn derive(
         locals,
         order: names.clone(),
     };
-    if range.is_some() {
+    for _ in 0..(usize::from(range.is_some()) + snapshots.len()) {
         d = d.shifted()?;
         state = state.shifted(1)?;
         inputs = inputs.iter().map(|v| shift(v, 0)).collect::<Result<_>>()?;

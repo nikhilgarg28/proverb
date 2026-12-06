@@ -42,6 +42,7 @@ fn generated(seed: usize) -> (Value, bool) {
             .unwrap()
             .entry_range_parameters = vec![0];
     }
+    let bad_snapshot_group = generic && seed.is_multiple_of(29);
     if generic {
         let post = caller.typed_postcondition.as_mut().unwrap();
         post.models = vec![ty.clone()];
@@ -49,6 +50,11 @@ fn generated(seed: usize) -> (Value, bool) {
             Term::Sort { level: 1 },
             lam(bound(0), lam(bound(1), constant("True"))),
         );
+        if bad_snapshot_group {
+            post.entry_snapshot_groups = vec![vec![0, 0]];
+        } else if (seed / 4).is_multiple_of(2) {
+            post.entry_snapshot_groups = vec![vec![0]];
+        }
     }
     let k = (seed / 4) % 14;
     let l = format!("L{}", seed % 9);
@@ -186,7 +192,7 @@ fn generated(seed: usize) -> (Value, bool) {
     }
     (
         json!({"program":program,"function":caller,"parameters":parameters,"bounds":[],"include_trace":true}),
-        ![5, 7, 8].contains(&k),
+        !bad_snapshot_group && ![5, 7, 8].contains(&k),
     )
 }
 fn rust(request: &Value) -> Result<Value, String> {

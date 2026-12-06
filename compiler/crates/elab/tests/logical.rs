@@ -290,6 +290,28 @@ fn enum_snapshot_contracts_check_the_selected_variant_and_payload() {
 }
 
 #[test]
+fn abstract_entry_snapshots_use_the_original_argument() {
+    let (checked, diagnostics) = elaborate(include_str!("abstract-entry-snapshot.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let (_, diagnostics) = elaborate("fn bad<T>(a: &T, b: &T) { prove(snap!(a) === snap!(b)); }");
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let (_, diagnostics) = elaborate(
+        "fn bad<T>(value: &mut T, replacement: T) {
+             let before = snap!(value);
+             value = replacement;
+             prove(snap!(value) === before);
+         }",
+    );
+    assert!(
+        diagnostics.contains("a snapshot after changing this abstract argument"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn concrete_parameter_ranges_are_available_in_typed_bodies() {
     let source = include_str!("scalar-entry-snapshot.prvb");
     let resolved = resolve(PackageSource::from_example(source));

@@ -531,9 +531,13 @@ function can accept and return `Snap<T>`, project a field or match a variant
 of an aggregate snapshot containing `T`, and forward the snapshot type
 through logical calls. Elaboration binds its carrier separately from
 `ModelOf<T>` and uses the structural snapshot type at each concrete call.
-These operations erase. Capturing live values of abstract type and
-carrying snapshot evidence through logical members and generic runtime
-contracts still require implementation.
+These operations erase. A runtime body can capture a formal argument of
+abstract type while it still holds its entry value. Its private certificate
+quantifies over the snapshot carrier and a distinct entry snapshot for each
+selected argument. A saved snapshot keeps its identity after a write.
+Capturing the new value, capturing a whole `Packet<T>` while `T` is abstract,
+and carrying snapshot evidence through public runtime contracts and logical
+members still require implementation.
 
 ### Declared proposition proofs
 
