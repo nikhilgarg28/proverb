@@ -118,7 +118,7 @@ impl Generation {
 fn link(
     inputs: &[Vec<u8>],
     entry: &str,
-    cache: Option<&cache::Cache>,
+    cache: Option<(&cache::Cache, &[blake3::Hash])>,
     audit_image: bool,
     previous_image_to_verify: Option<&[u8]>,
     previous: &Generation,
@@ -430,10 +430,10 @@ fn link(
     }
     for (module, file) in files.iter().enumerate() {
         let placements = cache::ordered_sections(module, file, &sections);
-        let receipt = cache.map(|cache| {
+        let receipt = cache.map(|(cache, digests)| {
             (
                 cache,
-                cache.key(&inputs[module], &placements, &bindings[module]),
+                cache.key(&digests[module], &placements, &bindings[module]),
             )
         });
         if let Some((cache, key)) = receipt
@@ -613,6 +613,10 @@ fn run() -> Result<()> {
         );
     }
     let cache = cache_dir.as_deref().and_then(cache::Cache::open);
+    let digests: Option<Vec<_>> = cache
+        .as_ref()
+        .map(|_| inputs.iter().map(|input| blake3::hash(input)).collect());
+    let cached = cache.as_ref().zip(digests.as_deref());
     if let Some(path) = check_image {
         if output.is_some() || fallback.is_some() {
             return Err("--check-image takes no output or fallback".into());
@@ -622,14 +626,7 @@ fn run() -> Result<()> {
             .as_ref()
             .map(|c| Generation::load(c.directory(), &candidate))
             .unwrap_or_default();
-        link(
-            &inputs,
-            &entry,
-            cache.as_ref(),
-            true,
-            Some(&candidate),
-            &plan,
-        )?;
+        link(&inputs, &entry, cached, true, Some(&candidate), &plan)?;
         return Ok(());
     }
     let out =
@@ -647,9 +644,7 @@ fn run() -> Result<()> {
         .unwrap_or(Path::new("."));
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     let base = previous.as_ref().and_then(|path| fs::read(path).ok());
-    let receipt = cache
-        .as_ref()
-        .map(|cache| (cache, cache.image_key(&entry, &inputs)));
+    let receipt = cached.map(|(cache, digests)| (cache, cache.image_key(&entry, digests)));
     if !audit_image
         && let Some((cache, key)) = &receipt
         && let Some(bytes) = &base
@@ -671,7 +666,7 @@ fn run() -> Result<()> {
     match link(
         &inputs,
         &entry,
-        cache.as_ref(),
+        cached,
         audit_image || receipt.is_some(),
         None,
         &plan,

@@ -25,13 +25,13 @@ impl Cache {
         })
     }
 
-    pub fn image_key(&self, entry: &str, inputs: &[Vec<u8>]) -> blake3::Hash {
+    pub fn image_key(&self, entry: &str, objects: &[blake3::Hash]) -> blake3::Hash {
         let mut hash = blake3::Hasher::new_derive_key("Proverb audited native executable v1");
         hash.update(self.tool.as_bytes());
         hash.update(&(entry.len() as u64).to_le_bytes());
         hash.update(entry.as_bytes());
-        for input in inputs {
-            hash.update(blake3::hash(input).as_bytes());
+        for digest in objects {
+            hash.update(digest.as_bytes());
         }
         hash.finalize()
     }
@@ -54,13 +54,13 @@ impl Cache {
 
     pub fn key(
         &self,
-        bytes: &[u8],
+        object: &blake3::Hash,
         placements: &[Segment],
         bindings: &blake3::Hasher,
     ) -> blake3::Hash {
         let mut h = blake3::Hasher::new_derive_key("Proverb native module output v2");
         h.update(self.tool.as_bytes());
-        h.update(blake3::hash(bytes).as_bytes());
+        h.update(object.as_bytes());
         h.update(&(placements.len() as u64).to_le_bytes());
         for seg in placements {
             h.update(&seg.address.to_le_bytes());
