@@ -2,8 +2,8 @@
 
 Usage: python3 run.py <proverb-binary> <package-dir> <out.json>
 
-Each edit is applied to a warm cache and measured, then reverted and rebuilt
-(unmeasured) so the next scenario starts from the same warm state.
+Each edit is applied to a warm cache and measured, then reverted and measured
+again as `<scenario>-revert`, so the next scenario starts from the same source.
 """
 import json
 import subprocess
@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).parent
-SCENARIOS = ["body", "helper", "struct", "signature", "shift"]
+SCENARIOS = ["body", "helper", "struct", "signature", "shift", "rename", "move"]
 
 
 def build(proverb: str, pkg: Path, label: str) -> dict:
@@ -53,7 +53,7 @@ def main() -> None:
         edit(pkg, scenario)
         results[scenario] = summarize(build(proverb, pkg, scenario))
         edit(pkg, "reset")
-        build(proverb, pkg, f"{scenario}-reset")
+        results[f"{scenario}-revert"] = summarize(build(proverb, pkg, f"{scenario}-revert"))
     out.write_text(json.dumps(results, indent=1))
     print(json.dumps(results, indent=1))
 
