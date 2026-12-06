@@ -1,6 +1,6 @@
-# 27 fails, 23 not yet, 71 passes, 7 unparsed
+# 28 fails, 21 not yet, 72 passes, 7 unparsed
 passes    argument-names-template-local.reject
-not yet   argument-returns.accept
+passes    argument-returns.accept
 passes    argument-type.reject
 fails     array-at-run-time.reject
 fails     array-operations.accept
@@ -25,7 +25,7 @@ passes    constant-as-literal.accept
 passes    definition-site-name.accept
 not yet   derive-by-macro.accept
 passes    derive-impl-retired.reject
-passes    derive-list.accept
+not yet   derive-list.accept
 not yet   derive-macro-by-name.accept
 passes    derive-macro-elsewhere.reject
 passes    derive-macro-wrong-result.reject
@@ -42,7 +42,7 @@ not yet   exposed-var.accept
 unparsed  expr-source.accept
 passes    expr-structure.reject
 not yet   failed-use-adds-nothing.reject
-not yet   field-of-other-type.reject
+fails     field-of-other-type.reject
 fails     forget-index.accept
 unparsed  forward-signature.accept
 fails     fragment-from-helper.accept
@@ -81,7 +81,7 @@ passes    options-with-code.reject
 fails     options.accept
 fails     order-of-items.accept
 fails     param-mode.accept
-not yet   pattern-argument.accept
+passes    pattern-argument.accept
 passes    placed-twice.reject
 passes    plain-fn-in-template.accept
 passes    positional-options.reject

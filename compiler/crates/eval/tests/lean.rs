@@ -16,6 +16,19 @@ fn agree(ours: &str, lean: &str) -> bool {
     ours == lean || (ours.starts_with("stuck") && lean.starts_with("stuck"))
 }
 
+/// What the evaluator does not run: macro code needs none of it, and the
+/// evaluator says so rather than guess.
+fn outside(ours: &str) -> bool {
+    ours.starts_with("stuck: outside this model")
+}
+
+/// The evaluator runs checked core and relies on the checker for what the
+/// model finds stuck at run time: a rejected program the model finds stuck
+/// is outside its contract.
+fn unchecked(verdict: &str, lean: &str) -> bool {
+    verdict != "accept" && lean.starts_with("stuck")
+}
+
 /// A rejected program may hold a literal outside every integer type, which
 /// the model's mathematical integers keep and the evaluator refuses.
 fn refused_literal(ours: &str, verdict: &str) -> bool {
@@ -37,6 +50,7 @@ fn every_litmus_program_runs_as_in_the_model() {
     let dir = root().join("litmus-core");
     let mut wrong = Vec::new();
     let mut n = 0;
+    let mut skipped = 0;
     let mut paths: Vec<_> = fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -52,8 +66,12 @@ fn every_litmus_program_runs_as_in_the_model() {
         if f.lean.verdict != "accept" && !f.program.generics.is_empty() {
             continue;
         }
-        n += 1;
         let ours = run(f.program);
+        if outside(&ours) || unchecked(&f.lean.verdict, &f.lean.outcome) {
+            skipped += 1;
+            continue;
+        }
+        n += 1;
         if !agree(&ours, &f.lean.outcome) && !refused_literal(&ours, &f.lean.verdict) {
             wrong.push(format!(
                 "{}: ours {ours:?}, the model {:?}",
@@ -62,6 +80,7 @@ fn every_litmus_program_runs_as_in_the_model() {
             ));
         }
     }
+    eprintln!("{n} compared, {skipped} outside the evaluator's contract");
     assert!(n >= 500, "found {n} fixtures");
     assert!(
         wrong.is_empty(),

@@ -288,3 +288,21 @@ The owner: templates are written only in a `macro fn`, and a helper with templat
 - **New ui case:** `macro-helper`.
 
 Package cases: 71 pass, 23 not yet, 27 fail, 7 await syntax.
+
+### 2026-12-05, rebased on main's 233 commits
+
+- **Resolution.** Main split resolution into `resolve_world`, which `resolve_parsed` and `resolve_organized` share. Expansion now runs ahead of both. Manifest packages expand their macros too (`resolve_organized_with`; the driver calls `proverb_comptime::resolve_organized`).
+- **Driver.** `proverb expand` is a stage of main's `source_command`. The frontend cache keeps no frontend whose files a macro expanded, because that frontend's locations are in the expanded text.
+- **Elaboration.** The lowered-body cache skips macro definitions and functions with macro uses. `run` carries the macro-code flag.
+- **New core statements:** `CasePlace`, `ReturnPlace`, `EliminateFalse`, `HoldCallInstance` and `EnterInstance`.
+  - Inlining renames them.
+  - `Macro.lean` covers them.
+  - The evaluator runs place cases and place returns. It reports scopes and accessors as "outside this model", and the Lean comparison and testkit skip those programs.
+  - The Lean comparison also skips a rejected program the model finds stuck, because the evaluator relies on the checker.
+  - An index read through a hold now reads the held place.
+- **Core.** Main's `check.rs`, `decls.rs` and `generics/prepare.rs` replaced this build's generic `Copy` and field-shape fixes, and no case regressed.
+
+Package cases: 72 pass, 21 not yet, 28 fail, 7 await syntax.
+- Newly passing: `argument-returns` and `pattern-argument`.
+- `derive-list` is now "not yet": `PartialEq`/`Eq` reach main's `std/cmp`, whose logical `gives` elaboration does not translate.
+- `field-of-other-type` is now "fails": it no longer stops at a "not yet". The program is accepted, because a placed `Field` is placed by its name and not as that member of its own type (`macro.value.identity`).
