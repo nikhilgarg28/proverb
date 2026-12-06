@@ -101,7 +101,9 @@ C compilation is explicitly zero. LLVM reports `codegen-llvm`, `llvm-verify`,
 setup, diagnostics and small gaps. Source programs with arithmetic scope
 metadata additionally report `source-proof-scopes`: core admission with source
 fact visibility enforced before erasure or specialization. Backend admission
-still rechecks the transformed program. Timing-report serialization and program
+still rechecks the transformed program. The `source-receipt-read`, `source-receipt-write`,
+`core-receipt-read` and `core-receipt-write` samples report the cost of loading
+and saving the local checker results around each admission pass. Timing-report serialization and program
 execution are excluded. `--threads N` selects workers, with 0 meaning all
 available cores. C compiler and linker processes use their default workers.
 For reproducible synthetic measurements with tool versions and repeated

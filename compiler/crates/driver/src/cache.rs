@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 type Digest = [u8; 32];
+const CORE_RECEIPT_SCHEMA: u8 = 1;
 type ArchiveCell = Arc<OnceLock<Mutex<SourceArchive>>>;
 
 pub struct TargetCache {
@@ -67,29 +68,33 @@ impl TargetCache {
     }
 
     pub fn check_memo(&self, stage: &str, revision: Option<Digest>) -> CheckMemo {
-        let latest = || self.read::<Digest>(stage);
-        let prior = revision
-            .and_then(|key| self.read_keyed(stage, key))
-            .or_else(|| {
-                let key = latest()?;
-                if Some(key) == revision {
-                    return None;
-                }
-                self.read_keyed(stage, key)
-            });
+        let load = |key| {
+            let blob = self.read_keyed_bytes(stage, key)?;
+            let (&version, payload) = blob.split_first()?;
+            if version != CORE_RECEIPT_SCHEMA {
+                return None;
+            }
+            let (receipts, trailing) = postcard::take_from_bytes(payload).ok()?;
+            trailing.is_empty().then_some(receipts)
+        };
+        let prior = revision.and_then(load).or_else(|| {
+            let key = read(&self.directory.join(stage))?.try_into().ok()?;
+            if Some(key) == revision {
+                return None;
+            }
+            load(key)
+        });
         CheckMemo::new(self.context, prior.unwrap_or_default())
     }
 
     pub fn save_check_memo(&self, stage: &str, revision: Option<Digest>, memo: CheckMemo) {
         if memo.checked != 0 {
             let receipts = memo.receipts();
-            let key = revision.unwrap_or_else(|| {
-                let mut hash = blake3::Hasher::new();
-                encode(&mut hash, &receipts);
-                *hash.finalize().as_bytes()
-            });
-            self.write_keyed(stage, key, &receipts);
-            self.write(stage, &key);
+            if let Ok(bytes) = postcard::to_allocvec(&(CORE_RECEIPT_SCHEMA, receipts)) {
+                let key = revision.unwrap_or_else(|| *blake3::hash(&bytes).as_bytes());
+                self.write_keyed_bytes(stage, key, &bytes);
+                write(&self.directory.join(stage), &key);
+            }
         }
     }
 
@@ -152,25 +157,19 @@ impl TargetCache {
         threads: usize,
         timings: &mut Timings,
     ) -> Result<proverb_erase::Checked<'a>, proverb_erase::Error> {
-        let mut memo = self.check_memo("core-check", revision);
+        let mut memo = timings.measure("core-receipt-read", || {
+            self.check_memo("core-check", revision)
+        });
         let result = timings.measure("core-check+erase-prepare", || {
             proverb_erase::Checked::with_memo(program, threads, &mut memo)
         });
         timings.reuse("core-check", memo.reused, memo.checked);
         if result.is_ok() {
-            self.save_check_memo("core-check", revision, memo);
+            timings.measure("core-receipt-write", || {
+                self.save_check_memo("core-check", revision, memo)
+            });
         }
         result
-    }
-
-    pub fn read<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
-        serde_json::from_slice(&read(&self.directory.join(name))?).ok()
-    }
-
-    pub fn write(&self, name: &str, value: &impl Serialize) {
-        if let Ok(bytes) = serde_json::to_vec(value) {
-            write(&self.directory.join(name), &bytes);
-        }
     }
 
     fn state_key(&self, stage: &str, input: Digest) -> Digest {
@@ -192,22 +191,29 @@ impl TargetCache {
     }
 
     pub fn read_keyed<T: DeserializeOwned>(&self, stage: &str, key: Digest) -> Option<T> {
+        serde_json::from_slice(&self.read_keyed_bytes(stage, key)?).ok()
+    }
+
+    fn read_keyed_bytes(&self, stage: &str, key: Digest) -> Option<Vec<u8>> {
         let key = self.state_key(stage, key);
         let digest = read_mapping(&self.input_record(stage, key), &key)?;
         let bytes = fs::read(self.blob(&digest)).ok()?;
         if blake3::hash(&bytes) != digest {
             return None;
         }
-        serde_json::from_slice(&bytes).ok()
+        Some(bytes)
     }
 
     pub fn write_keyed(&self, stage: &str, key: Digest, value: &impl Serialize) {
-        let Ok(bytes) = serde_json::to_vec(value) else {
-            return;
-        };
-        let digest = blake3::hash(&bytes);
+        if let Ok(bytes) = serde_json::to_vec(value) {
+            self.write_keyed_bytes(stage, key, &bytes);
+        }
+    }
+
+    fn write_keyed_bytes(&self, stage: &str, key: Digest, bytes: &[u8]) {
+        let digest = blake3::hash(bytes);
         let path = self.blob(&digest);
-        if publish_blob(&path, &bytes) {
+        if publish_blob(&path, bytes) {
             let key = self.state_key(stage, key);
             write_mapping(&self.input_record(stage, key), &key, &digest);
         }

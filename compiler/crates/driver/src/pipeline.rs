@@ -657,9 +657,11 @@ fn load_impl(
         return Err(Failure::reported());
     }
     if elaborated.has_source_fact_scopes() {
-        let mut memo = cache
-            .as_ref()
-            .map(|cache| cache.check_memo("source-core-check", frontend_key));
+        let mut memo = cache.as_ref().map(|cache| {
+            timings.measure("source-receipt-read", || {
+                cache.check_memo("source-core-check", frontend_key)
+            })
+        });
         let error = timings.measure("source-proof-scopes", || {
             proverb_elab::check_core_with_memo(
                 &resolved,
@@ -674,7 +676,9 @@ fn load_impl(
         }
         if let (Some(cache), Some(memo)) = (cache.as_ref(), memo) {
             timings.reuse("scoped-core", memo.reused, memo.checked);
-            cache.save_check_memo("source-core-check", frontend_key, memo);
+            timings.measure("source-receipt-write", || {
+                cache.save_check_memo("source-core-check", frontend_key, memo)
+            });
         }
     }
     let locations: Vec<_> = elaborated

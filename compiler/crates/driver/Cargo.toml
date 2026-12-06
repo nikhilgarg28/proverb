@@ -10,6 +10,7 @@ name = "proverb"
 path = "src/main.rs"
 
 [dependencies]
+postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 object = { version = "=0.40.0", default-features = false, features = ["read_core", "elf"] }
 proverb-build-identity = { path = "../build_identity" }
 proverb-package = { path = "../package" }

@@ -636,6 +636,7 @@ dependencies = [
  "getrandom",
  "glob",
  "object",
+ "postcard",
  "proverb-backend-c",
  "proverb-backend-cranelift",
  "proverb-backend-llvm",
