@@ -6541,3 +6541,15 @@ fn main() -> u32 {",
         "{diagnostics}"
     );
 }
+
+#[test]
+fn an_implementation_model_keeps_its_parameters_distinct() {
+    let source = include_str!("parametric-implementation-model.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong = source.replace("a.second === b.second", "a.first === b.second");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}

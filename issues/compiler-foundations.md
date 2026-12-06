@@ -1225,3 +1225,13 @@ import at the client. The separate linear-record fixture checks a
 concrete comparison's declared proof contract. The real std comparison
 interfaces still need their model relations, including logical models
 whose shape depends on a generic receiver's type arguments.
+
+A logical trait implementation on a generic runtime receiver now builds
+its model from the implementation's model parameters. Witness formation,
+default specialization and projection use the same parameter order. A
+Pair with Boolean then integer fields and a Pair with integer then
+Boolean fields check separate reflexivity proofs over their second
+fields. Treating its two generic model parameters as equal rejects.
+This covers structural ModelOf for applied receivers. The standard
+library's Model associated result and contracts on aggregate comparison
+calls remain open.

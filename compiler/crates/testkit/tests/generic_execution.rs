@@ -2166,3 +2166,10 @@ fn assert_comparison_package_returns_42(source: &str) {
         assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
+
+#[test]
+fn generic_trait_models_follow_each_parameter_at_concrete_calls() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/parametric-implementation-model.prvb"
+    ));
+}

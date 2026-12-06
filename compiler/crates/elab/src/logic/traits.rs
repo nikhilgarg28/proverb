@@ -373,8 +373,34 @@ impl Traits {
         let (tail, _) = proverb_core::runtime_model::marker(&shape.origin).ok()?;
         proverb_core::runtime_model::project(&fields, &tail, value, index).ok()
     }
-    fn concrete_model(&self, receiver: &Receiver) -> Option<Term> {
-        self.model(receiver, &[])
+    fn model_with_parameters(
+        &self,
+        receiver: &Receiver,
+        parameters: &[proverb_types::Generic],
+        models: impl IntoIterator<Item = Term>,
+    ) -> Option<Term> {
+        let available = parameters
+            .iter()
+            .zip(models)
+            .map(|(p, model)| (Receiver::Local(p.decl), model))
+            .collect::<Vec<_>>();
+        self.model(receiver, &available)
+    }
+
+    // The model parameters precede all witness parameters in the telescope.
+    fn scoped_implementation_model(
+        &self,
+        receiver: &Receiver,
+        parameters: &[proverb_types::Generic],
+        depth: usize,
+    ) -> Option<Term> {
+        self.model_with_parameters(
+            receiver,
+            parameters,
+            (0..parameters.len()).map(|i| Term::Bound {
+                index: (depth - 1 - i) as u32,
+            }),
+        )
     }
 
     pub(super) fn enum_model(
@@ -793,7 +819,11 @@ impl Traits {
                 ));
                 continue;
             }
-            if interface.self_model && result.concrete_model(&receiver).is_none() {
+            if interface.self_model
+                && result
+                    .scoped_implementation_model(&receiver, &imp.generics, imp.generics.len())
+                    .is_none()
+            {
                 let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
                 diags.push((
                     imp.file,
@@ -844,8 +874,9 @@ impl Traits {
                     continue 'implementations;
                 }
                 if result.interfaces[&bound.interface].self_model
-                    && !matches!(receiver, Receiver::Local(_))
-                    && result.concrete_model(&receiver).is_none()
+                    && result
+                        .scoped_implementation_model(&receiver, &imp.generics, imp.generics.len())
+                        .is_none()
                 {
                     diags.push((
                         imp.file,
@@ -1132,16 +1163,7 @@ impl Traits {
         for (receiver, tr) in &imp.bounds {
             let interface = &self.interfaces[tr];
             let model = if interface.self_model {
-                match receiver {
-                    Receiver::Local(decl) => imp
-                        .parameters
-                        .iter()
-                        .position(|p| p.decl == *decl)
-                        .map(|i| Term::Bound {
-                            index: (domains.len() - 1 - i) as u32,
-                        }),
-                    _ => self.concrete_model(receiver),
-                }
+                self.scoped_implementation_model(receiver, &imp.parameters, domains.len())
             } else {
                 None
             };
@@ -1587,12 +1609,12 @@ impl Traits {
         self.implementations.iter().find_map(|i| {
             i.members.iter().position(|m| *m == id).map(|m| {
                 let interface = &self.interfaces[&i.trait_id];
+                let (domains, arguments) = self.implementation_scope(i);
                 let members = interface.members_at(if interface.self_model {
-                    self.concrete_model(&i.receiver)
+                    self.scoped_implementation_model(&i.receiver, &i.parameters, domains.len())
                 } else {
                     None
                 });
-                let (domains, arguments) = self.implementation_scope(i);
                 let preceding = i.members[..m]
                     .iter()
                     .map(|id| apps(c(&self.tasks[id].name), arguments.clone()))
@@ -1624,7 +1646,11 @@ impl Traits {
         };
         let interface = &self.interfaces[&implementation.trait_id];
         let members = interface.members_at(if interface.self_model {
-            self.concrete_model(&implementation.receiver)
+            self.model_with_parameters(
+                &implementation.receiver,
+                &implementation.parameters,
+                arguments.iter().cloned(),
+            )
         } else {
             None
         });
@@ -1648,13 +1674,13 @@ impl Traits {
             .find(|i| i.source == source)
             .unwrap();
         let interface = &self.interfaces[&imp.trait_id];
+        let (domains, arguments) = self.implementation_scope(imp);
         let model = if interface.self_model {
-            self.concrete_model(&imp.receiver)
+            self.scoped_implementation_model(&imp.receiver, &imp.parameters, domains.len())
         } else {
             None
         };
         let members = interface.members_at(model.clone());
-        let (domains, arguments) = self.implementation_scope(imp);
         let values: Vec<_> = imp
             .members
             .iter()
@@ -2100,7 +2126,9 @@ impl Traits {
             .unwrap();
         let (domains, prefix) = self.implementation_scope(imp);
         let mut arguments: Vec<Term> = if interface.self_model {
-            self.concrete_model(&imp.receiver).into_iter().collect()
+            self.scoped_implementation_model(&imp.receiver, &imp.parameters, domains.len())
+                .into_iter()
+                .collect()
         } else {
             vec![]
         };
