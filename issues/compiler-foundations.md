@@ -1049,3 +1049,10 @@ formal as the origin. The compiler regression also checks premature parent
 access and release without replacement. The first-class typed accessor
 contract relating the parent and result at yield and at release is still
 open, as are multi-field and nested exclusive accessor results.
+
+Lean now proves the payload address reads the selected value at yield.
+For a parent owned by a caller frame, a successful write through the actual
+interpreter address leaves the frame holding the same variant with the
+selected field replaced. The result holds for any replacement value and
+field index. Connecting the source yield and release predicates to these
+storage facts in the typed Core checkers remains open.
