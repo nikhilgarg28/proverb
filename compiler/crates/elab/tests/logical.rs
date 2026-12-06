@@ -6179,3 +6179,24 @@ fn main() -> u32 {
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&elab.program).unwrap();
 }
+
+#[test]
+fn exchanging_linear_values_distinguishes_entry_and_final_contents() {
+    let source = include_str!("generic-linear-exchange.prvb");
+    for wrong in [
+        source.replacen("@(old === slot)", "@(old === incoming)", 1),
+        source.replace("@(final(a) === b)", "@(final(a) === a)"),
+        source.replace(
+            "exchange(&mut slot, incoming)",
+            "let moved = exchange(&mut slot, incoming); exchange(&mut slot, moved)",
+        ),
+    ] {
+        let (elab, diagnostics) = elaborate(&wrong);
+        assert!(
+            elab.diags
+                .iter()
+                .any(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+            "{diagnostics}"
+        );
+    }
+}

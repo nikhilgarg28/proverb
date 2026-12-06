@@ -2018,3 +2018,10 @@ fn block_conditions_are_distinct_from_their_branches() {
 fn comparisons_and_guarded_matches_run_while_record_fields_are_held() {
     assert_source_returns_42(include_str!("../../elab/tests/open-record-comparison.prvb"));
 }
+
+#[test]
+fn generic_exchange_and_swap_restore_linear_places() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-linear-exchange.prvb"
+    ));
+}

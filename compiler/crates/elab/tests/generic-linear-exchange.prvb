@@ -1,0 +1,37 @@
+#[derive(!Discard)]
+struct Ticket { seat: u32 }
+
+fn exchange<T: ?Discard>(slot: &mut T, incoming: T) -> (old: T)
+    gives(@(old === slot), @(final(slot) === incoming)) {
+    let before = slot;
+    slot = incoming;
+    before
+}
+
+fn trade<T: ?Discard>(a: &mut T, b: &mut T)
+    gives(@(final(a) === b), @(final(b) === a)) {
+    let before = a;
+    a = b;
+    b = before;
+}
+
+fn exchange_checked<T: ?Discard>(slot: &mut T, incoming: T) -> (old: T)
+    gives(@(old === slot), @(final(slot) === incoming)) {
+    exchange(&mut slot, incoming)
+}
+
+fn redeem(t: Ticket) -> u32 {
+    let Ticket { seat } = t;
+    seat
+}
+
+fn main() -> u32 {
+    let mut first = Ticket { seat: 7u32 };
+    let mut second = Ticket { seat: 42u32 };
+    let old = exchange_checked(&mut first, Ticket { seat: 9u32 });
+    trade(&mut first, &mut second);
+    let original = redeem(old);
+    let moved = redeem(first);
+    let last = redeem(second);
+    if original == 7 && last == 9 { moved } else { 0 }
+}

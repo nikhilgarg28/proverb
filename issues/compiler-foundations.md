@@ -23,7 +23,7 @@ and importance of library APIs unblocked. A lower-ranked prerequisite can
 start earlier. Example method names identify clients of the compiler work.
 The Option, Result and std::mem implementations have separate owners.
 
-- [ ] **1. Verify ordinary generic enum contracts end to end.** Close the gaps exposed by proved extraction and by-value methods. Check match-shaped needs and gives, named and inferred constructor evidence about the entry value after moving a non-Copy payload, explicit proof arguments, and checked divergence on an impossible arm. Check is_some, is_none, is_ok, unwrap, get, unwrap_err, unwrap_or, or, and, xor, flatten, ok_or and ok with their published contracts intact. Include exact disequality and constructors with explicit type arguments in cross-type results. An incorrect precondition or returned tag must reject. Direct typed calls and the basic unreachable eliminator already work.
+- [x] **1. Verify ordinary generic enum contracts end to end.** Close the gaps exposed by proved extraction and by-value methods. Check match-shaped needs and gives, named and inferred constructor evidence about the entry value after moving a non-Copy payload, explicit proof arguments, and checked divergence on an impossible arm. Check is_some, is_none, is_ok, unwrap, get, unwrap_err, unwrap_or, or, and, xor, flatten, ok_or and ok with their published contracts intact. Include exact disequality and constructors with explicit type arguments in cross-type results. An incorrect precondition or returned tag must reject. Direct typed calls and the basic unreachable eliminator already work.
 - [ ] **2. Complete borrowed and move-sensitive matches.** Cover nested borrowed payloads, mutable payload bindings, and guards whose failure must preserve a linear value for a later arm. Keep evidence for the actual earlier pattern and guard failures through joins and loops. Finish exhaustiveness for nested alternatives and resolve the recorded fieldless-constructor consumption question. This supplies the bodies of observers and payload accessors across enum-based libraries.
 - [ ] **3. Finish generic std trait operations and models.** Select and lower equality, ordering, and other applicable ordinary std trait members using the actual implementation and its bounds. Complete the needed Model and Snap cases, including generic receivers, aggregates, signed snapshots and model equivalence. Check library-to-library and client calls in both compilation profiles. Reachable declarations, ordinary dictionaries and named supertraits already work in represented cases.
 - [ ] **4. Type and execute callbacks and closures.** Check callback arguments, results, contracts and captures, including movement, borrowing and scope. Carry invocation through Core, erasure and both compilation profiles. This unblocks map, map_err, and_then, filter, or_else and unwrap_or_else across Option, Result and iterators.
@@ -966,3 +966,18 @@ through generic wrappers at bool and u32 and projects a field of a
 borrowed, non-Copy generic record. Release of the view restores the
 caller's frame slot. Both profiles retain the accessor's checked
 requirements and guarantees.
+
+The item 1 acceptance cases now cover the stand-alone equivalents of the
+reported observers, by-value operators, and shared accessors. The exchange
+client for #88 also checks the generic replace and swap signatures using a
+non-discardable ticket. A generic caller forwards both of replace's
+guarantees. Wrong entry and final equalities, and a double exchange that
+undoes the promised update, reject. The accepted client consumes each
+ticket once and observes the three distinct values after both calls.
+
+Two broader proof cases remain open under items 2 and 5. One probe
+destructures a linear record directly in a caller with typed proof sites
+and receives P0300. Another asks proof inference to combine the final-value
+equalities of two successive mutable calls into one generic wrapper
+contract and receives P0312. The individually checked operations and
+single-call forwarding above work.
