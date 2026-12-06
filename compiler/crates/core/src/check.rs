@@ -3801,9 +3801,9 @@ fn check_program_impl(
     mut memo: Option<&mut crate::check_memo::CheckMemo>,
 ) -> Chk<()> {
     crate::typed_postcondition::check_requirement_coverage(prog)?;
-    let mut source_ids = std::collections::BTreeSet::new();
+    let mut source_ids = std::collections::BTreeMap::new();
     for source in sources {
-        if !source_ids.insert(source.declaration) {
+        if source_ids.insert(source.declaration, source).is_some() {
             return Err("source fact scope: duplicate source declaration".into());
         }
         source.declaration.validate(prog, &source.code)?;
@@ -3962,9 +3962,13 @@ fn check_program_impl(
         let scoped = sources
             .iter()
             .map(|s| match s.declaration {
-                crate::source_fact_scope::Declaration::Ordinary(i) => {
-                    Ok((i, (s.diagnostic_name.clone(), s.code.clone())))
-                }
+                crate::source_fact_scope::Declaration::Ordinary(i) => Ok((
+                    i,
+                    (
+                        s.diagnostic_name.as_str(),
+                        std::borrow::Cow::Borrowed(&s.code),
+                    ),
+                )),
                 _ => Err("source fact scope: template in an ordinary program".to_string()),
             })
             .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
@@ -3973,7 +3977,7 @@ fn check_program_impl(
         for prepared in crate::generics::prepare::prepare(prog)? {
             let mut scoped = std::collections::BTreeMap::new();
             for (identity, index) in &prepared.bodies {
-                if let Some(source) = sources.iter().find(|s| s.declaration == *identity) {
+                if let Some(source) = source_ids.get(identity) {
                     let function = &prepared.program.fns[*index];
                     let body = function
                         .body
@@ -3981,7 +3985,10 @@ fn check_program_impl(
                         .ok_or("source fact scope: prepared body is missing")?;
                     scoped.insert(
                         *index,
-                        (source.diagnostic_name.clone(), source.code.prepared(body)?),
+                        (
+                            source.diagnostic_name.as_str(),
+                            std::borrow::Cow::Owned(source.code.prepared(body)?),
+                        ),
                     );
                 }
             }
@@ -4005,7 +4012,7 @@ fn check_prepared(
     abstract_types: &[crate::syntax::TypeParameter],
     discard_types: &[(String, bool)],
     shape_slots: &std::collections::BTreeMap<String, Vec<String>>,
-    sources: &std::collections::BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
+    sources: &crate::source_fact_scope::PreparedScopes<'_>,
     mut memo: Option<&mut crate::check_memo::CheckMemo>,
 ) -> Chk<()> {
     crate::generics::declarations::target_widths(prog)?;
@@ -4062,7 +4069,7 @@ fn check_prepared(
                 if i > first_bad.load(Ordering::Relaxed) {
                     continue;
                 }
-                let source = sources.get(&i).map(|(_, code)| code);
+                let source = sources.get(&i).map(|(_, code)| code.as_ref());
                 let result =
                     foreign.check_definition(&prog.fns[i]).and_then(|()| {
                         if let Some(plan) = &plan {
@@ -4112,7 +4119,7 @@ fn check_prepared(
             "{}: {e}",
             sources
                 .get(&i)
-                .map_or(prog.fns[i].name.as_str(), |(name, _)| name.as_str())
+                .map_or(prog.fns[i].name.as_str(), |(name, _)| *name)
         )),
         None => {
             if let Some(memo) = memo {

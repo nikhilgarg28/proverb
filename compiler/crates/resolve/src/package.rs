@@ -189,6 +189,8 @@ impl Module {
 
 pub struct File {
     pub module: ModuleId,
+    /// Source path relative to the package, independent of diagnostic display paths.
+    pub package_path: String,
     /// the path as given, for messages
     pub path: String,
     pub text: String,
@@ -554,6 +556,7 @@ impl World {
                 };
                 world.files.push(File {
                     module,
+                    package_path: path,
                     path: shown,
                     text,
                     parsed: parsed.pop().expect("one parse per file"),

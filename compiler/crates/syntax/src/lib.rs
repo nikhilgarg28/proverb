@@ -4,6 +4,9 @@
 //! source, and the diagnostics for whatever in it is not Proverb. The
 //! grammar accepted is written out in `GRAMMAR.md`.
 
+/// Cache compatibility of the parser and the clean-tree representation.
+pub const CACHE_REVISION: Option<&str> = option_env!("PROVERB_SYNTAX_REVISION");
+
 pub mod codes;
 pub mod configuration;
 pub mod diag;

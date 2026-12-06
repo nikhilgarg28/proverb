@@ -38,7 +38,9 @@ fn native_output_is_deterministic_and_malformed_ir_is_rejected() {
     let mut options = test_options();
     options.threads = 1;
     let native = proverb_backend_cranelift::NativeOptions {
+        skip_verifier: false,
         optimize: true,
+        runtime: proverb_backend_cranelift::Runtime::Hosted,
         retain_ir: true,
     };
     let one = proverb_backend_cranelift::emit(&ir, &options, &native).unwrap();

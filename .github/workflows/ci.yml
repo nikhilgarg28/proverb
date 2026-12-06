@@ -47,7 +47,32 @@ jobs:
           if [ "$ALLOW_EXPECTATION_CHANGES" = true ]; then args+=(--allow-expectation-changes); fi
           cargo xtask pr-check --base origin/${{ github.base_ref || 'main' }} "${args[@]}"
 
+  apple-generation-publication:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exercise fresh signed generations on Apple Silicon
+        run: python3 linker/tests/macos_publish.py --export "$RUNNER_TEMP/signed-images"
+      - name: Assemble the ARM64 Mach-O branch fixture
+        run: |
+          for unit in entry value; do
+            xcrun clang -arch arm64 -mmacosx-version-min=11.0 -c "linker/tests/macho_$unit.s" -o "$RUNNER_TEMP/signed-images/$unit.o"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-apple-images
+          path: ${{ runner.temp }}/signed-images
+
+  windows-generation-publication:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Exercise PE generation handoff with a live executable
+        run: python linker/tests/windows_publish.py
+
   reproducible-linux-c:
+    needs: apple-generation-publication
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,8 +80,142 @@ jobs:
       - name: Build Proverb
         working-directory: compiler
         run: cargo build --locked --package proverb-driver
+      - name: Capture compiler archive entries for the storage comparison
+        run: python3 linker/tests/store_bench.py capture compiler/target/debug/proverb "$RUNNER_TEMP/store-traces"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: store-traces
+          path: ${{ runner.temp }}/store-traces
+      - name: Check parser cache compatibility across compiler edits
+        run: python3 linker/tests/stage_identity.py
+      - name: Bootstrap and exercise the native development linker
+        env:
+          PROVERB: ${{ github.workspace }}/compiler/target/debug/proverb
+        run: |
+          "$PROVERB" test --manifest-path linker/Proverb.toml --lib
+          cargo fmt --manifest-path linker/host/Cargo.toml --check
+          cargo test --locked --release --manifest-path linker/host/Cargo.toml
+          cargo build --locked --release --manifest-path linker/host/Cargo.toml
+          python3 linker/tests/native.py "$PROVERB" linker/host/target/release/proverb-link
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-apple-images
+          path: signed-apple-images
+      - name: Audit signing pages of both native Apple generations
+        run: |
+          for image in signed-apple-images/{previous,candidate}; do
+            linker/host/target/release/proverb-link audit-macho-pages "$image"
+          done
+      - name: Link an ordinary Apple assembler object
+        run: linker/host/target/release/proverb-link --target aarch64-apple-darwin --entry _main -o "$RUNNER_TEMP/proverb-macho" signed-apple-images/entry.o signed-apple-images/value.o
+      - name: Link an Apple executable with an out-of-range branch
+        run: |
+          printf '.text\n.space 0x8000000\n' > "$RUNNER_TEMP/padding.s"
+          clang --target=arm64-apple-macos11 -c "$RUNNER_TEMP/padding.s" -o "$RUNNER_TEMP/padding.o"
+          linker/host/target/release/proverb-link --target aarch64-apple-darwin --entry _main \
+            -o "$RUNNER_TEMP/proverb-macho-veneer" signed-apple-images/entry.o \
+            "$RUNNER_TEMP/padding.o" signed-apple-images/value.o
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proverb-macho-image
+          path: |
+            ${{ runner.temp }}/proverb-macho
+            ${{ runner.temp }}/proverb-macho-veneer
+      - name: Compare PE relocations with lld-link
+        run: python3 linker/tests/pe.py linker/host/target/release/proverb-link --output "$RUNNER_TEMP/proverb-frames.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proverb-pe-image
+          path: ${{ runner.temp }}/proverb-frames.exe
+      - name: Compare warm and clean edit sequences
+        run: python3 compiler/xtask/edit-scenarios/run.py --proverb "$PWD/compiler/target/debug/proverb" --seed 42 --verify-incremental --record "$RUNNER_TEMP/edit-scenarios.jsonl"
+      - name: Audit native edit sequences against clean system-linked executables
+        env:
+          PROVERB_LINK: ${{ github.workspace }}/linker/host/target/release/proverb-link
+        run: python3 compiler/xtask/edit-scenarios/run.py --proverb "$PWD/compiler/target/debug/proverb" --seed 42 --dev-linker auto --verify-incremental --record "$RUNNER_TEMP/edit-scenarios.jsonl"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edit-scenario-history
+          path: ${{ runner.temp }}/edit-scenarios.jsonl
       - name: Compare cold Linux C executables
         run: python3 .github/scripts/reproduce_linux_c.py compiler/target/debug/proverb
+
+  execute-macho-image:
+    needs: reproducible-linux-c
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: proverb-macho-image
+          path: image
+      - name: Verify the embedded signature and run the ARM64 executable
+        run: |
+          for binary in image/proverb-macho image/proverb-macho-veneer; do
+            chmod +x "$binary"
+            codesign --verify --strict "$binary"
+            status=0
+            "$binary" || status=$?
+            test "$status" = 42
+          done
+      - name: Unwind the running Mach-O fixture through LLDB
+        run: xcrun lldb --batch -o 'command script import linker/tests/macho_backtrace.py' -o check_proverb_frames image/proverb-macho
+
+  execute-pe-image:
+    needs: reproducible-linux-c
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: proverb-pe-image
+          path: image
+      - name: Run the AMD64 PE emitted by the Proverb linker
+        shell: pwsh
+        run: |
+          & .\image\proverb-frames.exe
+          if ($LASTEXITCODE -ne 42) { throw "unexpected PE exit status $LASTEXITCODE" }
+          exit 0
+      - name: Unwind both frames with the Windows runtime
+        shell: pwsh
+        run: |
+          clang -o unwind.exe linker/tests/pe_unwind_windows.c -Xlinker /subsystem:console -Xlinker /entry:wmainCRTStartup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\unwind.exe (Resolve-Path image/proverb-frames.exe).Path
+
+  storage-comparison:
+    needs: reproducible-linux-c
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: store-traces
+          path: store-traces
+      - run: cargo build --release --locked --manifest-path linker/tests/store-bench/Cargo.toml
+      - name: Compare small artifact stores on the runner filesystem
+        shell: bash
+        run: |
+          set -o pipefail
+          python linker/tests/store_bench.py replay linker/tests/store-bench/target/release/proverb-store-bench store-traces | tee store-results.json
+      - name: Report measured medians in the check annotations
+        shell: python
+        run: |
+          import json
+          from pathlib import Path
+          sample = json.loads(Path("store-results.json").read_text())
+          for backend, phases in sample["median_ms"].items():
+              times = ", ".join(f"{phase} {ms} ms" for phase, ms in phases.items())
+              print(f"::notice title={backend} storage timings::{times}")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: store-results-${{ matrix.os }}
+          path: store-results.json
 
   model:
     runs-on: ubuntu-latest
@@ -76,6 +235,12 @@ jobs:
         run: |
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Check linker proofs and regenerate the decoder oracle
+        working-directory: lean
+        run: |
+          lean --run ../linker/model/Placement.lean > "$RUNNER_TEMP/extent-pairs.txt"
+          diff ../linker/model/extent-pairs.txt "$RUNNER_TEMP/extent-pairs.txt"
+          lean ../linker/model/Relocation.lean
       - name: The model's litmus and random programs
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: lake build litmus && ./.lake/build/bin/litmus

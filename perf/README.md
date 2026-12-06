@@ -450,3 +450,7 @@ and +1.213% in elaboration instructions. The new lifetime proof uses 9.38
 million elaboration instructions. The baseline rejects that fixture.
 Small-core checking changes +0.015%. The artifact retains sources, binary
 hashes, verdicts and samples.
+
+## Development edit scenarios
+
+From the compiler workspace, run `cargo xtask bench --edits --proverb /absolute/path/to/proverb --record /path/to/history.jsonl`. Each record includes the compiler digest, repository revision, workload size, random seed, per-edit latency, recomputed counts and cache-hit worker time. Hit work can overlap across threads. Compare like configurations and take medians across multiple runs. Add `--verify-incremental` for a correctness run that also rebuilds source artifacts and native objects. CI archives that run as `edit-scenario-history`.

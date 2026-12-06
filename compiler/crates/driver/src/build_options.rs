@@ -10,6 +10,9 @@ Aliases: b = build, c = check, r = run.
   --profile dev|release       optimization profile (default: dev)
   --backend cranelift|llvm|c   Linux x86-64: dev uses Cranelift, release LLVM O3;
                               other hosts default to C
+  --verify-incremental        recheck source artifacts, core and partitioned native objects
+  --verify-codegen            verify development Cranelift IR (always on in release and CI)
+  --dev-linker system|auto    select development native linking (default: system)
   --emit <kind>               exe (default), obj, c, header, clif, or llvm-ir;
                               all except exe are libraries with no host launcher
   -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
@@ -119,6 +122,9 @@ pub struct Options {
     pub default_features: bool,
     pub test_build: bool,
     pub release: bool,
+    pub verify_incremental: bool,
+    pub verify_codegen: bool,
+    pub auto_dev_linker: bool,
     pub backend: Backend,
     pub emit: Emit,
     pub emit_given: bool,
@@ -167,6 +173,9 @@ impl Options {
             default_features: true,
             test_build: false,
             release: false,
+            verify_incremental: false,
+            verify_codegen: false,
+            auto_dev_linker: false,
             backend: Backend::C,
             emit: Emit::Exe,
             emit_given: false,
@@ -213,6 +222,15 @@ impl Options {
                         "little" => proverb_target::Endian::Little,
                         "big" => proverb_target::Endian::Big,
                         _ => return Err("--endian needs little or big".into()),
+                    };
+                }
+                "--verify-incremental" => result.verify_incremental = true,
+                "--verify-codegen" => result.verify_codegen = true,
+                "--dev-linker" => {
+                    result.auto_dev_linker = match value()? {
+                        "auto" => true,
+                        "system" => false,
+                        _ => return Err("--dev-linker needs system or auto".into()),
                     };
                 }
                 "--profile" => {

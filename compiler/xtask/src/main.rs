@@ -102,6 +102,13 @@ fn main() -> ExitCode {
         },
         Some("bench-backends") => backend_bench::launch(&root, &args[1..]),
         Some("bench-backends-run") => backend_bench::run(&root, &args[1..]),
+        Some("bench") if args.get(1).map(String::as_str) == Some("--edits") => {
+            Command::new("python3")
+                .arg(root.join("compiler/xtask/edit-scenarios/run.py"))
+                .args(&args[2..])
+                .status()
+                .is_ok_and(|status| status.success())
+        }
         Some("bench") => bench::launch(&root, &args[1..]),
         Some("bench-run") => bench::run(
             &root,

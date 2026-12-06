@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+blake3 = "1"
 proverb-target = { path = "../target_config" }
 proverb-erase = { path = "../erase" }
 proverb-codegen = { path = "../codegen" }
@@ -13,3 +14,4 @@ cranelift-frontend = "=0.138.0"
 cranelift-module = "=0.138.0"
 cranelift-object = "=0.138.0"
 cranelift-native = "=0.138.0"
+rayon = "1"

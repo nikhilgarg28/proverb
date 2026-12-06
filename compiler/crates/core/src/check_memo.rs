@@ -1,8 +1,11 @@
 //! Receipts for successful checks of runtime bodies in a prepared core program.
 use crate::intern::FxMap;
+use crate::source_fact_scope::Code;
 use crate::syntax::{FnDecl, Program, TypeParameter};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+pub const CACHE_REVISION: Option<&str> = option_env!("PROVERB_CHECK_REVISION");
 
 type Revision = [u8; 32];
 
@@ -44,12 +47,14 @@ impl CheckMemo {
         abstract_types: &[TypeParameter],
         discard_types: &[(String, bool)],
         shape_slots: &BTreeMap<String, Vec<String>>,
-        sources: &BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
+        sources: &crate::source_fact_scope::PreparedScopes<'_>,
     ) -> CheckPlan<'p> {
         let mut environment = blake3::Hasher::new();
         environment.update(&self.context);
         let Program {
-            logical_definitions,
+            // Admission checks the logical environment and all typed
+            // certificates before consulting runtime body receipts.
+            logical_definitions: _,
             generics,
             target,
             type_exports,
@@ -60,10 +65,11 @@ impl CheckMemo {
             scopes,
             statics,
         } = program;
+        let mut encoded = Vec::new();
         encode(
+            &mut encoded,
             &mut environment,
             &(
-                logical_definitions,
                 generics,
                 target,
                 type_exports,
@@ -86,7 +92,7 @@ impl CheckMemo {
         let signatures: Vec<_> = fns
             .iter()
             .map(|f| {
-                let revision = signature(f);
+                let revision = signature(f, &mut encoded);
                 plan.signatures.entry(&f.name).or_insert(revision);
                 revision
             })
@@ -94,11 +100,14 @@ impl CheckMemo {
         for (index, (f, signature)) in fns.iter().zip(signatures).enumerate() {
             let mut item = environment.clone();
             item.update(&signature);
-            encode(&mut item, &f.body);
+            encode(&mut encoded, &mut item, &f.body);
             // Successful checking of the erased body alone says nothing
             // about the additional lexical restrictions of a source overlay.
             if let Some((_, scope)) = sources.get(&index) {
-                encode(&mut item, scope);
+                encoded.clear();
+                scope_shape(&mut encoded, scope);
+                item.update(b"source scope shape v1");
+                item.update(&encoded);
             }
             let key = *item.finalize().as_bytes();
             plan.items.push(key);
@@ -154,9 +163,50 @@ impl CheckPlan<'_> {
     }
 }
 
+/// The checker has already validated that `code` erases to this exact body.
+/// Hash its control shape and scope IDs without encoding operands and
+/// statements again. Location IDs are only used to report failed checks.
+fn scope_shape(bytes: &mut Vec<u8>, code: &Code) {
+    match code {
+        Code::Leaf(_) => bytes.push(0),
+        Code::Block(children) => {
+            bytes.push(1);
+            bytes.extend_from_slice(&(children.len() as u64).to_le_bytes());
+            for child in children {
+                scope_shape(bytes, child);
+            }
+        }
+        Code::Ite(_, yes, no) => {
+            bytes.push(2);
+            scope_shape(bytes, yes);
+            scope_shape(bytes, no);
+        }
+        Code::Case(_, arms) | Code::CasePlace(_, _, arms) => {
+            bytes.push(3);
+            bytes.extend_from_slice(&(arms.len() as u64).to_le_bytes());
+            for arm in arms {
+                scope_shape(bytes, &arm.body);
+            }
+        }
+        Code::Loop(_, body) => {
+            bytes.push(4);
+            scope_shape(bytes, body);
+        }
+        Code::Scope(id, body) => {
+            bytes.push(5);
+            bytes.extend_from_slice(&id.to_le_bytes());
+            scope_shape(bytes, body);
+        }
+        Code::Located(_, body) => {
+            bytes.push(6);
+            scope_shape(bytes, body);
+        }
+    }
+}
+
 /// Hash the declaration fields used when constructing `decls::Sig`.
 /// Typed certificates are checked separately from the runtime memo.
-fn signature(f: &FnDecl) -> Revision {
+fn signature(f: &FnDecl, encoded: &mut Vec<u8>) -> Revision {
     let FnDecl {
         name,
         trusted,
@@ -177,6 +227,7 @@ fn signature(f: &FnDecl) -> Revision {
     } = f;
     let mut hash = blake3::Hasher::new();
     encode(
+        encoded,
         &mut hash,
         &(
             name,
@@ -192,6 +243,9 @@ fn signature(f: &FnDecl) -> Revision {
             gives,
             gives_p,
             typed_postcondition.is_some(),
+            typed_postcondition
+                .as_ref()
+                .is_some_and(|post| post.requirement.is_some()),
             lresults,
             ret_mode,
         ),
@@ -199,6 +253,10 @@ fn signature(f: &FnDecl) -> Revision {
     *hash.finalize().as_bytes()
 }
 
-fn encode(hash: &mut blake3::Hasher, input: &impl Serialize) {
-    serde_json::to_writer(hash, input).expect("core syntax is serializable");
+fn encode(bytes: &mut Vec<u8>, hash: &mut blake3::Hasher, input: &impl Serialize) {
+    // Preserve the existing byte stream while batching the encoder's many
+    // short writes into one hash update. Reuse the allocation across bodies.
+    bytes.clear();
+    serde_json::to_writer(&mut *bytes, input).expect("core syntax is serializable");
+    hash.update(bytes);
 }

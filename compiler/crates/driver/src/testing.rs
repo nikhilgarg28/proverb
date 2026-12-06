@@ -13,7 +13,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 #[path = "testing_artifacts.rs"]
-mod artifacts;
+pub(crate) mod artifacts;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{fmt::Write, fs, thread};
@@ -326,6 +326,8 @@ const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS
 \
   --manifest-path PATH          select a manifest
 \
+  --dev-linker system|auto      hosted test runners require the platform linker
+\
   --release                     use the release profile
 \
   --no-run | --no-fail-fast
@@ -365,6 +367,8 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             "--lib"
             | "--no-default-features"
             | "--workspace"
+            | "--verify-incremental"
+            | "--verify-codegen"
             | "--timings"
             | "--locked"
             | "--offline"
@@ -373,8 +377,8 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
                 build.push("--threads".into());
                 build.push(args.next().ok_or("--jobs needs a count")?.clone());
             }
-            "--bin" | "--manifest-path" | "--cfg" | "--profile" | "--features" | "-p"
-            | "--package" => {
+            "--bin" | "--manifest-path" | "--cfg" | "--profile" | "--features" | "--dev-linker"
+            | "-p" | "--package" => {
                 build.push(arg.clone());
                 build.push(
                     args.next()
@@ -625,7 +629,12 @@ fn check<'p>(
     timings: &mut Timings,
 ) -> Result<proverb_erase::Checked<'p>> {
     loaded
-        .checked(&loaded.program, options.threads, timings)
+        .checked(
+            &loaded.program,
+            options.threads,
+            options.verify_incremental,
+            timings,
+        )
         .map_err(|e| {
             loaded
                 .report_index_obligation(&e.message, options.json)
@@ -797,13 +806,25 @@ fn build(
 ) -> Result<(PathBuf, Vec<usize>)> {
     let artifacts = artifacts::TestArtifacts::new(loaded.cache.as_ref(), options.release);
     let native = proverb_backend_cranelift::NativeOptions {
+        skip_verifier: !options.verify_codegen
+            && !options.release
+            && std::env::var_os("CI").is_none(),
         optimize: options.release,
+        runtime: if cfg!(all(target_os = "linux", target_arch = "x86_64"))
+            && options.auto_dev_linker
+            && !options.release
+        {
+            proverb_backend_cranelift::Runtime::LinuxTest
+        } else {
+            proverb_backend_cranelift::Runtime::Hosted
+        },
         retain_ir: false,
     };
     let source_key = loaded.frontend_key.and_then(|key| {
         let mut hash = blake3::Hasher::new();
         hash.update(&key);
         hash.update(options.backend.name().as_bytes());
+        hash.update(&[u8::from(options.auto_dev_linker)]);
         if options.backend == Backend::Cranelift {
             hash.update(
                 proverb_backend_cranelift::object_context(&native)
@@ -813,7 +834,17 @@ fn build(
         }
         Some(*hash.finalize().as_bytes())
     });
-    if let Some(cached) = artifacts.reuse_runner(source_key, tests, scratch, timings)? {
+    let native_revision = if native.runtime == proverb_backend_cranelift::Runtime::LinuxTest
+        && options.backend == Backend::Cranelift
+    {
+        artifacts.native_runner_revision(source_key)
+    } else {
+        None
+    };
+    if !options.verify_incremental
+        && let Some(cached) =
+            artifacts.reuse_runner(native_revision, source_key, tests, scratch, timings)?
+    {
         return Ok(cached);
     }
     let ir = timings
@@ -852,11 +883,33 @@ fn build(
         })
         .map_err(backend_error)?;
     let launcher = format!("{REPORT_ABI}{LAUNCHER}");
-    let mut objects = vec![artifacts.compile("test-launcher", &launcher, scratch, timings)?];
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let native_launcher = (options.backend == Backend::Cranelift)
+        .then_some(include_bytes!(concat!(env!("OUT_DIR"), "/test-start.o")).as_slice());
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let native_launcher: Option<&[u8]> = None;
+    let mut objects = vec![if let Some(bytes) = native_launcher {
+        timings.reuse("test-launcher", 1, 0);
+        scratch.write("test-launcher.o", bytes)?
+    } else {
+        artifacts.compile("test-launcher", &launcher, scratch, timings)?
+    }];
     if options.backend == Backend::Cranelift {
-        objects.extend(cranelift_objects(
-            &prepared, &native, None, loaded, scratch, timings,
-        )?);
+        objects.extend(
+            cranelift_objects(
+                &prepared,
+                &native,
+                None,
+                loaded,
+                scratch,
+                crate::build::NativeReplay {
+                    verify: options.verify_incremental,
+                    keep_emitted: false,
+                },
+                timings,
+            )?
+            .paths,
+        );
         let entries: Vec<_> = tests
             .iter()
             .map(|&id| loaded.tests[id].bridge.as_str())
@@ -902,6 +955,29 @@ fn build(
         source.push_str("};\n");
         objects.push(artifacts.compile("test-table", &source, scratch, timings)?);
     }
+    if options.auto_dev_linker && !options.release && native_launcher.is_some() {
+        let executable = scratch.path.join("test-native");
+        if crate::build::try_dev_link(
+            Some("pv_test_start"),
+            crate::build::LinkInputs {
+                paths: &objects,
+                emitted: None,
+            },
+            &executable,
+            &executable,
+            loaded.cache.as_ref(),
+            options.verify_incremental,
+            timings,
+        )? {
+            timings.measure("test-artifact-write", || {
+                let stable = native_revision.filter(|revision| {
+                    artifacts.native_runner_revision(source_key).as_ref() == Some(revision)
+                });
+                artifacts.remember_native_runner(stable, &executable, tests);
+            });
+            return Ok((executable, tests.to_vec()));
+        }
+    }
     let executable = artifacts.link(&objects, source_key, tests, scratch, timings)?;
     Ok((executable, tests.to_vec()))
 }
@@ -916,11 +992,19 @@ typedef struct NumericReport {
 const LAUNCHER: &str = concat!(
     "#include <stdio.h>\n",
     "#include <stdlib.h>\n",
+    "#include <string.h>\n",
     r#"extern const size_t pv_test_count;
 extern NumericReport (*const pv_test_entries[])(void);
 int main(int argc, char **argv) {
-  if (argc != 3) return 2;
-  unsigned long index = strtoul(argv[1], NULL, 10);
+  if (argc != 4 || strlen(argv[3]) != 32) return 2;
+  const unsigned char *digit = (const unsigned char *)argv[1];
+  if (!*digit) return 2;
+  size_t index = 0;
+  while (*digit) {
+    unsigned int value = *digit++ - '0';
+    if (value > 9 || index > (SIZE_MAX - value) / 10) return 2;
+    index = index * 10 + value;
+  }
   if (index >= pv_test_count) return 2;
   NumericReport outcome = pv_test_entries[index]();
   unsigned char bytes[5];
@@ -937,9 +1021,10 @@ int main(int argc, char **argv) {
   } else return 2;
   FILE *out = fopen(argv[2], "wb");
   if (!out) return 2;
+  size_t prefix = fwrite(argv[3], 1, 32, out);
   size_t written = fwrite(bytes, 1, len, out);
   int closed = fclose(out);
-  return written == len && closed == 0 ? 0 : 2;
+  return prefix == 32 && written == len && closed == 0 ? 0 : 2;
 }
 "#,
 );
@@ -1020,6 +1105,15 @@ fn child(
     (timeout, nocapture): (Duration, bool),
     timings: &mut ChildTimings,
 ) -> Result<Option<TestFailure>> {
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(|e| {
+        Failure::new(
+            903,
+            format!("cannot generate test nonce: {e}"),
+            "Check OS random source availability.",
+        )
+    })?;
+    let nonce = format!("{:032x}", u128::from_be_bytes(random));
     let report = scratch.join(format!("result-{id}"));
     let stream = |stream| {
         if nocapture {
@@ -1036,6 +1130,7 @@ fn child(
     let mut child = Command::new(executable)
         .arg(selection.to_string())
         .arg(&report)
+        .arg(&nonce)
         .current_dir(directory)
         .stdin(Stdio::null())
         .stdout(out)
@@ -1050,41 +1145,30 @@ fn child(
         })?;
     timings.startup += start.elapsed();
     let execution = Instant::now();
-    let status = loop {
-        let since_spawn = execution.elapsed();
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                timings.execution += since_spawn;
-                return Err(Failure::new(
-                    903,
-                    format!(
-                        "cannot wait for test executable {}: {e}",
-                        executable.display()
-                    ),
-                    "Check whether the test process can be monitored.",
-                ));
-            }
-        }
-        if start.elapsed() >= timeout {
+    let waited =
+        wait_timeout::ChildExt::wait_timeout(&mut child, timeout.saturating_sub(start.elapsed()));
+    let status = match waited {
+        Ok(Some(status)) => status,
+        other => {
             let _ = child.kill();
             let _ = child.wait();
-            timings.execution += since_spawn;
-            return Ok(Some(TestFailure::Process("timeout".into())));
+            timings.execution += execution.elapsed();
+            return match other {
+                Err(e) => Err(Failure::io(executable, e)),
+                _ => Ok(Some(TestFailure::Process("timeout".into()))),
+            };
         }
-        thread::sleep(Duration::from_millis(5));
     };
     timings.execution += execution.elapsed();
     if !status.success() {
         return Ok(Some(TestFailure::Process(status.to_string())));
     }
     let mut frame = Vec::new();
-    let read = fs::File::open(report).and_then(|f| f.take(6).read_to_end(&mut frame));
+    let read = fs::File::open(report).and_then(|f| f.take(38).read_to_end(&mut frame));
     if read.is_err() {
         return Ok(decode_frame(&[]));
     }
-    Ok(decode_frame(&frame))
+    Ok(decode_frame(
+        frame.strip_prefix(nonce.as_bytes()).unwrap_or_default(),
+    ))
 }

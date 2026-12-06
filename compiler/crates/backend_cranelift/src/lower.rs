@@ -339,7 +339,7 @@ impl Lower<'_, '_> {
                         .collect(),
                     f.result,
                 ));
-                let r = self.reference(self.shared.functions[id].as_ref().unwrap());
+                let r = self.reference(self.shared.addresses[id].as_ref().unwrap());
                 Value {
                     ty,
                     value: self.b.ins().func_addr(types::I64, r),
@@ -413,14 +413,32 @@ impl Lower<'_, '_> {
         self.b.ins().symbol_value(types::I64, global)
     }
     fn abort(&mut self, message: usize) {
-        let addr = self.data_address(self.shared.messages[message].0, true);
-        let stderr = self.data_address(self.shared.stderr, false);
-        let stream = self
-            .b
-            .ins()
-            .load(types::I64, MemFlagsData::new(), stderr, 0);
-        self.raw_call(&self.shared.imports.fputs, &[addr, stream]);
-        self.raw_call(&self.shared.imports.abort, &[]);
+        match self.shared.abort {
+            super::Abort::Hosted {
+                fputs,
+                abort,
+                stderr,
+            } => {
+                let addr = self.data_address(self.shared.messages[message].0, true);
+                let stderr = self.data_address(*stderr, false);
+                let stream = self
+                    .b
+                    .ins()
+                    .load(types::I64, MemFlagsData::new(), stderr, 0);
+                self.raw_call(fputs, &[addr, stream]);
+                self.raw_call(abort, &[]);
+            }
+            super::Abort::Direct(abort) => {
+                let (literal, length) = self.shared.messages[message];
+                let addr = self.data_address(literal, true);
+                let length = self.b.ins().iconst(types::I64, length as i64);
+                self.raw_call(abort, &[addr, length]);
+            }
+            super::Abort::DiagnosticIndex(abort) => {
+                let index = self.b.ins().iconst(types::I32, message as i64);
+                self.raw_call(abort, &[index]);
+            }
+        }
         self.b.ins().trap(ir::TrapCode::user(1).unwrap());
     }
     fn require(&mut self, condition: ir::Value, message: usize) {

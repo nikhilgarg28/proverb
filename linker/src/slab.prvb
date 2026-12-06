@@ -1,0 +1,99 @@
+// Bitmap storage belongs to the caller. One bit represents one equal-size slot.
+// Exactly 'count' slots participate, including the partial last bitmap word.
+pub enum Claim {
+    Slot(usize),
+    Full,
+    Invalid,
+}
+
+fn capacity_ok(words: usize, count: usize) -> bool {
+    let full = count / 32usize;
+    full < words || (full == words && count % 32usize == 0usize)
+}
+
+pub fn claim(words: &mut [u32], count: usize) -> Claim {
+    let whole = count / 32usize;
+    if !capacity_ok(words.len(), count) {
+        return Claim::Invalid;
+    }
+    let mut w = 0usize;
+    while w < words.len() && w <= whole {
+        assert(w < words.len());
+        let old = words[w];
+        if old != 4294967295u32 {
+            let mut bit = 0u32;
+            let mut slot = w * 32usize;
+            while bit < 32u32 && slot < count {
+                assert(bit < 32u32);
+                let mask = 1u32 << bit;
+                if (old & mask) == 0u32 {
+                    assert(w < words.len());
+                    words[w] = old | mask;
+                    return Claim::Slot(slot);
+                }
+                bit = bit + 1u32;
+                slot = slot + 1usize;
+            }
+        }
+        w = w + 1usize;
+    }
+    Claim::Full
+}
+
+pub fn release(words: &mut [u32], count: usize, slot: usize) -> bool {
+    if slot >= count || !capacity_ok(words.len(), count) { return false; }
+    let w = slot / 32usize;
+    if w >= words.len() { return false; }
+    let mut mask = 1u32;
+    let mut remaining = slot % 32usize;
+    while remaining > 0usize {
+        mask = mask << 1u32;
+        remaining = remaining - 1usize;
+    }
+    assert(w < words.len());
+    let old = words[w];
+    if (old & mask) == 0u32 { return false; }
+    words[w] = old & !mask;
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn page_reuses_only_freed_slots() {
+        let mut words = [4294967295u32, 0u32];
+        match claim(&mut words[..], 33usize) {
+            Claim::Slot(n) => { assert(n == 32usize); }
+            _ => { assert(false); }
+        }
+        match claim(&mut words[..], 33usize) {
+            Claim::Full => {}
+            _ => { assert(false); }
+        }
+        assert(release(&mut words[..], 33usize, 31usize));
+        assert(!release(&mut words[..], 33usize, 31usize));
+        match claim(&mut words[..], 33usize) {
+            Claim::Slot(n) => { assert(n == 31usize); }
+            _ => { assert(false); }
+        }
+        assert(!release(&mut words[..], 33usize, 33usize));
+        assert(words[0] == 4294967295u32 && words[1] == 1u32);
+    }
+}
+
+// Host layout calls this for groups of at most one packing chunk.
+pub extern fn proverb_link_small_class(bytes: u32) -> u32 {
+    assert(bytes <= 4096u32);
+    let mut capacity = 16u32;
+    while capacity < bytes { capacity = capacity + capacity; }
+    capacity
+}
+
+// Both endpoints have already passed the host's checked arithmetic. This
+// decision is also used by the extent decoder when restoring an ELF layout.
+pub extern fn proverb_link_extent_fits(cursor: u32, start: u32, end: u32, limit: u32)
+    -> bool
+{
+    cursor <= start && start < end && end <= limit
+}

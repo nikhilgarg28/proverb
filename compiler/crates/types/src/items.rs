@@ -4,7 +4,7 @@
 //! name resolution found; then only read.
 
 use crate::codes;
-use crate::replay::{Reuse, Revisions, SourceCache};
+use crate::replay::{Reuse, Revisions, SourceCache, SourceKey};
 use crate::ty::{FastMap, IntTy, Interner, Kind, Std, Store, Ty};
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, LocalKind, Resolved, Vis};
@@ -1276,7 +1276,13 @@ pub(crate) fn collect_with_cache(
             short_heads: heads.clone(),
             ..Default::default()
         };
-        let cached = cache.map(|(cache, revisions)| (cache, revisions.signature_shard(start, end)));
+        let started = cache.map(|_| std::time::Instant::now());
+        let cached = cache.map(|(cache, revisions)| {
+            (
+                cache,
+                SourceKey::Graph(revisions.signature_shard(start, end)),
+            )
+        });
         if let Some((cache, key)) = cached
             && let Some(bytes) = cache.read("module-signatures", r, 0, key)
             && let Ok(mut previous) = postcard::from_bytes::<Sigs>(&bytes)
@@ -1285,7 +1291,7 @@ pub(crate) fn collect_with_cache(
             for index in start..end {
                 check_class_arguments(&mut previous, &Reader { resolved }, FileId(index as u32));
             }
-            return (previous, true);
+            return (previous, started.map(|t| t.elapsed()));
         }
         for (i, items) in items_of.iter().enumerate().skip(start).take(per) {
             collect_file(&mut sigs, resolved, &aliases, items, FileId(i as u32));
@@ -1299,7 +1305,7 @@ pub(crate) fn collect_with_cache(
         for index in start..end {
             check_class_arguments(&mut sigs, &Reader { resolved }, FileId(index as u32));
         }
-        (sigs, false)
+        (sigs, None)
     });
     let mut reuse = Reuse::default();
     let mut sigs = merge(

@@ -104,7 +104,9 @@ fn sample(
         let result = proverb_backend_cranelift::emit_prepared(
             &prepared,
             &proverb_backend_cranelift::NativeOptions {
+                skip_verifier: false,
                 optimize,
+                runtime: proverb_backend_cranelift::Runtime::Hosted,
                 retain_ir: false,
             },
         )?;

@@ -1,0 +1,100 @@
+"""Measure the repository's Proverb test workloads through the public CLI."""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import shutil
+import statistics
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def sample(proverb, manifest, policy, selection=()):
+    start = time.perf_counter_ns()
+    run = subprocess.run([proverb, "test", "--lib", "--dev-linker", policy, "--timings",
+                          "--manifest-path", manifest, *selection], check=True, text=True, capture_output=True)
+    elapsed_ms = (time.perf_counter_ns() - start) / 1e6
+    if selection:
+        succeeded = [line.removesuffix(" ... ok").rsplit("::", 1)[-1]
+                     for line in run.stdout.splitlines() if line.endswith(" ... ok")]
+        assert succeeded == list(selection), run.stdout
+    stages = {"wall_ms": elapsed_ms}
+    for name in ("test-link", "test-native-link", "test-children", "test-startup-work"):
+        match = re.search(rf"^\s*{name}\s+([\d.]+) ms", run.stderr, re.M)
+        if match:
+            stages[name] = float(match.group(1))
+    fallback = re.search(r"^dev linker fallback: (.*)$", run.stderr, re.M)
+    if fallback:
+        outcome = "system fallback: " + fallback[1]
+    elif re.search(r"^\s*test-executable\s+1 reused", run.stderr, re.M):
+        outcome = "cached runner"
+    elif re.search(r"^\s*test-native-link\s+[\d.]+ ms", run.stderr, re.M):
+        outcome = "native"
+    else:
+        outcome = "system path"
+    cache = manifest.parent / "target/proverb-cache"
+    storage = {
+        "linker_images": sum(path.stat().st_size for path in cache.glob("linked-v1/*/generation-*")),
+        "driver_test_artifacts": sum(path.stat().st_size for path in cache.glob("v1/*/test-artifacts/*")),
+    }
+    return stages, outcome, storage
+
+
+def run(args):
+    cases = [(ROOT / "linker", "region_edges"),
+             (ROOT / "examples/code-organization", "new_is_zero")]
+    policies = ("auto", "system") if args.compare_system else ("auto",)
+    for package, test_name in cases:
+        marker = f"    fn {test_name}() {{"
+        results = {policy: {mode: [] for mode in ("cold", "no_edit", "test_edit", "focused")}
+                   for policy in policies}
+        for i in range(args.samples):
+            order = policies if i % 2 == 0 else reversed(policies)
+            for policy in order:
+                measurements = results[policy]
+                with tempfile.TemporaryDirectory() as d:
+                    dest = Path(d)
+                    shutil.copytree(package / "src", dest / "src")
+                    manifest = dest / "Proverb.toml"
+                    shutil.copy(package / "Proverb.toml", manifest)
+                    measurements["cold"].append(sample(args.proverb, manifest, policy))
+                    measurements["no_edit"].append(sample(args.proverb, manifest, policy))
+                    lib = dest / "src/lib.prvb"
+                    source = lib.read_text()
+                    assert source.count(marker) == 1
+                    lib.write_text(source.replace(marker, marker + f"\n        assert({i}u32 == {i}u32);"))
+                    measurements["test_edit"].append(sample(args.proverb, manifest, policy))
+                    measurements["focused"].append(sample(args.proverb, manifest, policy, [test_name]))
+        for policy, measurements in results.items():
+            report(package, policy, measurements, args.samples)
+
+
+def report(package, policy, measurements, count):
+    medians = {}
+    outcomes = {}
+    storage = {}
+    for mode, samples in measurements.items():
+        rows = [times for times, _, _ in samples]
+        medians[mode] = {key: statistics.median(row[key] for row in rows if key in row)
+                         for key in sorted(set().union(*rows))}
+        outcomes[mode] = Counter(outcome for _, outcome, _ in samples)
+        storage[mode] = {
+            key: statistics.median(sizes[key] for _, _, sizes in samples)
+            for key in samples[0][2]
+        }
+    print(json.dumps({"package": package.name, "linker_policy": policy, "runs": count,
+                      "link_outcomes": outcomes, "median_ms": medians,
+                      "median_cache_bytes": storage}, indent=2))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("proverb")
+    parser.add_argument("--samples", type=int, default=9)
+    parser.add_argument("--compare-system", action="store_true",
+                        help="interleave the same package and edits with the default system linker")
+    run(parser.parse_args())

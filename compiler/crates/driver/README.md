@@ -30,6 +30,23 @@ signature. `--types` prints local types. `typecheck` retains the earlier
 name/type-only command. The developer commands `parse`, `resolve`, `elab`,
 `erase`, `emit-c`, `emit-header` and `explain` remain available.
 
+## Experimental development linker
+
+On Linux x86-64, `build --dev-linker auto` and `run --dev-linker auto` try
+the independently built `proverb-link` for eligible Cranelift executables.
+Set `PROVERB_LINK` to its executable or install it on PATH. Unsupported
+objects and absent tools use the normal host link command. A failing
+relocation audit stops publication. On the same target, `test --dev-linker
+auto` builds an eligible Cranelift test runner with a private abort and memory
+runtime. The driver can reuse a previously linked runner for the same code
+and a compatible test selection. Runtime imports outside the standalone
+subset go through the system linker. The default is `--dev-linker system`.
+See [the linker crate](../../../linker/README.md) for the supported input subset.
+
+For package builds, `--verify-incremental` recomputes source artifacts, core
+checking and partitioned Cranelift objects. It fails on a disagreement and
+preserves the published executable.
+
 ## Artifacts and profiles
 
 `build` defaults to `--emit exe`. Other artifacts (`obj`, `c`, `header`,
@@ -89,7 +106,9 @@ C compilation is explicitly zero. LLVM reports `codegen-llvm`, `llvm-verify`,
 setup, diagnostics and small gaps. Source programs with arithmetic scope
 metadata additionally report `source-proof-scopes`: core admission with source
 fact visibility enforced before erasure or specialization. Backend admission
-still rechecks the transformed program. Timing-report serialization and program
+still rechecks the transformed program. The `source-receipt-read`, `source-receipt-write`,
+`core-receipt-read` and `core-receipt-write` samples report the cost of loading
+and saving the local checker results around each admission pass. Timing-report serialization and program
 execution are excluded. `--threads N` selects workers, with 0 meaning all
 available cores. C compiler and linker processes use their default workers.
 For reproducible synthetic measurements with tool versions and repeated
