@@ -1,0 +1,16 @@
+{
+  "question": "Does deciding by cases still reject a goal that some case violates?",
+  "spec": [
+    "logic.hole.linear"
+  ],
+  "rfc": "0014",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "fn need(x: u32) needs(@(x == 7)) { }\nfn f(a: u32, b: u32)\n    needs(@(a <= 1), @(b <= 1), @(a != b))\n{\n    need(a);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "Do contradictory facts that share no atom with the goal prove it?",
+  "spec": [
+    "logic.hole",
+    "logic.hole.linear"
+  ],
+  "rfc": "0014",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "fn need(x: u32) needs(@(x + 1 <= 100)) { }\nfn f(x: u32, k: u32) needs(@(k < 2)) {\n    if k > 5 {\n        need(x);\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "question": "Does `linear` decide inequalities by cases when no single case is ruled out alone?",
+  "spec": [
+    "logic.hole.linear"
+  ],
+  "rfc": "0014",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "fn need(x: u32) needs(@(x == 7)) { }\nfn f(a: u32, b: u32, c: u32)\n    needs(@(a <= 1), @(b <= 1), @(c <= 1), @(a != b), @(b != c), @(a != c))\n{\n    need(a);\n}\n"
+  }
+}

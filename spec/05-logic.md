@@ -265,19 +265,33 @@ equality to apply. A narrower extent is written by opening a block.
 ## Holes
 
 r[logic.hole]
-`_` in a position that expects a proof asks the checker to find one. It
-tries exactly three things, in order, and nothing else: a fact already known
-at that point, up to evaluation; the procedure `compute`; the procedure
-`linear`.
+`_` in a position that expects a proof asks for one to be found before the
+core sees the program; the core receives the proof found and never searches
+([core.sound.kernel](13-core.md)). The search tries exactly three things, in
+order, and nothing else: a fact already known at that point, up to
+evaluation; the procedure `compute`; the procedure `linear`, given the facts
+relevant to what is to be proved ([logic.hole.linear](#holes)). The search
+may take a shorter route, but never finds a proof that these three would
+not. This is a proposed revision under RFC 0014.
 
 r[logic.hole.linear]
 `linear` decides linear arithmetic over `Int` and `Nat` with the
-propositional connectives, treating every other subterm as an atom. Facts
-that contradict each other prove anything.
+propositional connectives, treating every other subterm as an atom, within
+a fixed budget of steps; the size of a number does not count against it. It
+is given only the relevant facts: those with no atoms, and those connected
+to the goal's atoms through shared atoms, after the known equalities are
+applied. A goal with no atoms, such as `False`, is given every fact.
+Relevant facts that contradict each other prove anything. An inequality
+`x != y` and a natural subtraction are decided by cases. A failure reports a
+counterexample when one is found, or that the budget was reached. This is a
+proposed revision under RFC 0014.
 
 r[logic.hole.narrow]
 The list of procedures is closed. A hole never calls a lemma and never
-instantiates a quantifier. There is no procedure for sequences.
+instantiates a quantifier. A trait law is a lemma: a hole never applies
+one, and code uses a law by calling it ([gen.trait.laws](07-generics.md)).
+There is no procedure for sequences. This is a proposed revision under RFC
+0014.
 
 r[logic.hole.store]
 A found proof is a term that calls no procedure. It may be stored so that a

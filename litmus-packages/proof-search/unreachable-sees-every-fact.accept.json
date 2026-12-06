@@ -1,0 +1,13 @@
+{
+  "question": "Is a goal with no atoms, such as False, given every fact?",
+  "spec": [
+    "logic.hole",
+    "logic.hole.linear"
+  ],
+  "rfc": "0014",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "fn f(x: u32, k: u32) needs(@(k < 2)) {\n    if k > 5 {\n        unreachable(_)\n    }\n}\n"
+  }
+}
