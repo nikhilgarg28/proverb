@@ -1,0 +1,17 @@
+use std::logical::{Model as View, ModelOf};
+struct Flag { value: bool }
+struct Byte { value: u8 }
+impl View for Flag { type M = bool; logic fn model(s: Snap<Self>) -> M { s.value } }
+impl View for Byte { type M = Snap<u8>; logic fn model(s: Snap<Self>) -> M { s.value } }
+
+logic fn read<T: View>(s: Snap<T>) -> ModelOf<T> { <T as View>::model(s) }
+logic fn keep<T: View>(m: ModelOf<T>) -> ModelOf<T> { m }
+logic fn forward<T: View>(m: ModelOf<T>) -> ModelOf<T> { keep<T>(m) }
+
+fn main() -> u32 {
+    let flag = Flag { value: true };
+    let byte = Byte { value: 42u8 };
+    let flag_proof = prove(forward<Flag>(read<Flag>(snap!(flag))) === forward<Flag>(read<Flag>(snap!(flag))));
+    let byte_proof = prove(keep<Byte>(read<Byte>(snap!(byte))) === keep<Byte>(read<Byte>(snap!(byte))));
+    if flag.value && byte.value == 42u8 { 42 } else { 0 }
+}

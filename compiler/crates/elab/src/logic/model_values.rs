@@ -182,7 +182,10 @@ impl Context<'_> {
             seen: &mut Vec<proverb_resolve::ItemId>,
             component: bool,
         ) -> bool {
-            if component && cx.traits.has_declared_model(receiver) {
+            if component
+                && (cx.traits.has_declared_model(receiver)
+                    || cx.traits.model_bound(cx, receiver).is_some())
+            {
                 return true;
             }
             let (id, arguments) = match receiver {
@@ -218,7 +221,8 @@ impl Context<'_> {
             seen.pop();
             modeled
         }
-        self.traits.has_declared_models() && visit(self, receiver, &mut Vec::new(), false)
+        (self.traits.has_declared_models() || !self.witness_parameters.is_empty())
+            && visit(self, receiver, &mut Vec::new(), false)
     }
 
     pub(super) fn model_value_receiver(&self, expression: Node<'_>) -> Option<Receiver> {

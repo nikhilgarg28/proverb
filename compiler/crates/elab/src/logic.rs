@@ -1020,7 +1020,11 @@ impl<'a> Context<'a> {
                                 unsupported(a, "this logical type argument's model")
                             })?);
                         }
-                        if carriers.snapshot {
+                        if carriers.snapshot
+                            || required
+                                .iter()
+                                .any(|tr| self.traits.interfaces[tr].self_snapshot)
+                        {
                             actual.push(self.snapshot(&receiver).ok_or_else(|| {
                                 unsupported(a, "this logical type argument's snapshot")
                             })?);
@@ -2751,7 +2755,11 @@ fn signature<'s>(
             {
                 cx.bind_model(Receiver::Local(token.index()));
             }
-            if carriers.snapshot {
+            if carriers.snapshot
+                || trait_bounds
+                    .iter()
+                    .any(|tr| cx.traits.interfaces[tr].self_snapshot)
+            {
                 if f.owner.is_some() || f.trait_owner.is_some() {
                     return Err(unsupported(
                         generic,

@@ -2,6 +2,43 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn model_of_a_bound_parameter_uses_its_associated_type() {
+    let source = include_str!("model-bound-alias.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace(
+        "-> ModelOf<T> { <T as View>::model(s) }",
+        "-> Snap<T> { <T as View>::model(s) }",
+    );
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("<T as View>::model(s)"),
+        "{diagnostics}"
+    );
+
+    let structural = format!(
+        "{source}\nstruct Wrap<T> {{ field: T }}\n\nlogic fn same<T: View>(x: ModelOf<Wrap<T>>) -> ModelOf<Wrap<T>> {{ x }}"
+    );
+    let (_, diagnostics) = elaborate(&structural);
+    assert!(
+        diagnostics.contains("a structural model with a custom component model"),
+        "{diagnostics}"
+    );
+
+    let associated = include_str!("snapshot-bearing-trait-bound.prvb")
+        .replace(
+            "use std::logical::Model;",
+            "use std::logical::{Model, ModelOf};",
+        )
+        .replace("<B as Model>::M", "ModelOf<B>");
+    let (checked, diagnostics) = elaborate(&associated);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+}
+
+#[test]
 fn a_nested_mutable_payload_restores_each_enclosing_enum() {
     let source = include_str!("nested-mutable-payload.prvb");
     let (checked, diagnostics) = elaborate(source);

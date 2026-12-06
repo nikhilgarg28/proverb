@@ -461,7 +461,30 @@ private def customCaptureTests : List Test :=
     {name,rule := "types.logical.model.replace",accept := !replace,prog,
      run := if replace then none else some (.returned "42")}
 
-def tests : List Test := genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ customCaptureTests ++ [
+private def modelBoundProjection (assumeSnapshot : Bool) (extra := 0) : Program :=
+  let snapshot : LTerm := .bound 0
+  let witness := app carrierInterface snapshot
+  let input : LTerm := .bound (extra + 1)
+  let selected : LTerm := .bound (extra + 1)
+  let result := if assumeSnapshot then .bound (extra + 2) else carrier (extra + 2) selected
+  let body := converted (extra + 2) selected (.bound 0)
+  let formals := List.replicate extra (c "Nat")
+  let projection : ProofKernel.Definition := {
+    name := "observe_model",type := .pi (.sort 1) (.pi witness (formals.foldr .pi (.pi input result))),
+    value := .lam (.sort 1) (.lam witness (formals.foldr .lam (.lam input body))),opaqueBody := true}
+  {fns := [main], logicalDefinitions := [projection]}
+
+def generatedModelBoundProjection (seed : Nat) : Program × Bool :=
+  let assumeSnapshot := seed % 2 == 1
+  (modelBoundProjection assumeSnapshot (seed / 2 % 7), !assumeSnapshot)
+
+private def modelBoundTests : List Test := [
+  {name := "a model bound exposes its own associated model type", rule := "types.logical.model",
+   prog := modelBoundProjection false,accept := true,run := some (.returned "42")},
+  {name := "a model bound cannot assume its model is the snapshot type", rule := "types.logical.model",
+   prog := modelBoundProjection true,accept := false}]
+
+def tests : List Test := modelBoundTests ++ genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ customCaptureTests ++ [
   {name := "logical equivalence may relate distinct values",rule := "logic.eq.equiv",
     accept := true,prog := coarseRelation false,run := some (.returned "42")},
   {name := "logical equivalence cannot substitute for identity",rule := "logic.eq.equiv",

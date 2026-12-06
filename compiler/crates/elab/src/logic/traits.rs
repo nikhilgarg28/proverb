@@ -1936,6 +1936,18 @@ impl Traits {
         self.declared_model_implementation(receiver).is_some()
     }
 
+    pub(super) fn model_bound(
+        &self,
+        cx: &Context<'_>,
+        receiver: &Receiver,
+    ) -> Option<(ItemId, usize)> {
+        let trait_id = self.standard_model?;
+        cx.witness_parameters
+            .iter()
+            .find(|(bound_receiver, bound, _)| bound_receiver == receiver && *bound == trait_id)
+            .map(|(_, _, position)| (trait_id, *position))
+    }
+
     pub(super) fn declared_model_member(
         &self,
         cx: &Context<'_>,
@@ -1943,6 +1955,26 @@ impl Traits {
         member: &str,
         at: Node<'_>,
     ) -> Result<Option<Term>> {
+        let member_index = |interface: &Interface| {
+            interface
+                .members
+                .iter()
+                .position(|m| m.name == member)
+                .ok_or_else(|| unsupported(at, "this member of the standard Model interface"))
+        };
+        if let Some((trait_id, position)) = self.model_bound(cx, receiver) {
+            let interface = &self.interfaces[&trait_id];
+            let inputs = interface
+                .inputs_at(cx, receiver)
+                .ok_or_else(|| unsupported(at, "this Model bound's receiver snapshot"))?;
+            return Ok(Some(projection(
+                &interface.members_at(&inputs),
+                member_index(interface)?,
+                Term::Bound {
+                    index: (cx.parameters.len() - 1 - position) as u32,
+                },
+            )));
+        }
         let Some(implementation) = self.declared_model_implementation(receiver) else {
             if self.model_declarations.iter().any(|(candidate, i)| {
                 candidate.matches(
@@ -1959,11 +1991,7 @@ impl Traits {
             return Ok(None);
         };
         let interface = &self.interfaces[&implementation.trait_id];
-        let index = interface
-            .members
-            .iter()
-            .position(|m| m.name == member)
-            .ok_or_else(|| unsupported(at, "this member of the standard Model interface"))?;
+        let index = member_index(interface)?;
         let arguments = self.implementation_arguments(cx, implementation, receiver, at)?;
         Ok(Some(
             self.member_value(&implementation.members[index], &arguments),
@@ -2244,7 +2272,14 @@ impl Traits {
                 && let proverb_types::Kind::Param(i) = checked.sigs.interner.global_kind(b.receiver)
                 && let Some(g) = f.generics.get(i as usize)
             {
-                let _ = cx.bind_witness(Receiver::Local(g.decl), b.interface, node);
+                let receiver = Receiver::Local(g.decl);
+                if f.logic
+                    && self.interfaces[&b.interface].self_snapshot
+                    && cx.snapshot(&receiver).is_none()
+                {
+                    cx.bind_snapshot(receiver.clone());
+                }
+                let _ = cx.bind_witness(receiver, b.interface, node);
             }
         }
         let mut deps = BTreeSet::new();

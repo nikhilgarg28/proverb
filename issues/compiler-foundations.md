@@ -1629,3 +1629,12 @@ explicitly discard the unused replacement. The source checker rejects a
 stale proof and an overlapping parent write, and names the binding in the
 pattern. Guarded nested aliases and mixed nested patterns that replace a
 parent still need work.
+
+Pure logical code now resolves `ModelOf<T>` through the declared `T: Model`
+bound. The generic function receives the bound's snapshot type and checked
+witness even if its surface signature only names the model type. A generic
+caller can forward that model to another logical function. Conditional
+implementations can use the alias for a bound's associated type. A proof
+cannot substitute the raw snapshot type or compose an aggregate model out of
+raw fields that have declared models. Public capture of abstract runtime
+places and structural composition still need implementation.
