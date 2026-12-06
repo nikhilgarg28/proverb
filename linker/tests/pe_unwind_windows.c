@@ -14,12 +14,12 @@ int wmain(int argc, wchar_t **argv) {
     IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
     if (dir.Size != 2 * sizeof(RUNTIME_FUNCTION)) return 3;
     RUNTIME_FUNCTION *rows = (RUNTIME_FUNCTION *)(uintptr_t)(base + dir.VirtualAddress);
-    const unsigned slots[] = {5, 1};  // sub rsp, 40 and sub rsp, 8
+    const unsigned slots[] = {5, 17};  // sub rsp, 40 and sub rsp, 136
     for (unsigned i = 0; i < 2; ++i) {
-        DWORD64 stack[16] = {0};
+        DWORD64 stack[32] = {0};
         stack[slots[i]] = base + nt->OptionalHeader.AddressOfEntryPoint;
         CONTEXT registers = {0};
-        registers.Rip = base + rows[i].BeginAddress + 4;
+        registers.Rip = base + rows[i].BeginAddress + (i == 0 ? 4 : 7);
         registers.Rsp = (DWORD64)(uintptr_t)stack;
         PVOID handler = NULL;
         DWORD64 frame = 0;

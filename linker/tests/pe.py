@@ -88,16 +88,17 @@ call second
 add $40,%rsp
 ret
 first_end:
-second: sub $8,%rsp
+second: sub $136,%rsp
 mov slot@PLT(%rip),%rax
 mov (%rax),%eax
-add $8,%rsp
+add $136,%rsp
 ret
 second_end:
 .section .xdata,"a"
 .balign 4
 .globl small,large
-small: .byte 1,4,1,0,4,2,0,0
+small: .byte 1,7,2,0,7,1,17,0
+.space 4
 large: .byte 1,4,1,0,4,0x42,0,0
 """)
     table = assemble("table", """.section .pdata,"a"
@@ -137,7 +138,10 @@ slot: .quad datum
                     return contents[rva-origin:rva-origin+size]
             raise AssertionError("unmapped unwind RVA")
         assert length == 24
-        return [(begin - entry_rva, end - entry_rva, at(info, 8))
+        def unwind(info):
+            slots = at(info, 4)[2]
+            return at(info, 4 + 4*((slots+1)//2))
+        return [(begin - entry_rva, end - entry_rva, unwind(info))
                 for begin, end, info in struct.iter_unpack("<III", at(base, length))]
     def base_relocations(exe):
         content = exe.read_bytes()
@@ -180,13 +184,27 @@ slot: .quad datum
     count, = struct.unpack_from("<H", valid_frame, 2)
     xdata = next(20+40*i for i in range(count) if valid_frame[20+40*i:26+40*i] == b".xdata")
     at, = struct.unpack_from("<I", valid_frame, xdata + 20)
-    for offset, change in ((0, 9), (1, 127), (2, 250), (4, 6), (5, 15)):
+    for offset, change in ((0, 9), (1, 127), (2, 250), (4, 8), (5, 15), (5, 0x11), (5, 0x21), (6, 0)):
         damaged = bytearray(valid_frame)
         damaged[at + offset] = change
         frame.write_bytes(damaged)
         rejected = subprocess.run([*args, frame, table, pointers, target], capture_output=True)
         assert rejected.returncode == 2 and image.read_bytes() == good
+    # Exercise the unscaled 32-bit encoding with the same effective size.
+    # Its two operand slots count toward CountOfCodes and require padding.
+    alternate = bytearray(valid_frame)
+    alternate[at:at+12] = bytes([1, 7, 3, 0, 7, 0x11, 136, 0, 0, 0, 0, 0])
+    frame.write_bytes(alternate)
+    run(*args, frame, table, pointers, target)
+    run(lld, "-flavor", "link", "/entry:entry", "/subsystem:console", "/nodefaultlib",
+        "/dynamicbase", f"/out:{reference}", frame, table, pointers, target)
+    assert exception_rows(image) == exception_rows(reference)
+    alternate[at+6] = 137
+    frame.write_bytes(alternate)
+    assert subprocess.run([*args, frame, table, pointers, target], capture_output=True).returncode == 2
     frame.write_bytes(valid_frame)
+    run(*args, frame, table, pointers, target)
+    assert image.read_bytes() == good
     # Duplicate the first row's three relocation targets.
     for i in range(3):
         raw[reloc+(i+3)*10+4:reloc+(i+3)*10+8] = raw[reloc+i*10+4:reloc+i*10+8]

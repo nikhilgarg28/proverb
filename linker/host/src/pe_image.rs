@@ -419,16 +419,32 @@ fn order_unwind(
             return Err("truncated unwind code array or prolog outside function".into());
         }
         let mut last = prolog;
-        for code in record[4..4 + slots * 2].as_chunks::<2>().0 {
-            let opcode = code[1] & 15;
-            let reg = code[1] >> 4;
-            if code[0] > last
-                || code[0] == 0
-                || !(opcode == 2 || opcode == 0 && matches!(reg, 3 | 5 | 6 | 7 | 12..=15))
-            {
-                return Err("unsupported or out-of-order AMD64 unwind operation".into());
+        let mut codes = record[4..4 + slots * 2].chunks_exact(2);
+        while let Some(code) = codes.next() {
+            if code[0] > last || code[0] == 0 {
+                return Err("out-of-order AMD64 unwind operation".into());
             }
             last = code[0];
+            let info = code[1] >> 4;
+            match (code[1] & 15, info) {
+                (0, 3 | 5 | 6 | 7 | 12..=15) | (2, _) => (),
+                // ALLOC_LARGE operands occupy additional two-byte slots.
+                // They are immediates, so their bytes carry no prolog offset.
+                (1, form @ (0 | 1)) => {
+                    let low = codes.next().ok_or("missing ALLOC_LARGE size")?;
+                    let low = u32::from(u16::from_le_bytes([low[0], low[1]]));
+                    let size = if form == 0 {
+                        low * 8
+                    } else {
+                        let high = codes.next().ok_or("truncated ALLOC_LARGE size")?;
+                        low | u32::from(u16::from_le_bytes([high[0], high[1]])) << 16
+                    };
+                    if size == 0 || size % 8 != 0 {
+                        return Err("invalid ALLOC_LARGE size".into());
+                    }
+                }
+                _ => return Err("unsupported AMD64 unwind operation".into()),
+            }
         }
         rows.push((start, end, info));
     }

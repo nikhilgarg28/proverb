@@ -264,3 +264,7 @@ The driver keeps the last four distinct published input revisions for each sourc
 All 49 warm/clean edit scenarios agreed on the 32-module workload. Replaying the captured traces across the five candidate stores found two misses among 1,093 entries after a body edit and all hits in the reset trace. In three separate Linux release-driver runs the medians were 70.98 ms cold, 21.33 ms unchanged and 62.97 ms after a body edit. The 2.95× ratio still exceeds the 1.25× goal. Individual body edits ranged from 53.6 to 119.5 ms, so these runs do not establish a latency improvement.
 
 The macOS 15 CI replay measured 1.98 ms cold, 0.62 ms unchanged and 1.27 ms for a body edit with LMDB. The corresponding packed-segment medians were 5.53, 1.50 and 1.57 ms. The first Windows build exposed a missing native dependency in the LMDB binding. Its lock initialization references InitializeSecurityDescriptor and SetSecurityDescriptorDacl. The benchmark now links Advapi32 on Windows.
+
+## Large Windows stack frames
+
+The COFF reader accepts both AMD64 ALLOC_LARGE encodings. The verifier consumes the immediate operand slots separately from prolog instructions and rejects missing, zero and misaligned sizes. Differential tests compare the complete unwind record against lld-link for both encodings. The executable sent to native Windows CI has a 40-byte caller and a 136-byte callee. The runtime test checks the recovered stack and return address from each frame. Frame-pointer records and exception handlers remain outside this subset.
