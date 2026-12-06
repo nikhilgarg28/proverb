@@ -536,10 +536,12 @@ abstract type wherever the current model still identifies that value,
 including after a move, copy or assignment. Its private certificate
 quantifies over the snapshot carrier and a distinct entry snapshot for each
 argument of the requested type. A saved snapshot keeps its identity after
-a write. A fresh abstract value from an opaque call or loop join still
-needs its own snapshot evidence. Capturing a whole `Packet<T>` while `T` is
-abstract and carrying snapshot evidence through public runtime contracts
-and logical members still require implementation.
+a write. Constructed records and known enum constructors can combine
+abstract entry snapshots with concrete field snapshots. Their field types,
+nominal declaration and variant come from the structural representation.
+An opaque enum variant or fresh abstract payload still needs capture
+evidence. Public runtime contracts and logical member telescopes do
+not yet carry that evidence.
 
 ### Declared proposition proofs
 

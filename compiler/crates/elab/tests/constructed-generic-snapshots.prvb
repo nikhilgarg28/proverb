@@ -1,0 +1,77 @@
+struct Row<T> { item: T, code: u8 }
+enum Packet<T> { Read(Row<T>), Write(Row<T>), Empty }
+
+logic fn item<T>(row: Snap<Row<T>>) -> Snap<T> { row.item }
+logic fn code<T>(row: Snap<Row<T>>) -> Snap<u8> { row.code }
+logic fn is_read<T>(packet: Snap<Packet<T>>) -> bool {
+    match packet {
+        Packet::Read(_) => true,
+        _ => false,
+    }
+}
+logic fn payload<T>(packet: Snap<Packet<T>>, fallback: Snap<T>) -> Snap<T> {
+    match packet {
+        Packet::Read(row) => row.item,
+        Packet::Write(row) => row.item,
+        Packet::Empty => fallback,
+    }
+}
+
+fn inspect<T: Copy>(first: T, second: T, byte: u8) -> T {
+    let original = snap!(first);
+    let replacement = snap!(second);
+    let expected_code = snap!(byte);
+    let row = Row { item: first, code: byte };
+    let row_image = snap!(row);
+    prove(snap!(row.item) === original);
+    prove(item<T>(row_image) === original) by unfold!(item<T>(row_image));
+    prove(code<T>(row_image) === expected_code) by unfold!(code<T>(row_image));
+    let mut packet = Packet::Read(row);
+    let read_image = snap!(packet);
+    prove(is_read<T>(read_image) === true) by unfold!(is_read<T>(read_image));
+    prove(payload<T>(read_image, replacement) === original)
+        by unfold!(payload<T>(read_image, replacement));
+    packet = Packet::Write(Row { item: second, code: 0u8 });
+    let write_image = snap!(packet);
+    prove(is_read<T>(write_image) === false) by unfold!(is_read<T>(write_image));
+    prove(payload<T>(write_image, original) === replacement)
+        by unfold!(payload<T>(write_image, original));
+    let empty: Packet<T> = Packet::Empty;
+    let empty_image = snap!(empty);
+    prove(payload<T>(empty_image, original) === original)
+        by unfold!(payload<T>(empty_image, original));
+    first
+}
+
+enum Boxed<T: ?Discard> { Value(T), Empty }
+
+logic fn full<T: ?Discard>(image: Snap<Boxed<T>>) -> bool {
+    match image {
+        Boxed::Value(_) => true,
+        Boxed::Empty => false,
+    }
+}
+
+fn wrap<T: ?Discard>(value: T) -> Boxed<T> {
+    let boxed = Boxed::Value(value);
+    let image = snap!(boxed);
+    prove(full<T>(image) === true) by unfold!(full<T>(image));
+    boxed
+}
+
+#[derive(!Discard)]
+struct Ticket { seat: u32 }
+
+fn main() -> u32 {
+    let result = inspect(42u8, 7u8, 255u8);
+    let flag = inspect(true, false, 0u8);
+    let ticket = wrap(Ticket { seat: 42 });
+    let seat = match ticket {
+        Boxed::Value(value) => {
+            let Ticket { seat } = value;
+            seat
+        },
+        Boxed::Empty => 0,
+    };
+    if flag && result == 42u8 { seat } else { 0 }
+}

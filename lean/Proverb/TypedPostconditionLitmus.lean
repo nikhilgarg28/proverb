@@ -701,7 +701,66 @@ private def abstractEntrySnapshotTests : List Test :=
       accept := false,prog := {genericFns := [checked false [[0,0]]]}}
   ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ [
+private def constructedAbstractSnapshotTests : List Test :=
+  let parameter := Ty.param "T"
+  let row := Ty.apply "SnapshotRow" [parameter] []
+  let packet := Ty.apply "SnapshotPacket" [parameter] []
+  let parameters : List TypeParameter := [{name := "T",copy := true}]
+  let declarations : Program := {
+    genericStructs := [{parameters,definition := {name := "SnapshotRow",fields := [("item",parameter)]}}]
+    genericEnums := [{parameters,definition := {
+      name := "SnapshotPacket",variants := [("Read",[row]),("Write",[row]),("Empty",[])]}}]}
+  match do
+    let carrier : LTerm := .bound 2
+    let snapshots := [("T",carrier)]
+    let rowType ← RuntimeModel.snapshotTypeIn declarations snapshots row
+    let packetType ← RuntimeModel.snapshotTypeIn declarations snapshots packet
+    let (rowMarker,rowTail) := RuntimeModel.marker {name := "SnapshotRow",arguments := [carrier]}
+    let (packetMarker,packetTail) := RuntimeModel.marker {name := "SnapshotPacket",arguments := [carrier]}
+    let variants := [[rowType],[rowType],[]]
+    let construct (variant : Nat) (field : LTerm) : Except String LTerm := do
+      let payload ← RuntimeModel.productValue [carrier] rowMarker [field] rowTail
+      let payload ← EnumModel.payloadValue variants variant [payload]
+      RuntimeModel.productValue [EnumModel.payloadType variants] packetMarker [payload] packetTail
+    let original ← construct 0 (.bound 1)
+    let other ← construct 0 (.bound 0)
+    let otherTag ← construct 1 (.bound 1)
+    let proof (expected : LTerm) :=
+      let assertion : LTerm := .letE
+        (apps (.constant "Eq" [1]) [packetType,original,expected])
+        (apps (.constant "Eq.refl" [1]) [packetType,original]) (c "True.intro")
+      let domains : List LTerm := [.sort 1,.bound 0,.bound 1,.sort 1,.bound 0,.bound 1]
+      domains.foldr ProofKernel.Term.lam assertion
+    return (proof original,proof other,proof otherTag) with
+  | .error reason => panic! reason
+  | .ok (valid,wrongField,wrongTag) =>
+    let inspect (proof : LTerm) : GenericFnDecl := {
+      parameters
+      definition := {
+        name := "inspect_packet",ret := .unit
+        params := [{name := "x",mode := .shr,ty := parameter},{name := "y",mode := .shr,ty := parameter}]
+        body := some (blk [
+          letv "row" row (.construct row [("item",cp "x")]),
+          letv "packet" packet (.variant packet "Read" [mv "row"]),
+          .drop (.loc "packet"), .ret .unit []])
+        typedPostcondition := some {
+          models := [parameter],entrySnapshotGroups := [[0,1]],proof
+          condition := .lam (.sort 1) (.lam (.bound 0) (.lam (.bound 1) (.lam (.constant "PUnit" [1]) (c "True"))))}}}
+    let main := mainFn u32 [
+      letv "x" u32 (.use (.nat 42)), letv "y" u32 (.use (.nat 7)),
+      letv "unit" .unit (.instance (.function "inspect_packet" [u32] []) [.shr (.loc "x"),.shr (.loc "y")] [] []),
+      .ret (.nat 42) []]
+    [
+      {name := "a constructed generic snapshot retains its nested payload",rule := "logic.capture",
+        accept := true,run := some (.returned "42"),
+        prog := {declarations with genericFns := [inspect valid],fns := [main]}},
+      {name := "a constructed generic snapshot rejects a different entry payload",rule := "logic.capture",
+        accept := false,prog := {declarations with genericFns := [inspect wrongField]}},
+      {name := "a constructed generic snapshot rejects a different tag",rule := "logic.capture",
+        accept := false,prog := {declarations with genericFns := [inspect wrongTag]}}
+    ]
+
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ constructedAbstractSnapshotTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

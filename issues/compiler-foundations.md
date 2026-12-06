@@ -1461,3 +1461,11 @@ saved logical value. The body proof still rejects equating the replacement
 with the old value without evidence. A fresh opaque call result has no
 entry snapshot to reuse. Core continues to check the same private
 certificate representation through both compilation profiles.
+
+Structural snapshot capture now handles constructed generic records and
+known enum constructors over abstract entry values. A field projection can
+recover the original entry value by ordinary computation. The snapshot
+retains the aggregate's declaration, snapshot type arguments, active tag
+and bounded concrete fields. The source case includes a packet carrying
+a linear ticket and rejects the wrong payload or variant. An opaque
+generic enum or a payload from an opaque call still needs capture evidence.

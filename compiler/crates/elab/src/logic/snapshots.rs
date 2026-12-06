@@ -13,6 +13,37 @@ enum SnapshotSource {
     Runtime(Receiver),
 }
 
+struct SnapshotScope {
+    models: runtime_model::Models,
+    snapshots: runtime_model::Models,
+    receivers: crate::HashMap<String, Receiver>,
+}
+
+fn has_abstract_payload(ty: &Ty) -> bool {
+    match ty {
+        Ty::Param(_) => true,
+        Ty::Apply(_, arguments, _) => arguments.iter().any(has_abstract_payload),
+        _ => false,
+    }
+}
+
+fn requested_snapshot_parameters(
+    receiver: &Receiver,
+    requested: &mut std::collections::BTreeSet<u32>,
+) {
+    match receiver {
+        Receiver::Local(declaration) => {
+            requested.insert(*declaration);
+        }
+        Receiver::Applied(_, arguments) => {
+            for argument in arguments {
+                requested_snapshot_parameters(argument, requested);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn product_pair(value: &Term) -> Option<(&Term, &Term)> {
     let (head, fields) = search::spine(value);
     let [_, _, first, second] = fields.as_slice() else {
@@ -346,28 +377,68 @@ impl Context<'_> {
             SnapshotSource::Runtime(receiver) => receiver,
         };
         if matches!(receiver, Receiver::Local(_)) {
-            // Moves and copies retain the exact symbolic value of the
-            // operand. A fresh result or join binder has no entry snapshot.
-            if let Term::Bound { index } = self.expr(place)?
-                && let Some(entry) = self.parameters.len().checked_sub(index as usize + 1)
-                && let Some((source, snapshot)) = self.entry_snapshot_values.get(&entry)
-                && source == &receiver
-            {
-                return Ok(Term::Bound {
-                    index: (self.parameters.len() - 1 - snapshot) as u32,
-                });
-            }
-            return Err(unsupported(
-                place,
-                "a snapshot of an abstract value without entry evidence",
-            ));
+            let value = self.expr(place)?;
+            return self.entry_snapshot(place, &receiver, value);
         }
-        let ty = self
-            .traits
-            .snapshot_receiver_type(&receiver)
+        if let Some(ty) = self.traits.snapshot_receiver_type(&receiver) {
+            let value = self.expr(place)?;
+            return self.snapshot_value(place, &ty, value, None);
+        }
+        let (ty, scope) = self
+            .scoped_snapshot(&receiver)
             .ok_or_else(|| unsupported(place, "a snapshot of this place type"))?;
         let value = self.expr(place)?;
-        self.snapshot_value(place, &ty, value)
+        self.snapshot_value(place, &ty, value, Some(&scope))
+    }
+
+    fn scoped_snapshot(&self, receiver: &Receiver) -> Option<(Ty, SnapshotScope)> {
+        let available = self.snapshot_carriers();
+        let (ty, snapshots) = self.traits.snapshot_inputs(receiver, &available)?;
+        // Assign the same type-parameter keys to both representations. The
+        // raw models and snapshots may be different types.
+        let mut models = runtime_model::Models::new();
+        let mut receivers = crate::HashMap::default();
+        for (index, (receiver, _)) in available.into_iter().enumerate() {
+            let name = format!("$model{index}");
+            models.insert(name.clone(), self.model(&receiver)?);
+            receivers.insert(name, receiver);
+        }
+        Some((
+            ty,
+            SnapshotScope {
+                models,
+                snapshots,
+                receivers,
+            },
+        ))
+    }
+
+    fn entry_snapshot(
+        &mut self,
+        place: Node<'_>,
+        receiver: &Receiver,
+        value: Term,
+    ) -> Result<Term> {
+        // Structural computation can expose an entry value inside a known
+        // record. Equality facts about a model do not establish its origin.
+        let value = if matches!(value, Term::Bound { .. }) {
+            value
+        } else {
+            self.comparison_form(&value).unwrap_or(value)
+        };
+        if let Term::Bound { index } = value
+            && let Some(entry) = self.parameters.len().checked_sub(index as usize + 1)
+            && let Some((source, snapshot)) = self.entry_snapshot_values.get(&entry)
+            && source == receiver
+        {
+            return Ok(Term::Bound {
+                index: (self.parameters.len() - 1 - snapshot) as u32,
+            });
+        }
+        Err(unsupported(
+            place,
+            "a snapshot of an abstract value without entry evidence",
+        ))
     }
 
     pub(super) fn bind_entry_snapshots(
@@ -385,10 +456,9 @@ impl Context<'_> {
         any_descendant(body, &mut |node| {
             if node.kind() == K::SnapExpr
                 && let Ok(place) = one(node)
-                && let Ok(SnapshotSource::Runtime(Receiver::Local(declaration))) =
-                    self.snapshot_source(place)
+                && let Ok(SnapshotSource::Runtime(receiver)) = self.snapshot_source(place)
             {
-                requested.insert(declaration);
+                requested_snapshot_parameters(&receiver, &mut requested);
             }
             false
         });
@@ -443,19 +513,35 @@ impl Context<'_> {
         Ok(())
     }
 
-    fn snapshot_value(&mut self, place: Node<'_>, ty: &Ty, value: Term) -> Result<Term> {
+    fn snapshot_value(
+        &mut self,
+        place: Node<'_>,
+        ty: &Ty,
+        value: Term,
+        scope: Option<&SnapshotScope>,
+    ) -> Result<Term> {
         let (width, signed) = match ty {
             Ty::Bool | Ty::Unit => return Ok(value),
             Ty::Int(width) => (*width, false),
             Ty::SInt(width) => (*width, true),
             Ty::TargetInt(width @ (32 | 64), signed) => (*width, *signed),
+            Ty::Param(name) => {
+                let receiver = scope
+                    .and_then(|scope| scope.receivers.get(name))
+                    .ok_or_else(|| unsupported(place, "this abstract snapshot type"))?;
+                return self.entry_snapshot(place, receiver, value);
+            }
             Ty::Named(_) | Ty::Apply(_, _, _) => {
-                if let Ok((shape, variants)) =
-                    runtime_model::enum_snapshot(&self.traits.model_program, ty)
-                {
-                    return self.enum_snapshot(place, ty, &shape, &variants, value);
+                let scope = scope.filter(|_| has_abstract_payload(ty));
+                let program = &self.traits.model_program;
+                let snapshot = match scope {
+                    Some(scope) => runtime_model::enum_snapshot_in(program, &scope.snapshots, ty),
+                    None => runtime_model::enum_snapshot(program, ty),
+                };
+                if let Ok((shape, variants)) = snapshot {
+                    return self.enum_snapshot(place, ty, (&shape, &variants), value, scope);
                 }
-                return self.record_snapshot(place, ty, value);
+                return self.record_snapshot(place, ty, value, scope);
             }
             _ => return Err(unsupported(place, "a snapshot of this place type")),
         };
@@ -498,9 +584,9 @@ impl Context<'_> {
         &mut self,
         place: Node<'_>,
         ty: &Ty,
-        shape: &runtime_model::EnumShape,
-        variants: &[Vec<Term>],
+        (shape, variants): (&runtime_model::EnumShape, &[Vec<Term>]),
         value: Term,
+        scope: Option<&SnapshotScope>,
     ) -> Result<Term> {
         let diagnostic = || unsupported(place, "a snapshot capture of this enum type");
         let payload = runtime_model::enum_payload_type(variants).map_err(|_| diagnostic())?;
@@ -535,9 +621,14 @@ impl Context<'_> {
                 .1
                 .iter()
                 .zip(fields)
-                .map(|(ty, field)| self.snapshot_value(place, ty, field.clone()))
+                .map(|(ty, field)| self.snapshot_value(place, ty, field.clone(), scope))
                 .collect::<Result<Vec<_>>>()?;
             pack(variant, &values, 0)?
+        } else if scope.is_some() {
+            return Err(unsupported(
+                place,
+                "an abstract enum snapshot without a known constructor",
+            ));
         } else if let Some(guarded) =
             self.guarded_enum_snapshot(place, ty, &snapshot, &value, &pack)
         {
@@ -599,7 +690,7 @@ impl Context<'_> {
                         .iter()
                         .zip(arguments)
                         .map(|(ty, field)| {
-                            self.snapshot_value(place, ty, traits::shifted(&field, 1, 0))
+                            self.snapshot_value(place, ty, traits::shifted(&field, 1, 0), None)
                         })
                         .collect::<Result<Vec<_>>>()?;
                     let captured = pack(variant, &values, depth)?;
@@ -694,6 +785,7 @@ impl Context<'_> {
                             Term::Bound {
                                 index: depth - index as u32,
                             },
+                            None,
                         )
                     })
                     .collect::<Result<Vec<_>>>()?;
@@ -710,19 +802,30 @@ impl Context<'_> {
         }))
     }
 
-    fn record_snapshot(&mut self, place: Node<'_>, ty: &Ty, value: Term) -> Result<Term> {
+    fn record_snapshot(
+        &mut self,
+        place: Node<'_>,
+        ty: &Ty,
+        value: Term,
+        scope: Option<&SnapshotScope>,
+    ) -> Result<Term> {
         let program = &self.traits.model_program;
         let diagnostic = || unsupported(place, "a snapshot capture of this aggregate type");
-        let (snapshot, types) =
-            runtime_model::struct_snapshot(program, ty).map_err(|_| diagnostic())?;
-        let (model, fields) = runtime_model::struct_model(program, &Default::default(), ty)
-            .map_err(|_| diagnostic())?;
+        let snapshot = match scope {
+            Some(scope) => runtime_model::struct_snapshot_in(program, &scope.snapshots, ty),
+            None => runtime_model::struct_snapshot(program, ty),
+        };
+        let (snapshot, types) = snapshot.map_err(|_| diagnostic())?;
+        let empty = Default::default();
+        let models = scope.map_or(&empty, |scope| &scope.models);
+        let (model, fields) =
+            runtime_model::struct_model(program, models, ty).map_err(|_| diagnostic())?;
         let (model_tail, _) = runtime_model::marker(&model.origin).map_err(|_| diagnostic())?;
         let mut values = Vec::with_capacity(fields.len());
         for (index, (_, field_ty)) in snapshot.fields.iter().enumerate() {
             let field = runtime_model::project(&fields, &model_tail, value.clone(), index)
                 .map_err(|_| diagnostic())?;
-            values.push(self.snapshot_value(place, field_ty, field)?);
+            values.push(self.snapshot_value(place, field_ty, field, scope)?);
         }
         let (tail_type, tail) =
             runtime_model::marker(&snapshot.origin).map_err(|_| diagnostic())?;

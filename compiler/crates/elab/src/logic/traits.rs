@@ -379,7 +379,7 @@ impl Traits {
         self.snapshot_in(receiver, &[])
     }
 
-    fn snapshot_inputs(
+    pub(super) fn snapshot_inputs(
         &self,
         receiver: &Receiver,
         available: &[(Receiver, Term)],

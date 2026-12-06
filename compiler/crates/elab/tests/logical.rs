@@ -321,6 +321,57 @@ fn abstract_entry_snapshots_follow_the_selected_value() {
 }
 
 #[test]
+fn constructed_generic_snapshots_preserve_payloads_and_tags() {
+    let source = include_str!("constructed-generic-snapshots.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong_payload = source.replace(
+        "prove(item<T>(row_image) === original)",
+        "prove(item<T>(row_image) === replacement)",
+    );
+    let (_, diagnostics) = elaborate(&wrong_payload);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+
+    let wrong_tag = source.replace(
+        "let mut packet = Packet::Read(row);",
+        "let mut packet = Packet::Write(row);",
+    );
+    let (_, diagnostics) = elaborate(&wrong_tag);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+
+#[test]
+fn constructed_generic_snapshots_require_evidence_for_the_current_payload() {
+    let (_, diagnostics) = elaborate(
+        "struct Row<T> { item: T }
+         fn relay<T>(x: T) -> T { x }
+         fn capture<T>(x: T) {
+             let returned = relay(x);
+             let row = Row { item: returned };
+             let image = snap!(row);
+         }",
+    );
+    assert!(
+        diagnostics.contains("a snapshot of an abstract value without entry evidence"),
+        "{diagnostics}"
+    );
+    let (_, diagnostics) = elaborate(
+        "enum Packet<T> { Read(T), Empty }
+         fn relay<T>(p: Packet<T>) -> Packet<T> { p }
+         fn capture<T>(x: T) {
+             let opaque = relay(Packet::Read(x));
+             let image = snap!(opaque);
+         }",
+    );
+    assert!(
+        diagnostics.contains("an abstract enum snapshot without a known constructor"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn concrete_parameter_ranges_are_available_in_typed_bodies() {
     let source = include_str!("scalar-entry-snapshot.prvb");
     let resolved = resolve(PackageSource::from_example(source));
