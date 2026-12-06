@@ -1087,3 +1087,17 @@ still supplies its complete guarantee at release.
 The generic ticket fixture now includes an empty variant, a match-shaped
 requirement on the accessor, a checked unreachable arm, and a caller
 forwarding that requirement. Calling it on the empty variant rejects.
+
+An exclusive enum accessor can take owned arguments alongside its parent
+and replace that parent before yielding a unary payload. The caller tests
+the mutable argument in second position. It writes through the returned
+place, releases the hold and reads the new contents. The Core predicate
+uses each argument's entry model in declaration order. Promising that
+the final field still equals the owned input rejects. After storing Full(next),
+the two-variant client rules out Empty by projecting the Boolean tag from
+the constructor equation. Lean and Rust check the transport proof. The client
+uses a !Discard ticket, explicitly consumes the old empty enum under the entry
+requirement, and consumes the original ticket after replacing it through the
+yielded place. Calling the accessor on a full enum rejects. Proving
+the stronger yield equation relating the reconstructed payload to next
+remains open.

@@ -381,7 +381,8 @@ impl Derivation<'_> {
                 ..
             }) = locals.get(name)
         {
-            let [formal] = self.function_params else {
+            let mut borrowed = self.function_params.iter().filter(|p| p.mode != Mode::Val);
+            let (Some(formal), None) = (borrowed.next(), borrowed.next()) else {
                 return Err("typed exclusive return requires one mutable parent".into());
             };
             if formal.name != parent.as_ref() || formal.mode != Mode::Mut {

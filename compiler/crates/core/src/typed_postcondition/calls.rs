@@ -169,30 +169,44 @@ impl Derivation<'_> {
         trace: Option<&mut plan::Trace>,
     ) -> Result<Transition> {
         contract_shape(callee)?;
-        let ([formal], [crate::Arg::Mut(Place::Loc(parent))]) = (callee.params.as_slice(), args)
-        else {
-            return Err("typed exclusive accessor requires one mutable parent".into());
-        };
-        let entry = locals
-            .get(parent)
-            .ok_or("typed exclusive accessor: missing parent")?;
-        if formal.mode != Mode::Mut || formal.ty != entry.ty || locals.contains_key(alias) {
-            return Err("typed exclusive accessor: invalid parent or alias".into());
+        if callee.params.len() != args.len() || locals.contains_key(alias) {
+            return Err("typed exclusive accessor: wrong arity or duplicate alias".into());
         }
-        let entry = entry
-            .value
-            .clone()
-            .ok_or("typed exclusive accessor: unavailable parent")?;
+        let mut parent = None;
+        let mut entries = Vec::with_capacity(args.len());
+        for (formal, actual) in callee.params.iter().zip(args) {
+            let value = match (formal.mode, actual) {
+                (Mode::Mut, crate::Arg::Mut(Place::Loc(name))) if parent.is_none() => {
+                    let slot = locals
+                        .get(name)
+                        .ok_or("typed exclusive accessor: missing parent")?;
+                    if slot.ty != formal.ty {
+                        return Err("typed exclusive accessor: wrong parent type".into());
+                    }
+                    let value = slot
+                        .value
+                        .clone()
+                        .ok_or("typed exclusive accessor: unavailable parent")?;
+                    parent = Some((name, value.clone()));
+                    value
+                }
+                (Mode::Val, crate::Arg::Val(op)) => self.value(locals, op)?,
+                _ => return Err(
+                    "typed exclusive accessor requires a unique mutable local and owned arguments"
+                        .into(),
+                ),
+            };
+            entries.push(value);
+        }
+        let (parent, entry) =
+            parent.ok_or("typed exclusive accessor requires one mutable parent")?;
         let contract = callee
             .typed_postcondition
             .as_ref()
             .ok_or("typed exclusive accessor requires a contract")?;
-        let requirement = self.declarations.requirement(
-            &self.models,
-            &self.evidence,
-            contract,
-            std::slice::from_ref(&entry),
-        )?;
+        let requirement =
+            self.declarations
+                .requirement(&self.models, &self.evidence, contract, &entries)?;
         let predicate =
             self.declarations
                 .apply(&self.models, &self.evidence, contract, &contract.condition)?;
@@ -212,7 +226,8 @@ impl Derivation<'_> {
             supplied.push(arg.as_ref());
             head = r#fn;
         }
-        let arity = supplied.len() + contract.models.len() + contract.evidence.len() + 4;
+        let arity =
+            supplied.len() + contract.models.len() + contract.evidence.len() + entries.len() + 3;
         if let Some(early) = yield_predicate(head, arity) {
             let mut images = Vec::with_capacity(arity);
             images.extend(supplied.into_iter().rev().cloned());
@@ -228,7 +243,10 @@ impl Derivation<'_> {
                 )?);
             }
             let initial = shift(&entry, 0)?;
-            images.extend([initial.clone(), initial, yielded.clone(), yielded.clone()]);
+            for value in &entries {
+                images.push(shift(value, 0)?);
+            }
+            images.extend([initial, yielded.clone(), yielded.clone()]);
             let fact = join::substitute(&images, &early)?;
             binders.push((control::Origin::CallGuarantee, fact));
         }
@@ -237,7 +255,7 @@ impl Derivation<'_> {
             Local {
                 origin: LocalOrigin::Accessor(Box::new(PendingRelease {
                     parent: parent.clone(),
-                    predicate: shift(&app(predicate, entry), 0)?,
+                    predicate: shift(&entries.into_iter().fold(predicate, app), 0)?,
                     yielded: yielded.clone(),
                 })),
                 ty: callee.ret.clone(),

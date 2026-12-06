@@ -1462,7 +1462,7 @@ impl<'a> Lw<'a> {
             .into_iter()
             .chain(f.params.iter().map(|p| p.mode));
         if f.ret_mode == Mode::Mut {
-            return modes.eq([Mode::Mut]);
+            return modes.filter(|mode| *mode != Mode::Val).eq([Mode::Mut]);
         }
         modes.clone().all(|m| m != Mode::Mut) && modes.filter(|m| *m == Mode::Shr).count() == 1
     }
@@ -1477,18 +1477,34 @@ impl<'a> Lw<'a> {
         };
         match expr.kind() {
             K::Block => {
-                let mut statements = expr.children().filter(|n| !n.is_token());
-                let stmt = statements
-                    .next()
-                    .filter(|s| s.kind() == K::ExprStmt)
-                    .ok_or_else(unsupported)?;
-                let value = first_expr(stmt).ok_or_else(unsupported)?;
-                if statements.next().is_some()
-                    || (stmt.child(K::Semi).is_some() && value.kind() != K::ReturnExpr)
-                {
+                let mut statements = expr.children().filter(|n| !n.is_token()).peekable();
+                let mut stmt = statements.next().ok_or_else(unsupported)?;
+                let has_prefix = statements.peek().is_some();
+                if has_prefix {
+                    self.open();
+                }
+                while statements.peek().is_some() {
+                    if self.checked.sigs.fns[self.current.0 as usize].ret_mode != Mode::Mut
+                        || !self.statement(stmt)?
+                    {
+                        return Err(unsupported());
+                    }
+                    stmt = statements.next().expect("peeked statement");
+                }
+                if stmt.kind() != K::ExprStmt {
                     return Err(unsupported());
                 }
-                self.projection_body(value, at)
+                let value = first_expr(stmt).ok_or_else(unsupported)?;
+                if stmt.child(K::Semi).is_some() && value.kind() != K::ReturnExpr {
+                    return Err(unsupported());
+                }
+                let tail = self.projection_body(value, at)?;
+                if has_prefix {
+                    self.emit(tail);
+                    Ok(self.close(true))
+                } else {
+                    Ok(tail)
+                }
             }
             K::RefExpr | K::ParenExpr | K::ReturnExpr => {
                 self.projection_body(first_expr(expr).ok_or_else(unsupported)?, at)
@@ -4439,10 +4455,7 @@ impl<'a> Lw<'a> {
             // first
             let plain = self.tys.plain(lty);
             let borrowed = self.borrowed.contains(&x) || self.alias_of(&x).is_some();
-            let abstract_drop = borrowed
-                && !plain
-                && matches!(self.tys.kind(lty), Kind::Param(_))
-                && self.can_discard(lty, l)?;
+            let abstract_drop = borrowed && !plain && self.can_discard(lty, l)?;
             if borrowed && !plain && !abstract_drop {
                 return Err(ny(
                     e.span(),

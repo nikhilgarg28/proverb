@@ -1471,9 +1471,15 @@ private def unaryProjectionArms : Arms → Bool
   | .cons _ names body rest =>
     names.length ≤ 1 && payloadReturn names body && unaryProjectionArms rest
 
+private def projectionPrefix : Stmt → Bool
+  | .skip | .var .. | .drop .. | .end_ .. | .assign .. => true
+  | .seq a b => projectionPrefix a && projectionPrefix b
+  | _ => false
+
 private def exclusiveProjection (parent : String) : Stmt → Bool
   | .casePlace .mut (.loc p) arms => p == parent && unaryProjectionArms arms
-  | .seq s .skip | .seq .skip s => exclusiveProjection parent s
+  | .seq s .skip => exclusiveProjection parent s
+  | .seq a b => projectionPrefix a && exclusiveProjection parent b
   | _ => false
 
 /-- A function definition (core.syntax.functions). -/
@@ -1487,8 +1493,10 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) 
   | none => pure ()
   | some body => do
       let direct := match f.retMode, f.params with
-        | .mut, [param] => param.mode == .mut && exclusiveProjection param.name body &&
-            f.givesP.isEmpty && f.gives.isEmpty && f.needs.isEmpty
+        | .mut, params => match params.filter (·.mode != .val) with
+          | [param] => param.mode == .mut && exclusiveProjection param.name body &&
+              f.givesP.isEmpty && f.gives.isEmpty && f.needs.isEmpty
+          | _ => false
         | .shr, params => directProjection body && params.all (·.mode != .mut)
         | _, _ => false
       if f.retMode != .val && !(direct && !f.ret.isUnsized &&

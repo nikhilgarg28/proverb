@@ -2052,3 +2052,8 @@ fn mutable_payload_accessor_can_replace_a_linear_ticket() {
 fn mutable_accessor_yield_fact_is_available_before_the_write() {
     assert_source_returns_42(include_str!("../../elab/tests/mutable-accessor-yield.prvb"));
 }
+
+#[test]
+fn accessor_replaces_parent_with_owned_input_before_yielding() {
+    assert_source_returns_42(include_str!("../../elab/tests/accessor-owned-input.prvb"));
+}

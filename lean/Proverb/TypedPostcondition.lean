@@ -332,25 +332,32 @@ private def yieldPredicate : Nat → LTerm → Option LTerm
 private def exclusiveCall (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence)
     (types : Types) (locals : Locals) (alias : String) (f : FnDecl) (args : List Arg) :
     Except String (PendingRelease × LTerm × Option LTerm × Option LTerm) := do
-  let [formal] := f.params | throw "typed exclusive accessor requires one parent"
-  let [.mut (.loc parent)] := args | throw "typed exclusive accessor requires a mutable local"
+  unless f.params.length == args.length do throw "typed exclusive accessor: wrong argument count"
   let some contract := f.typedPostcondition | throw "typed exclusive accessor requires a contract"
-  unless representedContract f && f.retMode == .mut && formal.mode == .mut &&
-      types.lookup parent == some formal.ty && (types.lookup alias).isNone do
-    throw "invalid exclusive accessor signature or parent"
-  let entry ← value locals (.copy (.loc parent)) p models types
+  unless representedContract f && f.retMode == .mut && (types.lookup alias).isNone do
+    throw "invalid exclusive accessor signature or alias"
+  let positions ← (f.params.zip args).filterMapM fun (formal,actual) => do
+    match formal.mode,actual with
+    | .mut,.mut (.loc x) =>
+      unless types.lookup x == some formal.ty do throw "typed exclusive accessor: wrong parent type"
+      return some x
+    | .val,.val _ => return none
+    | _,_ => throw "typed exclusive accessor requires an owned argument or a mutable local"
+  let [parent] := positions | throw "typed exclusive accessor requires one mutable parent"
+  let entries ← args.mapM fun arg => do value locals (← entryOperand arg) p models types
+  let parentEntry ← value locals (.copy (.loc parent)) p models types
   let predicate ← applyEvidence p context models evidence contract contract.condition
-  let required ← requirementAt p context models evidence contract [entry]
+  let required ← requirementAt p context models evidence contract entries
   let rec supplied (args : List LTerm) : LTerm → LTerm × List LTerm
     | .app fn arg => supplied (arg::args) fn
     | t => (t,args)
   let (head,closed) := supplied [] contract.condition
-  let early ← (yieldPredicate (closed.length + contract.models.length + contract.evidence.length + 4) head).mapM fun term => do
+  let early ← (yieldPredicate (closed.length + contract.models.length + contract.evidence.length + entries.length + 3) head).mapM fun term => do
     let ms ← contract.models.mapM (modelType p models)
     let es ← contract.evidence.mapM (LogicalWitness.selected p context models evidence)
-    let inputs := (ms ++ es ++ [entry,entry]).map (shift 1)
+    let inputs := (ms ++ es ++ entries ++ [parentEntry]).map (shift 1)
     RuntimeModel.substitute (closed ++ inputs ++ [.bound 0,.bound 0]) term
-  return (⟨parent, shift 1 (.app predicate entry), .bound 0⟩, ← modelType p models f.ret, required, early)
+  return (⟨parent, shift 1 (entries.foldl .app predicate), .bound 0⟩, ← modelType p models f.ret, required, early)
 
 private structure HoldModels where
   pending : List (String × PendingRelease) := []
@@ -781,7 +788,8 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
         let (r,domain,required,early) ← exclusiveCall p context s.models s.evidence s.types s.symbols alias f args
         discard <| s.capture r.parent
         let binder : PlanBinder := ⟨.callResult path alias f.ret,domain⟩
-        let state := (s.enter binder).assign r.parent none
+        let consumed ← (← args.mapM entryOperand).foldlM (consumeOperand p) s
+        let state := (consumed.enter binder).assign r.parent none
         let state := {state with
           pending := (alias,r)::state.pending
           readable := alias::state.readable

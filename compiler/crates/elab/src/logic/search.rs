@@ -111,6 +111,61 @@ fn discriminate(left_true: bool, proof: Term) -> Term {
     )
 }
 
+/// Expose a Boolean discriminator through first projections of two constructed
+/// pairs. Transport the observed tag along the original equation, so the
+/// kernel independently checks every projection and the contradiction.
+fn distinct_pair_tags(ty: &Term, left: &Term, right: &Term, proof: &Term) -> Option<Term> {
+    fn observe(left: &Term, right: &Term, value: Term) -> Option<(bool, Term)> {
+        if let (Some(a), Some(b)) = (truth(left), truth(right)) {
+            return (a != b).then_some((a, value));
+        }
+        let (head, args) = spine(left);
+        let (other, fields) = spine(right);
+        let (Term::Constant { name, levels }, [domain, family, first, _], [_, _, next, _]) =
+            (head, args.as_slice(), fields.as_slice())
+        else {
+            return None;
+        };
+        if name != "PSigma.mk" || other != head {
+            return None;
+        }
+        let projected = apps(
+            cu("PSigma.fst", levels.clone()),
+            [shifted(domain, 2, 0), shifted(family, 2, 0), value],
+        );
+        observe(first, next, projected)
+    }
+    let (tag, observed) = observe(left, right, Term::Bound { index: 1 })?;
+    let literal = c(if tag { "Bool.true" } else { "Bool.false" });
+    let motive = lam(
+        ty.clone(),
+        lam(
+            apps(
+                cu("Eq", vec![1]),
+                [
+                    shifted(ty, 1, 0),
+                    shifted(left, 1, 0),
+                    Term::Bound { index: 0 },
+                ],
+            ),
+            bool_eq(literal.clone(), observed),
+        ),
+    );
+    let same_tag = apps(cu("Eq.refl", vec![1]), [c("Bool"), literal]);
+    let unequal = apps(
+        cu("Eq.rec", vec![0, 1]),
+        [
+            ty.clone(),
+            left.clone(),
+            motive,
+            same_tag,
+            right.clone(),
+            proof.clone(),
+        ],
+    );
+    Some(discriminate(tag, unequal))
+}
+
 /// Prove x <= x + d by induction, then specialize d to y - x. For closed
 /// numerals the kernel checks x + (y - x) = y by computation. The proof has
 /// the same shape for every numerical gap.
@@ -499,9 +554,17 @@ impl Context<'_> {
             if let (Term::Constant { name, levels }, [ty, left, right]) = (head, args.as_slice())
                 && name == "Eq"
                 && levels == &[1]
-                && **ty == c("Bool")
             {
-                equations.push(((*left).clone(), (*right).clone(), proof.clone()));
+                if **ty == c("Bool") {
+                    equations.push(((*left).clone(), (*right).clone(), proof.clone()));
+                } else if let Some(impossible) = distinct_pair_tags(ty, left, right, proof)
+                    && let Some(answer) = self.convert(
+                        apps(cu("False.elim", vec![0]), [goal.clone(), impossible]),
+                        goal,
+                    )
+                {
+                    return Some(answer);
+                }
             }
         }
         for (left, right, proof) in &equations {

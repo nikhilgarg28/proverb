@@ -3582,6 +3582,17 @@ impl<'p> Worker<'p> {
                     _ => false,
                 }
             }
+            fn projection_prefix(s: &Stmt) -> bool {
+                match s {
+                    Stmt::Skip
+                    | Stmt::Var(..)
+                    | Stmt::Drop(..)
+                    | Stmt::End(..)
+                    | Stmt::Assign(..) => true,
+                    Stmt::Block(statements) => statements.iter().all(projection_prefix),
+                    _ => false,
+                }
+            }
             fn exclusive_projection(body: &Stmt, parent: &str) -> bool {
                 match body {
                     Stmt::CasePlace(
@@ -3595,17 +3606,18 @@ impl<'p> Worker<'p> {
                             })
                     }
                     Stmt::Block(stmts) => {
-                        let mut code = stmts.iter().filter(|s| !matches!(s, Stmt::Skip));
-                        code.next().is_some_and(|s| exclusive_projection(s, parent))
-                            && code.next().is_none()
+                        let mut code = stmts.iter().rev().filter(|s| !matches!(s, Stmt::Skip));
+                        code.next()
+                            .is_some_and(|last| exclusive_projection(last, parent))
+                            && code.all(projection_prefix)
                     }
                     _ => false,
                 }
             }
             let direct = match (sig.ret_mode, f.params.as_slice()) {
-                (Mode::Mut, [p]) => {
-                    p.mode == Mode::Mut
-                        && exclusive_projection(body, &p.name)
+                (Mode::Mut, params) => {
+                    let mut borrowed = params.iter().filter(|p| p.mode != Mode::Val);
+                    matches!((borrowed.next(), borrowed.next()), (Some(p), None) if p.mode == Mode::Mut && exclusive_projection(body, &p.name))
                         && f.gives_p.is_empty()
                         && f.gives.is_empty()
                         && f.needs.is_empty()

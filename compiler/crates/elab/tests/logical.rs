@@ -6323,3 +6323,18 @@ fn mutable_accessor_yield_proofs_require_a_current_field_and_a_public_guarantee(
     let (_, diagnostics) = elaborate(&reordered);
     assert!(diagnostics.is_empty(), "{diagnostics}");
 }
+
+#[test]
+fn accessor_with_an_owned_input_must_prove_its_release_contract() {
+    let source = include_str!("accessor-owned-input.prvb");
+    for changed in [
+        source.replace("Full(final(out))", "Full(next)"),
+        source.replace(
+            "let mut p: Slot<Ticket> = Slot::Empty;",
+            "let mut p = Slot::Full(Ticket { code: 3u32 });",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&changed);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}
