@@ -121,6 +121,10 @@ def returnedPayload : IO Unit := do
   let program : Program := {
     enums := [{name := "Packet", variants := [("Pair",[u32,u32]),("Single",[u32])]}],
     fns := [selector] }
+  unless (checkProgram program).isOk do throw (IO.userError s!"invalid shared payload return: {repr (checkProgram program)}")
+  let owned := { selector with params := [⟨"input", .val, .named "Packet"⟩] }
+  if (checkProgram { program with fns := [owned] }).isOk then
+    throw (IO.userError "returned a payload of a by-value parameter")
   for (tag,fields,index) in [("Pair", [Val.int 42,.int 42], 1), ("Single", [.int 42], 0)] do
     let packet := Val.enum tag fields
     let root := StorageAddress.root 0 (.loc "outer")

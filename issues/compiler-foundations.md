@@ -919,3 +919,14 @@ returned address. Substituting the first field for the second fails the test.
 This exercises execution of a hand-written body. Static admission still
 requires tying the returned alias to its shared parameter, discharging the
 remaining arm holds, and checking the guarantee on that selected place.
+
+Shared accessor bodies may now select a payload from a flat exhaustive
+borrowed enum match and return its address. The Lean and Rust Core checkers
+require the selected alias and its sibling holds to come from the shared
+parameter. They retire the frame's payload aliases before the ordinary
+return check verifies remaining ownership and permission obligations. A
+by-value parameter cannot supply the returned address. The surface fixture
+exercises both constructors and reads through the resulting places. The
+current source path covers concrete accessors whose arms each return a
+bound payload. Generic dispatch, proof-requiring empty arms and typed
+postconditions on place returns remain open for get/get_err.

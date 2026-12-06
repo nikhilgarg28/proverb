@@ -1491,6 +1491,7 @@ impl<'a> Lw<'a> {
             K::RefExpr | K::ParenExpr | K::ReturnExpr => {
                 self.shared_projection_body(first_expr(expr).ok_or_else(unsupported)?, at)
             }
+            K::MatchExpr => self.shared_payload_projection(expr),
             K::IfExpr => {
                 let (test, yes, Some(no)) = expr.conditional_parts().ok_or_else(unsupported)?
                 else {

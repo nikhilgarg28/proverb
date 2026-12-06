@@ -2195,6 +2195,29 @@ impl<'a, 'p> Cx<'a, 'p> {
         if self.sig.ret_mode != Mode::Shr {
             return Err("a shared accessor result is required".into());
         }
+        if let IPlace::Loc(alias) = place
+            && let Some(hold) = s.hold_of(alias).filter(|h| h.payload.is_some())
+        {
+            let [(IPlace::Loc(parent), Mode::Shr)] = hold.keeps.as_slice() else {
+                return Err("payload return requires a shared parameter".into());
+            };
+            if self.param_mode(*parent) != Some(Mode::Shr)
+                || !s
+                    .holds
+                    .iter()
+                    .all(|h| h.payload.is_some() && h.mode == Mode::Shr && h.keeps == hold.keeps)
+            {
+                return Err("payload return requires sibling holds of one shared parameter".into());
+            }
+            let ty = self.place_ty(s, place)?;
+            let FC::Whole(value) = self.read_fc(s, place)? else {
+                return Err("the returned payload is not whole".into());
+            };
+            for sibling in std::mem::take(&mut s.holds) {
+                s.remove_local(sibling.name);
+            }
+            return self.finish_return(s, value, ty, gives);
+        }
         if self
             .lists
             .local_root(place)
@@ -3498,6 +3521,8 @@ impl<'p> Worker<'p> {
             fn direct_projection(body: &Stmt) -> bool {
                 match body {
                     Stmt::ReturnPlace(..) => true,
+                    Stmt::CasePlace(CaseAccess::ShareBound, crate::Place::Loc(_), arms) =>
+                        arms.iter().all(|arm| matches!(&arm.body, Stmt::ReturnPlace(crate::Place::Loc(name), _) if arm.binds.contains(name))),
                     Stmt::Ite(_, yes, no) => direct_projection(yes) && direct_projection(no),
                     Stmt::CaseE(_, arms) => matches!(arms.as_slice(), [yes, no] if
                         yes.variant == "true" && no.variant == "false" &&

@@ -568,7 +568,24 @@ private def elementSelectorProgram (index bound : Nat) : Program := {
     .holdCall "element" "select" [.shr (.loc "values"), .val (.nat index)] [] [],
     letv "read" u32 (.use (cp "element")), .release "element", .ret (mv "read") [] ]] }
 
+private def payloadSelectorProgram (mode : Mode) : Program :=
+  let ty := Ty.named "Envelope"
+  let select : FnDecl := {
+    name := "select", params := [⟨"input",mode,ty⟩], retMode := .shr, ret := u32,
+    body := some (.casePlace .shareBound (.loc "input")
+      (.cons "Pair" ["a","b"] (.returnPlace (.loc "b") []) .nil)) }
+  let arg := if mode == .shr then Arg.shr (.loc "p") else Arg.val (mv "p")
+  { enums := [{name := "Envelope", plain := true, variants := [("Pair",[u32,u32])]}],
+    fns := [select, mainFn u32 [
+      letv "p" ty (.enum "Envelope" "Pair" [.nat 7,.nat 42]),
+      .holdCall "held" "select" [arg] [] [], letv "answer" u32 (.use (cp "held")),
+      .release "held", .ret (mv "answer") [] ]] }
+
 private def selectorTests : List Test := [
+  {name := "a shared accessor returns the selected enum payload address", rule := "core.check.accessor-def",
+   accept := true, run := some (.returned "42"), prog := payloadSelectorProgram .shr},
+  {name := "a shared accessor cannot escape a payload of an owned parameter", rule := "core.check.accessor-def",
+   accept := false, prog := payloadSelectorProgram .val},
   {name := "a shared accessor returns a bounded element", rule := "core.check.accessor-def",
    accept := true, run := some (.returned "42"), prog := elementSelectorProgram 1 2},
   {name := "an accessor element requires its own upper bound", rule := "core.check.accessor-def",

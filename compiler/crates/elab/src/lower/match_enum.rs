@@ -148,6 +148,69 @@ impl<'a> Lw<'a> {
         }
     }
 
+    pub(super) fn shared_payload_projection(&mut self, expr: Node<'a>) -> R<Stmt> {
+        let unsupported = || ny(expr.span(), "here", "this enum payload accessor");
+        let borrow = first_expr(expr).ok_or_else(unsupported)?;
+        if borrow.kind() != K::RefExpr || borrow.child(K::Mut).is_some() {
+            return Err(unsupported());
+        }
+        let subject = first_expr(borrow).ok_or_else(unsupported)?;
+        if subject.kind() != K::PathExpr {
+            return Err(unsupported());
+        }
+        let parent = self.place(subject)?;
+        if !matches!(&parent, Place::Loc(name) if self.shared.contains(name)) {
+            return Err(unsupported());
+        }
+        let Kind::Adt(owner, _) = self.tys.kind(self.ty_of(subject)?) else {
+            return Err(unsupported());
+        };
+        let mut arms = Vec::new();
+        for arm in expr.children().filter(|n| n.kind() == K::MatchArm) {
+            if arm.child(K::If).is_some() || arm.child(K::Ident).is_some() {
+                return Err(unsupported());
+            }
+            let pattern = arm_pattern(arm).ok_or_else(unsupported)?;
+            let (item, tag) = self.payload_tag(pattern).ok_or_else(unsupported)?;
+            let mut body = first_expr(arm).ok_or_else(unsupported)?;
+            if body.kind() == K::RefExpr && body.child(K::Mut).is_none() {
+                body = first_expr(body).ok_or_else(unsupported)?;
+            }
+            if body.kind() != K::PathExpr || item != owner {
+                return Err(unsupported());
+            }
+            let selected = self.local_of(body).ok_or_else(unsupported)?;
+            let variant = &self.checked.sigs.adts[&owner].variants[tag];
+            let name = variant.name.clone();
+            let slots = self.payload_slots(variant.payload.len());
+            let mut returned = None;
+            let fields = || pattern.children().filter(|p| !p.is_token());
+            if fields().count() != slots.len() || arms.iter().any(|a: &Arm| a.variant == name) {
+                return Err(unsupported());
+            }
+            for (field, slot) in fields().zip(&slots) {
+                if field.kind() == K::WildPat {
+                    continue;
+                }
+                let binding = crate::pattern_binding(self.resolved, self.file, field)
+                    .ok_or_else(unsupported)?;
+                if binding.index() == selected {
+                    returned = Some(slot.clone());
+                }
+            }
+            arms.push(Arm {
+                variant: name,
+                binds: slots,
+                body: Stmt::ReturnPlace(Place::Loc(returned.ok_or_else(unsupported)?), vec![]),
+            });
+        }
+        Ok(Stmt::CasePlace(
+            proverb_core::CaseAccess::ShareBound,
+            parent,
+            arms,
+        ))
+    }
+
     fn payload_slots(&mut self, count: usize) -> Vec<String> {
         (0..count)
             .map(|_| {

@@ -1000,6 +1000,19 @@ def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk 
 private def checkReturnedPlace (env : Env) (s : Sym) (p : Place) (gives : List String) :
     Chk Unit := do
   unless env.fn.retMode == .shr do err "a shared accessor result is required"
+  if let .loc alias := p then
+    if let some h := holdOf s alias then
+      if h.payload.isSome then
+        let [(.loc parent, .shr)] := h.keeps | err "payload return requires a shared parameter"
+        unless env.paramMode parent == some .shr && s.holds.all (fun other =>
+          other.payload.isSome && other.mode == .shr && other.keeps == h.keeps) do
+          err "payload return requires sibling holds of one shared parameter"
+        let ty ← placeTy env.prog s p
+        let .whole t ← readFC env.prog s p | err "the returned payload is not whole"
+        -- These binders alias storage owned by the caller. Retiring the
+        -- frame removes the aliases without consuming any of the fields.
+        let locals := s.G.filter fun entry => (holdOf s entry.1).isNone
+        return ← finishReturn env { s with G := locals, holds := [] } t ty gives
   unless (match p with | .loc _ | .field .. | .elem (.loc _) _ => true | _ => false) && env.paramMode p.root == some .shr do
     err "the returned place must be rooted in a shared parameter"
   unless s.holds.isEmpty do err "passing an outstanding hold is not yet supported"
@@ -1416,8 +1429,14 @@ end
 
 /-- Direct shared projections have no open edits, transferred holds or
 release-time obligations. More general bodies need restoration certificates. -/
+private def payloadReturns : Arms → Bool
+  | .nil => true
+  | .cons _ names (.returnPlace (.loc alias) _) rest => names.contains alias && payloadReturns rest
+  | _ => false
+
 private def directProjection : Stmt → Bool
   | .returnPlace .. => true
+  | .casePlace .shareBound (.loc _) arms => payloadReturns arms
   | .seq s .skip | .seq .skip s => directProjection s
   | .caseE _ (.cons "true" [] yes (.cons "false" [] no .nil)) =>
     directProjection yes && directProjection no
