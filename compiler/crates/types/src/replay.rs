@@ -31,6 +31,30 @@ pub trait SourceCache: Sync {
     );
 }
 
+/// Keep each function's history in the same archive bucket when other
+/// named functions or modules are inserted. The full revision still
+/// validates the numeric references in the serialized body.
+pub(crate) fn function_slots(sigs: &Sigs) -> Vec<usize> {
+    let mut occurrences = FastMap::<_, u64>::default();
+    sigs.fns
+        .iter()
+        .map(|signature| {
+            let occurrence = occurrences
+                .entry((signature.file, signature.name.as_str()))
+                .or_default();
+            let mut hash = Hasher::new_derive_key("Proverb source function slot v1");
+            hash.update(&occurrence.to_le_bytes());
+            hash.update(signature.name.as_bytes());
+            *occurrence += 1;
+            usize::from_le_bytes(
+                hash.finalize().as_bytes()[..size_of::<usize>()]
+                    .try_into()
+                    .unwrap(),
+            )
+        })
+        .collect()
+}
+
 #[derive(Default)]
 pub struct Reuse {
     pub reused: usize,

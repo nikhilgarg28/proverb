@@ -47,6 +47,8 @@ pub struct Checked {
     pub bodies: Vec<Option<Body>>,
     /// Present for bodies checked with source artifact reuse.
     pub revisions: Vec<Option<replay::Revision>>,
+    /// Per-module archive buckets for typed and lowered bodies.
+    pub replay_slots: Vec<usize>,
 }
 
 /// Check the bodies of every function of the packages on `threads` threads
@@ -143,6 +145,9 @@ fn run(
         mutable_reference: reference("RefMut"),
         locals,
     };
+    let slots = cache
+        .map(|_| replay::function_slots(&sigs))
+        .unwrap_or_default();
     let results = in_parallel(sigs.fns.len(), threads, |i| {
         let id = FnId(i as u32);
         let Some((cache, revisions)) = incremental else {
@@ -159,7 +164,7 @@ fn run(
         if signature.logic {
             return (check::check_fn(&cx, id), Some((key, None)));
         }
-        if let Some(wire) = cache.read("typed-body", signature.file.0 as usize, i, key)
+        if let Some(wire) = cache.read("typed-body", signature.file.0 as usize, slots[i], key)
             && let Some(body) = replay::decode_body(&sigs, decl, &wire)
         {
             return (body, Some((key, Some(Some(started.elapsed())))));
@@ -167,7 +172,7 @@ fn run(
         let body = check::check_fn(&cx, id);
         let counted = body.body.is_some() || !body.diags.is_empty();
         if let Some(wire) = replay::encode_body(&sigs, decl, &body) {
-            cache.write("typed-body", signature.file.0 as usize, i, key, wire);
+            cache.write("typed-body", signature.file.0 as usize, slots[i], key, wire);
         }
         (body, counted.then_some((key, Some(None))))
     });
@@ -220,6 +225,7 @@ fn run(
             sigs,
             bodies,
             revisions,
+            replay_slots: slots,
         },
         SourceReuse {
             signatures,

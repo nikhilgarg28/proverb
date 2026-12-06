@@ -3914,6 +3914,37 @@ fn native_stencils_survive_module_and_function_insertion() {
     let cold = w.run(&args);
     assert_eq!(cold.status.code(), Some(14), "{}", text(&cold));
 
+    let archives = |stage| -> std::collections::BTreeSet<_> {
+        let pattern =
+            w.0.join(format!("target/proverb-cache/frontend-v1/*/{stage}/m-*"));
+        glob::glob(pattern.to_str().unwrap())
+            .unwrap()
+            .map(|path| path.unwrap())
+            .collect()
+    };
+    let stages = ["module-signatures", "typed-body", "lowered-body"];
+    let before = stages.map(archives);
+    let archive_slots = |path: &PathBuf| {
+        let bytes = fs::read(path).unwrap();
+        let mut offset = 0;
+        let mut slots = std::collections::BTreeSet::new();
+        while offset < bytes.len() - 32 {
+            let slot = u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap());
+            let size = u64::from_le_bytes(bytes[offset + 40..offset + 48].try_into().unwrap());
+            slots.insert(slot);
+            offset += 48 + size as usize;
+        }
+        assert_eq!(offset, bytes.len() - 32);
+        slots
+    };
+    let slot_count = |paths: &std::collections::BTreeSet<PathBuf>| {
+        paths
+            .iter()
+            .map(|path| archive_slots(path).len())
+            .sum::<usize>()
+    };
+    let before_slots = [slot_count(&before[1]), slot_count(&before[2])];
+
     w.write(
         "src/main.prvb",
         "mod first; mod tail; fn main() -> u32 { first::one() + tail::value() }",
@@ -3922,6 +3953,22 @@ fn native_stencils_survive_module_and_function_insertion() {
     w.write("src/tail.prvb", format!("fn extra() -> u32 {{ 16u32 }} {tail} pub fn value() -> u32 {{ extra() + a() + b() + c() }}"));
     let edited = w.run(&args);
     assert_eq!(edited.status.code(), Some(31), "{}", text(&edited));
+    assert_eq!(
+        slot_count(&before[1]),
+        before_slots[0] + 1,
+        "typed body buckets"
+    );
+    assert_eq!(
+        slot_count(&before[2]),
+        before_slots[1] + 1,
+        "lowered body buckets"
+    );
+    for (stage, paths) in stages.into_iter().zip(before) {
+        let after = archives(stage);
+        assert!(!paths.is_empty());
+        assert!(paths.is_subset(&after), "{stage} archive names changed");
+        assert_eq!(after.len(), paths.len() + 1, "{stage}");
+    }
     assert_eq!(reuse_counts(&edited, "native-object").0, 0);
     assert!(
         reuse_counts(&edited, "native-functions").0 >= 3,

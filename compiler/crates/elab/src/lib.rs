@@ -910,22 +910,23 @@ fn run(
             let revision = checked.revisions.get(i).copied().flatten()?;
             Some((
                 cache,
+                *checked.replay_slots.get(i)?,
                 replay::lowered_key(revision, id, body, &names, resolved, checked, decl),
             ))
         });
-        if let Some((cache, key)) = cached
-            && let Some(wire) = cache.read("lowered-body", f.file.0 as usize, i, key)
+        if let Some((cache, slot, key)) = cached
+            && let Some(wire) = cache.read("lowered-body", f.file.0 as usize, slot, key)
             && let Some((previous_typed, lowered)) = replay::decode_lowered(&wire, decl)
             && previous_typed == typed
         {
             return (Some(Ok(lowered)), Some(started.map(|t| t.elapsed())));
         }
         let mut lowered = lower::function(resolved, checked, &names, id, f, body, typed);
-        if let Some((cache, key)) = cached
+        if let Some((cache, slot, key)) = cached
             && let Ok(lowered) = &mut lowered
             && let Some(wire) = replay::encode_lowered(typed, lowered, decl)
         {
-            cache.write("lowered-body", f.file.0 as usize, i, key, wire);
+            cache.write("lowered-body", f.file.0 as usize, slot, key, wire);
         }
         (Some(lowered), cached.map(|_| None))
     });

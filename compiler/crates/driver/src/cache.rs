@@ -16,6 +16,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 type Digest = [u8; 32];
 const CORE_RECEIPT_SCHEMA: u8 = 1;
 type ArchiveCell = Arc<OnceLock<Mutex<SourceArchive>>>;
+type ArchiveKey = (&'static str, ArchiveModule);
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub enum ArchiveModule {
+    Stable(Digest),
+    Local(usize),
+}
 
 pub struct TargetCache {
     directory: PathBuf,
@@ -25,7 +32,8 @@ pub struct TargetCache {
     frontend_context: Digest,
     frontend_directory: PathBuf,
     native_directory: PathBuf,
-    source: Mutex<BTreeMap<(&'static str, usize), ArchiveCell>>,
+    module_ids: Vec<Digest>,
+    source: Mutex<BTreeMap<ArchiveKey, ArchiveCell>>,
 }
 
 fn compiler() -> Option<Digest> {
@@ -198,6 +206,7 @@ impl TargetCache {
             frontend_directory,
             native_directory,
             frontend_context,
+            module_ids: Vec::new(),
             source: Mutex::default(),
         })
     }
@@ -365,16 +374,28 @@ impl TargetCache {
         }
     }
 
-    fn source_archive(&self, stage: &str, module: usize) -> PathBuf {
-        self.archive_directory(stage)
-            .join(stage)
-            .join(module.to_string())
+    pub fn set_module_ids(&mut self, ids: &[Digest]) {
+        self.module_ids = ids.to_vec();
+    }
+
+    fn module_slot(&self, index: usize) -> ArchiveModule {
+        self.module_ids
+            .get(index)
+            .map_or(ArchiveModule::Local(index), |id| ArchiveModule::Stable(*id))
+    }
+
+    fn source_archive(&self, stage: &str, module: ArchiveModule) -> PathBuf {
+        let name = match module {
+            ArchiveModule::Stable(id) => format!("m-{}", blake3::Hash::from(id)),
+            ArchiveModule::Local(index) => index.to_string(),
+        };
+        self.archive_directory(stage).join(stage).join(name)
     }
 
     fn with_archive<T>(
         &self,
         stage: &'static str,
-        module: usize,
+        module: ArchiveModule,
         f: impl FnOnce(&mut SourceArchive) -> T,
     ) -> T {
         let cell = self
@@ -403,11 +424,7 @@ impl TargetCache {
         }
     }
 
-    fn publish_archives(
-        &self,
-        directory: &Path,
-        groups: &BTreeMap<(&'static str, usize), ArchiveCell>,
-    ) {
+    fn publish_archives(&self, directory: &Path, groups: &BTreeMap<ArchiveKey, ArchiveCell>) {
         let mut publication = None;
         for (&(stage, module), cell) in groups {
             if self.archive_directory(stage) != directory {
@@ -489,13 +506,12 @@ impl TargetCache {
 
 pub struct NativeStencils<'a> {
     pub cache: &'a TargetCache,
-    pub module: usize,
+    pub module: ArchiveModule,
 }
 
 impl proverb_backend_cranelift::FunctionCache for NativeStencils<'_> {
     fn read(&self, slot: usize, key: &[u8]) -> Option<Vec<u8>> {
-        proverb_types::replay::SourceCache::read(
-            self.cache,
+        self.cache.read_archive(
             "native-functions",
             self.module,
             slot,
@@ -504,8 +520,7 @@ impl proverb_backend_cranelift::FunctionCache for NativeStencils<'_> {
     }
 
     fn write(&self, slot: usize, key: &[u8], bytes: &[u8]) {
-        proverb_types::replay::SourceCache::write(
-            self.cache,
+        self.cache.write_archive(
             "native-functions",
             self.module,
             slot,
@@ -515,11 +530,11 @@ impl proverb_backend_cranelift::FunctionCache for NativeStencils<'_> {
     }
 }
 
-impl proverb_types::replay::SourceCache for TargetCache {
-    fn read(
+impl TargetCache {
+    fn read_archive(
         &self,
         stage: &'static str,
-        module: usize,
+        module: ArchiveModule,
         slot: usize,
         revision: Digest,
     ) -> Option<Vec<u8>> {
@@ -533,6 +548,31 @@ impl proverb_types::replay::SourceCache for TargetCache {
         })
     }
 
+    fn write_archive(
+        &self,
+        stage: &'static str,
+        module: ArchiveModule,
+        slot: usize,
+        revision: Digest,
+        bytes: Vec<u8>,
+    ) {
+        self.with_archive(stage, module, |archive| {
+            archive.pending.insert(slot, (revision, bytes));
+        });
+    }
+}
+
+impl proverb_types::replay::SourceCache for TargetCache {
+    fn read(
+        &self,
+        stage: &'static str,
+        module: usize,
+        slot: usize,
+        revision: Digest,
+    ) -> Option<Vec<u8>> {
+        self.read_archive(stage, self.module_slot(module), slot, revision)
+    }
+
     fn write(
         &self,
         stage: &'static str,
@@ -541,9 +581,7 @@ impl proverb_types::replay::SourceCache for TargetCache {
         revision: Digest,
         bytes: Vec<u8>,
     ) {
-        self.with_archive(stage, module, |archive| {
-            archive.pending.insert(slot, (revision, bytes));
-        });
+        self.write_archive(stage, self.module_slot(module), slot, revision, bytes);
     }
 }
 
@@ -723,6 +761,7 @@ mod source_archive_tests {
             frontend_context: [2; 32],
             frontend_directory: scratch.path.join("frontend"),
             native_directory: scratch.path.join("native"),
+            module_ids: Vec::new(),
             source: Mutex::default(),
         };
         let save = |cache: &TargetCache, slot, revision| {

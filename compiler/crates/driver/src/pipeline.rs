@@ -489,6 +489,9 @@ fn load_impl(
                 .flatten()
                 .map(|m| module_identity(std_route.as_bytes(), &m.logical_path)),
         );
+        if let Some(cache) = &mut cache {
+            cache.set_module_ids(&module_ids);
+        }
         if let (Some(key), Some(target_cache)) = (frontend_key, &cache) {
             let remembered: Option<Frontend> =
                 timings.lookup("frontend-cache-read", || target_cache.read_frontend(key));

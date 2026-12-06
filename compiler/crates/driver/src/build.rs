@@ -646,7 +646,7 @@ pub(crate) fn cranelift(
             entry,
             &crate::cache::NativeStencils {
                 cache,
-                module: usize::MAX,
+                module: crate::cache::ArchiveModule::Local(usize::MAX),
             },
         ),
         (None, Some(entry)) => {
@@ -704,7 +704,7 @@ pub(crate) fn cranelift_objects(
     replay: NativeReplay,
     timings: &mut Timings,
 ) -> Result<NativeObjects> {
-    use crate::cache::{NativeStencils, encode};
+    use crate::cache::{ArchiveModule, NativeStencils, encode};
     let program = prepared.program();
     let by_name: BTreeMap<_, _> = loaded
         .locations
@@ -871,9 +871,7 @@ pub(crate) fn cranelift_objects(
         }
         let stencils = cache.map(|cache| NativeStencils {
             cache,
-            module: module_id.map_or(module, |id| {
-                usize::from_le_bytes(id[..size_of::<usize>()].try_into().unwrap())
-            }),
+            module: module_id.map_or(ArchiveModule::Local(module), ArchiveModule::Stable),
         });
         let output = backend
             .emit_part(

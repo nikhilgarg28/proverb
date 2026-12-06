@@ -412,3 +412,11 @@ Whole frontend snapshots use a versioned MessagePack format. The encoder keeps f
 Nine interleaved runs per codec built a 32-module package with 16 functions per module, repeated the build, changed one body and restored it. The first snapshot shrank from 320,977 to 214,467 bytes. Median unchanged snapshot read and decode dropped from 3.50 to 2.55 ms. Median measured compiler time was 20.09 versus 18.23 ms unchanged, 49.39 versus 46.56 ms for the body edit, and 24.40 versus 23.76 ms on undo. Cold builds measured 104.42 versus 107.33 ms. The 1.25× body-edit target remains open.
 
 The first Apple Silicon executable written by this linker passed strict codesign verification and returned 42 on the native runner in [CI run 47605523015](https://github.com/nikhilgarg28/proverb/actions/runs/47605523015). The later fixture that combines cross-object relocations, loader rebases and LLDB stack walking is awaiting its native runner.
+
+## Stable source archive addresses
+
+The driver now uses the full logical module digest already assigned to native objects when opening source archives and native stencils. Typed and lowered bodies share a bucket derived from the function name and its occurrence among functions of that name in the module. Adding a differently named function changes only the new bucket. The existing full artifact key still validates numeric references in decoded bodies. Inserting a module can therefore keep its neighbors' archives and history while invalidating entries that depend on renumbered declarations.
+
+The insertion test builds a three-helper module, inserts an earlier module and a helper, and verifies that the existing archive files keep their paths. The old modules gain exactly one typed-body and one lowered-body bucket. The fresh compiler oracle agrees with the executable, and at least three native function stencils are reused. Same-name and anonymous identity transfer and semantic replay of renumbered references remain open.
+
+The five-sample Linux storage replay captures 1,095 active entries at the helper insertion, compared with 1,152 when obsolete ordinal buckets were still captured. A single body edit had 1,091 of 1,093 entries hit and a median packed storage time of 0.89 ms. The helper insertion itself still invalidates the conservatively checked source revisions.
