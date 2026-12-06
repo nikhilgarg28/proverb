@@ -513,6 +513,11 @@ fn assert_source_returns_42(source: &str) {
 }
 
 #[test]
+fn concrete_entry_snapshots_erase_in_each_compile_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/scalar-entry-snapshot.prvb"));
+}
+
+#[test]
 fn a_shared_accessor_yields_the_chosen_move_only_field() {
     assert_source_returns_42(include_str!("../../elab/tests/shared-accessor-field.prvb"));
 }

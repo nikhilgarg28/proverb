@@ -876,10 +876,12 @@ pub fn derive(
         evidence,
         declarations,
     };
+    let range = entry_range_premise(&function.params, &post.entry_range_parameters)?;
     let entry_domains = scope
         .domains
         .iter()
         .chain(&domains)
+        .chain(&range)
         .cloned()
         .collect::<Vec<_>>();
     let mut binders = entry_domains
@@ -891,11 +893,16 @@ pub fn derive(
             domain: domain.clone(),
         })
         .collect::<Vec<_>>();
-    let required = declarations.requirement(&d.models, &d.evidence, post, &inputs)?;
     let mut state = State {
         locals,
         order: names.clone(),
     };
+    if range.is_some() {
+        d = d.shifted()?;
+        state = state.shifted(1)?;
+        inputs = inputs.iter().map(|v| shift(v, 0)).collect::<Result<_>>()?;
+    }
+    let required = declarations.requirement(&d.models, &d.evidence, post, &inputs)?;
     if let Some(premise) = &required {
         binders.push(Binder {
             path: vec![],

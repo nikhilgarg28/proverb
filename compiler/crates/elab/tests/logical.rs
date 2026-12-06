@@ -35,6 +35,35 @@ fn opaque_enum_snapshots_need_evidence_for_each_payload() {
 }
 
 #[test]
+fn concrete_parameter_ranges_are_available_in_typed_bodies() {
+    let source = include_str!("scalar-entry-snapshot.prvb");
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    for width in [32, 64] {
+        let target = proverb_target::Target {
+            pointer_width: proverb_target::PointerWidth::from_bits(width).unwrap(),
+            ..proverb_target::Target::host()
+        };
+        let checked = proverb_types::check_for_target(&resolved, 1, true, target);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let core = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(core.diags.is_empty(), "{}", core.render(&resolved));
+        proverb_core::check_program(&core.program).unwrap();
+    }
+
+    for (invalid, reason) in [
+        (
+            source.replace("unsigned(snap!(byte));", "prove(byte <= 254);"),
+            "byte <= 254",
+        ),
+        (source.replace("0usize, true)", "0usize, false)"), "P0312"),
+    ] {
+        let (_, diagnostics) = elaborate(&invalid);
+        assert!(diagnostics.contains(reason), "{diagnostics}");
+    }
+}
+
+#[test]
 fn enum_capture_converts_the_known_payload_and_preserves_its_tag() {
     let source = include_str!("enum-snapshot-capture.prvb");
     let (checked, diagnostics) = elaborate(source);
@@ -54,11 +83,6 @@ fn enum_capture_converts_the_known_payload_and_preserves_its_tag() {
     let (_, diagnostics) = elaborate(&wrong_value);
     assert!(
         diagnostics.contains("P0200") && diagnostics.contains("argument(captured,"),
-        "{diagnostics}"
-    );
-    let (_, diagnostics) = elaborate(&source.replace(" needs(@(byte <= 255))", ""));
-    assert!(
-        diagnostics.contains("snapshot without range evidence"),
         "{diagnostics}"
     );
     let stale = source.replace("prove(after === place)", "prove(after === before)");
@@ -2800,10 +2824,6 @@ fn explicit_snapshot_reads_check_the_range_of_the_current_place() {
         (
             "fn g()->u8 { let mut a:u8=7; let b:u8=7; let h=prove(snap!(a) === snap!(b)); a=42; prove(snap!(a) === snap!(b)) by h; a }",
             "P0200",
-        ),
-        (
-            "logic fn f(x:Snap<u8>)->@(x===x) {_} fn g(a:u8,b:u8)->u8 needs(@(a<=255)) { let mut n=a; let old=f(snap!(n)); n=b; let new=f(snap!(n)); n }",
-            "an unsigned snapshot without range evidence for the current value",
         ),
     ] {
         let (_, diagnostics) = elaborate(source);

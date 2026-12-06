@@ -224,13 +224,14 @@ private def proofArguments (j : Json) : Except String ProofArguments := do
   fields j ["models","evidence"]
   return {models := ← items ty j "models",evidence := ← items application j "evidence"}
 private def postcondition (j : Json) : Except String Proverb.TypedPostcondition := do
-  fields j ["models","evidence","condition","proof","proof_arguments","requirement"]
+  fields j ["models","evidence","condition","proof","proof_arguments","requirement","entry_range_parameters"]
   return {
     models := ← items ty j "models"
     evidence := ← items application j "evidence"
     condition := ← fromJson? (← j.getObjVal? "condition")
     proof := ← fromJson? (← j.getObjVal? "proof")
     requirement := ← optional fromJson? (field j "requirement")
+    entryRangeParameters := ← items Json.getNat? j "entry_range_parameters"
     proofArguments := ← optional proofArguments (field j "proof_arguments")}
 private def intrinsic (j : Json) : Except String Intrinsic := do
   match ← j.getStr? with

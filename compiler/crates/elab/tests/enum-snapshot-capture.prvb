@@ -15,7 +15,7 @@ logic fn argument(s: Snap<Command<u8>>, fallback: Snap<u8>) -> Snap<u8> {
     }
 }
 
-fn start(byte: u8) -> (r: u8) needs(@(byte <= 255)) gives(@(r === byte)) {
+fn start(byte: u8) -> (r: u8) gives(@(r === byte)) {
     let command = Command::Start(byte);
     let captured = snap!(command);
     prove(is_start(captured) === true) by unfold!(is_start(captured));

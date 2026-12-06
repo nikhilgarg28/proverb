@@ -2811,6 +2811,15 @@ fn postcondition(
         cx.parameters.truncate(entry_count);
         cx.final_parameters.clear();
         TypedPostcondition {
+            entry_range_parameters: core
+                .params
+                .iter()
+                .enumerate()
+                .filter_map(|(i, parameter)| {
+                    matches!(parameter.ty, Ty::Int(_) | Ty::SInt(_) | Ty::TargetInt(..))
+                        .then_some(i as u32)
+                })
+                .collect(),
             requirement,
             proof_arguments: None,
             evidence,
@@ -2849,6 +2858,14 @@ fn postcondition(
         };
         core.typed_postcondition = Some(post);
         return Ok((definition, *level));
+    }
+    if let Some(range) = proverb_core::typed_postcondition::entry_range_premise(
+        &core.params,
+        &post.entry_range_parameters,
+    )
+    .map_err(|e| Box::new(codes::core_rejected(decl.span(), &e)))?
+    {
+        cx.parameters.push((u32::MAX, range));
     }
     let (_, goal) =
         proverb_core::typed_postcondition::obligation_in(program, core, &post, generic, bounds)

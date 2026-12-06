@@ -548,7 +548,9 @@ def obligation (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : Lis
   let goal ← body program {parameters,bounds} state inputs condition [] [code]
   let close (term : Term) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi term)
   let required ← TypedPostcondition.requirementAt program {parameters,bounds} state.models state.evidence post inputs
-  return (close result,close (required.elim goal (fun r => .pi r (shift 1 goal))))
+  let goal := required.elim goal (fun r => .pi r (shift 1 goal))
+  let goal := (← TypedPostcondition.entryRangePremise f post).elim goal (fun r => .pi r (shift 1 goal))
+  return (close result,close goal)
 
 /-- Check this certificate after ordinary core admission has independently
 validated runtime ownership/types and every supplied callee declaration and

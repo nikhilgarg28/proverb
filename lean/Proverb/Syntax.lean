@@ -853,6 +853,9 @@ structure TypedPostcondition where
   proofArguments : Option ProofArguments := none
   /-- Closed predicate over entry parameter models, checked at every call. -/
   requirement : Option ProofKernel.Term := none
+  /-- Concrete integer formals whose entry ranges the body certificate uses.
+  Keep the positions fixed when instantiating an abstract declaration. -/
+  entryRangeParameters : List Nat := []
   deriving Repr, Inhabited
 
 /-- A function. `needs` and `gives` list permissions; `needsP` and `givesP`

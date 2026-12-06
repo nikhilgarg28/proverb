@@ -381,6 +381,10 @@ pub struct TypedPostcondition {
     /// Optional closed requirement over entry parameter models.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requirement: Option<crate::proof_kernel::Term>,
+    /// Concrete integer parameter positions used for entry facts in this
+    /// body certificate. Specialization preserves the selected positions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entry_range_parameters: Vec<u32>,
     /// Parameter entry models, mutable parameter finals, then the result model.
     /// An exclusive accessor also binds the final model of its yielded place.
     pub condition: crate::proof_kernel::Term,

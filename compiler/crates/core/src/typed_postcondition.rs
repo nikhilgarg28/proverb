@@ -1381,9 +1381,10 @@ pub(crate) fn check_declaration(
     parameters: &[TypeParameter],
     bounds: &[crate::TraitApplication],
 ) -> Result<()> {
-    if function.typed_postcondition.is_none() {
+    let Some(post) = &function.typed_postcondition else {
         return Ok(());
-    }
+    };
+    entry_range_premise(&function.params, &post.entry_range_parameters)?;
     if let Some((term, ty)) = requirement_terms_in(program, function, parameters, bounds)? {
         environment.check(term, ty)?;
     }
@@ -1453,6 +1454,39 @@ pub fn declaration_terms_in(
     Ok((scope.close(condition, true), type_))
 }
 
+/// Derive entry facts from the actual runtime parameter types. A certificate
+/// can select integer positions but cannot specify their ranges.
+pub fn entry_range_premise(params: &[crate::Param], positions: &[u32]) -> Result<Option<Term>> {
+    if positions.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(
+            "typed postcondition: entry range positions must be strictly increasing".into(),
+        );
+    }
+    let mut facts = positions.iter().map(|position| -> Result<Term> {
+        let i = *position as usize;
+        let parameter = params
+            .get(i)
+            .ok_or("typed postcondition: unknown entry range parameter")?;
+        let (width, signed) = match parameter.ty {
+            Ty::Int(w) => (w, false),
+            Ty::SInt(w) => (w, true),
+            Ty::TargetInt(w @ (32 | 64), signed) => (w, signed),
+            Ty::TargetInt(..) => return Err("invalid target snapshot width".into()),
+            _ => return Err("typed postcondition: entry range requires a concrete integer".into()),
+        };
+        let index =
+            u32::try_from(params.len() - 1 - i).map_err(|_| "too many runtime parameters")?;
+        let (_, range) = crate::runtime_model::integer_snapshot(width, signed)?;
+        Ok(app(range, Term::Bound { index }))
+    });
+    let Some(first) = facts.next().transpose()? else {
+        return Ok(None);
+    };
+    facts
+        .try_fold(first, |prior, fact| Ok(conjunction(prior, fact?)))
+        .map(Some)
+}
+
 fn obligation_scoped(
     functions: &[FnDecl],
     function: &FnDecl,
@@ -1494,7 +1528,7 @@ fn obligation_scoped(
         }
         inputs.push(term);
     }
-    let derivation = Derivation {
+    let mut derivation = Derivation {
         function_params: &function.params,
         functions,
         generic_functions,
@@ -1503,10 +1537,27 @@ fn obligation_scoped(
         evidence,
         declarations,
     };
+    let entry_range = entry_range_premise(&function.params, &post.entry_range_parameters)?;
+    if entry_range.is_some() {
+        derivation = derivation.shifted()?;
+        locals = shifted(&locals)?;
+        inputs = inputs
+            .iter()
+            .map(|term| shift(term, 0))
+            .collect::<Result<_>>()?;
+    }
     let entry_premise =
         declarations.requirement(&derivation.models, &derivation.evidence, post, &inputs)?;
     let goal = if let Some(trace) = trace.as_mut() {
-        trace.start(scope.domains.iter().chain(&domains).cloned().collect());
+        trace.start(
+            scope
+                .domains
+                .iter()
+                .chain(&domains)
+                .chain(&entry_range)
+                .cloned()
+                .collect(),
+        );
         let code = match code {
             Stmt::Block(statements) => statements.iter().collect::<Vec<_>>(),
             _ => vec![code],
@@ -1546,6 +1597,10 @@ fn obligation_scoped(
                 .fold(term, |body, domain| pi(domain.clone(), body)),
             false,
         )
+    };
+    let goal = match entry_range {
+        Some(premise) => pi(premise, goal),
+        None => goal,
     };
     Ok((close(result_predicate), close(goal)))
 }
@@ -1639,6 +1694,7 @@ pub(crate) fn discharge_evidence(
     }
     let (condition, proof) = instantiated_terms_in(program, &[], &[], post)?;
     Ok(TypedPostcondition {
+        entry_range_parameters: post.entry_range_parameters.clone(),
         requirement: Declarations::from(program).requirement(
             &Models::new(),
             &Evidence::new(),

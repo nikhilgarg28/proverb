@@ -472,6 +472,7 @@ pub(super) fn canonicalize(
     // gets exactly its own models and bounds and must still prove that predicate
     // over the independently derived body obligation.
     expected.proof = actual.proof.clone();
+    expected.entry_range_parameters = actual.entry_range_parameters.clone();
     expected.proof_arguments =
         Some(
             actual

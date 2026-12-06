@@ -1330,3 +1330,16 @@ against that variant's range evidence. A match-shaped requirement can
 supply the bounds. Evidence about another input or about a weaker range
 does not suffice. Closed calls can prove the requirement for literal
 payloads below the bound as well as at the bound.
+
+Typed body certificates now obtain the range of a concrete integer
+parameter from its runtime type at entry. Source code can capture the
+parameter with `snap!` without adding a redundant requirement. This
+also applies to shared parameters and the selected widths of `usize`
+and `isize`. Both Core checkers reconstruct the premise from the
+declared type and retain its parameter positions under specialization.
+The public contract and runtime representation are unchanged.
+The regression uses an independent written requirement, a loop and
+two generic instantiations. It checks a signed minimum, both pointer
+widths and rejection when a proof narrows the physical range.
+Opaque aggregate payloads, call results and mutable final models still
+need their own range evidence.

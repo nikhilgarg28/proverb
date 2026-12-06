@@ -235,7 +235,33 @@ private def representationTests : List Test :=
       prog := {fns := [uncontracted,forwarding]}}
   ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ [
+private def entryRangeTests : List Test :=
+  let natType := c "Nat"
+  let inByte := fun x => apps (c "Nat.le") [x,nat 255]
+  let checked (ty : Ty) (positions : List Nat) : FnDecl := {
+    name := "checked"
+    params := [{name := "x",mode := .val,ty}]
+    ret := ty
+    typedPostcondition := some {
+      entryRangeParameters := positions
+      condition := .lam natType (.lam natType (inByte (.bound 0)))
+      proof := .lam natType (.lam (inByte (.bound 0)) (.bound 0))}
+    body := some (.ret (mv "x") [])}
+  [
+    {name := "typed entry range follows from a physical byte parameter",rule := "logic.capture",
+      accept := true,prog := {fns := [checked (.int 8) [0],{
+        name := "main",ret := .int 8,body := some (blk [
+          letv "answer" (.int 8) (.call "checked" [.val (.integer 8 false 42)] [] []),.ret (mv "answer") []])}]},
+      run := some (.returned "42")},
+    {name := "a wider parameter does not prove a byte entry range",rule := "logic.capture",
+      accept := false,prog := {fns := [checked (.int 16) [0]]}},
+    {name := "a certificate cannot select a nonexistent entry range parameter",rule := "logic.capture",
+      accept := false,prog := {fns := [checked (.int 8) [1]]}},
+    {name := "a certificate cannot duplicate an entry range parameter",rule := "logic.capture",
+      accept := false,prog := {fns := [checked (.int 8) [0,0]]}}
+  ]
+
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,
