@@ -4,7 +4,7 @@
 use super::*;
 use traits::shifted;
 
-fn spine(term: &Term) -> (&Term, Vec<&Term>) {
+pub(super) fn spine(term: &Term) -> (&Term, Vec<&Term>) {
     let mut head = term;
     let mut arguments = vec![];
     while let Term::App { r#fn, arg } = head {

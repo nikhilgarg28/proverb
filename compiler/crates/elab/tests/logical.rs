@@ -2,6 +2,35 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn enum_capture_converts_the_known_payload_and_preserves_its_tag() {
+    let source = include_str!("enum-snapshot-capture.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong_tag = source.replace(
+        "let command = Command::Start",
+        "let command = Command::Stop",
+    );
+    let (_, diagnostics) = elaborate(&wrong_tag);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("is_start(snap!(command))"),
+        "{diagnostics}"
+    );
+    let wrong_value = source.replace("Command::Start(byte)", "Command::Start(0u8)");
+    let (_, diagnostics) = elaborate(&wrong_value);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("argument(snap!(command)"),
+        "{diagnostics}"
+    );
+    let (_, diagnostics) = elaborate(&source.replace(" needs(@(byte <= 255))", ""));
+    assert!(
+        diagnostics.contains("snapshot without range evidence"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn enum_snapshot_matches_keep_payload_types_and_tags() {
     let source = include_str!("enum-snapshot-observer.prvb");
     let (checked, diagnostics) = elaborate(source);

@@ -73,6 +73,34 @@ private def enumSnapshotObserver (wrongWidth : Bool) : Except String Program := 
     logicalWitness := some (.lam snapshot body)}
   return {p with traits := [trait],impls := [impl]}
 
+private def capturedEnumSnapshot (changedTag : Bool) : Except String Program := do
+  let name := "Packet"
+  let receiver := Ty.named name
+  let p : Program := {
+    enums := [{name,variants := [("Data",[.int 8]),("Control",[.int 8])]}]
+    fns := [main]}
+  let (shape,variants) ← RuntimeModel.enumSnapshot p receiver
+  let (domain,range) := RuntimeModel.integerSnapshot 8 false
+  let byte : LTerm := .nat "255"
+  let bounded := [domain,range,byte,app (c "Nat.le.refl") byte].foldl app (.constant "PSigma.mk" [1,0])
+  let payloadType := EnumModel.payloadType variants
+  let (marker,tail) := RuntimeModel.marker shape.origin
+  let snapshot := RuntimeModel.productType [payloadType] marker
+  let packet (tag : Nat) : Except String LTerm := do
+    let payload ← EnumModel.payloadValue variants tag [bounded]
+    RuntimeModel.productValue [payloadType] marker [payload] tail
+  let data ← packet 0
+  let selected ← packet (if changedTag then 1 else 0)
+  let result := [snapshot,data,selected].foldl app (.constant "Eq" [1])
+  let equality := [snapshot,data].foldl app (.constant "Eq.refl" [1])
+  let unit : LTerm := .constant "PUnit" [1]
+  let family : LTerm := .lam unit result
+  let interface := [unit,family].foldl app (.constant "PSigma" [1,0])
+  let witness := [unit,family,.constant "PUnit.unit" [1],equality].foldl app (.constant "PSigma.mk" [1,0])
+  return {p with
+    traits := [{name := "Capture",logicalSelfSnapshot := true,logicalInterface := some (.lam (.sort 1) interface)}]
+    impls := [{name := "captured-data",application := {name := "Capture",receiver},logicalWitness := some witness}]}
+
 private def phantomSnapshot (writtenWidth : Nat) : Program :=
   let snapshot := (RuntimeModel.marker {name := "Packet",arguments := [unsignedSnapshot writtenWidth]}).1
   {aggregateSnapshot (.apply "Packet" [.int 8] []) snapshot with
@@ -268,6 +296,10 @@ def tests : List Test := genericWitnessTests ++ [
     prog := (enumSnapshotObserver false).toOption.get!,run := some (.returned "42")},
   {name := "an enum snapshot match cannot widen a bounded payload",rule := "core.check.generic-logic",accept := false,
     prog := (enumSnapshotObserver true).toOption.get!},
+  {name := "a converted enum snapshot retains the constructor tag",rule := "core.check.generic-logic",accept := true,
+    prog := (capturedEnumSnapshot false).toOption.get!,run := some (.returned "42")},
+  {name := "a converted enum snapshot cannot exchange tags with identical payloads",rule := "core.check.generic-logic",accept := false,
+    prog := (capturedEnumSnapshot true).toOption.get!},
   {name := "an applied snapshot witness retains unused type arguments",rule := "core.check.generic-logic",accept := true,
     prog := phantomSnapshot 8,run := some (.returned "42")},
   {name := "a snapshot cannot use an unrelated phantom argument",rule := "core.check.generic-logic",accept := false,

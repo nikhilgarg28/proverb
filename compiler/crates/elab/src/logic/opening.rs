@@ -372,7 +372,7 @@ impl Context<'_> {
         }
         Ok(equation)
     }
-    fn comparison_form(&mut self, term: &Term) -> Option<Term> {
+    pub(super) fn comparison_form(&mut self, term: &Term) -> Option<Term> {
         let compact = runtime::substitute_binders(term);
         if !needs_computation(&compact) {
             return Some(compact);

@@ -13,6 +13,47 @@ enum SnapshotSource {
     Runtime(Receiver),
 }
 
+fn product_pair(value: &Term) -> Option<(&Term, &Term)> {
+    let (head, fields) = search::spine(value);
+    let [_, _, first, second] = fields.as_slice() else {
+        return None;
+    };
+    matches!(head, Term::Constant { name, levels } if name == "PSigma.mk" && levels == &[1, 1])
+        .then_some((*first, *second))
+}
+
+/// Read the canonical constructor of a checked model. The outer product
+/// contains the discriminated payload and a nominal marker. Each true
+/// discriminator advances one variant, while false selects its field product.
+fn known_enum_payload<'a>(
+    value: &'a Term,
+    variants: &[(String, Vec<Ty>)],
+) -> Option<(usize, Vec<&'a Term>)> {
+    let (mut payload, _) = product_pair(value)?;
+    for (index, (_, fields)) in variants.iter().enumerate() {
+        let (tag, rest) = product_pair(payload)?;
+        match tag {
+            Term::Constant { name, levels } if name == "Bool.true" && levels.is_empty() => {
+                payload = rest;
+            }
+            Term::Constant { name, levels } if name == "Bool.false" && levels.is_empty() => {
+                let mut product = rest;
+                let mut values = Vec::with_capacity(fields.len());
+                for _ in fields {
+                    let (field, remaining) = product_pair(product)?;
+                    values.push(field);
+                    product = remaining;
+                }
+                return matches!(product, Term::Constant { name, levels }
+                    if name == "PUnit.unit" && levels == &[1])
+                .then_some((index, values));
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 impl Context<'_> {
     pub(super) fn declared_snapshot(&self, annotation: Node<'_>) -> Option<Receiver> {
         if annotation.kind() != K::PathType {
@@ -209,20 +250,10 @@ impl Context<'_> {
             Ty::Int(width) => (*width, false),
             Ty::SInt(width) => (*width, true),
             Ty::Named(_) | Ty::Apply(_, _, _) => {
-                let program = &self.traits.model_program;
-                if runtime_model::enum_snapshot(program, ty).is_ok() {
-                    let snapshot = runtime_model::snapshot_type(Some(program), ty)
-                        .map_err(|_| unsupported(place, "a snapshot capture of this enum type"))?;
-                    // Some enums already have this representation. Returning
-                    // their existing model still checks the exact snapshot type.
-                    return if self.check(value.clone(), snapshot) {
-                        Ok(value)
-                    } else {
-                        Err(unsupported(
-                            place,
-                            "an enum snapshot requiring payload conversion",
-                        ))
-                    };
+                if let Ok((shape, variants)) =
+                    runtime_model::enum_snapshot(&self.traits.model_program, ty)
+                {
+                    return self.enum_snapshot(place, &shape, &variants, value);
                 }
                 return self.record_snapshot(place, ty, value);
             }
@@ -243,6 +274,45 @@ impl Context<'_> {
             cu("PSigma.mk", vec![1, 0]),
             [domain, family, value, proof],
         ))
+    }
+
+    fn enum_snapshot(
+        &mut self,
+        place: Node<'_>,
+        shape: &runtime_model::EnumShape,
+        variants: &[Vec<Term>],
+        value: Term,
+    ) -> Result<Term> {
+        let diagnostic = || unsupported(place, "a snapshot capture of this enum type");
+        let payload = runtime_model::enum_payload_type(variants).map_err(|_| diagnostic())?;
+        let (marker, tail) = runtime_model::marker(&shape.origin).map_err(|_| diagnostic())?;
+        let snapshot = runtime_model::product_type(std::slice::from_ref(&payload), marker.clone())
+            .map_err(|_| diagnostic())?;
+        if self.check(value.clone(), snapshot.clone()) {
+            return Ok(value);
+        }
+
+        let representation = self.comparison_form(&value).ok_or_else(diagnostic)?;
+        let (variant, fields) =
+            known_enum_payload(&representation, &shape.variants).ok_or_else(|| {
+                unsupported(
+                    place,
+                    "an enum snapshot without a known constructor for payload conversion",
+                )
+            })?;
+        let values = shape.variants[variant]
+            .1
+            .iter()
+            .zip(fields)
+            .map(|(ty, field)| self.snapshot_value(place, ty, field.clone()))
+            .collect::<Result<Vec<_>>>()?;
+        let contents = runtime_model::enum_payload_value(variants, variant, &values)
+            .map_err(|_| diagnostic())?;
+        let captured = runtime_model::product_value(&[payload], marker, &[contents], tail)
+            .map_err(|_| diagnostic())?;
+        self.check(captured.clone(), snapshot)
+            .then_some(captured)
+            .ok_or_else(diagnostic)
     }
 
     fn record_snapshot(&mut self, place: Node<'_>, ty: &Ty, value: Term) -> Result<Term> {

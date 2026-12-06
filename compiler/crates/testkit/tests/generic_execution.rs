@@ -2205,3 +2205,8 @@ fn record_snapshots_and_enum_snapshot_signatures_erase() {
 fn enum_snapshot_observers_erase() {
     assert_source_returns_42(include_str!("../../elab/tests/enum-snapshot-observer.prvb"));
 }
+
+#[test]
+fn enum_snapshot_converts_a_known_payload_without_runtime_code() {
+    assert_source_returns_42(include_str!("../../elab/tests/enum-snapshot-capture.prvb"));
+}

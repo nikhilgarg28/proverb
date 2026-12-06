@@ -1309,3 +1309,10 @@ fields of a generic payload. A live enum can be captured when its
 existing model has the exact snapshot type, as in the Boolean fixture.
 Capturing an enum whose payload requires conversion, such as a byte
 modeled as Nat, still needs that conversion checked in each variant.
+
+A capture can now reconstruct a snapshot when the current enum model
+reduces to a known constructor. Each payload field gets its own checked
+snapshot, including the original numeric range obligation. Tests reject
+changing the tag, changing its payload, or omitting the range evidence.
+An opaque enum value still needs a way to supply bounds for the active
+variant's payload.

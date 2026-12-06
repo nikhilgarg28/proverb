@@ -1,0 +1,29 @@
+enum Command<T> { Idle, Stop(T), Start(T) }
+
+logic fn is_start(s: Snap<Command<u8>>) -> bool {
+    match s {
+        Command::Start(_) => true,
+        _ => false,
+    }
+}
+
+logic fn argument(s: Snap<Command<u8>>, fallback: Snap<u8>) -> Snap<u8> {
+    match s {
+        Command::Idle => fallback,
+        Command::Stop(n) => n,
+        Command::Start(n) => n,
+    }
+}
+
+fn start(byte: u8) -> (r: u8) needs(@(byte <= 255)) gives(@(r === byte)) {
+    let command = Command::Start(byte);
+    prove(is_start(snap!(command)) === true) by unfold!(is_start(snap!(command)));
+    prove(argument(snap!(command), snap!(byte)) === snap!(byte))
+        by unfold!(argument(snap!(command), snap!(byte)));
+    byte
+}
+
+fn main() -> (r: u32) gives(@(r === 42)) {
+    start(255u8);
+    42
+}
