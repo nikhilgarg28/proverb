@@ -99,6 +99,11 @@ jobs:
           python3 linker/tests/profile.py linker/host/target/release/proverb-link --proverb "$PROVERB" \
             --module-copies 24 --samples 7 --phase-samples 3 > "$RUNNER_TEMP/macho-link-profile.json"
           cat "$RUNNER_TEMP/macho-link-profile.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.apple_linker_build.outcome == 'success' }}
+        with:
+          name: macho-link-profile
+          path: ${{ runner.temp }}/macho-link-profile.json
       - name: Compare edit-to-test latency under both linker policies
         if: ${{ !cancelled() && steps.apple_linker_build.outcome == 'success' }}
         env:
@@ -110,10 +115,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.apple_linker_build.outcome == 'success' }}
         with:
-          name: macho-link-profile
-          path: |
-            ${{ runner.temp }}/macho-link-profile.json
-            ${{ runner.temp }}/macho-test-profile.json
+          name: macho-test-profile
+          path: ${{ runner.temp }}/macho-test-profile.json
 
   reproducible-linux-c:
     needs: apple-generation-publication

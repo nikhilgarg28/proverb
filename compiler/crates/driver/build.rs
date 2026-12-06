@@ -32,6 +32,22 @@ fn main() {
             std::fs::copy(&objects[0], out.join(target)).unwrap();
         }
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
+        && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64")
+    {
+        let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        let source = "src/test_launcher.c";
+        println!("cargo::rerun-if-changed={source}");
+        let objects = cc::Build::new()
+            .cargo_metadata(false)
+            .debug(false)
+            .opt_level(0)
+            .flag("-mmacosx-version-min=11.0")
+            .define("PROVERB_APPLE_TEST_LAUNCHER", None)
+            .file(source)
+            .compile_intermediates();
+        std::fs::copy(&objects[0], out.join("test-start.o")).unwrap();
+    }
     for name in [
         "ARCH",
         "OS",

@@ -816,11 +816,22 @@ fn build(
     timings: &mut Timings,
 ) -> Result<(PathBuf, Vec<usize>)> {
     let artifacts = artifacts::TestArtifacts::new(loaded.cache.as_ref(), options.release);
-    let apple_native = cfg!(all(target_os = "macos", target_arch = "aarch64"))
+    let apple_launcher = cfg!(all(target_os = "macos", target_arch = "aarch64"))
         && options.backend == Backend::Cranelift
-        && options.auto_dev_linker
         && !options.release
         && std::env::var_os("MACOSX_DEPLOYMENT_TARGET").is_none();
+    let apple_native = apple_launcher && options.auto_dev_linker;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let native_launcher = (options.backend == Backend::Cranelift)
+        .then_some(include_bytes!(concat!(env!("OUT_DIR"), "/test-start.o")).as_slice());
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let native_launcher = apple_launcher
+        .then_some(include_bytes!(concat!(env!("OUT_DIR"), "/test-start.o")).as_slice());
+    #[cfg(not(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )))]
+    let native_launcher: Option<&[u8]> = None;
     let native = proverb_backend_cranelift::NativeOptions {
         skip_verifier: !options.verify_codegen
             && !options.release
@@ -841,6 +852,9 @@ fn build(
         hash.update(&key);
         hash.update(options.backend.name().as_bytes());
         hash.update(&[u8::from(options.auto_dev_linker)]);
+        if apple_launcher && let Some(bytes) = native_launcher {
+            hash.update(blake3::hash(bytes).as_bytes());
+        }
         if options.backend == Backend::Cranelift {
             hash.update(
                 proverb_backend_cranelift::object_context(&native)
@@ -854,13 +868,18 @@ fn build(
         || (native.runtime == proverb_backend_cranelift::Runtime::LinuxTest
             && options.backend == Backend::Cranelift)
     {
-        artifacts.native_runner_revision(source_key)
+        native_launcher.and_then(|bytes| artifacts.native_runner_revision(source_key, bytes))
     } else {
         None
     };
     if !options.verify_incremental
-        && let Some(cached) =
-            artifacts.reuse_runner(native_revision, source_key, tests, scratch, timings)?
+        && let Some(cached) = artifacts.reuse_runner(
+            native_revision,
+            source_key.filter(|_| !apple_native),
+            tests,
+            scratch,
+            timings,
+        )?
     {
         return Ok(cached);
     }
@@ -899,22 +918,11 @@ fn build(
             proverb_codegen::Prepared::for_roots(&ir, &bindings, &roots)
         })
         .map_err(backend_error)?;
-    let launcher = format!("{REPORT_ABI}{LAUNCHER}");
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    let native_launcher = (options.backend == Backend::Cranelift)
-        .then_some(include_bytes!(concat!(env!("OUT_DIR"), "/test-start.o")).as_slice());
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-    let native_launcher: Option<&[u8]> = None;
     let mut objects = vec![if let Some(bytes) = native_launcher {
         timings.reuse("test-launcher", 1, 0);
         scratch.write("test-launcher.o", bytes)?
     } else {
-        let flags = if apple_native {
-            APPLE_LAUNCHER_FLAGS
-        } else {
-            &[]
-        };
-        artifacts.compile("test-launcher", &launcher, flags, scratch, timings)?
+        artifacts.compile("test-launcher", LAUNCHER, scratch, timings)?
     }];
     if options.backend == Backend::Cranelift {
         objects.extend(
@@ -975,7 +983,7 @@ fn build(
             writeln!(source, "  {},", loaded.tests[id].bridge).unwrap();
         }
         source.push_str("};\n");
-        objects.push(artifacts.compile("test-table", &source, &[], scratch, timings)?);
+        objects.push(artifacts.compile("test-table", &source, scratch, timings)?);
     }
     if apple_native || (options.auto_dev_linker && !options.release && native_launcher.is_some()) {
         let executable = scratch.path.join("test-native");
@@ -997,74 +1005,28 @@ fn build(
         )? {
             timings.measure("test-artifact-write", || {
                 let stable = native_revision.filter(|revision| {
-                    artifacts.native_runner_revision(source_key).as_ref() == Some(revision)
+                    native_launcher
+                        .and_then(|bytes| artifacts.native_runner_revision(source_key, bytes))
+                        .as_ref()
+                        == Some(revision)
                 });
                 artifacts.remember_native_runner(stable, &executable, tests);
             });
             return Ok((executable, tests.to_vec()));
+        }
+        if apple_native
+            && !options.verify_incremental
+            && let Some(cached) =
+                artifacts.reuse_runner(None, source_key, tests, scratch, timings)?
+        {
+            return Ok(cached);
         }
     }
     let executable = artifacts.link(&objects, source_key, tests, scratch, timings)?;
     Ok((executable, tests.to_vec()))
 }
 
-const APPLE_LAUNCHER_FLAGS: &[&str] =
-    &["-mmacosx-version-min=11.0", "-DPROVERB_APPLE_TEST_LAUNCHER"];
-
-const REPORT_ABI: &str = r#"#include <stdint.h>
-typedef struct NumericReport {
-  uint32_t failed;
-  uint32_t code;
-} NumericReport;
-"#;
-
-const LAUNCHER: &str = concat!(
-    "#include <stdio.h>\n",
-    "#include <stdlib.h>\n",
-    "#include <string.h>\n",
-    r#"extern const size_t pv_test_count;
-extern NumericReport (*const pv_test_entries[])(void);
-int main(int argc, char **argv) {
-  if (argc != 4 || strlen(argv[3]) != 32) return 2;
-  const unsigned char *digit = (const unsigned char *)argv[1];
-  if (!*digit) return 2;
-  size_t index = 0;
-  while (*digit) {
-    unsigned int value = *digit++ - '0';
-    if (value > 9 || index > (SIZE_MAX - value) / 10) return 2;
-    index = index * 10 + value;
-  }
-  if (index >= pv_test_count) return 2;
-  NumericReport outcome = pv_test_entries[index]();
-  unsigned char bytes[5];
-  size_t len;
-  if (outcome.failed == 0) {
-    bytes[0] = 'P';
-    bytes[1] = '\n';
-    len = 2;
-  } else if (outcome.failed == 1) {
-    uint32_t code = outcome.code;
-    bytes[0] = 'F';
-    for (size_t i = 0; i < 4; ++i) bytes[i + 1] = (unsigned char)(code >> (8 * i));
-    len = 5;
-  } else return 2;
-#ifdef PROVERB_APPLE_TEST_LAUNCHER
-  char mode[3];
-  mode[0] = 'w';
-  mode[1] = 'b';
-  mode[2] = 0;
-  FILE *out = fopen(argv[2], mode);
-#else
-  FILE *out = fopen(argv[2], "wb");
-#endif
-  if (!out) return 2;
-  size_t prefix = fwrite(argv[3], 1, 32, out);
-  size_t written = fwrite(bytes, 1, len, out);
-  int closed = fclose(out);
-  return prefix == 32 && written == len && closed == 0 ? 0 : 2;
-}
-"#,
-);
+const LAUNCHER: &str = include_str!("test_launcher.c");
 
 #[derive(Debug)]
 enum TestFailure {
