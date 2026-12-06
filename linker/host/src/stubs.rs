@@ -60,12 +60,21 @@ pub fn save(dir: &Path, generation: &blake3::Hash, names: &[String]) -> Result<(
 }
 
 pub fn slots(needed: &BTreeSet<&str>, previous: &[String]) -> Result<Vec<String>> {
-    let known: BTreeSet<&str> = previous.iter().map(String::as_str).collect();
-    let mut all = previous.to_vec();
-    all.extend(needed.difference(&known).map(|s| (*s).to_owned()));
-    if all.len() > LIMIT {
+    assign_slots(needed, previous, LIMIT)
+}
+
+fn assign_slots(needed: &BTreeSet<&str>, previous: &[String], limit: usize) -> Result<Vec<String>> {
+    if needed.len() > limit {
         return Err("stub slot budget exhausted".into());
     }
+    let known: BTreeSet<&str> = previous.iter().map(String::as_str).collect();
+    // Index history can exhaust the reservation even when the active image
+    // fits. A compact ordering changes bindings, which feed the module receipts.
+    if previous.len() + needed.difference(&known).count() > limit {
+        return Ok(needed.iter().map(|s| (*s).to_owned()).collect());
+    }
+    let mut all = previous.to_vec();
+    all.extend(needed.difference(&known).map(|s| (*s).to_owned()));
     Ok(all)
 }
 
@@ -123,6 +132,19 @@ pub fn install(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exhausted_history_compacts_but_live_overflow_falls_back() {
+        let initial = ["pv_dev_61", "pv_dev_62"].map(str::to_owned);
+        let retained = BTreeSet::from(["pv_dev_62"]);
+        assert_eq!(assign_slots(&retained, &initial, 2).unwrap(), initial);
+        let changed = BTreeSet::from(["pv_dev_62", "pv_dev_63"]);
+        assert_eq!(
+            assign_slots(&changed, &initial, 2).unwrap(),
+            ["pv_dev_62", "pv_dev_63"]
+        );
+        assert!(assign_slots(&changed, &initial, 1).is_err());
+    }
 
     #[test]
     fn generation_bound_stub_order() {

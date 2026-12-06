@@ -32,6 +32,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Force code and data moves with 24 independent referrers and validate receipt counts and execution.
 - [x] Preserve unchanged module virtual extents on growth, reuse holes, reject corrupt placement and independently audit earlier stub generations after the set of canonical symbols changes.
 - [x] Index actual ELF relocation targets by referring module and bind module receipts to the selected addresses. A declared but unused data symbol stays reusable after the definition moves.
+- [x] Reclaim obsolete stub slots when their history fills the reservation. Fail over when the current live set exceeds capacity. Exercise both thresholds.
 - [ ] ELF warm link: deterministic persistent section placement, indexed reverse dependencies, versioned generation-bound metadata, crash/concurrency tests, large sections and stub overflow. Force high-fanout code/data moves and reachability changes.
 - [x] Independently check ELF section file mappings, canonical reference placement, fixed header fields and padding. Reject mutations to the header, a page gap and the unused tail of a forwarding stub.
 - [ ] Compiler handoff: deterministic object index and compiler delta input. Compare each path byte-for-byte from the same base. Complete verifier mutation coverage of synthesized bytes, permissions and missing dependencies.

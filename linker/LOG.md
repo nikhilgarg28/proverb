@@ -131,3 +131,5 @@ Placement snapshot v3 binds its checksum to the executable generation digest. A 
 File-private declarations sharing a module and spelling now use a digest of the package-relative source path to disambiguate their core names. The elaboration regression inserts an earlier file, changes the checkout path, and compares both helper definitions and their callers. Individual item numbers can still affect typed-body receipts.
 
 Stub-order snapshots now also bind their checksum to the base image generation. The native nested-function fixture exercises two same-spelling declarations in sibling blocks, checking both symbols and execution after an unrelated edit.
+
+An exhausted forwarding table now compacts its historical order when the active set still fits. Any moved canonical address changes the receipt of a referring module. A live set beyond capacity still requests platform fallback. A small-limit unit test reaches both boundaries without allocating the production-size table.
