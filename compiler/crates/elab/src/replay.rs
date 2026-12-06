@@ -8,30 +8,33 @@ use proverb_types::{
 };
 use serde::{Deserialize, Serialize};
 
-pub(crate) fn local_names(checked: &Checked, names: &Names) -> Revision {
-    // Lowering can also look up nested callees directly from the resolved
-    // local binding. Their generated core names contain syntax positions.
-    let mut ids: Vec<_> = checked.sigs.local_fns.values().copied().collect();
-    ids.sort_unstable_by_key(|id| id.0);
-    let mut hash = Hasher::new();
-    for id in ids {
-        serde_json::to_writer(&mut hash, &(id.0, names.fns.get(&id)))
-            .expect("core names are serializable");
-    }
-    *hash.finalize().as_bytes()
-}
-
 pub(crate) fn lowered_key(
     revision: Revision,
-    local_names: Revision,
     id: FnId,
     body: &Body,
     names: &Names,
+    resolved: &proverb_resolve::Resolved,
+    checked: &Checked,
+    decl: Node<'_>,
 ) -> Revision {
     let mut hash = Hasher::new();
     hash.update(&revision);
-    hash.update(&local_names);
     let mut callees: Vec<_> = body.calls.values().map(|call| call.function).collect();
+    // fn_called can use a resolved block-local declaration directly when
+    // the typed call table has no entry. Observe the same binding and name.
+    if !checked.sigs.local_fns.is_empty() {
+        let file = checked.sigs.fns[id.0 as usize].file;
+        let uses = &resolved.files[file.0 as usize].uses;
+        let start = uses.partition_point(|u| u.at < decl.index());
+        let end = uses.partition_point(|u| u.at < decl.end_index());
+        for name in &uses[start..end] {
+            if let proverb_resolve::Def::Local(local) = name.def
+                && let Some(callee) = checked.sigs.local_fns.get(&(file, local.decl))
+            {
+                callees.push(*callee);
+            }
+        }
+    }
     callees.sort_unstable_by_key(|id| id.0);
     callees.dedup();
     for id in std::iter::once(id).chain(callees) {

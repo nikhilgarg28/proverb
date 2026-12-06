@@ -270,9 +270,13 @@ fn read_manifest_sources(
             report_wrappers = crate::testing::add_report_wrappers(&mut crate_input)?;
         }
         if index != 0 {
-            // Aliases govern user lookup. The index keeps same-named local
-            // instances distinct for generated names within this build.
-            crate_input.source.name = format!("{}#{}", crate_input.source.name, index);
+            // Keep named core items and their native symbols stable when an
+            // unrelated dependency changes the traversal order.
+            crate_input.source.name = format!(
+                "{}#{}",
+                crate_input.source.name,
+                blake3::Hash::from(routes[index])
+            );
         }
         inputs.extend(
             crate_input

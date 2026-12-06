@@ -213,6 +213,65 @@ pv_dev_61:
         assert old.returncode == 41
 
 
+def nested_function_identity(compiler, linker, work):
+    original = """fn main() -> u32 {
+        fn helper() -> u32 { fn leaf() -> u32 { 9u32 } leaf() }
+        helper()
+    }"""
+    for variant in ("original", "shifted", "warm-edit"):
+        root = work / ("nested-original" if variant == "warm-edit" else f"nested-{variant}")
+        (root / "src").mkdir(parents=True, exist_ok=True)
+        manifest = root / "Proverb.toml"
+        manifest.write_text('[package]\nname="locals"\n')
+        source = original
+        if variant != "original":
+            source = "fn before() {}\n" + source.replace("fn leaf()", "fn unrelated() {} fn leaf()")
+        (root / "src/main.prvb").write_text(source)
+        image = root / "image"
+        run(compiler, "build", "--dev-linker", "auto", "--verify-incremental", "--manifest-path",
+            manifest, "-o", image, env=dict(os.environ, PROVERB_LINK=linker))
+        assert subprocess.run([image]).returncode == 9
+        names = set()
+        for obj in root.glob("target/proverb-cache/v1/*/module-objects/*.o"):
+            lines = subprocess.check_output(["nm", "--defined-only", obj], text=True).splitlines()
+            names.update(bytes.fromhex(line.split()[-1][7:]).decode()
+                         for line in lines if " T pv_dev_" in line)
+        assert {"main::$local::helper#0", "main::$local::helper#0::$local::leaf#0"} <= names, names
+
+
+def insert_dependency(compiler, linker, work):
+    directory = work / "dependency-identity"
+    for name in ("app", "alpha", "zeta"):
+        (directory / name / "src").mkdir(parents=True)
+    for name, function, code in [("alpha", "marker", 1), ("zeta", "id", 9)]:
+        (directory / name / "Proverb.toml").write_text('[package]\nname="library"\n')
+        (directory / name / "src/lib.prvb").write_text(f"pub fn {function}() -> u32 {{ {code}u32 }}")
+    root = directory / "app"
+    def build(extra):
+        manifest = '[package]\nname="app"\n[dependencies]\nzz={path="../zeta"}\n'
+        body = "zz::id()"
+        if extra:
+            manifest += 'aa={path="../alpha"}\n'
+            body = "if aa::marker() == 1u32 { zz::id() } else { 0u32 }"
+        (root / "Proverb.toml").write_text(manifest)
+        (root / "src/main.prvb").write_text("fn main() -> u32 { " + body + " }")
+        image = root / "image"
+        run(compiler, "build", "--manifest-path", root / "Proverb.toml", "--dev-linker", "auto",
+            "-o", image, env=dict(os.environ, PROVERB_LINK=linker))
+        assert subprocess.run([image]).returncode == 9
+        definitions = []
+        for obj in root.glob("target/proverb-cache/v1/*/module-objects/*.o"):
+            symbols = subprocess.check_output(["nm", "--defined-only", obj], text=True).splitlines()
+            definitions.extend(bytes.fromhex(s.split()[-1][7:]).decode()
+                               for s in symbols if " T pv_dev_" in s)
+        return {name for name in definitions if name.endswith("::id")}
+    prior = build(False)
+    assert len(prior) == 1
+    # Retained cache namespaces also contain earlier objects. Requiring exactly
+    # the prior set detects any renamed copy in the newly generated objects.
+    assert build(True) == prior
+
+
 def insert_compiler_module(compiler, linker, work):
     # Fresh checkouts have distinct paths and the second package inserts a
     # module before both original ones. Use the actual compiler's cached ELF.
@@ -359,6 +418,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         check(args.compiler, str(Path(args.linker).resolve()), Path(directory))
         audit_stub_generations(args.linker, Path(directory))
+        nested_function_identity(args.compiler, args.linker, Path(directory))
+        insert_dependency(args.compiler, args.linker, Path(directory))
         insert_compiler_module(args.compiler, args.linker, Path(directory))
         grow_earlier_module(args.linker, Path(directory))
         fanout(args.linker, Path(directory), data=False)

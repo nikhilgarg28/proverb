@@ -103,6 +103,55 @@ pub(crate) struct Names {
     mutable_scope: Option<(FnId, FnId)>,
 }
 
+/// Identify block-local functions by their enclosing declaration. Only other
+/// local functions of the same spelling in that parent need a disambiguator.
+fn name_block_locals(resolved: &Resolved, checked: &Checked, names: &mut Names) {
+    let locals = &checked.sigs.local_fns;
+    if locals.is_empty() {
+        return;
+    }
+    let files: std::collections::HashSet<_> = locals.keys().map(|&(file, _)| file).collect();
+    let local_ids: std::collections::HashSet<_> = locals.values().copied().collect();
+    let mut ordered: Vec<_> = names
+        .fns
+        .keys()
+        .filter_map(|&id| {
+            let sig = &checked.sigs.fns[id.0 as usize];
+            files
+                .contains(&sig.file)
+                .then_some((sig.file.0, sig.node, id))
+        })
+        .collect();
+    ordered.sort_unstable_by_key(|&(file, node, id)| (file, node, id.0));
+    let mut parents: Vec<(u32, u32, FnId)> = Vec::new();
+    let mut counts = HashMap::default();
+    for (file, node, id) in ordered {
+        while parents
+            .last()
+            .is_some_and(|&(owner_file, end, _)| owner_file != file || end <= node)
+        {
+            parents.pop();
+        }
+        let sig = &checked.sigs.fns[id.0 as usize];
+        if local_ids.contains(&id)
+            && let Some(&(_, _, parent)) = parents.last()
+        {
+            let ordinal = counts.entry((parent, sig.name.as_str())).or_insert(0usize);
+            let name = format!("{}::$local::{}#{}", names.fns[&parent], sig.name, ordinal);
+            names.fns.insert(id, name);
+            *ordinal += 1;
+        }
+        let end = resolved
+            .world
+            .file(sig.file)
+            .parsed
+            .tree
+            .node(node)
+            .end_index();
+        parents.push((file, end, id));
+    }
+}
+
 /// The core name of a declaration; `modules` holds each module's path,
 /// written once.
 fn item_name(resolved: &Resolved, modules: &[String], id: ItemId) -> String {
@@ -461,6 +510,8 @@ fn run(
         };
         names.fns.insert(id, name);
     }
+
+    name_block_locals(resolved, checked, &mut names);
 
     let binding = |wanted| {
         names
@@ -827,7 +878,6 @@ fn run(
             }
         }
     }
-    let local_names = cache.map(|_| replay::local_names(checked, &names));
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
         let Some(typed) = typed_contracts[i] else {
@@ -854,14 +904,14 @@ fn run(
             );
         };
         let started = cache.map(|_| std::time::Instant::now());
-        let cached = cache.zip(local_names).and_then(|(cache, local_names)| {
+        let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+        let cached = cache.and_then(|cache| {
             let revision = checked.revisions.get(i).copied().flatten()?;
             Some((
                 cache,
-                replay::lowered_key(revision, local_names, id, body, &names),
+                replay::lowered_key(revision, id, body, &names, resolved, checked, decl),
             ))
         });
-        let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         if let Some((cache, key)) = cached
             && let Some(wire) = cache.read("lowered-body", f.file.0 as usize, i, key)
             && let Some((previous_typed, lowered)) = replay::decode_lowered(&wire, decl)
