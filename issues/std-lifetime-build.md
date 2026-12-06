@@ -304,3 +304,13 @@ representation. Arbitrary source permission declarations, control-flow
 joins for ownership transfer, mixed ordinary permission/data argument
 lists, generic `Token` and checked `Fungible`, and source creation of an
 owned lifetime permission remain part of this task.
+
+### 2026-12-06, mixed ordinary arguments
+
+Ordinary runtime functions may interleave data and `Alive` parameters.
+The elaborator evaluates the written argument sequence before resolving
+the remaining `needs` entries. An earlier owned permission argument is
+unavailable while later arguments are evaluated. The source execution
+test passes data and an owned permission together to the struct
+constructor helper. A source test also checks that reversing the order
+rejects reuse of the permission by a later argument.

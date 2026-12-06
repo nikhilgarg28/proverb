@@ -452,6 +452,8 @@ struct Lw<'a> {
     /// The logical context for straight-line permission transfers.
     resource_permissions: Vec<Param>,
     tracks_permissions: bool,
+    /// Permission operands already evaluated for calls with remaining arguments.
+    argument_permissions: Vec<proverb_core::LArg>,
 }
 
 /// An alias, `let x = &p;` or `let x = &mut p;` (`values.alias`): in the
@@ -678,15 +680,12 @@ pub(crate) fn function(
         .copied()
         .unwrap_or_default();
     if (ordinary_permissions.inputs != 0 || ordinary_permissions.output)
-        && (f.owner.is_some()
-            || f.trait_owner.is_some()
-            || decl.child(K::Extern).is_some()
-            || ordinary_permissions.inputs != 0 && ordinary_permissions.inputs != f.params.len())
+        && (f.owner.is_some() || f.trait_owner.is_some() || decl.child(K::Extern).is_some())
     {
         return Err(ny(
             decl.span(),
             "these permissions",
-            "ordinary permission arguments or results on a foreign function, method, or mixed argument list",
+            "ordinary permission arguments or results on a foreign function or method",
         ));
     }
     if f.resource_step
@@ -829,6 +828,7 @@ pub(crate) fn function(
             Vec::new()
         },
         tracks_permissions,
+        argument_permissions: Vec::new(),
     };
     if decl.child(K::Extern).is_some()
         && std::iter::once(f.ret)
@@ -1755,7 +1755,7 @@ impl<'a> Lw<'a> {
             first_expr(expression).ok_or_else(|| ny(expression.span(), "here", "this accessor"))?;
         let target = self.call_target(call, expression.span())?;
         let (borrowed, outputs) =
-            self.call_permissions(call.function, expression, None, None, None)?;
+            self.call_permissions(call.function, expression, None, None, None, None)?;
         if !outputs.is_empty() {
             return Err(ny(
                 expression.span(),
@@ -2857,17 +2857,32 @@ impl<'a> Lw<'a> {
         Ok(place)
     }
 
-    fn args(&mut self, call: Node<'a>, f: &FnSig) -> R<Vec<Arg>> {
+    fn args(
+        &mut self,
+        call: Node<'a>,
+        f: &FnSig,
+        ordinary_needs: &[Param],
+    ) -> R<(Vec<Arg>, Vec<proverb_core::LArg>)> {
         let written = call.child(K::Args).map(exprs).unwrap_or_default();
         let has_proofs = crate::has_proof_inputs(f);
-        if has_proofs && written.len() != f.params.len() {
-            return Err(ny(call.span(), "called here", "this proof argument list"));
+        if (has_proofs || !ordinary_needs.is_empty()) && written.len() != f.params.len() {
+            return Err(ny(call.span(), "called here", "this call's argument list"));
         }
+        let interner = &self.tys.sigs.interner;
         let mut formals = f
             .receiver
             .iter()
-            .map(|(mode, _)| (*mode, None))
-            .chain(f.params.iter().map(|p| (p.mode, p.proof_type)));
+            .map(|(mode, _)| (*mode, None, false))
+            .chain(f.params.iter().map(|p| {
+                let is_permission = !ordinary_needs.is_empty()
+                    && matches!(
+                        interner.global_kind(p.ty),
+                        Kind::Std(proverb_types::Std::Alive, _)
+                    );
+                (p.mode, p.proof_type, is_permission)
+            }));
+        let mut needs = ordinary_needs.iter();
+        let pending = self.argument_permissions.len();
         let mut runtime = Vec::with_capacity(written.len());
         let mut proofs = Vec::new();
         let mut explicit = false;
@@ -2876,7 +2891,7 @@ impl<'a> Lw<'a> {
             .then(|| f.params.iter().rposition(|p| p.proof_type.is_none()))
             .flatten();
         for (position, argument) in written.into_iter().enumerate() {
-            let (mode, proof) = formals.next().unwrap_or((Mode::Val, None));
+            let (mode, proof, is_permission) = formals.next().unwrap_or((Mode::Val, None, false));
             if has_proofs && proof.is_some() {
                 proofs.push(argument.index());
                 if argument.kind() != K::Hole {
@@ -2893,7 +2908,20 @@ impl<'a> Lw<'a> {
                 }
             } else {
                 let before = self.blocks.last().unwrap().len();
-                runtime.push(self.arg(argument, mode)?);
+                if is_permission {
+                    let need = needs.next().expect("ordinary permission in the signature");
+                    let permission = self.resource_argument(
+                        need.mode,
+                        &need.ty,
+                        Some(argument),
+                        &[],
+                        argument.span(),
+                    )?;
+                    self.argument_permissions
+                        .push(permission_flow::argument(need.mode, permission));
+                } else {
+                    runtime.push(self.arg(argument, mode)?);
+                }
                 if self.blocks.last().unwrap().len() != before {
                     self.captured_arguments.extend(pending_captures.drain(..));
                 }
@@ -2918,7 +2946,7 @@ impl<'a> Lw<'a> {
                 },
             ));
         }
-        Ok(runtime)
+        Ok((runtime, self.argument_permissions.split_off(pending)))
     }
 
     /// Attach witnesses after evaluating arguments and immediately before the
@@ -3192,23 +3220,15 @@ impl<'a> Lw<'a> {
                 "a runtime call inside a resource step",
             ));
         }
-        let args = if self
-            .tys
-            .names
-            .ordinary_permissions
-            .get(&fid)
-            .is_some_and(|p| p.inputs != 0)
-        {
-            Vec::new()
-        } else {
-            self.args(e, f)?
-        };
+        let ordinary_needs = self.ordinary_needs_at_call(fid, e)?;
+        let (args, ordinary_permissions) = self.args(e, f, &ordinary_needs)?;
         let (permissions, outputs) = self.call_permissions(
             fid,
             e,
             permission_arguments,
             permission_bindings,
             ordinary_permission_result,
+            Some(ordinary_permissions),
         )?;
         if !f.generics.is_empty()
             || f.trait_owner.is_some()
@@ -3491,7 +3511,7 @@ impl<'a> Lw<'a> {
         for (a, p) in rest.into_iter().zip(&f.params) {
             args.push(self.arg(a, p.mode)?);
         }
-        let (permissions, outputs) = self.call_permissions(found, e, None, None, None)?;
+        let (permissions, outputs) = self.call_permissions(found, e, None, None, None, None)?;
         if !f.generics.is_empty()
             || f.trait_owner.is_some()
             || f.owner

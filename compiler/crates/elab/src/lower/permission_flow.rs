@@ -66,7 +66,7 @@ fn newest(context: &[Param], accepts: impl Fn(&Param) -> bool) -> Option<&Param>
         .or_else(|| eligible.clone().next())
 }
 
-fn argument(mode: Mode, name: String) -> LArg {
+pub(super) fn argument(mode: Mode, name: String) -> LArg {
     match mode {
         Mode::Val => LArg::Own(name),
         Mode::Shr => LArg::Shr(name),
@@ -216,7 +216,7 @@ impl<'a> Lw<'a> {
         ordinary_result: Option<String>,
     ) -> R<()> {
         let (passed, outputs) =
-            self.call_permissions(id, call, arguments, binds, ordinary_result)?;
+            self.call_permissions(id, call, arguments, binds, ordinary_result, None)?;
         self.emit(Stmt::Step(self.tys.names.fns[&id].clone(), passed, outputs));
         Ok(())
     }
@@ -228,6 +228,7 @@ impl<'a> Lw<'a> {
         arguments: Option<Node<'a>>,
         binds: Option<Node<'a>>,
         ordinary_result: Option<String>,
+        evaluated: Option<Vec<LArg>>,
     ) -> R<(Vec<LArg>, Vec<String>)> {
         let names = self.tys.names;
         let ordinary = names
@@ -300,12 +301,15 @@ impl<'a> Lw<'a> {
             }
         }
         let substitution = self.lifetime_substitution(id, call, needs)?;
-        let ordinary_arguments = if ordinary.inputs == 0 {
+        let ordinary_arguments = if ordinary.inputs == 0 || evaluated.is_some() {
             Vec::new()
         } else {
             call.child(K::Args).map(exprs).unwrap_or_default()
         };
-        if ordinary_arguments.len() != ordinary.inputs {
+        let evaluated_count = evaluated
+            .as_ref()
+            .map_or(ordinary_arguments.len(), Vec::len);
+        if evaluated_count != ordinary.inputs {
             return Err(ny(
                 call.span(),
                 "these arguments",
@@ -323,8 +327,9 @@ impl<'a> Lw<'a> {
                 "a call with a different number of explicit permission arguments from its needs",
             ));
         }
-        let mut passed = Vec::<LArg>::with_capacity(needs.len());
-        for (index, need) in needs.iter().enumerate() {
+        let mut passed = evaluated.unwrap_or_default();
+        passed.reserve(needs.len() - passed.len());
+        for (index, need) in needs.iter().enumerate().skip(passed.len()) {
             let expected = substitution.ty(&need.ty);
             let supplied = ordinary_arguments.get(index).copied().or_else(|| {
                 explicit
@@ -373,7 +378,27 @@ impl<'a> Lw<'a> {
         Ok((passed, outputs))
     }
 
-    fn resource_argument(
+    pub(super) fn ordinary_needs_at_call(&self, id: FnId, call: Node<'a>) -> R<Vec<Param>> {
+        let Some(ordinary) = self.tys.names.ordinary_permissions.get(&id) else {
+            return Ok(Vec::new());
+        };
+        if ordinary.inputs == 0 {
+            return Ok(Vec::new());
+        }
+        let needs = &self.tys.names.lifetime_needs[&id];
+        let substitution = self.lifetime_substitution(id, call, needs)?;
+        Ok(needs
+            .iter()
+            .take(ordinary.inputs)
+            .map(|param| Param {
+                name: param.name.clone(),
+                ty: substitution.ty(&param.ty),
+                mode: param.mode,
+            })
+            .collect())
+    }
+
+    pub(super) fn resource_argument(
         &mut self,
         mode: Mode,
         expected: &Ty,
@@ -421,10 +446,13 @@ impl<'a> Lw<'a> {
                     || !self.aliases.iter().any(|alias| {
                         alias.borrowed_permission.as_deref() == Some(held.name.as_str())
                     }))
-                && passed.iter().all(|arg| match arg {
-                    LArg::Shr(name) => name != &held.name || mode == Mode::Shr,
-                    LArg::Own(name) | LArg::Mut(name) => name != &held.name,
-                })
+                && passed
+                    .iter()
+                    .chain(&self.argument_permissions)
+                    .all(|arg| match arg {
+                        LArg::Shr(name) => name != &held.name || mode == Mode::Shr,
+                        LArg::Own(name) | LArg::Mut(name) => name != &held.name,
+                    })
         }) else {
             return Err(Box::new(Diagnostic::new(
                 crate::codes::PERMISSION_NOT_IN_SCOPE,

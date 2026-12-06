@@ -104,10 +104,13 @@ fn source_permission_transfer_survives_erasure() {
         struct Envelope<k: Lifetime> { data: u32, permission: Alive(k) }
 
         logic fn pass<k: Lifetime>(permission: Alive(k)) -> Alive(k) { permission }
+        fn pack<k: Lifetime>(data: u32, permission: Alive(k)) -> Envelope<k> {
+            Envelope { data, permission }
+        }
 
         fn relay<k: Lifetime>(data: u32) -> u32 needs(permission: Alive(k)) gives(Alive(k)) {
             let carried = pass(permission);
-            let envelope = Envelope { data, permission: carried };
+            let envelope = pack(data, carried);
             let Envelope { data: answer, permission: returned } = envelope;
             answer
         }
