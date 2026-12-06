@@ -1,12 +1,12 @@
 //! Resolve the parsed object definitions independently and read the candidate
 //! executable. The producer supplies only placements. Proverb evaluates fields.
-use super::{Location, Profile, Result, Segment, verify};
+use super::{Placements, Profile, Result, verify};
 use object::{Object, ObjectSection, ObjectSegment, ObjectSymbol};
 use std::collections::{BTreeMap, HashMap};
 
 pub fn check(
     files: &[object::File<'_>],
-    placements: &HashMap<Location, Segment>,
+    placements: &Placements,
     slots: &HashMap<String, u64>,
     indexes: &[Option<Vec<&str>>],
     entry: &str,
@@ -24,7 +24,7 @@ pub fn check(
         {
             let index = symbol.section_index().ok_or("definition without section")?;
             let seg = placements
-                .get(&(module, index))
+                .get(module, index)
                 .ok_or("definition without placement")?;
             if definitions
                 .insert(
@@ -75,7 +75,7 @@ pub fn check(
                 continue;
             }
             let placement = placements
-                .get(&(module, source.index()))
+                .get(module, source.index())
                 .ok_or("loadable input left out")?;
             let min_flags = 4
                 | if sh_flags.0 & 4 != 0 { 1 } else { 0 }
@@ -130,7 +130,7 @@ pub fn check(
                         .ok_or("canonical reference lacks a stub")?
                 } else if sym.is_local() {
                     placements
-                        .get(&(module, sym.section_index().ok_or("local without section")?))
+                        .get(module, sym.section_index().ok_or("local without section")?)
                         .ok_or("local placement missing")?
                         .address
                         .checked_add(sym.address())
@@ -161,7 +161,7 @@ pub fn check(
         }
         Ok(())
     };
-    let workers = if placements.len() < 512 {
+    let workers = if placements.section_count < 512 {
         1
     } else {
         std::thread::available_parallelism()
@@ -198,7 +198,7 @@ pub fn check(
 
 fn verify_mappings(
     bytes: &[u8],
-    placements: &HashMap<Location, Segment>,
+    placements: &Placements,
     slots: &HashMap<String, u64>,
 ) -> Result<()> {
     use object::read::elf::{ElfFile64, ProgramHeader};

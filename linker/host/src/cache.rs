@@ -1,8 +1,7 @@
 //! Local receipts for verified module bytes. The original objects remain authoritative.
-use super::{Location, Segment};
-use object::Object;
+use super::Segment;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -290,17 +289,6 @@ impl ModuleIndex {
         }
         bytes
     }
-}
-
-pub fn ordered_sections(
-    module: usize,
-    file: &object::File<'_>,
-    sections: &HashMap<Location, Segment>,
-) -> Vec<Segment> {
-    use object::ObjectSection;
-    file.sections()
-        .filter_map(|s| sections.get(&(module, s.index())).copied())
-        .collect()
 }
 
 #[cfg(test)]

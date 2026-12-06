@@ -13,6 +13,37 @@ pub struct Extent {
 }
 pub type Plan = BTreeMap<Key, Extent>;
 
+fn reserve(free: &mut BTreeMap<usize, usize>, size: usize, alignment: usize) -> Result<Extent> {
+    let (lo, hi, start) = free
+        .iter()
+        .find_map(|(&lo, &hi)| {
+            let start = lo.checked_next_multiple_of(alignment)?;
+            (start.checked_add(size)? <= hi).then_some((lo, hi, start))
+        })
+        .ok_or("virtual placement arena exhausted")?;
+    free.remove(&lo);
+    if lo < start {
+        free.insert(lo, start);
+    }
+    if start + size < hi {
+        free.insert(start + size, hi);
+    }
+    Ok(Extent {
+        start,
+        capacity: size,
+    })
+}
+
+pub fn allocate_fresh(requests: &[(Key, usize, usize)]) -> Result<Vec<usize>> {
+    let mut free = [4, 5, 6].map(|_| BTreeMap::from([(0, ARENA)]));
+    requests
+        .iter()
+        .map(|&((flags, _), size, alignment)| {
+            Ok(reserve(&mut free[(flags - 4) as usize], size, alignment)?.start)
+        })
+        .collect()
+}
+
 fn fit(requests: &[(Key, usize, usize)], previous: &Plan) -> Result<Plan> {
     let mut plan = Plan::new();
     for flags in [4, 5, 6] {
@@ -49,27 +80,7 @@ fn fit(requests: &[(Key, usize, usize)], previous: &Plan) -> Result<Plan> {
             if plan.contains_key(&key) {
                 continue;
             }
-            let (lo, hi, start) = free
-                .iter()
-                .find_map(|(&lo, &hi)| {
-                    let start = lo.checked_next_multiple_of(alignment)?;
-                    (start.checked_add(size)? <= hi).then_some((lo, hi, start))
-                })
-                .ok_or("virtual placement arena exhausted")?;
-            free.remove(&lo);
-            if lo < start {
-                free.insert(lo, start);
-            }
-            if start + size < hi {
-                free.insert(start + size, hi);
-            }
-            plan.insert(
-                key,
-                Extent {
-                    start,
-                    capacity: size,
-                },
-            );
+            plan.insert(key, reserve(&mut free, size, alignment)?);
         }
     }
     Ok(plan)

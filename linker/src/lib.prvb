@@ -97,12 +97,27 @@ pub extern fn proverb_link_check_va64(base_hi: u32, base_lo: u32, target: u32,
         == unsigned_pair(field_hi, field_lo)
 }
 
+// One base-65536 digit of S + A - P - F. Bias the carry by two so the
+// intermediate subtraction stays nonnegative in u32.
+fn pc32_limb(s: u32, a: u32, p: u32, f: u32, carry: u32) -> u32 {
+    s + a + 131070u32 + carry - p - f
+}
+
 pub extern fn proverb_link_check_pc32(symbol_hi: u32, symbol_lo: u32,
                                       addend_hi: u32, addend_lo: u32,
                                       place_hi: u32, place_lo: u32, field: u32) -> bool {
-    let addend = signed_pair(addend_hi, addend_lo);
-    let value = pc_value(unsigned_pair(symbol_hi, symbol_lo), addend, unsigned_pair(place_hi, place_lo));
-    fits_pc32(value) && ((value & 4294967295i128) == widen_word(field))
+    // Check S + A - P = sign_extend(F), including the carry beyond bit 64.
+    let mask = 65535u32;
+    let a_sign = addend_hi >> 31u32;
+    let f_sign = field >> 31u32;
+    let f_high = if f_sign == 0u32 { 0u32 } else { mask };
+    let low = pc32_limb(symbol_lo & mask, addend_lo & mask, place_lo & mask, field & mask, 2u32);
+    let mid = pc32_limb(symbol_lo >> 16u32, addend_lo >> 16u32, place_lo >> 16u32,
+                        field >> 16u32, low >> 16u32);
+    let high = pc32_limb(symbol_hi & mask, addend_hi & mask, place_hi & mask, f_high, mid >> 16u32);
+    let top = pc32_limb(symbol_hi >> 16u32, addend_hi >> 16u32, place_hi >> 16u32,
+                        f_high, high >> 16u32);
+    ((low | mid | high | top) & mask) == 0u32 && (top >> 16u32) + f_sign == 2u32 + a_sign
 }
 
 // AMD64 COFF ADDR32NB. The input field carries the addend in two's complement.

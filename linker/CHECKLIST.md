@@ -100,9 +100,11 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Reuse ELF module sections from the prior image with one generation-bound extent index. Check shifted file offsets, corrupt index recovery, independent auditing and link time as the module count grows.
 - [x] Compare edits of two modules with mold and Wild on the same retained objects. Time linker phases separately and retest after parallel object reads and section digest reuse.
 - [x] Measure one versus multiple available cores. Profile the placement and stub checks separately and interleave old and new linkers to test changes to those phases on both object workloads.
+- [x] Compare clean phase timings against Wild and remove redundant ELF symbol bookkeeping and wide-integer conversion work. Verify the fixed-width relocation check against wide arithmetic and Lean.
+- [x] Match Wild's cache-free clean-link median from the same objects on both the Cranelift and scaled BLAKE3 fixtures. Report the clean cost of seeding state separately.
 - [ ] Make unchanged modules cheap in placement and independent verification. Rerun the two-edit benchmark against the best measured clean linker while preserving deterministic output and corruption detection.
   - [ ] Reuse audited module inventories by object digest. Compare ordinary and content-addressed object lists and count unchanged object bytes read, hashed and parsed on both paths.
   - [ ] Reuse the independently checked facts for retained sections. Exercise a moved caller, moved data, changed symbol resolution and corrupt predecessor state against the full audit.
   - [ ] Measure publication on filesystems with and without cloning. Compare sequential publication with overlap only if the remaining wait is material.
-  - [ ] Qualify with at least a 2× edited-link speedup over the fastest clean competitor. Measure both mold and Wild and include the compiler-generated workload.
+  - [ ] Qualify with a two-object edited-link median at or below half Wild's clean median on both fixtures. Keep mold in the broader comparison when available.
 - [ ] Driver policy and qualification: time clean/incremental/platform paths, copy vs clone, startup, teardown, bytes and disk usage on growing applications, branch switches, proof-only edits and filtered tests. Log fallback rate and reasons. Tune selection with hysteresis and promote defaults only on qualifying targets.

@@ -361,6 +361,9 @@ def compiler_import_index(compiler, linker, work):
     common = [linker, "--proverb-main", "--audit", "--cache-dir", root / "cache"]
     base = root / "base"
     run(*common, "-o", base, *objects)
+    cold = root / "cold"
+    run(linker, "--proverb-main", "--audit", "-o", cold, *objects)
+    assert cold.read_bytes() == base.read_bytes()
     # A request by digest can run a previously audited image with a backing
     # blob offline. A stale generation must fetch and validate the inputs.
     replay = root / "replay"

@@ -61,7 +61,21 @@ struct Segment {
     size: usize,
     flags: u32,
 }
-type Location = (usize, object::SectionIndex);
+
+struct Placements {
+    modules: Vec<Vec<Option<Segment>>>,
+    section_count: usize,
+}
+
+impl Placements {
+    fn get(&self, module: usize, index: object::SectionIndex) -> Option<&Segment> {
+        self.modules.get(module)?.get(index.0)?.as_ref()
+    }
+
+    fn values(&self) -> impl Iterator<Item = &Segment> {
+        self.modules.iter().flatten().flatten()
+    }
+}
 
 struct Profile(Option<Instant>);
 
@@ -223,10 +237,12 @@ fn link(
     let mut pending = Vec::new();
     let mut import_indexes = Vec::new();
     let mut module_ids = Vec::with_capacity(files.len());
+    let mut section_slots = Vec::with_capacity(files.len());
     let mut seen = std::collections::BTreeSet::new();
     for (module, file) in files.iter().enumerate() {
         let mut explicit_id = None;
         let mut imports = None;
+        let mut slots = 0;
         if file.format() != object::BinaryFormat::Elf
             || file.architecture() != object::Architecture::X86_64
             || !file.is_little_endian()
@@ -243,10 +259,11 @@ fn link(
                 return Err("unknown section format".into());
             };
             let flags = flags.0;
-            if section.name()? == ".note.GNU-stack" && flags & 4 != 0 {
+            let name = section.name()?;
+            if name == ".note.GNU-stack" && flags & 4 != 0 {
                 return Err("executable stack request".into());
             }
-            if section.name()? == ".proverb.module.v1" {
+            if name == ".proverb.module.v1" {
                 if flags != 0
                     || sh_type != object::elf::SHT_PROGBITS
                     || section.relocations().next().is_some()
@@ -257,7 +274,7 @@ fn link(
                 explicit_id = Some(<[u8; 32]>::try_from(section.data()?)?);
                 continue;
             }
-            if section.name()? == ".proverb.imports.v1" {
+            if name == ".proverb.imports.v1" {
                 if flags != 0
                     || sh_type != object::elf::SHT_PROGBITS
                     || section.relocations().next().is_some()
@@ -286,15 +303,15 @@ fn link(
                     object::elf::SHT_SYMTAB | object::elf::SHT_STRTAB | object::elf::SHT_RELA
                 );
                 if !bookkeeping
-                    && section.name()? != ".comment"
-                    && !(section.name()? == ".note.GNU-stack" && section.size() == 0)
+                    && name != ".comment"
+                    && !(name == ".note.GNU-stack" && section.size() == 0)
                 {
-                    return Err(format!("unsupported auxiliary section {}", section.name()?).into());
+                    return Err(format!("unsupported auxiliary section {name}").into());
                 }
                 continue;
             }
             if flags & !7 != 0 || section.align() > PAGE as u64 || flags & 5 == 5 {
-                return Err(format!("unsupported flags/alignment for {}", section.name()?).into());
+                return Err(format!("unsupported flags/alignment for {name}").into());
             }
             if !matches!(
                 section.kind(),
@@ -305,10 +322,9 @@ fn link(
                 if section.size() == 0 && section.kind() == object::SectionKind::UninitializedData {
                     continue;
                 }
-                return Err(format!("unsupported loadable section {}", section.name()?).into());
+                return Err(format!("unsupported loadable section {name}").into());
             }
             // Static metadata can have a read-only section type but needs special processing.
-            let name = section.name()?;
             if ![".text", ".rodata", ".data"].iter().any(|root| {
                 name == *root
                     || name
@@ -326,12 +342,15 @@ fn link(
             }
             let protection =
                 4 | (if flags & 1 != 0 { 2 } else { 0 }) | (if flags & 4 != 0 { 1 } else { 0 });
+            let index = section.index();
+            slots = slots.max(index.0 + 1);
             pending.push((
                 protection,
                 module,
-                section.index(),
+                index,
                 section.align().max(1) as usize,
                 bytes,
+                name,
             ));
         }
         let id = explicit_id.unwrap_or_else(|| {
@@ -343,26 +362,32 @@ fn link(
             return Err("duplicate native module identity".into());
         }
         module_ids.push(id);
+        section_slots.push(slots);
         import_indexes.push(imports);
     }
     placement_profile.mark("placement_inventory");
     // One load segment per protection class. Preserve module and object order
     // within each segment; group independent functions on the same pages.
-    pending.sort_by_key(|&(flags, _, _, _, _)| flags);
+    pending.sort_by_key(|&(flags, ..)| flags);
     // Duplicate ELF section names are legal. Disambiguate only within a
     // module and spelling, so inserting unrelated sections preserves identity.
     let mut occurrences = HashMap::new();
     let mut requests = Vec::with_capacity(pending.len());
-    let section_key = blake3::Hasher::new_derive_key("Proverb ELF placement section v1");
-    for &(flags, module, index, alignment, bytes) in &pending {
-        let section = files[module].section_by_index(index)?;
-        let name = section.name()?;
-        let ordinal = occurrences.entry((module, flags, name)).or_insert(0u64);
-        let mut hash = section_key.clone();
-        hash.update(&module_ids[module]);
-        hash.update(&ordinal.to_le_bytes());
-        hash.update(name.as_bytes());
-        *ordinal += 1;
+    let section_key =
+        cache.map(|_| blake3::Hasher::new_derive_key("Proverb ELF placement section v1"));
+    for &(flags, module, _, alignment, bytes, name) in &pending {
+        let key = if let Some(context) = &section_key {
+            let ordinal = occurrences.entry((module, flags, name)).or_insert(0u64);
+            let mut hash = context.clone();
+            hash.update(&module_ids[module]);
+            hash.update(&ordinal.to_le_bytes());
+            hash.update(name.as_bytes());
+            *ordinal += 1;
+            *hash.finalize().as_bytes()
+        } else {
+            // A cache-free link only needs section positions in input order.
+            [0; 32]
+        };
         let length = bytes.len();
         let capacity = if length <= PAGE {
             // Nonempty sections enter pending; the kernel accepts at most PAGE.
@@ -372,16 +397,27 @@ fn link(
                 .checked_next_multiple_of(PAGE)
                 .ok_or("section slot overflow")?
         };
-        requests.push((
-            (flags, *hash.finalize().as_bytes()),
-            capacity,
-            capacity.min(PAGE).max(alignment),
-        ));
+        requests.push(((flags, key), capacity, capacity.min(PAGE).max(alignment)));
     }
     placement_profile.mark("placement_keys");
-    let plan = placement::allocate(&requests, &previous.layout)?;
+    let (plan, offsets) = if cache.is_some() {
+        let plan = placement::allocate(&requests, &previous.layout)?;
+        let offsets = requests.iter().map(|(key, _, _)| plan[key].start).collect();
+        (plan, offsets)
+    } else {
+        (
+            placement::Plan::new(),
+            placement::allocate_fresh(&requests)?,
+        )
+    };
     placement_profile.mark("placement_allocate");
-    let mut sections = HashMap::<Location, Segment>::with_capacity(pending.len());
+    let mut sections = Placements {
+        modules: section_slots
+            .into_iter()
+            .map(|slots| vec![None; slots])
+            .collect(),
+        section_count: pending.len(),
+    };
     let mut first = 0;
     for class in pending.chunk_by(|a, b| a.0 == b.0) {
         let flags = class[0].0;
@@ -391,21 +427,17 @@ fn link(
             .checked_next_multiple_of(PAGE)
             .ok_or("image too large")?;
         let mut end = file_base;
-        for (&(_, module, index, _, bytes), &(key, _, _)) in class.iter().zip(&requests[first..]) {
-            let relative = plan[&key].start;
+        for (&(_, module, index, _, bytes, _), &relative) in class.iter().zip(&offsets[first..]) {
             let offset = file_base
                 .checked_add(relative)
                 .ok_or("file offset overflow")?;
             let next = offset.checked_add(bytes.len()).ok_or("section overflow")?;
-            sections.insert(
-                (module, index),
-                Segment {
-                    offset,
-                    address: base + relative as u64,
-                    size: bytes.len(),
-                    flags,
-                },
-            );
+            sections.modules[module][index.0] = Some(Segment {
+                offset,
+                address: base + relative as u64,
+                size: bytes.len(),
+                flags,
+            });
             end = end.max(next);
         }
         image.resize(end, 0);
@@ -448,7 +480,7 @@ fn link(
             }
             let seg = sym
                 .section_index()
-                .and_then(|i| sections.get(&(module, i)))
+                .and_then(|i| sections.get(module, i))
                 .ok_or("unsupported global definition")?;
             if sym.address() > seg.size as u64 || sym.size() > seg.size as u64 - sym.address() {
                 return Err("symbol outside section".into());
@@ -466,14 +498,13 @@ fn link(
         }
     }
     let mut needed = std::collections::BTreeSet::new();
-    let mut referrers = std::collections::BTreeMap::<_, std::collections::BTreeSet<_>>::new();
+    let mut unindexed_imports = cache.is_some().then(|| vec![Vec::new(); files.len()]);
     for (module, file) in files.iter().enumerate() {
         if let Some(index) = &import_indexes[module] {
             for &name in index {
                 if stubs::is_canonical(name) {
                     needed.insert(name);
                 }
-                referrers.entry(name).or_default().insert(module);
             }
             continue;
         }
@@ -482,13 +513,15 @@ fn link(
                 if let object::RelocationTarget::Symbol(id) = rel.target() {
                     let symbol = file.symbol_by_index(id)?;
                     let name = symbol.name()?;
-                    if stubs::is_canonical(name) {
+                    let canonical = stubs::is_canonical(name);
+                    if canonical {
                         needed.insert(name);
                     }
-                    if (symbol.is_undefined() || stubs::is_canonical(name))
-                        && sections.contains_key(&(module, section.index()))
+                    if let Some(imports) = &mut unindexed_imports
+                        && (symbol.is_undefined() || canonical)
+                        && sections.get(module, section.index()).is_some()
                     {
-                        referrers.entry(name).or_default().insert(module);
+                        imports[module].push(name);
                     }
                 }
             }
@@ -503,24 +536,38 @@ fn link(
     if flags & 1 == 0 || !inside {
         return Err("entry outside executable code".into());
     }
-    let mut bindings = vec![blake3::Hasher::new(); files.len()];
-    for (name, modules) in referrers {
-        let address = globals
-            .get(name)
-            .ok_or_else(|| format!("unresolved symbol {name}"))?
-            .0;
-        for module in modules {
-            let hash = &mut bindings[module];
-            hash.update(&(name.len() as u64).to_le_bytes());
-            hash.update(name.as_bytes());
-            hash.update(&address.to_le_bytes());
+    let mut bindings = Vec::new();
+    if let Some(imports) = &mut unindexed_imports {
+        bindings.reserve(files.len());
+        for (listed, scanned) in import_indexes.iter().zip(imports) {
+            let names = if let Some(names) = listed {
+                names
+            } else {
+                scanned.sort_unstable();
+                scanned.dedup();
+                scanned
+            };
+            // The receipt hashes each module's distinct imports in lexical order.
+            let mut hash = blake3::Hasher::new();
+            for &name in names {
+                let address = globals
+                    .get(name)
+                    .ok_or_else(|| format!("unresolved symbol {name}"))?
+                    .0;
+                hash.update(&(name.len() as u64).to_le_bytes());
+                hash.update(name.as_bytes());
+                hash.update(&address.to_le_bytes());
+            }
+            bindings.push(hash);
         }
     }
     profile.mark("symbols");
+    let audit_required =
+        !matches!(audit, Audit::Optional) || import_indexes.iter().any(Option::is_some);
     let mut module_extents = cache::ModuleIndex::default();
     for (module, file) in files.iter().enumerate() {
         if let Some((cache, digests)) = cache {
-            let placements = cache::ordered_sections(module, file, &sections);
+            let placements: Vec<_> = sections.modules[module].iter().flatten().copied().collect();
             let key = cache.key(&digests[module], &placements, &bindings[module]);
             if !matches!(audit, Audit::Previous(_))
                 && let Some(base) = previous_image
@@ -538,7 +585,7 @@ fn link(
             module_extents.record(&key, &placements);
         }
         for section in file.sections() {
-            let Some(seg) = sections.get(&(module, section.index())) else {
+            let Some(seg) = sections.get(module, section.index()) else {
                 continue;
             };
             image[seg.offset..seg.offset + seg.size].copy_from_slice(section.data()?);
@@ -585,7 +632,7 @@ fn link(
                 } else {
                     let dst = symbol
                         .section_index()
-                        .and_then(|i| sections.get(&(module, i)))
+                        .and_then(|i| sections.get(module, i))
                         .ok_or("unplaced target")?;
                     if symbol.address() > dst.size as u64 {
                         return Err("target outside section".into());
@@ -598,11 +645,14 @@ fn link(
                     i128::from(target) + i128::from(rel.addend()) - i128::from(place),
                 )?;
                 put32(&mut image, at, value as u32);
-                let field = u32::from_le_bytes(image[at..at + 4].try_into()?);
-                if !verify(target, rel.addend(), place, field) {
-                    return Err(
-                        std::io::Error::other("Proverb rejected the relocation encoding").into(),
-                    );
+                if !audit_required {
+                    let field = u32::from_le_bytes(image[at..at + 4].try_into()?);
+                    if !verify(target, rel.addend(), place, field) {
+                        return Err(std::io::Error::other(
+                            "Proverb rejected the relocation encoding",
+                        )
+                        .into());
+                    }
                 }
             }
         }
@@ -613,10 +663,7 @@ fn link(
         _ => None,
     };
     header(&mut image, start, &segments);
-    if !matches!(audit, Audit::Optional)
-        || reused != 0
-        || import_indexes.iter().any(Option::is_some)
-    {
+    if audit_required || reused != 0 {
         audit::check(
             &files,
             &sections,
@@ -1128,6 +1175,51 @@ fn main() -> ExitCode {
 mod target_cache_tests {
     use super::*;
     use object::write::{Object, StandardSection, Symbol, SymbolSection};
+
+    #[test]
+    fn pc32_auditor_agrees_with_wide_arithmetic_across_carry_boundaries() {
+        let addresses = [
+            0,
+            1,
+            0xffff,
+            0x1_0000,
+            0x7fff_ffff,
+            0x8000_0000,
+            0xffff_ffff,
+            0x1_0000_0000,
+            u64::MAX - 1,
+            u64::MAX,
+        ];
+        let addends = [
+            i64::MIN,
+            -0x1_0000_0001,
+            -0x8000_0001,
+            -0x8000_0000,
+            -0x1_0000,
+            -1,
+            0,
+            1,
+            0xffff,
+            0x7fff_ffff,
+            0x8000_0000,
+            i64::MAX,
+        ];
+        for symbol in addresses {
+            for place in addresses {
+                for addend in addends {
+                    let displacement = i128::from(symbol) + i128::from(addend) - i128::from(place);
+                    for field in [displacement as u32, (displacement as u32) ^ 1] {
+                        let expected = displacement == i128::from(field as i32);
+                        assert_eq!(
+                            verify(symbol, addend, place, field),
+                            expected,
+                            "S={symbol:#x}, A={addend}, P={place:#x}, F={field:#x}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn large_object_reads_keep_order_and_validate_requested_digests() {

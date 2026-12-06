@@ -175,7 +175,7 @@ def profile(args, work):
                         "-o", reference, *baseline], check=True)
     native = ("proverb-clean", "proverb-audit", "proverb-seed", "proverb-edit", "proverb-noop")
     if args.reference_linker:
-        native += ("reference-edit",)
+        native += ("reference-clean", "reference-edit")
     modes = [*native, *competitors]
 
     def command(mode, directory):
@@ -194,6 +194,8 @@ def profile(args, work):
             )
         if mode == "proverb-seed":
             return [args.linker, "--cache-dir", directory / "state"], edited
+        if mode == "reference-clean":
+            return [args.reference_linker], edited
         return [args.linker, *(["--audit"] if mode == "proverb-audit" else [])], edited
 
     samples = {name: [] for name in modes}
@@ -234,6 +236,20 @@ def profile(args, work):
                 validate(image, mode != "proverb-noop")
         phases[mode] = {name: statistics.median(rows) for name, rows in times.items()}
 
+    if args.wild_phases and "wild" in competitors:
+        times = {}
+        for _ in range(args.phase_samples):
+            with tempfile.TemporaryDirectory(dir=work) as directory:
+                image = Path(directory) / "image"
+                flags, inputs = command("wild", Path(directory))
+                result = subprocess.run([*flags, "--time", "-o", image, *inputs],
+                                        check=True, text=True, capture_output=True)
+                timing = result.stdout + "\n" + result.stderr
+                for ms, name in re.findall(r"^[^\d\n]+(\d+\.\d+) (.+)$", timing, re.M):
+                    times.setdefault(name, []).append(float(ms))
+                validate(image, True)
+        phases["wild"] = {name: statistics.median(rows) for name, rows in times.items()}
+
     link_ms = {name: statistics.median(rows) for name, rows in samples.items()}
     clean_paths = ["proverb-clean", *competitors]
     fastest = min(clean_paths, key=link_ms.__getitem__)
@@ -244,6 +260,12 @@ def profile(args, work):
                      "target_ms": baseline_ms / target_speedup, "speedup": speedup,
                      "both_modern_linkers_measured": {"mold", "wild"} <= competitors.keys(),
                      "meets_target": speedup >= target_speedup}
+    wild_qualification = None
+    if "wild" in link_ms:
+        wild = link_ms["wild"]
+        wild_qualification = {"clean_target_ms": wild, "edit_target_ms": wild / 2,
+                              "clean_meets_target": link_ms["proverb-clean"] <= wild,
+                              "edit_meets_target": link_ms["proverb-edit"] <= wild / 2}
     print(json.dumps({**workload,
           "kernel": platform.release(), "cpu_count": len(os.sched_getaffinity(0)),
           "cc": subprocess.check_output(["cc", "--version"], text=True).splitlines()[0],
@@ -253,10 +275,11 @@ def profile(args, work):
           "input_objects": len(edited), "edited_objects": 2,
           "input_bytes": sum(path.stat().st_size for path in edited),
           "fresh_link_ms": link_ms, "qualification": qualification,
+          "wild_qualification": wild_qualification,
           "exec_to_exit_ms": {k: statistics.median(v) for k, v in launch.items()},
           "executable_bytes": sizes, "phases_ms": phases, "publication": publication,
           "module_reuse": reuse}, indent=2))
-    return qualification["both_modern_linkers_measured"] and qualification["meets_target"]
+    return qualification, wild_qualification
 
 
 if __name__ == "__main__":
@@ -269,9 +292,13 @@ if __name__ == "__main__":
     parser.add_argument("--phase-samples", type=int, default=9)
     parser.add_argument("--mold", default=shutil.which("mold"))
     parser.add_argument("--wild", default=shutil.which("wild"))
-    parser.add_argument("--reference-linker", help="interleave a prior Proverb linker on edited inputs")
+    parser.add_argument("--wild-phases", action="store_true",
+                        help="record Wild's nested --time phases separately from wall timings")
+    parser.add_argument("--reference-linker", help="interleave a prior Proverb linker on clean and edited inputs")
     parser.add_argument("--require-2x", action="store_true",
                         help="fail unless both modern linkers were measured and the edit meets the 2x target")
+    parser.add_argument("--require-wild-parity", action="store_true",
+                        help="require clean parity and 2x faster edited links against Wild")
     parser.add_argument("--module-copies", type=int,
                         help="number of Proverb modules or copies of the compression object")
     args = parser.parse_args()
@@ -284,6 +311,9 @@ if __name__ == "__main__":
     if args.samples < 1 or args.phase_samples < 0:
         parser.error("--samples must be positive and --phase-samples must be nonnegative")
     with tempfile.TemporaryDirectory() as directory:
-        qualified = profile(args, Path(directory))
-    if args.require_2x and not qualified:
+        qualification, wild_qualification = profile(args, Path(directory))
+    if args.require_2x and not (qualification["both_modern_linkers_measured"] and qualification["meets_target"]):
         raise SystemExit("edited link did not qualify for the 2x speedup target")
+    if args.require_wild_parity and not (wild_qualification and wild_qualification["clean_meets_target"]
+                                        and wild_qualification["edit_meets_target"]):
+        raise SystemExit("links did not qualify for clean parity and 2x edited speedup against Wild")
