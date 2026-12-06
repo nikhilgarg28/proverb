@@ -6,11 +6,27 @@ use crate::check::{Body, BodyCall, BodyLocal, FnResult, Lending};
 use crate::ty::{FastMap, Interner, Ty, Types, View, import_type};
 use crate::{FnId, FnSig, Mode, Sigs};
 use blake3::Hasher;
-use proverb_resolve::{Def, ItemId, ItemKind, Resolved, Use};
+use proverb_resolve::{Def, File, ItemId, ItemKind, Resolved, Use};
 use proverb_syntax::{Kind, Node, Span};
 use serde::{Deserialize, Serialize};
 
 pub type Revision = [u8; 32];
+
+#[derive(Clone, Copy)]
+pub enum SourceKey {
+    Graph(Revision),
+    /// Scalar records contain no graph-local declarations. The key includes
+    /// every direct call's currently resolved declaration and scalar types.
+    Scalar(Revision),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct BodyRevisions {
+    pub exact: Option<Revision>,
+    /// Present when the checked result contains only scalar types and direct
+    /// calls that were validated against the current resolved declarations.
+    pub scalar: Option<Revision>,
+}
 
 /// Storage belongs to the build driver. A missing or invalid entry is a miss.
 pub trait SourceCache: Sync {
@@ -19,26 +35,53 @@ pub trait SourceCache: Sync {
         stage: &'static str,
         module: usize,
         slot: usize,
-        revision: Revision,
+        revision: SourceKey,
     ) -> Option<Vec<u8>>;
     fn write(
         &self,
         stage: &'static str,
         module: usize,
         slot: usize,
-        revision: Revision,
+        revision: SourceKey,
         bytes: Vec<u8>,
     );
+}
+
+/// Keep each function's history in the same archive bucket when other
+/// named functions or modules are inserted. The full revision still
+/// validates the numeric references in the serialized body.
+pub(crate) fn function_slots(sigs: &Sigs) -> Vec<usize> {
+    let mut occurrences = FastMap::<_, u64>::default();
+    sigs.fns
+        .iter()
+        .map(|signature| {
+            let occurrence = occurrences
+                .entry((signature.file, signature.name.as_str()))
+                .or_default();
+            let mut hash = Hasher::new_derive_key("Proverb source function slot v1");
+            hash.update(&occurrence.to_le_bytes());
+            hash.update(signature.name.as_bytes());
+            *occurrence += 1;
+            usize::from_le_bytes(
+                hash.finalize().as_bytes()[..size_of::<usize>()]
+                    .try_into()
+                    .unwrap(),
+            )
+        })
+        .collect()
 }
 
 #[derive(Default)]
 pub struct Reuse {
     pub reused: usize,
+    pub hit_work: std::time::Duration,
     pub recomputed: usize,
 }
 
 impl Reuse {
-    pub(crate) fn record(&mut self, hit: bool) {
+    pub fn record(&mut self, elapsed: Option<std::time::Duration>) {
+        let hit = elapsed.is_some();
+        self.hit_work += elapsed.unwrap_or_default();
         self.reused += usize::from(hit);
         self.recomputed += usize::from(!hit);
     }
@@ -312,17 +355,7 @@ impl Revisions {
         hash.update(&signature.file.0.to_le_bytes());
         hash.update(&id.0.to_le_bytes());
         bytes(&mut hash, decl.text(&file.text).as_bytes());
-        // The tree may contain synthesized/selected cfg forms. Hash relative
-        // shape and spans as used by cached node references.
-        let mut shape = Vec::with_capacity((decl.end_index() - decl.index()) as usize * 13);
-        for index in decl.index()..decl.end_index() {
-            let node = file.parsed.tree.node(index);
-            shape.push(node.kind() as u8);
-            shape.extend_from_slice(&(node.end_index() - index).to_le_bytes());
-            shape.extend_from_slice(&node.span().start.wrapping_sub(root).to_le_bytes());
-            shape.extend_from_slice(&node.span().end.wrapping_sub(root).to_le_bytes());
-        }
-        bytes(&mut hash, &shape);
+        body_shape(&mut hash, &file.parsed.tree, decl);
         let used = &resolved.files[signature.file.0 as usize].uses;
         let used = uses_in(used, decl.index(), decl.end_index());
         hash.update(&(used.len() as u64).to_le_bytes());
@@ -352,6 +385,209 @@ impl Revisions {
     }
 }
 
+fn body_shape(hash: &mut Hasher, tree: &proverb_syntax::Tree, decl: Node<'_>) {
+    let root = decl.span().start;
+    // The tree may contain synthesized or selected cfg forms.
+    let mut shape = Vec::with_capacity((decl.end_index() - decl.index()) as usize * 13);
+    for index in decl.index()..decl.end_index() {
+        let node = tree.node(index);
+        shape.push(node.kind() as u8);
+        shape.extend_from_slice(&(node.end_index() - index).to_le_bytes());
+        shape.extend_from_slice(&node.span().start.wrapping_sub(root).to_le_bytes());
+        shape.extend_from_slice(&node.span().end.wrapping_sub(root).to_le_bytes());
+    }
+    bytes(hash, &shape);
+}
+
+/// A checked body with only scalar types and direct calls can resolve its
+/// call sites again after declarations are renumbered. The syntax check
+/// limits this path to operations whose typing never selects an impl or
+/// reads a layout, an opaque binding or a contract.
+pub(crate) struct ScalarReplay {
+    pub revision: Revision,
+    calls: FastMap<u32, FnId>,
+}
+
+#[derive(Serialize)]
+enum Scalar {
+    Unit,
+    Bool,
+    Char,
+    Int(crate::IntTy),
+    Never,
+}
+
+fn scalar(arena: &Interner, ty: Ty) -> Option<Scalar> {
+    Some(match arena.global_kind(ty) {
+        crate::Kind::Tuple(list) if arena.global_list(list).is_empty() => Scalar::Unit,
+        crate::Kind::Bool => Scalar::Bool,
+        crate::Kind::Char => Scalar::Char,
+        crate::Kind::Int(int) => Scalar::Int(int),
+        crate::Kind::Never => Scalar::Never,
+        _ => return None,
+    })
+}
+
+fn scalar_signature(hash: &mut Hasher, sigs: &Sigs, f: &FnSig) -> Option<()> {
+    if f.logic
+        || f.resource_step
+        || f.owner.is_some()
+        || f.trait_owner.is_some()
+        || f.receiver.is_some()
+        || !f.generics.is_empty()
+        || !f.logical_results.is_empty()
+        || !f.bounds.is_empty()
+        || f.ret_mode != Mode::Val
+    {
+        return None;
+    }
+    write(hash, &scalar(&sigs.interner, f.ret)?);
+    write(hash, &f.params.len());
+    for param in &f.params {
+        if param.mode != Mode::Val || param.proof_type.is_some() {
+            return None;
+        }
+        write(hash, &scalar(&sigs.interner, param.ty)?);
+    }
+    Some(())
+}
+
+fn ordinary_function(file: &File, decl: Node<'_>) -> bool {
+    use Kind as K;
+    file.parsed.diags.is_empty()
+        && decl.child(K::Block).is_some()
+        && [K::Extern, K::TrustedNote, K::Needs, K::Gives, K::Attr]
+            .into_iter()
+            .all(|kind| decl.child(kind).is_none())
+}
+
+impl ScalarReplay {
+    pub(crate) fn new(resolved: &Resolved, sigs: &Sigs, f: &FnSig) -> Option<Self> {
+        use Kind as K;
+        let world = &resolved.world;
+        let file = world.file(f.file);
+        if world.in_std(file.module) {
+            return None;
+        }
+        let tree = &file.parsed.tree;
+        let decl = tree.node(f.node);
+        if !ordinary_function(file, decl) {
+            return None;
+        }
+        let mut hash = Hasher::new_derive_key("Proverb scalar checked body v1");
+        write(&mut hash, &sigs.target);
+        scalar_signature(&mut hash, sigs, f)?;
+        let uses = uses_in(
+            &resolved.files[f.file.0 as usize].uses,
+            decl.index(),
+            decl.end_index(),
+        );
+        let mut calls = FastMap::default();
+        let mut call_names = FastMap::default();
+        for index in decl.index() + 1..decl.end_index() {
+            let node = tree.node(index);
+            let kind = node.kind();
+            if !kind.is_token()
+                && !matches!(
+                    kind,
+                    K::Vis
+                        | K::Params
+                        | K::Param
+                        | K::Ret
+                        | K::PathType
+                        | K::PathSeg
+                        | K::TupleType
+                        | K::Block
+                        | K::IfExpr
+                        | K::ReturnExpr
+                        | K::ExprStmt
+                        | K::LetStmt
+                        | K::IdentPat
+                        | K::Lit
+                        | K::PathExpr
+                        | K::ParenExpr
+                        | K::TupleExpr
+                        | K::BinExpr
+                        | K::PrefixExpr
+                        | K::CallExpr
+                        | K::Args
+                )
+            {
+                return None;
+            }
+            if kind != K::CallExpr {
+                continue;
+            }
+            let path = node.children().next()?;
+            if path.kind() != K::PathExpr {
+                return None;
+            }
+            let name = crate::items::last_segment(path)?;
+            let binding = uses_in(uses, name.index(), name.end_index()).first()?;
+            let Def::Item(item) = binding.def else {
+                return None;
+            };
+            let id = *sigs.fn_of_item.get(&item)?;
+            let target = world.item(item);
+            let target_file = world.file(target.file);
+            let signature = sigs.fns.get(id.0 as usize)?;
+            if target.kind != ItemKind::Fn || world.in_std(target_file.module) {
+                return None;
+            }
+            let target_decl = target_file.parsed.tree.node(target.node);
+            if !ordinary_function(target_file, target_decl) {
+                return None;
+            }
+            // Qualified binding and current scalar signature. Numeric FnIds
+            // belong to this compilation and stay out of the receipt.
+            write(
+                &mut hash,
+                &(
+                    index - decl.index(),
+                    &target_file.path,
+                    &world.module(target.module).path,
+                    &target.name,
+                ),
+            );
+            scalar_signature(&mut hash, sigs, signature)?;
+            calls.insert(index - decl.index(), id);
+            call_names.insert(name.index(), item);
+        }
+        for name in uses {
+            match name.def {
+                Def::Local(local)
+                    if !local.type_namespace
+                        && (decl.index()..decl.end_index()).contains(&local.decl) =>
+                {
+                    hash.update(&[0]);
+                    binding(&mut hash, name, decl.index());
+                }
+                Def::Module(_) => {
+                    // Each terminal call binding is checked above.
+                }
+                Def::Item(item) if call_names.get(&name.at) == Some(&item) => {}
+                Def::Builtin(id) => {
+                    let &(spelling, _, _) = proverb_resolve::names::BUILTIN.get(id as usize)?;
+                    if crate::IntTy::from_name(spelling).is_none()
+                        && !matches!(spelling, "bool" | "char")
+                    {
+                        return None;
+                    }
+                    hash.update(&[1]);
+                    binding(&mut hash, name, decl.index());
+                }
+                _ => return None,
+            }
+        }
+        bytes(&mut hash, decl.text(&file.text).as_bytes());
+        body_shape(&mut hash, tree, decl);
+        Some(Self {
+            revision: finish(hash),
+            calls,
+        })
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct CheckedBody {
     arena: Interner,
@@ -364,7 +600,20 @@ struct CheckedBody {
     summaries: Vec<(Span, String, String)>,
 }
 
-pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Option<Vec<u8>> {
+// A source shift changes absolute node keys and their hash-bucket order.
+// Visit nodes in source order before assigning wire-local type indices.
+fn ordered_nodes<V>(nodes: &FastMap<u32, V>) -> Vec<(&u32, &V)> {
+    let mut ordered: Vec<_> = nodes.iter().collect();
+    ordered.sort_unstable_by_key(|(index, _)| **index);
+    ordered
+}
+
+pub(crate) fn encode_body(
+    sigs: &Sigs,
+    decl: Node<'_>,
+    checked: &FnResult,
+    portable: Option<&ScalarReplay>,
+) -> Option<Vec<u8>> {
     if !checked.diags.is_empty() {
         return None;
     }
@@ -381,14 +630,12 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
             .then(|| index - decl.index())
     };
     let mut ty = |ty| import_type(&mut arena, from, ty, &mut memo);
-    let exprs = body
-        .exprs
-        .iter()
+    let exprs = ordered_nodes(&body.exprs)
+        .into_iter()
         .map(|(&index, &value)| Some((node(index)?, ty(value))))
         .collect::<Option<_>>()?;
-    let locals = body
-        .locals
-        .iter()
+    let locals = ordered_nodes(&body.locals)
+        .into_iter()
         .map(|(&index, value)| {
             Some((
                 node(index)?,
@@ -399,26 +646,32 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
             ))
         })
         .collect::<Option<_>>()?;
-    let calls = body
-        .calls
-        .iter()
+    let calls = ordered_nodes(&body.calls)
+        .into_iter()
         .map(|(&index, call)| {
+            let at = node(index)?;
+            let function = if let Some(portable) = portable {
+                if portable.calls.get(&at) != Some(&call.function) || !call.arguments.is_empty() {
+                    return None;
+                }
+                FnId(0)
+            } else {
+                call.function
+            };
             Some((
-                node(index)?,
-                call.function,
+                at,
+                function,
                 call.arguments.iter().copied().map(&mut ty).collect(),
             ))
         })
         .collect::<Option<_>>()?;
     let start = decl.span().start;
-    let call_input_indices = body
-        .call_input_indices
-        .iter()
+    let call_input_indices = ordered_nodes(&body.call_input_indices)
+        .into_iter()
         .map(|(&index, inputs)| Some((node(index)?, inputs.clone())))
         .collect::<Option<_>>()?;
-    let lends = body
-        .lends
-        .iter()
+    let lends = ordered_nodes(&body.lends)
+        .into_iter()
         .map(|(&index, lending)| Some((node(index)?, node(lending.place)?, lending.mode)))
         .collect::<Option<_>>()?;
     let summaries = checked
@@ -432,6 +685,14 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
             ))
         })
         .collect::<Option<_>>()?;
+    if let Some(portable) = portable
+        && (!arena.scalar_only()
+            || portable.calls.len() != body.calls.len()
+            || !body.implementations.is_empty()
+            || !body.lends.is_empty())
+    {
+        return None;
+    }
     postcard::to_allocvec(&CheckedBody {
         arena,
         exprs,
@@ -445,7 +706,12 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
     .ok()
 }
 
-pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<FnResult> {
+pub(crate) fn decode_body(
+    sigs: &Sigs,
+    decl: Node<'_>,
+    wire: &[u8],
+    portable: Option<&ScalarReplay>,
+) -> Option<FnResult> {
     let CheckedBody {
         arena,
         exprs,
@@ -460,6 +726,14 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
         || implementations
             .iter()
             .any(|id| id.0 as usize >= sigs.impls.len())
+    {
+        return None;
+    }
+    if let Some(portable) = portable
+        && (!arena.scalar_only()
+            || portable.calls.len() != calls.len()
+            || !implementations.is_empty()
+            || !lends.is_empty())
     {
         return None;
     }
@@ -498,6 +772,14 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
     let calls = calls
         .into_iter()
         .map(|(index, function, arguments)| {
+            let function = if let Some(portable) = portable {
+                if function != FnId(0) || !arguments.is_empty() {
+                    return None;
+                }
+                *portable.calls.get(&index)?
+            } else {
+                function
+            };
             sigs.fns.get(function.0 as usize)?;
             let arguments = arguments.into_iter().map(&mut ty).collect::<Option<_>>()?;
             Some((

@@ -118,6 +118,43 @@ fn replay_checks_the_signature_of_a_function_whose_address_was_taken() {
     );
 }
 
+#[test]
+fn replay_observes_a_checked_callees_new_typed_requirement() {
+    let mut program = Fixture::from_json(include_str!(
+        "../../../../litmus-core/typed-requirement-cannot-be-skipped-by-an-unchecked-caller.reject.json"
+    ))
+    .unwrap()
+    .program;
+    let unconditional = Fixture::from_json(include_str!(
+        "../../../../litmus-core/typed-postcondition-follows-the-actual-scalar-body.accept.json"
+    ))
+    .unwrap()
+    .program;
+    let read = program.fns.iter_mut().find(|f| f.name == "read").unwrap();
+    let required = read.typed_postcondition.take();
+    read.typed_postcondition = unconditional
+        .fn_("identity")
+        .unwrap()
+        .typed_postcondition
+        .clone();
+
+    let mut cold = CheckMemo::new([0; 32], Vec::new());
+    check_program_with_memo(&program, 1, &mut cold).unwrap();
+    program
+        .fns
+        .iter_mut()
+        .find(|f| f.name == "read")
+        .unwrap()
+        .typed_postcondition = required;
+    let fresh_error = check_program(&program).unwrap_err();
+    assert!(fresh_error.contains("call requires a checked typed requirement certificate"));
+    let mut edited = CheckMemo::new([0; 32], cold.receipts());
+    assert_eq!(
+        check_program_with_memo(&program, 1, &mut edited),
+        Err(fresh_error)
+    );
+}
+
 /// A program of `n` copies of an accepted function, named `f0`, `f1`, ...
 fn many(n: usize) -> proverb_core::Program {
     let (_, fixture) = fixtures()

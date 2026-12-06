@@ -270,6 +270,14 @@ impl Interner {
         l
     }
 
+    pub(crate) fn scalar_only(&self) -> bool {
+        self.kinds.iter().all(|kind| match kind {
+            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Never => true,
+            Kind::Tuple(list) => list.len == 0,
+            _ => false,
+        })
+    }
+
     fn kind(&self, t: Ty) -> Kind {
         self.kinds[(t.0 & !LOCAL) as usize]
     }

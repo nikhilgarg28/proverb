@@ -37,7 +37,7 @@ pub(crate) use proof_sites::Markers as SourceMarkers;
 
 /// Erased source statements are checked at the boundary where runtime lowering
 /// encountered them. This map is private compiler data, not core evidence.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum PatternNames {
     Cases(Vec<(String, u32)>),
     ScalarEquality(Vec<u32>),
@@ -47,13 +47,13 @@ pub(crate) enum PatternNames {
     },
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CallWitnesses {
     pub arguments: Vec<u32>,
     pub written_requirement: bool,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ProofEvent {
     MatchNames(PatternNames),
     Statement(u32),
@@ -90,7 +90,7 @@ pub(crate) enum ProofEvent {
     Locate(u32),
     EndLocation(u32),
 }
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ProofSites {
     pub events: Vec<(
         proverb_core::typed_postcondition::control::Boundary,
@@ -102,7 +102,7 @@ pub(crate) struct ProofSites {
     pub origins: Vec<(std::ops::Range<usize>, Span)>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LoweredFunction {
     pub definition: FnDecl,
     pub uses_never: bool,
@@ -2036,7 +2036,12 @@ impl<'a> Lw<'a> {
         }
         let text = proverb_syntax::lex::string_value(token.text(self.text))
             .ok_or_else(|| ny(token.span(), "here", "this text literal"))?;
-        let name = format!("#text:{}:{index}", self.file.0);
+        let owner = &self.tys.names.fns[&self.current];
+        let declaration = self.checked.sigs.fns[self.current.0 as usize].node;
+        let relative = index
+            .checked_sub(declaration)
+            .ok_or_else(|| ny(token.span(), "here", "a literal outside its function"))?;
+        let name = format!("#text:{owner}:{relative}");
         self.text_literals.insert(
             index,
             proverb_core::StaticDecl {
@@ -3526,10 +3531,19 @@ impl<'a> Lw<'a> {
         Ok(())
     }
     fn proof_enter(&mut self, block: Node<'a>) -> R<bool> {
-        if self.proof_root.is_none() || self.proof_root == Some(block.index()) {
+        let Some(root) = self.proof_root else {
+            return Ok(false);
+        };
+        if root == block.index() {
             return Ok(false);
         }
-        let scope = block.index() + 1;
+        // Untyped markers are private to this body and survive source shifts.
+        // Typed witnesses keep the absolute identities used by the proof planner.
+        let scope = if self.typed_proofs {
+            block.index() + 1
+        } else {
+            block.index() - root
+        };
         self.proof_event(
             ProofEvent::Enter {
                 parent: *self.proof_scopes.last().unwrap(),

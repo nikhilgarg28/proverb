@@ -48,7 +48,7 @@ pub(super) fn boundary(
     })
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Markers {
     owned: HashMap<String, ProofEvent>,
     sources: FastSet<u32>,

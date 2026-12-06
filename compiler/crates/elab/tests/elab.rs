@@ -61,6 +61,35 @@ fn run(sources: Vec<PackageSource>) -> (String, String, Vec<proverb_syntax::Code
     (out, core, codes)
 }
 
+#[test]
+fn same_named_file_helpers_keep_their_identity_after_an_insertion() {
+    let fixture = "// file: a.prvb\nfn helper() -> u32 { 1u32 }\nfn one() -> u32 { helper() }\n// file: b.prvb\nfn helper() -> u32 { 2u32 }\nfn two() -> u32 { helper() }";
+    let build = |text: &str, directory: &str| {
+        let mut packages = PackageSource::from_example(text);
+        packages[0].shown_under = directory.into();
+        let (diagnostics, core, _) = run(packages);
+        assert_eq!(diagnostics, "the core checker accepts the program\n");
+        let program: serde_json::Value = serde_json::from_str(&core).unwrap();
+        program["fns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| {
+                let name = f["name"].as_str().unwrap();
+                (name.starts_with("helper#") || matches!(name, "one" | "two"))
+                    .then(|| (name.to_owned(), f.clone()))
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = build(fixture, "checkout-a");
+    assert_eq!(before.len(), 4);
+    let after = build(
+        &format!("// file: first.prvb\nfn other() {{}}\n{fixture}"),
+        "checkout-b",
+    );
+    assert_eq!(before, after);
+}
+
 /// Each directory of `tests/ui` holds one or more packages. What is
 /// reported is recorded in `result.txt`, and the core program in
 /// `core.json`. Run with `BLESS=1` to record what is produced now.

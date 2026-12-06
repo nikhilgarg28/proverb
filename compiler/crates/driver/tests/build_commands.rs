@@ -1846,6 +1846,56 @@ fn known_values() {}
     assert!(output.status.success(), "{}", text(&output));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn stage_artifacts_survive_replacement_of_the_driver() {
+    if proverb_syntax::CACHE_REVISION.is_none() {
+        return;
+    }
+    let w = Workspace::new();
+    w.write("Proverb.toml", "[package]\nname = \"syntax_identity\"\n");
+    fs::create_dir(w.0.join("src")).unwrap();
+    let source = |n| format!("pub fn f() -> u32 {{ {n}u32 }}\npub fn g() -> u32 {{ 8u32 }}");
+    w.write("src/lib.prvb", source(7));
+    let mut args = vec!["build", "--lib", "--emit", "obj", "--timings"];
+    let native = backends().contains(&"cranelift");
+    if native {
+        args.extend(["--backend", "cranelift"]);
+    }
+    assert_reuse(&success(w.run(&args)), "parse-files", 0, 1);
+    let other = w.0.join("other-proverb");
+    fs::copy(env!("CARGO_BIN_EXE_proverb"), &other).unwrap();
+    let replaced = || {
+        success(
+            Command::new(&other)
+                .args(&args)
+                .current_dir(&w.0)
+                .output()
+                .unwrap(),
+        )
+    };
+    let second = replaced();
+    assert_reuse(&second, "parse-files", 1, 0);
+    if option_env!("PROVERB_FRONTEND_REVISION").is_some() {
+        assert_reuse(&second, "frontend", 1, 0);
+    }
+    if proverb_core::check_memo::CACHE_REVISION.is_some() {
+        assert_reuse(&second, "core-check", 2, 0);
+    }
+    if native && option_env!("PROVERB_NATIVE_REVISION").is_some() {
+        assert_reuse(&second, "native-object", 1, 0);
+    }
+    if option_env!("PROVERB_FRONTEND_REVISION").is_some() {
+        w.write("src/lib.prvb", source(9));
+        let edited = replaced();
+        assert_reuse(&edited, "frontend", 0, 1);
+        assert_reuse(&edited, "lowered-body", 1, 1);
+        let (hits, misses) = reuse_counts(&edited, "typed-body");
+        assert!(hits > 0, "{}", text(&edited));
+        assert_eq!(misses, 1, "{}", text(&edited));
+    }
+}
+
 #[test]
 fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     let w = Workspace::new();
@@ -1915,9 +1965,19 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     let restored = w.run(&args);
     assert_eq!(restored.status.code(), Some(7), "{}", text(&restored));
 
-    for context in fs::read_dir(w.0.join("target/proverb-cache/v1")).unwrap() {
-        let frontend = context.unwrap().path().join("frontend.json");
-        fs::write(frontend, "corrupt").unwrap();
+    // A → B → A → B uses the original verified frontend outputs after undo.
+    for value in [3, 7] {
+        w.write("src/support.prvb", support(value));
+        let reverted = w.run(&args);
+        assert_eq!(reverted.status.code(), Some(value), "{}", text(&reverted));
+        assert_reuse(&reverted, "frontend", 1, 0);
+        assert_reuse(&reverted, "parse-files", 2, 0);
+        assert_reuse(&reverted, "core-check", 3, 0);
+    }
+    for context in fs::read_dir(w.0.join("target/proverb-cache/frontend-v1")).unwrap() {
+        for blob in fs::read_dir(context.unwrap().path().join("blobs")).unwrap() {
+            fs::write(blob.unwrap().path(), "corrupt").unwrap();
+        }
     }
     let rebuilt = w.run(&args);
     assert_eq!(rebuilt.status.code(), Some(7), "{}", text(&rebuilt));
@@ -1926,6 +1986,61 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
         "{}",
         text(&rebuilt)
     );
+}
+
+#[test]
+fn native_objects_observe_only_referenced_function_signatures() {
+    if !backends().contains(&"cranelift") {
+        return;
+    }
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname='objects'\n");
+    let main = |args: &str| {
+        w.write("src/main.prvb", format!(
+        "mod left; mod right; fn main() -> u32 {{ if left::value({args}) == 1u32 {{ right::other() }} else {{ 0u32 }} }}"
+    ))
+    };
+    main("");
+    w.write("src/right.prvb", "pub fn other() -> u32 { 7u32 }");
+    w.write(
+        "src/left.prvb",
+        "fn helper() -> u32 { 1u32 } pub fn value() -> u32 { helper() }",
+    );
+    let build = || {
+        let r = w.run(&[
+            "run",
+            "--backend",
+            "cranelift",
+            "--timings",
+            "--verify-incremental",
+        ]);
+        assert_eq!(r.status.code(), Some(7), "{}", text(&r));
+        r
+    };
+    assert_reuse(&build(), "native-object", 0, 3);
+    w.write(
+        "src/left.prvb",
+        "fn helper(x: u32) -> u32 { x } pub fn value() -> u32 { helper(1u32) }",
+    );
+    assert_reuse(&build(), "native-object", 2, 1);
+    main("1u32");
+    w.write(
+        "src/left.prvb",
+        "fn helper(x: u32) -> u32 { x } pub fn value(x: u32) -> u32 { helper(x) }",
+    );
+    assert_reuse(&build(), "native-object", 1, 2);
+    // A sibling insertion shifts both defined and imported numeric IDs.
+    w.write(
+        "src/left.prvb",
+        "fn earlier() {} fn helper(x: u32) -> u32 { x } pub fn value(x: u32) -> u32 { helper(x) }",
+    );
+    assert_reuse(&build(), "native-object", 2, 1);
+    w.write(
+        "src/right.prvb",
+        "pub fn other() -> u32 { 7u32 } struct Extra { c: u32 }",
+    );
+    assert_reuse(&build(), "native-object", 3, 0);
 }
 
 #[test]
@@ -2011,13 +2126,16 @@ fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"replay\"\n");
-    w.write("src/other.prvb", "pub fn value() -> u32 { 17u32 }");
+    w.write(
+        "src/other.prvb",
+        "pub fn value(s: &str) -> u32 { if s.len() == 2usize { 17u32 } else { 0u32 } }",
+    );
     let revision = |body: &str| {
         w.write(
             "src/main.prvb",
             format!(
                 "mod other;\nfn edited() -> u32 {{ {body} }}\n\
-             fn shifted() -> u32 {{ other::value() }}\n\
+             fn shifted() -> u32 {{ other::value(\"ok\") }}\n\
              fn main() -> u32 {{ if shifted() == edited() {{ 0u32 }} else {{ 1u32 }} }}"
             ),
         );
@@ -2046,12 +2164,12 @@ fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
     assert_eq!(fs::read(w.0.join("app")).unwrap(), executable);
 
     let check = || w.run(&["check", "--timings"]);
-    w.write("src/other.prvb", "pub fn value() -> u32 { 170u32 }");
+    w.write("src/other.prvb", "pub fn value(s: &str) -> u32 { 170u32 }");
     let cold = success(check());
     let (modules_already_cached, modules_recomputed) = reuse_counts(&cold, "module-signatures");
     w.write(
         "src/other.prvb",
-        "pub fn value() -> u32 { let value = 170u32; value }",
+        "pub fn value(s: &str) -> u32 { let value = 170u32; value }",
     );
     assert_reuse(
         &success(check()),
@@ -2132,6 +2250,20 @@ fn warm_source_proofs_replay_after_runtime_edits_and_observe_opened_bodies() {
     w.write("src/edits.prvb", "pub fn value() -> u32 { 2u32 }");
     assert_reuse(&success(check()), "source-proofs", 4, 0);
 
+    let laws = fs::read_to_string(w.0.join("src/laws.prvb")).unwrap();
+    w.write(
+        "src/laws.prvb",
+        format!("// Shift statement spans.\n{laws}"),
+    );
+    w.write("src/edits.prvb", "pub fn value() -> u32 { 3u32 }");
+    let shifted = success(w.run(&["check", "--timings", "--verify-incremental"]));
+    assert_eq!(
+        reuse_counts(&shifted, "lowered-body").1,
+        1,
+        "{}",
+        text(&shifted)
+    );
+
     law("n + 1");
     let stale = check();
     assert!(!stale.status.success(), "{}", text(&stale));
@@ -2153,9 +2285,29 @@ fn test_only_edits_preserve_production_and_list_still_checks_proofs() {
         format!("fn ordinary() {{}}\n#[test] fn a() {{ {body} }}\n#[test] fn b() {{}}")
     };
     w.write("src/lib.prvb", source("ordinary();"));
-    let args = ["test", "--timings", "b", "--", "--list", "--exact"];
+    let args = [
+        "test",
+        "--timings",
+        "--timings-json",
+        "test-timings.json",
+        "b",
+        "--",
+        "--list",
+        "--exact",
+    ];
     let cold = success(w.run(&args));
     assert_eq!(cold.stdout, b"b: test\n");
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(w.0.join("test-timings.json")).unwrap()).unwrap();
+    assert_eq!(report["command"], "test");
+    assert_eq!(report["success"], true);
+    let overwrite = w.run(&["test", "--timings-json", "src/lib.prvb", "--", "--list"]);
+    assert!(!overwrite.status.success(), "{}", text(&overwrite));
+    assert!(text(&overwrite).contains("would overwrite an input"));
+    assert_eq!(
+        fs::read_to_string(w.0.join("src/lib.prvb")).unwrap(),
+        source("ordinary();")
+    );
 
     w.write("src/lib.prvb", source("let x = 7u32; ordinary();"));
     let changed = success(w.run(&args));
@@ -2226,6 +2378,9 @@ fn focused_tests_reuse_the_launcher_and_can_run_from_a_cached_suite() {
     assert_eq!(second.stdout, b"test b ... FAILED (error code 22)\n");
     assert_reuse(&second, "test-launcher", 1, 0);
     assert_reuse(&second, "test-link", 0, 1);
+    let first_again = success(w.run(&["test", "--timings", "a", "--", "--exact"]));
+    assert_eq!(first_again.stdout, first.stdout);
+    assert_reuse(&first_again, "test-executable", 1, 0);
     let suite = w.run(&["test", "--timings"]);
     assert!(!suite.status.success());
     assert_eq!(
@@ -2326,14 +2481,14 @@ cat >"$2" <<'CHILD'
 #!/bin/sh
 if [ "${PROVERB_TEST_PASS_ONLY:-}" ]; then
   echo 'hidden passing output'
-  printf 'P\n' >"$2"
+  printf '%sP\n' "$3" >"$2"
   exit 0
 fi
 case "$1" in
   0) echo 'exited on stderr' >&2; exit 13 ;;
-  1) echo 'hidden passing output'; printf 'P\n' >"$2" ;;
+  1) echo 'hidden passing output'; printf '%sP\n' "$3" >"$2" ;;
   2) echo 'reported on stdout'; printf '%8200s' '' ; echo 'hidden tail'
-     echo 'reported on stderr' >&2; printf 'F\007\000\000\000' >"$2" ;;
+     echo 'reported on stderr' >&2; printf '%sF\007\000\000\000' "$3" >"$2" ;;
   3) echo 'started before timeout'; while :; do :; done ;;
 esac
 CHILD
@@ -3703,4 +3858,348 @@ pub fn value() -> u32 { if clock() == 0i64 { 0u32 } else { 42u32 } }
         "{}",
         text(&unsupported),
     );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn native_object_list_replays_checked_builds_and_audits_order() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"order\"\n");
+    w.write(
+        "src/main.prvb",
+        "mod answer; fn main() -> u32 { answer::value() }",
+    );
+    w.write("src/answer.prvb", "pub fn value() -> u32 { 7u32 }");
+    let args = ["build", "-o", "image", "--timings-json", "timings.json"];
+    let stages = || {
+        let report: Value =
+            serde_json::from_slice(&fs::read(w.0.join("timings.json")).unwrap()).unwrap();
+        report["stages"].as_array().unwrap().clone()
+    };
+    success(w.run(&args));
+    assert!(stages().iter().any(|s| s["stage"] == "erase"));
+    let original = fs::read(w.0.join("image")).unwrap();
+    success(w.run(&args));
+    let warm = stages();
+    assert!(
+        warm.iter()
+            .any(|s| s["stage"] == "native-object-list" && s["reused"] == 1)
+    );
+    assert!(
+        !warm
+            .iter()
+            .any(|s| s["stage"] == "erase" || s["stage"] == "backend-prepare")
+    );
+    assert_eq!(fs::read(w.0.join("image")).unwrap(), original);
+
+    let artifact = |pattern| {
+        glob::glob(w.0.join(pattern).to_str().unwrap())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+    };
+    let object = artifact("target/proverb-cache/native-v1/*/module-objects/*.o");
+    fs::write(&object, "damaged object").unwrap();
+    success(w.run(&args));
+    assert!(stages().iter().any(|s| s["stage"] == "erase"));
+    assert_eq!(fs::read(w.0.join("image")).unwrap(), original);
+
+    let record = artifact("target/proverb-cache/native-v1/*/states/dev-executable-objects-v1/*");
+    let receipt = fs::read(&record).unwrap();
+    let cache = record.ancestors().nth(3).unwrap();
+    let blob = |digest: &[u8; 32]| {
+        cache
+            .join("blobs")
+            .join(blake3::Hash::from(*digest).to_hex().as_str())
+    };
+    let objects = fs::read(blob(receipt[32..64].try_into().unwrap())).unwrap();
+    let (records, trailing) = objects.as_chunks::<64>();
+    assert!(trailing.is_empty());
+    let wrong: Vec<_> = records.iter().rev().flatten().copied().collect();
+    assert_ne!(wrong, objects);
+    let digest = blake3::hash(&wrong);
+    fs::write(blob(digest.as_bytes()), wrong).unwrap();
+    let mut forged = receipt[..32].to_vec();
+    forged.extend_from_slice(digest.as_bytes());
+    forged.extend_from_slice(blake3::hash(&forged).as_bytes());
+    fs::write(record, forged).unwrap();
+    let verified = w.run(&["build", "-o", "image", "--verify-incremental"]);
+    assert!(!verified.status.success());
+    assert!(
+        text(&verified).contains("cached native object list disagrees"),
+        "{}",
+        text(&verified)
+    );
+    assert_eq!(fs::read(w.0.join("image")).unwrap(), original);
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn module_receipts_bind_input_keys_and_verify_the_recorded_object() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"receipts\"\n");
+    w.write(
+        "src/main.prvb",
+        "mod answer; fn main() -> u32 { answer::value() }",
+    );
+    w.write("src/answer.prvb", "pub fn value() -> u32 { 7u32 }");
+    let args = ["build", "-o", "image"];
+    success(w.run(&args));
+    let paths: Vec<_> = glob::glob(
+        w.0.join("target/proverb-cache/native-v1/*/module-keys/*")
+            .to_str()
+            .unwrap(),
+    )
+    .unwrap()
+    .map(|p| p.unwrap())
+    .collect();
+    let victim = &paths[0];
+    let original = fs::read(victim).unwrap();
+    let other = paths
+        .iter()
+        .map(|p| fs::read(p).unwrap())
+        .find(|r| r[32..64] != original[32..64])
+        .unwrap();
+    // An intact record copied from another path must self-heal on ordinary builds.
+    fs::write(victim, &other).unwrap();
+    success(w.run(&args));
+    assert_eq!(fs::read(victim).unwrap(), original);
+    assert_eq!(
+        Command::new(w.0.join("image")).status().unwrap().code(),
+        Some(7)
+    );
+    // Even a well-formed mapping can name the wrong object if the producer
+    // has a keying bug. The independent replay must still detect that.
+    let mut forged = original[..32].to_vec();
+    forged.extend_from_slice(&other[32..64]);
+    forged.extend_from_slice(blake3::hash(&forged).as_bytes());
+    fs::write(victim, forged).unwrap();
+    let bad = w.run(&["build", "-o", "image", "--verify-incremental"]);
+    assert!(!bad.status.success());
+    assert!(
+        text(&bad).contains("fresh native object disagree"),
+        "{}",
+        text(&bad)
+    );
+    assert_eq!(
+        Command::new(w.0.join("image")).status().unwrap().code(),
+        Some(7)
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn native_stencils_survive_module_and_function_insertion() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"stencils\"\n");
+    w.write(
+        "src/main.prvb",
+        "mod tail; fn main() -> u32 { tail::value() }",
+    );
+    let tail = "fn a() -> u32 { 2u32 } fn b() -> u32 { 4u32 } fn c() -> u32 { 8u32 }";
+    w.write(
+        "src/tail.prvb",
+        format!("{tail} pub fn value() -> u32 {{ a() + b() + c() }}"),
+    );
+    let args = ["run", "--verify-incremental", "--timings"];
+    let cold = w.run(&args);
+    assert_eq!(cold.status.code(), Some(14), "{}", text(&cold));
+
+    let archives = |stage| -> std::collections::BTreeSet<_> {
+        let namespace = if stage == "lowered-body" {
+            "lowered-v1"
+        } else {
+            "typed-v1"
+        };
+        let pattern =
+            w.0.join(format!("target/proverb-cache/{namespace}/*/{stage}/m-*"));
+        glob::glob(pattern.to_str().unwrap())
+            .unwrap()
+            .map(|path| path.unwrap())
+            .collect()
+    };
+    let stages = ["module-signatures", "typed-body", "lowered-body"];
+    let before = stages.map(archives);
+    let archive_slots = |path: &PathBuf| {
+        let bytes = fs::read(path).unwrap();
+        let mut offset = 0;
+        let mut slots = std::collections::BTreeSet::new();
+        while offset < bytes.len() - 32 {
+            let slot = u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap());
+            let size = u64::from_le_bytes(bytes[offset + 40..offset + 48].try_into().unwrap());
+            slots.insert(slot);
+            offset += 48 + size as usize;
+        }
+        assert_eq!(offset, bytes.len() - 32);
+        slots
+    };
+    let slot_count = |paths: &std::collections::BTreeSet<PathBuf>| {
+        paths
+            .iter()
+            .map(|path| archive_slots(path).len())
+            .sum::<usize>()
+    };
+    let before_slots = [slot_count(&before[1]), slot_count(&before[2])];
+
+    w.write(
+        "src/main.prvb",
+        "mod first; mod tail; fn main() -> u32 { first::one() + tail::value() }",
+    );
+    w.write("src/first.prvb", "pub fn one() -> u32 { 1u32 }");
+    w.write("src/tail.prvb", format!("fn extra() -> u32 {{ 16u32 }} {tail} pub fn value() -> u32 {{ extra() + a() + b() + c() }}"));
+    let edited = w.run(&args);
+    assert_eq!(edited.status.code(), Some(31), "{}", text(&edited));
+    assert_eq!(
+        slot_count(&before[1]),
+        before_slots[0] + 1,
+        "typed body buckets"
+    );
+    assert_eq!(
+        slot_count(&before[2]),
+        before_slots[1] + 1,
+        "lowered body buckets"
+    );
+    for (stage, paths) in stages.into_iter().zip(before) {
+        let after = archives(stage);
+        assert!(!paths.is_empty());
+        assert!(paths.is_subset(&after), "{stage} archive names changed");
+        assert_eq!(after.len(), paths.len() + 1, "{stage}");
+    }
+    assert_eq!(reuse_counts(&edited, "native-object").0, 0);
+    assert!(
+        reuse_counts(&edited, "native-functions").0 >= 3,
+        "{}",
+        text(&edited)
+    );
+}
+
+#[test]
+fn scalar_bodies_rebind_direct_calls_after_module_insertion() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"scalar_replay\"\n");
+    w.write(
+        "src/main.prvb",
+        "mod middle; mod tail; fn main() -> u32 { middle::value() }",
+    );
+    let middle = |module| {
+        w.write(
+            "src/middle.prvb",
+            format!("use super::{module}::id as pick; pub fn value() -> u32 {{ if true {{ pick(7u32) }} else {{ 8u32 }} }}"),
+        );
+    };
+    middle("tail");
+    w.write("src/tail.prvb", "pub fn id(x: u32) -> u32 { x }");
+    let args = ["run", "--verify-incremental", "--timings"];
+    assert_eq!(w.run(&args).status.code(), Some(7));
+    w.write(
+        "src/main.prvb",
+        "mod earlier; mod middle; mod tail; fn main() -> u32 { middle::value() }",
+    );
+    w.write("src/earlier.prvb", "pub fn id(x: u32) -> u32 { x + 12u32 }");
+    let inserted = w.run(&args);
+    assert_eq!(inserted.status.code(), Some(7), "{}", text(&inserted));
+    for stage in ["typed-body", "lowered-body"] {
+        assert!(reuse_counts(&inserted, stage).0 >= 3, "{}", text(&inserted));
+    }
+    middle("earlier");
+    let rebound = w.run(&args);
+    assert_eq!(rebound.status.code(), Some(19), "{}", text(&rebound));
+    middle("tail");
+
+    w.write(
+        "src/tail.prvb",
+        "pub fn id(x: bool) -> u32 { if x { 1u32 } else { 0u32 } }",
+    );
+    let bad = w.run(&args);
+    assert!(!bad.status.success());
+    assert!(text(&bad).contains("expected `bool`"), "{}", text(&bad));
+    w.write("src/tail.prvb", "pub fn id(x: u32) -> u32 { x }");
+    let restored = w.run(&args);
+    assert_eq!(restored.status.code(), Some(7), "{}", text(&restored));
+}
+
+#[test]
+fn scalar_replay_survives_adding_an_unrelated_dependency() {
+    let w = Workspace::new();
+    for (name, value) in [
+        ("app", 0),
+        ("first", 20),
+        ("original", 7),
+        ("replacement", 9),
+    ] {
+        fs::create_dir_all(w.0.join(name).join("src")).unwrap();
+        if name != "app" {
+            w.write(
+                format!("{name}/Proverb.toml").as_str(),
+                format!("[package]\nname = \"{name}\"\n"),
+            );
+            w.write(
+                format!("{name}/src/lib.prvb").as_str(),
+                format!("pub fn value() -> u32 {{ {value}u32 }}"),
+            );
+        }
+    }
+    w.write(
+        "app/src/main.prvb",
+        "fn adjust(x: u32) -> u32 { x + 1u32 } fn main() -> u32 { adjust(zz::value()) }",
+    );
+    let manifest = |dependency, first| {
+        w.write("app/Proverb.toml", format!("[package]\nname = \"app\"\n[dependencies]\n{first}zz = {{ path = \"../{dependency}\" }}\n"));
+    };
+    let args = [
+        "run",
+        "--manifest-path",
+        "app/Proverb.toml",
+        "--verify-incremental",
+        "--timings",
+    ];
+    manifest("original", "");
+    let cold = w.run(&args);
+    assert_eq!(cold.status.code(), Some(8), "{}", text(&cold));
+
+    let extra = "aa = { path = \"../first\" }\n";
+    manifest("original", extra);
+    let inserted = w.run(&args);
+    assert_eq!(inserted.status.code(), Some(8), "{}", text(&inserted));
+    for stage in ["typed-body", "lowered-body"] {
+        assert_eq!(reuse_counts(&inserted, stage).0, 3, "{}", text(&inserted));
+    }
+    manifest("replacement", extra);
+    let rebound = w.run(&args);
+    assert_eq!(rebound.status.code(), Some(10), "{}", text(&rebound));
+    for stage in ["typed-body", "lowered-body"] {
+        assert_eq!(reuse_counts(&rebound, stage).0, 2, "{}", text(&rebound));
+    }
+}
+
+#[test]
+fn shifted_generic_proof_plans_match_fresh_compilation() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"proof_nodes\"\n");
+    for (index, fixture) in [
+        include_str!("../../elab/tests/generic-concrete-certificates.prvb"),
+        include_str!("../../elab/tests/generic-overwrite.prvb"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let check = |prefix: &str| {
+            w.write(
+                "src/lib.prvb",
+                format!("fn earlier{index}() -> u32 {{ {prefix} }}\n{fixture}"),
+            );
+            success(w.run(&["check", "--verify-incremental", "--timings"]))
+        };
+        let cold = reuse_counts(&check("0u32"), "lowered-body");
+        let total = cold.0 + cold.1;
+        for body in ["let z = 0u32; z", "(0u32)"] {
+            assert_reuse(&check(body), "lowered-body", total - 1, 1);
+        }
+    }
 }

@@ -84,7 +84,9 @@ fn run_native(p: &proverb_core::Program, optimized: bool, llvm: bool) -> Result<
             &ir,
             &options,
             &proverb_backend_cranelift::NativeOptions {
+                skip_verifier: false,
                 optimize: optimized,
+                runtime: proverb_backend_cranelift::Runtime::Hosted,
                 retain_ir: false,
             },
         )?

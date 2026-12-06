@@ -180,6 +180,67 @@ pub enum Stmt {
     Store(LocalId, Operand),
 }
 
+impl Function {
+    /// Renumber runtime function references in a projection of this body.
+    /// Local variables, types, statics and control-flow locations keep their IDs.
+    pub fn remap_functions(&mut self, map: impl Fn(usize) -> usize) {
+        let operand = |operand: &mut Operand| {
+            if let Operand::Function(id) = operand {
+                *id = map(*id);
+            }
+        };
+        let args = |args: &mut [Arg]| {
+            for arg in args {
+                if let Arg::Value(value) = arg {
+                    operand(value);
+                }
+            }
+        };
+        for stmt in &mut self.statements {
+            match stmt {
+                Stmt::Assign(_, value) => match value {
+                    Value::Call(id, arguments) => {
+                        *id = map(*id);
+                        args(arguments);
+                    }
+                    Value::CallPtr(pointer, arguments) => {
+                        operand(pointer);
+                        args(arguments);
+                    }
+                    Value::Use(o)
+                    | Value::CharConversion(o)
+                    | Value::FloatBitConversion(o)
+                    | Value::PointerCast(o, _)
+                    | Value::ArrayRepeat(o) => operand(o),
+                    Value::Array(os) | Value::Struct(_, os) | Value::Enum(_, _, os) => {
+                        os.iter_mut().for_each(operand);
+                    }
+                    Value::Prim(_, a, b) => {
+                        operand(a);
+                        operand(b);
+                    }
+                    Value::Address(_) | Value::Range(..) | Value::Len(..) | Value::Load(_) => {}
+                },
+                Stmt::Return(o)
+                | Stmt::Store(_, o)
+                | Stmt::Assert(o)
+                | Stmt::If(o, ..)
+                | Stmt::Case(o, _) => operand(o),
+                Stmt::CasePlace(..)
+                | Stmt::CaseMove(..)
+                | Stmt::CaseShared(..)
+                | Stmt::Block(_)
+                | Stmt::Unreachable
+                | Stmt::Loop(..)
+                | Stmt::Break(_)
+                | Stmt::Continue(_)
+                | Stmt::Abort
+                | Stmt::End(_) => {}
+            }
+        }
+    }
+}
+
 impl Program {
     /// Payload size is zero recursively; ownership and effects remain in core.
     pub fn zero_sized(&self, ty: TypeId) -> bool {

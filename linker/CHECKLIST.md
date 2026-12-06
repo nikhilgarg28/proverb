@@ -1,0 +1,125 @@
+# Development build and linker checklist
+
+This is the shared implementation order for [RFC 0012](https://github.com/nikhilgarg28/proverb/pull/90) and [RFC 0013](https://github.com/nikhilgarg28/proverb/pull/92). Check an item when its exit test runs. The engineering log holds measurements and proof limitations.
+
+- [x] Bootstrap the Proverb byte kernel, check the scalar write contract, exercise range and slab edges, independently audit ELF PC32 fields, and run a cached-object workload against system linkers.
+- [x] Build and warm-link freestanding x86-64 Linux programs. Move a callee, execute both generations, and reject corrupted output. Retain platform fallback.
+- [x] Measure cold, unchanged, body, private function/type, public header and source-line edits. Compare warm and clean executables for a repeatable edit sequence.
+- [x] W10: record edit costs, recomputations and source-stage hit work in versioned JSONL. CI retains the history record, including cfg flips and hosted-test environment changes.
+- [x] Replace 5 ms test-child polling with timed blocking waits and bind each child outcome to its invocation with a nonce (W8/W9).
+- [x] W3: recompute package source artifacts, core-check outcomes and partitioned native objects. CI compares diagnostics on rejected edits, executable bytes and behavior on accepted edits, plus a wrong-object receipt mutation.
+- [x] W5: link checked native module objects directly from content-addressed cache paths.
+- [x] W5: use the executing Linux inode and boot identity in local cache keys, retaining the content hash fallback.
+- [x] W5: reuse dependency-checked hosted development executables and share one codegen pool across cached-object modules and their functions.
+- [x] W9: isolate the standard host tool environment, preserve custom CC wrapper environments, and track GNU and Apple linker dependency records including ld64 negative lookups. Native macOS cache performance qualification remains in the target milestone.
+- [x] Emit a logical module identity in each partitioned ELF development object. Insert a module before two others in a separate checkout and verify three of four module receipts hit and the executable still runs.
+- [x] Keep package-qualified core names stable across unrelated dependency insertion and nested function symbols stable across checkout paths and insertion of differently named siblings. Verify cold and warm binaries.
+- [x] Place native function stencils by logical module, qualified function name and wrapper role. Exercise insertion of a preceding module and helper with every module object rebuilt.
+- [x] Keep source archive paths and native stencil buckets keyed by the same logical module identity. Preserve named-function history buckets across unrelated module and function insertion.
+- [x] Replay checked scalar bodies after declaration renumbering. Rebind direct calls through current resolution and retest after a callee signature change or import retargeting.
+- [x] Reuse runtime-only scalar lowerings after declaration renumbering. Key emitted calls on their actual core names and compare with fresh elaboration.
+- [x] Keep scalar source receipts across dependency-graph edits. Verify reuse after adding an unrelated dependency and invalidation after retargeting an alias, with exact and local-ordinal records still scoped to the graph.
+- [ ] W1: share stable crate/module/item identities across types, elaboration, core and native caches, with insertion and anonymous-item tests.
+- [x] Key native objects on their actual imported function signatures, include function-address uses and verify private and cross-module ABI edits against fresh code generation.
+- [x] Reuse native objects across unused aggregate additions. Invalidate nested layout users across module boundaries and share validated layouts across native partitions.
+- [x] Invalidate a checked caller when its callee gains a typed proof requirement. Compare the warm error with the independent clean checker.
+- [ ] W2: record positive and negative queries, trait/impl selection, embedded lowerings, opened proof definitions, referenced core declarations and external ABI dependencies.
+- [x] Version clean parse trees by parser and codec sources, toolchain and Cargo configuration. Replacing the driver keeps parsed artifacts; changing parser code changes its revision. Unqualified compiler flags and wrappers use the whole-tool identity.
+- [x] Version local core-check receipts independently of the driver executable. Verify that parser changes preserve the checker revision, core and target changes invalidate it, and a replaced driver can reuse checked bodies.
+- [x] Version whole frontend snapshots and test-discovery records by their implementation and embedded standard library. Verify frontend reuse after replacing the driver and isolate backend-only edits.
+- [x] Version Cranelift objects and function stencils by native implementation inputs. Verify native object reuse after replacing the driver and test independent frontend and backend invalidation.
+- [x] Use the frontend revision for module signature, typed body, lowered body and source proof archives. Verify that a function edit after replacing the driver reuses the other body and that the archived storage trace still replays.
+- [x] Give typed archives and elaboration archives separate revisions. Verify that changing elaboration preserves type artifacts, and package-selection changes invalidate the whole frontend snapshot.
+- [x] Scope whole-frontend revisions to frontend driver sources. Verify that native object and link-delta changes preserve the frontend, and that pipeline and trust changes invalidate it.
+- [ ] W11a: version each stage by its implementing crates, schema, toolchain and dependencies. Change one implementing crate and verify only that stage and affected consumers miss.
+- [x] Retain whole-frontend outputs across input revisions in a local hash-addressed blob store. Verify A → B → A → B frontend hits and recovery from a damaged blob.
+- [x] Retain parsed source across edits, version test discovery by its existing input key, and reuse a previously built filtered executable after switching test selections. Exercise undo, focused tests and suite reuse through the CLI.
+- [x] Retain versioned local runtime and source-overlay core-check receipts. Reuse historical receipts on undo, and validate them against current definitions through the ordinary checker.
+- [x] Capture real compiler archive snapshots and compare five small-entry storage candidates on Linux. Add a three-OS CI replay of identical trace bytes. The five-backend replay passed on Linux, macOS and Windows.
+- [x] Retain audited executable generations by content and restore exact past requests across distinct placement histories. Test cache damage and public-output mutation.
+- [x] Keep link generations across driver replacement and dependency insertion. Verify section deltas still reference the previous executable and that replacing the linker misses its audited receipts.
+- [x] Trim private ELF generation images off the build path against a logical byte budget, preserve explicit pins and verify evicted requests rebuild exactly.
+- [x] Keep four published revisions per module item in the packed source and native-function caches. Merge concurrent publishers and test separate edits, eviction and same-revision replacement.
+- [x] Store native test runners in the linker generation cache and trim their historical images through the same byte budget. Exercise corrupt images, eviction, rebuild and stale link-receipt collection.
+- [ ] W11: benchmark small-entry backends, move stage artifacts and linker generations into an immutable store, and retain multiple input-key revisions. Exercise edit/undo and branch switches, namespace deletion, pinned generations, off-path size-budget trimming and local-only proof receipts.
+- [ ] W12: canonicalize resolved binders and references, retain semantically relevant names, transfer identities for unambiguous exact-content renames/moves, and expose hidden identity symbols alongside readable names. Test ambiguity, changed bodies, private and external names and module moves.
+- [x] W10 extension: measure undo, branches, renames and moves alongside store size and recomputation counts in the benchmark history.
+- [x] Measure a proof-only rewrite under both link policies and require identical executable bytes before and after the rewrite. Reuse runtime Core receipts while checking the new logical environment.
+- [x] Store lowered bodies and structural match-proof paths in a binary module archive, compare decoded lowerings structurally in the warm oracle, and open independent module archives concurrently.
+- [x] Store whole frontend snapshots in a versioned binary format. Verify clean equivalence and corrupted-cache recovery, and measure encoding size and warm decode time against JSON.
+- [x] Restore the checked Cranelift module object list for an exact development executable input. Skip erasure and backend preparation, repair damaged module objects, and reject a reordered receipt in verification mode.
+- [x] Avoid the graph-specific body key and the typed-proof syntax scan on scalar replay hits. Keep exact keys available on demand and exercise the ordinary admission and fresh-build checks.
+- [x] Defer the erasure layout scan until the driver needs new runtime IR. Exercise exact native-object hits and compare admitted-source erasure with the eager API.
+- [x] Batch native module-key hashing without changing its input bytes. Measure small and large edit workloads and compare reused objects with fresh code generation.
+- [ ] W4/W5: derive downstream revisions without rebuilding, decode on demand, use per-module binary archives, and erase and prepare per item. Measure the 1.25× single-body/no-edit target.
+- [x] W6: expose codegen verification, retain it in CI, differential tests and release, and qualify the development default. Retain runtime IR verification until per-item erasure has qualified.
+- [x] Prove sorted-extent bounds and pairwise disjointness, equal-width slot alignment, empty-page reclassification and bounded byte-patch framing in Lean. Compare the native snapshot reader and compiled Proverb predicate against 400 model cases.
+- [x] ELF storage: prove disjoint ownership, reclassification, alignment, bounded plan framing and safe reconstruction of permissions from serialized state. Mutate stale slots and overlapping placements.
+- [x] Force code and data moves with 24 independent referrers and validate receipt counts and execution.
+- [x] Preserve unchanged module virtual extents on growth, reuse holes, reject corrupt placement and independently audit earlier stub generations after the set of canonical symbols changes.
+- [x] Index actual ELF relocation targets by referring module and bind module receipts to the selected addresses. A declared but unused data symbol stays reusable after the definition moves.
+- [x] Reclaim obsolete stub slots when their history fills the reservation. Fail over when the current live set exceeds capacity. Exercise both thresholds.
+- [x] Interrupt a link after candidate creation, then race six publishers against repeated execs and audit the winning image. Exercise a section larger than 1 MiB.
+- [x] Add and remove the only incoming call to a canonical function in an unchanged object. Check reuse, independent audit and execution of all three generations.
+- [x] ELF warm link: deterministic persistent section placement, indexed reverse dependencies, versioned generation-bound metadata, crash/concurrency tests, large sections and stub overflow. Force high-fanout code/data moves and reachability changes.
+- [x] Independently check ELF section file mappings, canonical reference placement, fixed header fields and padding. Reject mutations to the header, a page gap and the unused tail of a forwarding stub.
+- [x] Emit a deterministic ELF relocation-import index from Cranelift, use it to build the reverse index, and independently validate it. Compare indexed and ordinary objects from one base and reject missing or invented imports.
+- [x] Stream newly emitted module objects from the driver against a named generation. Compare standalone object and delta links byte-for-byte, reject stale or corrupt streams, and satisfy an exact audited request with backing objects offline.
+- [x] Compiler handoff: deterministic object index and compiler delta input. Compare each path byte-for-byte from the same base. Complete verifier mutation coverage of synthesized bytes, permissions and missing dependencies.
+- [x] W8 stage A on Linux x86-64: supply a native launcher and emit its relative dispatch table. Validate the nonce and numeric report through the existing process harness.
+- [x] Run the standalone test-report protocol through both Linux x86-64 entry paths, including malformed selections, and measure focused hosted test reuse and fallback reasons on two repository packages.
+- [x] Run Linux Cranelift assertion and aggregate-copy workloads through the native launcher. Verify fatal diagnostics, numbered report handling, continued scheduling, system fallback and filtered runner reuse after a cache hit.
+- [x] Handle fatal checks in Linux development binaries through the standalone and hosted launchers. Compare diagnostics and SIGABRT under an inherited signal mask, and profile an executable that imports the linker library.
+- [ ] W8: emit native child launcher and selection table, qualify hosted filtered tests and standalone report-channel behavior. Move the launcher to std::test after the entry/report protocol and I/O trust boundary are settled.
+- [x] Store ordinary lowered scope locations and name string literals relative to the owning item. Verify shifted source against clean output and identical historical encodings.
+- [x] Rebase typed proof statement byte spans after a preceding line edit. Compare replay with fresh lowering and checked core.
+- [x] Relocate typed proof syntax nodes and scopes when an earlier function grows or shrinks. Verify generic proof plans and fresh checked core.
+- [x] Key successful source-scope checks on the erased body and lexical overlay shape. Retest a moved diagnostic site and a changed fact lifetime against warm receipts.
+- [ ] W7: item-relative line positions, line tables by default, opt-in variable locations, split DWARF, Mach-O debug map and Windows PDB policy. Exercise backtraces and debugger launch.
+- [x] Run the Apple Silicon clone/patch/sign/execute spike in native CI with overlapping generations.
+- [x] Publish a new private PE generation while the original executable is running on Windows Server 2022.
+- [x] Emit a clean AMD64 PE image for freestanding text/read-only data, compare all six REL32 variants with lld-link and reject malformed inputs before publication.
+- [x] Sort AMD64 exception rows, validate supported xdata records, and compare resolved ranges and unwind programs with lld-link. Exercise Windows runtime unwinding in native CI.
+- [x] Emit and independently check AMD64 absolute data-pointer fields and compare multi-page PE base-relocation directories with lld-link.
+- [x] Resolve references into aligned COFF zero-fill storage without copying zeroes into the file. Compare pure and mixed data sections with lld-link.
+- [x] Verify the primary Mach-O code-page hashes independently of the signer. Reject modified pages, truncated or extended images and malformed coverage metadata on an lld-signed ARM64 executable.
+- [x] Emit a signed ARM64 Mach-O executable from one ordinary relocation-free text object. Compare instruction bytes and entry offset with ld64.lld and audit every code page.
+- [x] Resolve in-range ARM64 external B and BL instructions across text objects. Exercise both directions and reject malformed sites, missing targets and duplicate definitions.
+- [x] Extend out-of-range ARM64 B/BL instructions through position-independent veneers. Independently decode both transfer directions across 128 MiB.
+- [x] Materialize Mach-O text addresses with PAGE21 and ADD PAGEOFF12, preserving registers and opcodes across page boundaries. Exercise cross-object address taking in the native fixture.
+- [x] Audit the selected ARM64 branch destination and original opcode in the Proverb byte kernel. Prove displacement bounds and field uniqueness in the Lean arithmetic model.
+- [x] Place ARM64 read-only literal sections, resolve scaled integer load offsets and reject misalignment. Exercise an interior symbol and all four access widths.
+- [x] Place Mach-O initialized data in a writable, non-executable segment. Emit dyld rebases for ordinary aligned absolute pointers and audit their sites and values before publication.
+- [x] Link ARM64 compact-unwind rows for frameless leaves and ordinary FP/LR frames. Compare instruction-address lookups with ld64.lld and exercise gaps, page boundaries and overlaps.
+- [x] Reuse exact Mach-O and PE requests across edits and undo, publish into a fresh inode, and reject corrupt private generations. Exercise digest-addressed hits with both formats’ objects offline.
+- [x] Verify the first cross-linked signed Mach-O image with codesign and execute it on Apple Silicon.
+- [x] Emit Mach-O symbols and function starts at their final addresses and include both in the signed image. Verify the records locally after the Apple debugger skipped a frameless caller.
+- [x] Qualify the supported native fixtures for Mach-O arm64 unwind, fixups and veneers and for AMD64 PE/COFF relocations, unwind and executable sharing. Exercise overlapping generations on both OSes.
+- [x] Measure opt-in native binary edits against clean system-linked executions, record attempted links and fallback reasons separately for binaries and tests, and verify whole-image reuse rejects changed bytes or entry points.
+- [x] Stream exact generation restores through a bounded buffer, authenticating the candidate during copy or after clone. Measure both a small runnable workload and a large image.
+- [x] Reuse ELF module sections from the prior image with one generation-bound extent index. Check shifted file offsets, corrupt index recovery, independent auditing and link time as the module count grows.
+- [x] Compare edits of two modules with mold and Wild on the same retained objects. Time linker phases separately and retest after parallel object reads and section digest reuse.
+- [x] Measure one versus multiple available cores. Profile the placement and stub checks separately and interleave old and new linkers to test changes to those phases on both object workloads.
+- [x] Compare clean phase timings against Wild and remove redundant ELF symbol bookkeeping and wide-integer conversion work. Verify the fixed-width relocation check against wide arithmetic and Lean.
+- [x] Match Wild's cache-free clean-link median from the same objects on both the Cranelift and scaled BLAKE3 fixtures. Report the clean cost of seeding state separately.
+- [x] Patch payload-only ELF edits using a recipe bound to an independently audited predecessor. Compare with a full audit and exercise digest-addressed replay with retained objects offline and damaged recipes.
+- [x] Replace the full-image section hashing pass at cache seeding with per-module ranges. Measure clean seeding and verify that the driver can still send a section delta against the same predecessor.
+- [x] Share first-fit placement between clean and clean-seeded links. Measure placement allocation separately and verify byte equality between those outputs.
+- [x] Separate predecessor read, digest and generation write costs. Measure bounded parallel digest and compare publication strategies on a filesystem without cloning.
+- [ ] Make unchanged modules cheap in placement and independent verification. Rerun the two-edit benchmark against the best measured clean linker while preserving deterministic output and corruption detection.
+  - [ ] Reuse audited module inventories by object digest. Compare ordinary and content-addressed object lists and count unchanged object bytes read, hashed and parsed on both paths.
+  - [ ] Reuse the independently checked facts for retained sections. Exercise a moved caller, moved data, changed symbol resolution and corrupt predecessor state against the full audit.
+  - [x] Reuse an audited layout when a changed section grows within its virtual extent. Independently reapply moved relocation sites and verify the old loader mappings, definitions and external bindings. Qualify this path on the scaled BLAKE3 fixture.
+  - [ ] Measure publication on filesystems with and without cloning. Compare sequential publication with overlap only if the remaining wait is material.
+  - [x] Qualify with a digest-addressed two-object edited-link median at or below half Wild's clean median on both fixtures. Report ordinary object paths separately and keep mold in the broader comparison when available.
+- [x] Compare cold, no-op, edited and filtered test runs under both driver policies on two repository packages. Record native attempts, cache hits, fallback reasons and retained image sizes.
+- [ ] Driver policy and qualification: time clean/incremental/platform paths, copy vs clone, startup, teardown, bytes and disk usage on growing applications, branch switches, proof-only edits and filtered tests. Log fallback rate and reasons. Tune selection with hysteresis and promote defaults only on qualifying targets.
+
+## Apple Silicon development builds
+
+- [x] Build the standalone host natively and verify its signed outputs, fresh-inode publication and cache recovery in macOS CI.
+- [x] Qualify Cranelift's ARM64 Mach-O objects against the system linker, including the supported scalar Darwin C ABI and stack arguments from Clang.
+- [x] Enable the opt-in `build`, `run` and `test` paths. Compare program and test behavior with the system link, including abort reporting and ordinary fallback.
+- [x] Carry verified object and section deltas into Mach-O replay. Compare edited bytes with a full audit and exercise changed layout, import bindings, fixups, unwind and signature coverage.
+- [x] Qualify clone and copy publication with overlapping runs, concurrent writers and damaged state. Exercise debugger launch and backtraces on compiler-generated code.
+- [x] Compare clean, seeded, unchanged and edited links against Apple's linker on the same objects. Measure end-to-end edits and fallback frequency. Keep opt-in rollout and system fallback.

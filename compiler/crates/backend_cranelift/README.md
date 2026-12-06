@@ -1,8 +1,9 @@
 # Cranelift prototype
 
 `emit` verifies erased IR through `proverb-codegen` and produces an ELF object
-on Linux x86-64. `emit_prepared` reuses shared preparation. The object is PIC
-and can be linked into an executable or shared library by the system linker.
+on Linux x86-64 or a Mach-O object on Apple Silicon macOS. `emit_prepared` reuses
+shared preparation. The object is PIC and can be linked into an executable or
+shared library by the system linker.
 Code generation does not invoke a C compiler. The object imports libc for
 allocation, freeing, abort messages and bulk memory copies. Unknown trusted
 calls still require explicit, signature-checked bindings.
@@ -17,8 +18,9 @@ or ABI payload. Their calls and other effects remain; no runtime ownership flags
 or logical cell identifiers are added. Slices retain a pointer and a u32 length.
 Function addresses use internal adapters, including for explicitly bound trusted
 functions, so indirect calls share the ordinary calling convention.
-Only approved extern adapters implement the public System V C ABI. Functions
-and private extern adapters use local ELF linkage. Standalone extern type
+Approved extern adapters implement the host C calling convention. Apple Silicon
+currently supports integer and pointer C ABI values up to 64 bits and flat
+integer or pointer struct results of at most eight bytes. Standalone extern type
 validation and header rendering use the shared preparation and C header tools.
 
 The SysV classifier handles integer-class layouts: fixed-width scalars, pointers

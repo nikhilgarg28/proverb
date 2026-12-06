@@ -93,11 +93,70 @@ impl Abi {
             sret,
         }
     }
+    fn apple_c(p: &Program, f: &Function, layouts: &[Layout]) -> Result<Self> {
+        let promote = |param: AbiParam, ty: TypeId, mode: Mode| {
+            if matches!(param.value_type, types::I8 | types::I16) {
+                if mode == Mode::Value
+                    && matches!(p.types[ty.0], Type::Integer { signed: true, .. })
+                {
+                    return param.sext();
+                }
+                return param.uext();
+            }
+            param
+        };
+        let supported_value = |t: TypeId| {
+            p.zero_sized(t)
+                || (scalar(p, t).is_some_and(|ty| ty != types::I128)
+                    && !matches!(p.types[t.0], Type::Float(_)))
+        };
+        // The test runner's two-u32 report is an ordinary integer struct
+        // returned in x0. Leave aggregate arguments, larger results and
+        // homogeneous float aggregates to the C backend.
+        let small_integer_result = matches!(p.types[f.result.0], Type::Struct(i)
+            if (1..=8).contains(&layouts[f.result.0].size)
+                && p.structs[i].fields.iter().all(|field| supported_value(field.ty)));
+        if (!supported_value(f.result) && !small_integer_result)
+            || f.params
+                .iter()
+                .any(|a| a.mode == Mode::Value && !supported_value(f.locals[a.local.0].ty))
+        {
+            return Err("this value is outside the Apple Silicon Cranelift C ABI fragment; use the C backend for this boundary".into());
+        }
+        let mut abi = Self::internal(p, f);
+        abi.sig.call_conv = CallConv::AppleAarch64;
+        if small_integer_result {
+            abi.sig.params.remove(0);
+            abi.sig.returns.push(AbiParam::new(types::I64));
+            abi.result = Pass::Chunks(1);
+            abi.sret = false;
+        }
+        let params = f
+            .params
+            .iter()
+            .filter(|a| !p.zero_sized(f.locals[a.local.0].ty));
+        for (param, arg) in abi.sig.params.iter_mut().zip(params) {
+            *param = promote(*param, f.locals[arg.local.0].ty, arg.mode);
+        }
+        if !small_integer_result && let Some(result) = abi.sig.returns.first_mut() {
+            *result = promote(*result, f.result, Mode::Value);
+        }
+        Ok(abi)
+    }
+
     /// Linux x86-64 SysV ABI for the integer-only current fragment. Large
     /// aggregates and aggregates which cannot fit wholly in available GPRs go
     /// on the stack; rolling back register assignment preserves later scalars.
     /// Zero-sized values have no ABI payload, including explicit trusted bindings.
-    pub fn c(p: &Program, f: &Function, layouts: &[Layout]) -> Result<Self> {
+    pub fn c(p: &Program, f: &Function, layouts: &[Layout], convention: CallConv) -> Result<Self> {
+        if convention == CallConv::AppleAarch64 {
+            return Self::apple_c(p, f, layouts);
+        }
+        if convention != CallConv::SystemV {
+            return Err(format!(
+                "unsupported Cranelift C calling convention {convention}"
+            ));
+        }
         let mut sig = Signature::new(CallConv::SystemV);
         let aggregate = |t: TypeId| scalar(p, t).is_none();
         let result = if p.zero_sized(f.result) {

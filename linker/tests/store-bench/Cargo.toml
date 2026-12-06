@@ -1,0 +1,11 @@
+[package]
+name = "proverb-store-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+blake3 = "1"
+lmdb = "0.8"
+redb = "4"
+rusqlite = { version = "0.40", features = ["bundled"] }

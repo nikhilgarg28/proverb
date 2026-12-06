@@ -21,12 +21,13 @@ pub mod logical_access;
 mod lower;
 mod permissions;
 mod replay;
+pub use replay::lowered_replay_agrees;
 mod source_std;
 
 use proverb_core::{EnumDecl, Linkage, Program, StructDecl};
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::{Diagnostic, Kind as SyntaxKind, Source};
-use proverb_types::replay::{Reuse, SourceCache};
+use proverb_types::replay::{Reuse, SourceCache, SourceKey};
 use proverb_types::ty::FastMap;
 use proverb_types::{AdtKind, Checked, FnId, Kind};
 
@@ -105,6 +106,55 @@ pub(crate) struct Names {
     mutable_scope: Option<(FnId, FnId)>,
 }
 
+/// Identify block-local functions by their enclosing declaration. Only other
+/// local functions of the same spelling in that parent need a disambiguator.
+fn name_block_locals(resolved: &Resolved, checked: &Checked, names: &mut Names) {
+    let locals = &checked.sigs.local_fns;
+    if locals.is_empty() {
+        return;
+    }
+    let files: std::collections::HashSet<_> = locals.keys().map(|&(file, _)| file).collect();
+    let local_ids: std::collections::HashSet<_> = locals.values().copied().collect();
+    let mut ordered: Vec<_> = names
+        .fns
+        .keys()
+        .filter_map(|&id| {
+            let sig = &checked.sigs.fns[id.0 as usize];
+            files
+                .contains(&sig.file)
+                .then_some((sig.file.0, sig.node, id))
+        })
+        .collect();
+    ordered.sort_unstable_by_key(|&(file, node, id)| (file, node, id.0));
+    let mut parents: Vec<(u32, u32, FnId)> = Vec::new();
+    let mut counts = HashMap::default();
+    for (file, node, id) in ordered {
+        while parents
+            .last()
+            .is_some_and(|&(owner_file, end, _)| owner_file != file || end <= node)
+        {
+            parents.pop();
+        }
+        let sig = &checked.sigs.fns[id.0 as usize];
+        if local_ids.contains(&id)
+            && let Some(&(_, _, parent)) = parents.last()
+        {
+            let ordinal = counts.entry((parent, sig.name.as_str())).or_insert(0usize);
+            let name = format!("{}::$local::{}#{}", names.fns[&parent], sig.name, ordinal);
+            names.fns.insert(id, name);
+            *ordinal += 1;
+        }
+        let end = resolved
+            .world
+            .file(sig.file)
+            .parsed
+            .tree
+            .node(node)
+            .end_index();
+        parents.push((file, end, id));
+    }
+}
+
 /// The core name of a declaration; `modules` holds each module's path,
 /// written once.
 fn item_name(resolved: &Resolved, modules: &[String], id: ItemId) -> String {
@@ -127,7 +177,8 @@ fn item_name(resolved: &Resolved, modules: &[String], id: ItemId) -> String {
                 .any(|other| *other != id && w.item(*other).kind == item.kind)
         });
     if competing {
-        format!("{name}#{}", id.0)
+        let file = &w.file(item.file).package_path;
+        format!("{name}#file#{}", blake3::hash(file.as_bytes()).to_hex())
     } else {
         name
     }
@@ -463,6 +514,8 @@ fn run(
         };
         names.fns.insert(id, name);
     }
+
+    name_block_locals(resolved, checked, &mut names);
 
     let binding = |wanted| {
         names
@@ -829,7 +882,6 @@ fn run(
             }
         }
     }
-    let local_names = cache.map(|_| replay::local_names(checked, &names));
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
         let Some(typed) = typed_contracts[i] else {
@@ -855,29 +907,45 @@ fn run(
                 None,
             );
         };
-        let cached = cache.zip(local_names).and_then(|(cache, local_names)| {
-            let revision = checked.revisions.get(i).copied().flatten()?;
+        let started = cache.map(|_| std::time::Instant::now());
+        let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+        let cached = cache.and_then(|cache| {
+            let scalar = checked
+                .scalar_revision(id)
+                .filter(|_| !typed)
+                .and_then(|revision| replay::scalar_lowered_key(revision, id, body, &names));
             Some((
                 cache,
-                replay::lowered_key(revision, local_names, id, body, &names),
+                *checked.replay_slots.get(i)?,
+                match scalar {
+                    Some(key) => SourceKey::Scalar(key),
+                    None => SourceKey::Graph(replay::lowered_key(
+                        checked.exact_revision(resolved, id)?,
+                        id,
+                        body,
+                        &names,
+                        resolved,
+                        checked,
+                        decl,
+                    )),
+                },
             ))
         });
-        let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
-        if let Some((cache, key)) = cached
-            && let Some(wire) = cache.read("lowered-body", f.file.0 as usize, i, key)
+        if let Some((cache, slot, key)) = cached
+            && let Some(wire) = cache.read("lowered-body", f.file.0 as usize, slot, key)
             && let Some((previous_typed, lowered)) = replay::decode_lowered(&wire, decl)
             && previous_typed == typed
         {
-            return (Some(Ok(lowered)), Some(true));
+            return (Some(Ok(lowered)), Some(started.map(|t| t.elapsed())));
         }
-        let lowered = lower::function(resolved, checked, &names, id, f, body, typed);
-        if let Some((cache, key)) = cached
-            && let Ok(lowered) = &lowered
+        let mut lowered = lower::function(resolved, checked, &names, id, f, body, typed);
+        if let Some((cache, slot, key)) = cached
+            && let Ok(lowered) = &mut lowered
             && let Some(wire) = replay::encode_lowered(typed, lowered, decl)
         {
-            cache.write("lowered-body", f.file.0 as usize, i, key, wire);
+            cache.write("lowered-body", f.file.0 as usize, slot, key, wire);
         }
-        (Some(lowered), cached.map(|_| false))
+        (Some(lowered), cached.map(|_| None))
     });
     let mut trait_members: HashMap<ItemId, Vec<proverb_core::GenericFnDecl>> = HashMap::default();
     let mut impl_members: HashMap<proverb_types::ImplId, Vec<proverb_core::GenericFnDecl>> =
@@ -888,8 +956,7 @@ fn run(
     let mut uses_guard_storage = false;
     for (i, (f, (r, status))) in sigs.fns.iter().zip(lowered).enumerate() {
         if let Some(hit) = status {
-            reuse.reused += usize::from(hit);
-            reuse.recomputed += usize::from(!hit);
+            reuse.record(hit);
         }
         match r {
             Some(Ok(lowered)) => {
