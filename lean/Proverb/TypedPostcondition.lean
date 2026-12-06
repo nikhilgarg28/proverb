@@ -300,9 +300,38 @@ private def PendingRelease.lift (r : PendingRelease) (n : Nat) : PendingRelease 
 private def PendingRelease.fact (r : PendingRelease) (latest : LTerm) : LTerm :=
   ([.bound 0, shift 1 r.yielded, shift 1 latest] : List LTerm).foldl .app (shift 1 r.predicate)
 
+/-- Only a conjunct independent of both future values holds at yield. The
+    innermost binders are final result, initial result and final parent.
+    All binder domains and local binders count when checking dependence. -/
+private def mentionsFinal (depth : Nat) : LTerm → Bool
+  | .bound i => i == depth || i == depth+2
+  | .app f a => mentionsFinal depth f || mentionsFinal depth a
+  | .pi d b | .lam d b => mentionsFinal depth d || mentionsFinal (depth+1) b
+  | .letE d v b => mentionsFinal depth d || mentionsFinal depth v || mentionsFinal (depth+1) b
+  | _ => false
+
+private def yieldPart : LTerm → Option LTerm
+  | .app (.app (.constant "And" []) a) b =>
+    match yieldPart a, yieldPart b with
+    | some x,some y => some (andP x y)
+    | x,none | none,x => x
+  | t => if mentionsFinal 0 t then none else some t
+
+private def yieldPredicate : Nat → LTerm → Option LTerm
+  | 0,t => yieldPart t
+  | n+1,.lam _ b => yieldPredicate n b
+  | _,_ => none
+
+-- A nested predicate's own variable can coincide numerically with the
+-- outer final result. A free reference to either future value cannot escape.
+#guard yieldPart (.pi (c "Nat") (.bound 0)) == some (.pi (c "Nat") (.bound 0))
+#guard (yieldPart (.pi (c "Nat") (.bound 1))).isNone
+#guard (yieldPart (.letE (c "Nat") (.nat "1") (.bound 3))).isNone
+#guard (yieldPart (.lam (.bound 2) (c "True"))).isNone
+
 private def exclusiveCall (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence)
     (types : Types) (locals : Locals) (alias : String) (f : FnDecl) (args : List Arg) :
-    Except String (PendingRelease × LTerm × Option LTerm) := do
+    Except String (PendingRelease × LTerm × Option LTerm × Option LTerm) := do
   let [formal] := f.params | throw "typed exclusive accessor requires one parent"
   let [.mut (.loc parent)] := args | throw "typed exclusive accessor requires a mutable local"
   let some contract := f.typedPostcondition | throw "typed exclusive accessor requires a contract"
@@ -312,7 +341,16 @@ private def exclusiveCall (p : Program) (context : Generics.Scope) (models : Mod
   let entry ← value locals (.copy (.loc parent)) p models types
   let predicate ← applyEvidence p context models evidence contract contract.condition
   let required ← requirementAt p context models evidence contract [entry]
-  return (⟨parent, shift 1 (.app predicate entry), .bound 0⟩, ← modelType p models f.ret, required)
+  let rec supplied (args : List LTerm) : LTerm → LTerm × List LTerm
+    | .app fn arg => supplied (arg::args) fn
+    | t => (t,args)
+  let (head,closed) := supplied [] contract.condition
+  let early ← (yieldPredicate (closed.length + contract.models.length + contract.evidence.length + 4) head).mapM fun term => do
+    let ms ← contract.models.mapM (modelType p models)
+    let es ← contract.evidence.mapM (LogicalWitness.selected p context models evidence)
+    let inputs := (ms ++ es ++ [entry,entry]).map (shift 1)
+    RuntimeModel.substitute (closed ++ inputs ++ [.bound 0,.bound 0]) term
+  return (⟨parent, shift 1 (.app predicate entry), .bound 0⟩, ← modelType p models f.ret, required, early)
 
 private structure HoldModels where
   pending : List (String × PendingRelease) := []
@@ -349,13 +387,15 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
     if let some (name,call) := heldCall? stmt then
       let (f,args) ← callee p call
       if f.retMode == .mut then
-        let (release, domain, required) ← exclusiveCall p context models evidence types locals name f args
+        let (release, domain, required, early) ← exclusiveCall p context models evidence types locals name f args
         let held := holds.lift 1
         let next := (name,some (.bound 0 : LTerm)) :: (release.parent,none) :: shiftLocals (locals.filter (·.1 != release.parent))
-        let goal ← body {held with pending := (name,release)::held.pending} finalNames p context
-          (shiftModels 1 models) (shiftEvidence 1 evidence) ((name,f.ret)::types) next
-          (inputs.map (shift 1)) (shift 1 post) rest
-        let cont := ProofKernel.Term.pi domain goal
+        let held := {held with pending := (name,release)::held.pending}
+        let n := if early.isSome then 2 else 1
+        let goal ← body (if early.isSome then held.lift 1 else held) finalNames p context
+          (shiftModels n models) (shiftEvidence n evidence) ((name,f.ret)::types)
+          (if early.isSome then shiftLocals next else next) (inputs.map (shift n)) (shift n post) rest
+        let cont := ProofKernel.Term.pi domain (early.elim goal (.pi · goal))
         return required.elim cont (andP · cont)
       let ty ← sharedResultType p types name call
       return ← body {holds with shared := name::holds.shared} finalNames p context models evidence
@@ -738,7 +778,7 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
     if let some (alias,call) := heldCall? code then
       let (f,args) ← callee p call
       if f.retMode == .mut then
-        let (r,domain,required) ← exclusiveCall p context s.models s.evidence s.types s.symbols alias f args
+        let (r,domain,required,early) ← exclusiveCall p context s.models s.evidence s.types s.symbols alias f args
         discard <| s.capture r.parent
         let binder : PlanBinder := ⟨.callResult path alias f.ret,domain⟩
         let state := (s.enter binder).assign r.parent none
@@ -746,7 +786,12 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
           pending := (alias,r)::state.pending
           readable := alias::state.readable
           locals := {name := alias,ty := f.ret,value := some (.bound 0)}::state.locals}
-        let cont := Plan.intro binder (← after state (shift 1 post))
+        let next ← match early with
+          | some fact => do
+            let b : PlanBinder := ⟨.callGuarantee path,fact⟩
+            pure (.intro b (← after (state.enter b) (shift 2 post)))
+          | none => after state (shift 1 post)
+        let cont := Plan.intro binder next
         if let some premise := required then
           unless control do throw "typed call requirements need a control proof plan"
           return before (.split (.goal premise) cont)

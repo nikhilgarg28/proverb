@@ -1645,6 +1645,12 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     if decl.child(K::TrustedNote).is_some() && decl.child(K::Block).is_none() {
         return false;
     }
+    if f.ret_mode == proverb_types::items::Mode::Mut
+        && decl.child(K::Block).is_some()
+        && decl.child(K::Gives).is_some_and(has_proof_item)
+    {
+        return true;
+    }
     if crate::has_proof_inputs(f) && decl.child(K::Block).is_some() {
         return true;
     }

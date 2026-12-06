@@ -6266,6 +6266,13 @@ fn mutable_payload_accessor_keeps_the_owner_exclusive_until_restored() {
     let source = include_str!("mutable-accessor-payload.prvb");
     for (change, code) in [
         (
+            source.replace(
+                "let mut p = Slot::Full(Ticket { code: 7u32 });",
+                "let mut p: Slot<Ticket> = Slot::Empty;",
+            ),
+            "P0312",
+        ),
+        (
             source.replace("let saved = view;", "let duplicate = p; let saved = view;"),
             "P0307",
         ),
@@ -6294,4 +6301,25 @@ fn mutable_payload_accessor_keeps_the_owner_exclusive_until_restored() {
         let (_, diagnostics) = elaborate(&change);
         assert!(diagnostics.contains(code), "{diagnostics}");
     }
+}
+
+#[test]
+fn mutable_accessor_yield_proofs_require_a_current_field_and_a_public_guarantee() {
+    let source = include_str!("mutable-accessor-yield.prvb");
+    for changed in [
+        source.replace("@(p === Packet::Full(out)), ", ""),
+        source.replace(
+            "prove(before === Packet::Full(v));",
+            "v = 11u32; prove(before === Packet::Full(v));",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&changed);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+    let reordered = source.replace(
+        "@(p === Packet::Full(out)), @(final(p) === Packet::Full(final(out)))",
+        "@(final(p) === Packet::Full(final(out))), @(p === Packet::Full(out))",
+    );
+    let (_, diagnostics) = elaborate(&reordered);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
 }

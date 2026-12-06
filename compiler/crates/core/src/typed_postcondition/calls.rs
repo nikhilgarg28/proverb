@@ -37,6 +37,49 @@ impl Transition {
     }
 }
 
+/// Under the accessor predicate's final four binders (entry parent, final
+/// parent, yielded value, final value), select independently usable facts.
+fn yield_predicate(term: &Term, binders: usize) -> Option<Term> {
+    if binders != 0 {
+        let Term::Lam { body, .. } = term else {
+            return None;
+        };
+        return yield_predicate(body, binders - 1);
+    }
+    if let Term::App { r#fn, arg: right } = term
+        && let Term::App {
+            r#fn: head,
+            arg: left,
+        } = r#fn.as_ref()
+        && matches!(head.as_ref(), Term::Constant {name, levels} if name == "And" && levels.is_empty())
+    {
+        return match (yield_predicate(left, 0), yield_predicate(right, 0)) {
+            (Some(a), Some(b)) => Some(conjunction(a, b)),
+            (one, None) | (None, one) => one,
+        };
+    }
+    fn mentions_final(term: &Term, depth: u32) -> bool {
+        match term {
+            Term::Bound { index } => index.checked_sub(depth).is_some_and(|i| matches!(i, 0 | 2)),
+            Term::App { r#fn, arg } => mentions_final(r#fn, depth) || mentions_final(arg, depth),
+            Term::Lam { domain, body } | Term::Pi { domain, body } => {
+                mentions_final(domain, depth) || mentions_final(body, depth + 1)
+            }
+            Term::LetE {
+                r#type,
+                value,
+                body,
+            } => {
+                mentions_final(r#type, depth)
+                    || mentions_final(value, depth)
+                    || mentions_final(body, depth + 1)
+            }
+            _ => false,
+        }
+    }
+    (!mentions_final(term, 0)).then(|| term.clone())
+}
+
 impl Derivation<'_> {
     pub(super) fn call_transition(
         &self,
@@ -160,6 +203,35 @@ impl Derivation<'_> {
             trace.remove(parent);
         }
         let yielded = Term::Bound { index: 0 };
+        let mut binders = vec![(control::Origin::CallResult(alias.to_owned()), domain)];
+        // Release specialization closes the same predicate by applying concrete
+        // model and evidence arguments before removing their declarations.
+        let mut head = &contract.condition;
+        let mut supplied = Vec::new();
+        while let Term::App { r#fn, arg } = head {
+            supplied.push(arg.as_ref());
+            head = r#fn;
+        }
+        let arity = supplied.len() + contract.models.len() + contract.evidence.len() + 4;
+        if let Some(early) = yield_predicate(head, arity) {
+            let mut images = Vec::with_capacity(arity);
+            images.extend(supplied.into_iter().rev().cloned());
+            for ty in &contract.models {
+                images.push(shift(&self.declarations.model(&self.models, ty)?, 0)?);
+            }
+            for bound in &contract.evidence {
+                images.push(shift(
+                    &self
+                        .declarations
+                        .witness(&self.models, &self.evidence, bound)?,
+                    0,
+                )?);
+            }
+            let initial = shift(&entry, 0)?;
+            images.extend([initial.clone(), initial, yielded.clone(), yielded.clone()]);
+            let fact = join::substitute(&images, &early)?;
+            binders.push((control::Origin::CallGuarantee, fact));
+        }
         locals.insert(
             alias.to_owned(),
             Local {
@@ -172,9 +244,12 @@ impl Derivation<'_> {
                 value: Some(yielded),
             },
         );
+        if binders.len() == 2 {
+            *locals = shifted(locals)?;
+        }
         Ok(Transition {
             requirement,
-            binders: vec![(control::Origin::CallResult(alias.to_owned()), domain)],
+            binders,
         })
     }
 

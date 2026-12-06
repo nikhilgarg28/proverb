@@ -42,22 +42,7 @@ private def shift (amount : Nat) (term : Term) : Term :=
     | t => t
   go 0 term
 
-/-- Images are oldest source binder first and are all scoped over the complete
-target telescope. Binder-local variables remain local; image terms shift when
-entering a lambda, Pi, or let. A missing free variable is an error. -/
-def substitute (images : List Term) (term : Term) : Except String Term :=
-  let rec go (depth : Nat) : Term → Except String Term
-    | .bound i => do
-      if i < depth then return .bound i
-      let free := i - depth
-      unless free < images.length do throw "proof join: source binder has no predecessor image"
-      return shift depth images[images.length - 1 - free]!
-    | .app f x => return .app (← go depth f) (← go depth x)
-    | .lam d b => return .lam (← go depth d) (← go (depth + 1) b)
-    | .pi d b => return .pi (← go depth d) (← go (depth + 1) b)
-    | .letE d v b => return .letE (← go depth d) (← go depth v) (← go (depth + 1) b)
-    | t => pure t
-  go 0 term
+abbrev substitute := RuntimeModel.substitute
 
 private def boolean (value : Bool) : Term := c (if value then "Bool.true" else "Bool.false")
 private def equal (model a b : Term) : Term := apply (.constant "Eq" [1]) [model,a,b]

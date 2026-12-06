@@ -1074,3 +1074,16 @@ instantiate the guarantee with the latest field and a fresh restored parent.
 Weakening the accessor's guarantee or promising the wrong ticket in the
 caller invalidates the proof. Exposing yield-only conjuncts while the view
 remains live is the next timing case.
+
+While the view is live, a caller can prove a conjunct of the accessor's
+public guarantee that depends only on the captured parent and yielded
+value. The Core checkers traverse the explicit predicate telescope and
+exclude dependencies on either final value, including under local binders.
+Reordering the conjuncts preserves the result. Removing the public yield
+equation or reading the view after writing a different value invalidates
+the old equation. An opaque predicate whose conjuncts cannot be inspected
+still supplies its complete guarantee at release.
+
+The generic ticket fixture now includes an empty variant, a match-shaped
+requirement on the accessor, a checked unreachable arm, and a caller
+forwarding that requirement. Calling it on the empty variant rejects.
