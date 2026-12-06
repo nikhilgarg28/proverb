@@ -326,6 +326,8 @@ const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS
 \
   --manifest-path PATH          select a manifest
 \
+  --backend c|cranelift         select code generation for the test runner
+\
   --dev-linker system|auto      hosted test runners require the platform linker
 \
   --release                     use the release profile
@@ -376,6 +378,15 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             "-j" | "--jobs" => {
                 build.push("--threads".into());
                 build.push(args.next().ok_or("--jobs needs a count")?.clone());
+            }
+            "--backend" => {
+                let backend = args.next().ok_or("--backend needs a value")?;
+                if !matches!(backend.as_str(), "c" | "cranelift") {
+                    return Err(format!(
+                        "unsupported test backend {backend:?}; use c or cranelift"
+                    ));
+                }
+                build.extend([arg.clone(), backend.clone()]);
             }
             "--bin" | "--manifest-path" | "--cfg" | "--profile" | "--features" | "--dev-linker"
             | "-p" | "--package" => {

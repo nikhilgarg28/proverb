@@ -178,16 +178,18 @@ def check_driver(proverb, linker, root):
     timings = root / "timings.json"
     env = dict(os.environ, PROVERB_LINK=str(linker))
     env.pop("MACOSX_DEPLOYMENT_TARGET", None)
+    options = ["--backend", "cranelift", "--dev-linker", "auto", "--manifest-path", manifest,
+               "--timings-json", timings]
 
-    def build(expected, *options):
-        subprocess.run([proverb, "build", "--backend", "cranelift", "--dev-linker", "auto",
-                        "--manifest-path", manifest, "--timings-json", timings, "-o", program,
-                        *options],
-                       env=env, check=True)
+    def read_link(expected):
         stages = json.loads(timings.read_text())["stages"]
         link, = (stage for stage in stages if stage["stage"] == "dev-link")
         assert link["linker"] == expected, link
         return link
+
+    def build(expected, *extra):
+        subprocess.run([proverb, "build", *options, "-o", program, *extra], env=env, check=True)
+        return read_link(expected)
 
     for value in (42, 43):
         values.write_text(f"pub fn value() -> u32 {{ {value}u32 }}\n")
@@ -197,6 +199,9 @@ def check_driver(proverb, linker, root):
             assert link["delta_objects_sent"] > 0, link
     build("proverb", "--verify-incremental")
     verify(program, 43)
+    run = subprocess.run([proverb, "run", *options], cwd=root, env=env)
+    assert run.returncode == 43, run.returncode
+    read_link("proverb")
     (src / "main.prvb").write_text("fn main() { assert(false); }\n")
     build("system")
     aborted = subprocess.run([program], capture_output=True, text=True)

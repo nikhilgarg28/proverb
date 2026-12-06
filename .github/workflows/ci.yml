@@ -79,13 +79,31 @@ jobs:
       - name: Build the native Proverb compiler
         working-directory: compiler
         run: cargo build --locked --package proverb-driver
-      - name: Build and run the native development linker
+      - name: Build the native development linker
+        id: apple_linker_build
         env:
           PROVERB: ${{ github.workspace }}/compiler/target/debug/proverb
         run: |
           cargo test --locked --release --manifest-path linker/host/Cargo.toml
           cargo build --locked --release --manifest-path linker/host/Cargo.toml
+      - name: Exercise signed builds and tests on Apple Silicon
+        env:
+          PROVERB: ${{ github.workspace }}/compiler/target/debug/proverb
+        run: |
           python3 linker/tests/macho_native.py linker/host/target/release/proverb-link "$PROVERB" --expect-clone
+      - name: Compare identical Cranelift objects with Apple ld
+        if: ${{ !cancelled() && steps.apple_linker_build.outcome == 'success' }}
+        env:
+          PROVERB: ${{ github.workspace }}/compiler/target/debug/proverb
+        run: |
+          python3 linker/tests/profile.py linker/host/target/release/proverb-link --proverb "$PROVERB" \
+            --module-copies 24 --samples 7 --phase-samples 3 > "$RUNNER_TEMP/macho-link-profile.json"
+          cat "$RUNNER_TEMP/macho-link-profile.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.apple_linker_build.outcome == 'success' }}
+        with:
+          name: macho-link-profile
+          path: ${{ runner.temp }}/macho-link-profile.json
 
   reproducible-linux-c:
     needs: apple-generation-publication

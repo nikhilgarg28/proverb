@@ -58,6 +58,8 @@ Use `--require-wild-parity` to require a clean median at or below Wild's and a t
 
 Use `--b3sum /path/to/b3sum` to measure digest-addressed cached links on the same inputs. The benchmark checks byte equality with a full audit from the same predecessor before it records timings.
 
+On Apple Silicon, `tests/profile.py` with `--proverb` takes the ordered, digest-named object list from the driver's Mach-O linker invocation. It measures clean, seeded, unchanged and two-module edits against Apple `ld` on those same objects. The Apple Silicon job records a small native sample and publishes the JSON report.
+
 ```sh
 python3 linker/tests/profile.py "$PROVERB_LINK" /path/to/BLAKE3/c --module-copies 1024 --b3sum b3sum --require-wild-parity
 python3 linker/tests/profile.py "$PROVERB_LINK" --proverb "$PROVERB" --module-copies 96 --b3sum b3sum --wild-phases --require-wild-parity

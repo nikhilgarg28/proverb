@@ -160,10 +160,72 @@ _start:
     }
 
 
+def apple_workload(args, work):
+    src = work / "src"
+    src.mkdir()
+    (work / "Proverb.toml").write_text('[package]\nname = "apple_link_profile"\n')
+    modules, functions = args.module_copies, 16
+
+    def write_module(index, value):
+        (src / f"m{index}.prvb").write_text("".join(
+            f"pub fn f{item}() -> u32 {{ {value if item == 0 else 7}u32 }}\n"
+            for item in range(functions)))
+
+    for index in range(modules):
+        write_module(index, 7)
+    helpers = "".join(f"fn check{index}() -> bool {{ " + " && ".join(
+        f"m{index}::f{item}() == 7u32" for item in range(functions)) + " }\n"
+        for index in range(modules))
+    checks = " && ".join(f"check{index}()" for index in range(modules))
+    (src / "main.prvb").write_text(
+        "".join(f"mod m{index};\n" for index in range(modules)) + helpers
+        + f"fn main() -> u32 {{ if {checks} {{ 1u32 }} else {{ 7u32 }} }}\n")
+    capture = work / "link-arguments.json"
+    wrapped = work / "capture-link-inputs"
+    linker = str(Path(args.linker).resolve())
+    wrapped.write_text(f"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+Path({str(capture)!r}).write_text(json.dumps(sys.argv[1:]))
+os.execv({linker!r}, [{linker!r}, *sys.argv[1:]])
+""")
+    wrapped.chmod(0o700)
+    env = dict(os.environ, PROVERB_LINK=str(wrapped))
+    env.pop("MACOSX_DEPLOYMENT_TARGET", None)
+
+    def validate(image, edited):
+        assert subprocess.run([image]).returncode == (7 if edited else 1)
+
+    def objects(edited):
+        image = work / "compiled"
+        report = work / "timings.json"
+        subprocess.run([args.proverb, "build", "--backend", "cranelift", "--dev-linker", "auto",
+                        "--timings-json", report, "-o", image], cwd=work, env=env, check=True,
+                       stdout=sys.stderr)
+        link, = (s for s in json.loads(report.read_text())["stages"] if s["stage"] == "dev-link")
+        assert link["linker"] == "proverb", link
+        validate(image, edited)
+        argv = json.loads(capture.read_text())
+        assert "--content-addressed" in argv, argv
+        return [Path(arg) for arg in argv if arg.endswith(".o")]
+
+    baseline = objects(False)
+    write_module(modules - 1, 9)
+    write_module(modules - 2, 9)
+    edited = objects(True)
+    assert len(baseline) == len(edited) == modules + 1
+    assert sum(old != new for old, new in zip(baseline, edited)) == 2
+    return baseline, edited, validate, {
+        "workload": "Proverb modules compiled with Cranelift on Apple Silicon",
+        "source_modules": modules,
+        "functions_per_module": functions,
+    }
+
+
 def profile(args, work):
-    make_workload = proverb_workload if args.proverb else blake3_workload
+    make_workload = apple_workload if args.apple else proverb_workload if args.proverb else blake3_workload
     baseline, edited, validate, workload = make_workload(args, work)
-    cache_flags = []
+    cache_flags = ["--content-addressed"] if args.apple else []
     cached_baseline, cached_edited = baseline, edited
     if args.b3sum:
         blobs = work / "object-blobs"
@@ -181,6 +243,11 @@ def profile(args, work):
         cached_edited = [addressed[path] for path in edited]
     competitors = {name: path for name, path in
                    (("mold", args.mold), ("wild", args.wild), ("ld.lld", shutil.which("ld.lld"))) if path}
+    if args.apple:
+        apple_linker = subprocess.check_output(["xcrun", "--find", "ld"], text=True).strip()
+        sdk = subprocess.check_output(["xcrun", "--show-sdk-path"], text=True).strip()
+        sdk_version = subprocess.check_output(["xcrun", "--show-sdk-version"], text=True).strip()
+        competitors = {"apple-ld": apple_linker}
     cache = work / "seed-state"
     previous = work / "seed"
     subprocess.run([args.linker, *cache_flags, "--cache-dir", cache, "-o", previous,
@@ -209,6 +276,9 @@ def profile(args, work):
     modes = [*native, *competitors]
 
     def command(mode, directory):
+        if mode == "apple-ld":
+            return [apple_linker, "-arch", "arm64", "-platform_version", "macos", "11.0", sdk_version,
+                    "-syslibroot", sdk, "-e", "_main", "-lSystem"], edited
         if mode in competitors:
             return [competitors[mode], "-static", "-pie", "--no-dynamic-linker", "--no-gc-sections",
                     "--strip-all"], edited
@@ -265,7 +335,7 @@ def profile(args, work):
                 match = re.search(r"reused (\d+) of (\d+) objects", result.stderr)
                 if match:
                     reuse[mode] = {"reused": int(match[1]), "total": int(match[2])}
-                match = re.search(r"patched (\d+) of (\d+) objects in audited image", result.stderr)
+                match = re.search(r"patched (\d+) of (\d+) (?:Mach-O )?objects in audited image", result.stderr)
                 if match:
                     overlay[mode] = {"patched": int(match[1]), "total": int(match[2])}
                 validate(image, mode != "proverb-noop")
@@ -302,12 +372,15 @@ def profile(args, work):
                               "clean_meets_target": link_ms["proverb-clean"] <= wild,
                               "edit_meets_target": link_ms["proverb-edit"] <= wild / 2}
     print(json.dumps({**workload,
-          "kernel": platform.release(), "cpu_count": len(os.sched_getaffinity(0)),
+          "kernel": platform.release(),
+          "cpu_count": len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count(),
           "cc": subprocess.check_output(["cc", "--version"], text=True).splitlines()[0],
-          "linker_versions": {name: subprocess.check_output([path, "--version"], text=True).splitlines()[0]
+          "linker_versions": {name: subprocess.check_output(
+              [path, "-v" if name == "apple-ld" else "--version"], stderr=subprocess.STDOUT, text=True
+          ).splitlines()[0]
                               for name, path in competitors.items()},
           "samples": args.samples, "phase_samples": args.phase_samples,
-          "input_objects": len(edited), "edited_objects": 2, "content_addressed": bool(args.b3sum),
+          "input_objects": len(edited), "edited_objects": 2, "content_addressed": bool(cache_flags),
           "input_bytes": sum(path.stat().st_size for path in edited),
           "fresh_link_ms": link_ms, "qualification": qualification,
           "wild_qualification": wild_qualification,
@@ -338,6 +411,9 @@ if __name__ == "__main__":
     parser.add_argument("--module-copies", type=int,
                         help="number of Proverb modules or copies of the compression object")
     args = parser.parse_args()
+    args.apple = (platform.system(), platform.machine()) == ("Darwin", "arm64")
+    if args.apple and (not args.proverb or args.b3sum):
+        parser.error("Apple Silicon profiling needs --proverb and uses the compiler's cached object digests")
     if bool(args.blake3_c) == bool(args.proverb):
         parser.error("provide either blake3_c or --proverb")
     if args.module_copies is None:
