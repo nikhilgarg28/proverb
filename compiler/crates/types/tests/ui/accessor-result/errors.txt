@@ -1,0 +1,62 @@
+error[P0202]: `wrong_mode` returns its result by `&`, and it is borrowed by `&mut`
+ --> app/main.prvb:5:41
+  |
+5 | fn wrong_mode(p: &mut Packet) -> &u32 { &mut p.value }
+  |                                  ---- returned by `&`
+  |                                         ^^^^^^^^^^^^ borrowed by `&mut`
+help: borrow it as the function returns it
+  |
+5 | fn wrong_mode(p: &mut Packet) -> &u32 { &p.value }
+
+error[P0210]: `p` is held by `&`, so `p.value` cannot be borrowed by `&mut`
+ --> app/main.prvb:6:49
+  |
+6 | fn shared_parent(p: &Packet) -> &mut u32 { &mut p.value }
+  |                  - taken by `&`
+  |                                                 ^^^^^^^ borrowed by `&mut` here
+help: take `p` by `&mut` to change it
+
+error[P0220]: only a place can be borrowed
+ --> app/main.prvb:7:27
+  |
+7 | fn temporary() -> &u32 { &(1u32 + 2u32) }
+  |                           ^^^^^^^^^^^^^ a value, not a place
+  |
+  = an accessor yields a place: a parameter it borrows, a part of one, or what another accessor yields
+
+error[P0220]: only a place can be borrowed
+  --> app/main.prvb:16:47
+   |
+16 | fn temporary_method(p: &Packet) -> &Packet { &p.owned() }
+   |                                               ^^^^^^^^^ a value, not a place
+   |
+   = an accessor yields a place: a parameter it borrows, a part of one, or what another accessor yields
+
+error[P0220]: only a place can be borrowed
+  --> app/main.prvb:17:43
+   |
+17 | fn temporary_field(p: &Packet) -> &u32 { &p.owned().value }
+   |                                           ^^^^^^^^^^^^^^^ a value, not a place
+   |
+   = an accessor yields a place: a parameter it borrows, a part of one, or what another accessor yields
+
+error[P0210]: a shared accessor yields a read-only place, so this place cannot be borrowed by `&mut`
+  --> app/main.prvb:18:49
+   |
+18 | fn shared_method(p: &Packet) -> &mut u32 { &mut p.view().value }
+   |                                                 ^^^^^^^^^^^^^^ the accessor returns by `&`
+
+error[P0220]: only a place can be borrowed
+  --> app/main.prvb:19:45
+   |
+19 | fn implicit_temporary(p: &Packet) -> &u32 { p.owned().value }
+   |                                             ^^^^^^^^^^^^^^^ a value, not a place
+   |
+   = an accessor yields a place: a parameter it borrows, a part of one, or what another accessor yields
+
+error[P0210]: a shared accessor yields a read-only place, so this place cannot be borrowed by `&mut`
+  --> app/main.prvb:22:40
+   |
+22 |     if first { p.edit().value } else { p.view().value }
+   |                                        ^^^^^^^^^^^^^^ the accessor returns by `&`
+
