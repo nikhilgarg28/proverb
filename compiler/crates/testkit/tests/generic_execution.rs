@@ -109,11 +109,14 @@ fn source_permission_transfer_survives_erasure() {
         }
 
         fn relay<k: Lifetime>(data: u32) -> u32 needs(permission: Alive(k)) gives(Alive(k)) {
-            if data == 42u32 {
-                let carried = pass(permission);
-                let envelope = pack(data, carried);
-                let Envelope { data: answer, permission: returned } = envelope;
-                return answer;
+            loop {
+                if data == 42u32 {
+                    let carried = pass(permission);
+                    let envelope = pack(data, carried);
+                    let Envelope { data: answer, permission: returned } = envelope;
+                    return answer;
+                }
+                break;
             }
             data
         }

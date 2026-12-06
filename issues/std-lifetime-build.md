@@ -334,3 +334,10 @@ use an outer permission or move one into an outer place. It cannot leave
 a newly produced owned permission behind when its binding goes out of
 scope. A short-circuit operand must leave the same live permission
 bindings as the path that skips it.
+
+### 2026-12-06, owned permissions through loops
+
+Explicit and implicit backedges preserve the live permission bindings at
+loop entry. Breaks agree with one another and, in a `while`, with the
+exit from a false condition. A return checks the function contract inside
+the loop without changing the permissions on its surviving paths.
