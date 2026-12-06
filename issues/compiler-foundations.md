@@ -1527,3 +1527,11 @@ still compare the public requirements and guarantees. An ordinary call
 gets no fact from a private certificate, and a function pointer remains
 eligible when the public signature permits it. Changing the certificate
 to a public contract invalidates cached checks of address-taking callers.
+
+A caller can capture an opaque record returned by a generic function,
+including nested fields of abstract type. Both Core checkers validate each
+selected field path against the result type and bind a separate snapshot
+for the field. Source capture follows the actual result through moves.
+A same-type sibling or a field from another call has separate evidence.
+Opaque enum results and abstract mutable call finals still need capture
+support.

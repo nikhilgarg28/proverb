@@ -1306,6 +1306,7 @@ impl FlowState {
                     Origin::CallFinal(_)
                         | Origin::CallResult(_)
                         | Origin::CallSnapshot(_)
+                        | Origin::CallFieldSnapshot(..)
                         | Origin::CallGuarantee
                         | Origin::ComparisonResult(_)
                         | Origin::ComparisonFacts

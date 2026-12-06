@@ -1555,12 +1555,27 @@ fn entry_snapshots(
     after_range: bool,
 ) -> Result<(Vec<Term>, Vec<SnapshotCarrier>)> {
     let selections = &post.call_result_snapshots;
+    let fields = &post.call_result_snapshot_fields;
     if selections.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
         return Err(
             "typed postcondition: call snapshot destinations must be strictly increasing".into(),
         );
     }
-    if selections.iter().any(|(_, group)| {
+    if fields.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+        || fields.iter().any(|(_, paths)| {
+            paths.is_empty()
+                || paths.iter().any(|(path, _)| path.is_empty())
+                || paths.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+        })
+    {
+        return Err("typed postcondition: call field snapshots require increasing destinations and nonempty paths".into());
+    }
+    let groups = selections.iter().map(|(_, group)| group).chain(
+        fields
+            .iter()
+            .flat_map(|(_, paths)| paths.iter().map(|(_, group)| group)),
+    );
+    if groups.into_iter().any(|group| {
         *group as usize >= post.entry_snapshot_groups.len() + post.call_result_snapshot_types.len()
     }) {
         return Err("typed postcondition: unknown call snapshot group".into());
@@ -1657,7 +1672,7 @@ fn entry_snapshots(
             };
             domains.push(domain);
         }
-        if !selections.is_empty() {
+        if !selections.is_empty() || !fields.is_empty() {
             carriers.push((group_type.expect("nonempty group"), position));
         }
     }
@@ -1675,6 +1690,7 @@ fn entry_snapshots(
 #[derive(Clone, Copy, Default)]
 struct CallSnapshots<'a> {
     selections: &'a [(String, u32)],
+    fields: &'a [(String, crate::CallSnapshotPaths)],
     carriers: &'a [SnapshotCarrier],
     depth: usize,
 }
@@ -1687,19 +1703,16 @@ impl CallSnapshots<'_> {
         }
     }
 
-    fn domain(self, destination: &str, callee: &FnDecl, bound: usize) -> Result<Option<Term>> {
-        let Some(group) = CallOutputRanges::select(self.selections, destination) else {
-            return Ok(None);
-        };
-        let (ty, index) = &self.carriers[*group as usize];
-        if callee.ret_mode != Mode::Val || &callee.ret != ty {
+    fn domain(self, group: u32, output: &Ty, mode: Mode, bound: usize) -> Result<Term> {
+        let (ty, index) = &self.carriers[group as usize];
+        if mode != Mode::Val || output != ty {
             return Err(
                 "typed postcondition: call snapshot has the wrong result type or mode".into(),
             );
         }
         let index = u32::try_from(index + self.depth + bound)
             .map_err(|_| "typed postcondition: call snapshot binder overflow")?;
-        Ok(Some(Term::Bound { index }))
+        Ok(Term::Bound { index })
     }
 }
 
@@ -1841,6 +1854,7 @@ fn obligation_scoped(
     }
     derivation.call_snapshots = CallSnapshots {
         selections: &post.call_result_snapshots,
+        fields: &post.call_result_snapshot_fields,
         carriers: &carriers,
         depth: 0,
     };
@@ -2004,6 +2018,7 @@ pub(crate) fn discharge_evidence(
         entry_snapshot_groups: post.entry_snapshot_groups.clone(),
         call_result_snapshot_types: post.call_result_snapshot_types.clone(),
         call_result_snapshots: post.call_result_snapshots.clone(),
+        call_result_snapshot_fields: post.call_result_snapshot_fields.clone(),
         call_result_range_fields: post.call_result_range_fields.clone(),
         call_result_range_variants: post.call_result_range_variants.clone(),
         call_final_range_fields: post.call_final_range_fields.clone(),

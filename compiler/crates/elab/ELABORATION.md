@@ -559,10 +559,12 @@ sibling or another match's payload has its own witness. An ordinary owned
 call result of abstract type `T` gets an independent snapshot. A body can
 introduce a private `Snap<T>` carrier for a factory result even when it has
 no argument of type `T`. Captures follow the result through moves and into
-constructed aggregates. A contract that relates two models supplies no
-equality between their snapshots. Opaque aggregate results, abstract
-mutable finals, public runtime contracts and logical member telescopes
-still need capture evidence.
+constructed aggregates. Opaque record results get a snapshot for each
+selected abstract field. The proof follows the actual call result and
+the physical field path, including through nested records. A contract
+that relates two models supplies no equality between their snapshots.
+Opaque enum results, abstract mutable finals, public runtime contracts
+and logical member telescopes still need capture evidence.
 
 ### Declared proposition proofs
 

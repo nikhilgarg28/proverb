@@ -422,19 +422,27 @@ structure CallRanges where
   finals : CallOutputRanges := {}
   deriving BEq, Inhabited
 
-abbrev CallSnapshots := List (String × (Ty × LTerm))
+structure CallSnapshot where
+  fields : List Nat
+  ty : Ty
+  carrier : LTerm
+  deriving BEq, Repr, Inhabited
+
+abbrev CallSnapshots := List (String × CallSnapshot)
 
 def shiftCallSnapshots (n : Nat) (snapshots : CallSnapshots) : CallSnapshots :=
-  snapshots.map fun (name,ty,carrier) => (name,ty,shift n carrier)
+  snapshots.map fun (name,snapshot) => (name,{snapshot with carrier := shift n snapshot.carrier})
 
-/-- A call introduces an independently quantified snapshot after its ordinary
-    outputs and facts. In particular the snapshot supplies no new equality. -/
-def callSnapshotDomain (snapshots : CallSnapshots) (destination : String)
-    (callee : FnDecl) (bound : Nat) : Except String (Option LTerm) := do
-  let some (ty,carrier) := snapshots.lookup destination | return none
-  unless callee.retMode == .val && callee.ret == ty do
-    throw "typed postcondition: call snapshot has the wrong result type or mode"
-  return some (shift bound carrier)
+/-- The independent result snapshots follow the ordinary outputs and facts.
+    Each path must select the carrier type in the callee's physical result. -/
+def callSnapshotDomains (program : Program) (snapshots : CallSnapshots) (destination : String)
+    (callee : FnDecl) (bound : Nat) : Except String (List (List Nat × LTerm)) := do
+  let selected := snapshots.filterMap fun (name,snapshot) => if name == destination then some snapshot else none
+  selected.zipIdx.mapM fun (snapshot,index) => do
+    let ty ← snapshot.fields.foldlM (RuntimeModel.snapshotFieldType program) callee.ret
+    unless callee.retMode == .val && ty == snapshot.ty do
+      throw "typed postcondition: call snapshot has the wrong result type or mode"
+    return (snapshot.fields,shift (bound+index) snapshot.carrier)
 
 private structure BodyContract where
   finalNames : List String
@@ -583,8 +591,8 @@ private partial def body (holds : HoldModels) (contract : BodyContract) (p : Pro
       (out.place,some (ProofKernel.Term.bound 0))::(shiftLocals ls).filter (fun q => q.1 != out.place)) locals
     let bind (goal : LTerm) := outputs.foldr (fun out g => ProofKernel.Term.pi out.domain g) goal
     let fact ← callFacts p context models evidence contract.ranges callee arguments outputs
-    let snapshot ← callSnapshotDomain holds.snapshots x callee (n + fact.toList.length)
-    let extra := fact.toList ++ snapshot.toList
+    let snapshots ← callSnapshotDomains p holds.snapshots x callee (n + fact.toList.length)
+    let extra := fact.toList ++ snapshots.map Prod.snd
     let count := n + extra.length
     let goal ← body (holds.lift count) contract p context (shiftModels count models) (shiftEvidence count evidence)
       types (next.map fun (name,v) => (name,v.map (shift extra.length)))
@@ -782,9 +790,19 @@ def entrySnapshots (p : Program) (models : Models) (f : FnDecl)
   let destinations := post.callResultSnapshots.map Prod.fst
   unless destinations == destinations.mergeSort && destinations == destinations.eraseDups do
     throw "typed postcondition: call snapshot destinations must be strictly increasing"
-  let results ← post.callResultSnapshots.mapM fun (destination,group) => do
+  let fieldDestinations := post.callResultSnapshotFields.map Prod.fst
+  unless fieldDestinations == fieldDestinations.mergeSort && fieldDestinations == fieldDestinations.eraseDups do
+    throw "typed postcondition: call field snapshot destinations must be strictly increasing"
+  for (_,entries) in post.callResultSnapshotFields do
+    let paths := entries.map Prod.fst
+    unless !paths.isEmpty && paths.all (fun path => !path.isEmpty) &&
+        paths == paths.mergeSort (fun a b => a == b || a.lex b) && paths == paths.eraseDups do
+      throw "typed postcondition: call field snapshots require increasing nonempty paths"
+  let selections := (post.callResultSnapshots.map fun (name,group) => (name,[],group)) ++
+    (post.callResultSnapshotFields.flatMap fun (name,fields) => fields.map fun (path,group) => (name,path,group))
+  let results ← selections.mapM fun (destination,fields,group) => do
     let some (ty,position) := carriers[group]? | throw "typed postcondition: unknown call snapshot group"
-    return (destination,ty,.bound (domains.length - 1 - position))
+    return (destination,{fields,ty,carrier := .bound (domains.length - 1 - position)})
   return ⟨domains,results⟩
 
 def entrySnapshotDomains (p : Program) (models : Models) (f : FnDecl)
@@ -888,6 +906,7 @@ inductive BinderOrigin where
   | callFinal (site : StatementPath) (name : String) (ty : Ty)
   | callResult (site : StatementPath) (name : String) (ty : Ty)
   | callSnapshot (site : StatementPath) (name : String)
+  | callFieldSnapshot (site : StatementPath) (name : String) (fields : List Nat)
   | entryRequirement
   | entryRanges
   | callGuarantee (site : StatementPath)
@@ -1104,9 +1123,10 @@ private partial def planBody (contract : BodyContract) (control : Bool) (p : Pro
         let next := (outputs.zip binders).foldl (fun state (out,binder) =>
           (state.enter binder).assign out.place (some (.bound 0))) consumed
         let fact ← callFacts p context s.models s.evidence contract.ranges callee arguments outputs
-        let snapshot ← callSnapshotDomain s.snapshots x callee (outputs.length + fact.toList.length)
+        let snapshots ← callSnapshotDomains p s.snapshots x callee (outputs.length + fact.toList.length)
         let extra : List PlanBinder := (fact.toList.map fun domain => ⟨.callGuarantee path,domain⟩) ++
-          (snapshot.toList.map fun domain => ⟨.callSnapshot path x,domain⟩)
+          (snapshots.map fun (fields,domain) =>
+            ⟨if fields.isEmpty then .callSnapshot path x else .callFieldSnapshot path x fields,domain⟩)
         let tail ← after (extra.foldl PointState.enter next) (shift (outputs.length + extra.length) post)
         let continuation := (binders ++ extra).foldr Plan.intro tail
         let required ← if fact.isSome then callRequirement p context s.models s.evidence callee arguments else pure none

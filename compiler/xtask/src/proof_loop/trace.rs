@@ -105,6 +105,7 @@ impl Paths {
                 Origin::CallFinal(name)=>json!({"kind":"callFinal","path":path()?,"name":name,"type":self.types.get(name).ok_or("trace comparison: missing call result type")?}),
                 Origin::CallResult(name)=>json!({"kind":"callResult","path":path()?,"name":name,"type":self.types.get(name).ok_or("trace comparison: missing call result type")?}),
                 Origin::CallSnapshot(name)=>json!({"kind":"callSnapshot","path":path()?,"name":name}),
+                Origin::CallFieldSnapshot(name,_,fields)=>json!({"kind":"callFieldSnapshot","path":path()?,"name":name,"fields":fields}),
                 Origin::EntryRequirement=>json!({"kind":"entryRequirement"}),
                 Origin::CallGuarantee=>json!({"kind":"callGuarantee","path":path()?}),
                 Origin::ComparisonResult(name)=>json!({"kind":"comparisonResult","path":path()?,"name":name}),

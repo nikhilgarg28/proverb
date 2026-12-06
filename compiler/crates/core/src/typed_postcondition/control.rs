@@ -33,6 +33,7 @@ pub enum Origin {
     CallFinal(String),
     CallResult(String),
     CallSnapshot(String),
+    CallFieldSnapshot(String, Ty, Vec<u32>),
     EntryRequirement,
     CallGuarantee,
     ComparisonResult(String),

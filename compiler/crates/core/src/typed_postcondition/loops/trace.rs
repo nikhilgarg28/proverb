@@ -914,6 +914,7 @@ pub fn derive(
     }
     d.call_snapshots = CallSnapshots {
         selections: &post.call_result_snapshots,
+        fields: &post.call_result_snapshot_fields,
         carriers: &carriers,
         depth: 0,
     };

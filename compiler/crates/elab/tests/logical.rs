@@ -439,6 +439,34 @@ fn generic_call_snapshots_follow_the_actual_result_version() {
 }
 
 #[test]
+fn generic_record_call_snapshots_use_exact_field_provenance() {
+    let source = include_str!("generic-record-call-snapshots.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace(
+        "snap!(moved.row.left) === saved",
+        "snap!(moved.row.right) === saved",
+    );
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let another_call = source
+        .replace(
+            "fn keep<T: ?Discard>",
+            "fn relay<T: ?Discard>(packet: Packet<T>) -> Packet<T> { packet }\n\nfn keep<T: ?Discard>",
+        )
+        .replace("let moved = packet;", "let moved = relay(packet);")
+        .replace(
+            "prove(snap!(moved) === previous);",
+            "let now = snap!(moved); prove(snap!(moved) === now);",
+        );
+    let (_, diagnostics) = elaborate(&another_call);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
 fn typed_trait_body_proofs_leave_an_absent_contract_absent() {
     let source = include_str!("private-trait-body-snapshot.prvb");
     let (checked, diagnostics) = elaborate(source);

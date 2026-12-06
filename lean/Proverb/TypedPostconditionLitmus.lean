@@ -957,6 +957,65 @@ private def callSnapshotTests : List Test :=
       prog := if accept then {program with fns := program.fns ++ [main]} else program,
       run := if accept then some (.returned "42") else none}
 
+private def callFieldSnapshot (fault : Nat) (rightSide : Bool := false) : Except String Program := do
+  let parameter := Ty.param "T"
+  let row (ty : Ty) := Ty.apply "ReturnedRow" [ty] []
+  let packet (ty : Ty) := Ty.apply "ReturnedPacket" [ty] []
+  let parameters : List TypeParameter := [{name := "T"}]
+  let program : Program := {
+    genericStructs := [
+      {parameters,definition := {name := "ReturnedRow",fields := [("left",parameter),("right",parameter)]}},
+      {parameters,definition := {name := "ReturnedPacket",fields := [("row",row parameter),("ready",.bool)]}}]}
+  let params : List Param := [{name := "x",mode := .val,ty := parameter},{name := "y",mode := .val,ty := parameter}]
+  let produce : GenericFnDecl := {parameters,definition := {
+    name := "producePacket",params,ret := packet parameter,
+    body := some (blk [
+      letv "row" (row parameter) (.construct (row parameter) [("left",mv "x"),("right",mv "y")]),
+      letv "packet" (packet parameter) (.construct (packet parameter) [("row",mv "row"),("ready",.bool true)]),
+      .ret (mv "packet") []])}}
+  let resultType ← RuntimeModel.type program [("T",.bound 2)] (packet parameter)
+  let outputType ← RuntimeModel.type program [("T",.bound 3)] (packet parameter)
+  let carrier : LTerm := .bound 3
+  let selected : LTerm := .bound (if rightSide then 0 else 1)
+  let expected : LTerm := .bound (if rightSide == (fault == 1) then 1 else 0)
+  let proof := .letE (recursiveEq carrier selected expected) (recursiveRefl carrier selected) (c "True.intro")
+  let domains := [.sort 1,.bound 0,.bound 1,.sort 1,outputType,.bound 1,.bound 2]
+  let right := match fault with | 2 => [0,2] | 3 => [1] | 4 => [0,0] | _ => [0,1]
+  let inspect : GenericFnDecl := {parameters,definition := {
+    name := "inspectPacket",params,ret := packet parameter,
+    body := some (blk [
+      letv "packet" (packet parameter) (.instance (.function "producePacket" [parameter] []) [.val (mv "x"),.val (mv "y")] [] []),
+      .ret (mv "packet") []]),
+    typedPostcondition := some {
+      models := [parameter],callResultSnapshotTypes := [parameter],
+      callResultSnapshotFields := [("packet",[([0,0],0),(right,0)])],
+      condition := .lam (.sort 1) (.lam (.bound 0) (.lam (.bound 1) (.lam resultType (c "True")))),
+      proof := domains.foldr ProofKernel.Term.lam proof}}}
+  let main := mainFn u32 [
+    letv "packet" (packet u32) (.instance (.function "inspectPacket" [u32] []) [.val (.nat 42),.val (.nat 7)] [] []),
+    .unpack "packet",letv "row" (row u32) (.use (.move (.field "packet" "row"))),
+    .drop (.field "packet" "ready"),.end_ "packet",.unpack "row",
+    letv "result" u32 (.use (.move (.field "row" "left"))),.drop (.field "row" "right"),.end_ "row",
+    .ret (mv "result") []]
+  return {program with genericFns := [produce,inspect],fns := if fault == 0 then [main] else []}
+
+def generatedCallFieldSnapshot (seed : Nat) : Program × Bool :=
+  let fault := seed % 5
+  let program := match callFieldSnapshot fault (seed / 5 % 2 == 1) with
+    | .ok program => program
+    | .error reason => panic! reason
+  (program,fault == 0)
+
+private def callFieldSnapshotTests : List Test :=
+  ["a call snapshots returned record fields under their actual paths",
+   "sibling fields of a call result have independent snapshots",
+   "a call snapshot rejects a nonexistent result field",
+   "a call snapshot rejects a different result field type",
+   "a call snapshot cannot name a result field twice"].zipIdx |>.map fun (name,fault) =>
+    let program := match callFieldSnapshot fault with | .ok program => program | .error reason => panic! reason
+    let accept := fault == 0
+    {name,rule := "logic.capture",accept,prog := program,run := if accept then some (.returned "42") else none}
+
 private def constructedAbstractSnapshotTests : List Test :=
   let parameter := Ty.param "T"
   let row := Ty.apply "SnapshotRow" [parameter] []
@@ -1022,7 +1081,7 @@ private def constructedAbstractSnapshotTests : List Test :=
         accept := false,prog := {declarations with genericFns := [inspect wrongTag]}}
     ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ entryRecordSnapshotTests ++ entryEnumSnapshotTests ++ matchedEntrySnapshotTests ++ callSnapshotTests ++ constructedAbstractSnapshotTests ++ [
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ entryRecordSnapshotTests ++ entryEnumSnapshotTests ++ matchedEntrySnapshotTests ++ callSnapshotTests ++ callFieldSnapshotTests ++ constructedAbstractSnapshotTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

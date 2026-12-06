@@ -405,6 +405,8 @@ impl EnumRangeField {
 
 /// Selected integer field paths in declaration order for every enum variant.
 pub type EnumRangePaths = Vec<Vec<EnumRangeField>>;
+/// Physical paths and private carrier positions of snapshotted result fields.
+pub type CallSnapshotPaths = Vec<(Vec<u32>, u32)>;
 
 /// A typed predicate and certificate for a runtime function body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -440,6 +442,9 @@ pub struct TypedPostcondition {
     /// Owned call destinations and their private snapshot carrier positions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub call_result_snapshots: Vec<(String, u32)>,
+    /// Nonempty physical record field paths selected at owned call destinations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_result_snapshot_fields: Vec<(String, CallSnapshotPaths)>,
     /// Call destinations and selected integer paths. An empty path selects the whole result.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub call_result_range_fields: Vec<(String, Vec<Vec<u32>>)>,

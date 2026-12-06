@@ -158,14 +158,37 @@ impl Derivation<'_> {
         if let Some(fact) = guarantee {
             binders.push((control::Origin::CallGuarantee, fact));
         }
-        if let Some(domain) = self
-            .call_snapshots
-            .domain(destination, &callee, binders.len())?
+        if let Some(&group) = CallOutputRanges::select(self.call_snapshots.selections, destination)
         {
+            let domain =
+                self.call_snapshots
+                    .domain(group, &callee.ret, callee.ret_mode, binders.len())?;
             binders.push((
                 control::Origin::CallSnapshot(destination.to_owned()),
                 domain,
             ));
+        }
+        if let Some(paths) = CallOutputRanges::select(self.call_snapshots.fields, destination) {
+            let program = self
+                .declarations
+                .program
+                .ok_or("a call field snapshot needs a record declaration")?;
+            for (fields, group) in paths {
+                let ty = fields.iter().try_fold(callee.ret.clone(), |ty, field| {
+                    snapshot_field_type(program, &ty, *field)
+                })?;
+                let domain =
+                    self.call_snapshots
+                        .domain(*group, &ty, callee.ret_mode, binders.len())?;
+                binders.push((
+                    control::Origin::CallFieldSnapshot(
+                        destination.to_owned(),
+                        callee.ret.clone(),
+                        fields.clone(),
+                    ),
+                    domain,
+                ));
+            }
         }
         Ok(Transition {
             requirement: required,
