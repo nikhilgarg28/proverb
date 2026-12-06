@@ -4,6 +4,8 @@ use crate::syntax::{FnDecl, Program, TypeParameter};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub const CACHE_REVISION: Option<&str> = option_env!("PROVERB_CHECK_REVISION");
+
 type Revision = [u8; 32];
 
 #[derive(Serialize, Deserialize)]

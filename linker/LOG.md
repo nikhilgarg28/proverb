@@ -358,3 +358,11 @@ The Linux host now shares the private generation store and publication code acro
 A historical hit opens the generation once. On filesystems that clone, the host hashes the fresh clone. On other filesystems it hashes each 32 KiB chunk as it writes it. A damaged generation resets the private candidate before retrying the ordinary link. This removes a full-image allocation from the historical restore path.
 
 On Linux, 23 interleaved samples restoring an 8 MiB PE fixture from a digest-addressed request with its object offline took 8.42 ms median before and 6.29 ms after. The 19,557-byte BLAKE3 workload took 1.13 ms before and 1.23 ms after for a historical restore (17 samples each, separate runs). Each BLAKE3 executable returned the expected digest. The observed gain was confined to the large-image fixture.
+
+## Core-check cache compatibility across driver builds
+
+The core checker and syntax parser now use a shared build-time fingerprint routine. The checker includes its own crate, its local target-layout dependency, Cargo manifests and lockfile, rustc version and build configuration. Driver-side local receipt storage also includes the receipt implementation, package selection, target and cfg in its namespace. Custom compiler wrappers or flags retain whole-tool isolation. Body, signature and dependency comparisons still run when a stored receipt is loaded.
+
+A release CLI test builds a library, replaces the driver executable and observes one parsed source file and one core function reused. A separate offline build probe edits the parser, checker and target-layout dependency independently, then undoes each edit and verifies the observed revisions. The remaining source and backend stages still use broader namespaces.
+
+Windows Server 2022 also passed the updated native PE execution and unwind test in [run 47604879566](https://github.com/nikhilgarg28/proverb/actions/runs/47604879566). It exercised the generated caller and larger callee frame under RtlVirtualUnwind.

@@ -1848,7 +1848,7 @@ fn known_values() {}
 
 #[cfg(target_os = "linux")]
 #[test]
-fn parse_trees_survive_replacement_of_the_driver() {
+fn parse_trees_and_core_receipts_survive_replacement_of_the_driver() {
     if proverb_syntax::CACHE_REVISION.is_none() {
         return;
     }
@@ -1856,7 +1856,7 @@ fn parse_trees_survive_replacement_of_the_driver() {
     w.write("Proverb.toml", "[package]\nname = \"syntax_identity\"\n");
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("src/lib.prvb", "pub fn f() -> u32 { 7u32 }");
-    let args = ["check", "--timings"];
+    let args = ["build", "--lib", "--emit", "obj", "--timings"];
     assert_reuse(&success(w.run(&args)), "parse-files", 0, 1);
     let other = w.0.join("other-proverb");
     fs::copy(env!("CARGO_BIN_EXE_proverb"), &other).unwrap();
@@ -1868,6 +1868,9 @@ fn parse_trees_survive_replacement_of_the_driver() {
             .unwrap(),
     );
     assert_reuse(&second, "parse-files", 1, 0);
+    if proverb_core::check_memo::CACHE_REVISION.is_some() {
+        assert_reuse(&second, "core-check", 1, 0);
+    }
 }
 
 #[test]

@@ -20,6 +20,8 @@ type ArchiveCell = Arc<OnceLock<Mutex<SourceArchive>>>;
 pub struct TargetCache {
     directory: PathBuf,
     context: Digest,
+    checker_context: Digest,
+    checker_directory: PathBuf,
     source: Mutex<BTreeMap<(&'static str, usize), ArchiveCell>>,
 }
 
@@ -78,13 +80,13 @@ impl TargetCache {
             trailing.is_empty().then_some(receipts)
         };
         let prior = revision.and_then(load).or_else(|| {
-            let key = read(&self.directory.join(stage))?.try_into().ok()?;
+            let key = read(&self.checker_directory.join(stage))?.try_into().ok()?;
             if Some(key) == revision {
                 return None;
             }
             load(key)
         });
-        CheckMemo::new(self.context, prior.unwrap_or_default())
+        CheckMemo::new(self.checker_context, prior.unwrap_or_default())
     }
 
     pub fn save_check_memo(&self, stage: &str, revision: Option<Digest>, memo: CheckMemo) {
@@ -93,7 +95,7 @@ impl TargetCache {
             if let Ok(bytes) = postcard::to_allocvec(&(CORE_RECEIPT_SCHEMA, receipts)) {
                 let key = revision.unwrap_or_else(|| *blake3::hash(&bytes).as_bytes());
                 self.write_keyed_bytes(stage, key, &bytes);
-                write(&self.directory.join(stage), &key);
+                write(&self.checker_directory.join(stage), &key);
             }
         }
     }
@@ -105,7 +107,7 @@ impl TargetCache {
         options: &Options,
     ) -> Option<Self> {
         let mut hash = blake3::Hasher::new();
-        hash.update(&compiler()?);
+        let tool = compiler()?;
         encode(
             &mut hash,
             &(options.target, options.test_build, options.needs_entry()),
@@ -138,6 +140,20 @@ impl TargetCache {
                 encode(&mut hash, &(alias, id.0, public));
             }
         }
+        let mut checker = hash.clone();
+        hash.update(&tool);
+        if let Some(revision) = proverb_core::check_memo::CACHE_REVISION {
+            checker.update(revision.as_bytes());
+            // Include the driver's receipt codec and replay boundary.
+            checker.update(include_bytes!("cache.rs"));
+        } else {
+            checker.update(&tool);
+        }
+        let checker_context = *checker.finalize().as_bytes();
+        let checker_directory = resolution
+            .cache_root
+            .join("checked-v1")
+            .join(blake3::Hash::from(checker_context).to_hex().as_str());
         let context = *hash.finalize().as_bytes();
         let directory = resolution
             .cache_root
@@ -146,6 +162,8 @@ impl TargetCache {
         Some(Self {
             directory,
             context,
+            checker_directory,
+            checker_context,
             source: Mutex::default(),
         })
     }
@@ -172,22 +190,33 @@ impl TargetCache {
         result
     }
 
+    fn state_store(&self, stage: &str) -> (&Path, &Digest) {
+        match stage {
+            "core-check" | "source-core-check" => (&self.checker_directory, &self.checker_context),
+            _ => (&self.directory, &self.context),
+        }
+    }
+
     fn state_key(&self, stage: &str, input: Digest) -> Digest {
-        let mut hash = blake3::Hasher::new_keyed(&self.context);
+        let mut hash = blake3::Hasher::new_keyed(self.state_store(stage).1);
         hash.update(&input);
         hash.update(stage.as_bytes());
         *hash.finalize().as_bytes()
     }
 
     fn input_record(&self, stage: &str, key: Digest) -> PathBuf {
-        self.directory
+        self.state_store(stage)
+            .0
             .join("states")
             .join(stage)
             .join(blake3::Hash::from(key).to_hex().as_str())
     }
 
-    fn blob(&self, digest: &blake3::Hash) -> PathBuf {
-        self.directory.join("blobs").join(digest.to_hex().as_str())
+    fn blob(&self, stage: &str, digest: &blake3::Hash) -> PathBuf {
+        self.state_store(stage)
+            .0
+            .join("blobs")
+            .join(digest.to_hex().as_str())
     }
 
     pub fn read_keyed<T: DeserializeOwned>(&self, stage: &str, key: Digest) -> Option<T> {
@@ -197,7 +226,7 @@ impl TargetCache {
     fn read_keyed_bytes(&self, stage: &str, key: Digest) -> Option<Vec<u8>> {
         let key = self.state_key(stage, key);
         let digest = read_mapping(&self.input_record(stage, key), &key)?;
-        let bytes = fs::read(self.blob(&digest)).ok()?;
+        let bytes = fs::read(self.blob(stage, &digest)).ok()?;
         if blake3::hash(&bytes) != digest {
             return None;
         }
@@ -212,7 +241,7 @@ impl TargetCache {
 
     fn write_keyed_bytes(&self, stage: &str, key: Digest, bytes: &[u8]) {
         let digest = blake3::hash(bytes);
-        let path = self.blob(&digest);
+        let path = self.blob(stage, &digest);
         if publish_blob(&path, bytes) {
             let key = self.state_key(stage, key);
             write_mapping(&self.input_record(stage, key), &key, &digest);
@@ -615,6 +644,8 @@ mod source_archive_tests {
         let cache = || TargetCache {
             directory: scratch.path.clone(),
             context: [0; 32],
+            checker_context: [1; 32],
+            checker_directory: scratch.path.join("checked"),
             source: Mutex::default(),
         };
         let save = |cache: &TargetCache, slot, revision| {
