@@ -104,21 +104,25 @@ struct Generation {
     layout: placement::Plan,
     stubs: Vec<String>,
     section_bytes: std::collections::BTreeMap<[u8; 32], u64>,
+    module_extents: cache::ModuleIndex,
 }
 
 impl Generation {
-    fn load(dir: &Path, key: &blake3::Hash) -> Self {
+    fn load(dir: &Path, key: &blake3::Hash, size: usize) -> Self {
         Self {
             layout: placement::load(dir, key).unwrap_or_default(),
             stubs: stubs::previous(dir, key),
             section_bytes: Default::default(),
+            module_extents: cache::ModuleIndex::load(dir, key, size).unwrap_or_default(),
         }
     }
 
     fn save(&self, dir: &Path, key: &blake3::Hash) -> Result<()> {
         placement::save(dir, key, &self.layout)?;
         stubs::save(dir, key, &self.stubs)?;
-        delta::save_sections(dir, key, &self.section_bytes)
+        delta::save_sections(dir, key, &self.section_bytes)?;
+        self.module_extents.save(dir, key)?;
+        Ok(())
     }
 }
 
@@ -127,8 +131,9 @@ fn link(
     entry: &str,
     cache: Option<(&cache::Cache, &[blake3::Hash])>,
     audit_image: bool,
-    previous_image_to_verify: Option<&[u8]>,
+    previous_image: Option<&[u8]>,
     previous: &Generation,
+    check_previous: bool,
 ) -> Result<(Vec<u8>, usize, Generation)> {
     let mut reused = 0;
     let files: Vec<_> = inputs
@@ -318,7 +323,6 @@ fn link(
             if image.len() < next {
                 image.resize(next, 0);
             }
-            image[offset..next].copy_from_slice(bytes);
             sections.insert(
                 (module, index),
                 Segment {
@@ -435,24 +439,27 @@ fn link(
             hash.update(&address.to_le_bytes());
         }
     }
+    let mut module_extents = cache::ModuleIndex::default();
     for (module, file) in files.iter().enumerate() {
-        let placements = cache::ordered_sections(module, file, &sections);
-        let receipt = cache.map(|(cache, digests)| {
-            (
-                cache,
-                cache.key(&digests[module], &placements, &bindings[module]),
-            )
-        });
-        if let Some((cache, key)) = receipt
-            && cache.recover(key, &placements, &mut image)
-        {
-            reused += 1;
-            continue;
+        if let Some((cache, digests)) = cache {
+            let placements = cache::ordered_sections(module, file, &sections);
+            let key = cache.key(&digests[module], &placements, &bindings[module]);
+            module_extents.record(&key, &placements);
+            if !check_previous
+                && let Some(base) = previous_image
+                && previous
+                    .module_extents
+                    .recover(&key, &placements, base, &mut image)
+            {
+                reused += 1;
+                continue;
+            }
         }
         for section in file.sections() {
             let Some(seg) = sections.get(&(module, section.index())) else {
                 continue;
             };
+            image[seg.offset..seg.offset + seg.size].copy_from_slice(section.data()?);
             let mut sites = std::collections::BTreeSet::new();
             for (offset, rel) in section.relocations() {
                 if !matches!(
@@ -517,12 +524,8 @@ fn link(
                 }
             }
         }
-        if let Some((cache, key)) = receipt
-            && let Err(e) = cache.remember(key, &placements, &image)
-        {
-            eprintln!("module cache write: {e}");
-        }
     }
+    let previous_image_to_verify = previous_image.filter(|_| check_previous);
     header(&mut image, start, &segments);
     if audit_image || reused != 0 || import_indexes.iter().any(Option::is_some) {
         audit::check(
@@ -558,6 +561,7 @@ fn link(
             layout: plan,
             stubs: names,
             section_bytes,
+            module_extents,
         },
     ))
 }
@@ -654,16 +658,16 @@ fn run() -> Result<()> {
             )));
         }
         let cache = cache_dir.as_deref().and_then(cache::Cache::open);
-        return clean_target(
-            &paths,
-            &entry,
-            &output.ok_or("missing output")?,
-            target.to_str().ok_or("invalid target name")?,
-            cache.as_ref(),
-            previous.as_deref(),
+        return clean_target(CleanTarget {
+            paths: &paths,
+            entry: &entry,
+            output: &output.ok_or("missing output")?,
+            target: target.to_str().ok_or("invalid target name")?,
+            cache: cache.as_ref(),
+            previous: previous.as_deref(),
             stats,
             content_addressed,
-        );
+        });
     }
     let startup =
         compiler_main.then_some(include_bytes!(concat!(env!("OUT_DIR"), "/start.o")).as_slice());
@@ -736,7 +740,7 @@ fn run() -> Result<()> {
         let candidate = fs::read(path)?;
         let plan = cache
             .as_ref()
-            .map(|c| Generation::load(c.directory(), &blake3::hash(&candidate)))
+            .map(|c| Generation::load(c.directory(), &blake3::hash(&candidate), candidate.len()))
             .unwrap_or_default();
         link(
             &inputs,
@@ -745,6 +749,7 @@ fn run() -> Result<()> {
             true,
             Some(&candidate),
             &plan,
+            true,
         )?;
         return Ok(());
     }
@@ -806,8 +811,8 @@ fn run() -> Result<()> {
     let receipt = cached.map(|(cache, digests)| (cache, cache.image_key(&entry, digests)));
     let plan = cache
         .as_ref()
-        .zip(base_digest.as_ref())
-        .map(|(c, digest)| Generation::load(c.directory(), digest))
+        .zip(base_digest.as_ref().zip(base.as_deref()))
+        .map(|(c, (digest, bytes))| Generation::load(c.directory(), digest, bytes.len()))
         .unwrap_or_default();
     // Every whole-image receipt attests to an independent audit.
     match link(
@@ -815,8 +820,9 @@ fn run() -> Result<()> {
         &entry,
         cached,
         audit_image || receipt.is_some(),
-        None,
+        base.as_deref(),
         &plan,
+        false,
     ) {
         Ok((bytes, reused, plan)) => {
             let generation = receipt.map(|_| blake3::hash(&bytes));
@@ -886,16 +892,28 @@ fn object_ids(paths: &[PathBuf]) -> Result<Vec<blake3::Hash>> {
         .collect()
 }
 
-fn clean_target(
-    paths: &[PathBuf],
-    entry: &str,
-    output: &Path,
-    target: &str,
-    cache: Option<&cache::Cache>,
-    previous: Option<&Path>,
+struct CleanTarget<'a> {
+    paths: &'a [PathBuf],
+    entry: &'a str,
+    output: &'a Path,
+    target: &'a str,
+    cache: Option<&'a cache::Cache>,
+    previous: Option<&'a Path>,
     stats: bool,
     content_addressed: bool,
-) -> Result<()> {
+}
+
+fn clean_target(request: CleanTarget<'_>) -> Result<()> {
+    let CleanTarget {
+        paths,
+        entry,
+        output,
+        target,
+        cache,
+        previous,
+        stats,
+        content_addressed,
+    } = request;
     let link = match target {
         "aarch64-apple-darwin" => macho_image::link,
         "x86_64-pc-windows-msvc" => pe_image::link,
@@ -1046,16 +1064,16 @@ mod target_cache_tests {
             let input = dir.path().join(format!("{}.o", blake3::hash(&bytes)));
             fs::write(&input, &bytes).unwrap();
             let render = |name, target| {
-                clean_target(
-                    std::slice::from_ref(&input),
-                    name,
-                    &output,
+                clean_target(CleanTarget {
+                    paths: std::slice::from_ref(&input),
+                    entry: name,
+                    output: &output,
                     target,
-                    Some(&cache),
-                    Some(&output),
-                    false,
-                    true,
-                )
+                    cache: Some(&cache),
+                    previous: Some(&output),
+                    stats: false,
+                    content_addressed: true,
+                })
             };
             render(entry, target).unwrap();
             let good = fs::read(&output).unwrap();

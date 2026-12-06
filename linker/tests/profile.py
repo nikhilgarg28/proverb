@@ -55,6 +55,15 @@ zeros: .zero 64
     subprocess.run(["cc", "-O2", "-fno-asynchronous-unwind-tables",
                     "-fno-stack-protector", "-fno-merge-constants", "-fno-pic",
                     "-c", source, "-o", obj], check=True)
+    modules = [obj]
+    if args.module_copies > 1:
+        definitions = subprocess.check_output(["nm", "-g", "--defined-only", obj], text=True)
+        names = [line.split()[-1] for line in definitions.splitlines()]
+        for index in range(1, args.module_copies):
+            copy = work / f"portable-{index}.o"
+            renames = [f"--redefine-sym={name}={name}_{index}" for name in names]
+            subprocess.run(["objcopy", *renames, obj, copy], check=True)
+            modules.append(copy)
     choices = {"proverb-link": [args.linker], **{
         name: [name, "-static"] for name in ("ld", "ld.lld", "mold") if shutil.which(name)
     }}
@@ -69,7 +78,7 @@ zeros: .zero 64
     # Seed the warm object's incremental receipts before timing.
     cache = work / "linked-modules"
     previous = work / "seed"
-    subprocess.run([args.linker, "--cache-dir", cache, "-o", previous, start, obj], check=True)
+    subprocess.run([args.linker, "--cache-dir", cache, "-o", previous, start, *modules], check=True)
     choices["proverb-link-warm"] = [args.linker, "--cache-dir", cache, "--previous", previous]
     choices["proverb-link-history"] = [args.linker, "--cache-dir", cache]
     # Change the entry instruction stream while the real compression object
@@ -96,7 +105,7 @@ zeros: .zero 64
             command = [args.linker, "--cache-dir", seed_copy, "--previous", previous]
         elif name == "proverb-link-seed":
             command = [args.linker, "--cache-dir", work / f"empty-cache-{i}"]
-        samples[name].append(measure([*command, "-o", image, entry, obj]))
+        samples[name].append(measure([*command, "-o", image, entry, *modules]))
         begin = time.perf_counter_ns()
         digest = subprocess.check_output([image])
         launch[name].append((time.perf_counter_ns() - begin) / 1e6)
@@ -106,7 +115,8 @@ zeros: .zero 64
           "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
           "kernel": platform.release(), "cpu_count": os.cpu_count(),
           "cc": subprocess.check_output(["cc", "--version"], text=True).splitlines()[0],
-          "samples": args.samples, "fresh_link_ms": {k: statistics.median(v) for k,v in samples.items()},
+          "samples": args.samples, "module_copies": args.module_copies,
+          "fresh_link_ms": {k: statistics.median(v) for k,v in samples.items()},
           "exec_to_exit_ms": {k: statistics.median(v) for k,v in launch.items()},
           "executable_bytes": sizes}, indent=2))
 
@@ -116,6 +126,10 @@ if __name__ == "__main__":
     parser.add_argument("linker")
     parser.add_argument("blake3_c", help="c directory of the BLAKE3 source distribution")
     parser.add_argument("--samples", type=int, default=31)
+    parser.add_argument("--module-copies", type=int, default=1,
+                        help="replicate the compression object with distinct symbol names")
     args = parser.parse_args()
+    if args.module_copies < 1:
+        parser.error("--module-copies must be positive")
     with tempfile.TemporaryDirectory() as directory:
         profile(args, Path(directory))

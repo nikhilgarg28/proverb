@@ -2,9 +2,9 @@
 use super::{Location, Segment};
 use object::Object;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs::{self, File},
-    io::{Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -125,49 +125,105 @@ impl Cache {
         h.update(bindings.finalize().as_bytes());
         h.finalize()
     }
+}
 
-    pub fn recover(&self, key: blake3::Hash, segments: &[Segment], image: &mut [u8]) -> bool {
-        let len: usize = segments.iter().map(|s| s.size).sum();
-        let path = self.directory.join(key.to_hex().as_str());
-        let Ok(mut f) = File::open(path) else {
+/// Ordered file extents of linked sections, keyed by object and relocation inputs.
+/// The referenced bytes live in the generation's executable image.
+#[derive(Default)]
+pub struct ModuleIndex(BTreeMap<[u8; 32], Vec<(usize, usize)>>);
+
+impl ModuleIndex {
+    const MAX_BYTES: usize = 64 << 20;
+
+    fn path(dir: &Path, generation: &blake3::Hash) -> PathBuf {
+        dir.join(format!("module-extents-v1-{generation}"))
+    }
+
+    pub fn load(dir: &Path, generation: &blake3::Hash, image_len: usize) -> Option<Self> {
+        let file = File::open(Self::path(dir, generation)).ok()?;
+        let mut bytes = Vec::new();
+        file.take(Self::MAX_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() > Self::MAX_BYTES {
+            return None;
+        }
+        let (checksum, mut body) = bytes.split_at_checked(32)?;
+        if checksum != blake3::keyed_hash(generation.as_bytes(), body).as_bytes() {
+            return None;
+        }
+        let mut modules = BTreeMap::new();
+        while !body.is_empty() {
+            let (header, rest) = body.split_at_checked(40)?;
+            let (key, count) = header.split_at(32);
+            let count = usize::try_from(u64::from_le_bytes(count.try_into().ok()?)).ok()?;
+            let (rows, rest) = rest.split_at_checked(count.checked_mul(16)?)?;
+            let mut extents = Vec::with_capacity(count);
+            for row in rows.as_chunks::<16>().0 {
+                let (start, size) = row.split_at(8);
+                let start = usize::try_from(u64::from_le_bytes(start.try_into().ok()?)).ok()?;
+                let size = usize::try_from(u64::from_le_bytes(size.try_into().ok()?)).ok()?;
+                if start.checked_add(size)? > image_len {
+                    return None;
+                }
+                extents.push((start, size));
+            }
+            if modules.insert(key.try_into().ok()?, extents).is_some() {
+                return None;
+            }
+            body = rest;
+        }
+        Some(Self(modules))
+    }
+
+    pub fn save(&self, dir: &Path, generation: &blake3::Hash) -> io::Result<()> {
+        let mut bytes = Vec::new();
+        for (key, extents) in &self.0 {
+            bytes.extend_from_slice(key);
+            bytes.extend_from_slice(&(extents.len() as u64).to_le_bytes());
+            for &(offset, size) in extents {
+                bytes.extend_from_slice(&(offset as u64).to_le_bytes());
+                bytes.extend_from_slice(&(size as u64).to_le_bytes());
+            }
+        }
+        if bytes.len() > Self::MAX_BYTES - 32 {
+            return Ok(());
+        }
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        tmp.write_all(blake3::keyed_hash(generation.as_bytes(), &bytes).as_bytes())?;
+        tmp.write_all(&bytes)?;
+        tmp.persist(Self::path(dir, generation))?;
+        Ok(())
+    }
+
+    pub fn record(&mut self, key: &blake3::Hash, sections: &[Segment]) {
+        self.0.insert(
+            *key.as_bytes(),
+            sections.iter().map(|s| (s.offset, s.size)).collect(),
+        );
+    }
+
+    pub fn recover(
+        &self,
+        key: &blake3::Hash,
+        sections: &[Segment],
+        base: &[u8],
+        image: &mut [u8],
+    ) -> bool {
+        let Some(extents) = self.0.get(key.as_bytes()) else {
             return false;
         };
-        if f.metadata().map(|m| m.len()).ok() != Some(len as u64 + 32) {
-            return false;
-        }
-        let mut data = vec![0; len];
-        let mut digest = [0; 32];
-        if f.read_exact(&mut digest).is_err()
-            || f.read_exact(&mut data).is_err()
-            || blake3::keyed_hash(key.as_bytes(), &data).as_bytes() != &digest
+        if extents.len() != sections.len()
+            || extents.iter().zip(sections).any(|(&(start, size), s)| {
+                size != s.size || start.checked_add(size).is_none_or(|end| end > base.len())
+            })
         {
             return false;
         }
-        let mut start = 0;
-        for s in segments {
-            image[s.offset..s.offset + s.size].copy_from_slice(&data[start..start + s.size]);
-            start += s.size;
+        for (&(start, size), s) in extents.iter().zip(sections) {
+            image[s.offset..s.offset + size].copy_from_slice(&base[start..start + size]);
         }
         true
-    }
-
-    pub fn remember(
-        &self,
-        key: blake3::Hash,
-        segments: &[Segment],
-        image: &[u8],
-    ) -> std::io::Result<()> {
-        let mut h = blake3::Hasher::new_keyed(key.as_bytes());
-        for s in segments {
-            h.update(&image[s.offset..s.offset + s.size]);
-        }
-        let mut tmp = tempfile::NamedTempFile::new_in(&self.directory)?;
-        tmp.write_all(h.finalize().as_bytes())?;
-        for s in segments {
-            tmp.write_all(&image[s.offset..s.offset + s.size])?;
-        }
-        tmp.persist(self.directory.join(key.to_hex().as_str()))?;
-        Ok(())
     }
 }
 

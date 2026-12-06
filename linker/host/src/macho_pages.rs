@@ -46,7 +46,7 @@ pub fn verify(image: &[u8]) -> Result<usize> {
         .get(12..table_end)
         .ok_or("truncated signature index")?;
     let mut primary = None;
-    for record in index.chunks_exact(8) {
+    for record in index.as_chunks::<8>().0 {
         if word(record, 0)? == 0 {
             let offset = word(record, 4)?;
             if offset < table_end || primary.is_some() {
@@ -94,7 +94,7 @@ pub fn verify(image: &[u8]) -> Result<usize> {
         .ok_or("truncated code slots")?;
     for (i, (data, expected)) in image[..limit]
         .chunks(page)
-        .zip(table.chunks_exact(32))
+        .zip(table.as_chunks::<32>().0)
         .enumerate()
     {
         if Sha256::digest(data).as_slice() != expected {

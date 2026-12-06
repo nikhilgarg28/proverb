@@ -260,7 +260,7 @@ impl Text {
                 PageRef::Adrp => page_field(site, target),
                 PageRef::Offset { scale } => {
                     let offset = (TEXT_OFFSET + target) & 0xfff;
-                    if offset % (1 << scale) != 0 {
+                    if !offset.is_multiple_of(1 << scale) {
                         return Err("unaligned ARM64 page-offset target".into());
                     }
                     ((offset as u32) >> scale) << 10
@@ -356,7 +356,7 @@ impl Text {
                     || r.r_length != 3
                     || r.r_pcrel
                     || !r.r_extern
-                    || site % 8 != 0
+                    || !site.is_multiple_of(8)
                     || offset as u64 + 8 > section.size()
                     || buffer[site..site + 8] != [0; 8]
                 {
@@ -438,7 +438,7 @@ impl Text {
                     .address()
                     .checked_sub(section.address())
                     .ok_or("invalid symbol offset")?;
-                if offset >= section.size() || (is_text && offset % 4 != 0) {
+                if offset >= section.size() || (is_text && !offset.is_multiple_of(4)) {
                     return Err("invalid Mach-O symbol offset".into());
                 }
                 let name = symbol.name()?;
@@ -464,7 +464,7 @@ impl Text {
                 return Err("unsupported ARM64 relocation width or binding".into());
             }
             let offset = r.r_address as usize;
-            if offset % 4 != 0 || offset as u64 + 4 > text.size() {
+            if !offset.is_multiple_of(4) || offset as u64 + 4 > text.size() {
                 return Err("invalid ARM64 relocation site".into());
             }
             let site = base + offset;

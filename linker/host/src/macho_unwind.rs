@@ -52,7 +52,7 @@ pub fn read(
         if rel.r_type != m::ARM64_RELOC_UNSIGNED
             || rel.r_length != 3
             || rel.r_pcrel
-            || site % 32 != 0
+            || !site.is_multiple_of(32)
             || site >= bytes.len()
         {
             return Err("unsupported compact-unwind relocation".into());
@@ -74,12 +74,12 @@ pub fn read(
         let offset = address
             .checked_sub(text.address())
             .ok_or("unwind address below text")?;
-        if offset % 4 != 0 || starts[site / 32].replace(offset).is_some() {
+        if !offset.is_multiple_of(4) || starts[site / 32].replace(offset).is_some() {
             return Err("unaligned or duplicate unwind reference".into());
         }
     }
     let mut rows = Vec::with_capacity(starts.len());
-    for (record, start) in bytes.chunks_exact(32).zip(starts) {
+    for (record, start) in bytes.as_chunks::<32>().0.iter().zip(starts) {
         let start = start.ok_or("missing compact-unwind function relocation")?;
         let length = u32::from_le_bytes(record[8..12].try_into()?);
         let encoding = u32::from_le_bytes(record[12..16].try_into()?);

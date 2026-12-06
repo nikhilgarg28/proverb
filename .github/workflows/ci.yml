@@ -108,10 +108,19 @@ jobs:
           done
       - name: Link an ordinary Apple assembler object
         run: linker/host/target/release/proverb-link --target aarch64-apple-darwin --entry _main -o "$RUNNER_TEMP/proverb-macho" signed-apple-images/entry.o signed-apple-images/value.o
+      - name: Link an Apple executable with an out-of-range branch
+        run: |
+          printf '.text\n.space 0x8000000\n' > "$RUNNER_TEMP/padding.s"
+          clang --target=arm64-apple-macos11 -c "$RUNNER_TEMP/padding.s" -o "$RUNNER_TEMP/padding.o"
+          linker/host/target/release/proverb-link --target aarch64-apple-darwin --entry _main \
+            -o "$RUNNER_TEMP/proverb-macho-veneer" signed-apple-images/entry.o \
+            "$RUNNER_TEMP/padding.o" signed-apple-images/value.o
       - uses: actions/upload-artifact@v4
         with:
           name: proverb-macho-image
-          path: ${{ runner.temp }}/proverb-macho
+          path: |
+            ${{ runner.temp }}/proverb-macho
+            ${{ runner.temp }}/proverb-macho-veneer
       - name: Compare PE relocations with lld-link
         run: python3 linker/tests/pe.py linker/host/target/release/proverb-link --output "$RUNNER_TEMP/proverb-frames.exe"
       - uses: actions/upload-artifact@v4
@@ -142,11 +151,13 @@ jobs:
           path: image
       - name: Verify the embedded signature and run the ARM64 executable
         run: |
-          chmod +x image/proverb-macho
-          codesign --verify --strict image/proverb-macho
-          status=0
-          image/proverb-macho || status=$?
-          test "$status" = 42
+          for binary in image/proverb-macho image/proverb-macho-veneer; do
+            chmod +x "$binary"
+            codesign --verify --strict "$binary"
+            status=0
+            "$binary" || status=$?
+            test "$status" = 42
+          done
       - name: Unwind the running Mach-O fixture through LLDB
         run: xcrun lldb --batch -o 'command script import linker/tests/macho_backtrace.py' -o check_proverb_frames image/proverb-macho
 

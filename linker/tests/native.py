@@ -80,6 +80,14 @@ _start:
     assert b"reused 0 of 2" in run(*warm, capture_output=True).stderr
     assert b"reused 2 of 2" in run(*warm, capture_output=True).stderr
     assert image.read_bytes() == expected
+    # The warm hit uses a single index and the previous executable. Damage to
+    # that index rebuilds the module bytes without discarding valid placement.
+    extents, = cache.glob("module-extents-v1-*")
+    assert not any(len(path.name) == 64 for path in cache.iterdir())
+    extents.write_bytes(b"damaged module extent index")
+    assert b"reused 0 of 2" in run(*warm, capture_output=True).stderr
+    assert image.read_bytes() == expected
+    assert b"reused 2 of 2" in run(*warm, capture_output=True).stderr
     exact = [arg for arg in warm if arg != "--audit"]
     assert b"reused audited executable" in run(*exact, capture_output=True).stderr
     damaged = bytearray(expected)
@@ -496,8 +504,8 @@ def grow_earlier_module(linker, work):
     constant = assemble("constant", ".globl constant\nconstant: mov $19,%eax\nret")
     image = directory / "image"
     cache = directory / "cache"
-    def link(padding):
-        moving = assemble("moving", f".text\n.space {padding},0x90")
+    def link(padding, section=".text"):
+        moving = assemble("moving", f".section {section}\n.space {padding},0x90")
         args = [entry, moving, constant]
         result = run(linker, "--audit", "--cache-dir", cache, "--stats", "--previous", image,
                      "-o", image, *args, capture_output=True)
@@ -510,6 +518,12 @@ def grow_earlier_module(linker, work):
     for metadata in cache.glob("placement-v4-*"):
         metadata.write_bytes(b"interrupted write")
     link(8192)
+    # Expanding the read-only load segment changes text's file offset while
+    # preserving its virtual address. Reuse must read the old file offsets.
+    link(16, ".rodata")
+    small = image.stat().st_size
+    assert b"reused 2 of 3" in link(8192, ".rodata")
+    assert image.stat().st_size > small
 
 
 def generation_collection(linker, work):
