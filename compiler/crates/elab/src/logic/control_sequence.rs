@@ -990,7 +990,7 @@ impl Replay<'_, '_> {
                 let ty = cx.infer(proof.clone(), self.block)?;
                 let origin = if *token == u32::MAX {
                     FactOrigin::Anonymous(index as u32)
-                } else if cx.snapshot_bindings.contains(token) {
+                } else if cx.erased_value_bindings.contains(token) {
                     FactOrigin::NamedValue(*token)
                 } else {
                     FactOrigin::Named(*token)

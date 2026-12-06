@@ -1764,3 +1764,10 @@ Lean checks and executes its exact emitted Core. On the paired benchmarks,
 elaboration used 200,335,995 then 201,124,361 instructions for the generic
 kept-loop fixture, and 106,070,023 then 106,081,997 for the mixed corpus.
 The diagnostics counts were unchanged in each measurement.
+
+A runtime body can bind the logical value read by `model!(place)` and
+reuse it in proofs. A named mutable enum arm can use its equation against
+such an explicitly captured entry model. Reusing that equation for a
+changed payload rejects, as does returning the logical binding as runtime
+data. The generic regression carries a bound model through a branch join
+and instantiates the function with a scalar and an enum.

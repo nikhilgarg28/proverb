@@ -505,17 +505,22 @@ fn logical_call_statement(
         .any(|n| logical_call(resolved, checked, body, file, n))
 }
 
-fn snapshot_binding(statement: Node<'_>) -> bool {
-    fn snapshot(mut expression: Node<'_>) -> bool {
+fn captured_value_binding(statement: Node<'_>) -> bool {
+    fn capture(mut expression: Node<'_>) -> bool {
         while expression.kind() == K::ParenExpr {
             let Ok(inner) = one(expression) else {
                 return false;
             };
             expression = inner;
         }
-        expression.kind() == K::SnapExpr
+        matches!(expression.kind(), K::SnapExpr | K::ModelExpr)
     }
-    statement.kind() == K::LetStmt && children(statement).last().is_some_and(|&n| snapshot(n))
+    statement.kind() == K::LetStmt
+        && statement
+            .children()
+            .filter(|n| !n.is_token())
+            .last()
+            .is_some_and(capture)
 }
 
 pub(super) fn runtime_proof_statement(
@@ -528,7 +533,7 @@ pub(super) fn runtime_proof_statement(
     entry_proof_statement(n)
         || logical_call_statement(resolved, checked, body, file, n)
         || kept::assignment(resolved, file, n).is_some()
-        || snapshot_binding(n)
+        || captured_value_binding(n)
 }
 
 pub(super) fn proof_assignment_value<'a>(
@@ -580,7 +585,7 @@ struct Context<'a> {
     model_values: BTreeMap<u32, Receiver>,
     /// Snapshot projections use the declaration's snapshot field types.
     snapshot_values: BTreeMap<u32, Receiver>,
-    snapshot_bindings: std::collections::BTreeSet<u32>,
+    erased_value_bindings: std::collections::BTreeSet<u32>,
     runtime_values: BTreeMap<u32, sequence::RuntimeValue>,
     /// Mutable formals' result-model binders, present only while checking gives.
     final_parameters: Vec<(u32, usize)>,
@@ -641,7 +646,7 @@ impl<'a> Context<'a> {
             local_values: vec![],
             model_values: BTreeMap::new(),
             snapshot_values: BTreeMap::new(),
-            snapshot_bindings: std::collections::BTreeSet::new(),
+            erased_value_bindings: std::collections::BTreeSet::new(),
             runtime_values: BTreeMap::new(),
             final_parameters: vec![],
             visible_facts: None,
@@ -2053,6 +2058,7 @@ pub(crate) fn typed_postcondition(
     if decl.child(K::Block).is_some_and(|block| {
         any_descendant(block, &mut |n| {
             matches!(n.kind(), K::SnapExpr | K::FinalExpr)
+                || captured_value_binding(n)
                 || (n.kind() == K::MatchArm && n.child(K::Ident).is_some())
                 || (simple_match_context
                     && n.kind() == K::MatchExpr

@@ -314,12 +314,12 @@ impl Context<'_> {
         statement: Node<'_>,
         ty: &Term,
     ) -> Result<bool> {
-        if snapshot_binding(statement) && self.check(ty.clone(), Term::Sort { level: 1 }) {
+        if captured_value_binding(statement) && self.check(ty.clone(), Term::Sort { level: 1 }) {
             let binding = statement
                 .child(K::IdentPat)
                 .and_then(|p| p.child(K::Ident))
-                .ok_or_else(|| unsupported(statement, "this snapshot binding pattern"))?;
-            self.snapshot_bindings.insert(binding.index());
+                .ok_or_else(|| unsupported(statement, "this logical capture binding pattern"))?;
+            self.erased_value_bindings.insert(binding.index());
             Ok(true)
         } else if self.check(ty.clone(), Term::Sort { level: 0 }) {
             Ok(false)

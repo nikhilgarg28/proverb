@@ -6432,6 +6432,26 @@ fn an_explicit_kept_equation_describes_the_restored_enum_after_break() {
 }
 
 #[test]
+fn bound_runtime_models_keep_the_observed_value_in_logical_scope() {
+    let source = include_str!("bound-runtime-model-capture.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let stale = source.replace(
+        "prove(entry === Entry<u32>::Item(true, value)) by seen;\n            value = 42;",
+        "value = 42;\n            prove(entry === Entry<u32>::Item(true, value)) by seen;",
+    );
+    assert_ne!(stale, source);
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(diagnostics.contains("error[P0200]"), "{diagnostics}");
+
+    let (_, diagnostics) =
+        elaborate("fn leak(x: u32) -> u32 { let captured = model!(x); captured }");
+    assert!(diagnostics.contains("error[P0300]"), "{diagnostics}");
+}
+
+#[test]
 fn borrowed_constructor_proofs_describe_the_value_at_dispatch() {
     let source = include_str!("borrowed-enum-proofs.prvb");
     let (core, diagnostics) = elaborate(source);
