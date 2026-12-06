@@ -28,7 +28,10 @@ pub fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
         .ok_or("missing Mach-O entry symbol")?;
     let prefix = text.resolve_branches()?;
     text.resolve_page_refs(prefix)?;
-    executable(&text.code, &text.constants, (start + prefix) as u64)
+    let rebases = text.resolve_pointers(prefix)?;
+    let image = executable(&text, &rebases, (start + prefix) as u64)?;
+    text.audit_rebases(&image, prefix)?;
+    Ok(image)
 }
 
 fn branch_field(site: usize, target: usize) -> Option<u32> {
@@ -63,6 +66,9 @@ struct Text {
     definitions: BTreeMap<String, usize>,
     constants: Vec<u8>,
     constant_symbols: BTreeMap<String, usize>,
+    data: Vec<u8>,
+    data_symbols: BTreeMap<String, usize>,
+    pointers: BTreeMap<usize, String>,
     branches: BTreeMap<usize, String>,
     page_refs: BTreeMap<usize, (String, PageRef)>,
 }
@@ -139,17 +145,106 @@ impl Text {
         Ok(prefix)
     }
 
+    fn data_start(&self) -> usize {
+        ((TEXT_OFFSET + self.code.len()).next_multiple_of(16) + self.constants.len())
+            .next_multiple_of(PAGE)
+    }
+
+    fn target_offset(&self, name: &str, prefix: usize) -> Result<usize> {
+        if let Some(offset) = self.definitions.get(name) {
+            return Ok(prefix + offset);
+        }
+        if let Some(offset) = self.constant_symbols.get(name) {
+            return Ok(self.code.len().next_multiple_of(16) + offset);
+        }
+        Ok(self.data_start() - TEXT_OFFSET
+            + self
+                .data_symbols
+                .get(name)
+                .ok_or("unresolved Mach-O symbol")?)
+    }
+
+    // Read the emitted loader program through an independent interpreter.
+    // Every decoded site must match exactly one ordinary-object relocation.
+    fn audit_rebases(&self, image: &[u8], prefix: usize) -> Result<()> {
+        let file = MachOFile64::<LittleEndian>::parse(image)?;
+        let mut commands = file.macho_load_commands()?;
+        let mut data = None;
+        let mut index = 0;
+        let mut expected = self.pointers.iter();
+        let mut found_info = false;
+        while let Some(command) = commands.next()? {
+            if command.cmd() == m::LC_SEGMENT_64 {
+                let seg: &m::SegmentCommand64<LittleEndian> = command.data()?;
+                if seg.segname == name(b"__DATA") {
+                    if data.is_some()
+                        || seg.initprot.get(LittleEndian) != m::VM_PROT_READ | m::VM_PROT_WRITE
+                        || seg.vmaddr.get(LittleEndian) != BASE + self.data_start() as u64
+                        || seg.fileoff.get(LittleEndian) != self.data_start() as u64
+                    {
+                        return Err("invalid Mach-O writable segment mapping".into());
+                    }
+                    data = Some(index);
+                }
+                index += 1;
+            }
+            if let Some(info) = command.dyld_info()? {
+                if found_info {
+                    return Err("duplicate Mach-O dyld info".into());
+                }
+                found_info = true;
+                let mut rows = info.rebases(LittleEndian, image, 8)?;
+                while let Some(row) = rows.next()? {
+                    let (&site, name) = expected.next().ok_or("unexpected loader rebase")?;
+                    if row.kind != m::REBASE_TYPE_POINTER
+                        || Some(row.segment_index) != data
+                        || row.segment_offset != site as u64
+                    {
+                        return Err("loader rebase does not match object relocation".into());
+                    }
+                    let offset = self.data_start() + site;
+                    let bytes = image
+                        .get(offset..offset + 8)
+                        .ok_or("missing preferred pointer")?;
+                    if u64::from_le_bytes(bytes.try_into()?)
+                        != BASE + (TEXT_OFFSET + self.target_offset(name, prefix)?) as u64
+                    {
+                        return Err("wrong Mach-O preferred pointer".into());
+                    }
+                }
+            }
+        }
+        if !found_info || expected.next().is_some() || (data.is_some() == self.data.is_empty()) {
+            return Err("incomplete Mach-O rebase coverage".into());
+        }
+        Ok(())
+    }
+
+    fn resolve_pointers(&mut self, prefix: usize) -> Result<Vec<u8>> {
+        let mut program = Vec::new();
+        if self.pointers.is_empty() {
+            return Ok(program);
+        }
+        program.push(0x11); // SET_TYPE_IMM POINTER
+        for (&site, name) in &self.pointers {
+            let address = BASE + (TEXT_OFFSET + self.target_offset(name, prefix)?) as u64;
+            self.data[site..site + 8].copy_from_slice(&address.to_le_bytes());
+            program.push(0x22); // SET_SEGMENT_AND_OFFSET_ULEB, __DATA at index 2
+            let mut value = site;
+            while value >= 128 {
+                program.push((value as u8 & 127) | 128);
+                value >>= 7;
+            }
+            program.push(value as u8);
+            program.push(0x51); // DO_REBASE_IMM_TIMES 1
+        }
+        program.push(0); // DONE
+        Ok(program)
+    }
+
     fn resolve_page_refs(&mut self, prefix: usize) -> Result<()> {
         for (&offset, (name, kind)) in &self.page_refs {
-            let target = if let Some(offset) = self.definitions.get(name) {
-                prefix + offset
-            } else {
-                self.code.len().next_multiple_of(16)
-                    + self
-                        .constant_symbols
-                        .get(name)
-                        .ok_or("unresolved ARM64 page reference")?
-            };
+            let target = self.target_offset(name, prefix)?;
             let site = prefix + offset;
             let bits = match kind {
                 PageRef::Adrp => page_field(site, target),
@@ -193,43 +288,75 @@ impl Text {
         }
         let mut text = None;
         let mut constant = None;
+        let mut data = None;
         for section in file.sections() {
             match (section.segment_name()?, section.name()?) {
                 (Some("__TEXT"), "__text") if text.is_none() => text = Some(section),
                 (Some("__TEXT"), "__const") if constant.is_none() => constant = Some(section),
+                (Some("__DATA"), "__data") if data.is_none() => data = Some(section),
                 _ => return Err("unsupported or duplicate Mach-O section".into()),
             }
         }
-        let const_base = if let Some(section) = &constant {
+        let mut const_base = 0;
+        let mut data_base = 0;
+        for (maybe_section, writable) in [(&constant, false), (&data, true)] {
+            let Some(section) = maybe_section else {
+                continue;
+            };
             let object::SectionFlags::MachO {
                 flags,
                 reserved2: 0,
             } = section.flags()
             else {
-                return Err("invalid Mach-O constant attributes".into());
+                return Err("invalid Mach-O data attributes".into());
             };
+            let relocations = section.macho_relocations()?;
             if flags.0 != 0
                 || !section.align().is_power_of_two()
                 || section.align() > 16
-                || !section.macho_relocations()?.is_empty()
+                || (!writable && !relocations.is_empty())
             {
-                return Err("unsupported Mach-O constant layout or relocations".into());
+                return Err("unsupported Mach-O data attributes or relocations".into());
             }
-            let base = self
-                .constants
-                .len()
-                .next_multiple_of(section.align() as usize);
+            let buffer = if writable {
+                &mut self.data
+            } else {
+                &mut self.constants
+            };
+            let base = buffer.len().next_multiple_of(section.align() as usize);
             if base as u64 + section.size() > 256 << 20
                 || section.data()?.len() as u64 != section.size()
             {
-                return Err("invalid Mach-O constant extent".into());
+                return Err("invalid Mach-O data extent".into());
             }
-            self.constants.resize(base, 0);
-            self.constants.extend_from_slice(section.data()?);
-            base
-        } else {
-            0
-        };
+            buffer.resize(base, 0);
+            buffer.extend_from_slice(section.data()?);
+            if writable {
+                data_base = base;
+            } else {
+                const_base = base;
+            }
+            for raw in relocations {
+                let r = raw.info(LittleEndian);
+                let offset = r.r_address as usize;
+                let site = base + offset;
+                if r.r_type != m::ARM64_RELOC_UNSIGNED
+                    || r.r_length != 3
+                    || r.r_pcrel
+                    || !r.r_extern
+                    || site % 8 != 0
+                    || offset as u64 + 8 > section.size()
+                    || buffer[site..site + 8] != [0; 8]
+                {
+                    return Err("expected aligned Mach-O data pointer with zero addend".into());
+                }
+                let sym = file.symbol_by_index(object::SymbolIndex(r.r_symbolnum as usize))?;
+                if !sym.is_global() || self.pointers.insert(site, sym.name()?.to_owned()).is_some()
+                {
+                    return Err("invalid or overlapping Mach-O pointer relocation".into());
+                }
+            }
+        }
         let text = text.ok_or("missing text section")?;
         if !text.align().is_power_of_two()
             || text.align() > 16
@@ -267,8 +394,13 @@ impl Text {
                 continue;
             }
             let is_text = symbol.section_index() == Some(text.index());
+            let is_data = data
+                .as_ref()
+                .is_some_and(|s| symbol.section_index() == Some(s.index()));
             let (section, origin) = if is_text {
                 (&text, base)
+            } else if let Some(s) = data.as_ref().filter(|_| is_data) {
+                (s, data_base)
             } else {
                 (
                     constant
@@ -287,11 +419,16 @@ impl Text {
                     return Err("invalid Mach-O symbol offset".into());
                 }
                 let name = symbol.name()?;
-                if self.definitions.contains_key(name) || self.constant_symbols.contains_key(name) {
+                if self.definitions.contains_key(name)
+                    || self.constant_symbols.contains_key(name)
+                    || self.data_symbols.contains_key(name)
+                {
                     return Err("duplicate Mach-O definition".into());
                 }
                 let table = if is_text {
                     &mut self.definitions
+                } else if is_data {
+                    &mut self.data_symbols
                 } else {
                     &mut self.constant_symbols
                 };
@@ -346,9 +483,13 @@ fn name(bytes: &[u8]) -> [u8; 16] {
     field
 }
 
-fn executable(code: &[u8], constants: &[u8], entry: u64) -> Result<Vec<u8>> {
+fn executable(text: &Text, rebases: &[u8], entry: u64) -> Result<Vec<u8>> {
+    let code = &text.code;
+    let constants = &text.constants;
     let const_start = (TEXT_OFFSET + code.len()).next_multiple_of(16);
-    let signed_len = (const_start + constants.len()).next_multiple_of(PAGE);
+    let text_end = text.data_start();
+    let data_end = text_end + text.data.len().next_multiple_of(PAGE);
+    let signed_len = data_end + rebases.len().next_multiple_of(16);
     let pages = signed_len.div_ceil(SIGN_PAGE);
     let directory_len = 88 + SIGN_IDENTIFIER.len() + pages * 32;
     let signature_len = 24 + directory_len;
@@ -376,9 +517,9 @@ fn executable(code: &[u8], constants: &[u8], entry: u64) -> Result<Vec<u8>> {
         &mut commands,
         b"__TEXT",
         BASE,
-        signed_len as u64,
+        text_end as u64,
         0,
-        signed_len as u64,
+        text_end as u64,
         rx,
         1 + u32::from(!constants.is_empty()),
     );
@@ -418,13 +559,44 @@ fn executable(code: &[u8], constants: &[u8], entry: u64) -> Result<Vec<u8>> {
             },
         );
     }
+    if !text.data.is_empty() {
+        let len = (data_end - text_end) as u64;
+        segment(
+            &mut commands,
+            b"__DATA",
+            BASE + text_end as u64,
+            len,
+            text_end as u64,
+            len,
+            m::VM_PROT_READ | m::VM_PROT_WRITE,
+            1,
+        );
+        enc.section_header(
+            &mut commands,
+            &w::SectionHeader {
+                sectname: name(b"__data"),
+                segname: name(b"__DATA"),
+                addr: BASE + text_end as u64,
+                size: text.data.len() as u64,
+                offset: text_end as u32,
+                align: 4,
+                reloff: 0,
+                nreloc: 0,
+                flags: m::S_REGULAR.into(),
+                reserved1: 0,
+                reserved2: 0,
+                reserved3: 0,
+            },
+        );
+    }
+    let linkedit_len = signed_len - data_end + signature_len;
     segment(
         &mut commands,
         b"__LINKEDIT",
-        BASE + signed_len as u64,
-        signature_len.next_multiple_of(PAGE) as u64,
-        signed_len as u64,
-        signature_len as u64,
+        BASE + data_end as u64,
+        linkedit_len.next_multiple_of(PAGE) as u64,
+        data_end as u64,
+        linkedit_len as u64,
         m::VM_PROT_READ,
         0,
     );
@@ -432,8 +604,12 @@ fn executable(code: &[u8], constants: &[u8], entry: u64) -> Result<Vec<u8>> {
         &mut commands,
         m::LC_DYLD_INFO_ONLY,
         &w::DyldInfoCommand {
-            rebase_off: 0,
-            rebase_size: 0,
+            rebase_off: if rebases.is_empty() {
+                0
+            } else {
+                data_end as u32
+            },
+            rebase_size: rebases.len() as u32,
             bind_off: 0,
             bind_size: 0,
             weak_bind_off: 0,
@@ -452,7 +628,10 @@ fn executable(code: &[u8], constants: &[u8], entry: u64) -> Result<Vec<u8>> {
     identity.update(&entry.to_le_bytes());
     identity.update(&(code.len() as u64).to_le_bytes());
     identity.update(code);
+    identity.update(&(constants.len() as u64).to_le_bytes());
     identity.update(constants);
+    identity.update(&text.data);
+    identity.update(rebases);
     enc.load_command(
         &mut commands,
         m::LC_UUID,
@@ -493,7 +672,7 @@ fn executable(code: &[u8], constants: &[u8], entry: u64) -> Result<Vec<u8>> {
             cputype: m::CPU_TYPE_ARM64,
             cpusubtype: m::CPU_SUBTYPE_ARM64_ALL.into(),
             filetype: m::MH_EXECUTE,
-            ncmds: 10,
+            ncmds: 10 + u32::from(!text.data.is_empty()),
             sizeofcmds: commands.len() as u32,
             flags: m::MH_NOUNDEFS | m::MH_DYLDLINK | m::MH_TWOLEVEL | m::MH_PIE,
         },
@@ -506,6 +685,10 @@ fn executable(code: &[u8], constants: &[u8], entry: u64) -> Result<Vec<u8>> {
     image.extend_from_slice(code);
     image.resize(const_start, 0);
     image.extend_from_slice(constants);
+    image.resize(text_end, 0);
+    image.extend_from_slice(&text.data);
+    image.resize(data_end, 0);
+    image.extend_from_slice(rebases);
     image.resize(signed_len, 0);
     // Embedded signature with one ad hoc CodeDirectory v0x20400.
     for word in [
@@ -529,11 +712,11 @@ fn executable(code: &[u8], constants: &[u8], entry: u64) -> Result<Vec<u8>> {
     }
     image.extend([32, 2, 0, 12]);
     image.extend([0; 32]); // spare, scatter, team, spare3, codeLimit64 and execSegBase
-    image.extend((signed_len as u64).to_be_bytes());
+    image.extend((text_end as u64).to_be_bytes());
     image.extend(1u64.to_be_bytes()); // CS_EXECSEG_MAIN_BINARY
     image.extend(SIGN_IDENTIFIER);
     for i in 0..pages {
-        let digest = Sha256::digest(&image[i * SIGN_PAGE..(i + 1) * SIGN_PAGE]);
+        let digest = Sha256::digest(&image[i * SIGN_PAGE..((i + 1) * SIGN_PAGE).min(signed_len)]);
         image.extend_from_slice(&digest);
     }
     super::macho_pages::verify(&image)?;
@@ -623,6 +806,86 @@ mod tests {
         words[1] |= 1 << 10;
         let bad = reloc_module("main", &words, Some("value"), &relocs);
         assert!(Text::default().append(&bad).is_err());
+    }
+
+    #[test]
+    fn loader_rebases_every_absolute_pointer_in_the_writable_segment() {
+        let caller = module("main", &[0x52800540, 0xd65f03c0], None);
+        let mut obj = Writer::new(
+            object::BinaryFormat::MachO,
+            object::Architecture::Aarch64,
+            object::Endianness::Little,
+        );
+        obj.section_id(StandardSection::Text);
+        let section = obj.section_id(StandardSection::Data);
+        obj.append_section_data(section, &[0; 264], 8);
+        let id = obj.add_symbol(Symbol {
+            name: b"main".to_vec(),
+            value: 0,
+            size: 0,
+            kind: object::SymbolKind::Text,
+            scope: object::SymbolScope::Linkage,
+            weak: false,
+            section: SymbolSection::Undefined,
+            flags: object::SymbolFlags::None,
+        });
+        for offset in [0, 256] {
+            obj.add_relocation(
+                section,
+                Relocation {
+                    offset,
+                    symbol: id,
+                    addend: 0,
+                    flags: object::RelocationFlags::MachO {
+                        r_type: m::ARM64_RELOC_UNSIGNED,
+                        r_pcrel: false,
+                        r_length: 3,
+                    },
+                },
+            )
+            .unwrap();
+        }
+        let inputs = [caller, obj.write().unwrap()];
+        let image = link(&inputs, "_main").unwrap();
+        let mut expected = Text::default();
+        for input in &inputs {
+            expected.append(input).unwrap();
+        }
+        let mut damaged = image.clone();
+        damaged[expected.data_start()] ^= 1;
+        assert!(expected.audit_rebases(&damaged, 0).is_err());
+        let file = MachOFile64::<LittleEndian>::parse(image.as_slice()).unwrap();
+        let data = file.section_by_name("__data").unwrap();
+        let entry = file.section_by_name("__text").unwrap().address();
+        let mut commands = file.macho_load_commands().unwrap();
+        let mut slots = Vec::new();
+        let mut segments = Vec::new();
+        while let Some(command) = commands.next().unwrap() {
+            if command.cmd() == m::LC_SEGMENT_64 {
+                let seg: &m::SegmentCommand64<LittleEndian> = command.data().unwrap();
+                segments.push((seg.segname, seg.initprot.get(LittleEndian)));
+            }
+            if let Some(info) = command.dyld_info().unwrap() {
+                let mut missing = image.clone();
+                missing[info.rebase_off.get(LittleEndian) as usize] = 0;
+                assert!(expected.audit_rebases(&missing, 0).is_err());
+                let mut rows = info.rebases(LittleEndian, image.as_slice(), 8).unwrap();
+                while let Some(row) = rows.next().unwrap() {
+                    assert_eq!(row.kind, m::REBASE_TYPE_POINTER);
+                    assert_eq!(row.segment_index, 2);
+                    let at = row.segment_offset as usize;
+                    let address =
+                        u64::from_le_bytes(data.data().unwrap()[at..at + 8].try_into().unwrap());
+                    assert_eq!(address, entry);
+                    slots.push(at);
+                }
+            }
+        }
+        assert_eq!(slots, [0, 256]);
+        assert_eq!(
+            segments[2],
+            (name(b"__DATA"), m::VM_PROT_READ | m::VM_PROT_WRITE)
+        );
     }
 
     #[test]

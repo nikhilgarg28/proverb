@@ -334,3 +334,7 @@ The writer lays out ordinary __TEXT,__const contributions after the code and bra
 ## Windows storage replay
 
 The five-backend replay of the compiler archive trace passed on Windows Server 2022 as well as Linux and macOS in [CI run 47603324237](https://github.com/nikhilgarg28/proverb/actions/runs/47603324237). On Windows, packed storage took 7.76 ms cold, 2.18 ms unchanged and 2.24 ms for the body edit. LMDB took 14.49, 1.33 and 7.88 ms respectively. These are storage replay medians. Packed storage remains the portable default for this workload.
+
+## Apple writable pointers and ASLR
+
+The Mach-O writer resolves aligned unsigned 64-bit data relocations with zero addends. It places initialized data in a separate read/write segment and emits the preferred addresses plus a dyld rebase stream in __LINKEDIT. A separate decoder evaluates that stream before publication and checks its coverage against the input relocation sites and preferred pointer values. Tests include a multi-byte offset, a damaged pointer and a missing loader entry. The native fixture now calls a function through a writable pointer so that execution also exercises the system loader. Native qualification is still pending. Chained fixups and imported pointers remain outside this subset.
