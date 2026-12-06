@@ -1,0 +1,14 @@
+{
+  "question": "May a generic function's address be taken at a concrete type inside an unpack?",
+  "spec": [
+    "gen.dyn.fn-address"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nstruct Point { x: u32 }\nimpl Show for Point { fn show(&self) -> u32 { self.x } }\nfn show_all<X: Show>(x: &X) -> u32 { x.show() }\n\nfn ok(d: &dyn<S: Show> Box<S>) -> u32 {\n    using b = d.unpack<T>();\n    let f: fn(&Point) -> u32 = show_all::<Point>;\n    b.show()\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  }
+}

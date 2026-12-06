@@ -1,0 +1,18 @@
+{
+  "question": "Is a generic function's address rejected when its type argument is an unpacked type?",
+  "spec": [
+    "gen.dyn.fn-address"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nfn show_all<X: Show>(x: &X) -> u32 { x.show() }\n\nfn bad(d: &dyn<S: Show> Box<S>) -> u32 {\n    using b = d.unpack<T>();\n    let f: fn(&T) -> u32 = show_all::<T>;\n    f(&*b)\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no single address can serve"
+  }
+}
