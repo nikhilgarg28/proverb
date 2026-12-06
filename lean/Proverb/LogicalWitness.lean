@@ -148,6 +148,40 @@ def resourceInterface : ProofKernel.Term :=
     field 0 1 (pi (b 6) (pi (b 7) (pi (app (b 6) (join 7 (b 1) (b 0))) (app (b 7) (b 2))))) <|
     field 0 0 (app (b 5) (b 4)) (.constant "True" [])
 
+/-- Project the predicate from the canonical witness and apply it to a
+contribution. The projection families retain their dependencies on join. -/
+private def resourceValidity : Except String ProofKernel.Term := do
+  let .lam carrierDomain witnessDomain := resourceInterface
+    | throw "invalid canonical Resource family"
+  let fields : ProofKernel.Term → Except String (ProofKernel.Term × ProofKernel.Term)
+    | .app (.app (.constant "PSigma" [1,1]) domain) tail => pure (domain,tail)
+    | _ => throw "invalid canonical Resource fields"
+  let (joinDomain, joinTail) ← fields (shifted 2 witnessDomain)
+  let .lam _ afterJoin := joinTail | throw "invalid canonical Resource join telescope"
+  let (validDomain, validTail) ← fields afterJoin
+  let projection name domain tail pair :=
+    [domain,tail,pair].foldl ProofKernel.Term.app (.constant name [1,1])
+  let join := projection "PSigma.fst" joinDomain joinTail (.bound 1)
+  let rest := projection "PSigma.snd" joinDomain joinTail (.bound 1)
+  let withJoin domain := ProofKernel.Term.app (.lam joinDomain domain) join
+  let valid := projection "PSigma.fst" (withJoin validDomain) (withJoin validTail) rest
+  return .lam carrierDomain (.lam witnessDomain (.lam (.bound 1) (.app valid (.bound 0))))
+
+/-- Build Create's exact obligation under the caller's ordinary type and
+logical binders. The caller supplies the contribution and the checkable
+context. The predicate comes from the selected Resource witness. -/
+def createRequirement (p : Program) (context : Generics.Scope)
+    (locals : List ProofKernel.Term) (carrier : Ty) (value : ProofKernel.Term) :
+    Except String (List ProofKernel.Term × ProofKernel.Term) := do
+  let [resource] := p.traits.filter (·.resource) | throw "Create requires one Resource interface"
+  let binders ← scope p context.parameters context.bounds
+  let models := binders.models.map fun (name, t) => (name, shifted locals.length t)
+  let evidence := binders.evidence.map fun (a, t) => (a, shifted locals.length t)
+  let carrierModel ← modelUsing models carrier p
+  let witness ← selected p context models evidence {name := resource.name, receiver := carrier}
+  let validity ← resourceValidity
+  return (binders.domains ++ locals, [carrierModel,witness,value].foldl ProofKernel.Term.app validity)
+
 private def checkResourceInterface (env : Lean.Environment) (p : Program) (t : TraitDecl) : Except String Unit := do
   unless t.logicalModels == ["Self"] && !t.logicalSelfSnapshot &&
       t.parameters.isEmpty && t.indices.isEmpty && t.bounds.isEmpty &&

@@ -5,7 +5,7 @@ The property tested is the first clause of soundness (core.sound.statement):
 a program the checker accepts never reaches a stuck state. This is testing,
 not proof.
 -/
-import Proverb.Litmus
+import Proverb.GenericLitmus
 
 namespace Proverb.Fuzz
 open Proverb Proverb.Litmus
@@ -309,6 +309,13 @@ def genWidePrimitive (seed : Nat) : Program :=
   prog (if bad == 1 then .bool else ty) [letv "r" (if bad == 1 then .bool else ty) (.prim name x y), .ret (cp "r") []]
 
 def genProgram (seed : Nat) : Program :=
+  if seed % 127 == 0 then
+    let g : Gen := { seed := seed * 7919 + 17 }
+    let (count,g) := g.rand 6
+    let (choice,g) := g.rand (count + 2)
+    let (unrelated,_) := g.rand 5
+    GenericLitmus.createInput (count + 2) (.bound (choice + 1)) (unrelated != 0)
+  else
   if seed % 7 == 0 then genWidePrimitive seed else
   if seed % 23 == 0 then
     let w := [32,64,16].getD ((seed / 23) % 3) 32
@@ -343,12 +350,12 @@ structure Tally where
   caught : Nat := 0
   deriving Inhabited
 
-def fuzz (count : Nat) : Tally := Id.run do
+def fuzz (count : Nat) (env : Lean.Environment) : Tally := Id.run do
   let mut t : Tally := {}
   for seed in [0:count] do
     let p := genProgram seed
     let stuck := (runMain p).isStuck
-    match checkProgram p with
+    match checkProgram p (some env) with
     | .ok _ =>
         t := { t with accepted := t.accepted + 1 }
         if stuck then t := { t with unsound := seed :: t.unsound }
