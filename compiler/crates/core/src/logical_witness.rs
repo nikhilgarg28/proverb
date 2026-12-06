@@ -383,14 +383,19 @@ pub(crate) fn check(env: &mut CheckedLogicEnv, p: &Program) -> Result<()> {
                     "logical interface model binders must name distinct declared parameters".into(),
                 );
             }
-            let ty = t
-                .logical_models
-                .iter()
-                .fold(Term::Sort { level: 1 }, |body, _| Term::Pi {
-                    domain: Box::new(Term::Sort { level: 1 }),
-                    body: Box::new(body),
-                });
-            env.check(interface.clone(), ty)?;
+            let family_type = |level| {
+                t.logical_models
+                    .iter()
+                    .fold(Term::Sort { level }, |body, _| {
+                        pi(Term::Sort { level: 1 }, body)
+                    })
+            };
+            // Storing a logical type alongside its dependent operations raises
+            // the witness universe, while the model binders stay in Sort 1.
+            if let Err(error) = env.check(interface.clone(), family_type(1)) {
+                env.check(interface.clone(), family_type(2))
+                    .map_err(|_| error)?;
+            }
         }
     }
     for d in &p.generics.impls {

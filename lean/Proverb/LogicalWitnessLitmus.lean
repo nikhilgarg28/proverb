@@ -46,6 +46,46 @@ private def associatedWitnessProgram : Program := {modelProgram with
   traits := modelProgram.traits.map fun t => {t with associated := [{name := "Out"}]}
   impls := modelProgram.impls.map fun d => {d with associated := [{name := "Out", value := .bool}]}}
 
+/-- The supplied term names the input type under the output-type binder. -/
+private def modelArrow (input : LTerm) : LTerm := .lam (.sort 1) (.pi input (.bound 1))
+private def carrierInterface : LTerm :=
+  .lam (.sort 1) ([.sort 1,modelArrow (.bound 1)].foldl app (.constant "PSigma" [2,1]))
+private def carrierWitness (output : LTerm) (convert : LTerm) : LTerm :=
+  [.sort 1,modelArrow (c "Nat"),output,.lam (c "Nat") convert].foldl app (.constant "PSigma.mk" [2,1])
+private def component (project : String) (model : Nat) (witness : LTerm) : LTerm :=
+  [.sort 1,modelArrow (.bound (model + 1)),witness].foldl app (.constant project [2,1])
+private def carrier (model : Nat) (witness : LTerm) : LTerm := component "PSigma.fst" model witness
+private def converted (model : Nat) (witness arg : LTerm) : LTerm := app (component "PSigma.snd" model witness) arg
+private def carrierCondition : LTerm :=
+  let w : LTerm := .bound 2
+  .lam (.sort 1) (.lam (app carrierInterface (.bound 0))
+    (.lam (.bound 1) (.lam (.bound 2) ([carrier 3 w,converted 3 w (.bound 1),converted 3 w (.bound 0)].foldl app (.constant "Eq" [1])))))
+private def carrierProof (wrong : Bool) : LTerm :=
+  let w : LTerm := .bound 1
+  let result := converted 2 w (.bound 0)
+  let ty := if wrong then .bound 2 else carrier 2 w
+  .lam (.sort 1) (.lam (app carrierInterface (.bound 0))
+    (.lam (.bound 1) ([ty,result].foldl app (.constant "Eq.refl" [1]))))
+private def modeling (receiver : Ty) : TraitApplication := {name := "Model",receiver}
+private def modelClient (wrong : Bool) : GenericFnDecl := {
+  parameters := [{name := "T"}]
+  bounds := [modeling (.param "T")]
+  definition := {
+    name := "keep",params := [{name := "x",mode := .val,ty := .param "T"}],ret := .param "T"
+    typedPostcondition := some {
+      models := [.param "T"],evidence := [modeling (.param "T")],condition := carrierCondition,proof := carrierProof wrong}
+    body := some (.ret (mv "x") []) } }
+private def carrierProgram (wrong : Bool := false) : Program := {
+  traits := [{name := "Model",logicalModels := ["Self"],logicalInterface := some carrierInterface}]
+  impls := [
+    {name := "model-u32",application := modeling u32,logicalWitness := some (carrierWitness (c "Bool") (c "Bool.true"))},
+    {name := "model-u64",application := modeling (.int 64),logicalWitness := some (carrierWitness (c "Nat") (.bound 0))}]
+  genericFns := [modelClient wrong]
+  fns := [{main with body := some (blk [
+    letv "n" (.int 64) (.instance (.function "keep" [.int 64] []) [.val (.integer 64 false 42)] [] []),
+    letv "r" u32 (.instance (.function "keep" [u32] []) [.val (.nat 42)] [] []),
+    .ret (mv "r") []])}] }
+
 
 private def truth (receiver : Ty) : TraitApplication := {name := "Truth",receiver}
 private def wrapped (t : Ty) : Ty := .apply "Wrap" [t] []
@@ -149,6 +189,16 @@ private def genericWitnessTests : List Test := [
 ]
 
 def tests : List Test := genericWitnessTests ++ [
+  {name := "logical witnesses carry the type of their converted values",rule := "core.check.generic-logic",accept := true,
+    prog := carrierProgram,run := some (.returned "42")},
+  {name := "a logical witness method must produce its chosen carrier",rule := "core.check.generic-logic",accept := false,
+    prog := {carrierProgram with genericFns := [],fns := [main],impls := carrierProgram.impls.map fun d => if d.name == "model-u32" then
+      {d with logicalWitness := some (carrierWitness (c "Bool") (.bound 0))} else d}},
+  {name := "an abstract logical carrier cannot be replaced by the input model",rule := "core.check.generic-logic",accept := false,
+    prog := carrierProgram true},
+  {name := "a type-valued witness family still takes a model type",rule := "core.check.generic-logic",accept := false,
+    prog := {carrierProgram with impls := [],genericFns := [],fns := [main],traits := carrierProgram.traits.map fun t =>
+      {t with logicalInterface := some (.lam (c "Nat") ([.sort 1,modelArrow (c "Nat")].foldl app (.constant "PSigma" [2,1])))}}},
   {name := "runtime associated types coexist with checked logical witnesses",rule := "core.check.generic-logic",accept := true,
     prog := associatedWitnessProgram,run := some (.returned "42")},
   {name := "a runtime associated definition cannot replace a logical witness",rule := "core.check.generic-logic",accept := false,
@@ -221,7 +271,18 @@ private def generatedFamily (seed : Nat) : Program × Bool := Id.run do
   return ({program with traits := [t],impls := [d]},mode == 0 || mode == 7)
 
 def generated (seed : Nat) : Program × Bool :=
-  if seed % 2 == 0 then generatedClosed (seed/2) else
+  if seed / 32 % 4 == 3 then
+    let mode := seed % 4
+    let p := carrierProgram (mode == 3)
+    let isBoolean := seed / 4 % 2 == 0
+    let output := c (if isBoolean then "Bool" else "Nat")
+    let converted := if mode == 2 then
+      if isBoolean then .nat (toString seed) else c "Bool.true"
+      else if isBoolean then c "Bool.false" else .nat (toString seed)
+    let impls := p.impls.map fun d => if d.name == "model-u32" then
+      {d with logicalWitness := some (carrierWitness output converted)} else d
+    ({p with impls},mode < 2)
+  else if seed % 2 == 0 then generatedClosed (seed/2) else
     let (p,ok) := generatedFamily (seed/2)
     if seed / 32 % 2 == 0 then (p,ok) else
       let t := p.traits[0]!

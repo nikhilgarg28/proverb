@@ -1049,6 +1049,7 @@ fn generic_core_matches_lean_in_both_profiles_and_backends() {
                 | "generic witness models and dependent bounds retain their order"
                 | "distinct witness bounds retain slots when their instances coincide"
                 | "duplicate declared witness bounds share one slot"
+                | "logical witnesses carry the type of their converted values"
         ) && !fixture.name.ends_with("dispatch retains source identity")
             && !fixture
                 .name
@@ -1085,7 +1086,7 @@ fn generic_core_matches_lean_in_both_profiles_and_backends() {
         count += 1;
     }
     assert_eq!(
-        count, 31,
+        count, 32,
         "every selected generic behavioral case must execute"
     );
 }

@@ -1256,3 +1256,12 @@ associated definition rejects. This does not represent an associated
 logical carrier such as `Model::M`, or a proof that refers to the model
 of an abstract associated runtime output. The selected declaration must
 determine the carrier of both `ModelOf` and its checked witness.
+
+Both Core checkers admit a logical witness that holds a type together with
+the operation that produces values of that type. A checked generic contract
+can project the type and the operation from its declared witness. Two
+receivers with the same input model can choose different output carriers.
+The checker rejects a method that returns the wrong carrier and a generic
+certificate that substitutes the input model for the abstract carrier.
+Source `Model::M` declaration, selection and snapshot conversion still need
+to use this representation.

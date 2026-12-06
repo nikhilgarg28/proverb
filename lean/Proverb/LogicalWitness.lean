@@ -133,8 +133,13 @@ def check (env : Lean.Environment) (p : Program) : Except String Unit := do
       unless t.logicalModels.eraseDups.length == t.logicalModels.length &&
           t.logicalModels.all (fun n => n == "Self" || t.parameters.any (·.name == n)) do
         throw "logical interface model binders must name distinct declared parameters"
-      let type := t.logicalModels.foldr (fun _ body => .pi (.sort 1) body) (ProofKernel.Term.sort 1)
-      ProofKernel.check env {definitions := p.logicalDefinitions, term := interface, type}
+      let request (level : Nat) : ProofKernel.Request := {
+        definitions := p.logicalDefinitions, term := interface
+        type := t.logicalModels.foldr (fun _ body => .pi (.sort 1) body) (.sort level) }
+      -- A witness can store a logical type alongside the operations on it.
+      -- The model binders still take ordinary logical types in either case.
+      if let .error first := ProofKernel.check env (request 1) then
+        if (ProofKernel.check env (request 2)).isOk then pure () else throw first
   for d in p.impls do
     let some t := p.traits.find? (·.name == d.application.name)
       | throw "unknown trait for logical implementation witness"
