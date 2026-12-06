@@ -31,6 +31,8 @@ pub struct TargetCache {
     checker_directory: PathBuf,
     frontend_context: Digest,
     frontend_directory: PathBuf,
+    typed_directory: PathBuf,
+    lowered_directory: PathBuf,
     native_directory: PathBuf,
     module_ids: Vec<Digest>,
     source: Mutex<BTreeMap<ArchiveKey, ArchiveCell>>,
@@ -159,27 +161,22 @@ impl TargetCache {
             }
         }
         let mut checker = hash.clone();
-        let mut frontend = hash.clone();
-        if let Some(revision) = option_env!("PROVERB_FRONTEND_REVISION") {
-            frontend.update(revision.as_bytes());
-        } else {
-            frontend.update(&tool);
-        }
-        let frontend_context = *frontend.finalize().as_bytes();
-        let frontend_directory = resolution
-            .cache_root
-            .join("frontend-v1")
-            .join(blake3::Hash::from(frontend_context).to_hex().as_str());
-        let mut native = hash.clone();
-        if let Some(revision) = option_env!("PROVERB_NATIVE_REVISION") {
-            native.update(revision.as_bytes());
-        } else {
-            native.update(&tool);
-        }
-        let native_directory = resolution
-            .cache_root
-            .join("native-v1")
-            .join(native.finalize().to_hex().as_str());
+        let namespace = |kind: &str, revision: Option<&str>| {
+            let mut stage = hash.clone();
+            stage.update(revision.map(str::as_bytes).unwrap_or(&tool));
+            let context = stage.finalize();
+            let directory = resolution
+                .cache_root
+                .join(kind)
+                .join(context.to_hex().as_str());
+            (directory, *context.as_bytes())
+        };
+        let (frontend_directory, frontend_context) =
+            namespace("frontend-v1", option_env!("PROVERB_FRONTEND_REVISION"));
+        let (typed_directory, _) = namespace("typed-v1", option_env!("PROVERB_TYPED_REVISION"));
+        let (lowered_directory, _) =
+            namespace("lowered-v1", option_env!("PROVERB_LOWERED_REVISION"));
+        let (native_directory, _) = namespace("native-v1", option_env!("PROVERB_NATIVE_REVISION"));
         hash.update(&tool);
         if let Some(revision) = proverb_core::check_memo::CACHE_REVISION {
             checker.update(revision.as_bytes());
@@ -204,6 +201,8 @@ impl TargetCache {
             checker_directory,
             checker_context,
             frontend_directory,
+            typed_directory,
+            lowered_directory,
             native_directory,
             frontend_context,
             module_ids: Vec::new(),
@@ -367,10 +366,10 @@ impl TargetCache {
     }
 
     fn archive_directory(&self, stage: &str) -> &Path {
-        if stage == "native-functions" {
-            &self.native_directory
-        } else {
-            &self.frontend_directory
+        match stage {
+            "native-functions" => &self.native_directory,
+            "module-signatures" | "typed-body" => &self.typed_directory,
+            _ => &self.lowered_directory,
         }
     }
 
@@ -419,7 +418,11 @@ impl TargetCache {
 
     pub fn publish_source_artifacts(&self) {
         let groups = std::mem::take(&mut *self.source.lock().unwrap());
-        for directory in [&self.frontend_directory, &self.native_directory] {
+        for directory in [
+            &self.typed_directory,
+            &self.lowered_directory,
+            &self.native_directory,
+        ] {
             self.publish_archives(directory, &groups);
         }
     }
@@ -748,22 +751,28 @@ mod source_archive_tests {
     use super::*;
     use proverb_types::replay::SourceCache;
 
+    fn target(root: &Path, lowered: &str) -> TargetCache {
+        TargetCache {
+            directory: root.to_owned(),
+            context: [0; 32],
+            checker_context: [1; 32],
+            checker_directory: root.join("checked"),
+            frontend_context: [2; 32],
+            frontend_directory: root.join("frontend"),
+            typed_directory: root.join("typed"),
+            lowered_directory: root.join(lowered),
+            native_directory: root.join("native"),
+            module_ids: Vec::new(),
+            source: Mutex::default(),
+        }
+    }
+
     #[test]
     fn independent_publishers_merge_and_bound_each_slots_history() {
         let scratch = Scratch::new(&std::env::temp_dir().join("archive-history"))
             .ok()
             .unwrap();
-        let cache = || TargetCache {
-            directory: scratch.path.clone(),
-            context: [0; 32],
-            checker_context: [1; 32],
-            checker_directory: scratch.path.join("checked"),
-            frontend_context: [2; 32],
-            frontend_directory: scratch.path.join("frontend"),
-            native_directory: scratch.path.join("native"),
-            module_ids: Vec::new(),
-            source: Mutex::default(),
-        };
+        let cache = || target(&scratch.path, "lowered");
         let save = |cache: &TargetCache, slot, revision| {
             SourceCache::write(cache, "typed-body", 0, slot, [revision; 32], vec![revision]);
         };
@@ -791,6 +800,27 @@ mod source_archive_tests {
         replacement.publish_source_artifacts();
         assert_eq!(load(0, 3), Some(vec![9]));
         assert_eq!(load(0, 2), Some(vec![2]));
+        fs::remove_dir_all(scratch.path).unwrap();
+    }
+
+    #[test]
+    fn lowering_revision_change_preserves_typed_archive() {
+        let scratch = Scratch::new(&std::env::temp_dir().join("archive-revisions"))
+            .ok()
+            .unwrap();
+        let before = target(&scratch.path, "lowered-before");
+        for stage in ["typed-body", "lowered-body", "logical-certificate"] {
+            SourceCache::write(&before, stage, 0, 0, [7; 32], vec![42]);
+        }
+        before.publish_source_artifacts();
+
+        let after = target(&scratch.path, "lowered-after");
+        let get = |cache, stage| SourceCache::read(cache, stage, 0, 0, [7; 32]);
+        assert_eq!(get(&after, "typed-body"), Some(vec![42]));
+        for stage in ["lowered-body", "logical-certificate"] {
+            assert_eq!(get(&before, stage), Some(vec![42]));
+            assert_eq!(get(&after, stage), None);
+        }
         fs::remove_dir_all(scratch.path).unwrap();
     }
 }

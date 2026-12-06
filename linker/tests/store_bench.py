@@ -15,6 +15,8 @@ from gen import generate, edit
 
 PHASES = ("cold", "noop", "body", "helper", "struct", "signature", "reset", "body-again")
 BACKENDS = ("files", "packed", "lmdb", "redb", "sqlite")
+ARCHIVES = (("typed-v1", "typed-body"), ("lowered-v1", "lowered-body"),
+            ("typed-v1", "module-signatures"))
 
 
 def capture(compiler, traces):
@@ -31,8 +33,9 @@ def capture(compiler, traces):
             entries = 0
             changed_encodings = {}
             with (traces / phase).open("wb") as out:
-                for stage in ("typed-body", "lowered-body", "module-signatures"):
-                    for path in sorted((root / "target/proverb-cache/frontend-v1").glob(f"*/{stage}/m-*")):
+                for namespace, stage in ARCHIVES:
+                    archive_dir = root / "target/proverb-cache" / namespace
+                    for path in sorted(archive_dir.glob(f"*/{stage}/m-*")):
                         payload = path.read_bytes()[:-32]  # archive-wide checksum trailer
                         pos = 0
                         newest = {}

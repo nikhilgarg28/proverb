@@ -438,3 +438,11 @@ Runtime-only scalar functions carry the same binding revision into elaboration. 
 The module-insertion test now requires cache hits in both type checking and elaboration. In eleven interleaved Linux runs against the typed-only revision, helper insertion went from reusing none of 514 lowerings to 513 of 514. Median `proverb check` time went from 64.36 to 54.17 ms. Unrelated struct insertion went from reusing none of 513 lowerings to all 513, with medians of 72.98 and 56.76 ms. These are checks of a generated 32-module, 16-function-per-module package.
 
 All 73 driver tests and the 49-case warm-versus-clean oracle passed. Five storage replays had stable encodings and hit 1,026 of 1,095 combined entries on helper insertion and 1,028 on struct insertion.
+
+## Separate typed and elaboration archive revisions
+
+Module signatures and checked bodies now have a separate cache namespace from lowered bodies and source proof recipes. Their revision covers type checking, resolution, syntax, the shared Core and target definitions, the embedded standard library and the archive codec. The elaboration revision also covers elaboration. A whole frontend snapshot additionally observes package selection and the driver's snapshot boundary. The selected package graph, cfg and target still scope all three namespaces. Compilers built with custom Rust flags retain whole-tool isolation.
+
+The build-script probe changes type checking, elaboration, package selection, Cranelift and the embedded integer template independently. It verifies which cache revisions change and that undo restores the original revisions. A driver unit test publishes typed, lowered and proof receipts and changes the lowering namespace. The typed receipt still hits and both elaboration receipts miss. The four driver unit tests and 73 CLI tests passed.
+
+The 49-case Linux oracle matched a clean build, including seven rejected edits, with zero fallbacks across 39 binary links and two test links. Five archive-storage replays retained the previous hit counts. Packed storage took 0.90 ms median for a body edit, 0.97 ms for helper insertion and 1.06 ms for struct insertion on that trace. These timings measure storage replay and separate it from full builds.

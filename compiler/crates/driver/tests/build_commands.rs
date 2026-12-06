@@ -3915,8 +3915,13 @@ fn native_stencils_survive_module_and_function_insertion() {
     assert_eq!(cold.status.code(), Some(14), "{}", text(&cold));
 
     let archives = |stage| -> std::collections::BTreeSet<_> {
+        let namespace = if stage == "lowered-body" {
+            "lowered-v1"
+        } else {
+            "typed-v1"
+        };
         let pattern =
-            w.0.join(format!("target/proverb-cache/frontend-v1/*/{stage}/m-*"));
+            w.0.join(format!("target/proverb-cache/{namespace}/*/{stage}/m-*"));
         glob::glob(pattern.to_str().unwrap())
             .unwrap()
             .map(|path| path.unwrap())

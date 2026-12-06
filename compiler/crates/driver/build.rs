@@ -72,31 +72,42 @@ fn main() {
 // Frontend snapshots include successful source proofs and test registration.
 // Hash their complete local implementation closure, including the embedded std.
 fn frontend_revision() {
+    let mut inputs = vec![
+        "../syntax/src",
+        "../syntax/Cargo.toml",
+        "../syntax/build.rs",
+        "../resolve/src",
+        "../resolve/Cargo.toml",
+        "../types/src",
+        "../types/Cargo.toml",
+        "../core/src",
+        "../core/Cargo.toml",
+        "../core/build.rs",
+        "../target_config/src",
+        "../target_config/Cargo.toml",
+        "../std/src",
+        "../std/Cargo.toml",
+        "../std/build.rs",
+        "../../../std",
+    ];
+    stage_revision::emit_with_sources(
+        "Proverb module signatures and typed bodies v1",
+        "PROVERB_TYPED_REVISION",
+        &["src/cache.rs"],
+        &inputs,
+    );
+    inputs.extend(["../elab/src", "../elab/Cargo.toml"]);
+    stage_revision::emit_with_sources(
+        "Proverb lowered bodies and source proofs v1",
+        "PROVERB_LOWERED_REVISION",
+        &["src/cache.rs"],
+        &inputs,
+    );
+    inputs.extend(["../package/src", "../package/Cargo.toml"]);
     stage_revision::emit(
         "Proverb selected frontend snapshot v1",
         "PROVERB_FRONTEND_REVISION",
-        &[
-            "../syntax/src",
-            "../syntax/Cargo.toml",
-            "../syntax/build.rs",
-            "../resolve/src",
-            "../resolve/Cargo.toml",
-            "../types/src",
-            "../types/Cargo.toml",
-            "../elab/src",
-            "../elab/Cargo.toml",
-            "../core/src",
-            "../core/Cargo.toml",
-            "../core/build.rs",
-            "../target_config/src",
-            "../target_config/Cargo.toml",
-            "../package/src",
-            "../package/Cargo.toml",
-            "../std/src",
-            "../std/Cargo.toml",
-            "../std/build.rs",
-            "../../../std",
-        ],
+        &inputs,
     );
 }
 

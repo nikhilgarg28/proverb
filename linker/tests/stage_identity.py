@@ -9,7 +9,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def revision(root, package="proverb-syntax", variable="PROVERB_SYNTAX_REVISION"):
+def revisions(root, package):
     output = subprocess.check_output(
         ["cargo", "check", "--offline", "--message-format=json", "-p", package],
         cwd=root, text=True,
@@ -17,8 +17,12 @@ def revision(root, package="proverb-syntax", variable="PROVERB_SYNTAX_REVISION")
     for line in output.splitlines():
         msg = json.loads(line)
         if msg["reason"] == "build-script-executed" and package in msg["package_id"]:
-            return dict(msg["env"]).get(variable)
+            return dict(msg["env"])
     raise AssertionError(f"Cargo omitted the {package} build script")
+
+
+def revision(root, package="proverb-syntax", variable="PROVERB_SYNTAX_REVISION"):
+    return revisions(root, package).get(variable)
 
 
 def check(root):
@@ -72,35 +76,37 @@ def check(root):
         '"crates/syntax", "crates/core", "crates/target_config", "crates/driver"',
     ))
 
-    def frontend():
-        return revision(root, "proverb-driver", "PROVERB_FRONTEND_REVISION")
+    stages = ("TYPED", "LOWERED", "FRONTEND", "NATIVE")
 
-    def native():
-        return revision(root, "proverb-driver", "PROVERB_NATIVE_REVISION")
+    def driver():
+        result = revisions(root, "proverb-driver")
+        return {stage: result.get(f"PROVERB_{stage}_REVISION") for stage in stages}
 
-    front = frontend()
-    native_revision = native()
-    assert native_revision and len(bytes.fromhex(native_revision)) == 32
-    assert front and len(bytes.fromhex(front)) == 32
+    driver_before = driver()
+    assert all(key and len(bytes.fromhex(key)) == 32 for key in driver_before.values())
     checked = checker()
     before = revision(root)
-    backend = root / "crates/backend_cranelift/src/lib.rs"
-    selected = [root / "crates/elab/src/lib.rs", root.parent / "std/prim/int.template"]
-    for path in [backend, *selected]:
+    edits = {
+        root / "crates/backend_cranelift/src/lib.rs": {"NATIVE"},
+        root / "crates/types/src/lib.rs": {"TYPED", "LOWERED", "FRONTEND"},
+        root / "crates/elab/src/lib.rs": {"LOWERED", "FRONTEND"},
+        root / "crates/package/src/lib.rs": {"FRONTEND"},
+        root.parent / "std/prim/int.template": {"TYPED", "LOWERED", "FRONTEND"},
+    }
+    for path, expected in edits.items():
         original = path.read_bytes()
         path.write_bytes(original + b"\n// Stage revision probe.\n")
-        assert (frontend() != front) == (path in selected), path
-        assert (native() != native_revision) == (path == backend), path
+        changed = {stage for stage, key in driver().items() if key != driver_before[stage]}
+        assert changed == expected, (path, changed, expected)
         assert checker() == checked
         assert revision(root) == before
         path.write_bytes(original)
-        assert frontend() == front
+        assert driver() == driver_before
 
     os.environ["RUSTFLAGS"] = "--cfg stage_identity_probe"
     assert revision(root) is None
     assert checker() is None
-    assert frontend() is None
-    assert native() is None
+    assert all(key is None for key in driver().values())
 
 
 if __name__ == "__main__":
