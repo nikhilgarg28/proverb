@@ -242,6 +242,9 @@ fn signature(f: &FnDecl, encoded: &mut Vec<u8>) -> Revision {
             gives,
             gives_p,
             typed_postcondition.is_some(),
+            typed_postcondition
+                .as_ref()
+                .is_some_and(|post| post.requirement.is_some()),
             lresults,
             ret_mode,
         ),
