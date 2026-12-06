@@ -816,7 +816,8 @@ pub(crate) fn cranelift_objects(
     replay: NativeReplay,
     timings: &mut Timings,
 ) -> Result<NativeObjects> {
-    use crate::cache::{ArchiveModule, NativeStencils, encode};
+    use crate::cache::{ArchiveModule, NativeStencils};
+    use crate::native_inputs::{LayoutInputs, ObjectKey};
     let program = prepared.program();
     let by_name: BTreeMap<_, _> = loaded
         .locations
@@ -843,46 +844,40 @@ pub(crate) fn cranelift_objects(
     let backend =
         proverb_backend_cranelift::NativeProgram::new(prepared, native).map_err(backend_error)?;
     let isa = backend.object_context();
-    let mut context = blake3::Hasher::new();
+    let mut context = ObjectKey::default();
     // Internal symbol IDs and the layouts of imported functions and statics
     // are part of the object ABI. Other modules' bodies are independent.
-    encode(
-        &mut context,
-        &(
-            "module-object",
-            isa,
-            program.target,
-            program
-                .statics
-                .iter()
-                .enumerate()
-                .map(|(i, s)| (s.ty, prepared.emits_static(i)))
-                .collect::<Vec<_>>(),
-        ),
-    );
-    let layouts = crate::native_inputs::LayoutInputs::new(program, &mut context);
+    context.record(&(
+        "module-object",
+        isa,
+        program.target,
+        program
+            .statics
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.ty, prepared.emits_static(i)))
+            .collect::<Vec<_>>(),
+    ));
+    let layouts = LayoutInputs::new(program, &mut context);
+    let mut signature = ObjectKey::default();
     let signatures: Vec<_> = program
         .functions
         .iter()
         .map(|f| {
-            let mut hash = blake3::Hasher::new();
-            encode(
-                &mut hash,
-                &(
-                    &f.name,
-                    &f.linkage,
-                    f.result,
-                    f.body.is_some(),
-                    f.params
-                        .iter()
-                        .map(|p| (p.mode, f.locals[p.local.0].ty))
-                        .collect::<Vec<_>>(),
-                ),
-            );
-            hash.finalize()
+            signature.record(&(
+                &f.name,
+                &f.linkage,
+                f.result,
+                f.body.is_some(),
+                f.params
+                    .iter()
+                    .map(|p| (p.mode, f.locals[p.local.0].ty))
+                    .collect::<Vec<_>>(),
+            ));
+            signature.finalize_reset()
         })
         .collect();
-    encode(&mut context, &format!("{:?}", prepared.options().bindings));
+    context.record(&format!("{:?}", prepared.options().bindings));
     use rayon::prelude::*;
     let cache = loaded.cache.as_ref();
     let groups: Vec<_> = groups.into_iter().collect();
@@ -921,18 +916,15 @@ pub(crate) fn cranelift_objects(
             .enumerate()
             .map(|(rank, &id)| (id, if stable { rank } else { id }))
             .collect();
-        encode(
-            &mut key,
-            &(
-                module_id,
-                (!stable).then_some(module),
-                entry.map(|e| ranks[&e.function()]),
-            ),
-        );
-        encode(&mut key, &(ranks.len(), functions.len()));
+        key.record(&(
+            module_id,
+            (!stable).then_some(module),
+            entry.map(|e| ranks[&e.function()]),
+        ));
+        key.record(&(ranks.len(), functions.len()));
         for id in imports.difference(&functions) {
-            encode(&mut key, &ranks[id]);
-            key.update(signatures[*id].as_bytes());
+            key.record(&ranks[id]);
+            key.record_digest(signatures[*id]);
         }
         for &id in &functions {
             let body = &program.functions[id];
@@ -946,18 +938,15 @@ pub(crate) fn cranelift_objects(
             };
             let c_wrapper =
                 (body.body.is_some() && body.linkage == proverb_erase::Linkage::C).then_some(id);
-            encode(
-                &mut key,
-                &(
-                    ranks[&id],
-                    c_wrapper,
-                    body,
-                    body.body.is_none() && prepared.called().contains(&id),
-                ),
-            );
+            key.record(&(
+                ranks[&id],
+                c_wrapper,
+                body,
+                body.body.is_none() && prepared.called().contains(&id),
+            ));
         }
         if part.defines_statics {
-            encode(&mut key, &statics);
+            key.record(&statics);
         }
         let key = key.finalize();
         let check_object = |bytes: &[u8]| -> Result<()> {

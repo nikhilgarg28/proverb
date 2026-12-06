@@ -1,8 +1,38 @@
 //! Layout dependencies of an already verified runtime program. Implicit
 //! primitive and pointer lookups stay in the common object context.
-use crate::cache::encode;
 use proverb_erase::{Program, Stmt, Type, TypeId, Value};
+use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
+
+#[derive(Clone, Default)]
+pub(crate) struct ObjectKey {
+    hash: blake3::Hasher,
+    buffer: Vec<u8>,
+}
+
+impl ObjectKey {
+    pub fn record(&mut self, value: &impl Serialize) {
+        // The JSON serializer emits many short writes for each IR body.
+        // Hash the same bytes in a batch and reuse the allocation.
+        serde_json::to_writer(&mut self.buffer, value).expect("native input is serializable");
+        self.hash.update(&self.buffer);
+        self.buffer.clear();
+    }
+
+    pub fn record_digest(&mut self, digest: blake3::Hash) {
+        self.hash.update(digest.as_bytes());
+    }
+
+    pub fn finalize(&self) -> blake3::Hash {
+        self.hash.finalize()
+    }
+
+    pub fn finalize_reset(&mut self) -> blake3::Hash {
+        let digest = self.finalize();
+        self.hash.reset();
+        digest
+    }
+}
 
 pub struct LayoutInputs<'p> {
     program: &'p Program,
@@ -11,7 +41,7 @@ pub struct LayoutInputs<'p> {
 }
 
 impl<'p> LayoutInputs<'p> {
-    pub fn new(program: &'p Program, context: &mut blake3::Hasher) -> Self {
+    pub fn new(program: &'p Program, context: &mut ObjectKey) -> Self {
         let ids = program
             .types
             .iter()
@@ -39,7 +69,7 @@ impl<'p> LayoutInputs<'p> {
 
     pub fn record_part(
         &self,
-        hash: &mut blake3::Hasher,
+        hash: &mut ObjectKey,
         defined: &BTreeSet<usize>,
         references: &BTreeSet<usize>,
     ) {
@@ -67,7 +97,7 @@ impl<'p> LayoutInputs<'p> {
         self.record(hash, roots);
     }
 
-    fn record(&self, hash: &mut blake3::Hasher, mut work: Vec<TypeId>) -> BTreeSet<usize> {
+    fn record(&self, hash: &mut ObjectKey, mut work: Vec<TypeId>) -> BTreeSet<usize> {
         let mut seen = BTreeSet::new();
         while let Some(TypeId(i)) = work.pop() {
             if self.common.contains(&i) || !seen.insert(i) {
@@ -96,13 +126,13 @@ impl<'p> LayoutInputs<'p> {
                 | Type::Bool => {}
             }
         }
-        encode(hash, &seen.len());
+        hash.record(&seen.len());
         for &i in &seen {
             let ty = &self.program.types[i];
-            encode(hash, &(i, ty));
+            hash.record(&(i, ty));
             match ty {
-                Type::Struct(s) => encode(hash, &self.program.structs[*s]),
-                Type::Enum(e) => encode(hash, &self.program.enums[*e]),
+                Type::Struct(s) => hash.record(&self.program.structs[*s]),
+                Type::Enum(e) => hash.record(&self.program.enums[*e]),
                 _ => {}
             }
         }
@@ -114,6 +144,23 @@ impl<'p> LayoutInputs<'p> {
 mod tests {
     use super::*;
     use proverb_erase::{Field, Function, Linkage, Struct};
+
+    #[test]
+    fn buffering_preserves_native_key_bytes() {
+        let digest = blake3::hash(b"imported signature");
+        let mut direct = blake3::Hasher::new();
+        let mut buffered = ObjectKey::default();
+        let header = ("module-object", Some([42u8; 32]));
+        crate::cache::encode(&mut direct, &header);
+        buffered.record(&header);
+        direct.update(digest.as_bytes());
+        buffered.record_digest(digest);
+        let body = vec![Stmt::Return(proverb_erase::Operand::U32(42))];
+        crate::cache::encode(&mut direct, &body);
+        buffered.record(&body);
+        assert_eq!(buffered.finalize_reset(), direct.finalize());
+        assert_eq!(buffered.finalize(), blake3::hash(b""));
+    }
 
     fn aggregate(name: &str, field: usize) -> Struct {
         Struct {
@@ -130,7 +177,7 @@ mod tests {
     }
 
     fn key(program: &Program, defined: &[usize], imports: &[usize]) -> blake3::Hash {
-        let mut context = blake3::Hasher::new();
+        let mut context = ObjectKey::default();
         let inputs = LayoutInputs::new(program, &mut context);
         inputs.record_part(
             &mut context,
