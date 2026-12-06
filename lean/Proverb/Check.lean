@@ -1173,6 +1173,13 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
   | .step g largs binds, s, a => do
       let (_, _, s1, a1, _) ← checkCall env s a g [] largs binds .resourceStep
       pure (some s1, a1)
+  | .stepInstance target largs binds, s, a => do
+      let .function .. := target | err "a resource step requires a free declaration"
+      let call ← Generics.resolveCall env.prog env.genericScope target
+      if call.logical then err "a pure logical declaration is not a resource step"
+      let signature := {call.signature with lparams := []}
+      let (_, _, s1, a1, _) ← checkCall env s a call.implementation [] largs binds .resourceStep (some signature)
+      pure (some s1, a1)
   | .take k p, s, a => do
       holdCheck s p false
       match ← ownFC env.prog s p with
@@ -1656,6 +1663,7 @@ private def checkIntrinsic (prog : Program) (f : FnDecl) (scope : Generics.Scope
 private def resourceCallees : Stmt → Option (List String)
   | .skip | .let_ .. | .ret .unit _ => some []
   | .step name _ _ => some [name]
+  | .stepInstance (.function name _ _) _ _ => some [name]
   | .seq left right => (· ++ ·) <$> resourceCallees left <*> resourceCallees right
   | _ => none
 

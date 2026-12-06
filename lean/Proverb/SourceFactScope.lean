@@ -65,6 +65,7 @@ private def sameLeaf : Stmt → Stmt → Bool
   | .var x t, .var y u => x == y && t == u
   | .assign p r, .assign q s => p == q && sameRVal r s
   | .step f xs bs, .step g ys cs => f == g && xs == ys && bs == cs
+  | .stepInstance f xs bs, .stepInstance g ys cs => f == g && xs == ys && bs == cs
   | .take k p, .take l q | .put p k, .put q l => k == l && p == q
   | .unpack x, .unpack y | .destruct x, .destruct y | .pack x, .pack y
   | .brk x, .brk y | .cont x, .cont y | .end_ x, .end_ y
@@ -194,7 +195,7 @@ private def leaveJournal (scope : Nat) (journal : Journal) : Chk Journal := do
     continues := ← journal.continues.mapM clean}
 
 private def leafOrigin (scope : Nat) : Stmt → Origin
-  | .assign _ (.call ..) | .assign _ (.instance ..) | .step .. | .let_ ..
+  | .assign _ (.call ..) | .assign _ (.instance ..) | .step .. | .stepInstance .. | .let_ ..
   | .holdCall .. | .holdCallInstance .. | .release .. | .enter .. => .anonymous scope
   | _ => .ambient
 
