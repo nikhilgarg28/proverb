@@ -162,7 +162,7 @@ type-numeric/match-replace.accept.prvb: core accepts
 type-numeric/match-replace.reject.prvb: P0307
 type-numeric/native-byte-roundtrip.accept.prvb: 1 left out
 type-numeric/no-saturating-shift.accept.prvb: 1 left out
-type-numeric/optional-bound.accept.prvb: 4 left out
+type-numeric/optional-bound.accept.prvb: 3 left out
 type-numeric/permission-field.accept.prvb: 2 left out
 type-numeric/permission-field.reject.prvb: 2 left out
 type-numeric/pointer-identity.accept.prvb: 1 left out

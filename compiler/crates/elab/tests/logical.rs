@@ -6507,3 +6507,37 @@ fn a_guard_checks_proofs_against_its_private_aggregate_copy() {
         elaborate(&source.replace("prove(n.value === 42)", "prove(n.value === 7)"));
     assert!(diagnostics.contains("P0312"), "{diagnostics}");
 }
+
+#[test]
+fn a_bound_equality_checks_its_contract_and_keeps_the_left_shared() {
+    let source = include_str!("partial-eq-dispatch.prvb");
+    let check = |text: &str| {
+        let mut sources = PackageSource::from_example(text);
+        sources
+            .iter_mut()
+            .find(|p| p.name == "std")
+            .unwrap()
+            .standard = true;
+        let resolved = resolve(sources);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+        elaborated.render(&resolved)
+    };
+
+    let wrong = source.replace("self.code == other.code", "self.code != other.code");
+    let diagnostics = check(&wrong);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let overlaps = source.replace(
+        "fn main() -> u32 {",
+        "fn invalid<T: Compare + Copy>(mut a: T, next: T) -> bool { a == { a = next; next } }
+fn main() -> u32 {",
+    );
+    let diagnostics = check(&overlaps);
+    assert!(
+        diagnostics.contains("P0307") && diagnostics.contains("an alias of `a` by `&`"),
+        "{diagnostics}"
+    );
+}

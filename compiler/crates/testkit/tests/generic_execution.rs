@@ -2127,3 +2127,32 @@ fn guards_keep_private_copies_of_generic_and_concrete_aggregates() {
         "../../elab/tests/generic-private-guard-copy.prvb"
     ));
 }
+
+#[test]
+fn bounded_equality_dispatches_to_the_selected_standard_trait() {
+    use proverb_resolve::{PackageSource, resolve};
+
+    let source = include_str!("../../elab/tests/partial-eq-dispatch.prvb");
+    let mut packages = PackageSource::from_example(source);
+    packages
+        .iter_mut()
+        .find(|p| p.name == "std")
+        .unwrap()
+        .standard = true;
+    let resolved = resolve(packages);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
+}

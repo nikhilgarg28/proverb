@@ -249,7 +249,7 @@ struct Fcx<'c, 'r> {
     /// the value with its sign
     literals: Vec<(Span, Ty, Option<u128>, bool)>,
     /// Compare the inferred receiver once all numeric defaults and later uses are known.
-    comparisons: Vec<(Span, Ty)>,
+    comparisons: Vec<(u32, Span, Ty)>,
     /// negations to hold to signed types
     negations: Vec<(Span, Ty)>,
     /// the expression about to be checked is the function's result: the
@@ -978,9 +978,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         let mut implementations = Vec::new();
-        for (span, ty) in std::mem::take(&mut self.comparisons) {
+        for (node, span, ty) in std::mem::take(&mut self.comparisons) {
             let op = &self.text[span.start as usize..span.end as usize];
             let ordered = !matches!(op, "==" | "!=");
+            if self.cx.locals
+                && !ordered
+                && let Some(member) = self.bounded_eq_member(ty)
+            {
+                self.calls.push((node, member, vec![ty]));
+                continue;
+            }
             let mut selected = Vec::new();
             if self.comparable(ty, ordered, &mut selected) {
                 retain_implementations(&mut implementations, selected);
@@ -4135,6 +4142,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    fn bounded_eq_member(&mut self, ty: Ty) -> Option<FnId> {
+        if !matches!(self.kind(ty), Kind::Param(_) | Kind::Associated(..)) {
+            return None;
+        }
+        let world = &self.cx.reader.resolved.world;
+        self.bound_methods(ty, "eq")
+            .into_iter()
+            .find(|(id, bound)| {
+                bound.arguments.is_empty()
+                    && world.is_std_item(bound.interface, "cmp", "PartialEq")
+                    && self.cx.sigs.fns[id.0 as usize].generics.len() == 1
+            })
+            .map(|(id, _)| id)
+    }
+
     fn no_operator(&mut self, op: &str, span: Span, t: Ty, what: &str) {
         let shown = self.show(t);
         let mut d = Diagnostic::new(
@@ -4206,7 +4228,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     why: self.why(l.span(), Reason::Said("the other operand")),
                 };
                 self.check(r, Some(&exp));
-                self.comparisons.push((span, lt));
+                self.comparisons.push((n.index(), span, lt));
                 self.bool()
             }
             "===" | "!==" | "==>" | "<==>" => {

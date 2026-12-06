@@ -1204,3 +1204,14 @@ guards leave the original payload live. Aggregate recovery adds a
 discriminant test. The checker can verify a proof inside the guard after
 a whole aggregate assignment. Proving the same exact aggregate value in
 the selected body still needs the guard's path-specific facts.
+
+Equality and disequality on a type parameter or associated type with
+PartialEq evidence now retain the standard member's declaration identity
+and lower to an ordinary checked Core member call. Inherited evidence
+works for dispatch. Both operands are shared borrows, including storage
+for a temporary right operand, and a right-side write to the left place
+rejects. The focused package fixture uses a checked comparison contract
+that compares one field of a linear record. Generic callers can prove the
+exported contract and later consume both operands. The fixture supplies
+a small replacement for std::cmp. The full standard library still
+requires logical model equivalence and the associated Model result.

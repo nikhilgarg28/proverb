@@ -1375,17 +1375,30 @@ impl<'a> Lw<'a> {
         if let Some(parent) = self.aliases.iter_mut().find(|a| a.core == root(&place)) {
             parent.temporary = false;
         }
+        self.prepare_place_hold(&place, mode, inner.span())?;
+        self.emit_place_hold(
+            core,
+            place,
+            mode,
+            name_tok.text(self.text),
+            inner,
+            init.span(),
+        );
+        Ok(())
+    }
+
+    fn prepare_place_hold(&mut self, place: &Place, mode: Mode, at: Span) -> R<()> {
         let kind = if mode == Mode::Mut {
             Use::Change
         } else {
             Use::Read
         };
-        self.check_use(&place, kind, inner.span())?;
-        match &place {
+        self.check_use(place, kind, at)?;
+        match place {
             // the hold borrows the place as a whole, as passing it would
             Place::Loc(x) => {
                 let x = x.clone();
-                self.whole(&x, inner.span())?;
+                self.whole(&x, at)?;
             }
             // The place is opened first, so that its other fields can be
             // used while the hold lasts: opening it then would use it as a
@@ -1394,11 +1407,7 @@ impl<'a> Lw<'a> {
                 let x = x.clone();
                 if let Some(from) = self.opened.get(&x).and_then(|m| m.get(f)) {
                     let shown = format!("{}.{f}", self.source_name(&x));
-                    return Err(Box::new(crate::codes::used_moved(
-                        &shown,
-                        inner.span(),
-                        *from,
-                    )));
+                    return Err(Box::new(crate::codes::used_moved(&shown, at, *from)));
                 }
                 let whole = Place::Loc(x.clone());
                 let held = self.held_by_shared(&whole).is_some()
@@ -1413,21 +1422,9 @@ impl<'a> Lw<'a> {
             Place::Elem(..) | Place::Range(..) => {}
             Place::Stat(_) if mode == Mode::Shr => {}
             Place::Stat(_) => {
-                return Err(ny(
-                    inner.span(),
-                    "a literal is immutable",
-                    "a mutable alias of text",
-                ));
+                return Err(ny(at, "a literal is immutable", "a mutable alias of text"));
             }
         }
-        self.emit_place_hold(
-            core,
-            place,
-            mode,
-            name_tok.text(self.text),
-            inner,
-            init.span(),
-        );
         Ok(())
     }
 
@@ -2632,6 +2629,14 @@ impl<'a> Lw<'a> {
             self.emit_conditional(a, then, els, true, e.span())?;
             return Ok(RVal::Use(Operand::Move(Place::Loc(t))));
         }
+        if matches!(op.as_str(), "==" | "!=")
+            && let Some(call) = self.body.calls.get(&e.index())
+        {
+            self.check_std_source(call.function, e.span())?;
+            let target = self.call_target(call, e.span())?;
+            let permissions = self.lifetime_arguments(call.function, e)?;
+            return self.equality_call(e, l, r, target, permissions, op == "!=");
+        }
         let ty = self.ty_of(l)?;
         if !matches!(self.tys.kind(ty), Kind::Int(_) | Kind::Bool | Kind::Char) {
             return Err(ny(
@@ -2696,6 +2701,68 @@ impl<'a> Lw<'a> {
             }
             _ => return Err(ny(e.span(), "here", &format!("the operator `{op}`"))),
         })
+    }
+
+    fn equality_call(
+        &mut self,
+        expression: Node<'a>,
+        left: Node<'a>,
+        right: Node<'a>,
+        target: proverb_core::CallTarget,
+        permissions: Vec<proverb_core::LArg>,
+        negate: bool,
+    ) -> R<RVal> {
+        let mut lhs = self.comparison_place(left)?;
+        // The left place is already borrowed while the right operand
+        // evaluates. Simple place arguments can share just the call's holds.
+        let hold = if self.is_place(left) && (!self.is_place(right) || operand_effects(right)) {
+            self.prepare_place_hold(&lhs, Mode::Shr, left.span())?;
+            let name = self.fresh_name();
+            self.emit_place_hold(
+                name.clone(),
+                lhs,
+                Mode::Shr,
+                left.text(self.text),
+                left,
+                left.span(),
+            );
+            lhs = Place::Loc(name);
+            Some(self.aliases.len() - 1)
+        } else {
+            None
+        };
+        let rhs = self.comparison_place(right)?;
+        let call = RVal::Instance(
+            target,
+            vec![Arg::Shr(lhs), Arg::Shr(rhs)],
+            permissions,
+            vec![],
+        );
+        if hold.is_none() && !negate {
+            return Ok(call);
+        }
+        let result = Place::Loc(self.temp(CTy::Bool));
+        self.emit(Stmt::Assign(result.clone(), call));
+        if let Some(index) = hold {
+            self.release_alias(index, expression.span(), false)?;
+            self.aliases.remove(index);
+        }
+        let result = Operand::Move(result);
+        Ok(RVal::Use(if negate {
+            self.not(result, expression.span())?
+        } else {
+            result
+        }))
+    }
+
+    fn comparison_place(&mut self, operand: Node<'a>) -> R<Place> {
+        if self.is_place(operand) {
+            return self.borrowed_argument_place(operand, Mode::Shr);
+        }
+        let ty = self.core_ty(self.ty_of(operand)?, operand.span())?;
+        let place = Place::Loc(self.temp(ty));
+        self.compute_into(operand, place.clone())?;
+        Ok(place)
     }
 
     fn args(&mut self, call: Node<'a>, f: &FnSig) -> R<Vec<Arg>> {
