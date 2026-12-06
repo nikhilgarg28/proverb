@@ -329,6 +329,7 @@ const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS
   --backend c|cranelift         select code generation for the test runner
 \
   --dev-linker system|auto      use the development linker when supported
+\
   --timings-json PATH           write a machine-readable timing report
 \
   --release                     use the release profile
@@ -390,7 +391,7 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
                 build.extend([arg.clone(), backend.clone()]);
             }
             "--bin" | "--manifest-path" | "--cfg" | "--profile" | "--features" | "--dev-linker"
-            | "-p" | "--package" => {
+            | "--timings-json" | "-p" | "--package" => {
                 build.push(arg.clone());
                 build.push(
                     args.next()

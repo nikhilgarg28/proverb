@@ -2285,9 +2285,29 @@ fn test_only_edits_preserve_production_and_list_still_checks_proofs() {
         format!("fn ordinary() {{}}\n#[test] fn a() {{ {body} }}\n#[test] fn b() {{}}")
     };
     w.write("src/lib.prvb", source("ordinary();"));
-    let args = ["test", "--timings", "b", "--", "--list", "--exact"];
+    let args = [
+        "test",
+        "--timings",
+        "--timings-json",
+        "test-timings.json",
+        "b",
+        "--",
+        "--list",
+        "--exact",
+    ];
     let cold = success(w.run(&args));
     assert_eq!(cold.stdout, b"b: test\n");
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(w.0.join("test-timings.json")).unwrap()).unwrap();
+    assert_eq!(report["command"], "test");
+    assert_eq!(report["success"], true);
+    let overwrite = w.run(&["test", "--timings-json", "src/lib.prvb", "--", "--list"]);
+    assert!(!overwrite.status.success(), "{}", text(&overwrite));
+    assert!(text(&overwrite).contains("would overwrite an input"));
+    assert_eq!(
+        fs::read_to_string(w.0.join("src/lib.prvb")).unwrap(),
+        source("ordinary();")
+    );
 
     w.write("src/lib.prvb", source("let x = 7u32; ordinary();"));
     let changed = success(w.run(&args));
