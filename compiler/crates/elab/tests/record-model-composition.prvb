@@ -1,0 +1,23 @@
+use std::logical::{Model, ModelOf};
+struct Light { lit: bool, mode: u8 }
+struct Status { lamp: Light, count: u32 }
+struct Wrapped<T> { value: T }
+impl Model for Light { type M = bool; logic fn model(s: Snap<Self>) -> M { s.lit } }
+logic fn observe(p: ModelOf<Status>) -> bool { p.lamp }
+logic fn observe_generic(p: ModelOf<Wrapped<Status>>) -> bool { p.value.lamp }
+fn keep(input: Status, other: Status) -> (output: Status)
+    gives(@(observe(input) === observe(output)),
+          @(model!(output).lamp === <Light as Model>::model(snap!(input.lamp))),
+          @(model!(output).count === input.count),
+          @(snap!(output).lamp.mode === snap!(input).lamp.mode)) {
+    other;
+    input
+}
+fn main() -> u32 {
+    let actual = keep(Status { lamp: Light { lit: true, mode: 255u8 }, count: 42 },
+                      Status { lamp: Light { lit: false, mode: 0u8 }, count: 0 });
+    let answer = actual.count;
+    let wrapped = Wrapped { value: actual };
+    let proof = prove(observe_generic(wrapped) === observe_generic(wrapped));
+    answer
+}

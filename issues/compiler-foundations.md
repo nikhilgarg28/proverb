@@ -1638,3 +1638,11 @@ implementations can use the alias for a bound's associated type. A proof
 cannot substitute the raw snapshot type or compose an aggregate model out of
 raw fields that have declared models. Public capture of abstract runtime
 places and structural composition still need implementation.
+
+Concrete structural record models now compose the selected model of each
+field. A model field reads the field's public logical type, while a runtime
+field path selects the actual place before capturing it. The fixture checks
+a nested record, a concrete instance of a generic wrapper, and the original
+bounded integer field under `snap!`. The checker rejects a different return
+and a field typed as its raw snapshot. Structural enum composition and
+record composition over abstract runtime carriers remain open.

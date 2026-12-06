@@ -2,6 +2,22 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn structural_records_compose_their_fields_declared_models() {
+    let source = include_str!("record-model-composition.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace("    other;\n    input", "    input;\n    other");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let raw = source.replace("-> bool { p.lamp }", "-> Snap<Light> { p.lamp }");
+    let (_, diagnostics) = elaborate(&raw);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+
+#[test]
 fn model_of_a_bound_parameter_uses_its_associated_type() {
     let source = include_str!("model-bound-alias.prvb");
     let (checked, diagnostics) = elaborate(source);
@@ -106,10 +122,13 @@ fn captures_select_the_declared_model_and_keep_the_raw_snapshot() {
 
     let no_snapshot = source.replace("snap!(output).blink", "model!(output).blink");
     let (_, diagnostics) = elaborate(&no_snapshot);
-    assert!(diagnostics.contains("P0300"), "{diagnostics}");
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("model!(output).blink"),
+        "{diagnostics}"
+    );
 
     let composite = format!(
-        "{source}\nstruct Wrapped {{ inner: Light }}\n\
+        "{source}\nenum Wrapped {{ Inner(Light), Empty }}\n\
          fn observe_wrapped(x: Wrapped) {{ prove(model!(x) === model!(x)); }}"
     );
     let (_, diagnostics) = elaborate(&composite);

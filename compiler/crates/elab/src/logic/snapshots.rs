@@ -544,7 +544,7 @@ impl Context<'_> {
         };
         if let Some(place) = place
             && let Ok(SnapshotSource::Runtime(receiver)) = self.snapshot_source(place)
-            && (explicit_snapshot || self.traits.has_declared_model(&receiver))
+            && (explicit_snapshot || self.uses_declared_model(&receiver))
             && let Some(ty) = self.traits.snapshot_receiver_type(&receiver)
         {
             let paths = match &ty {
@@ -610,13 +610,47 @@ impl Context<'_> {
                 ));
             }
             if self.structural_components_use_declared_models(&receiver) {
-                return Err(unsupported(
-                    place,
-                    "a structural model with a custom component model",
-                ));
+                let shape = self.source_model_shape(&receiver, place, None)?;
+                return self.read_model_shape(&shape, place, raw);
             }
         }
         Ok(raw)
+    }
+
+    fn read_model_shape(
+        &mut self,
+        shape: &model_values::ModelShape,
+        at: Node<'_>,
+        raw: Term,
+    ) -> Result<Term> {
+        use model_values::ModelConversion;
+        match &shape.conversion {
+            ModelConversion::Identity => Ok(raw),
+            ModelConversion::Declared(receiver, convert) => Ok(app(
+                convert.clone(),
+                self.snapshot_of_runtime_value(at, receiver, raw)?,
+            )),
+            ModelConversion::Record(record) => {
+                let mut fields = Vec::with_capacity(record.fields.len());
+                for (index, field) in record.fields.iter().enumerate() {
+                    let value = runtime_model::project(
+                        &record.raw_types,
+                        &record.tail_type,
+                        raw.clone(),
+                        index,
+                    )
+                    .map_err(|_| unsupported(at, "this structural model field"))?;
+                    fields.push(self.read_model_shape(field, at, value)?);
+                }
+                runtime_model::product_value(
+                    &record.types(),
+                    record.tail_type.clone(),
+                    &fields,
+                    record.tail_value.clone(),
+                )
+                .map_err(|_| unsupported(at, "this structural model value"))
+            }
+        }
     }
 
     pub(super) fn snapshot_read(&mut self, at: Node<'_>) -> Result<Term> {

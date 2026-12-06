@@ -484,7 +484,42 @@ private def modelBoundTests : List Test := [
   {name := "a model bound cannot assume its model is the snapshot type", rule := "types.logical.model",
    prog := modelBoundProjection true,accept := false}]
 
-def tests : List Test := modelBoundTests ++ genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ customCaptureTests ++ [
+private def composedRecordModel (rawField : Bool) (leading := 0) : Except String Program := do
+  let bool := c "Bool"
+  let nat := c "Nat"
+  let (lightTail,_) := RuntimeModel.marker {name := "Light"}
+  let rawLight := RuntimeModel.productType [bool,bool] lightTail
+  let bulb ← RuntimeModel.project [bool,bool] lightTail (.bound 0) 0
+  let view : ProofKernel.Definition := {
+    name := "light_view",type := .pi rawLight bool,value := .lam rawLight bulb,opaqueBody := true}
+  let (tail,mark) := RuntimeModel.marker {name := "Wrap"}
+  let preceding := List.replicate leading nat
+  let rawFields := preceding ++ [rawLight,nat]
+  let publicFields := preceding ++ [bool,nat]
+  let raw := RuntimeModel.productType rawFields tail
+  let result := RuntimeModel.productType publicFields tail
+  let fields ← (List.range rawFields.length).mapM fun index => do
+    let value ← RuntimeModel.project rawFields tail (.bound 0) index
+    return if index == leading && !rawField then app (c view.name) value else value
+  let model ← RuntimeModel.productValue publicFields tail fields mark
+  let composed : ProofKernel.Definition := {
+    name := "wrap_model",type := .pi raw result,value := .lam raw model,opaqueBody := true}
+  return {fns := [main],logicalDefinitions := [view,composed]}
+
+def generatedComposedRecordModel (seed : Nat) : Program × Bool :=
+  let rawField := seed % 2 == 1
+  match composedRecordModel rawField (seed / 2 % 7) with
+  | .ok program => (program, !rawField)
+  | .error message => (panic! message, true)
+
+private def composedRecordTests : List Test :=
+  [("a structural record composes its field's declared model",false),
+   ("a structural record cannot substitute a raw field for its declared model",true)].map fun (name,fault) =>
+    let prog := (composedRecordModel fault).toOption.getD {}
+    {name,rule := "types.logical.model.structural",prog,accept := !fault,
+     run := if fault then none else some (.returned "42")}
+
+def tests : List Test := composedRecordTests ++ modelBoundTests ++ genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ customCaptureTests ++ [
   {name := "logical equivalence may relate distinct values",rule := "logic.eq.equiv",
     accept := true,prog := coarseRelation false,run := some (.returned "42")},
   {name := "logical equivalence cannot substitute for identity",rule := "logic.eq.equiv",

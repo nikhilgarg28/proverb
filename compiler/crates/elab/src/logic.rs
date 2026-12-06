@@ -842,17 +842,11 @@ impl<'a> Context<'a> {
                 return Ok(carrier);
             }
             if self.structural_components_use_declared_models(&receiver) {
-                return Err(unsupported(
-                    *argument,
-                    "a structural model with a custom component model",
-                ));
+                return Ok(self.source_model_shape(&receiver, *argument, None)?.ty);
             }
-            return self.model(&receiver).ok_or_else(|| {
-                unsupported(
-                    *argument,
-                    "this runtime model type outside its represented model context",
-                )
-            });
+            return self
+                .model(&receiver)
+                .ok_or_else(|| unsupported(*argument, "this model type's logical representation"));
         }
         if let Some(value) = self.logical_variant(n, &[])? {
             return Ok(value);
@@ -3141,7 +3135,7 @@ fn postcondition(
                 matches!(place.kind(), K::PathExpr | K::FieldExpr)
                     && cx
                         .declared_model_receiver(place)
-                        .is_some_and(|receiver| cx.traits.has_declared_model(&receiver))
+                        .is_some_and(|receiver| cx.uses_declared_model(&receiver))
             })
         });
     if snapshot_body.is_some() || reads_custom_model {

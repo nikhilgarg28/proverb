@@ -2334,6 +2334,23 @@ impl Traits {
                 _ => {}
             }
         }
+        fn model_refs(
+            shape: &model_values::ModelShape,
+            names: &std::collections::HashMap<&str, u32>,
+            out: &mut BTreeSet<u32>,
+        ) {
+            use model_values::ModelConversion;
+            refs(&shape.ty, names, out);
+            match &shape.conversion {
+                ModelConversion::Identity => {}
+                ModelConversion::Declared(_, term) => refs(term, names, out),
+                ModelConversion::Record(record) => {
+                    for field in &record.fields {
+                        model_refs(field, names, out);
+                    }
+                }
+            }
+        }
         fn walk(
             cx: &mut Context<'_>,
             n: Node<'_>,
@@ -2348,11 +2365,15 @@ impl Traits {
             }
             let in_proof =
                 in_proof || matches!(n.kind(), K::ProofType | K::ProveExpr | K::RewriteStmt);
-            if in_proof
-                && let Some(receiver) = cx.declared_model_receiver(n)
-                && let Ok(Some(model)) = cx.traits.declared_model_member(cx, &receiver, "model", n)
-            {
-                refs(&model, names, out);
+            if in_proof && let Some(receiver) = cx.declared_model_receiver(n) {
+                if let Ok(Some(model)) = cx.traits.declared_model_member(cx, &receiver, "model", n)
+                {
+                    refs(&model, names, out);
+                } else if cx.structural_components_use_declared_models(&receiver)
+                    && let Ok(shape) = cx.source_model_shape(&receiver, n, None)
+                {
+                    model_refs(&shape, names, out);
+                }
             }
             for child in n.children().filter(|n| !n.is_token()) {
                 walk(
