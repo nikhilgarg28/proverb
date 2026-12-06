@@ -1,6 +1,6 @@
 # RFC 0012: Incremental native development linking
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/incremental-dev-linker.md
 - **Supersedes:** none
 
@@ -30,13 +30,15 @@ The slab manages file space with stable page numbers, fixed-size slots per page,
 
 A retained range must equal what the inputs and all declared transformations require at the new placement. Track source and target locations, bindings, ABI, relocation kind, addend, generated tables and other layout dependencies. A reverse index identifies referrers to repair from the original objects. Compute bytes again when dependencies change and skip writes when the result agrees. Disable optional relaxation initially. Reject unsupported mandatory transformations. Allocate shared stable entry slots for cross-module calls and escaping addresses. Grow the entry arena by chunks and check branch reach. Data references use stable storage or explicit repair.
 
+The verifier independently reconstructs definition selection and reference coverage from original objects, including generated entries. Test an omitted reverse edge in a sidecar with valid recomputed checksums. A supported mode must validate its reuse dependencies before publication; full image verification also runs in CI.
+
 Each backend owns its loader structures, symbols, debug information, unwind tables, init arrays, TLS and dynamic fixups. A requested mode is either fully supported or uses the platform linker with the original inputs. Avoid cross-module pooling in v1. Validate format-specific permissions, alignment, signing and branch limits.
 
-Publish immutable generation-named executables and a generation-bound versioned sidecar. Include input digests, lineage, toolchain/configuration, extents, allocation and symbol maps, reverse references, and integrity checks. Validate bounds, overlap, slot ownership and fingerprints before trusting reused state. Clone to a private file using the platform clone primitive or ordinary copy. Under a per-output lock publish an atomic manifest for a completed generation. Old processes retain their image. Deferred sidecar publication identifies its writer and generation; wait for an active writer, rebuild on abandonment. Missing or corrupt state permits a clean link. Unsynced caches after restart or a boot change require validation or reconstruction. Cleanup runs off the launch path.
+Publish immutable generation-named executables and a generation-bound versioned sidecar. Include input digests, lineage, toolchain/configuration, extents, allocation and symbol maps, reverse references, and integrity checks. Validate bounds, overlap, slot ownership and fingerprints before trusting reused state. Clone to a private file using the platform clone primitive or ordinary copy. Under a per-output lock publish an atomic manifest for a completed generation. Old processes retain their image. Deferred sidecar publication identifies its writer and generation; wait for an active writer, rebuild on abandonment. Missing or corrupt state permits a clean link. Unsynced caches after restart or a boot change require validation or reconstruction. Pin a generation before launch or opening it for debugging. Cleanup honors those pins. An explicit build -o path receives the finished standalone executable by atomic replacement where supported, and an unsuccessful publication preserves the previous output. Test direct launch of that path alongside concurrent cleanup. Cleanup runs off the launch path.
 
 ### Selection and measurement
 
-Keep system linking as the default during rollout. A development-only auto policy chooses a warm incremental link, a clean link that seeds state, or a platform link. Select by supported features, measured copy or clone cost, size of edits and referrer set, recent clean timings and image fragmentation. Include hysteresis and record the reason, including every unsupported input. Reuse an executable with identical inputs only after current verification succeeds. Cache lineages by roots, target/profile and link options, and update them lazily with bounded retention.
+Keep system linking as the default during rollout. A development-only auto policy chooses a warm incremental link, a clean link that seeds state, or a platform link. Fingerprint the complete ordered link command and resolved host inputs, including CRT, runner, libraries and archive selection, linker scripts, tool identity, search paths and sysroot. Refuse executable reuse when these dependencies cannot be established. Replacing a host input with unchanged Proverb objects must invalidate the image. Select by supported features, measured copy or clone cost, size of edits and referrer set, recent clean timings and image fragmentation. Include hysteresis and record the reason, including every unsupported input. Reuse an executable with identical inputs only after current verification succeeds. Cache lineages by roots, target/profile and link options, and update them lazily with bounded retention.
 
 ## Rules
 
