@@ -375,10 +375,10 @@ def profile(args, work):
           "kernel": platform.release(),
           "cpu_count": len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count(),
           "cc": subprocess.check_output(["cc", "--version"], text=True).splitlines()[0],
-          "linker_versions": {name: subprocess.check_output(
-              [path, "-v" if name == "apple-ld" else "--version"], stderr=subprocess.STDOUT, text=True
-          ).splitlines()[0]
-                              for name, path in competitors.items()},
+          "linker_versions": {name: subprocess.run(
+              [path, "-v" if name == "apple-ld" else "--version"], stdout=subprocess.PIPE,
+              stderr=subprocess.STDOUT, text=True, check=name != "apple-ld"
+          ).stdout.splitlines()[0] for name, path in competitors.items()},
           "samples": args.samples, "phase_samples": args.phase_samples,
           "input_objects": len(edited), "edited_objects": 2, "content_addressed": bool(cache_flags),
           "input_bytes": sum(path.stat().st_size for path in edited),
