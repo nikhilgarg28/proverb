@@ -372,6 +372,10 @@ def profile(args, work):
         wild_qualification = {"clean_target_ms": wild, "edit_target_ms": wild / 2,
                               "clean_meets_target": link_ms["proverb-clean"] <= wild,
                               "edit_meets_target": link_ms["proverb-edit"] <= wild / 2}
+    apple_speedup = None
+    if "apple-ld" in link_ms:
+        apple_speedup = {mode.removeprefix("proverb-"): link_ms["apple-ld"] / link_ms[mode]
+                        for mode in ("proverb-clean", "proverb-seed", "proverb-edit", "proverb-noop")}
     print(json.dumps({**workload,
           "kernel": platform.release(),
           "cpu_count": len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count(),
@@ -385,6 +389,7 @@ def profile(args, work):
           "input_bytes": sum(path.stat().st_size for path in edited),
           "fresh_link_ms": link_ms, "qualification": qualification,
           "wild_qualification": wild_qualification,
+          "speedup_vs_apple_ld": apple_speedup,
           "exec_to_exit_ms": {k: statistics.median(v) for k, v in launch.items()},
           "executable_bytes": sizes, "phases_ms": phases, "publication": publication,
           "module_reuse": reuse, "overlay_replay": overlay}, indent=2))

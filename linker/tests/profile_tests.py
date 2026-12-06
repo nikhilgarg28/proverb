@@ -54,6 +54,7 @@ def run(args):
          lambda i: f"assert(counter.value() < {i + 1}u32);"),
     ]
     policies = ("auto", "system") if args.compare_system else ("auto",)
+    reports = []
     for package, test_name, marker, edited in cases:
         results = {policy: {mode: [] for mode in ("cold", "no_edit", "test_edit", "focused")}
                    for policy in policies}
@@ -75,7 +76,8 @@ def run(args):
                     measurements["test_edit"].append(sample(args.proverb, manifest, policy, backend=args.backend))
                     measurements["focused"].append(sample(args.proverb, manifest, policy, [test_name], args.backend))
         for policy, measurements in results.items():
-            report(package, policy, measurements, args.samples)
+            reports.append(report(package, policy, measurements, args.samples))
+    print(json.dumps(reports, indent=2))
 
 
 def report(package, policy, measurements, count):
@@ -91,9 +93,13 @@ def report(package, policy, measurements, count):
             key: statistics.median(sizes[key] for _, _, sizes in samples)
             for key in samples[0][2]
         }
-    print(json.dumps({"package": package.name, "linker_policy": policy, "runs": count,
-                      "link_outcomes": outcomes, "median_ms": medians,
-                      "median_cache_bytes": storage}, indent=2))
+    fallback = sum(n for counts in outcomes.values() for label, n in counts.items()
+                   if label.startswith("system fallback:"))
+    attempted = fallback + sum(counts["native"] for counts in outcomes.values())
+    return {"package": package.name, "linker_policy": policy, "runs": count,
+            "native_attempts": attempted, "system_fallbacks": fallback,
+            "fallback_rate": fallback / attempted if attempted else None,
+            "link_outcomes": outcomes, "median_ms": medians, "median_cache_bytes": storage}
 
 
 if __name__ == "__main__":

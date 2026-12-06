@@ -1077,6 +1077,7 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
         delta,
         audit,
     } = request;
+    let mut profile = Profile(stats.then(Instant::now));
     if delta.is_some() && !content_addressed {
         return Err("object deltas require content-addressed build inputs".into());
     }
@@ -1119,11 +1120,13 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new(".")),
     )?;
+    profile.mark("request");
     if !audit
         && let Some((cache, key)) = cache.zip(receipt.as_ref())
         && let Some((source, digest)) = cache.historical_image(key)
         && let Some((publication, size)) = publish::restore_image(&mut pending, source, digest)?
     {
+        profile.mark("exact_lookup_and_restore");
         if stats {
             eprintln!("reused target executable");
             if content_addressed {
@@ -1131,8 +1134,11 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
             }
             report_publication(&publication, size);
         }
-        return commit_output(pending, output);
+        commit_output(pending, output)?;
+        profile.mark("publish_output");
+        return Ok(());
     }
+    profile.mark("exact_lookup_and_restore");
     let macho_cache = cache.filter(|_| target == "aarch64-apple-darwin");
     let replay_cache = macho_cache.filter(|_| content_addressed && !audit);
     let base = if replay_cache.is_some() || delta.is_some() {
@@ -1141,15 +1147,18 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
         None
     };
     let base_id = base.as_deref().map(publish::image_digest);
+    profile.mark("predecessor_read_and_digest");
     let mut streamed = delta
         .and_then(|sections| delta::read(base.as_deref().zip(base_id.as_ref()), &ids, sections))
         .unwrap_or_default();
+    profile.mark("delta");
     let replay = if let Some((cache, (base, digest))) = replay_cache.zip(base.zip(base_id.as_ref()))
     {
         replay_macho(cache, &request, base, digest, &ids, &streamed)?
     } else {
         None
     };
+    profile.mark("replay_and_resign");
     let (image, replay_recipe) = if let Some((image, recipe, edited)) = replay {
         if stats {
             eprintln!(
@@ -1180,6 +1189,7 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
                 None => load_inputs()?,
             }
         };
+        profile.mark("objects");
         let built = if macho_cache.is_some() {
             macho_image::link_image(&inputs, entry, true)
         } else {
@@ -1190,6 +1200,7 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
             Err(error) if error.is::<std::io::Error>() => return Err(error),
             Err(error) => return Err(Box::new(Unsupported(error.to_string()))),
         };
+        profile.mark("link_and_audit");
         let recipe = recipe.and_then(|recipe| match recipe.save(macho_cache?.directory()) {
             Ok(recipe) => Some(recipe),
             Err(error) => {
@@ -1200,9 +1211,11 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
         if stats {
             eprintln!("linked target executable");
         }
+        profile.mark("replay_recipe");
         (image, recipe)
     };
     let publication = publish::write_image(&mut pending, previous, &image)?;
+    profile.mark("image_write");
     if let Some((cache, key)) = cache.zip(receipt.as_ref()) {
         let digest = publish::image_digest(&image);
         let overlay = replay_recipe.and_then(|recipe| {
@@ -1228,7 +1241,10 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
     if stats {
         report_publication(&publication, image.len());
     }
-    commit_output(pending, output)
+    profile.mark("cache_generation");
+    commit_output(pending, output)?;
+    profile.mark("publish_output");
+    Ok(())
 }
 
 fn commit_output(tmp: tempfile::NamedTempFile, out: &Path) -> Result<()> {
