@@ -793,18 +793,48 @@ pub(crate) fn cranelift_objects(
         };
         let entry = entry.filter(|e| functions.contains(&e.function()));
         let mut key = context.clone();
-        encode(&mut key, &(module, module_id, entry.map(|e| e.function())));
-        for id in part.referenced_functions(program).difference(&functions) {
-            encode(&mut key, id);
+        let imports = part.referenced_functions(program);
+        // Cranelift declares this ordered subset consecutively. Dev objects
+        // use stable symbol names, so unrelated global ordinals are invisible.
+        // Release and private C wrappers still embed program function IDs.
+        let stable = !native.optimize && module_id.is_some();
+        let ranks: BTreeMap<_, _> = functions
+            .union(&imports)
+            .enumerate()
+            .map(|(rank, &id)| (id, if stable { rank } else { id }))
+            .collect();
+        encode(
+            &mut key,
+            &(
+                module_id,
+                (!stable).then_some(module),
+                entry.map(|e| ranks[&e.function()]),
+            ),
+        );
+        encode(&mut key, &(ranks.len(), functions.len()));
+        for id in imports.difference(&functions) {
+            encode(&mut key, &ranks[id]);
             key.update(signatures[*id].as_bytes());
         }
         for &id in &functions {
+            let body = &program.functions[id];
+            let mut normalized;
+            let body = if stable && !imports.is_empty() {
+                normalized = body.clone();
+                normalized.remap_functions(|callee| ranks[&callee]);
+                &normalized
+            } else {
+                body
+            };
+            let c_wrapper =
+                (body.body.is_some() && body.linkage == proverb_erase::Linkage::C).then_some(id);
             encode(
                 &mut key,
                 &(
-                    id,
-                    &program.functions[id],
-                    program.functions[id].body.is_none() && prepared.called().contains(&id),
+                    ranks[&id],
+                    c_wrapper,
+                    body,
+                    body.body.is_none() && prepared.called().contains(&id),
                 ),
             );
         }

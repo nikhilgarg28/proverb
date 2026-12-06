@@ -2004,6 +2004,12 @@ fn native_objects_observe_only_referenced_function_signatures() {
         "fn helper(x: u32) -> u32 { x } pub fn value(x: u32) -> u32 { helper(x) }",
     );
     assert_reuse(&build(), "native-object", 1, 2);
+    // A sibling insertion shifts both defined and imported numeric IDs.
+    w.write(
+        "src/left.prvb",
+        "fn earlier() {} fn helper(x: u32) -> u32 { x } pub fn value(x: u32) -> u32 { helper(x) }",
+    );
+    assert_reuse(&build(), "native-object", 2, 1);
 }
 
 #[test]
