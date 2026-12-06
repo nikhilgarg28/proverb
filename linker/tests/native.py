@@ -195,6 +195,52 @@ pv_dev_61:
         assert old.returncode == 41
 
 
+def insert_compiler_module(compiler, linker, work):
+    # Fresh checkouts have distinct paths and the second package inserts a
+    # module before both original ones. Use the actual compiler's cached ELF.
+    def compile_parts(root, modules):
+        src = root / "src"
+        src.mkdir(parents=True)
+        manifest = root / "Proverb.toml"
+        manifest.write_text('[package]\nname = "identity"\n')
+        for name in modules:
+            (src / f"{name}.prvb").write_text(f"pub fn value() -> u32 {{ {len(name)}u32 }}\n")
+        declarations = " ".join(f"mod {name};" for name in modules)
+        expression = " + ".join(f"{name}::value()" for name in modules)
+        (src / "main.prvb").write_text(f"{declarations} fn main() -> u32 {{ {expression} }}\n")
+        run(compiler, "build", "--manifest-path", manifest, "-o", root / "hosted")
+        result = {}
+        for obj in root.glob("target/proverb-cache/v1/*/module-objects/*.o"):
+            definitions = subprocess.check_output(["nm", "--defined-only", obj], text=True).split()
+            for name in modules:
+                symbol = "pv_dev_" + f"identity::{name}::value".encode().hex()
+                if symbol in definitions:
+                    result[name] = (obj, symbol)
+        assert set(result) == set(modules)
+        return result
+
+    old = compile_parts(work / "identity-old", ["beta", "gamma"])
+    new = compile_parts(work / "identity-new", ["alpha", "beta", "gamma"])
+    entry = work / "identity.s"
+    entry.write_text(".globl _start\n_start: call " + old["beta"][1] +
+                     "\nmov %eax,%ebx\ncall " + old["gamma"][1] +
+                     "\nlea (%rbx,%rax),%edi\nmov $60,%eax\nsyscall\n")
+    obj = entry.with_suffix(".o")
+    run("as", "-o", obj, entry)
+    cache = work / "identity-cache"
+    image = work / "identity-image"
+    def link(parts):
+        objects = [obj, *(parts[name][0] for name in sorted(parts))]
+        result = run(linker, "--cache-dir", cache, "--stats", "--audit", "--previous", image,
+                     "-o", image, *objects, capture_output=True)
+        run(linker, "--cache-dir", cache, "--check-image", image, *objects)
+        assert subprocess.run([image]).returncode == 9
+        return result.stderr
+    link(old)
+    stats = link(new)
+    assert b"reused 3 of 4" in stats, stats
+
+
 def grow_earlier_module(linker, work):
     directory = work / "placement"
     directory.mkdir()
@@ -219,7 +265,7 @@ def grow_earlier_module(linker, work):
     link(16)
     assert b"reused 2 of 3" in link(8192)
     # Losing generation metadata discards only the placement optimization.
-    for metadata in cache.glob("placement-v1-*"):
+    for metadata in cache.glob("placement-v2-*"):
         metadata.write_bytes(b"interrupted write")
     link(8192)
 
@@ -295,6 +341,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         check(args.compiler, str(Path(args.linker).resolve()), Path(directory))
         audit_stub_generations(args.linker, Path(directory))
+        insert_compiler_module(args.compiler, args.linker, Path(directory))
         grow_earlier_module(args.linker, Path(directory))
         fanout(args.linker, Path(directory), data=False)
         fanout(args.linker, Path(directory), data=True)

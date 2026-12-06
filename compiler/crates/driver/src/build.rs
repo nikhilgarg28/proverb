@@ -653,13 +653,19 @@ pub(crate) fn cranelift_objects(
         .map_err(|e| backend_error(format!("creating native code generation workers: {e}")))?;
     let emit = |(module, functions): (usize, BTreeSet<usize>)| -> Result<_> {
         let mut timings = Timings::new();
+        let module_id = if module == GENERATED {
+            Some(*blake3::hash(b"Proverb generated runtime module v1").as_bytes())
+        } else {
+            loaded.module_ids.get(module).copied()
+        };
         let part = proverb_backend_cranelift::ObjectPart {
+            module_id,
             functions: &functions,
             defines_statics: module == GENERATED,
         };
         let entry = entry.filter(|e| functions.contains(&e.function()));
         let mut key = context.clone();
-        encode(&mut key, &(module, entry.map(|e| e.function())));
+        encode(&mut key, &(module, module_id, entry.map(|e| e.function())));
         for &id in &functions {
             encode(&mut key, &(id, &program.functions[id]));
         }

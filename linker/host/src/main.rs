@@ -136,7 +136,10 @@ fn link(
     }];
     let mut image = vec![0; PAGE];
     let mut pending = Vec::new();
+    let mut module_ids = Vec::with_capacity(files.len());
+    let mut seen = std::collections::BTreeSet::new();
     for (module, file) in files.iter().enumerate() {
+        let mut explicit_id = None;
         if file.format() != object::BinaryFormat::Elf
             || file.architecture() != object::Architecture::X86_64
             || !file.is_little_endian()
@@ -155,6 +158,17 @@ fn link(
             let flags = flags.0;
             if section.name()? == ".note.GNU-stack" && flags & 4 != 0 {
                 return Err("executable stack request".into());
+            }
+            if section.name()? == ".proverb.module.v1" {
+                if flags != 0
+                    || sh_type != object::elf::SHT_PROGBITS
+                    || section.relocations().next().is_some()
+                    || explicit_id.is_some()
+                {
+                    return Err("invalid module identity section".into());
+                }
+                explicit_id = Some(<[u8; 32]>::try_from(section.data()?)?);
+                continue;
             }
             if flags & 2 == 0 {
                 let bookkeeping = matches!(
@@ -210,6 +224,15 @@ fn link(
                 bytes,
             ));
         }
+        let id = explicit_id.unwrap_or_else(|| {
+            let mut hash = blake3::Hasher::new_derive_key("Proverb unindexed input ordinal v1");
+            hash.update(&(module as u64).to_le_bytes());
+            *hash.finalize().as_bytes()
+        });
+        if !seen.insert(id) {
+            return Err("duplicate native module identity".into());
+        }
+        module_ids.push(id);
     }
     // One load segment per protection class. Preserve module and object order
     // within each segment; group independent functions on the same pages.
@@ -234,7 +257,7 @@ fn link(
                 .ok_or("module slot overflow")?
         };
         requests.push((
-            (group[0].0, group[0].1),
+            (group[0].0, module_ids[group[0].1]),
             capacity,
             capacity.min(PAGE).max(max_align),
         ));
@@ -249,7 +272,7 @@ fn link(
             .ok_or("image too large")?;
         let mut end = file_base;
         for &group in class {
-            let mut relative = plan[&(flags, group[0].1)].start;
+            let mut relative = plan[&(flags, module_ids[group[0].1])].start;
             for &(_, module, index, align, bytes) in group {
                 relative = relative
                     .checked_next_multiple_of(align)

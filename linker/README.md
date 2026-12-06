@@ -30,7 +30,7 @@ The current writer supports static PIE, local and strong symbols, ordinary text,
 
 A module receipt depends on the original object bytes, the actual linker/verifier executable, the placement of its sections and the addresses of its imported or canonical symbols. Cache hits still undergo an independent image audit. One shared executable arena provides stable canonical addresses. Internal direct calls use a local body symbol. Candidate images publish by renaming a fresh inode on the destination filesystem. Existing processes can finish on the previous inode.
 
-The x86-64 ELF writer preserves virtual extents by input ordinal and permission class. Each executable digest identifies its placement and stub-slot snapshots. A growing module can move into a hole or extend its arena while neighbors retain their addresses. An invalid placement snapshot or excessive fragmentation triggers fresh placement. The writer still reads the objects and materializes the full candidate image. A change to object ordering can invalidate receipts for unrelated modules.
+The x86-64 ELF writer preserves virtual extents by module identity and permission class. Each executable digest identifies its placement and stub-slot snapshots. A growing module can move into a hole or extend its arena while neighbors retain their addresses. An invalid placement snapshot or excessive fragmentation triggers fresh placement. The writer still reads the objects and materializes the full candidate image. The driver identifies manifest modules by crate route and logical module path in a versioned, non-loadable ELF section. Ordinary objects without this section use the input ordinal. Reordering those objects can cause extra misses.
 
 ## Measuring changes
 

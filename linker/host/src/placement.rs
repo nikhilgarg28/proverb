@@ -4,7 +4,8 @@ use crate::{PAGE, Result};
 use std::{collections::BTreeMap, fs, io::Write, path::Path};
 
 pub const ARENA: usize = 1 << 28;
-pub type Key = (u32, usize);
+pub type ModuleId = [u8; 32];
+pub type Key = (u32, ModuleId);
 #[derive(Clone, Copy)]
 pub struct Extent {
     pub start: usize,
@@ -89,13 +90,13 @@ pub fn allocate(requests: &[(Key, usize, usize)], previous: &Plan) -> Result<Pla
 }
 
 fn path(dir: &Path, generation: &blake3::Hash) -> std::path::PathBuf {
-    dir.join(format!("placement-v1-{generation}"))
+    dir.join(format!("placement-v2-{generation}"))
 }
 
 pub fn load(dir: &Path, generation: &blake3::Hash) -> Option<Plan> {
     let bytes = fs::read(path(dir, generation)).ok()?;
     let (checksum, body) = bytes.split_at_checked(32)?;
-    let (rows, tail) = body.as_chunks::<32>();
+    let (rows, tail) = body.as_chunks::<56>();
     if checksum != blake3::hash(body).as_bytes() || !tail.is_empty() {
         return None;
     }
@@ -104,9 +105,9 @@ pub fn load(dir: &Path, generation: &blake3::Hash) -> Option<Plan> {
     for row in rows {
         let word = |i| u64::from_le_bytes(row[i..i + 8].try_into().unwrap());
         let flags = u32::try_from(word(0)).ok()?;
-        let module = usize::try_from(word(8)).ok()?;
-        let start = usize::try_from(word(16)).ok()?;
-        let capacity = usize::try_from(word(24)).ok()?;
+        let module = row[24..].try_into().ok()?;
+        let start = usize::try_from(word(8)).ok()?;
+        let capacity = usize::try_from(word(16)).ok()?;
         let end = start.checked_add(capacity)?;
         if !(4..=6).contains(&flags)
             || capacity == 0
@@ -130,16 +131,12 @@ pub fn load(dir: &Path, generation: &blake3::Hash) -> Option<Plan> {
 }
 
 pub fn save(dir: &Path, generation: &blake3::Hash, plan: &Plan) -> Result<()> {
-    let mut bytes = Vec::with_capacity(plan.len() * 32);
+    let mut bytes = Vec::with_capacity(plan.len() * 56);
     for (&(flags, module), ext) in plan {
-        for word in [
-            flags as u64,
-            module as u64,
-            ext.start as u64,
-            ext.capacity as u64,
-        ] {
+        for word in [flags as u64, ext.start as u64, ext.capacity as u64] {
             bytes.extend(word.to_le_bytes());
         }
+        bytes.extend(module);
     }
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     temp.write_all(blake3::hash(&bytes).as_bytes())?;
@@ -158,15 +155,19 @@ mod tests {
 
     #[test]
     fn growth_releases_old_slot_and_preserves_later_neighbors() {
-        let mut requests = vec![((5, 0), 16, 16), ((5, 1), 16, 16), ((5, 2), 16, 16)];
+        let mut requests = vec![
+            ((5, [0; 32]), 16, 16),
+            ((5, [1; 32]), 16, 16),
+            ((5, [2; 32]), 16, 16),
+        ];
         let base = allocate(&requests, &Plan::new()).unwrap();
-        requests[0] = ((5, 0), PAGE, PAGE);
-        requests.push(((5, 3), 16, 16));
+        requests[0] = ((5, [0; 32]), PAGE, PAGE);
+        requests.push(((5, [3; 32]), 16, 16));
         let next = allocate(&requests, &base).unwrap();
-        assert_eq!(next[&(5, 1)].start, base[&(5, 1)].start);
-        assert_eq!(next[&(5, 2)].start, base[&(5, 2)].start);
-        assert_eq!(next[&(5, 3)].start, base[&(5, 0)].start);
-        assert_eq!(next[&(5, 0)].start, PAGE);
+        assert_eq!(next[&(5, [1; 32])].start, base[&(5, [1; 32])].start);
+        assert_eq!(next[&(5, [2; 32])].start, base[&(5, [2; 32])].start);
+        assert_eq!(next[&(5, [3; 32])].start, base[&(5, [0; 32])].start);
+        assert_eq!(next[&(5, [0; 32])].start, PAGE);
     }
 
     #[test]
@@ -175,14 +176,14 @@ mod tests {
         let image = &blake3::hash(b"generation");
         let mut plan = Plan::new();
         plan.insert(
-            (5, 0),
+            (5, [0; 32]),
             Extent {
                 start: 0,
                 capacity: 32,
             },
         );
         plan.insert(
-            (5, 1),
+            (5, [1; 32]),
             Extent {
                 start: 16,
                 capacity: 32,
@@ -196,7 +197,7 @@ mod tests {
     #[test]
     fn excessive_slack_rebuilds_a_compact_plan() {
         let old = [(
-            (5, 0),
+            (5, [0; 32]),
             Extent {
                 start: ARENA - 16,
                 capacity: 16,
@@ -204,7 +205,7 @@ mod tests {
         )]
         .into_iter()
         .collect();
-        let plan = allocate(&[((5, 0), 16, 16)], &old).unwrap();
-        assert_eq!(plan[&(5, 0)].start, 0);
+        let plan = allocate(&[((5, [0; 32]), 16, 16)], &old).unwrap();
+        assert_eq!(plan[&(5, [0; 32])].start, 0);
     }
 }

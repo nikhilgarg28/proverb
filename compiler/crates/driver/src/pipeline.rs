@@ -47,6 +47,7 @@ pub struct Location {
     declaration: u32,
 }
 pub struct Loaded {
+    pub module_ids: Vec<[u8; 32]>,
     pub program: proverb_core::Program,
     pub files: Vec<SourceFile>,
     pub locations: Vec<Location>,
@@ -178,11 +179,46 @@ pub struct PackageInput<'a> {
 }
 
 struct ManifestSources {
+    module_ids: Vec<[u8; 32]>,
     sources: Vec<proverb_resolve::PackageSource>,
     parsed: Vec<proverb_syntax::Parsed>,
     organization: Vec<Option<proverb_resolve::organization::ModuleInput>>,
     inputs: Vec<PathBuf>,
     report_wrappers: crate::testing::ReportWrappers,
+}
+
+// Routes use the shortest dependency alias path, with lexical tie breaking.
+// Graph-local indices and absolute checkout directories stay out of native objects.
+fn crate_routes(graph: &crate::package_graph::Reachable<'_>) -> Vec<[u8; 32]> {
+    let mut routes = vec![None; graph.units.len()];
+    let root = graph.units[0];
+    let mut hash = blake3::Hasher::new_derive_key("Proverb artifact crate v1");
+    crate::cache::encode(&mut hash, &(&root.name, &root.root, root.library));
+    routes[0] = Some(*hash.finalize().as_bytes());
+    let mut queue = std::collections::VecDeque::from([0]);
+    while let Some(parent) = queue.pop_front() {
+        for (alias, (target, _)) in &graph.edges[parent].aliases {
+            let id = target.0 as usize;
+            if routes[id].is_none() {
+                let mut hash = blake3::Hasher::new_derive_key("Proverb dependency route v1");
+                hash.update(&routes[parent].unwrap());
+                hash.update(alias.as_bytes());
+                routes[id] = Some(*hash.finalize().as_bytes());
+                queue.push_back(id);
+            }
+        }
+    }
+    routes
+        .into_iter()
+        .map(|r| r.expect("reachable crate"))
+        .collect()
+}
+
+fn module_identity(route: &[u8; 32], path: &[String]) -> [u8; 32] {
+    let mut hash = blake3::Hasher::new_derive_key("Proverb native module v1");
+    hash.update(route);
+    crate::cache::encode(&mut hash, &path);
+    *hash.finalize().as_bytes()
 }
 
 fn read_manifest_sources(
@@ -193,6 +229,8 @@ fn read_manifest_sources(
     timings: &mut Timings,
     protected: &mut Vec<PathBuf>,
 ) -> Result<ManifestSources> {
+    let routes = crate_routes(graph);
+    let mut module_ids = Vec::new();
     let mut organization = Vec::new();
     let mut parsed = Vec::new();
     let mut sources = Vec::new();
@@ -244,6 +282,12 @@ fn read_manifest_sources(
         );
         inputs.extend(selected.workspace_manifest.iter().cloned());
         inputs.push(selected.manifest.clone());
+        module_ids.extend(
+            crate_input
+                .modules
+                .iter()
+                .map(|m| module_identity(&routes[index], &m.logical_path)),
+        );
         organization.extend(crate_input.modules.into_iter().map(Some));
         parsed.extend(crate_input.parsed);
         sources.push(crate_input.source);
@@ -255,6 +299,7 @@ fn read_manifest_sources(
 
     protected.extend(inputs.iter().cloned());
     Ok(ManifestSources {
+        module_ids,
         sources,
         parsed,
         organization,
@@ -387,6 +432,7 @@ fn load_impl(
             })
         })?;
         return Ok(Loaded {
+            module_ids: vec![],
             program,
             files: vec![],
             locations: vec![],
@@ -399,6 +445,7 @@ fn load_impl(
     let mut report_wrappers = Vec::new();
     let mut cache = None;
     let mut frontend_key = None;
+    let mut module_ids = Vec::new();
     let (resolved, inputs) = if let Some(package) = package {
         check_manifest_std(options)?;
         let graph = package.graph.reachable(package.root);
@@ -415,6 +462,7 @@ fn load_impl(
             None
         };
         let ManifestSources {
+            module_ids: user_module_ids,
             mut sources,
             mut parsed,
             mut organization,
@@ -427,7 +475,16 @@ fn load_impl(
                 selected_source_key(&sources, &parsed, &organization)
             }));
         }
+        module_ids = user_module_ids;
+        let first_std = organization.len();
         add_manifest_std(options, &mut sources, &mut parsed, &mut organization);
+        let std_route = blake3::hash(b"Proverb standard library");
+        module_ids.extend(
+            organization[first_std..]
+                .iter()
+                .flatten()
+                .map(|m| module_identity(std_route.as_bytes(), &m.logical_path)),
+        );
         if let (Some(key), Some(target_cache)) = (frontend_key, &cache) {
             let remembered: Option<Frontend> = timings.lookup("frontend-cache-read", || {
                 target_cache.read_keyed("frontend.json", key)
@@ -452,6 +509,7 @@ fn load_impl(
                     .collect();
                 timings.reuse("frontend", 1, 0);
                 return Ok(Loaded {
+                    module_ids,
                     program,
                     files,
                     locations,
@@ -652,6 +710,7 @@ fn load_impl(
         })
         .collect();
     Ok(Loaded {
+        module_ids,
         program: elaborated.program,
         files,
         locations,

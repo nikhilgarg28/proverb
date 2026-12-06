@@ -157,6 +157,7 @@ pub fn emit_cached(
 /// A single object owns the runtime statics shared by all partitions.
 #[derive(Clone, Copy)]
 pub struct ObjectPart<'a> {
+    pub module_id: Option<[u8; 32]>,
     pub functions: &'a BTreeSet<usize>,
     pub defines_statics: bool,
 }
@@ -696,6 +697,15 @@ fn emit_impl(
         canonical.value = value;
         canonical.size = size;
         canonical.scope = cranelift_object::object::SymbolScope::Linkage;
+    }
+    if stable_symbols && let Some(id) = part.and_then(|p| p.module_id) {
+        use cranelift_object::object;
+        let index = product.object.add_section(
+            Vec::new(),
+            b".proverb.module.v1".to_vec(),
+            object::SectionKind::Other,
+        );
+        product.object.append_section_data(index, &id, 1);
     }
     let object = product.emit().map_err(|e| e.to_string())?;
     Ok(Output {
