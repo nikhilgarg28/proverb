@@ -1405,3 +1405,13 @@ mutable sibling's range and the returned value's range cannot stand in
 for evidence about the selected final. This covers post-call captures.
 Capturing an integer snapshot of a symbolic final directly inside a
 contract and projected mutable arguments remain separate work.
+
+Typed `needs` and `gives` clauses now accept concrete scalar snapshots
+of symbolic entry, final and result models. A proposition using these
+captures is checked under a proof of the declared integer ranges. Each
+premise belongs to the proposition that uses it. A caller can instantiate
+a snapshot guarantee from the checked entry and output facts. The source
+cases check signed values and the selected pointer width, and reject an
+unmet snapshot requirement or a body that changes a promised final value.
+The evidence is represented in ordinary logic and erases. Whole aggregate
+snapshots inside contracts and abstract snapshot types remain open.

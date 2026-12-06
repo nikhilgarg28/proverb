@@ -2222,6 +2222,13 @@ fn enum_snapshot_of_nested_record_payload_erases_in_each_profile() {
 }
 
 #[test]
+fn integer_snapshot_contracts_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/scalar-snapshot-contract.prvb"
+    ));
+}
+
+#[test]
 fn snapshots_use_mutable_call_finals_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/opaque-mutable-final-snapshot.prvb"

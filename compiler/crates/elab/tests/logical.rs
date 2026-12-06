@@ -207,6 +207,45 @@ fn main() -> u32 {
 }
 
 #[test]
+fn scalar_snapshot_contracts_preserve_entry_final_and_return_identity() {
+    let source = include_str!("scalar-snapshot-contract.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let signed = source.replace("u8", "i8").replace("255i8", "-128i8");
+    let (checked, diagnostics) = elaborate(&signed);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    for (width, max) in [(32, "4294967295usize"), (64, "18446744073709551615usize")] {
+        let target_source = source.replace("u8", "usize").replace("255usize", max);
+        let resolved = resolve(PackageSource::from_example(&target_source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let target = proverb_target::Target {
+            pointer_width: proverb_target::PointerWidth::from_bits(width).unwrap(),
+            ..proverb_target::Target::host()
+        };
+        let checked = proverb_types::check_for_target(&resolved, 1, true, target);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let core = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(core.diags.is_empty(), "{}", core.render(&resolved));
+        proverb_core::check_program(&core.program).unwrap();
+    }
+
+    let wrong_input = source.replace("keep(&mut byte, value);", "keep(&mut byte, 0u8);");
+    let (_, diagnostics) = elaborate(&wrong_input);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let changed = source.replace(
+        "gives(@(snap!(final!(out)) === snap!(out))) {}",
+        "gives(@(snap!(final!(out)) === snap!(out))) { out = 255u8; }",
+    );
+    let (_, diagnostics) = elaborate(&changed);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
 fn concrete_parameter_ranges_are_available_in_typed_bodies() {
     let source = include_str!("scalar-entry-snapshot.prvb");
     let resolved = resolve(PackageSource::from_example(source));

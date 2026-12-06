@@ -509,7 +509,47 @@ private def callFinalRangeTests : List Test :=
       accept := false, prog := {fns := [fill,checked [] [("result",[[]])]]}}
   ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ [
+private def guardedSnapshotContracts : List Test :=
+  let byte := Ty.int 8
+  let natType := c "Nat"
+  let (_,range) := RuntimeModel.integerSnapshot 8 false
+  let entryRange := ProofKernel.Term.app range (.bound 2)
+  let finalRange := ProofKernel.Term.app range (.bound 1)
+  let guard := apps (c "And") [entryRange,finalRange]
+  let rangeUnderGuard := fun i => ProofKernel.Term.app range (.bound i)
+  let witness := ProofKernel.Term.constant "PSigma.mk" [1,0]
+  let snapshotType := apps (.constant "PSigma" [1,0]) [natType,range]
+  let entrySnapshot := apps witness [natType,range,.bound 3,
+    apps (c "And.left") [rangeUnderGuard 3,rangeUnderGuard 2,.bound 0]]
+  let finalSnapshot := apps witness [natType,range,.bound 2,
+    apps (c "And.right") [rangeUnderGuard 3,rangeUnderGuard 2,.bound 0]]
+  let proposition := apps (.constant "Eq" [1]) [snapshotType,entrySnapshot,finalSnapshot]
+  let unitType := ProofKernel.Term.constant "PUnit" [1]
+  let condition := ProofKernel.Term.lam natType (.lam natType (.lam unitType (.pi guard proposition)))
+  let modelRange := rangeUnderGuard 0
+  let sameRange := apps (c "And") [modelRange,modelRange]
+  let original := rangeUnderGuard 1
+  let saved := apps witness [natType,range,.bound 1,
+    apps (c "And.left") [original,original,.bound 0]]
+  let proof := ProofKernel.Term.lam natType (.lam sameRange (apps (.constant "Eq.refl" [1]) [snapshotType,saved]))
+  let checked (body : Stmt) : FnDecl := {
+    name := "keep",params := [{name := "byte",mode := .mut,ty := byte}],ret := .unit
+    body := some body,typedPostcondition := some {condition,proof}}
+  let main := mainFn byte [
+    letv "byte" byte (.use (.integer 8 false 42)),
+    letv "unit" .unit (.call "keep" [.mut (.loc "byte")] [] []),
+    .ret (mv "byte") []]
+  [
+    {name := "a contract relates entry and final integer snapshots", rule := "logic.capture",
+      accept := true,run := some (.returned "42"),
+      prog := {fns := [checked (.ret .unit []),main]}},
+    {name := "an entry snapshot cannot certify a changed final", rule := "logic.capture",
+      accept := false,prog := {fns := [checked (blk [
+        .drop (.loc "byte"), .assign (.loc "byte") (.use (.integer 8 false 255)),
+        .ret .unit []])]}}
+  ]
+
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

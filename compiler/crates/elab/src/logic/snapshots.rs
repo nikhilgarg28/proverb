@@ -252,6 +252,36 @@ impl Context<'_> {
             .map(SnapshotSource::Runtime)
             .ok_or_else(|| unsupported(place, "a snapshot of this place type"))
     }
+    /// A contract model is symbolic. Collect the concrete scalar bounds here
+    /// before checking the proposition under their common evidence binder.
+    pub(super) fn contract_snapshot_ranges(&mut self, node: Node<'_>, ranges: &mut Vec<Term>) {
+        if node.kind() == K::SnapExpr
+            && let Ok(place) = one(node)
+            && let Ok(SnapshotSource::Runtime(receiver)) = self.snapshot_source(place)
+            && let Some(ty) = self.traits.snapshot_receiver_type(&receiver)
+        {
+            let integer = match ty {
+                Ty::Int(width) => Some((width, false)),
+                Ty::SInt(width) => Some((width, true)),
+                Ty::TargetInt(width @ (32 | 64), signed) => Some((width, signed)),
+                _ => None,
+            };
+            if let Some((width, signed)) = integer
+                && let Ok(value) = self.expr(place)
+                && let Ok((_, range)) = runtime_model::integer_snapshot(width, signed)
+            {
+                let premise = app(range, value);
+                if !ranges.contains(&premise) {
+                    ranges.push(premise);
+                }
+            }
+            return;
+        }
+        for child in node.children().filter(|child| !child.is_token()) {
+            self.contract_snapshot_ranges(child, ranges);
+        }
+    }
+
     pub(super) fn snapshot_read(&mut self, at: Node<'_>) -> Result<Term> {
         let place = one(at)?;
         let receiver = match self.snapshot_source(place)? {

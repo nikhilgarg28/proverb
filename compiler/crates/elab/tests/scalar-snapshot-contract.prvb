@@ -1,0 +1,24 @@
+fn keep(out: &mut u8, expected: u8)
+    needs(@(snap!(out) === snap!(expected)))
+    gives(@(snap!(final!(out)) === snap!(out))) {}
+
+fn copy_value(value: u8) -> (r: u8) gives(@(snap!(r) === snap!(value))) {
+    value
+}
+
+fn check<T>(tag: T, value: u8) -> u8 {
+    tag;
+    let mut byte = value;
+    let before = snap!(byte);
+    keep(&mut byte, value);
+    prove(snap!(byte) === before);
+    let copied = copy_value(byte);
+    prove(snap!(copied) === snap!(byte));
+    copied
+}
+
+fn main() -> u32 {
+    let max = check(true, 255u8);
+    let answer = check(2u16, 42u8);
+    if max == 255u8 && answer == 42u8 { 42 } else { 0 }
+}

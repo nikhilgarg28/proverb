@@ -2640,7 +2640,16 @@ fn contract_proposition(cx: &mut Context<'_>, clause: Node<'_>) -> Result<Term> 
         let proof = item
             .child(K::ProofType)
             .ok_or_else(|| unsupported(item, "a permission in this typed contract"))?;
-        propositions.push(cx.ty(proof)?);
+        // Each range premise belongs only to the proposition that uses it.
+        let mut ranges = Vec::new();
+        cx.contract_snapshot_ranges(proof, &mut ranges);
+        let count = cx.parameters.len();
+        if let Some(range) = ranges.into_iter().reduce(|a, b| apps(c("And"), [a, b])) {
+            cx.parameters.push((u32::MAX, range));
+        }
+        let proposition = cx.ty(proof).map(|ty| cx.close_from(count, ty, false));
+        cx.parameters.truncate(count);
+        propositions.push(proposition?);
     }
     let proposition = propositions
         .into_iter()
