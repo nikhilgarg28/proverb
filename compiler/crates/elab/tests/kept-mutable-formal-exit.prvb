@@ -1,0 +1,26 @@
+enum Parcel { Full(u32, u32) }
+
+fn store(p: &mut Parcel, next: u32, keep: bool) -> (result: u32)
+    needs(@(p === Parcel::Full(next, 42)))
+    gives(@(final(p) === Parcel::Full(next, 42)))
+{
+    let mut established: @(p === Parcel::Full(next, 42)) = _;
+    let mut again = keep;
+    loop {
+        match &mut p {
+            Parcel::Full(left, right) => { left = next; right = 42; },
+        };
+        established = _;
+        if again { again = false; continue; }
+        break;
+    };
+    prove(p === Parcel::Full(next, 42)) by established;
+    0
+}
+
+fn main() -> u32 {
+    let mut p = Parcel::Full(11, 42);
+    store(&mut p, 11, true);
+    let restored = prove(p === Parcel::Full(11, 42));
+    match p { Parcel::Full(left, right) => right }
+}

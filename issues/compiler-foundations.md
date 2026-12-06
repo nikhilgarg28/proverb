@@ -1750,3 +1750,17 @@ parent, including nested payloads. The source examples exercise a real
 backedge and a typed return, and a break followed by a runtime read. The
 post-break proof join still needs to connect an explicitly kept equation
 about a mutable formal to its restored enum model.
+
+A kept proof at a loop exit can retain its written template when every
+actual break supplies a witness at the current place values. In particular,
+`p === Parcel::Full(next, 42)` retains the constructor on the right even
+when the models on both sides simplified to the same term before the
+break. When a later write invalidates the template, the stored proof
+retains its historical proposition. Anonymous body facts still end at
+their lexical boundary.
+
+The source regression executes in both profiles on C, Cranelift and LLVM.
+Lean checks and executes its exact emitted Core. On the paired benchmarks,
+elaboration used 200,335,995 then 201,124,361 instructions for the generic
+kept-loop fixture, and 106,070,023 then 106,081,997 for the mixed corpus.
+The diagnostics counts were unchanged in each measurement.

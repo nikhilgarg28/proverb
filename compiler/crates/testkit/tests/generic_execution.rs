@@ -2424,6 +2424,13 @@ fn mutable_enum_payloads_restore_across_loop_transfers() {
 }
 
 #[test]
+fn a_kept_enum_equation_erases_across_loop_exit() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/kept-mutable-formal-exit.prvb"
+    ));
+}
+
+#[test]
 fn abstract_mutable_final_snapshots_erase_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/abstract-mutable-final-snapshot.prvb"

@@ -6416,6 +6416,22 @@ fn mutable_sibling_payloads_restore_before_loop_transfers() {
 }
 
 #[test]
+fn an_explicit_kept_equation_describes_the_restored_enum_after_break() {
+    let source = include_str!("kept-mutable-formal-exit.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let stale = source.replace(
+        "        break;",
+        "        match &mut p { Parcel::Full(_, right) => { right = 8; }, };\n        break;",
+    );
+    assert_ne!(stale, source);
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(diagnostics.contains("error[P0200]"), "{diagnostics}");
+}
+
+#[test]
 fn borrowed_constructor_proofs_describe_the_value_at_dispatch() {
     let source = include_str!("borrowed-enum-proofs.prvb");
     let (core, diagnostics) = elaborate(source);

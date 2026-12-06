@@ -248,13 +248,18 @@ def mergeCommon (env : Lean.Environment) (definitions : List ProofKernel.Definit
   let losses := points.map fun p => p.kernel.telescope.length - shared.length
   let lowerPairs := fun (pairs : List (String × Term)) n => pairs.mapM fun (name,value) => do
     return (name,← lower n value)
+  let lowerEvidence := fun (evidence : TypedPostcondition.Evidence) n => do
+    let snapshots ← lowerPairs evidence.snapshots n
+    let witnesses ← evidence.witnesses.mapM fun (application,value) => do
+      return (application, ← lower n value)
+    return ({snapshots,witnesses} : TypedPostcondition.Evidence)
   let models ← lowerPairs first.kernel.models losses.head!
   let inputs ← lowerPairs first.kernel.entryInputs losses.head!
-  let evidence ← first.kernel.evidence.mapM fun (a,t) => do return (a,← lower losses.head! t)
+  let evidence ← lowerEvidence first.kernel.evidence losses.head!
   for (p,loss) in points.zip losses do
     unless (← lowerPairs p.kernel.models loss) == models && (← lowerPairs p.kernel.entryInputs loss) == inputs do
       throw "proof join: generic models or entry captures disagree"
-    let supplied ← p.kernel.evidence.mapM fun (a,t) => do return (a,← lower loss t)
+    let supplied ← lowerEvidence p.kernel.evidence loss
     unless supplied == evidence do throw "proof join: logical evidence identity differs"
   let mut locals := []
   let mut readable := []

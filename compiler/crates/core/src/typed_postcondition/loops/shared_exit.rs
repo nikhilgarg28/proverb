@@ -43,6 +43,7 @@ pub fn derive(
     outer_arguments: Vec<Vec<Term>>,
     changed: &[String],
     kept_ids: &[u32],
+    templates: &[KeptTemplate],
 ) -> Result<FlowState> {
     let first = points
         .first()
@@ -54,6 +55,16 @@ pub fn derive(
         || kept_ids.iter().collect::<BTreeSet<_>>().len() != kept_ids.len()
     {
         return Err("proof loop exit: duplicated place or proof declaration".into());
+    }
+    if templates
+        .iter()
+        .map(|t| t.id)
+        .collect::<BTreeSet<_>>()
+        .len()
+        != templates.len()
+        || templates.iter().any(|t| !kept_ids.contains(&t.id))
+    {
+        return Err("proof loop exit: mismatched kept templates".into());
     }
     if points.iter().any(|p| {
         p.id != first.id || p.boundary != first.boundary || p.source.scopes != outer.source.scopes
@@ -219,6 +230,50 @@ pub fn derive(
             p
         })
         .collect::<Vec<_>>();
+    for template in templates {
+        let witnesses = selected
+            .iter()
+            .map(|point| named(point, template.id))
+            .collect::<Result<Vec<_>>>()?;
+        let values = changed
+            .iter()
+            .map(|name| {
+                joined.point.state.locals[name]
+                    .value
+                    .clone()
+                    .ok_or("proof loop exit: current place is uninitialized".into())
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let depth = joined.point.state.domains.len();
+        let family = shifts(&template.family, depth - outer.state.domains.len())?;
+        let domain = applied(family, values);
+        // Keep the declaration's relation when every stored witness still
+        // proves it. A historical witness remains usable at its earlier type.
+        let current = joined.edges.iter().zip(&witnesses).all(|(edge, fact)| {
+            join::substitute(&edge.arguments, &domain)
+                .and_then(|expected| check_at(env, &edge.domains, fact.proof.clone(), expected))
+                .is_ok()
+        });
+        if current {
+            joined.extend(
+                env,
+                Binder {
+                    path: vec![],
+                    origin: Origin::JoinFact {
+                        site: joined.point.id,
+                        ordinal: depth,
+                    },
+                    domain: domain.clone(),
+                },
+                witnesses.iter().map(|fact| fact.proof.clone()).collect(),
+            )?;
+            joined.point.source.facts.push(Fact {
+                ty: shift(&domain, 0)?,
+                proof: Term::Bound { index: 0 },
+                ..witnesses[0].clone()
+            });
+        }
+    }
     let joined = join::merge_named_into(env, joined, &selected)?;
     Ok(FlowState {
         joined,

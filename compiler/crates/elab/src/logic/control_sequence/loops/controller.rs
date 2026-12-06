@@ -364,6 +364,7 @@ impl Controller {
                 .iter()
                 .map(|t| t.id)
                 .collect::<Vec<_>>(),
+            &frame.kept.templates,
         )?;
         let source =
             kernel::condition::retain(&mut cx.environment, source, &frame.exit_conditions)?;

@@ -12,7 +12,7 @@ private def require (name : String) (ok : Bool) : IO Unit :=
 private def outer : ProofControl.SourcePoint := {
   id := 1,boundary := {path := [],phase := .before}
   kernel := {
-    telescope := [],models := [],evidence := [],entryInputs := []
+    telescope := [],models := [],evidence := {},entryInputs := []
     locals := [{name := "x",ty := .int 32,value := some (.nat "7")},{name := "readOnly",ty := .int 32,value := some (.nat "5")}]
     readable := ["x","readOnly"]}
   source := {scopes := [0,1],facts := [
@@ -51,6 +51,25 @@ def main : IO Unit := do
     (!(ProofJoin.instantiate env [] {source with goal := eq (.bound 2) (.nat "0"),proof := refl (.nat "0")} edges).isOk)
   require "an old proof does not describe current contents at exit"
     (!(ProofJoin.instantiate env [] {source with goal := eq (.bound 2) (.nat "7")} edges).isOk)
+  let kept : ProofLoop.KeptTemplate := {id := 8,family := .lam (c "Nat") (eq (.bound 0) (.nat "0"))}
+  let refreshed := points.map fun point =>
+    {point with source := {point.source with facts := [{
+      origin := .named 8,owner := 1,type := eq (.nat "0") (.nat "0"),proof := refl (.nat "0")}]}}
+  let .ok exit := ProofLoopSharedExit.derive env [] outer refreshed [[],[]] ["x"] [8] [kept]
+    | throw (IO.userError "the refreshed exit proof did not derive")
+  let .ok explicit := exit.joined.point.kernel.capture "x"
+    | throw (IO.userError "the current exit value was lost")
+  let fact := exit.joined.point.source.facts[0]!
+  require "the written kept relation retains its constant side"
+    (ProofKernel.check env {
+      definitions := []
+      term := (exit.joined.point.kernel.telescope.map (·.domain)).foldr ProofKernel.Term.lam fact.proof
+      type := (exit.joined.point.kernel.telescope.map (·.domain)).foldr ProofKernel.Term.pi (eq explicit (.nat "0"))
+    }).isOk
+  let .ok stillHistorical := ProofLoopSharedExit.derive env [] outer points [[],[]] ["x"] [8] [kept]
+    | throw (IO.userError "an old proof should remain available at its historical type")
+  require "template checking cannot retarget an old witness to the current model"
+    (stillHistorical.joined.point.source.facts[0]!.type == joined.point.source.facts[0]!.type)
   require "a changed proof cannot silently retain its pre-loop proposition"
     (!(ProofLoopSharedExit.derive env [] outer points [[],[]] ["x"] []).isOk)
   require "omitted changed-place metadata cannot preserve the pre-loop value"

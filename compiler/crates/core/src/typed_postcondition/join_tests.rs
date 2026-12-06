@@ -659,6 +659,7 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
         vec![vec![], vec![]],
         &["x".into()],
         &[8],
+        &[],
     )
     .unwrap();
     let joined = &shared.joined;
@@ -715,7 +716,8 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
             exits.clone(),
             vec![vec![], vec![]],
             &[],
-            &[8]
+            &[8],
+            &[],
         )
         .is_err()
     );
@@ -726,7 +728,8 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
             exits.clone(),
             vec![vec![], vec![]],
             &["x".into()],
-            &[]
+            &[],
+            &[],
         )
         .is_err()
     );
@@ -744,7 +747,8 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
             changed_readonly,
             vec![vec![], vec![]],
             &["x".into()],
-            &[8]
+            &[8],
+            &[],
         )
         .is_err()
     );
@@ -760,7 +764,8 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
             missing_proof,
             vec![vec![], vec![]],
             &["x".into()],
-            &[8]
+            &[8],
+            &[],
         )
         .is_err()
     );
@@ -773,7 +778,8 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
             inner_scope,
             vec![vec![], vec![]],
             &["x".into()],
-            &[8]
+            &[8],
+            &[],
         )
         .is_err()
     );
@@ -784,7 +790,8 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
             exits,
             vec![vec![]],
             &["x".into()],
-            &[8]
+            &[8],
+            &[],
         )
         .is_err()
     );
