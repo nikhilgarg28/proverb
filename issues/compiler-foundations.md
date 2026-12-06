@@ -910,3 +910,12 @@ next missing Core link is checking a typed guarantee on returnPlace against
 the model of the selected payload. The existing executable borrowed-parameter
 and field-address examples have value-return contracts excluded by the typed
 admission path. Source selection also excludes generic accessor signatures.
+
+The executable Lean interpreter now has a regression for returning a shared
+arm alias from an enum accessor. The caller observes its own nested payload
+after the selector frame has exited. The two candidate payload fields are
+equal in value, so the test also checks the exact tag and field index of the
+returned address. Substituting the first field for the second fails the test.
+This exercises execution of a hand-written body. Static admission still
+requires tying the returned alias to its shared parameter, discharging the
+remaining arm holds, and checking the guarantee on that selected place.
