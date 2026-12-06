@@ -25,8 +25,10 @@ pub(super) fn keys_from_needs(names: &Names, id: FnId, generics: &[Generic]) -> 
 pub(super) fn check_control_flow(block: Node<'_>, runtime: bool) -> R<()> {
     fn unsupported(node: Node<'_>, runtime: bool) -> Option<Span> {
         match node.kind() {
-            K::IfExpr | K::Block | K::LoopExpr | K::WhileExpr if !runtime => Some(node.span()),
-            K::MatchExpr | K::ForExpr | K::UsingExpr | K::UsingStmt => Some(node.span()),
+            K::IfExpr | K::MatchExpr | K::Block | K::LoopExpr | K::WhileExpr if !runtime => {
+                Some(node.span())
+            }
+            K::ForExpr | K::UsingExpr | K::UsingStmt => Some(node.span()),
             K::FnItem => None,
             _ => node
                 .children()
@@ -76,6 +78,25 @@ pub(super) fn argument(mode: Mode, name: String) -> LArg {
 }
 
 impl<'a> Lw<'a> {
+    pub(super) fn permission_context(&self) -> Option<Vec<Param>> {
+        self.tracks_permissions
+            .then(|| self.resource_permissions.clone())
+    }
+
+    pub(super) fn permission_arms(&self) -> Option<PermissionArms> {
+        self.permission_context().map(|entry| PermissionArms {
+            entry,
+            reaching: None,
+        })
+    }
+
+    pub(super) fn replace_permission_context(
+        &mut self,
+        incoming: Option<Vec<Param>>,
+    ) -> Option<Vec<Param>> {
+        incoming.map(|entry| std::mem::replace(&mut self.resource_permissions, entry))
+    }
+
     pub(super) fn check_scope_permissions(&self, entry: &[Param], at: Span) -> R<()> {
         if let Some(permission) = self
             .resource_permissions
@@ -559,5 +580,35 @@ impl<'a> Lw<'a> {
             self.remove_resource_permission(&name);
         }
         Ok(name)
+    }
+}
+
+/// Ownership for a dispatch whose arms all start from the same context.
+/// Keep a single representative of the arms that reach the join.
+pub(super) struct PermissionArms {
+    entry: Vec<Param>,
+    reaching: Option<Vec<Param>>,
+}
+
+impl PermissionArms {
+    pub(super) fn record(&mut self, lower: &mut Lw<'_>, ended: bool, at: Span) -> R<()> {
+        if !ended {
+            lower.check_scope_permissions(&self.entry, at)?;
+            if let Some(reaching) = &self.reaching {
+                lower.check_permissions_agree(
+                    reaching,
+                    at,
+                    "the arms that continue must agree on which permissions they own",
+                )?;
+            } else {
+                self.reaching = Some(std::mem::take(&mut lower.resource_permissions));
+            }
+        }
+        lower.resource_permissions.clone_from(&self.entry);
+        Ok(())
+    }
+
+    pub(super) fn finish(self, lower: &mut Lw<'_>) {
+        lower.resource_permissions = self.reaching.unwrap_or(self.entry);
     }
 }

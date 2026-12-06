@@ -591,6 +591,7 @@ impl<'a> Lw<'a> {
         } = dispatch;
         let before = self.deferred.clone();
         let opened = self.opened.clone();
+        let mut permissions = self.permission_arms();
         let mut states = Vec::new();
         let mut opens = Vec::new();
         let mut cases = Vec::new();
@@ -726,6 +727,9 @@ impl<'a> Lw<'a> {
             let body = self.end_branch(ended);
             let state = std::mem::replace(&mut self.deferred, before.clone());
             let open = std::mem::replace(&mut self.opened, opened.clone());
+            if let Some(permissions) = &mut permissions {
+                permissions.record(self, ended, expr.span())?;
+            }
             if !ended {
                 states.push(state);
                 opens.push(open);
@@ -744,6 +748,9 @@ impl<'a> Lw<'a> {
         let continuing = !states.is_empty();
         self.deferred = meet(states).unwrap_or(before);
         self.opened = self.agree(last_token(expr), opens)?.unwrap_or(opened);
+        if let Some(permissions) = permissions {
+            permissions.finish(self);
+        }
         if owner == Discriminant::Bool {
             let Subject::InspectTags { place, .. } = subject else {
                 unreachable!("Boolean payload inspection")

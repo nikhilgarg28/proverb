@@ -754,6 +754,58 @@ fn owned_permissions_agree_on_loop_backedges_and_exits() {
 }
 
 #[test]
+fn match_arms_track_ownership_of_outer_permissions() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+        enum Choice { Early, Continue(u32), Other }
+        logic fn relay<k: Lifetime>(own: Alive(k)) -> Alive(k) { own }
+        logic fn inspect<k: Lifetime>(own: &Alive(k)) {}
+        fn consume<k: Lifetime>(own: Alive(k)) -> bool { abort!() }
+
+        fn by_tag<k: Lifetime>(choice: Choice) -> u32 needs(own: Alive(k)) gives(Alive(k)) {
+            match choice {
+                Choice::Early => { let carried = relay(own); return 42; }
+                Choice::Continue(_) => inspect(&own),
+                Choice::Other => {}
+            }
+            7
+        }
+        fn by_literal<k: Lifetime>(code: u32, check: bool) -> u32
+            needs(own: Alive(k)) gives(Alive(k)) {
+            match code {
+                42 if check => { let carried = relay(own); return 42; }
+                42 => inspect(&own),
+                _ => {}
+            }
+            7
+        }
+        fn terminal<k: Lifetime>(own: Alive(k), flag: bool) -> Alive(k) {
+            return match flag {
+                true => relay(own),
+                false => relay(own)
+            };
+        }
+        fn after_guard<k: Lifetime>(own: Alive(k), flag: bool) -> u32 {
+            match flag {
+                _ if consume(own) => 42,
+                _ => 7
+            }
+        }
+    "#;
+    let (lowered, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&lowered.program).unwrap();
+
+    let disagreement = source.replace("Choice::Other => {}", "Choice::Other => { consume(own); }");
+    let (_, diagnostics) = elaborate(&disagreement);
+    assert!(diagnostics.contains("P0322"), "{diagnostics}");
+    assert!(
+        diagnostics.contains("the arms that continue must agree on which permissions they own"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn a_mutable_lending_scope_excludes_the_owner_and_forgets_the_old_value() {
     let source = r#"
         fn main() -> u32 {
