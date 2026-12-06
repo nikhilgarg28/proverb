@@ -133,6 +133,16 @@ def check_driver(proverb, linker, root):
     assert aborted.stderr == "proverb: assertion failed\n", aborted.stderr
 
 
+def check_hosted_tests(proverb, root):
+    manifest = root / "Proverb.toml"
+    (root / "src" / "lib.prvb").write_text("#[test] fn example() { assert(42u32 == 42u32); }\n")
+    run = subprocess.run([proverb, "test", "--lib", "--backend", "cranelift",
+                          "--manifest-path", manifest], capture_output=True, text=True, check=True)
+    passed = [line.removesuffix(" ... ok").rsplit("::", 1)[-1]
+              for line in run.stdout.splitlines() if line.endswith(" ... ok")]
+    assert passed == ["example"], run.stdout
+
+
 if __name__ == "__main__":
     if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
         raise SystemExit("requires Apple Silicon macOS")
@@ -144,3 +154,4 @@ if __name__ == "__main__":
             proverb = Path(sys.argv[2]).resolve()
             check_cranelift(proverb, root)
             check_driver(proverb, linker, root)
+            check_hosted_tests(proverb, root)

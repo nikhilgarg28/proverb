@@ -454,6 +454,7 @@ fn emit_impl(
     let stable_symbols = cfg!(all(target_os = "linux", target_arch = "x86_64"))
         && part.is_some()
         && !native.optimize;
+    let colocated_partitions = cfg!(target_os = "macos") && part.is_some();
     let libc = cranelift_module::default_libcall_names();
     let test_runtime = native.runtime == Runtime::LinuxTest;
     let libcalls = if test_runtime {
@@ -532,7 +533,11 @@ fn emit_impl(
                 canonical
             }
         } else {
-            let decl = declare(&mut module, &name, abi, linkage)?;
+            let mut decl = declare(&mut module, &name, abi, linkage)?;
+            // These partitions are linked together into one image and the
+            // definitions have private linkage. A branch to another partition
+            // can use a direct Mach-O relocation without a GOT lookup.
+            decl.local |= colocated_partitions;
             addresses.push(Some(decl.clone()));
             decl
         };

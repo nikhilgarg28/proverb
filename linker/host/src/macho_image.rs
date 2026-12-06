@@ -495,7 +495,12 @@ impl Text {
                     self.page_refs
                         .insert(site, (name, PageRef::Offset { scale: op >> 30 }));
                 }
-                _ => return Err("unsupported ARM64 instruction relocation or addend".into()),
+                _ => {
+                    return Err(format!(
+                        "unsupported ARM64 relocation {} for {name} at __text+{offset:#x} (instruction {op:#010x})",
+                        r.r_type
+                    ).into());
+                }
             }
         }
         Ok(())

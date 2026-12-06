@@ -19,9 +19,9 @@ or logical cell identifiers are added. Slices retain a pointer and a u32 length.
 Function addresses use internal adapters, including for explicitly bound trusted
 functions, so indirect calls share the ordinary calling convention.
 Approved extern adapters implement the host C calling convention. Apple Silicon
-currently supports integer and pointer C ABI values up to 64 bits and uses the
-system linker. Standalone extern type validation and header rendering use the
-shared preparation and C header tools.
+currently supports integer and pointer C ABI values up to 64 bits and flat
+integer or pointer struct results of at most eight bytes. Standalone extern type
+validation and header rendering use the shared preparation and C header tools.
 
 The SysV classifier handles integer-class layouts: fixed-width scalars, pointers
 in explicit trusted bindings, structs, arrays, slices and internal enums. The
