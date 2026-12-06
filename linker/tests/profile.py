@@ -71,6 +71,7 @@ zeros: .zero 64
     previous = work / "seed"
     subprocess.run([args.linker, "--cache-dir", cache, "-o", previous, start, obj], check=True)
     choices["proverb-link-warm"] = [args.linker, "--cache-dir", cache, "--previous", previous]
+    choices["proverb-link-history"] = [args.linker, "--cache-dir", cache]
     # Change the entry instruction stream while the real compression object
     # stays identical. All samples start from the same immutable generation.
     edited_start = work / "edited.o"
@@ -87,7 +88,7 @@ zeros: .zero 64
     random.Random(42).shuffle(order)
     for i, name in enumerate(order):
         image = work / f"generation-{i}"
-        entry = start if name == "proverb-link-warm" else edited_start
+        entry = start if name in ("proverb-link-warm", "proverb-link-history") else edited_start
         command = choices[name]
         if name == "proverb-link-edit":
             seed_copy = work / f"cache-{i}"

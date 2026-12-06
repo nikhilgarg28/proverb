@@ -40,15 +40,66 @@ impl Cache {
         self.directory.join(format!("image-v1-{key}"))
     }
 
-    pub fn matches_image(&self, key: &blake3::Hash, image: &[u8]) -> bool {
-        fs::read(self.image_receipt(key))
-            .is_ok_and(|receipt| receipt == blake3::keyed_hash(key.as_bytes(), image).as_bytes())
+    // The receipt binds the content address to the exact ordered link request.
+    // A copied receipt cannot substitute another request's executable.
+    fn image_digest(&self, key: &blake3::Hash) -> Option<blake3::Hash> {
+        let record = fs::read(self.image_receipt(key)).ok()?;
+        let (digest, checksum) = record.split_at_checked(32)?;
+        if checksum != blake3::keyed_hash(key.as_bytes(), digest).as_bytes() {
+            return None;
+        }
+        Some(blake3::Hash::from_bytes(digest.try_into().ok()?))
     }
 
-    pub fn remember_image(&self, key: &blake3::Hash, image: &[u8]) -> std::io::Result<()> {
-        let mut tmp = tempfile::NamedTempFile::new_in(&self.directory)?;
-        tmp.write_all(blake3::keyed_hash(key.as_bytes(), image).as_bytes())?;
-        tmp.persist(self.image_receipt(key))?;
+    pub fn matches_image(&self, key: &blake3::Hash, digest: &blake3::Hash) -> bool {
+        self.image_digest(key).as_ref() == Some(digest)
+    }
+
+    fn generation(&self, digest: &blake3::Hash) -> PathBuf {
+        self.directory.join(format!("generation-{digest}"))
+    }
+
+    /// Keep identical linker inputs distinct across placement histories.
+    pub fn history_key(request: &blake3::Hash, base: Option<&blake3::Hash>) -> blake3::Hash {
+        let mut hash = blake3::Hasher::new_derive_key("Proverb executable lineage v1");
+        hash.update(request.as_bytes());
+        if let Some(base) = base {
+            hash.update(base.as_bytes());
+        }
+        hash.finalize()
+    }
+
+    pub fn historical_image(&self, key: &blake3::Hash) -> Option<(PathBuf, Vec<u8>)> {
+        let digest = self.image_digest(key)?;
+        let path = self.generation(&digest);
+        let bytes = fs::read(&path).ok()?;
+        (blake3::hash(&bytes) == digest).then_some((path, bytes))
+    }
+
+    pub fn remember_image(
+        &self,
+        key: &blake3::Hash,
+        history: &blake3::Hash,
+        image: &[u8],
+        digest: &blake3::Hash,
+        candidate: &File,
+    ) -> std::io::Result<()> {
+        let path = self.generation(digest);
+        if !fs::read(&path).is_ok_and(|stored| blake3::hash(&stored) == *digest) {
+            // Published outputs are writable by the caller. Give the cache a
+            // separate inode even when both paths are on the same filesystem.
+            let mut copy = tempfile::NamedTempFile::new_in(&self.directory)?;
+            if rustix::fs::ioctl_ficlone(copy.as_file(), candidate).is_err() {
+                copy.write_all(image)?;
+            }
+            copy.persist(&path)?;
+        }
+        for key in [key, history] {
+            let mut tmp = tempfile::NamedTempFile::new_in(&self.directory)?;
+            tmp.write_all(digest.as_bytes())?;
+            tmp.write_all(blake3::keyed_hash(key.as_bytes(), digest.as_bytes()).as_bytes())?;
+            tmp.persist(self.image_receipt(key))?;
+        }
         Ok(())
     }
 

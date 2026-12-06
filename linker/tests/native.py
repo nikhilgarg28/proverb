@@ -95,6 +95,24 @@ _start:
         receipt.write_bytes(b"damaged")
     assert b"reused 0 of 2" in run(*warm, capture_output=True).stderr
 
+    # An output directory can disappear between builds (test harnesses use
+    # fresh ones). A valid receipt can restore the exact audited image.
+    image.unlink()
+    run(*warm, capture_output=True)  # seed the clean (no-base) history
+    image.unlink()
+    restored = run(*exact, capture_output=True)
+    assert b"reused audited executable" in restored.stderr
+    assert image.read_bytes() == expected
+    saved, = cache.glob("generation-*")
+    # Mutating the published inode must never mutate the generation store.
+    image.write_bytes(b"modified public output")
+    assert saved.read_bytes() == expected
+    image.unlink()
+    saved.write_bytes(b"damaged generation")
+    rebuilt = run(*exact, capture_output=True)
+    assert b"reused audited executable" not in rebuilt.stderr
+    assert saved.read_bytes() == image.read_bytes() == expected
+
     # Keep answer's layout fixed but change its code. The unchanged caller
     # should hit and the image should equal the uncached result byte-for-byte.
     source.write_text("pub extern fn answer() -> u32 { 43u32 }\n")
@@ -494,6 +512,17 @@ def grow_sibling_section(linker, work):
         if previous:
             assert b"reused 1 of 2" in result.stderr, result.stderr
         previous = ["--previous", image]
+
+    # A clean link and a link from generation zero place datum differently.
+    compact = root / "compact"
+    run(linker, "--cache-dir", cache, "-o", compact, entry, data)
+    assert compact.read_bytes() != image.read_bytes()
+    for base_args, expected in [([], compact), (["--previous", root / "0"], image)]:
+        restored = root / "restored"
+        hit = run(linker, "--stats", "--cache-dir", cache, *base_args, "-o", restored,
+                  entry, data, capture_output=True)
+        assert b"reused audited executable" in hit.stderr
+        assert restored.read_bytes() == expected.read_bytes()
 
 
 def audit_stub_generations(linker, work):

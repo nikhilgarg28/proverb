@@ -102,20 +102,18 @@ struct Generation {
 }
 
 impl Generation {
-    fn load(dir: &Path, image: &[u8]) -> Self {
-        let key = blake3::hash(image);
+    fn load(dir: &Path, key: &blake3::Hash) -> Self {
         Self {
-            layout: placement::load(dir, &key).unwrap_or_default(),
-            stubs: stubs::previous(dir, &key),
+            layout: placement::load(dir, key).unwrap_or_default(),
+            stubs: stubs::previous(dir, key),
             section_bytes: Default::default(),
         }
     }
 
-    fn save(&self, dir: &Path, image: &[u8]) -> Result<()> {
-        let key = blake3::hash(image);
-        placement::save(dir, &key, &self.layout)?;
-        stubs::save(dir, &key, &self.stubs)?;
-        delta::save_sections(dir, &key, &self.section_bytes)
+    fn save(&self, dir: &Path, key: &blake3::Hash) -> Result<()> {
+        placement::save(dir, key, &self.layout)?;
+        stubs::save(dir, key, &self.stubs)?;
+        delta::save_sections(dir, key, &self.section_bytes)
     }
 }
 
@@ -646,6 +644,7 @@ fn run() -> Result<()> {
         None
     };
     let base = previous.as_ref().and_then(|path| fs::read(path).ok());
+    let base_digest = base.as_deref().map(blake3::hash);
     let mut changed = if delta_input {
         if !content_addressed || check_image.is_some() {
             return Err("object deltas require content-addressed build inputs".into());
@@ -704,7 +703,7 @@ fn run() -> Result<()> {
         let candidate = fs::read(path)?;
         let plan = cache
             .as_ref()
-            .map(|c| Generation::load(c.directory(), &candidate))
+            .map(|c| Generation::load(c.directory(), &blake3::hash(&candidate)))
             .unwrap_or_default();
         link(
             &inputs,
@@ -732,23 +731,33 @@ fn run() -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     // Digest-addressed invocation defines the requested object contents. An
     // audited base can satisfy that request before opening any backing files.
-    let reuse_image = |ids: &[blake3::Hash]| {
-        cache
-            .as_ref()
-            .zip(base.as_ref())
-            .is_some_and(|(c, bytes)| c.matches_image(&c.image_key(&entry, ids), bytes))
-    };
     let mut loaded = None;
-    if !audit_image && cache.is_some() && base.is_some() {
+    if !audit_image && let Some(cache) = &cache {
         let ids = if let Some(ids) = &expected {
             ids
         } else {
             let (_, digests) = loaded.insert(load_inputs()?);
             digests.as_ref().expect("opened cache has object digests")
         };
-        if reuse_image(ids) {
-            let bytes = base.as_deref().expect("verified previous generation");
-            let publication = publish::write_image(tmp.as_file_mut(), previous.as_deref(), bytes)?;
+        let key = cache.image_key(&entry, ids);
+        let current = base_digest
+            .as_ref()
+            .filter(|digest| cache.matches_image(&key, digest))
+            .and(base.as_deref());
+        let historical = if current.is_none() {
+            cache.historical_image(&cache::Cache::history_key(&key, base_digest.as_ref()))
+        } else {
+            None
+        };
+        let retained = current
+            .map(|bytes| (previous.as_deref(), bytes))
+            .or_else(|| {
+                historical
+                    .as_ref()
+                    .map(|(path, bytes)| (Some(path.as_path()), bytes.as_slice()))
+            });
+        if let Some((seed, bytes)) = retained {
+            let publication = publish::write_image(tmp.as_file_mut(), seed, bytes)?;
             if stats {
                 eprintln!("reused audited executable");
                 if content_addressed {
@@ -767,8 +776,8 @@ fn run() -> Result<()> {
     let receipt = cached.map(|(cache, digests)| (cache, cache.image_key(&entry, digests)));
     let plan = cache
         .as_ref()
-        .zip(base.as_ref())
-        .map(|(c, bytes)| Generation::load(c.directory(), bytes))
+        .zip(base_digest.as_ref())
+        .map(|(c, digest)| Generation::load(c.directory(), digest))
         .unwrap_or_default();
     // Every whole-image receipt attests to an independent audit.
     match link(
@@ -780,14 +789,21 @@ fn run() -> Result<()> {
         &plan,
     ) {
         Ok((bytes, reused, plan)) => {
-            if let Some(cache) = &cache
-                && let Err(e) = plan.save(cache.directory(), &bytes)
+            let generation = receipt.map(|_| blake3::hash(&bytes));
+            if let Some((cache, digest)) = cache.as_ref().zip(generation.as_ref())
+                && let Err(e) = plan.save(cache.directory(), digest)
             {
                 eprintln!("placement cache write: {e}");
             }
             let publication = publish::write_image(tmp.as_file_mut(), previous.as_deref(), &bytes)?;
-            if let Some((cache, key)) = receipt
-                && let Err(error) = cache.remember_image(&key, &bytes)
+            if let Some(((cache, key), digest)) = receipt.zip(generation.as_ref())
+                && let Err(error) = cache.remember_image(
+                    &key,
+                    &cache::Cache::history_key(&key, base_digest.as_ref()),
+                    &bytes,
+                    digest,
+                    tmp.as_file(),
+                )
             {
                 eprintln!("executable receipt write: {error}");
             }
