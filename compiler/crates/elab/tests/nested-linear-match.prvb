@@ -1,0 +1,112 @@
+#[derive(!Discard)]
+struct Ticket { seat: u32 }
+enum Reading<T: ?Discard> { Ready(T), Later(T) }
+enum Envelope<T: ?Discard> { Item(Reading<T>) }
+
+fn finish<T: ?Discard>(r: Reading<T>) -> T {
+    match r { Reading::Ready(t) => t, Reading::Later(t) => t }
+}
+
+fn open<T: ?Discard>(e: Envelope<T>) -> T {
+    match e {
+        Envelope::Item(Reading::Ready(t)) => t,
+        Envelope::Item(rest) => finish(rest),
+    }
+}
+
+fn shadowed(x: Envelope<u32>, first: bool) -> u32 {
+    match { x } {
+        Envelope::Item(Reading::Ready(_)) if first => 1,
+        Envelope::Item(Reading::Ready(_)) => 2,
+        Envelope::Item(Reading::Ready(unused)) => unused,
+        Envelope::Item(rest) => finish(rest),
+    }
+}
+
+fn matches(t: &Ticket, seat: u32) -> bool { t.seat == seat }
+
+fn choose(e: Envelope<Ticket>, seat: u32) -> Ticket {
+    match { e } {
+        Envelope::Item(Reading::Ready(t)) if matches(&t, seat) => {
+            let Ticket { seat: original } = t;
+            Ticket { seat: 10 }
+        },
+        Envelope::Item(Reading::Ready(next)) => next,
+        Envelope::Item(rest) => finish(rest),
+    }
+}
+
+enum Delivery<T: ?Discard> { Boxed(Reading<T>), Direct(T) }
+
+fn unpack<T: ?Discard>(d: Delivery<T>) -> T {
+    match d {
+        Delivery::Boxed(Reading::Ready(t)) => t,
+        Delivery::Boxed(Reading::Later(t)) => t,
+        _ => match d {
+            Delivery::Direct(t) => t,
+            Delivery::Boxed(r) => finish(r),
+        },
+    }
+}
+
+fn consume(e: Envelope<Ticket>) -> u32 {
+    let Ticket { seat } = open(e);
+    seat
+}
+
+fn replace(e: &mut Envelope<Ticket>) -> bool {
+    let old = consume(e);
+    e = Envelope::Item(Reading::Later(Ticket { seat: 42 }));
+    false
+}
+
+fn inspect(mut e: Envelope<Ticket>) -> u32 {
+    match e {
+        Envelope::Item(Reading::Ready(_)) if replace(&mut e) => consume(e),
+        Envelope::Item(Reading::Ready(_)) => consume(e),
+        _ => { let old = consume(e); 0 },
+    }
+}
+
+fn inspect_borrowed(mut e: Envelope<Ticket>) -> u32 {
+    let chosen = match &e {
+        Envelope::Item(Reading::Ready(_)) if replace(&mut e) => false,
+        Envelope::Item(Reading::Ready(_)) => true,
+        _ => false,
+    };
+    match &mut e {
+        Envelope::Item(Reading::Later(_)) if replace(&mut e) => consume(e),
+        Envelope::Item(Reading::Later(_)) if chosen => consume(e),
+        _ => { let old = consume(e); 0 },
+    }
+}
+
+fn restore(mut e: Envelope<Ticket>) -> u32 {
+    e = e;
+    match e {
+        Envelope::Item(Reading::Ready(_)) if {
+            let original = consume(e);
+            e = Envelope::Item(Reading::Later(Ticket { seat: original }));
+            false
+        } => consume(e),
+        _ => consume(e),
+    }
+}
+
+fn main() -> u32 {
+    let Ticket { seat: failed } = choose(Envelope::Item(Reading::Ready(Ticket { seat: 7 })), 42);
+    let Ticket { seat: passed } = choose(Envelope::Item(Reading::Ready(Ticket { seat: 9 })), 9);
+    let Ticket { seat: later } = choose(Envelope::Item(Reading::Later(Ticket { seat: 11 })), 0);
+    let Ticket { seat } = open(Envelope::Item(Reading::Ready(Ticket { seat: 42 })));
+    let Ticket { seat: other } = open(Envelope::Item(Reading::Later(Ticket { seat: 7 })));
+    let Ticket { seat: boxed } = unpack(Delivery::Boxed(Reading::Later(Ticket { seat: 31 })));
+    let Ticket { seat: direct } = unpack(Delivery::Direct(Ticket { seat: 32 }));
+    let inspected = inspect(Envelope::Item(Reading::Ready(Ticket { seat: 9 })));
+    let skipped = inspect(Envelope::Item(Reading::Later(Ticket { seat: 9 })));
+    let borrowed = inspect_borrowed(Envelope::Item(Reading::Ready(Ticket { seat: 9 })));
+    let other_borrow = inspect_borrowed(Envelope::Item(Reading::Later(Ticket { seat: 9 })));
+    let restored = restore(Envelope::Item(Reading::Ready(Ticket { seat: 39 })));
+    if borrowed == 42 && other_borrow == 0 && restored == 39 && inspected == 42 && skipped == 0 && boxed == 31 && direct == 32 && failed == 7 && passed == 10 && later == 11 && other == 7 && shadowed(Envelope::Item(Reading::Ready(9)), false) == 2 &&
+       shadowed(Envelope::Item(Reading::Ready(9)), true) == 1 &&
+       shadowed(Envelope::Item(Reading::Later(7)), false) == 7 { seat } else { 0 }
+}

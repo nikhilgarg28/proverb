@@ -1,0 +1,565 @@
+//! Dispatch once, then test candidate guards in source order for the captured tag.
+//! By-value matches bind each payload once. A tag-only borrowed match inspects the place.
+use super::*;
+use match_arms::Candidate;
+use proverb_resolve::ItemId;
+
+#[derive(Clone, Default)]
+struct VariantPath<'a> {
+    binds: Vec<String>,
+    candidates: Vec<Candidate<'a>>,
+    keeps_whole_field: bool,
+    retains_subject: bool,
+    inner: Option<Box<TagBranches<'a>>>,
+}
+
+#[derive(Clone)]
+struct TagBranches<'a> {
+    field: usize,
+    move_contents: bool,
+    owner: ItemId,
+    paths: Vec<VariantPath<'a>>,
+    names: Vec<(String, u32)>,
+}
+
+impl<'a> VariantPath<'a> {
+    fn open(&self) -> bool {
+        match &self.inner {
+            Some(inner) => inner.paths.iter().any(Self::open),
+            None => self.candidates.last().is_none_or(|arm| arm.guard.is_some()),
+        }
+    }
+
+    /// Split on the captured field once. Earlier guards are candidates for
+    /// every tag, including tags introduced by later source arms.
+    fn split(&mut self, field: usize, owner: ItemId, count: usize, at: Span) -> R<()> {
+        if let Some(inner) = &self.inner {
+            if (inner.field, inner.owner) != (field, owner) {
+                return Err(ny(
+                    at,
+                    "here",
+                    "nested constructor tests on different payload fields",
+                ));
+            }
+        } else {
+            let prefix = VariantPath {
+                keeps_whole_field: !self.candidates.is_empty(),
+                candidates: std::mem::take(&mut self.candidates),
+                ..Default::default()
+            };
+            self.inner = Some(Box::new(TagBranches {
+                field,
+                move_contents: false,
+                owner,
+                paths: vec![prefix; count],
+                names: vec![],
+            }));
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, tag: Option<usize>, candidate: Candidate<'a>) -> bool {
+        if let Some(inner) = &mut self.inner {
+            let paths = match tag {
+                Some(i) => std::slice::from_mut(&mut inner.paths[i]),
+                None => inner.paths.as_mut_slice(),
+            };
+            let mut reached = false;
+            for path in paths {
+                if path.open() {
+                    path.keeps_whole_field |= tag.is_none();
+                    path.candidates.push(candidate);
+                    reached = true;
+                }
+            }
+            reached
+        } else {
+            self.candidates.push(candidate);
+            true
+        }
+    }
+}
+
+struct EnumDispatch<'a> {
+    subject: Subject,
+    owner: ItemId,
+    paths: Vec<VariantPath<'a>>,
+    names: Option<PatternNames>,
+}
+
+fn arm_pattern(arm: Node<'_>) -> Option<Node<'_>> {
+    arm.children()
+        .find(|n| !n.is_token() && !is_expr_kind(n.kind()))
+}
+
+pub(super) enum Subject {
+    Value(Operand),
+    Borrow(Mode, Place),
+    /// Shared projections made solely to capture nested tags. Release them
+    /// before evaluating a guard or body that may consume the original place.
+    InspectTags {
+        place: Place,
+        holds: Vec<String>,
+    },
+    /// Only source places need the additional source alias and ownership checks.
+    MoveBound(Place, Option<(Ty, Span)>),
+}
+
+fn tag_pattern(pat: Node<'_>) -> bool {
+    matches!(
+        pat.kind(),
+        K::WildPat | K::IdentPat | K::PathPat | K::TupleStructPat
+    ) && pat
+        .children()
+        .filter(|n| !n.is_token())
+        .all(|n| n.kind() == K::WildPat)
+}
+
+/// Each binding arm of a value match moves the subject separately. An arm's
+/// proof name refers to the captured model and never moves the value.
+pub(super) fn tag_arm(arm: Node<'_>) -> bool {
+    arm_pattern(arm).is_some_and(tag_pattern)
+}
+
+/// The legacy path for a named fieldless arm is covered by the existing
+/// Ticket acceptance fixture; its consumption rule is under owner review.
+pub(super) fn names_fieldless_variant(arm: Node<'_>) -> bool {
+    arm_pattern(arm)
+        .is_some_and(|pat| pat.kind() != K::WildPat && pat.children().all(|child| child.is_token()))
+}
+
+impl<'a> Lw<'a> {
+    fn payload_tag(&self, pattern: Node<'_>) -> Option<(ItemId, usize)> {
+        if !matches!(pattern.kind(), K::IdentPat | K::PathPat | K::TupleStructPat) {
+            return None;
+        }
+        let token = pattern
+            .children()
+            .take_while(|n| n.kind() != K::LParen)
+            .filter(|n| n.kind() == K::Ident)
+            .last()?;
+        match self.def(token)? {
+            Def::Variant(owner, index)
+                if self.checked.sigs.adts.get(&owner)?.kind == proverb_types::AdtKind::Enum =>
+            {
+                Some((owner, index as usize))
+            }
+            _ => None,
+        }
+    }
+
+    fn payload_slots(&mut self, count: usize) -> Vec<String> {
+        (0..count)
+            .map(|_| {
+                let bind = format!("$match payload {}", self.next);
+                self.next += 1;
+                self.taken.insert(bind.clone());
+                bind
+            })
+            .collect()
+    }
+
+    /// A tag-only case borrows its captured field. Once an arm needs the
+    /// contents, a value case on a copy keeps the whole field for fallback arms.
+    fn nested_bindings(
+        &mut self,
+        inner: &mut TagBranches<'a>,
+        tag: usize,
+        pat: Node<'_>,
+        guard: Option<Node<'_>>,
+        field_ty: Ty,
+        arguments: proverb_types::List,
+    ) -> R<()> {
+        let variant = &self.checked.sigs.adts[&inner.owner].variants[tag];
+        let fields = || pat.children().filter(|p| !p.is_token());
+        if fields().count() != variant.payload.len() {
+            return Err(ny(
+                pat.span(),
+                "here",
+                "this nested variant payload pattern",
+            ));
+        }
+        if fields().all(|p| p.kind() == K::WildPat) {
+            return Ok(());
+        }
+        let args = self.tys.list(arguments);
+        if !self.tys.copy_with(field_ty, &|i| {
+            args.get(i as usize).is_some_and(|&ty| self.tys.copy(ty))
+        }) {
+            inner.move_contents = true;
+        }
+        let slots = &mut inner.paths[tag].binds;
+        if slots.is_empty() {
+            *slots = self.payload_slots(variant.payload.len());
+        }
+        for (field, slot) in fields().zip(slots) {
+            match field.kind() {
+                K::WildPat => {}
+                K::IdentPat => self.name_match_binding(field, slot, guard)?,
+                _ => return Err(ny(field.span(), "here", "this nested payload pattern")),
+            }
+        }
+        Ok(())
+    }
+
+    fn binds_value(&self, pat: Node<'_>) -> bool {
+        crate::pattern_binding(self.resolved, self.file, pat).is_some()
+            || pat
+                .children()
+                .filter(|p| !p.is_token())
+                .any(|p| self.binds_value(p))
+    }
+
+    pub(super) fn nonbinding_arm(&self, arm: Node<'_>) -> bool {
+        arm_pattern(arm).is_some_and(|pattern| !self.binds_value(pattern))
+    }
+
+    pub(super) fn nested_tag_arm(&self, arm: Node<'_>) -> bool {
+        arm_pattern(arm)
+            .is_some_and(|p| p.children().any(|field| self.payload_tag(field).is_some()))
+    }
+
+    pub(super) fn ordered_enum_match(
+        &mut self,
+        expr: Node<'a>,
+        subject: Subject,
+        (id, arguments): (ItemId, proverb_types::List),
+        dst: Option<Place>,
+        returning: bool,
+    ) -> R<()> {
+        let adt = &self.checked.sigs.adts[&id];
+        let shared = matches!(
+            subject,
+            Subject::Borrow(Mode::Shr, _) | Subject::InspectTags { .. }
+        );
+        let mut paths = vec![VariantPath::default(); adt.variants.len()];
+        let mut names_by_variant = Vec::new();
+        for arm in expr.children().filter(|c| c.kind() == K::MatchArm) {
+            let pattern =
+                arm_pattern(arm).ok_or_else(|| ny(arm.span(), "here", "this enum pattern"))?;
+            let args = exprs(arm);
+            let (guard, body) = match args.as_slice() {
+                [body] => (None, *body),
+                [guard, body] => (Some(*guard), *body),
+                _ => return Err(ny(arm.span(), "here", "this enum arm")),
+            };
+            let selected = if pattern.kind() == K::WildPat {
+                None
+            } else {
+                let tag = pattern
+                    .children()
+                    .take_while(|c| c.kind() != K::LParen)
+                    .filter(|c| c.kind() == K::Ident)
+                    .last();
+                let Some(Def::Variant(owner, index)) = tag.and_then(|t| self.def(t)) else {
+                    return Err(ny(
+                        pattern.span(),
+                        "here",
+                        "a guarded arm with this pattern",
+                    ));
+                };
+                if owner != id {
+                    return Err(ny(pattern.span(), "here", "a variant of another enum"));
+                }
+                Some(index as usize)
+            };
+            let retains_subject =
+                matches!(subject, Subject::MoveBound(_, Some(_))) && !self.binds_value(pattern);
+            let mut reached = false;
+            let indices = selected.map_or(0..paths.len(), |index| index..index + 1);
+            'variant: for idx in indices {
+                let path = &mut paths[idx];
+                if !path.open() {
+                    continue;
+                }
+                let mut inner_tag = None;
+                let variant = &adt.variants[idx];
+                let extract = match subject {
+                    Subject::Value(_) => true,
+                    Subject::Borrow(..) | Subject::InspectTags { .. } => {
+                        shared && !tag_pattern(pattern)
+                    }
+                    Subject::MoveBound(..) => !tag_pattern(pattern),
+                };
+                if extract && path.binds.is_empty() {
+                    path.binds = self.payload_slots(variant.payload.len());
+                }
+                if selected.is_some() {
+                    let fields = pattern
+                        .children()
+                        .filter(|p| !p.is_token())
+                        .collect::<Vec<_>>();
+                    if fields.len() != variant.payload.len() {
+                        return Err(ny(pattern.span(), "here", "this variant payload pattern"));
+                    }
+                    if matches!(subject, Subject::Borrow(Mode::Mut, _))
+                        && fields.iter().any(|p| p.kind() != K::WildPat)
+                    {
+                        return Err(ny(
+                            pattern.span(),
+                            "here",
+                            "a borrowed enum payload alias or nested pattern",
+                        ));
+                    }
+                    for (field, pat) in fields.into_iter().enumerate() {
+                        if let Some((owner, index)) = self.payload_tag(pat) {
+                            path.split(
+                                field,
+                                owner,
+                                self.checked.sigs.adts[&owner].variants.len(),
+                                pat.span(),
+                            )?;
+                            let inner = path.inner.as_mut().expect("nested tag split");
+                            if !inner.paths[index].open() {
+                                continue 'variant;
+                            }
+                            self.nested_bindings(
+                                inner,
+                                index,
+                                pat,
+                                if shared { None } else { guard },
+                                variant.payload[field],
+                                arguments,
+                            )?;
+                            inner_tag = Some(index);
+                            continue;
+                        }
+
+                        match pat.kind() {
+                            K::WildPat => {}
+                            K::IdentPat => self.name_match_binding(
+                                pat,
+                                &path.binds[field],
+                                if shared { None } else { guard },
+                            )?,
+                            _ => {
+                                return Err(ny(
+                                    pat.span(),
+                                    "here",
+                                    "a nested guarded enum pattern",
+                                ));
+                            }
+                        }
+                    }
+                }
+                if !path.push(inner_tag, Candidate { guard, body }) {
+                    continue;
+                }
+                path.retains_subject |= retains_subject;
+                reached = true;
+                if let Some(name) = arm.child(K::Ident) {
+                    if selected.is_none() {
+                        return Err(ny(
+                            pattern.span(),
+                            "here",
+                            "a named proof on a wildcard enum pattern",
+                        ));
+                    }
+                    if let Some(tag) = inner_tag {
+                        let inner = path.inner.as_mut().expect("nested tag split");
+                        let tag_name = &self.checked.sigs.adts[&inner.owner].variants[tag].name;
+                        inner.names.push((tag_name.clone(), name.index()));
+                    } else {
+                        names_by_variant.push((variant.name.clone(), name.index()));
+                    }
+                }
+            }
+            if !reached {
+                reject_unvisited_proofs(self.resolved, self.checked, self.body, self.file, &[arm])?;
+            }
+        }
+        if paths
+            .iter()
+            .any(|path| path.retains_subject && !path.binds.is_empty())
+        {
+            return Err(ny(
+                expr.span(),
+                "here",
+                "inspecting a nested payload while another arm needs the whole non-Copy place",
+            ));
+        }
+        self.settle();
+        self.emit_dispatch(
+            expr,
+            EnumDispatch {
+                subject,
+                owner: id,
+                paths,
+                names: (!names_by_variant.is_empty())
+                    .then_some(PatternNames::Cases(names_by_variant)),
+            },
+            dst,
+            returning,
+        )?;
+        Ok(())
+    }
+
+    /// Emit one checked Core case per discriminant, preserving the ownership
+    /// and cleanup states of the source paths that actually continue.
+    fn emit_dispatch(
+        &mut self,
+        expr: Node<'a>,
+        dispatch: EnumDispatch<'a>,
+        dst: Option<Place>,
+        returning: bool,
+    ) -> R<bool> {
+        let EnumDispatch {
+            subject,
+            owner,
+            paths,
+            names,
+        } = dispatch;
+        let adt = &self.checked.sigs.adts[&owner];
+        let before = self.deferred.clone();
+        let opened = self.opened.clone();
+        let mut states = Vec::new();
+        let mut opens = Vec::new();
+        let mut cases = Vec::new();
+        let share_fields = matches!(
+            subject,
+            Subject::Borrow(Mode::Shr, _) | Subject::InspectTags { .. }
+        ) && paths.iter().any(|path| !path.binds.is_empty());
+        for (variant, path) in adt.variants.iter().zip(paths) {
+            self.open();
+            if let Subject::MoveBound(place, Some((ty, at))) = &subject
+                && !path.binds.is_empty()
+            {
+                self.place_operand(place.clone(), *ty, *at)?;
+            }
+            if let Subject::Borrow(Mode::Shr, parent) = &subject {
+                for name in &path.binds {
+                    self.aliases.push(Alias {
+                        core: name.clone(),
+                        place: parent.clone(),
+                        mode: Mode::Shr,
+                        depth: self.scopes.len(),
+                        name: self.source_name(name),
+                        shown: self.source_name(parent.root()),
+                        at: expr.span(),
+                        lifetime: None,
+                        temporary: false,
+                        guard_binding: false,
+                    });
+                }
+            } else if !matches!(subject, Subject::InspectTags { .. }) {
+                self.scopes
+                    .last_mut()
+                    .expect("open")
+                    .extend(path.binds.iter().cloned());
+            }
+            let ended = if let Some(inner) = path.inner {
+                let TagBranches {
+                    field,
+                    move_contents,
+                    owner,
+                    mut paths,
+                    names,
+                } = *inner;
+                let slot = &path.binds[field];
+                let place = Place::Loc(slot.clone());
+                let subject = if let Subject::InspectTags { holds, .. } = &subject {
+                    let mut holds = holds.clone();
+                    holds.extend(path.binds.iter().cloned());
+                    Subject::InspectTags { place, holds }
+                } else if share_fields {
+                    Subject::Borrow(Mode::Shr, place)
+                } else if move_contents {
+                    // Candidates for this tag can inspect the same bound payload
+                    // across guards. A candidate for the whole field may need the
+                    // original enum on failure, so it cannot share an eager move.
+                    for path in &paths {
+                        if !path.binds.is_empty() && path.keeps_whole_field {
+                            let guard = path.candidates.iter().find_map(|arm| arm.guard);
+                            return Err(ny(
+                                guard.map_or(expr.span(), |g| g.span()),
+                                "here",
+                                "moving a nested non-Copy enum payload across a guard",
+                            ));
+                        }
+                    }
+                    Subject::MoveBound(place, None)
+                } else if paths.iter().any(|path| !path.binds.is_empty()) {
+                    for (path, variant) in paths
+                        .iter_mut()
+                        .zip(&self.checked.sigs.adts[&owner].variants)
+                    {
+                        if path.binds.is_empty() {
+                            path.binds = self.payload_slots(variant.payload.len());
+                        }
+                    }
+                    Subject::Value(Operand::Copy(place))
+                } else {
+                    Subject::Borrow(Mode::Shr, place)
+                };
+                let dispatch = EnumDispatch {
+                    subject,
+                    owner,
+                    paths,
+                    names: (!names.is_empty()).then(|| PatternNames::NestedCases {
+                        payload: slot.clone(),
+                        names,
+                    }),
+                };
+                !self.emit_dispatch(expr, dispatch, dst.clone(), returning)?
+            } else {
+                if let Subject::InspectTags { holds, .. } = &subject {
+                    for name in holds.iter().rev() {
+                        self.emit(Stmt::Release(name.clone()));
+                    }
+                }
+                let (body, ended) =
+                    self.guarded_candidates(&path.candidates, dst.clone(), returning, expr.span())?;
+                self.emit(body);
+                ended
+            };
+            if share_fields && !ended && matches!(subject, Subject::Borrow(..)) {
+                self.release(self.scopes.len(), expr.span(), true)?;
+            }
+            let body = self.end_branch(ended);
+            let state = std::mem::replace(&mut self.deferred, before.clone());
+            let open = std::mem::replace(&mut self.opened, opened.clone());
+            if !ended {
+                states.push(state);
+                opens.push(open);
+            }
+            cases.push(Arm {
+                variant: variant.name.clone(),
+                binds: path.binds,
+                body,
+            });
+        }
+        let continuing = !states.is_empty();
+        self.deferred = meet(states).unwrap_or(before);
+        self.opened = self.agree(last_token(expr), opens)?.unwrap_or(opened);
+        self.emit_enum_match(
+            expr,
+            |arms| match subject {
+                Subject::Value(value) => Stmt::CaseE(value, arms),
+                Subject::Borrow(_, place) | Subject::InspectTags { place, .. } if share_fields => {
+                    Stmt::CasePlace(proverb_core::CaseAccess::ShareBound, place, arms)
+                }
+                Subject::InspectTags { place, .. } => Stmt::CasePlace(
+                    proverb_core::CaseAccess::Borrow(proverb_core::Mode::Shr),
+                    place,
+                    arms,
+                ),
+                Subject::Borrow(mode, place) => Stmt::CasePlace(
+                    proverb_core::CaseAccess::Borrow(if mode == Mode::Mut {
+                        proverb_core::Mode::Mut
+                    } else {
+                        proverb_core::Mode::Shr
+                    }),
+                    place,
+                    arms,
+                ),
+                Subject::MoveBound(place, ..) => {
+                    Stmt::CasePlace(proverb_core::CaseAccess::MoveBound, place, arms)
+                }
+            },
+            cases,
+            names,
+            continuing,
+        )?;
+        Ok(continuing)
+    }
+}

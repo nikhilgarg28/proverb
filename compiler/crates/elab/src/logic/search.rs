@@ -111,6 +111,40 @@ fn discriminate(left_true: bool, proof: Term) -> Term {
     )
 }
 
+/// Prove x <= x + d by induction, then specialize d to y - x. For closed
+/// numerals the kernel checks x + (y - x) = y by computation. The proof has
+/// the same shape for every numerical gap.
+pub(super) fn numeral_order(left: &Term, right: &Term) -> Option<Term> {
+    fn numeral(value: &Term) -> bool {
+        matches!(value, Term::Nat { .. })
+            || matches!(value, Term::App { r#fn, arg }
+                if **r#fn == c("Nat.succ") && matches!(arg.as_ref(), Term::Nat { .. }))
+    }
+    if !numeral(left) || !numeral(right) || left == right {
+        return None;
+    }
+    let bound = |index| Term::Bound { index };
+    let add = |offset| apps(c("Nat.add"), [left.clone(), offset]);
+    let le = |end| apps(c("Nat.le"), [left.clone(), end]);
+    let motive = lam(c("Nat"), le(add(bound(0))));
+    let step = lam(
+        c("Nat"),
+        lam(
+            le(add(bound(0))),
+            apps(c("Nat.le.step"), [left.clone(), add(bound(1)), bound(0)]),
+        ),
+    );
+    Some(apps(
+        cu("Nat.rec", vec![0]),
+        [
+            motive,
+            app(c("Nat.le.refl"), left.clone()),
+            step,
+            apps(c("Nat.sub"), [right.clone(), left.clone()]),
+        ],
+    ))
+}
+
 /// Nat's checked recursor derives `n + 1 <= m -> n <= m`.
 /// This is an ordinary proof term, not an arithmetic acceptance shortcut.
 fn weaken_natural_order() -> Term {
@@ -146,6 +180,51 @@ fn weaken_natural_order() -> Term {
 }
 
 impl Context<'_> {
+    /// Explicit computation proposes constructors from the reduced goal.
+    /// It uses definitional conversion and active rewrites, without searching
+    /// hypotheses or opening an opaque source definition.
+    pub(super) fn compute_proof(&mut self, goal: &Term) -> Option<Term> {
+        let (reduced, _) = self.rewrite_steps(goal)?;
+        let candidate = self.compute_reduced(&reduced)?;
+        self.convert(candidate, goal)
+    }
+
+    fn compute_reduced(&mut self, goal: &Term) -> Option<Term> {
+        let (head, arguments) = spine(goal);
+        let Term::Constant { name, levels } = head else {
+            return None;
+        };
+        let candidate = match (name.as_str(), arguments.as_slice()) {
+            ("True", []) => c("True.intro"),
+            ("Eq", [model, left, _]) => apps(
+                cu("Eq.refl", levels.clone()),
+                [(*model).clone(), (*left).clone()],
+            ),
+            ("Nat.le", [left, right]) if left == right => app(c("Nat.le.refl"), (*left).clone()),
+            ("Nat.le", [left, right]) => numeral_order(left, right)?,
+            ("And", [left, right]) => apps(
+                c("And.intro"),
+                [
+                    (*left).clone(),
+                    (*right).clone(),
+                    self.compute_reduced(left)?,
+                    self.compute_reduced(right)?,
+                ],
+            ),
+            ("Or", [left, right]) => {
+                let (ctor, proof) = if let Some(proof) = self.compute_reduced(left) {
+                    ("Or.inl", proof)
+                } else {
+                    ("Or.inr", self.compute_reduced(right)?)
+                };
+                apps(c(ctor), [(*left).clone(), (*right).clone(), proof])
+            }
+            _ => return None,
+        };
+        self.check(candidate.clone(), goal.clone())
+            .then_some(candidate)
+    }
+
     /// Rigid type heads cannot become definitionally equal by conversion.
     /// With active rewrites, retain the ordinary transport path instead.
     pub(super) fn possible_bound_candidate(&self, value: &Term, goal: &Term) -> bool {
@@ -268,6 +347,48 @@ impl Context<'_> {
         }
         self.proof_closure(goal, &mut facts, original_count)
     }
+    /// A failed comparison supplies a negation under its Boolean guard.
+    /// Apply such an implication only to proof facts already in scope. Each
+    /// application removes a binder, and the kernel checks the resulting term.
+    fn contradiction_from_premises(
+        &mut self,
+        function: &Term,
+        ty: &Term,
+        facts: &[(Term, Term)],
+        keys: &[Option<Term>],
+        goal: &Term,
+    ) -> Option<Term> {
+        let mut conclusion = ty;
+        while let Term::Pi { body, .. } = conclusion {
+            conclusion = body;
+        }
+        if !matches!(conclusion, Term::Constant { name, levels } if name == "False" && levels.is_empty())
+        {
+            return None;
+        }
+        let mut applied = function.clone();
+        let mut remaining = ty.clone();
+        while let Term::Pi { domain, body } = remaining {
+            if uses_binder(&body, 0) {
+                return None;
+            }
+            let key = self.rewrite_steps(&domain)?.0;
+            let (proof, _) = facts
+                .iter()
+                .zip(keys)
+                .find_map(|(fact, k)| (k.as_ref() == Some(&key)).then_some(fact))?;
+            if !self.check((*domain).clone(), Term::Sort { level: 0 }) {
+                return None;
+            }
+            let argument = self.convert(proof.clone(), &domain)?;
+            remaining = traits::instantiate(&body, std::slice::from_ref(&argument), 0);
+            applied = app(applied, argument);
+        }
+        self.convert(
+            apps(cu("False.elim", vec![0]), [goal.clone(), applied]),
+            goal,
+        )
+    }
     fn proof_closure(
         &mut self,
         goal: &Term,
@@ -308,7 +429,8 @@ impl Context<'_> {
             .collect::<Vec<_>>();
         for (function, ty) in facts.iter() {
             if let Term::Pi { domain, body } = ty {
-                if !uses_binder(body, 0) {
+                let implication = !uses_binder(body, 0);
+                if implication {
                     let result = traits::instantiate(body, &[c("True.intro")], 0);
                     if incompatible_types(&self.rewrite_steps(&result)?.0, &goal_key)
                         && self.weakened_order_parts(&result, &goal_key).is_none()
@@ -323,6 +445,25 @@ impl Context<'_> {
                 }) || !self.check((**domain).clone(), Term::Sort { level: 0 })
                 {
                     continue;
+                }
+                // Instantiating a premise such as the truth of literal true
+                // needs only reflexivity. The complete application is checked.
+                let (head, parts) = spine(&domain_key);
+                if let (Term::Constant { name, levels }, [model, left, right]) =
+                    (head, parts.as_slice())
+                    && implication
+                    && name == "Eq"
+                    && left == right
+                {
+                    let reflexivity = apps(
+                        cu("Eq.refl", levels.clone()),
+                        [(*model).clone(), (*left).clone()],
+                    );
+                    if let Some(argument) = self.convert(reflexivity, domain)
+                        && let Some(answer) = self.convert(app(function.clone(), argument), goal)
+                    {
+                        return Some(answer);
+                    }
                 }
                 for ((proof, _), key) in facts.iter().zip(&fact_keys) {
                     if key
@@ -346,14 +487,13 @@ impl Context<'_> {
         }
         let mut equations = vec![];
         for (proof, ty) in facts.iter() {
-            if let Some(answer) = self.weaken_order_fact(proof.clone(), ty, goal, &goal_key) {
+            if let Some(answer) =
+                self.contradiction_from_premises(proof, ty, facts, &fact_keys, goal)
+            {
                 return Some(answer);
             }
-            if ty == &c("False") {
-                let value = apps(cu("False.elim", vec![0]), [goal.clone(), proof.clone()]);
-                if let Some(answer) = self.convert(value, goal) {
-                    return Some(answer);
-                }
+            if let Some(answer) = self.weaken_order_fact(proof.clone(), ty, goal, &goal_key) {
+                return Some(answer);
             }
             let (head, args) = spine(ty);
             if let (Term::Constant { name, levels }, [ty, left, right]) = (head, args.as_slice())

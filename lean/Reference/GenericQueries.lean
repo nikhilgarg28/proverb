@@ -447,15 +447,16 @@ def declarationCycles (w : World) : DeclarationCycles := Id.run do
 
 /-- Validate the complete reachable query component before any recursive query. -/
 def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array TraitApplication)
-    (required : Array TraitApplication := #[]) :
+    (required : Array TraitApplication := #[]) (parameterClassesOnly := false) :
     Except String (Proverb.Program × Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication) := do
   let traitScope := scope.traitContext.any (fun a => a.receiver == .param 0 &&
     scope.generics[0]?.any (·.name == "Self"))
+  if parameterClassesOnly then discard <| (genericBounds w scope traitScope).run {}
   let run : Build (Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication) := do
     let args ← types.mapM (encode traitScope)
-    let requirements ← declared.toList.mapM (application traitScope)
+    let requirements ← if parameterClassesOnly then pure [] else declared.toList.mapM (application traitScope)
     let goals ← required.toList.mapM (application traitScope)
-    discard <| genericBounds w scope traitScope
+    unless parameterClassesOnly do discard <| genericBounds w scope traitScope
     let ps ← parameters w scope.file scope.generics
     let ps := ps.zipIdx.map fun (p,i) => {p with name := parameter traitScope i,discard := if traitScope && i == 0 then false else p.discard}
     finish w
@@ -509,6 +510,88 @@ def normalize (w : World) (scope : TyScope) (declared : Array TraitApplication) 
     scope.generics[0]?.any (·.name == "Self"))
   decode traitScope result
 
+/-- A missing protocol permits looking for the owning conversion. If its
+evidence exists but the associated value cannot be normalized, keep the
+query error instead of selecting a different protocol. -/
+def protocolMember (w : World) (scope : TyScope) (bounds : Array TraitApplication)
+    (key member : String) (receiver : Ty) : Except String (Option Ty) := do
+  let (p,s,ts,_) ← build w [.assoc key member [receiver]] scope bounds
+  let projection := ts.head!
+  let .assoc name actual args indices _ _ := projection | throw "expected a protocol member"
+  if !(Proverb.Generics.evidence p s {name,receiver := actual,types := args,indices}).isOk then
+    return none
+  let result ← Proverb.Generics.normalize p s projection
+  let traitScope := scope.traitContext.any (fun a => a.receiver == .param 0 &&
+    scope.generics[0]?.any (·.name == "Self"))
+  return some (← decode traitScope result)
+
+/-- For short method lookup, compare all ancestor applications in the validated
+trait graph. Keep the type arguments that distinguish two instances. -/
+private partial def methodHeaders (w : World) (pending seen : List String) : Build Unit := do
+  let key :: rest := pending | return
+  if seen.contains key then return ← methodHeaders w rest seen
+  let some (fi,n) := w.locate key | throw "trait declaration unavailable"
+  let f := w.files[fi]!.src
+  let gs := genericsOf w fi n
+  let selfParam : Generic := {
+    decl := f.elems.size, name := "Self", kind := .type
+    boundNodes := ((f.child n "Bounds").map f.nodes).getD #[]}
+  let selfApp : TraitApplication := {
+    key, receiver := .param 0
+    arguments := (Array.range gs.size).map fun i => .param (i+1)}
+  let sc : TyScope := {
+    file := fi, generics := #[selfParam] ++ gs
+    selfTy := some (.param 0), traitContext := some selfApp}
+  if (f.child n "WhereClause").isSome then throw "unrepresented trait prerequisites"
+  for g in sc.generics do
+    for b in g.boundNodes do
+      let some path := f.child b "PathType" | continue
+      let some tok := (segments f path).1.back? | continue
+      let some (.item target) := w.files[fi]!.names[tok]? | continue
+      if w.kinds[target]? == some "TraitItem" &&
+          (f.has b "Question" || f.has b "Bang" || (f.child path "ValueArgs").isSome) then
+        throw "unrepresented ancestor application"
+  let parents := boundsOf w sc
+  let ps ← parameters w fi gs
+  let bs ← parents.toList.mapM (application true)
+  modify fun s => {s with program := {s.program with traits :=
+    {name := traitName key, parameters := ps, bounds := bs} :: s.program.traits}}
+  methodHeaders w (parents.toList.map (·.key) ++ rest) (key :: seen)
+
+def methodBounds (w : World) (scope : TyScope) (roots : Array TraitApplication) :
+    Except String (Array TraitApplication) := do
+  let hasParents := roots.any fun root => (w.locate root.key).any fun (fi,n) =>
+    let tf := w.files[fi]!
+    let f := tf.src
+    let nodes := ((f.child n "Bounds").map f.nodes).getD #[] ++
+      (genericsOf w fi n).flatMap (·.boundNodes)
+    nodes.any fun b =>
+      let name := ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).bind (fun t => tf.names[t]?)
+      match name with
+      | some (.item k) => w.kinds[k]? == some "TraitItem"
+      | _ => false
+  if !hasParents then return roots
+  let traitScope := scope.traitContext.any (fun a => a.receiver == .param 0 &&
+    scope.generics[0]?.any (·.name == "Self"))
+  let run : Build (List Proverb.TraitApplication) := do
+    methodHeaders w (roots.toList.map (·.key)) []
+    roots.toList.mapM (application traitScope)
+  let (applications,state) ← run.run {}
+  Proverb.Generics.checkResolutionTermination state.program
+  let mut out := #[]
+  for bound in Proverb.Generics.declaredCandidates state.program applications do
+    let some key := bound.name.dropPrefix? "source trait " | throw "unknown source trait"
+    let receiver ← decode traitScope bound.receiver
+    let arguments ← bound.types.mapM (decode traitScope)
+    out := out.push {key := key.toString, receiver, arguments := arguments.toArray}
+  return out
+
+/-- Look up the qualifier in the caller's validated abstract bounds. -/
+def inheritedBound (w : World) (scope : TyScope) (declared : Array TraitApplication)
+    (goal : TraitApplication) : Bool := Id.run do
+  let .ok (program,s,_,[goal]) := build w [] scope declared #[goal] | return false
+  return Proverb.Generics.boundEvidence program s goal
+
 inductive RequirementFailure where
   | typeArgument (index : Nat)
   | copy (index : Nat)
@@ -521,7 +604,11 @@ Only a completely validated component can return a negative requirement verdict.
 def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (arguments : List (Ty × Bool × Bool)) (required : Array TraitApplication) :
     Except String (Option RequirementFailure) := do
-  let (program,s,types,goals) ← build w (arguments.map (·.1)) scope declared required
+  let inputs := arguments.map (·.1)
+  -- A bare parameter's Copy and Discard evidence resides in its declaration.
+  -- No concrete instance is consulted by wellFormed or classes for this query.
+  let parameterClassesOnly := required.isEmpty && !inputs.isEmpty && inputs.all (fun | .param _ => true | _ => false)
+  let (program,s,types,goals) ← build w inputs scope declared required parameterClassesOnly
   for ((t,(_,copy,discard)),i) in (types.zip arguments).zipIdx do
     if !(Proverb.Generics.wellFormed program s t).isOk then return some (.typeArgument i)
     if copy || discard then

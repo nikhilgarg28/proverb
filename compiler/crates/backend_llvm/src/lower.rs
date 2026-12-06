@@ -121,8 +121,14 @@ impl Lower<'_> {
     fn index(&mut self, i: Index) -> String {
         match i {
             Index::Literal(n) => n.to_string(),
-            Index::Local(l) => {
-                let v = self.load(&self.locals[l.0].clone(), self.f.locals[l.0].ty);
+            Index::Local(l) | Index::Deref(l) => {
+                let place = if matches!(i, Index::Deref(_)) {
+                    Place::Deref(l)
+                } else {
+                    Place::Local(l)
+                };
+                let (address, ty) = self.place(place);
+                let v = self.load(&address, ty);
                 if self.p.types[v.ty.0] == Type::U32 {
                     self.expr(format!("zext i32 {} to i64", v.v))
                 } else {
@@ -572,10 +578,22 @@ impl Lower<'_> {
                 }
                 self.label(&join);
             }
-            Stmt::Case(o, arms) => {
-                let o = self.operand(o);
-                let saved = self.stack(o.ty);
-                self.store(&saved, &o);
+            Stmt::Case(_, arms)
+            | Stmt::CasePlace(_, arms)
+            | Stmt::CaseMove(_, arms)
+            | Stmt::CaseShared(_, arms) => {
+                let (saved, ty) = match self.f.statements[id.0] {
+                    Stmt::Case(o, _) => {
+                        let value = self.operand(o);
+                        let slot = self.stack(value.ty);
+                        self.store(&slot, &value);
+                        (slot, value.ty)
+                    }
+                    Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
+                        self.place(p)
+                    }
+                    _ => unreachable!(),
+                };
                 let tag = self.expr(format!("load i32, ptr {saved}, align 4"));
                 let join = self.id();
                 let invalid = self.id();
@@ -593,8 +611,23 @@ impl Lower<'_> {
                 for (a, b) in arms.iter().zip(&blocks) {
                     self.label(b);
                     for (i, l) in a.binds.iter().enumerate() {
-                        let p = self.offset(&saved, self.layouts[o.ty.0].variants[a.variant][i]);
-                        let v = self.load(&p, self.f.locals[l.0].ty);
+                        let p = self.offset(&saved, self.layouts[ty.0].variants[a.variant][i]);
+                        let field = self.f.locals[l.0].ty;
+                        let v = if matches!(self.f.statements[id.0], Stmt::CaseShared(..)) {
+                            let Type::Pointer(t) = self.p.types[field.0] else {
+                                unreachable!()
+                            };
+                            Val {
+                                ty: field,
+                                v: if self.layouts[t.0].size == 0 {
+                                    "null".into()
+                                } else {
+                                    p
+                                },
+                            }
+                        } else {
+                            self.load(&p, field)
+                        };
                         self.store(&self.locals[l.0].clone(), &v);
                     }
                     if self.stmt(a.body) {
@@ -638,6 +671,10 @@ impl Lower<'_> {
             Stmt::Return(o) => {
                 let v = self.operand(o);
                 self.return_(v);
+                return false;
+            }
+            Stmt::Unreachable => {
+                self.ins("unreachable");
                 return false;
             }
             Stmt::Abort => {

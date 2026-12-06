@@ -1,0 +1,28 @@
+error[P0200]: expected `u32`, found `bool`
+ --> app/main.prvb:2:54
+  |
+2 |     let result = using value = { let bad_head: u32 = true; scope } {
+  |                                                --- annotated as `u32`
+  |                                                      ^^^^ this is `bool`
+
+error[P0200]: expected `bool`, found `u32`
+ --> app/main.prvb:3:30
+  |
+3 |         let bad_body: bool = 42u32;
+  |                       ---- annotated as `bool`
+  |                              ^^^^^ this is `u32`
+
+error[P0200]: expected `u32`, found `bool`
+ --> app/main.prvb:9:31
+  |
+8 | fn wrong_result<S>(scope: S) -> u32 {
+  |                                 --- the function returns `u32`
+9 |     using value = { scope } { false }
+  |                               ^^^^^ this is `bool`
+
+error[P0200]: expected `()`, found `bool`
+  --> app/main.prvb:18:5
+   |
+18 |     using value = { scope } { true }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this is `bool`
+

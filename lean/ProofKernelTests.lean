@@ -19,6 +19,14 @@ private def applyValue : Term :=
 
 private def le (x y : Term) : Term := a (c "Nat.le") [x,y]
 private def succ (x : Term) : Term := .app (c "Nat.succ") x
+private def numeralOrder (x y : Nat) : Term :=
+  let add := fun k => a (c "Nat.add") [n x, k]
+  let motive := .lam (c "Nat") (le (n x) (add (.bound 0)))
+  let step := .lam (c "Nat") (.lam (le (n x) (add (.bound 0)))
+    (a (c "Nat.le.step") [n x, add (.bound 1), .bound 0]))
+  a (cu "Nat.rec" [0]) [motive, .app (c "Nat.le.refl") (n x), step,
+    a (c "Nat.sub") [n y, n x]]
+
 private def naturalWeaken : Term := .lam (c "Nat") (.lam (c "Nat") (.lam (le (succ (.bound 1)) (.bound 0))
  (a (c "Nat.le.rec") [succ (.bound 2),
   .lam (c "Nat") (.lam (le (succ (.bound 3)) (.bound 0)) (le (.bound 4) (.bound 1))),
@@ -26,11 +34,25 @@ private def naturalWeaken : Term := .lam (c "Nat") (.lam (c "Nat") (.lam (le (su
   .lam (c "Nat") (.lam (le (succ (.bound 3)) (.bound 0)) (.lam (le (.bound 4) (.bound 1))
     (a (c "Nat.le.step") [.bound 5,.bound 2,.bound 0]))),
   .bound 1,.bound 0])))
+-- Surface biconditionals use two implications. A Bool operand denotes its
+-- equality to true, the same proposition that a successful guard establishes.
+example (p q : Prop) : ((p → q) ∧ (q → p)) ↔ (p ↔ q) :=
+  ⟨fun h => ⟨h.1, h.2⟩, fun h => ⟨h.mp, h.mpr⟩⟩
+
 def main : IO Unit := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{module := `Init}] {}
+  let held := a (cu "Eq" [1]) [c "Bool", c "Bool.true", c "Bool.true"]
+  let forward := Term.pi held (c "True")
+  let backward := Term.pi (c "True") held
+  let forwardProof := Term.lam held (c "True.intro")
+  let backwardProof := Term.lam (c "True") (a (cu "Eq.refl" [1]) [c "Bool", c "Bool.true"])
+  let iffType := a (c "And") [forward, backward]
   let cases : List (String × Request × Bool) := [
     ("unit has its genuine singleton type", {term := cu "PUnit.unit" [1],type := cu "PUnit" [1]},true),
+    ("a biconditional supplies both implications", {
+      term := a (c "And.intro") [forward, backward, forwardProof, backwardProof], type := iffType}, true),
+    ("one direction alone cannot certify a biconditional", {term := forwardProof, type := iffType}, false),
     ("unit is not a natural number", {term := cu "PUnit.unit" [1],type := c "Nat"},false),
     ("a natural number is not unit", {term := n 0,type := cu "PUnit" [1]},false),
     ("unit is not the True proof", {term := c "True.intro",type := cu "PUnit" [1]},false),
@@ -47,6 +69,15 @@ def main : IO Unit := do
       term := naturalWeaken,type := .pi (c "Nat") (.pi (c "Nat") (.pi (le (.bound 1) (.bound 0)) (le (succ (.bound 2)) (.bound 1))))}, false),
     ("natural weakening does not reverse the order", {
       term := naturalWeaken,type := .pi (c "Nat") (.pi (c "Nat") (.pi (le (succ (.bound 1)) (.bound 0)) (le (.bound 1) (.bound 2))))}, false),
+    ("closed natural order across a wide gap", {
+      term := numeralOrder 9 (2^64), type := le (n 9) (n (2^64))}, true),
+    ("a truncated difference cannot prove a false order", {
+      term := numeralOrder 43 8, type := le (n 43) (n 8)}, false),
+    ("the empty proof match can produce a logical value", {
+      term := .lam (c "False") (a (cu "False.elim" [1]) [c "Nat", .bound 0]),
+      type := .pi (c "False") (c "Nat")}, true),
+    ("a proof of True cannot eliminate False", {
+      term := a (cu "False.elim" [1]) [c "Nat", c "True.intro"], type := c "Nat"}, false),
     ("polymorphic proof identity", {term := propId,type := propIdType}, true),
     ("logical type parameter identity", {term := typeId,type := typeIdType}, true),
     ("higher-order generic application", {term := applyValue,type := applyType},true),
@@ -90,6 +121,30 @@ def main : IO Unit := do
     unless result.isOk == expected do
       throw (IO.userError s!"{name}: expected {expected}, got {repr result}")
   IO.println s!"{unitCases.length} actual-kernel unit universe/eta/recursor boundaries passed"
+  -- A bounded unsigned snapshot contains its own range witness. Plain Nat
+  -- and a snapshot checked at a different width cannot fill this type.
+  let bounded (max : Nat) := Term.lam (c "Nat") (le (.bound 0) (n max))
+  let snapTy (max : Nat) := a (cu "PSigma" [1,0]) [c "Nat",bounded max]
+  let pack (max value : Nat) (h : Term) := a (cu "PSigma.mk" [1,0])
+    [c "Nat",bounded max,n value,h]
+  for bits in [8,16,32,64,128] do
+    let max := 2^bits-1
+    let reflLe := a (c "Nat.le.refl") [n max]
+    for (value,ty,expected) in [(pack max max reflLe,snapTy max,true),
+        (pack max (max+1) reflLe,snapTy max,false), (n max,snapTy max,false),
+        (pack max max reflLe,snapTy (max+1),false)] do
+      unless (check env {term := value, type := ty}).isOk == expected do
+        throw (IO.userError s!"unsigned snapshot kernel boundary at width {bits}")
+  -- A mutation can supply a new value of the same runtime type. Evidence
+  -- about the old value may only construct a snapshot of the old value.
+  let oldBound := le (.bound 1) (n 255)
+  let signature := Term.pi (c "Nat") (.pi (c "Nat") (.pi oldBound (snapTy 255)))
+  for (value,expected) in [(Term.bound 2,true),(.bound 1,false)] do
+    let packed := a (cu "PSigma.mk" [1,0]) [c "Nat",bounded 255,value,.bound 0]
+    let body := Term.lam (c "Nat") (.lam (c "Nat") (.lam oldBound packed))
+    unless (check env {term := body, type := signature}).isOk == expected do
+      throw (IO.userError "snapshot capture range evidence belongs to the value read")
+  IO.println "22 checked unsigned snapshot range, capture and type boundaries passed"
   let beta := Term.lam (c "Nat") (eq (.bound 0) (.bound 0))
   let pairTy := a (cu "PSigma" [1,0]) [c "Nat",beta]
   let pair := a (cu "PSigma.mk" [1,0]) [c "Nat",beta,n 42,refl (n 42)]

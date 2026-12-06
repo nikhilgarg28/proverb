@@ -319,6 +319,7 @@ fn runtime_type(
         ),
         Receiver::Builtin(i) => match proverb_resolve::names::BUILTIN[*i as usize].0 {
             "bool" => Ty::Bool,
+            "char" => Ty::Char,
             name => {
                 // The logical integer model is independent of the width;
                 // the runtime type lowering still owns target validation.
@@ -411,6 +412,12 @@ impl Receiver {
         parameters: &[proverb_types::Generic],
     ) -> Option<Self> {
         use proverb_types::Kind;
+        let builtin = |name: &str| {
+            proverb_resolve::names::BUILTIN
+                .iter()
+                .position(|(n, _, _)| *n == name)
+                .map(|index| Self::Builtin(index as u16))
+        };
         match view.kind(ty) {
             Kind::Param(i) => parameters.get(i as usize).map(|g| Self::Local(g.decl)),
             Kind::Adt(id, args) => {
@@ -425,16 +432,9 @@ impl Receiver {
                     Self::Applied(id, args)
                 })
             }
-            Kind::Int(t) => Some(Self::Builtin(
-                proverb_resolve::names::BUILTIN
-                    .iter()
-                    .position(|(n, _, _)| *n == t.name())? as u16,
-            )),
-            Kind::Bool => Some(Self::Builtin(
-                proverb_resolve::names::BUILTIN
-                    .iter()
-                    .position(|(n, _, _)| *n == "bool")? as u16,
-            )),
+            Kind::Int(t) => builtin(t.name()),
+            Kind::Bool => builtin("bool"),
+            Kind::Char => builtin("char"),
             _ => None,
         }
     }
@@ -1895,7 +1895,9 @@ impl Traits {
             match statement {
                 Stmt::Block(statements) => pending.extend(statements),
                 Stmt::Ite(_, yes, no) => pending.extend([yes.as_ref(), no.as_ref()]),
-                Stmt::CaseE(_, arms) => pending.extend(arms.iter().map(|a| &a.body)),
+                Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
+                    pending.extend(arms.iter().map(|a| &a.body))
+                }
                 Stmt::Loop(_, body) => pending.push(body),
                 Stmt::Assign(_, RVal::Instance(CallTarget::Function(name, types, indices), ..)) => {
                     let Some(callee) = program

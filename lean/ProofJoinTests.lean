@@ -330,6 +330,17 @@ def main : IO Unit := do
   let .ok initial := (FlowState.mk firstJoin (repeatedAt 200)).applyEvent env []
       (.boundProof 800 firstJoin.point.source.facts[0]!.type firstJoin.point.source.facts[0]!.proof)
     | throw (IO.userError "first repeated-branch equation did not bind")
+  for (id,tag) in [(201,true),(202,false)] do
+    let literal := c (if tag then "Bool.true" else "Bool.false")
+    let .ok joined := initial.joined.extend env []
+        {origin := .sourceJoinValue 200 "captured", domain := c "Bool"}
+        (initial.predecessors.map fun _ => literal)
+      | throw (IO.userError "could not capture the same Boolean on each predecessor")
+    let .ok arm := ({initial with joined} : FlowState).enterBranch env [] (repeatedAt id)
+      | throw (IO.userError "branch with a literal-valued capture did not check")
+    let domain := arm.joined.point.kernel.telescope.getLast!.domain
+    require "the constructor in a guard equation stays literal when another capture has its value"
+      (match domain with | .app _ rhs => rhs == literal | _ => false)
   let .ok trueArm := initial.enterBranch env [] (repeatedAt 201)
     | throw (IO.userError "persistent true arm did not derive")
   let .ok falseArm := initial.enterBranch env [] (repeatedAt 202)

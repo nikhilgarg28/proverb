@@ -198,6 +198,39 @@ fn diagnoses_runtime_types_places_and_pointer_operations() {
         Stmt::Assign(Place::Local(LocalId(3)), Value::Enum(0, 1, vec![])),
         "unknown variant",
     );
+    statement(
+        Stmt::CaseMove(
+            Place::Local(LocalId(3)),
+            vec![Arm {
+                variant: 0,
+                binds: vec![LocalId(0), LocalId(1)],
+                body: StmtId(0),
+            }],
+        ),
+        "case binding count differs from variant",
+    );
+    statement(
+        Stmt::CasePlace(
+            Place::Local(LocalId(3)),
+            vec![Arm {
+                variant: 0,
+                binds: vec![LocalId(0)],
+                body: StmtId(0),
+            }],
+        ),
+        "case binding count differs from variant",
+    );
+    statement(
+        Stmt::CaseShared(
+            Place::Local(LocalId(3)),
+            vec![Arm {
+                variant: 0,
+                binds: vec![LocalId(0)],
+                body: StmtId(0),
+            }],
+        ),
+        "requires a pointer",
+    );
     statement(Stmt::Case(Operand::U32(1), vec![]), "case requires an enum");
     statement(
         Stmt::Case(Operand::Read(Place::Local(LocalId(3))), vec![]),
@@ -415,6 +448,13 @@ fn diagnoses_arrays_slices_and_indirect_call_shapes() {
                 Index::Local(LocalId(99)),
             ))),
             "unknown local",
+        ),
+        (
+            Stmt::Return(Operand::Read(Place::Element(
+                LocalId(4),
+                Index::Deref(LocalId(0)),
+            ))),
+            "requires a pointer",
         ),
         (
             Stmt::Assign(

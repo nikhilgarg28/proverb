@@ -18,6 +18,7 @@ pub mod fmt;
 pub mod hash;
 #[path = "iter/iter.prvb"]
 pub mod iter;
+pub use self::iter::Consume as IntoIterator;
 #[path = "lifetime/lifetime.prvb"]
 pub mod lifetime;
 #[path = "mem/mem.prvb"]

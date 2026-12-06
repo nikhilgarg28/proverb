@@ -494,9 +494,7 @@ fn explicit_models_execute_in_both_profiles_and_all_backends() {
     }
 }
 
-#[test]
-fn diverging_initializers_execute_in_both_profiles_and_all_backends() {
-    let source = include_str!("../../elab/tests/generic-diverging-initializers.prvb");
+fn assert_source_returns_42(source: &str) {
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = proverb_types::check_with_locals(&resolved, 1);
@@ -511,6 +509,131 @@ fn diverging_initializers_execute_in_both_profiles_and_all_backends() {
     for (program, release) in profiles.cases() {
         assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
         assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
+}
+
+#[test]
+fn a_shared_accessor_yields_the_chosen_move_only_field() {
+    assert_source_returns_42(include_str!("../../elab/tests/shared-accessor-field.prvb"));
+}
+
+#[test]
+fn a_shared_accessor_returns_the_element_chosen_before_the_caller_changes_its_index() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/shared-accessor-element.prvb"
+    ));
+}
+
+#[test]
+fn a_shared_accessor_uses_its_slice_offset_and_extent() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/shared-accessor-slice-element.prvb"
+    ));
+}
+
+#[test]
+fn checked_scalar_snapshot_reads_erase_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/snapshot-reads.prvb"));
+}
+
+#[test]
+fn checked_snapshot_signatures_erase_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/snapshot-signatures.prvb"));
+}
+
+#[test]
+fn biconditional_contracts_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/biconditional-contract.prvb"));
+}
+
+#[test]
+fn inherited_static_and_receiver_calls_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!(
+        "../../types/tests/ui/inherited-qualifier/app/main.prvb"
+    ));
+}
+
+#[test]
+fn standard_aggregates_keep_generic_field_types_across_both_profiles() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/standard-aggregate-fields.prvb"
+    ));
+}
+
+#[test]
+fn a_failed_guard_keeps_outer_writes_and_discards_mutations_to_its_binding() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/guard-binding-isolation.prvb"
+    ));
+}
+
+#[test]
+fn nested_field_reborrows_update_the_original_storage_across_a_call() {
+    assert_source_returns_42(include_str!("../../elab/tests/projected-storage.prvb"));
+}
+
+#[test]
+fn generic_accessor_projections_dispatch_on_the_original_enum() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/borrowed-array-projection.prvb"
+    ));
+    assert_source_returns_42(include_str!("../../elab/tests/borrowed-array-row.prvb"));
+    let nested = include_str!("../../elab/tests/shared-nested-projection.prvb");
+    assert_source_returns_42(nested);
+    let direct = nested
+        .replace("Ref<k, Envelope<T>>", "Ref<k, Packet<T>>")
+        .replace("r.deref().packet.slot", "r.deref().slot")
+        .replace("e.lend()", "e.packet.lend()");
+    assert_source_returns_42(&direct);
+}
+
+#[test]
+fn shared_payloads_keep_the_original_linear_value_across_guards_and_generic_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/shared-payload.prvb"));
+}
+
+#[test]
+fn a_nested_linear_match_preserves_the_whole_value_on_its_fallback() {
+    assert_source_returns_42(include_str!("../../elab/tests/nested-linear-match.prvb"));
+}
+
+#[test]
+fn scalar_match_arms_bind_the_captured_value() {
+    assert_source_returns_42(include_str!("../../elab/tests/scalar-arm-bindings.prvb"));
+    assert_source_returns_42(include_str!("../../elab/tests/borrowed-match-binding.prvb"));
+    assert_source_returns_42(include_str!("../../elab/tests/ordered-borrow-binding.prvb"));
+    assert_source_returns_42(include_str!("../../elab/tests/shared-match-field.prvb"));
+    assert_source_returns_42(include_str!("../../elab/tests/generic-field-holds.prvb"));
+    assert_source_returns_42(include_str!("../../elab/tests/indexed-match-holds.prvb"));
+    assert_source_returns_42(include_str!("../../elab/tests/mutable-field-match.prvb"));
+    assert_source_returns_42(include_str!("../../elab/tests/common-match-return.prvb"));
+    assert_source_returns_42(include_str!("../../elab/tests/exclusive-field-model.prvb"));
+}
+
+#[test]
+fn a_generic_field_decision_runs_with_both_checked_final_values() {
+    assert_source_returns_42(include_str!("../../elab/tests/open-record-branch.prvb"));
+}
+
+#[test]
+fn nested_constructor_tests_preserve_guard_order() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/nested-constructor-match.prvb"
+    ));
+}
+
+#[test]
+fn divergence_and_erased_proof_inputs_execute_in_both_profiles_and_all_backends() {
+    for source in [
+        include_str!("../../elab/tests/generic-diverging-initializers.prvb"),
+        include_str!("../../elab/tests/never-result.prvb"),
+        include_str!("../../elab/tests/runtime-proof-input.prvb"),
+        include_str!("../../elab/tests/explicit-call-witness.prvb"),
+        include_str!("../../elab/tests/proof-argument-evaluation.prvb"),
+        include_str!("../../elab/tests/transitive-proof-requirement.prvb"),
+        include_str!("../../elab/tests/typed-model-final-requirements.prvb"),
+    ] {
+        assert_source_returns_42(source);
     }
 }
 
@@ -1828,4 +1951,66 @@ fn explicit_model_observers_execute_after_checked_unfolding() {
         assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
         assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
+}
+
+#[test]
+fn ordered_match_arms_execute_the_first_successful_body() {
+    for source in [
+        include_str!("../../elab/tests/guarded-bool-match.prvb"),
+        include_str!("../../elab/tests/guarded-enum-match.prvb"),
+        include_str!("../../elab/tests/borrowed-enum-match.prvb"),
+        include_str!("../../elab/tests/borrowed-enum-proofs.prvb"),
+        include_str!("../../elab/tests/enum-arm-move.prvb"),
+        include_str!("../../elab/tests/enum-tag-keeps-place.prvb"),
+        include_str!("../../elab/tests/ordered-enum-wildcard.prvb"),
+    ] {
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(
+            elaborated.diags.is_empty(),
+            "{}",
+            elaborated.render(&resolved)
+        );
+        let profiles = ExecutionProfiles::new(&elaborated.program);
+        for (program, release) in profiles.cases() {
+            assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+            assert_eq!(run_native(program, release).unwrap(), "returns 42");
+        }
+    }
+}
+
+#[test]
+fn generic_field_write_preserves_a_linear_sibling_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-record-edit.prvb"));
+}
+
+#[test]
+fn shared_permission_tuples_erase_in_both_profiles() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/shared-permission-tuples.prvb"
+    ));
+}
+
+#[test]
+fn character_models_and_arm_proofs_erase_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/character-match-proofs.prvb"));
+}
+
+#[test]
+fn using_blocks_keep_their_effects_and_return_values() {
+    assert_source_returns_42(include_str!("../../elab/tests/using-block-results.prvb"));
+}
+
+#[test]
+fn block_conditions_are_distinct_from_their_branches() {
+    assert_source_returns_42(include_str!("../../elab/tests/block-conditions.prvb"));
+}
+
+#[test]
+fn comparisons_and_guarded_matches_run_while_record_fields_are_held() {
+    assert_source_returns_42(include_str!("../../elab/tests/open-record-comparison.prvb"));
 }

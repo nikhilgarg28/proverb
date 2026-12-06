@@ -1,0 +1,12 @@
+fn element(values: &[u32; 2], index: usize) -> &u32
+    needs(@(index < 2usize))
+{ values[index] }
+
+fn main() -> u32 {
+    let values = [7u32, 42u32];
+    let mut index = 1usize;
+    let chosen = &element(&values, index);
+    index = 0usize;
+    let first = &element(&values, index);
+    if first == 7u32 { chosen } else { 0u32 }
+}

@@ -30,6 +30,22 @@ use proverb_types::replay::{Reuse, SourceCache};
 use proverb_types::ty::FastMap;
 use proverb_types::{AdtKind, Checked, FnId, Kind};
 
+/// Resolution records a use for a constant or nullary constructor in
+/// pattern position. Only a new binding has no use at its name token.
+fn pattern_binding<'a>(
+    resolved: &Resolved,
+    file: FileId,
+    pattern: proverb_syntax::Node<'a>,
+) -> Option<proverb_syntax::Node<'a>> {
+    if pattern.kind() != SyntaxKind::IdentPat {
+        return None;
+    }
+    let token = pattern.child(SyntaxKind::Ident)?;
+    logic::resolved_at(resolved, file, token.index())
+        .is_none()
+        .then_some(token)
+}
+
 type HashMap<K, V> = FastMap<K, V>;
 
 /// What elaboration made of the packages.
@@ -65,11 +81,16 @@ impl Elaborated {
     }
 }
 
+// Source identifiers cannot contain a dollar sign. No source declaration
+// can introduce a constructor for this empty Core enum.
+const NEVER_ENUM: &str = "$never";
+
 /// The names of the program's declarations in the core: a declaration of
 /// the root module of the first package by its name, any other by its
 /// module's path and its name, `a::b::name`. A method is its type's name
 /// and its own, `Type::name`.
 pub(crate) struct Names {
+    never_type_used: std::sync::OnceLock<()>,
     items: HashMap<ItemId, String>,
     fns: HashMap<FnId, String>,
     logical_types: HashMap<ItemId, String>,
@@ -211,6 +232,16 @@ fn logical_parameters(ps: &[proverb_types::Generic]) -> Vec<String> {
         .collect()
 }
 
+/// Direct source calls supply these erased inputs through the typed call
+/// requirement. Trait and implementation signatures still use their own ABI.
+fn has_proof_inputs(f: &proverb_types::FnSig) -> bool {
+    !f.logic
+        && !f.resource_step
+        && f.owner.is_none()
+        && f.trait_owner.is_none()
+        && f.params.iter().any(|p| p.proof_type.is_some())
+}
+
 /// Elaborate every function whose body was checked, against the types
 /// `checked` kept, on `threads` threads (0: as many as the machine has).
 /// `checked` must come from `check_with_locals`.
@@ -278,6 +309,7 @@ fn run(
     let mut diags = Vec::new();
     let source_std = source_std::select(resolved, checked);
     let mut names = Names {
+        never_type_used: Default::default(),
         items: HashMap::default(),
         fns: HashMap::default(),
         logical_types: HashMap::default(),
@@ -333,7 +365,10 @@ fn run(
             .insert(**id, item_name(resolved, &modules, **id));
     }
     for (&id, tr) in &sigs.traits {
-        if !unlowered_std(tr.file) || source_std.logical_traits.contains(&id) {
+        if !unlowered_std(tr.file)
+            || source_std.traits.contains(&id)
+            || source_std.logical_traits.contains(&id)
+        {
             names.items.insert(id, item_name(resolved, &modules, id));
         }
     }
@@ -463,6 +498,7 @@ fn run(
             continue;
         }
         let lw = lower::Types {
+            never_type_used: &names.never_type_used,
             sigs,
             names: &names,
             local: None,
@@ -668,6 +704,7 @@ fn run(
     {
         if let Some(ty) = sigs.foreign_aliases.get(&ItemId(i as u32)) {
             let lw = lower::Types {
+                never_type_used: &names.never_type_used,
                 sigs,
                 names: &names,
                 local: None,
@@ -727,19 +764,77 @@ fn run(
         ));
     }
     // each function on its own, on whichever thread takes it
+    let mut typed_contracts = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
+        emit_function(i).then(|| logic::typed_postcondition(resolved, checked, FnId(i as u32)))
+    });
+    // Every call must satisfy a typed requirement. A caller proving its own
+    // guarantee can also need the typed guarantee of a callee. Propagation is
+    // transitive because a newly promoted caller can expose either at its calls.
+    let has_clause = |i: usize, clause| {
+        let f = &sigs.fns[i];
+        resolved
+            .world
+            .file(f.file)
+            .parsed
+            .tree
+            .node(f.node)
+            .child(clause)
+            .is_some_and(logic::has_proof_item)
+    };
+    let obligation = |i: usize| {
+        if has_proof_inputs(&sigs.fns[i]) || has_clause(i, SyntaxKind::Needs) {
+            Some((i, true))
+        } else if has_clause(i, SyntaxKind::Gives) {
+            Some((i, false))
+        } else {
+            None
+        }
+    };
+    let mut pending: Vec<_> = typed_contracts
+        .iter()
+        .enumerate()
+        .filter(|(_, typed)| **typed == Some(true))
+        .filter_map(|(i, _)| obligation(i))
+        .collect();
+    if !pending.is_empty() {
+        let mut callers = vec![Vec::new(); typed_contracts.len()];
+        for (i, body) in checked.bodies.iter().enumerate() {
+            if typed_contracts[i] == Some(false)
+                && let Some(body) = body
+            {
+                for call in body.calls.values() {
+                    callers[call.function.0 as usize].push(i);
+                }
+            }
+        }
+        let mut consumes_guarantee = vec![None; typed_contracts.len()];
+        while let Some((callee, requires_proof)) = pending.pop() {
+            for &caller in &callers[callee] {
+                if typed_contracts[caller] == Some(false)
+                    && (requires_proof
+                        || *consumes_guarantee[caller].get_or_insert_with(|| {
+                            let f = &sigs.fns[caller];
+                            let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+                            logic::consumes_guarantee(decl)
+                        }))
+                {
+                    typed_contracts[caller] = Some(true);
+                    if let Some(next) = obligation(caller) {
+                        pending.push(next);
+                    }
+                }
+            }
+        }
+    }
     let local_names = cache.map(|_| replay::local_names(checked, &names));
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
-        if !emit_function(i) {
-            return (None, None, None);
-        }
+        let Some(typed) = typed_contracts[i] else {
+            return (None, None);
+        };
         let id = FnId(i as u32);
         if f.logic && !f.resource_step {
-            return (
-                Some(logic::typed_postcondition(resolved, checked, id)),
-                None,
-                None,
-            );
+            return (None, None);
         }
         let empty = proverb_types::Body::default();
         let body = checked.bodies.get(i).and_then(|b| b.as_ref()).or_else(|| {
@@ -748,9 +843,7 @@ fn run(
                 .then_some(&empty)
         });
         let Some(body) = body else {
-            let typed = logic::typed_postcondition(resolved, checked, id);
             return (
-                Some(typed),
                 Some(Err(Box::new(codes::not_yet(
                     f.name_span,
                     "declared here",
@@ -769,11 +862,11 @@ fn run(
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         if let Some((cache, key)) = cached
             && let Some(wire) = cache.read("lowered-body", f.file.0 as usize, i, key)
-            && let Some((typed, lowered)) = replay::decode_lowered(&wire, decl)
+            && let Some((previous_typed, lowered)) = replay::decode_lowered(&wire, decl)
+            && previous_typed == typed
         {
-            return (Some(typed), Some(Ok(lowered)), Some(true));
+            return (Some(Ok(lowered)), Some(true));
         }
-        let typed = logic::typed_postcondition(resolved, checked, id);
         let lowered = lower::function(resolved, checked, &names, id, f, body, typed);
         if let Some((cache, key)) = cached
             && let Ok(lowered) = &lowered
@@ -781,23 +874,24 @@ fn run(
         {
             cache.write("lowered-body", f.file.0 as usize, i, key, wire);
         }
-        (Some(typed), Some(lowered), cached.map(|_| false))
+        (Some(lowered), cached.map(|_| false))
     });
     let mut trait_members: HashMap<ItemId, Vec<proverb_core::GenericFnDecl>> = HashMap::default();
     let mut impl_members: HashMap<proverb_types::ImplId, Vec<proverb_core::GenericFnDecl>> =
         HashMap::default();
     let mut proof_sites = HashMap::default();
     let mut source_scopes = Vec::new();
-    let mut typed_contracts = Vec::with_capacity(lowered.len());
     let mut reuse = Reuse::default();
-    for (i, (f, (typed, r, status))) in sigs.fns.iter().zip(lowered).enumerate() {
-        typed_contracts.push(typed);
+    for (i, (f, (r, status))) in sigs.fns.iter().zip(lowered).enumerate() {
         if let Some(hit) = status {
             reuse.reused += usize::from(hit);
             reuse.recomputed += usize::from(!hit);
         }
         match r {
             Some(Ok(lowered)) => {
+                if lowered.uses_never {
+                    names.never_type_used.get_or_init(|| ());
+                }
                 let decl = lowered.definition;
                 program.statics.extend(lowered.literals);
                 if let Some(markers) = lowered.source_scopes {
@@ -807,6 +901,7 @@ fn run(
                     proof_sites.insert(FnId(i as u32), lowered.proofs);
                 }
                 let lw = lower::Types {
+                    never_type_used: &names.never_type_used,
                     sigs,
                     names: &names,
                     local: None,
@@ -867,7 +962,7 @@ fn run(
     let mut traits: Vec<_> = sigs.traits.iter().collect();
     traits.sort_by_key(|(id, _)| id.0);
     'traits: for (&id, tr) in traits {
-        if unlowered_std(tr.file) {
+        if unlowered_std(tr.file) && !source_std.traits.contains(&id) {
             continue;
         }
         let decl = resolved.world.file(tr.file).parsed.tree.node(tr.node);
@@ -883,6 +978,17 @@ fn run(
             continue;
         }
 
+        if let Some(span) = proverb_types::unsupported_supertrait(resolved, tr) {
+            diags.push((
+                tr.file,
+                codes::not_yet(
+                    span,
+                    "bound declared here",
+                    "a supertrait prerequisite outside named trait applications",
+                ),
+            ));
+            continue;
+        }
         if decl.child(proverb_syntax::Kind::ItemList).is_some_and(|l| {
             l.children().any(|n| {
                 !n.is_token()
@@ -891,14 +997,13 @@ fn run(
                         proverb_syntax::Kind::FnItem | proverb_syntax::Kind::TypeItem
                     )
             })
-        }) || decl.child(proverb_syntax::Kind::Bounds).is_some()
-        {
+        }) {
             diags.push((
                 tr.file,
                 codes::not_yet(
                     decl.span(),
                     "declared here",
-                    "logical trait members other than functions, or supertrait bounds",
+                    "trait members other than functions or associated types",
                 ),
             ));
             continue;
@@ -925,6 +1030,7 @@ fn run(
         }];
         outer.extend(tr.generics.clone());
         let lw = lower::Types {
+            never_type_used: &names.never_type_used,
             sigs,
             names: &names,
             local: None,
@@ -995,7 +1101,11 @@ fn run(
         });
     }
     'implementations: for (i, d) in sigs.impls.iter().enumerate() {
-        if unlowered_std(d.file) {
+        if unlowered_std(d.file)
+            && !source_std
+                .implementations
+                .contains(&proverb_types::ImplId(i as u32))
+        {
             continue;
         }
         let Some((interface, _)) = &d.interface else {
@@ -1075,6 +1185,7 @@ fn run(
             continue;
         }
         let lw = lower::Types {
+            never_type_used: &names.never_type_used,
             sigs,
             names: &names,
             local: None,
@@ -1134,6 +1245,16 @@ fn run(
             members: impl_members
                 .remove(&proverb_types::ImplId(i as u32))
                 .unwrap_or_default(),
+        });
+    }
+    if names.never_type_used.get().is_some() {
+        program.enums.push(EnumDecl {
+            name: NEVER_ENUM.into(),
+            linkage: proverb_core::syntax::Linkage::Internal,
+            model_origin: None,
+            variants: vec![],
+            copy: true,
+            plain: true,
         });
     }
     let mut proof_cache = cache.map(replay::ProofCache::new);

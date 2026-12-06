@@ -55,7 +55,7 @@ def prelude : List (String × String) :=
 /-- The error codes this reference reports. The comparison leaves out the
 others. -/
 def codes : List String :=
-  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114"]
+  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115"]
 
 def itemKinds : List String :=
   ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
@@ -187,6 +187,18 @@ def moduleAt (w : World) (pkg : Nat) (dirs : List String) : World × Nat := Id.r
       m := c
   return (w, m)
 
+/-- Imported C declarations belong to the surrounding module. The header
+itself introduces neither a module nor a source function body. -/
+partial def fileDecls (f : SFile) (root : Nat) : Array Nat := Id.run do
+  let nodes := f.nodes root
+  if !nodes.any (fun n => f.kind n == "ForeignBlock") then return nodes
+  let mut out := #[]
+  for n in nodes do
+    if f.kind n == "ForeignBlock" then
+      if let some l := f.child n "ItemList" then out := out ++ fileDecls f l
+    else out := out.push n
+  return out
+
 def build (pkgs : Array SPackage) (planned : Array (String × String)) : World := Id.run do
   let mut w : World := { pkgs, roots := #[], modules := #[], files := #[], items := #[],
                          std := none, planned }
@@ -202,7 +214,7 @@ def build (pkgs : Array SPackage) (planned : Array (String × String)) : World :
       let fi := w.files.size
       let wf : WFile := { pkg := pi, module := m, src := f }
       w := { w with files := w.files.push wf }
-      for c in f.nodes 0 do
+      for c in fileDecls f 0 do
         if itemKinds.contains (f.kind c) then
           if let some n := nameTokOf f c then
             let vs := variantsOf f c
@@ -398,6 +410,7 @@ structure Ctx where
   fi : Nat
   f : SFile
   prelude : List (String × Def)
+  inHeader : Bool := false
   deriving Inhabited
 
 structure St where
@@ -410,6 +423,11 @@ structure St where
   fieldVis : Array (Nat × Vis) := #[]
   signature : Option Vis := none
   memberVis : Option Vis := none
+  /-- The declaration and marker of this body in the current file's tree. -/
+  trustedBody : Option (Nat × Nat) := none
+  ownedAssumptions : Array (Array Nat) := #[]
+  /-- P0115 sites and the byte offset of the marker that owns each assumption. -/
+  trustSites : Array (Nat × Option Nat) := #[]
   imports : Array (String × Def) := #[]
   uses : Array (Nat × Def) := #[]
   errors : Array (String × Nat) := #[]
@@ -422,6 +440,40 @@ abbrev M := ReaderT Ctx (StateM St)
 def report (code : String) (tok : Nat) : M Unit := do
   let f := (← read).f
   modify fun s => { s with errors := s.errors.push (code, f.line tok) }
+
+def trustError (site : Nat) (owner : Option Nat := none) : M Unit := do
+  let f := (← read).f
+  let start := fun (n : Nat) => f.elems[n]!.start
+  report "P0115" site
+  modify fun s => { s with trustSites := s.trustSites.push (start site, owner.map start) }
+
+/-- Unicode White_Space used when trimming a decoded trust reason. -/
+def reasonSpace (n : Nat) : Bool :=
+  (9 ≤ n && n ≤ 13) || (0x2000 ≤ n && n ≤ 0x200a) ||
+    [32, 0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000].contains n
+
+/-- Hex digits in a lexer-validated literal escape. -/
+def reasonHex (cs : List Char) : Nat :=
+  cs.foldl (fun n c => if c == '_' then n else
+    16 * n + (if c.isDigit then c.toNat - 48 else c.toLower.toNat - 87)) 0
+
+/-- This reference takes well-formed parse trees. Raw string contents are
+literal; an ordinary reason is tested after decoding its escapes. -/
+partial def reasonHasText : List Char → Bool
+  | [] => false
+  | '\\' :: 'x' :: a :: b :: rest =>
+    !reasonSpace (reasonHex [a, b]) || reasonHasText rest
+  | '\\' :: 'u' :: '{' :: rest =>
+    let digits := rest.takeWhile (· != '}')
+    !reasonSpace (reasonHex digits) || reasonHasText (rest.drop (digits.length + 1))
+  | '\\' :: c :: rest => !['n', 'r', 't'].contains c || reasonHasText rest
+  | c :: rest => !reasonSpace c.toNat || reasonHasText rest
+
+def validTrustReason (s : String) : Bool :=
+  match s.toList with
+  | 'r' :: '"' :: cs => cs.dropLast.any fun c => !reasonSpace c.toNat
+  | '"' :: cs => reasonHasText cs.dropLast
+  | _ => false
 
 def unsupported (what : String) : M Unit :=
   modify fun s => if s.unsupported.contains what then s
@@ -638,6 +690,10 @@ partial def pattern (n : Nat) (kind : String) : M (Array (String × Nat × Strin
     return out
   | _ => sub
 
+inductive DeclarationOrigin where
+  | source | header | localHeader
+  deriving BEq, Inhabited
+
 mutual
 
 /-- A path written as `PathSeg` nodes, in an expression or a type. -/
@@ -700,13 +756,24 @@ partial def params (ps : Nat) (kind : String) : M Unit := do
   let f := (← read).f
   let mut seen : Array String := #[]
   for p in f.nodes ps do
-    for x in f.nodes p do visit x
-    let named := if f.kind p == "SelfParam" then (f.child p "SelfLower").map ("self", ·, "self")
-      else (f.child p "Ident").map (fun t => (f.text t, t, kind))
-    if let some (nm, tok, k) := named then
-      if seen.contains nm then report "P0101" tok
-      seen := seen.push nm
-      declare nm (.loc tok k)
+    let mut bindings := #[]
+    match f.kind p with
+    | "ClosureParam" =>
+      for x in f.nodes p do
+        if !isPattern (f.kind x) then visit x
+      for x in f.nodes p do
+        if isPattern (f.kind x) then bindings := bindings ++ (← pattern x "let")
+    | "Param" | "SelfParam" =>
+      for x in f.nodes p do visit x
+      if f.kind p == "SelfParam" then
+        if let some t := f.child p "SelfLower" then bindings := #[("self", t, "self")]
+      else if let some t := f.child p "Ident" then bindings := #[(f.text t, t, kind)]
+    | _ => visit p
+    for (nm, tok, k) in bindings do
+      if nm != "_" then
+        if seen.contains nm then report "P0101" tok
+        seen := seen.push nm
+        declare nm (.loc tok k)
 
 /-- The items of a contract: each names what it binds after its type. -/
 partial def contract (n : Nat) (kind : String) : M Unit := do
@@ -717,9 +784,22 @@ partial def contract (n : Nat) (kind : String) : M Unit := do
       if let some tok := f.child item "Ident" then declare (f.text tok) (.loc tok kind)
     else visit item
 
-partial def function (n : Nat) : M Unit := do
+partial def function (n : Nat) (origin : DeclarationOrigin) : M Unit := do
   let c ← read
   let f := c.f
+  let mut owner := none
+  let note := f.child n "TrustedNote"
+  let standard := c.w.pkgs[c.w.files[c.fi]!.pkg]!.standard
+  if let some t := note then
+    let hasBody := f.has n "Block"
+    let invalid := match origin with
+      | .source => if hasBody then standard || c.inHeader else !standard
+      | .header => hasBody || f.has n "Logic"
+      | .localHeader => hasBody || f.has n "Logic" || !standard
+    if invalid ||
+        !((f.child t "Str").any fun tok => validTrustReason (f.text tok)) then
+      trustError t
+    else if f.has n "Block" then owner := some (n,t)
   push
   generics n
   if let some ps := f.child n "Params" then params ps "param"
@@ -744,11 +824,11 @@ partial def function (n : Nat) : M Unit := do
     contract gv "held"
     pop
   if let some b := f.child n "Block" then
-    if !c.w.pkgs[c.w.files[c.fi]!.pkg]!.standard && toCome f b then report "P0111" b
+    if !standard && toCome f b then report "P0111" b
     let sig := (← get).signature
-    modify fun s => { s with signature := none }
+    modify fun s => { s with signature := none, trustedBody := owner }
     visit b
-    modify fun s => { s with signature := sig }
+    modify fun s => { s with signature := sig, trustedBody := none }
   pop
 
 /-- A body written `{ .. }` (`mod.std.pending`). -/
@@ -773,22 +853,23 @@ partial def itemList (n : Nat) : M Unit := do
         typeLocal tok (f.kind c == "TypeItem")
   for c in f.nodes l do visit c
 
-partial def item (n : Nat) : M Unit := do
+partial def item (n : Nat) (origin : DeclarationOrigin := .source) : M Unit := do
   let f := (← read).f
   let old := (← get).signature
+  let surroundingBody := (← get).trustedBody
   let inherited := (← get).memberVis
   let vis := inherited.getD (visOf f n)
-  modify fun s => { s with signature := if vis == .file then none else some vis, memberVis := none }
+  modify fun s => { s with signature := if vis == .file then none else some vis, memberVis := none, trustedBody := none }
   if inherited.isSome && f.has n "Vis" then report "P0112" ((f.child n "Vis").get!)
-  itemContents n vis
-  modify fun s => { s with signature := old, memberVis := inherited }
+  withReader (fun c => {c with inHeader := c.inHeader || origin != .source}) (itemContents n vis origin)
+  modify fun s => { s with signature := old, memberVis := inherited, trustedBody := surroundingBody }
 
-partial def itemContents (n : Nat) (vis : Vis) : M Unit := do
+partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M Unit := do
   let c ← read
   let f := c.f
   let skip := ["Generics", "Vis", "Attr"]
   match f.kind n with
-  | "FnItem" => function n
+  | "FnItem" => function n origin
   | "StructItem" =>
     push
     generics n
@@ -873,7 +954,11 @@ partial def itemContents (n : Nat) (vis : Vis) : M Unit := do
     for x in f.children n do
       if f.kind x == "Eq" then modify fun s => { s with signature := none }
       else if !f.isToken x then visit x
-  | "ForeignBlock" => unsupported "an import of a C header"
+  | "ForeignBlock" =>
+    if let some list := f.child n "ItemList" then
+      for decl in fileDecls f list do
+        if itemKinds.contains (f.kind decl) || f.kind decl == "ImplItem" then
+          item decl .localHeader
   | "UseItem" => pure ()
   | _ =>
     push
@@ -896,17 +981,17 @@ partial def letStmt (n : Nat) : M Unit := do
   if let some p := pat then declareAll (← pattern p "let")
   for (nm, t, k) in held do declare nm (.loc t k)
 
-/-- `using p = scope`: the scope first, then the names bound, for the
-rest of the block or for the block that follows. -/
-partial def usingIn (n : Nat) (inBlock : Bool) : M Unit := do
+/-- Resolve the head of a for or using before declaring its pattern. A head
+may itself be a block. A using statement binds for the enclosing block. -/
+partial def bindAfterHead (n : Nat) (inBlock : Bool) : M Unit := do
   let f := (← read).f
   let parts := f.nodes n
   let pat := parts.find? (fun c => isPattern (f.kind c))
-  for c in parts do
-    if some c != pat && f.kind c != "Block" then visit c
+  let expressions := parts.filter (fun c => some c != pat)
+  if let some head := expressions[0]? then visit head
   if inBlock then push
   if let some p := pat then declareAll (← pattern p "let")
-  for c in parts do if f.kind c == "Block" then visit c
+  for body in expressions.extract 1 expressions.size do visit body
   if inBlock then pop
 
 /-- A closure or a quantifier: its parameters in scope in its body. Their
@@ -915,19 +1000,14 @@ partial def closure (n : Nat) : M Unit := do
   let f := (← read).f
   push
   for c in f.nodes n do
-    if f.kind c == "Params" then
-      let mut names := #[]
-      for p in f.nodes c do
-        for x in f.nodes p do
-          if isPattern (f.kind x) then names := names ++ (← pattern x "let")
-          else visit x
-      declareAll names
+    if f.kind c == "Params" then params c "param"
     else visit c
   pop
 
 partial def visit (n : Nat) : M Unit := do
   let f := (← read).f
   match f.kind n with
+  | "ComputeProof" => pure ()
   | "PathExpr" => segPath n
   | "PathType" => segPath n true
   | "QualifiedExpr" | "QualifiedType" =>
@@ -953,9 +1033,24 @@ partial def visit (n : Nat) : M Unit := do
     for c in f.nodes n do visit c
     pop
   | "LetStmt" => letStmt n
-  | "UsingStmt" => usingIn n false
-  | "UsingExpr" => usingIn n true
-  | "ClosureExpr" | "QuantExpr" => closure n
+  | "UsingStmt" => bindAfterHead n false
+  | "UsingExpr" | "ForExpr" => bindAfterHead n true
+  | "AssumeExpr" =>
+    let owner := (← get).trustedBody
+    if let some (decl,marker) := owner then
+      modify fun s => {s with ownedAssumptions := s.ownedAssumptions.push #[n,decl,marker]}
+    trustError n (owner.map Prod.snd)
+    for c in f.nodes n do visit c
+  | "ClosureExpr" =>
+    let owner := (← get).trustedBody
+    modify fun s => { s with trustedBody := none }
+    closure n
+    modify fun s => { s with trustedBody := owner }
+  | "ClosureType" =>
+    push
+    params n "param"
+    pop
+  | "QuantExpr" => closure n
   | "FieldInit" =>
     match (f.nodes n).toList with
     | [] =>
@@ -980,17 +1075,12 @@ partial def visit (n : Nat) : M Unit := do
     push
     let parts := f.nodes n
     if let some p := parts[0]? then
-      if isPattern (f.kind p) then declareAll (← pattern p "let") else visit p
+      if isPattern (f.kind p) then
+        let mut names := #[]
+        if let some h := f.child n "Ident" then names := names.push (f.text h, h, "held")
+        declareAll (names ++ (← pattern p "let"))
+      else visit p
     for c in parts.extract 1 parts.size do visit c
-    pop
-  | "ForExpr" =>
-    let parts := f.nodes n
-    let pat := parts.find? (fun c => isPattern (f.kind c))
-    for c in parts do
-      if some c != pat && f.kind c != "Block" then visit c
-    push
-    if let some p := pat then declareAll (← pattern p "let")
-    for c in parts do if f.kind c == "Block" then visit c
     pop
   | k =>
     if itemKinds.contains k || k == "ImplItem" || k == "UseItem" || k == "ForeignBlock" then item n
@@ -1122,7 +1212,7 @@ def namedStd (w : World) : Array (Nat × String × Nat) := Id.run do
       let files := (List.range w.files.size).filter (fun fi => w.files[fi]!.pkg == pi)
       let first := files.findSome? fun fi =>
         let src := w.files[fi]!.src
-        ((src.nodes 0).find? (fun c => itemKinds.contains (src.kind c) || src.kind c == "ImplItem"))
+        ((fileDecls src 0).find? (fun c => itemKinds.contains (src.kind c) || src.kind c == "ImplItem"))
           |>.map fun c => (fi, (nameTokOf src c).getD c)
       match first with
       | some (fi, tok) => out := out.push (fi, "P0110", tok)
@@ -1143,6 +1233,8 @@ def duplicates (w : World) : Array (Nat × String × Nat) := Id.run do
   return out
 
 structure FileResult where
+  ownedAssumptions : Array (Array Nat)
+  trustSites : Array (Nat × Option Nat)
   pkg : String
   path : String
   uses : Array (Nat × String)
@@ -1153,13 +1245,18 @@ def resolveFile (w : World) (pre : List (String × Def)) (fi : Nat) : FileResult
   let ctx : Ctx := { w, fi, f, prelude := pre }
   let run : M Unit := do
     imports
-    for c in f.nodes 0 do visit c
+    for c in f.nodes 0 do
+      if f.kind c == "ForeignBlock" then
+        if let some l := f.child c "ItemList" then
+          for d in fileDecls f l do
+            if itemKinds.contains (f.kind d) || f.kind d == "ImplItem" then item d .header
+      else visit c
     let s ← get
     for (_, tok) in s.missing do report "P0100" tok
   let ((), st) := (run ctx).run {}
   ({ pkg := w.pkgs[w.files[fi]!.pkg]!.name, path := f.path,
      uses := st.uses.map (fun (t, d) => (t, w.render d)),
-     errors := st.errors }, st.unsupported)
+     errors := st.errors, trustSites := st.trustSites, ownedAssumptions := st.ownedAssumptions }, st.unsupported)
 
 /-- Resolve every file. The result is for each file of the packages that
 are not `std`, or of `std` when it is the only package. -/

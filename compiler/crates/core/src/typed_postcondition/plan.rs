@@ -10,6 +10,8 @@ pub struct Capture {
     pub readable: bool,
     /// The statement that consumed/ended the current value, when there was one.
     pub unavailable_at: Option<usize>,
+    /// The whole place restored when this exclusive alias is released.
+    pub exclusive_parent: Option<std::sync::Arc<str>>,
 }
 
 #[derive(Clone, Debug)]
@@ -158,6 +160,7 @@ impl Trace {
         models: &Models,
         evidence: &Evidence,
         inputs: &[Term],
+        open: Option<&str>,
     ) -> Result<()> {
         if let Some(control) = &mut self.control {
             control.point(control::View {
@@ -182,6 +185,7 @@ impl Trace {
                             ty: local.ty.clone(),
                             value: local.value.clone(),
                             readable: self.readable.contains(name),
+                            exclusive_parent: local.origin.exclusive_parent(),
                             unavailable_at: self.unavailable.get(name).copied(),
                         },
                     )
@@ -200,7 +204,7 @@ impl Trace {
                     .collect(),
             });
         }
-        self.consume(statement)?;
+        self.consume(statement, open, locals)?;
         self.next += 1;
         Ok(())
     }
@@ -217,7 +221,7 @@ impl Trace {
             ))
         }
     }
-    fn operand(&mut self, operand: &Operand) -> Result<()> {
+    pub(super) fn operand(&mut self, operand: &Operand) -> Result<()> {
         match operand {
             Operand::Move(Place::Loc(name) | Place::Field(name, _)) => {
                 self.read(name)?;
@@ -228,8 +232,62 @@ impl Trace {
         }
         Ok(())
     }
-    fn consume(&mut self, statement: &Stmt) -> Result<()> {
+    fn observed_operand(&mut self, operand: &Operand, open: Option<&str>) -> Result<()> {
+        match operand {
+            // The open record owns individual slot liveness.
+            Operand::Move(Place::Field(parent, _)) | Operand::Copy(Place::Field(parent, _))
+                if open == Some(parent.as_str()) =>
+            {
+                Ok(())
+            }
+            other => self.operand(other),
+        }
+    }
+    fn consume(&mut self, statement: &Stmt, open: Option<&str>, locals: &Locals) -> Result<()> {
         match statement {
+            Stmt::Unpack(name) => {
+                self.read(name)?;
+                self.remove(name);
+            }
+            Stmt::Pack(name) if open == Some(name.as_str()) => {
+                self.readable.insert(name.clone());
+                self.unavailable.remove(name);
+            }
+            Stmt::Assign(place, crate::RVal::Use(operand)) if open.is_some() => {
+                self.observed_operand(operand, open)?;
+                if let Place::Loc(name) = place {
+                    self.readable.insert(name.clone());
+                    self.unavailable.remove(name);
+                }
+            }
+            Stmt::Hold(alias, crate::Mode::Mut | crate::Mode::Shr, Place::Field(parent, _))
+                if open == Some(parent.as_str()) =>
+            {
+                // The edit checks the field slot; the whole parent stays unavailable.
+                self.bind(alias);
+            }
+            Stmt::Hold(alias, mode @ crate::Mode::Shr, Place::Field(parent, _))
+            | Stmt::Hold(alias, mode @ (crate::Mode::Mut | crate::Mode::Shr), Place::Loc(parent)) =>
+            {
+                self.read(parent)?;
+                if *mode == crate::Mode::Mut {
+                    self.remove(parent);
+                }
+                self.readable.insert(alias.clone());
+                self.unavailable.remove(alias);
+            }
+            Stmt::Release(name) => {
+                if let Some(Local {
+                    origin: LocalOrigin::Exclusive(parent),
+                    ..
+                }) = locals.get(name)
+                {
+                    self.read(name)?;
+                    self.readable.insert(parent.to_string());
+                    self.unavailable.remove(parent.as_ref());
+                }
+                self.remove(name);
+            }
             Stmt::Var(name, _) | Stmt::End(name) | Stmt::Drop(Place::Loc(name)) => {
                 self.remove(name)
             }
@@ -247,14 +305,15 @@ impl Trace {
                         }
                     }
                     crate::RVal::Prim(_, a, b) => {
-                        self.operand(a)?;
-                        self.operand(b)?;
+                        self.observed_operand(a, open)?;
+                        self.observed_operand(b, open)?;
                     }
                     crate::RVal::Call(_, args, ..) | crate::RVal::Instance(_, args, ..) => {
                         for arg in args {
                             match arg {
                                 crate::Arg::Val(o) => self.operand(o)?,
-                                crate::Arg::Shr(Place::Loc(name)) => self.read(name)?,
+                                crate::Arg::Shr(Place::Loc(name))
+                                | crate::Arg::Mut(Place::Loc(name)) => self.read(name)?,
                                 _ => {}
                             }
                         }
@@ -264,7 +323,9 @@ impl Trace {
                 self.readable.insert(name.clone());
                 self.unavailable.remove(name);
             }
-            Stmt::Ret(o, _) | Stmt::Ite(o, ..) | Stmt::CaseE(o, _) => self.operand(o)?,
+            Stmt::Ite(o, ..) | Stmt::CaseE(o, _) => self.observed_operand(o, open)?,
+            Stmt::Ret(o, _) => self.operand(o)?,
+            Stmt::CasePlace(_, place, _) => self.operand(&Operand::Copy(place.clone()))?,
             _ => {}
         }
         Ok(())

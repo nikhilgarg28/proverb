@@ -101,6 +101,8 @@ pub struct ParamSig {
     pub decl: u32,
     pub mode: Mode,
     pub ty: Ty,
+    /// Source type node for a by-value proof parameter.
+    pub proof_type: Option<u32>,
     /// where the parameter's type is written
     pub span: Span,
     /// declared `mut`
@@ -157,6 +159,8 @@ pub struct FnSig {
     pub logical_results: Vec<Generic>,
     /// `self`, `&self` or `&mut self`, and the token of `self`
     pub receiver: Option<(Mode, u32)>,
+    /// The argument in an explicit `self: T` receiver. The method owner stays `Self`.
+    pub written_receiver: Option<Ty>,
     pub params: Vec<ParamSig>,
     /// the result's type, whatever mode it is returned with: an accessor's
     /// body ends in a place of that type
@@ -375,6 +379,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     pub fn ty(&mut self, n: Node<'r>) -> Ty {
         let text = self.reader.text(self.file);
         match n.kind() {
+            K::NeverType => self.mk(Kind::Never),
             K::PathType => self.path(n),
             K::QualifiedType => self.qualified_type(n),
             K::TupleType => {
@@ -502,6 +507,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .filter(|c| !c.is_token())
                 .map(|c| match c.kind() {
                     K::PathType
+                    | K::NeverType
                     | K::TupleType
                     | K::ArrayType
                     | K::SliceType
@@ -1702,6 +1708,7 @@ fn merge(parts: impl IntoIterator<Item = Sigs>, aliases: FastMap<ItemId, (FileId
             }
             f.ret = mv(f.ret);
             f.self_ty = f.self_ty.map(&mut mv);
+            f.written_receiver = f.written_receiver.map(&mut mv);
             for b in &mut f.bounds {
                 b.receiver = mv(b.receiver);
                 for t in &mut b.arguments {
@@ -2027,6 +2034,7 @@ fn function(
         short_queries: vec![],
     };
     let mut receiver = None;
+    let mut written_receiver = None;
     let mut params = Vec::new();
     if let Some(ps) = n.child(K::Params) {
         for p in ps.children() {
@@ -2043,6 +2051,10 @@ fn function(
                     };
                     if let Some(s) = p.child(K::SelfLower) {
                         receiver = Some((mode, s.index()));
+                        written_receiver = p
+                            .children()
+                            .find(|n| is_type_node(n.kind()))
+                            .map(|n| lower.ty(n));
                     }
                 }
                 K::Param => {
@@ -2063,6 +2075,7 @@ fn function(
                         mode,
                         ty,
                         span: tnode.span(),
+                        proof_type: (tnode.kind() == K::ProofType).then_some(tnode.index()),
                         mutable: p.child(K::Mut).is_some(),
                     });
                 }
@@ -2134,6 +2147,7 @@ fn function(
         generics,
         logical_results,
         receiver,
+        written_receiver,
         params,
         ret,
         ret_mode,

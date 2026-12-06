@@ -1,0 +1,11 @@
+trusted "sensor" fn read(n: u32) needs(@(assume!(true))) {
+    { let outer = assume!(_); }
+    fn nested() { let inner = assume!(_); }
+    trusted "local device" fn local() { let h = assume!(_); }
+    let callback = |x| assume!(x);
+    let again = assume!(_);
+}
+trusted "factory" fn factory() { let h = assume!(_); }
+fn caller() { read(7); let h = assume!(_); }
+trusted "\x20\u{2003}" fn blank() { let h = assume!(_); }
+trusted r"\t" fn raw() {}

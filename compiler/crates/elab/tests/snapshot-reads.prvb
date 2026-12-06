@@ -1,0 +1,46 @@
+logic fn byte_identity(x: Snap<u8>) -> @(x === x) { _ }
+fn mirror(x: bool) -> (r: bool) gives(@(snap!(r) === snap!(x))) { x }
+fn in_range(n: u8) -> u8 needs(@(n <= 255)) {
+    let h = byte_identity(snap!(n));
+    n
+}
+fn selected() -> u8 {
+    let mut n: u8 = 17;
+    let h = byte_identity(snap!(n));
+    n = 42;
+    let q = byte_identity(snap!(n));
+    n
+}
+logic fn wide_law(x: Snap<u128>) -> @(x === x) { _ }
+logic fn pointer_law(x: Snap<usize>) -> @(x === x) { _ }
+fn gate(flag: bool) needs(@(snap!(flag) === true)) {}
+struct Inner { flag: bool }
+struct Outer { inner: Inner }
+fn field(x: Inner) -> (r: bool) gives(@(snap!(x.flag) === snap!(r))) { x.flag }
+fn nested(x: Outer) needs(@(snap!(x.inner.flag) === true)) {}
+fn turn_on(flag: &mut bool) -> (old: bool)
+    gives(@(snap!(old) === snap!(flag)), @(snap!(final!(flag)) === true)) {
+    let old = flag;
+    flag = true;
+    old
+}
+fn set_answer(n: &mut u8) gives(@(final!(n) === 42)) { n = 42; }
+fn checked_answer() -> u8 {
+    let mut n: u8 = 0;
+    set_answer(&mut n);
+    prove(n === 42);
+    n
+}
+fn main() -> u32 {
+    let mut flag = false;
+    let old = turn_on(&mut flag);
+    prove(snap!(old) === false);
+    prove(snap!(flag) === true);
+    nested(Outer { inner: Inner { flag: true } });
+    let wide: u128 = 7;
+    let ptr: usize = 7;
+    let hw = wide_law(snap!(wide));
+    let hp = pointer_law(snap!(ptr));
+    gate(mirror(true));
+    if flag && checked_answer() == 42 && mirror(true) && selected() == 42 && in_range(7) == 7 { 42 } else { 0 }
+}

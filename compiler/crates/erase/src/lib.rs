@@ -430,7 +430,7 @@ impl<'p> LoweringInput<'p> {
                 self.collect(a)?;
                 self.collect(b)?;
             }
-            core::Stmt::CaseE(_, arms) => {
+            core::Stmt::CaseE(_, arms) | core::Stmt::CasePlace(_, _, arms) => {
                 for a in arms {
                     self.collect(&a.body)?;
                 }
@@ -481,15 +481,22 @@ pub fn erase(checked: &Checked<'_>, threads: usize) -> Result<Program> {
             .as_ref()
             .expect("monomorphic checked layouts"),
         threads,
+        &FxMap::default(),
     )
 }
 
-fn erase_monomorphic(checked: &LoweringInput<'_>, threads: usize) -> Result<Program> {
+fn erase_monomorphic(
+    checked: &LoweringInput<'_>,
+    threads: usize,
+    projection_helpers: &FxMap<usize, dictionary::ProjectionOutputs>,
+) -> Result<Program> {
     let results = map_items(checked.source.fns.len(), threads, |i| {
-        lower::function(checked, &checked.source.fns[i]).map_err(|mut e| {
-            e.function = Some(checked.source.fns[i].name.clone());
-            e
-        })
+        lower::function(checked, &checked.source.fns[i], projection_helpers.get(&i)).map_err(
+            |mut e| {
+                e.function = Some(checked.source.fns[i].name.clone());
+                e
+            },
+        )
     });
     let mut program = checked.program.clone();
     let base = program.types.len();

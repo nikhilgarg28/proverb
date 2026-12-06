@@ -1,0 +1,13 @@
+{
+  "question": "May an ordinary function be named assume and called without trust?",
+  "spec": [
+    "builtin.syntax",
+    "trust.assume.local"
+  ],
+  "rfc": "0011",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "fn assume(n: u32) -> u32 { n }\npub fn reading() -> u32 { assume(12) }\n"
+  }
+}

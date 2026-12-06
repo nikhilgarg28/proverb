@@ -99,7 +99,7 @@ impl Context<'_> {
         }
     }
 
-    fn runtime_receiver(&self, expression: Node<'_>) -> Option<Receiver> {
+    pub(super) fn runtime_receiver(&self, expression: Node<'_>) -> Option<Receiver> {
         let body = self.checked.bodies[self.current?.0 as usize].as_ref()?;
         let ty = body.exprs.get(&expression.index()).copied().or_else(|| {
             let token = expression
@@ -121,7 +121,7 @@ impl Context<'_> {
         )
     }
 
-    fn field_receiver(&self, receiver: &Receiver, name: &str) -> Option<Receiver> {
+    pub(super) fn field_receiver(&self, receiver: &Receiver, name: &str) -> Option<Receiver> {
         let (id, arguments) = match receiver {
             Receiver::Item(id) => (*id, &[][..]),
             Receiver::Applied(id, arguments) => (*id, arguments.as_slice()),
@@ -223,6 +223,8 @@ impl Context<'_> {
                 })
                 .then_some(first)
             }
+            K::ModelExpr => self.model_value_receiver(model_argument(expression).ok()?),
+            K::FinalExpr => self.model_value_receiver(final_operand(expression).ok()?),
             K::CallExpr => self.call_model_receiver(expression),
             _ => self.runtime_receiver(expression),
         }
@@ -230,8 +232,10 @@ impl Context<'_> {
 
     fn call_model_receiver(&self, call: Node<'_>) -> Option<Receiver> {
         let target = children(call).into_iter().find(|n| n.kind() != K::Args)?;
-        if capture_builtin(self.resolved, self.file, target) == Some("model") {
-            return self.model_value_receiver(model_argument(call, target).ok()?);
+        match capture_builtin(self.resolved, self.file, target) {
+            Some("model") => return self.model_value_receiver(model_argument(call).ok()?),
+            Some("final") => return self.model_value_receiver(final_operand(call).ok()?),
+            _ => {}
         }
         if target.kind() != K::PathExpr {
             return self.runtime_receiver(call);

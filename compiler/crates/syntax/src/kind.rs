@@ -213,6 +213,7 @@ kinds! {
 
         // types
         PathType,
+        NeverType,
         RefType,
         ProofType,
         ArrayType,
@@ -273,6 +274,10 @@ kinds! {
         QuantExpr,
         ProveExpr,
         UnfoldExpr,
+        AssumeExpr,
+        ModelExpr,
+        SnapExpr,
+        FinalExpr,
         TakeExpr,
         PrefixExpr,
         RefExpr,
@@ -288,6 +293,7 @@ kinds! {
         WithPerms,
         WitnessExpr,
         Args,
+        ComputeProof,
     }
 }
 
@@ -303,6 +309,7 @@ impl Kind {
                 | Self::TupleType
                 | Self::FnType
                 | Self::ClosureType
+                | Self::NeverType
                 | Self::ArrowType
                 | Self::QualifiedType
         )

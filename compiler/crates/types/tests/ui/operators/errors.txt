@@ -92,3 +92,54 @@ error[P0213]: `==>` is an operator of the logic, not of runtime code
    = `===`, `!==`, `==>` and `<==>` are written in contracts and proofs; at run time, `==` compares values
 help: write the condition with `&&`, `||` and `!`
 
+error[P0206]: `==` is not defined for `T`
+  --> app/main.prvb:30:41
+   |
+30 | fn unbounded<T>(a: T, b: T) -> bool { a == b }
+   |                                         ^^ `==` on `T`
+   |
+   = equality is defined on primitive types, and on types that implement `PartialEq`
+
+error[P0206]: `<` is not defined for `T`
+  --> app/main.prvb:31:57
+   |
+31 | fn equality_only<T: CanCompare>(a: T, b: T) -> bool { a < b }
+   |                                                         ^ `<` on `T`
+   |
+   = ordering is defined on numbers and characters, and on types that implement `PartialOrd`
+
+error[P0206]: `==` is not defined for `T`
+  --> app/main.prvb:32:51
+   |
+32 | fn namesake<T: PartialEq>(a: T, b: T) -> bool { a == b }
+   |                                                   ^^ `==` on `T`
+   |
+   = equality is defined on primitive types, and on types that implement `PartialEq`
+
+error[P0206]: `==` is not defined for `(T, bool)`
+  --> app/main.prvb:35:58
+   |
+35 | fn components<T>(a: (T, bool), b: (T, bool)) -> bool { a == b }
+   |                                                          ^^ `==` on `(T, bool)`
+   |
+   = equality is defined on primitive types, and on types that implement `PartialEq`
+
+error[P0225]: `T` does not satisfy `Copy` required by `copy_arg`
+  --> app/main.prvb:37:45
+   |
+36 | fn copy_arg<T: Copy>(a: T) -> T { a }
+   |             - `T` requires `Copy`
+37 | fn missing_copy<T: CanCompare>(a: T) -> T { copy_arg(a) }
+   |                                             ^^^^^^^^^^^ `T` is not known to satisfy `Copy`
+help: use a type with `Copy` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `T` does not satisfy `Discard` required by `identity`
+  --> app/main.prvb:38:59
+   |
+33 | fn identity<T>(a: T) -> T { a }
+   |             - `T` requires `Discard` by default
+...
+38 | fn missing_discard<T: CanCompare + ?Discard>(a: T) -> T { identity(a) }
+   |                                                           ^^^^^^^^^^^ `T` is not known to satisfy `Discard`
+help: use a type with `Discard` evidence, or change the function's declared requirements and check its body again
+

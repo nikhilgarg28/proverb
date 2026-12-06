@@ -2,7 +2,8 @@
 //! checked executable core program. The query engine is shared with core, while
 //! the Lean frontend independently adapts its CST metadata to the Lean engine.
 use crate::items::{
-    AdtKind, FnSig, Generic, GenericKind, Reader, Sigs, TraitApplication, last_segment, std_name,
+    AdtKind, FnSig, Generic, GenericKind, ImplId, Reader, Sigs, TraitApplication, last_segment,
+    std_name,
 };
 use crate::ty::{IntTy, Kind, Std, Store, Ty};
 use proverb_core::{
@@ -72,6 +73,7 @@ struct Builder<'a, 'r, S> {
     sigs: &'a Sigs,
     store: &'a S,
     program: core::Program,
+    impl_sources: Vec<ImplId>,
     pending: Vec<Dependency>,
     seen: Vec<Dependency>,
 }
@@ -129,11 +131,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 scopes: vec![],
                 statics: vec![],
             },
+            impl_sources: vec![],
             pending: vec![],
             seen: vec![],
         }
     }
-    fn function_scope(&mut self, scope: &FnSig) -> Result<Scope> {
+    fn function_scope(&mut self, scope: &FnSig, bounds: &[TraitApplication]) -> Result<Scope> {
         if self
             .reader
             .tree(scope.file)
@@ -147,7 +150,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         self.generic_bounds(scope.file, &scope.generics)?;
         Ok(Scope {
             parameters: parameters(&scope.generics, trait_scope)?,
-            bounds: self.bounds(&scope.bounds, trait_scope)?,
+            bounds: self.bounds(bounds, trait_scope)?,
             ..Scope::default()
         })
     }
@@ -329,20 +332,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         if node.child(K::WhereClause).is_some() {
             return Err("unrepresented trait prerequisites".into());
         }
-        for b in node
-            .child(K::Bounds)
-            .into_iter()
-            .flat_map(|b| b.children())
-            .filter(|b| b.kind() == K::Bound)
-        {
-            self.written_bound(t.file, b.index())?;
-            let class = b
-                .child(K::PathType)
-                .and_then(last_segment)
-                .and_then(|n| std_name(self.reader.def(t.file, n.index())));
-            if class.is_some() {
-                return Err("unrepresented trait Self class requirement".into());
-            }
+        if unsupported_supertrait(self.reader.resolved, t).is_some() {
+            return Err("unrepresented trait Self requirement".into());
         }
         self.generic_bounds(t.file, &t.generics)?;
         if t.generics.iter().any(|p| p.kind != GenericKind::Type) {
@@ -422,6 +413,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     value: self.encode(a.value.ok_or("missing associated definition")?, false)?,
                 });
             }
+            self.impl_sources.push(*selected);
             self.program.generics.impls.push(core::ImplDecl {
                 logical_witness: None,
                 name: format!("source implementation {i}"),
@@ -773,10 +765,85 @@ pub(crate) fn normalize(
     let trait_scope = scope.trait_owner.is_some();
     let mut b = Builder::new(reader, sigs, &*store);
     let input = b.encode(t, trait_scope)?;
-    let context = b.function_scope(scope)?;
+    let context = b.function_scope(scope, &scope.bounds)?;
     b.finish()?;
     let result = Environment::new(&b.program).normalize(&context, &input)?;
     decode(store, sigs, &result, trait_scope)
+}
+
+/// Only missing evidence permits trying the owning iteration protocol. The
+/// conversion and its iterator reuse the same checked declaration environment.
+pub(crate) fn iteration_item(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut impl Store,
+    scope: &FnSig,
+    receiver: Ty,
+) -> Result<Option<Ty>> {
+    let world = &reader.resolved.world;
+    let standard_trait = |name: &str| -> Result<ItemId> {
+        let id = world
+            .std_module("iter")
+            .and_then(|m| world.module(m).names.get(name))
+            .and_then(|ids| ids.iter().find(|id| sigs.traits.contains_key(id)))
+            .copied()
+            .ok_or("missing standard iteration protocol")?;
+        if sigs.invalid_associated_traits.contains(&id) {
+            return Err("invalid iteration protocol".into());
+        }
+        Ok(id)
+    };
+    fn project(
+        env: &mut Environment<'_>,
+        scope: &Scope,
+        id: ItemId,
+        receiver: core::Ty,
+        member: &str,
+    ) -> Result<Option<core::Ty>> {
+        let goal = core::TraitApplication {
+            name: trait_name(id),
+            receiver,
+            types: vec![],
+            indices: vec![],
+        };
+        if env.evidence(scope, &goal).is_err() {
+            return Ok(None);
+        }
+        let member = core::Ty::Assoc(
+            goal.name,
+            Box::new(goal.receiver),
+            vec![],
+            vec![],
+            member.into(),
+            vec![],
+        );
+        env.normalize(scope, &member).map(Some)
+    }
+    let trait_scope = scope.trait_owner.is_some();
+    let iterator = standard_trait("Iterator")?;
+    let mut builder = Builder::new(reader, sigs, &*store);
+    let receiver = builder.encode(receiver, trait_scope)?;
+    let context = builder.function_scope(scope, &scope.bounds)?;
+    builder.require(Dependency::Trait(iterator));
+    builder.finish()?;
+    let mut env = Environment::new(&builder.program);
+    let item = if let Some(item) = project(&mut env, &context, iterator, receiver.clone(), "Item")?
+    {
+        item
+    } else {
+        let consume = standard_trait("Consume")?;
+        builder.require(Dependency::Trait(consume));
+        builder.finish()?;
+        let mut env = Environment::new(&builder.program);
+        let Some(iter) = project(&mut env, &context, consume, receiver, "IntoIter")? else {
+            return Ok(None);
+        };
+        let Some(item) = project(&mut env, &context, iterator, iter, "Item")? else {
+            return Ok(None);
+        };
+        item
+    };
+    decode(store, sigs, &item, trait_scope).map(Some)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -785,6 +852,134 @@ pub(crate) enum RequirementFailure {
     Copy(usize),
     Discard(usize),
     Bound(usize),
+}
+
+/// A runtime trait header can carry ordinary, positive supertrait
+/// applications. Preserve an explicit diagnostic for other Self bounds.
+pub fn unsupported_supertrait(
+    resolved: &proverb_resolve::Resolved,
+    tr: &crate::items::TraitSig,
+) -> Option<proverb_syntax::Span> {
+    let reader = Reader { resolved };
+    let bounds = reader.tree(tr.file).node(tr.node).child(K::Bounds)?;
+    bounds.children().filter(|node| node.kind() == K::Bound).find_map(|bound| {
+        let path = bound.child(K::PathType);
+        let target = path.and_then(last_segment).and_then(|n| reader.def(tr.file, n.index()));
+        let represented = matches!(target, Some(Def::Item(id)) if resolved.world.item(id).kind == ItemKind::Interface)
+            && bound.child(K::Question).is_none() && bound.child(K::Bang).is_none()
+            && path.is_some_and(|path| path.child(K::ValueArgs).is_none());
+        (!represented).then(|| bound.span())
+    })
+}
+
+/// Extend the short lookup candidates with the applications implied by their
+/// declared bounds. Validate the component's termination before traversing it.
+pub(crate) fn extend_method_bounds(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut impl Store,
+    available: &mut Vec<TraitApplication>,
+) -> Result<()> {
+    if !available.iter().any(|b| {
+        sigs.traits
+            .get(&b.interface)
+            .is_some_and(|tr| !tr.bounds.is_empty())
+    }) {
+        return Ok(());
+    }
+    let mut builder = Builder::new(reader, sigs, &*store);
+    // Only trait headers determine which members are in scope. An unrelated
+    // concrete implementation or its associated definitions cannot affect lookup.
+    let mut pending: Vec<_> = available.iter().map(|b| b.interface).collect();
+    let mut visited = std::collections::HashSet::new();
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        let tr = sigs.traits.get(&id).ok_or("unavailable trait header")?;
+        let decl = reader.tree(tr.file).node(tr.node);
+        if decl.child(K::WhereClause).is_some() {
+            return Err("unrepresented trait prerequisites".into());
+        }
+        let inherited = decl
+            .child(K::Bounds)
+            .into_iter()
+            .flat_map(|bs| bs.children())
+            .filter(|b| b.kind() == K::Bound)
+            .map(|b| b.index());
+        for node in inherited.chain(
+            tr.generics
+                .iter()
+                .flat_map(|p| p.bound_nodes.iter().copied()),
+        ) {
+            let target = reader
+                .tree(tr.file)
+                .node(node)
+                .child(K::PathType)
+                .and_then(last_segment)
+                .and_then(|n| reader.def(tr.file, n.index()));
+            if matches!(target, Some(Def::Item(id)) if sigs.traits.contains_key(&id)) {
+                builder.written_bound(tr.file, node)?;
+            }
+        }
+        pending.extend(tr.bounds.iter().map(|b| b.interface));
+        let bounds = builder.bounds(&tr.bounds, true)?;
+        builder.program.generics.traits.push(core::TraitDecl {
+            name: trait_name(id),
+            parameters: parameters(&tr.generics, false)?,
+            bounds,
+            indices: vec![],
+            associated: vec![],
+            members: vec![],
+            logical_interface: None,
+            logical_models: vec![],
+        });
+    }
+    termination::check(&builder.program)?;
+    let mut next = 0;
+    while next < available.len() {
+        let bound = &available[next];
+        next += 1;
+        let tr = &sigs.traits[&bound.interface];
+        let arguments: Vec<_> = std::iter::once(bound.receiver)
+            .chain(bound.arguments.iter().copied())
+            .collect();
+        for parent in &tr.bounds {
+            let candidate = TraitApplication {
+                interface: parent.interface,
+                receiver: store.subst(parent.receiver, &arguments),
+                arguments: parent
+                    .arguments
+                    .iter()
+                    .map(|&t| store.subst(t, &arguments))
+                    .collect(),
+            };
+            if !available.contains(&candidate) {
+                available.push(candidate);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Resolve a qualified abstract member through the caller's inherited bounds.
+pub(crate) fn inherited_bound(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    scope: &FnSig,
+    goal: &TraitApplication,
+) -> Result<bool> {
+    let mut builder = Builder::new(reader, sigs, store);
+    let context = builder.function_scope(scope, &scope.bounds)?;
+    let goal = builder.application(goal, scope.trait_owner.is_some())?;
+    builder.finish()?;
+    Ok(Environment::new(&builder.program).bound_evidence(&context, &goal))
+}
+
+pub(crate) enum CallEvidence {
+    Satisfied(Vec<ImplId>),
+    Missing(RequirementFailure),
 }
 
 /// Only validated metadata can answer a requirement query. Unsupported metadata
@@ -797,7 +992,7 @@ pub(crate) fn call_requirements(
     callee: &FnSig,
     actual: &[Ty],
     required: &[TraitApplication],
-) -> Result<Option<RequirementFailure>> {
+) -> Result<CallEvidence> {
     if actual.len() != callee.generics.len() {
         return Err("unresolved generic argument count".into());
     }
@@ -812,7 +1007,20 @@ pub(crate) fn call_requirements(
     }
     b.generic_bounds(callee.file, &callee.generics)?;
     let trait_scope = scope.trait_owner.is_some();
-    let context = b.function_scope(scope)?;
+    // Well-formedness and classes of a bare parameter depend only on the
+    // parameter declaration. A class-only call needs no implementation graph.
+    let parameter_classes_only = required.is_empty()
+        && !actual.is_empty()
+        && callee.generics.iter().all(|p| p.kind == GenericKind::Type)
+        && actual
+            .iter()
+            .all(|t| matches!(store.kind(*t), Kind::Param(_)));
+    let bounds = if parameter_classes_only {
+        &[][..]
+    } else {
+        &scope.bounds
+    };
+    let context = b.function_scope(scope, bounds)?;
     let args = actual
         .iter()
         .zip(&callee.generics)
@@ -825,24 +1033,73 @@ pub(crate) fn call_requirements(
     let mut env = Environment::new(&b.program);
     for (i, t, p) in &args {
         if env.well_formed(&context, t).is_err() {
-            return Ok(Some(RequirementFailure::TypeArgument(*i)));
+            return Ok(CallEvidence::Missing(RequirementFailure::TypeArgument(*i)));
         }
         if p.copy || !p.maybe_linear {
             let c = env.classes(&context, t)?;
             if p.copy && !c.copy {
-                return Ok(Some(RequirementFailure::Copy(*i)));
+                return Ok(CallEvidence::Missing(RequirementFailure::Copy(*i)));
             }
             if !p.maybe_linear && !c.discard {
-                return Ok(Some(RequirementFailure::Discard(*i)));
+                return Ok(CallEvidence::Missing(RequirementFailure::Discard(*i)));
             }
         }
     }
     for (i, goal) in goals.iter().enumerate() {
         if env.evidence(&context, goal).is_err() {
-            return Ok(Some(RequirementFailure::Bound(i)));
+            return Ok(CallEvidence::Missing(RequirementFailure::Bound(i)));
         }
     }
-    Ok(None)
+    Ok(CallEvidence::Satisfied(source_implementations(&b, &env)))
+}
+
+fn source_implementations<S>(builder: &Builder<'_, '_, S>, env: &Environment<'_>) -> Vec<ImplId> {
+    let mut implementations = Vec::new();
+    for selected in env.selected_implementations() {
+        let index = builder
+            .program
+            .generics
+            .impls
+            .iter()
+            .position(|candidate| std::ptr::eq(candidate, selected))
+            .expect("selected implementation belongs to this query");
+        let source = builder.impl_sources[index];
+        if !implementations.contains(&source) {
+            implementations.push(source);
+        }
+    }
+    implementations
+}
+
+/// Resolve the prerequisites of the selected implementation's own declaration.
+/// This includes concrete witnesses for supertraits and associated outputs.
+pub fn implementation_dependencies(
+    resolved: &proverb_resolve::Resolved,
+    sigs: &Sigs,
+    id: ImplId,
+) -> Result<Vec<ImplId>> {
+    let implementation = &sigs.impls[id.0 as usize];
+    let Some((Def::Item(interface), _)) = &implementation.interface else {
+        return Ok(vec![]);
+    };
+    let Some(tr) = sigs.traits.get(interface) else {
+        return Ok(vec![]);
+    };
+    if tr.bounds.is_empty() && tr.associated.iter().all(|a| a.bounds.is_empty()) {
+        return Ok(vec![]);
+    }
+    let reader = Reader { resolved };
+    let mut builder = Builder::new(&reader, sigs, &sigs.interner);
+    builder.require(Dependency::Trait(*interface));
+    builder.finish()?;
+    let index = builder
+        .impl_sources
+        .iter()
+        .position(|source| *source == id)
+        .ok_or("unrepresented source implementation")?;
+    let mut env = Environment::new(&builder.program);
+    declarations::check_implementation(&mut env, &builder.program.generics.impls[index])?;
+    Ok(source_implementations(&builder, &env))
 }
 
 /// Source class evidence for a later typed logical elaborator. This performs
@@ -879,7 +1136,7 @@ fn query_class_evidence(
     let reader = Reader { resolved };
     let mut b = Builder::new(&reader, sigs, store);
     let input = b.encode(ty, scope.trait_owner.is_some())?;
-    let context = b.function_scope(scope)?;
+    let context = b.function_scope(scope, &scope.bounds)?;
     b.finish()?;
     let mut env = Environment::new(&b.program);
     env.well_formed(&context, &input)?;

@@ -334,6 +334,46 @@ def loweringTests : List Test := [
       letv "r" Res (.enum "Res" "Ok" []),
       .caseE (mv "r") (.cons "Ok" [] (.ret (.nat 7) [])
         (.cons "Err" ["ticket"] (blk [letv "u" .unit (call "redeem" [.val (mv "ticket")]), .ret (.nat 9) []]) .nil))] },
+  { name := "two borrowed enum tag reads preserve a linear payload", rule := "core.check.case", accept := true,
+    run := some (.returned "42"), prog := {
+      structs := [{name := "Ticket", fields := [], linear := true}],
+      enums := [{name := "Res", variants := [("Ok",[]),("Err",[Ticket])]}],
+      fns := [mainFn u32 [
+        letv "t" Ticket (.struct "Ticket" []), letv "r" Res (.enum "Res" "Err" [mv "t"]),
+        .var "seen" u32,
+        .casePlace .shr (.loc "r") (.cons "Ok" [] .abort (.cons "Err" [] .skip .nil)),
+        .casePlace .mut (.loc "r") (.cons "Err" [] (.assign (.loc "seen") (.use (.nat 42)))
+          (.cons "Ok" [] .abort .nil)),
+        .caseE (mv "r") (.cons "Ok" [] .abort (.cons "Err" ["kept"] (blk [.destruct "kept", .end_ "kept"]) .nil)),
+        .ret (cp "seen") []]]} },
+  { name := "a selected enum arm transfers its linear payload", rule := "core.check.case", accept := true,
+    run := some (.returned "42"), prog := {
+      structs := [{name := "Ticket", fields := [], linear := true}],
+      enums := [{name := "Res", variants := [("Ok",[]),("Err",[Ticket])]}],
+      fns := [mainFn u32 [
+        letv "t" Ticket (.struct "Ticket" []), letv "r" Res (.enum "Res" "Err" [mv "t"]),
+        .casePlace .moveBound (.loc "r") (.cons "Ok" [] .abort (.cons "Err" ["t1"]
+          (blk [.destruct "t1", .end_ "t1", .ret (.nat 42) []]) .nil))]]} },
+  { name := "an enum payload move makes its parent unavailable", rule := "core.check.case", accept := false,
+    prog := prog u32 [letv "t" Ticket (call "mint" []), letv "r" Res (.enum "Res" "Err" [mv "t"]),
+      .casePlace .moveBound (.loc "r") (.cons "Ok" [] .abort (.cons "Err" ["t1"]
+        (.casePlace .shr (.loc "r") (.cons "Ok" [] .abort (.cons "Err" [] .abort .nil))) .nil))] },
+  { name := "a borrowed enum case cannot bind a linear payload by value", rule := "core.check.case", accept := false,
+    prog := prog u32 [letv "t" Ticket (.struct "Ticket" []), letv "r" Res (.enum "Res" "Err" [mv "t"]),
+      .casePlace .shr (.loc "r") (.cons "Ok" [] .abort (.cons "Err" ["forged"] .abort .nil))] },
+  { name := "an enum case cannot upgrade a shared borrow", rule := "core.check.case", accept := false,
+    prog := withFns [{
+      name := "inspect", params := [⟨"r", .shr, Res⟩], ret := u32,
+      body := some (.casePlace .mut (.loc "r") (.cons "Ok" [] (.ret (.nat 0) []) (.cons "Err" [] (.ret (.nat 1) []) .nil)))}] },
+  { name := "a duplicate enum case cannot cover a missing variant", rule := "core.check.case", accept := false,
+    prog := prog u32 [letv "t" Ticket (call "mint" []), letv "r" Res (.enum "Res" "Err" [mv "t"]),
+      .caseE (mv "r") (.cons "Ok" [] (.ret (.nat 7) [])
+        (.cons "Ok" [] (.ret (.nat 8) []) .nil))] },
+  { name := "an exhaustive enum case rejects an additional duplicate arm", rule := "core.check.case", accept := false,
+    prog := prog u32 [letv "r" Res (.enum "Res" "Ok" []),
+      .caseE (mv "r") (.cons "Ok" [] (.ret (.nat 7) [])
+        (.cons "Err" ["ticket"] (blk [letv "u" .unit (call "redeem" [.val (mv "ticket")]), .ret (.nat 9) []])
+          (.cons "Ok" [] (.ret (.nat 8) []) .nil)))] },
   { name := "nested references retain their runtime addresses", rule := "life.lend", accept := true,
     run := some (.returned "5"), prog := withLife lifeRef (scopesFor "Ref_u32") u32 ([
       letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
@@ -496,8 +536,69 @@ def squares : StaticDecl := {
   init := [Term.nat 0, .nat 1, .nat 4, .nat 9].foldl Term.app (.const "arr") }
 def countMut : StaticDecl := { name := "COUNT", ty := u32, init := .nat 0, isMut := true }
 
+private def sharedEnvelope (names : List String) (selected : Stmt) : Program :=
+  let ty := Ty.named "Envelope"
+  { (withCore u32 [
+      letv "value" ty (.enum "Envelope" "Pair" [.nat 3, .nat 42]),
+      .casePlace .shareBound (.loc "value") (.cons "Empty" [] (.ret (.nat 0) []) (.cons "Pair" names selected .nil))])
+    with enums := base.enums ++ [{name := "Envelope", plain := true, variants := [("Empty", []), ("Pair", [u32, u32])]}] }
+
 /-- The forms of the core revision (design/core-contents.md). -/
-def holdTests : List Test := [
+private def sharedSelector : FnDecl := {
+  name := "select", params := [⟨"pair", .shr, .named "Pair"⟩, ⟨"left", .val, .bool⟩],
+  retMode := .shr, ret := u32,
+  body := some (.caseE (cp "left") (.cons "true" [] (.returnPlace (.field "pair" "a") [])
+    (.cons "false" [] (.returnPlace (.field "pair" "b") []) .nil))) }
+
+private def selectorProgram (selector : FnDecl) : Program := {
+  structs := [{name := "Pair", fields := [("a",u32),("b",u32)], plain := true}],
+  fns := [selector, mainFn u32 [
+    letv "p" (.named "Pair") (.struct "Pair" [("a", .nat 7), ("b", .nat 42)]),
+    .holdCall "held" "select" [.shr (.loc "p"), .val (.bool false)] [] [],
+    letv "value" u32 (.use (cp "held")), .release "held", .ret (mv "value") [] ]] }
+
+private def elementSelector (bound : Nat) : FnDecl := {
+  name := "select", params := [⟨"values", .shr, .array u32 2⟩, ⟨"i", .val, u32⟩],
+  retMode := .shr, ret := u32, needsP := [Term.mk2 "lt" (.var "i") (.nat bound)],
+  body := some (.returnPlace (.elem (.loc "values") (.loc "i")) []) }
+
+private def elementSelectorProgram (index bound : Nat) : Program := {
+  fns := [elementSelector bound, mainFn u32 [
+    letv "values" (.array u32 2) (.array [.nat 7, .nat 42]),
+    .holdCall "element" "select" [.shr (.loc "values"), .val (.nat index)] [] [],
+    letv "read" u32 (.use (cp "element")), .release "element", .ret (mv "read") [] ]] }
+
+private def selectorTests : List Test := [
+  {name := "a shared accessor returns a bounded element", rule := "core.check.accessor-def",
+   accept := true, run := some (.returned "42"), prog := elementSelectorProgram 1 2},
+  {name := "an accessor element requires its own upper bound", rule := "core.check.accessor-def",
+   accept := false, prog := elementSelectorProgram 1 3},
+  {name := "the caller must establish the element accessor bound", rule := "core.check.call",
+   accept := false, prog := elementSelectorProgram 2 2},
+  {name := "a shared accessor returns the selected field address", rule := "core.check.accessor-def",
+   accept := true, run := some (.returned "42"), prog := selectorProgram sharedSelector},
+  {name := "a shared accessor cannot return its by-value argument", rule := "core.check.accessor-def",
+   accept := false, prog := { fns := [{
+     name := "escape", params := [⟨"owned", .val, u32⟩], ret := u32, retMode := .shr, body := some (.returnPlace (.loc "owned") [])}] }},
+  {name := "a shared accessor must return a place of its declared type", rule := "core.check.accessor-def",
+   accept := false, prog := { fns := [{
+     name := "wrong", params := [⟨"p", .shr, u32⟩], ret := .bool, retMode := .shr, body := some (.returnPlace (.loc "p") [])}] }},
+  {name := "a shared accessor cannot return a copied operand", rule := "core.check.accessor-def",
+   accept := false, prog := selectorProgram {sharedSelector with body := some (.ret (.copy (.field "pair" "a")) [])}},
+  {name := "a value function cannot return a place", rule := "core.check.return",
+   accept := false, prog := {fns := [{
+      name := "plain", params := [⟨"p",.shr,u32⟩], ret := u32, body := some (.returnPlace (.loc "p") [])}]}} ]
+
+def holdTests : List Test := selectorTests ++ [
+  {name := "a shared enum case reads the selected second field", rule := "core.check.case", accept := true,
+   run := some (.returned "42"), prog := sharedEnvelope ["a", "b"] (blk [
+     letv "answer" u32 (.use (cp "b")), .release "b", .release "a", .ret (mv "answer") []])},
+  {name := "a shared enum case cannot move even a Copy payload through its alias", rule := "core.check.case", accept := false,
+   prog := sharedEnvelope ["a", "b"] (blk [letv "taken" u32 (.use (mv "b")), .abort])},
+  {name := "shared enum fields cannot bind the same hold twice", rule := "core.check.case", accept := false,
+   prog := sharedEnvelope ["first", "first"] .abort},
+  {name := "the whole enum cannot change while a shared payload is held", rule := "core.check.hold", accept := false,
+   prog := sharedEnvelope ["a", "b"] (blk [.drop (.loc "value"), .abort])},
   { name := "a hold of &mut writes back at its release", rule := "core.check.release", accept := true,
     run := some (.returned "7"), prog := withCore u32 [
       letv "x" u32 (.use (.nat 1)),
@@ -604,7 +705,51 @@ def partTests : List Test := [
       .end_ "u", retU ] }
 ]
 
+private def writeAtHeldIndex (claimIndex : Nat) : Program := withCore u32 [
+  arr3, letv "i" u32 (.use (.nat 0)), .hold "cell" .mut (el "a" (.loc "i")),
+  .drop (.loc "i"), .assign (.loc "i") (.use (.nat 2)),
+  .drop (.loc "cell"), .assign (.loc "cell") (.use (.nat 42)), .release "cell",
+  prove (eq (idx (tv "a") (.nat claimIndex)) (.nat 42)),
+  .ret (.copy (el "a" (.lit 0))) [] ]
+
 def elementTests : List Test := [
+  { name := "an element index cannot read through an exclusive hold on the index", rule := "core.check.hold", accept := false,
+    prog := withCore u32 [
+      arr3, letv "i" u32 (.use (.nat 0)), .hold "index" .mut (.loc "i"),
+      letv "bad" u32 (.use (.copy (el "a" (.loc "i")))), .release "index", .ret (mv "bad") [] ] },
+  { name := "an index can be borrowed from a field", rule := "core.check.hold", accept := true,
+    run := some (.returned "2"), prog := withCore u32 [
+      arr3, letv "pair" pairT (.struct "Pair" [("a", .nat 1), ("b", .nat 0)]),
+      .hold "index" .shr (.field "pair" "a"),
+      letv "ok" .bool (.prim "lt" (cp "index") (.nat 3)),
+      ite (cp "ok")
+        (blk [letv "good" u32 (.use (.copy (el "a" (.loc "index")))), .release "index", .ret (mv "good") []])
+        (blk [.release "index", .ret (.nat 0) []]) ] },
+  { name := "a held index may be used through its exclusive alias", rule := "core.check.hold", accept := true,
+    run := some (.returned "3"), prog := withCore u32 [
+      arr3, letv "i" u32 (.use (.nat 0)), .hold "index" .mut (.loc "i"),
+      .drop (.loc "index"), .assign (.loc "index") (.use (.nat 2)),
+      letv "good" u32 (.use (.copy (el "a" (.loc "index")))), .release "index", .ret (mv "good") [] ] },
+  { name := "release proves the write at the captured index", rule := "core.check.release", accept := true,
+    run := some (.returned "42"), prog := writeAtHeldIndex 0 },
+  { name := "release cannot prove a write at a later index", rule := "core.check.release", accept := false,
+    prog := writeAtHeldIndex 2 },
+  { name := "a held array element retains its original index", rule := "core.check.hold", accept := true,
+    run := some (.returned "1"), prog := withCore u32 [
+      arr3, letv "i" u32 (.use (.nat 0)),
+      .hold "cell" .shr (el "a" (.loc "i")),
+      .drop (.loc "i"), .assign (.loc "i") (.use (.nat 2)),
+      letv "result" u32 (.use (cp "cell")), .release "cell", .ret (mv "result") [] ] },
+  { name := "reassigning an index cannot free an exclusively held element", rule := "core.check.apart", accept := false,
+    prog := withCore u32 [
+      arr3, letv "i" u32 (.use (.nat 0)), .hold "cell" .mut (el "a" (.loc "i")),
+      .drop (.loc "i"), .assign (.loc "i") (.use (.nat 2)),
+      letv "bad" u32 (.use (.copy (el "a" (.lit 0)))), .release "cell", .ret (mv "bad") [] ] },
+  { name := "a held range stays disjoint from its reassigned bound", rule := "core.check.apart", accept := true,
+    run := some (.returned "3"), prog := withCore u32 [
+      arr3, letv "hi" u32 (.use (.nat 1)), .hold "prefix" .mut (.range (.loc "a") (.lit 0) (.loc "hi")),
+      .drop (.loc "hi"), .assign (.loc "hi") (.use (.nat 3)),
+      letv "last" u32 (.use (.copy (el "a" (.lit 2)))), .release "prefix", .ret (mv "last") [] ] },
   { name := "a target width array index proved by the length", rule := "core.check.element", accept := true,
     run := some (.returned "2"), prog := { (prog u32 [
       arr3,

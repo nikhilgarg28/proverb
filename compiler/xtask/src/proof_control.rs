@@ -399,6 +399,89 @@ fn parse_event(value: &Value) -> Result<Event, String> {
         },
     })
 }
+fn conditional_cases() -> Vec<(Value, bool)> {
+    let body = Stmt::Block(vec![
+        Stmt::Var("current".into(), Ty::Int(32)),
+        call(),
+        ret(),
+    ]);
+    let template = request(body, vec![site(&[1], "before", 0), site(&[2], "before", 1)]);
+    let result_equals_input = equal(model(&Ty::Int(32)), bound(1), bound(2));
+    let truth = constant("True");
+    let falsity = constant("False");
+    let reduced = app(
+        lam(Term::Sort { level: 0 }, bound(0)),
+        result_equals_input.clone(),
+    );
+    let nat = constant("Nat");
+    let cases = [
+        (
+            1,
+            Some(&result_equals_input),
+            Some(&reduced),
+            &result_equals_input,
+            true,
+        ),
+        (
+            1,
+            Some(&result_equals_input),
+            None,
+            &result_equals_input,
+            true,
+        ),
+        (
+            0,
+            Some(&result_equals_input),
+            None,
+            &result_equals_input,
+            false,
+        ),
+        (
+            1,
+            None,
+            Some(&result_equals_input),
+            &result_equals_input,
+            true,
+        ),
+        (1, None, None, &truth, false),
+        (1, Some(&truth), Some(&falsity), &truth, false),
+        (1, Some(&truth), None, &falsity, false),
+        (1, Some(&falsity), None, &falsity, true),
+        (1, Some(&nat), None, &truth, false),
+        (2, Some(&truth), None, &truth, false),
+    ];
+    let mut requests = Vec::new();
+    let mut add = |site: u32,
+                   written: Option<&Term>,
+                   expected: Option<&Term>,
+                   goal: &Term,
+                   body: Term,
+                   valid: bool| {
+        let mut request = template.clone();
+        request["conditional"] =
+            json!({"site":site,"written":written,"expected":expected,"goal":goal,"body":body});
+        requests.push((request, valid));
+    };
+    for (site, written, expected, goal, valid) in cases {
+        add(site, written, expected, goal, bound(0), valid);
+    }
+
+    // The result appears after the call. Inside the continuation, its indices
+    // shift past the new proof binder. Ordinary And elimination uses that binder.
+    let pair = app(
+        app(constant("And"), result_equals_input.clone()),
+        truth.clone(),
+    );
+    let under_hypothesis = equal(model(&Ty::Int(32)), bound(2), bound(3));
+    for (helper, valid) in [("And.left", true), ("And.right", false)] {
+        let proof = [under_hypothesis.clone(), truth.clone(), bound(0)]
+            .into_iter()
+            .fold(constant(helper), app);
+        add(1, None, Some(&pair), &result_equals_input, proof, valid);
+    }
+    requests
+}
+
 fn rust(request: &Value) -> Result<Value, String> {
     let program: Program =
         serde_json::from_value(request["program"].clone()).map_err(|e| e.to_string())?;
@@ -433,9 +516,32 @@ fn rust(request: &Value) -> Result<Value, String> {
     let (kernel, source_points, edges) = match request.get("join_mode").and_then(Value::as_str) {
         None => {
             let p = control::with_events(environment, plan, &events)?;
+            if let Some(check) = request.get("conditional") {
+                let point = p
+                    .points
+                    .iter()
+                    .find(|p| Some(u64::from(p.id)) == check["site"].as_u64())
+                    .ok_or("missing conditional proof site")?;
+                let decode = |name: &str| {
+                    serde_json::from_value::<Option<Term>>(check[name].clone())
+                        .map_err(|e| e.to_string())
+                };
+                let mut env = CheckedLogicEnv::new(program.logical_definitions.clone())?;
+                let proof = point.conditional_proof(
+                    &mut env,
+                    decode("written")?.as_ref(),
+                    decode("expected")?.as_ref(),
+                    &decode("goal")?.ok_or("missing goal")?,
+                    decode("body")?.ok_or("missing body")?,
+                )?;
+                return Ok(json!({"ok":true,"conditional":proof}));
+            }
             (p.kernel, p.points, None)
         }
         Some(mode @ ("common" | "persistent")) => {
+            if request.get("conditional").is_some() {
+                return Err("conditional request needs a path site".into());
+            }
             let p = if mode == "common" {
                 proverb_core::typed_postcondition::join::with_common_events(
                     environment,
@@ -457,10 +563,10 @@ fn rust(request: &Value) -> Result<Value, String> {
     };
     let points=source_points.iter().enumerate().map(|(index,p)|{
         let s=&p.state;
-        let locals=s.locals.iter().map(|(n,c)|json!({"name":n,"type":c.ty,"value":c.value,"readable":c.readable})).collect::<Vec<_>>();
+        let locals=s.locals.iter().map(|(n,c)|json!({"name":n,"type":c.ty,"value":c.value,"readable":c.readable,"exclusive_parent":c.exclusive_parent.as_deref()})).collect::<Vec<_>>();
         let models=s.models.iter().map(|(n,t)|json!([n,t])).collect::<Vec<_>>();
         let facts=p.source.facts.iter().map(|f|{
-            let origin=match &f.origin{FactOrigin::Runtime{origin,..}=>json!({"kind":"runtime","category":match origin {control::Origin::CallGuarantee=>"call",control::Origin::ComparisonFacts=>"comparison",control::Origin::BranchGuard(_)=>"guard",control::Origin::EnumGuard(_)=>"enumGuard",_=>"invalid"}}),FactOrigin::JoinValue(site,name)=>json!({"kind":"joinValue","site":site,"name":name}),FactOrigin::Named(id)=>json!({"kind":"named","id":id}),FactOrigin::Anonymous(id)=>json!({"kind":"anonymous","id":id})};
+            let origin=match &f.origin{FactOrigin::Runtime{origin,..}=>json!({"kind":"runtime","category":match origin {control::Origin::EntryRequirement=>"requirement",control::Origin::CallGuarantee=>"call",control::Origin::ComparisonFacts=>"comparison",control::Origin::BranchGuard(_)=>"guard",control::Origin::EnumGuard(_)=>"enumGuard",_=>"invalid"}}),FactOrigin::JoinValue(site,name)=>json!({"kind":"joinValue","site":site,"name":name}),FactOrigin::Named(id)=>json!({"kind":"named","id":id}),FactOrigin::Anonymous(id)=>json!({"kind":"anonymous","id":id})};
             json!({"origin":origin,"owner":f.owner,"type":f.ty,"proof":f.proof})
         }).collect::<Vec<_>>();
         let rewrites=p.source.rewrites.iter().map(|r|json!({"id":r.id,"owner":r.owner,"model":r.model,"left":r.left,"right":r.right,"proof":r.proof})).collect::<Vec<_>>();
@@ -556,16 +662,6 @@ pub fn compare(root: &Path, count: usize) -> bool {
         let mut input = child.0.stdin.take().unwrap();
         let mut output = BufReader::new(child.0.stdout.take().unwrap());
         let mut requests = (0..count).map(generated).collect::<Vec<_>>();
-        // Compare actual enum payload/guard contexts on terminal source arms.
-        // Continuing constructor matches also compare their checked shared context.
-        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(
-            include_str!("../../crates/elab/tests/generic-enum-matches.prvb"),
-        ));
-        let checked = proverb_types::check_with_locals(&resolved, 1);
-        let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-        if resolved.errors() != 0 || checked.errors() != 0 || !elaborated.diags.is_empty() {
-            return Err("enum match comparison source did not elaborate".into());
-        }
         fn returns(code: &Stmt, path: &mut Vec<usize>, out: &mut Vec<Value>) {
             match code {
                 Stmt::Ret(..) => out.push(site(path, "before", out.len() as u32)),
@@ -593,34 +689,49 @@ pub fn compare(root: &Path, count: usize) -> bool {
                 _ => {}
             }
         }
-        for (function, parameters, bounds) in elaborated
-            .program
-            .fns
-            .iter()
-            .map(|f| (f, &[][..], &[][..]))
-            .chain(
-                elaborated
-                    .program
-                    .generics
-                    .functions
-                    .iter()
-                    .map(|g| (&g.definition, g.parameters.as_slice(), g.bounds.as_slice())),
-            )
-        {
-            if function.typed_postcondition.is_none() {
-                continue;
+        // Sample source return contexts across enum dispatch and open record edits.
+        for source in [
+            include_str!("../../crates/elab/tests/generic-enum-matches.prvb"),
+            include_str!("../../crates/elab/tests/open-record-branch.prvb"),
+            include_str!("../../crates/elab/tests/open-record-comparison.prvb"),
+        ] {
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+            if resolved.errors() != 0 || checked.errors() != 0 || !elaborated.diags.is_empty() {
+                return Err("proof control comparison source did not elaborate".into());
             }
-            let Some(body) = &function.body else {
-                continue;
-            };
-            let mut events = vec![];
-            returns(body, &mut vec![], &mut events);
-            if events.len() > 1 {
-                requests.push((json!({"program":elaborated.program,"function":function,"parameters":parameters,"bounds":bounds,"events":events}),true));
-            } else if events.len() == 1 {
-                requests.push((json!({"program":elaborated.program,"function":function,"parameters":parameters,"bounds":bounds,"events":events,"join_mode":"persistent"}),true));
+            for (function, parameters, bounds) in elaborated
+                .program
+                .fns
+                .iter()
+                .map(|f| (f, &[][..], &[][..]))
+                .chain(
+                    elaborated
+                        .program
+                        .generics
+                        .functions
+                        .iter()
+                        .map(|g| (&g.definition, g.parameters.as_slice(), g.bounds.as_slice())),
+                )
+            {
+                if function.typed_postcondition.is_none() {
+                    continue;
+                }
+                let Some(body) = &function.body else {
+                    continue;
+                };
+                let mut events = vec![];
+                returns(body, &mut vec![], &mut events);
+                if events.len() > 1 {
+                    requests.push((json!({"program":elaborated.program,"function":function,"parameters":parameters,"bounds":bounds,"events":events}),true));
+                } else if events.len() == 1 {
+                    requests.push((json!({"program":elaborated.program,"function":function,"parameters":parameters,"bounds":bounds,"events":events,"join_mode":"persistent"}),true));
+                }
             }
         }
+        requests.extend(conditional_cases());
         requests.extend((0..3).map(generic));
         requests.extend((0..count / 2).map(common));
         requests.extend((0..count / 2).map(persistent));
@@ -703,7 +814,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
     match result {
         Ok((total, accepted)) => {
             println!(
-                "proof control: {total} requests, {accepted} exact contexts compared, 0 disagreements; lexical scopes, terminal Boolean/enum branches, Boolean/enum value joins and persistent straight continuations; later forks and loops explicitly unsupported"
+                "proof control: {total} requests, {accepted} exact results compared, 0 disagreements; conditional proof terms at reconstructed sites, lexical scopes, terminal Boolean/enum branches, Boolean/enum value joins and persistent straight continuations; later forks and loops explicitly unsupported"
             );
             true
         }

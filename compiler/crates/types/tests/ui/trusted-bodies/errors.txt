@@ -1,0 +1,65 @@
+error[P0115]: this compiler cannot yet admit a trusted proof assumption
+ --> app/main.prvb:2:13
+  |
+1 | trusted "device protocol" fn read(n: u32) -> u32 {
+  | ------------------------- the enclosing function declares its trust here
+2 |     let h = assume!(n === 7u32);
+  |             ^^^^^^^^^^^^^^^^^^^ no checked Core assumption site is available
+
+error[P0115]: this compiler cannot yet admit a trusted proof assumption
+ --> app/main.prvb:7:28
+  |
+6 | trusted "device protocol" fn sampled(n: u32) -> u32 {
+  | ------------------------- the enclosing function declares its trust here
+7 |     let h: @(n === 7u32) = assume!(_);
+  |                            ^^^^^^^^^^ no checked Core assumption site is available
+
+error[P0115]: this compiler cannot yet admit a trusted proof assumption
+  --> app/main.prvb:12:5
+   |
+11 | trusted "ADC returns a calibrated reading" fn wrong_value(n: u32) -> u32 {
+   | ------------------------------------------ the enclosing function declares its trust here
+12 |     assume!(n === 7u32)
+   |     ^^^^^^^^^^^^^^^^^^^ no checked Core assumption site is available
+
+error[P0115]: this compiler cannot yet admit a trusted proof assumption
+  --> app/main.prvb:16:25
+   |
+15 | trusted "device protocol" fn wrong_annotation() -> bool {
+   | ------------------------- the enclosing function declares its trust here
+16 |     let reading: bool = assume!(_);
+   |                         ^^^^^^^^^^ no checked Core assumption site is available
+
+error[P0200]: expected `u32`, found `bool`
+ --> app/main.prvb:3:5
+  |
+1 | trusted "device protocol" fn read(n: u32) -> u32 {
+  |                                              --- the function returns `u32`
+...
+3 |     false
+  |     ^^^^^ this is `bool`
+
+error[P0200]: expected `u32`, found a proof
+  --> app/main.prvb:12:5
+   |
+12 |     assume!(n === 7u32)
+   |     ^^^^^^^^^^^^^^^^^^^ this expression yields a proof
+
+error[P0200]: expected `bool`, found a proof
+  --> app/main.prvb:16:25
+   |
+16 |     let reading: bool = assume!(_);
+   |                         ^^^^^^^^^^ this expression yields a proof
+
+error[P0200]: expected `u32`, found a proof
+  --> app/main.prvb:21:12
+   |
+21 |     return prove(n === n);
+   |            ^^^^^^^^^^^^^^ this expression yields a proof
+
+error[P0200]: expected `bool`, found a proof
+  --> app/main.prvb:26:5
+   |
+26 |     unfold!(step(1))
+   |     ^^^^^^^^^^^^^^^^ this expression yields a proof
+

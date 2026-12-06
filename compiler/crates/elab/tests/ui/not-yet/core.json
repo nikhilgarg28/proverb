@@ -137,6 +137,70 @@
       "ret_mode": "Val"
     },
     {
+      "name": "guard",
+      "params": [
+        {
+          "name": "n",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Use": {
+                  "Copy": {
+                    "Loc": "n"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Block": [
+              {
+                "Block": [
+                  {
+                    "Ret": [
+                      {
+                        "Nat": 1
+                      },
+                      []
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    },
+    {
       "name": "fine",
       "params": [],
       "lparams": [],

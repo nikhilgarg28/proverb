@@ -1,0 +1,13 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn invoke(k: Lifetime, callback: |k: Lifetime, r: Ref<k, u32>, alive: &Alive(k)| -> Ref<k, u32>) {
+    let local = |k: Lifetime, r: Ref<k, u32>| r;
+    k;
+}
+fn forward(callback: |r: Ref<later, u32>, later: Lifetime| -> Ref<later, u32>) {}
+fn repeated(callback: |key: Lifetime, key: Lifetime| -> Ref<key, u32>) {}
+fn after(callback: |inner: Lifetime| -> Ref<inner, u32>) { inner; }
+fn quant(n: u32) {
+    let pred = forall |n: u32, token: @((n === 1))| n === 1;
+    n;
+}

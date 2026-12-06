@@ -358,6 +358,7 @@ struct CheckedBody {
     exprs: Vec<(u32, Ty)>,
     locals: Vec<(u32, BodyLocal)>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
+    implementations: Vec<crate::ImplId>,
     call_input_indices: Vec<(u32, Vec<usize>)>,
     lends: Vec<(u32, u32, Mode)>,
     summaries: Vec<(Span, String, String)>,
@@ -436,6 +437,7 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
         exprs,
         locals,
         calls,
+        implementations: body.implementations.clone(),
         call_input_indices,
         lends,
         summaries,
@@ -452,8 +454,13 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
         call_input_indices,
         lends,
         summaries,
+        implementations,
     } = postcard::from_bytes(wire).ok()?;
-    if !arena.standalone() {
+    if !arena.standalone()
+        || implementations
+            .iter()
+            .any(|id| id.0 as usize >= sigs.impls.len())
+    {
         return None;
     }
     let from = View {
@@ -532,6 +539,7 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
             exprs,
             locals,
             calls,
+            implementations,
             call_input_indices,
             lends,
         }),

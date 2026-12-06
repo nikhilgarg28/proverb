@@ -87,6 +87,48 @@ fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
 }
 
 #[test]
+fn using_block_with_semicolon_requires_a_discardable_result() {
+    let source = r#"#[derive(!Discard)] struct Ticket { n: u32 }
+        fn bad(n: u32) { using (key, r) = n.lend() { Ticket { n: r.get() } }; }"#;
+    let (_, diagnostics) = elaborate(source);
+    assert!(diagnostics.contains("P0320"), "{diagnostics}");
+}
+
+#[test]
+fn shared_permission_tuples_check_each_leaf_and_preserve_proof_requirements() {
+    let source = include_str!("shared-permission-tuples.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let pair = &core
+        .program
+        .generics
+        .functions
+        .iter()
+        .find(|f| f.definition.name == "pair")
+        .unwrap()
+        .definition;
+    assert_eq!(pair.needs.len(), 2);
+    assert_ne!(pair.needs[0].name, pair.needs[1].name);
+    assert_ne!(pair.needs[0].ty, pair.needs[1].ty);
+
+    let (_, diagnostics) = elaborate(&source.replace("needs(&Alive(k))", "needs(&())"));
+    assert!(diagnostics.contains("P0224"), "{diagnostics}");
+    let other_key = format!(
+        "{source}\nfn missing<k: Lifetime, j: Lifetime>() needs(&Alive(k)) {{ pair<k, j>(); }}"
+    );
+    let (_, diagnostics) = elaborate(&other_key);
+    assert!(diagnostics.contains("P0224"), "{diagnostics}");
+    let (_, diagnostics) = elaborate(&source.replace("(Alive(j), ())", "(Alive(j), u32)"));
+    assert!(
+        diagnostics.contains("this permission type in a shared tuple"),
+        "{diagnostics}"
+    );
+    let (core, diagnostics) = elaborate(&source.replace("identity(42)", "identity(41)"));
+    assert!(!diagnostics.is_empty() || proverb_core::check_program(&core.program).is_err());
+}
+
+#[test]
 fn an_expected_result_cannot_choose_the_lifetime_in_needs() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime, Ref};
@@ -351,6 +393,36 @@ fn explicit_models_use_the_resolved_place_and_current_version() {
 }
 
 #[test]
+fn model_forms_respect_place_identity_and_scope() {
+    let (_, diagnostics) = elaborate(
+        "logic fn model(x:Nat)->Nat { x+1 } logic fn keep(x:Nat)->@(model!(x) === x) { _ } logic fn other(x:Nat)->@(model(x) === x+1) { rewrite model(x) => (x+1) using unfold!(model(x)); _ }",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let stale_final = include_str!("generic-explicit-model.prvb")
+        .replace("model!(final!(x)).flag", "model!(x).flag");
+    let (_, diagnostics) = elaborate(&stale_final);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    for (invalid, reason) in [
+        ("logic fn bad(n:Nat)->@(model!(n+1) === n+1) { _ }", "P0220"),
+        (
+            "fn gate(x:u32) needs(@(model!(x) === 3)) {} fn g(){gate(4);}",
+            "P0312",
+        ),
+        (
+            "fn gate(x:&mut bool) needs(@(model!(final!(x)) === true)) {}",
+            "final outside a mutable parameter",
+        ),
+        (
+            "// file: library/store/value.prvb\npub struct Value { flag: bool }\n// file: library/client.prvb\nuse library::store::Value; fn bad(x:Value) needs(@(model!(x).flag === true)) {}",
+            "P0204",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(invalid);
+        assert!(diagnostics.contains(reason), "{invalid}: {diagnostics}");
+    }
+}
+
+#[test]
 fn diverging_initializers_preserve_control_independently_of_binding_types() {
     let source = include_str!("generic-diverging-initializers.prvb");
     let (core, diagnostics) = elaborate(source);
@@ -429,6 +501,232 @@ logic fn extract(n: Nat, h: @Alias(n)) -> @(n === 0) { match h { Alias::Zero @ f
 }
 
 #[test]
+fn standard_propositions_follow_resolved_families_and_check_their_helpers() {
+    let app = "use std::boards::Reported as Fact;
+        logic fn preserve(n: Nat, h: @Fact(n)) -> @Fact(n) {
+            match h { Fact::Sample @ evidence => Fact::Sample @ evidence }
+        }
+        fn main() -> u32 { 42 }";
+    let library = "pub prop Reading(n: Nat) { Known => { limit(n) } }
+        pub logic fn limit(n: Nat) -> Prop { n === 42 }
+        pub prop Reported(n: Nat) { Sample => { Reading(n) } }
+        prop Unused(n: Nat) { Other => { unused(n) } }
+        pub logic fn unused(n: Nat) -> Prop { let h = prove(n === 0); n === 42 }";
+    let run = |library: &str| {
+        let mut packages = proverb_resolve::with_std(PackageSource::from_example(app));
+        let std = packages.iter_mut().find(|p| p.standard).unwrap();
+        std.files
+            .push(("boards/proofs.prvb".into(), library.into()));
+        let resolved = resolve(packages);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let elab = proverb_elab::elaborate(&resolved, &checked, 1);
+        let diagnostics = elab.render(&resolved);
+        (elab, diagnostics)
+    };
+    let (core, diagnostics) = run(library);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) = run(&library.replace("limit(n) }", "unused(n) }"));
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("cannot prove `(n === 0)`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn standard_aggregate_selection_follows_field_types_and_constructor_owners() {
+    let app = "use std::boards::Packet as Envelope;
+        use std::cmp::Ordering;
+        fn value(p: Envelope) -> u32 { let reading = p.reading; reading.value }
+        fn direction() -> u32 {
+            match Ordering::Greater { Ordering::Less => 0, Ordering::Equal => 1, Ordering::Greater => 42 }
+        }";
+    let mut packages = proverb_resolve::with_std(PackageSource::from_example(app));
+    let std = packages.iter_mut().find(|p| p.standard).unwrap();
+    std.files.push((
+        "boards/types.prvb".into(),
+        "pub struct Sample<T> { pub value: T }
+         pub struct Packet { pub reading: Sample<u32> }
+         pub struct Unused { pub extra: Sample<u32> }"
+            .into(),
+    ));
+    let resolved = resolve(packages);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elab = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(elab.diags.is_empty(), "{}", elab.render(&resolved));
+    proverb_core::check_program(&elab.program).unwrap();
+    assert!(
+        !elab
+            .program
+            .structs
+            .iter()
+            .any(|s| s.name.ends_with("::Unused"))
+    );
+    let mut wrong = elab.program;
+    let packet = wrong
+        .structs
+        .iter_mut()
+        .find(|s| s.name == "std::boards::Packet")
+        .unwrap();
+    let proverb_core::Ty::Apply(_, arguments, _) = &mut packet.fields[0].1 else {
+        panic!("a Packet contains Sample<u32>");
+    };
+    arguments[0] = proverb_core::Ty::Bool;
+    assert!(proverb_core::check_program(&wrong).is_err());
+}
+
+#[test]
+fn reachable_standard_inherent_methods_check_their_own_callees() {
+    let app = "use std::boards::Sample;
+        fn main() -> u32 { Sample { value: 42 }.reading() }";
+    let library = "pub struct Sample { pub value: u32 }
+        impl Sample {
+            pub fn reading(self) -> u32 { self.raw() }
+            fn raw(self) -> u32 { self.value }
+            pub fn unused(self) -> (r: u32) gives(@(r === 0)) { 42 }
+        }";
+    let run = |library: &str| {
+        let mut packages = proverb_resolve::with_std(PackageSource::from_example(app));
+        packages
+            .iter_mut()
+            .find(|p| p.standard)
+            .unwrap()
+            .files
+            .push(("boards/samples.prvb".into(), library.into()));
+        let resolved = resolve(packages);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let elab = proverb_elab::elaborate(&resolved, &checked, 1);
+        let diagnostics = elab.render(&resolved);
+        (elab, diagnostics)
+    };
+    let (elab, diagnostics) = run(library);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&elab.program).unwrap();
+    assert!(
+        !elab
+            .program
+            .fns
+            .iter()
+            .any(|f| f.name.ends_with("::unused"))
+    );
+    let (wrong, diagnostics) = run(&library.replace("self.raw()", "self.unused()"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&wrong.program).unwrap_err();
+    assert_eq!(
+        error,
+        "std::boards::Sample::unused: at return, cannot prove (eq 42 0)"
+    );
+}
+
+fn elaborate_with_std_board(app: &str, library: &str) -> proverb_core::Program {
+    let mut packages = proverb_resolve::with_std(PackageSource::from_example(app));
+    packages
+        .iter_mut()
+        .find(|p| p.standard)
+        .unwrap()
+        .files
+        .push(("boards/samples.prvb".into(), library.into()));
+    let resolved = resolve(packages);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elab = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(elab.diags.is_empty(), "{}", elab.render(&resolved));
+    elab.program
+}
+
+#[test]
+fn std_trait_member_contracts_apply_to_package_implementations() {
+    let library = "pub trait Reading {
+        fn read(n: u32) -> (r: u32) gives(@(r === n));
+    }";
+    let app = "use std::boards::Reading as Measure;
+        struct Device {}
+        impl Measure for Device {
+            fn read(n: u32) -> (r: u32) gives(@(r === n)) { n }
+        }
+        fn relay<T: Measure>(value: u32) -> u32 { <T as Measure>::read(value) }
+        fn main() -> u32 { relay<Device>(42) }";
+    let run = |app: &str| elaborate_with_std_board(app, library);
+    let core = run(app);
+    proverb_core::check_program(&core).unwrap();
+    let trait_decl = core
+        .generics
+        .traits
+        .iter()
+        .find(|tr| tr.name == "std::boards::Reading")
+        .unwrap();
+    assert_eq!(trait_decl.members.len(), 1);
+    let error = proverb_core::check_program(&run(&app.replace("{ n }", "{ 0 }"))).unwrap_err();
+    assert!(error.contains("cannot prove"), "{error}");
+}
+
+#[test]
+fn std_dictionary_selection_checks_transitive_witnesses_only_when_used() {
+    let library = "pub struct Device {}
+        pub struct Wrap<T> { pub value: T }
+        pub struct Other {}
+        pub trait Raw { fn raw(n: u32) -> (r: u32) gives(@(r === n)); }
+        pub trait Read { fn read(n: u32) -> (r: u32) gives(@(r === n)); }
+        impl Raw for Device {
+            fn raw(n: u32) -> (r: u32) gives(@(r === n)) { n }
+        }
+        impl<T: Raw> Read for Wrap<T> {
+            fn read(n: u32) -> (r: u32) gives(@(r === n)) { <T as Raw>::raw(n) }
+        }
+        impl Raw for Other {
+            fn raw(n: u32) -> (r: u32) gives(@(r === n)) { 0 }
+        }";
+    let app = "use std::boards::{Device, Wrap, Read};
+        fn relay<T: Read>(n: u32) -> u32 { <T as Read>::read(n) }
+        fn main() -> u32 { relay<Wrap<Device>>(42) }";
+    let run = |app: &str| elaborate_with_std_board(app, library);
+    let core = run(app);
+    proverb_core::check_program(&core).unwrap();
+    assert_eq!(core.generics.impls.len(), 2);
+    let bad = run(&app.replace("Device", "Other"));
+    let error = proverb_core::check_program(&bad).unwrap_err();
+    assert!(error.contains("cannot prove"), "{error}");
+}
+
+#[test]
+fn checked_supertrait_bounds_are_available_to_generic_callers() {
+    let library = "pub trait Raw { fn raw(n: u32) -> u32; }
+        pub trait Read: Raw {}";
+    let implementations = "pub struct Device {}
+        impl Raw for Device { fn raw(n: u32) -> u32 { n } }
+        impl Read for Device {}";
+    let caller = "fn relay<T: Read>(n: u32) -> u32 { <T as Raw>::raw(n) }
+        fn main() -> u32 { relay<Device>(42) }";
+    let app = format!("use std::boards::{{Raw, Read}}; {implementations} {caller}");
+    let program = elaborate_with_std_board(&app, library);
+    proverb_core::check_program(&program).unwrap();
+    // Both the selected implementation and its supertrait witness live in std.
+    let std_impls = format!("{library} {implementations}");
+    let consumer = format!("use std::boards::{{Raw, Read, Device}}; {caller}");
+    let program_from_std = elaborate_with_std_board(&consumer, &std_impls);
+    assert_eq!(program_from_std.generics.impls.len(), 2);
+    proverb_core::check_program(&program_from_std).unwrap();
+    let (_, unsupported) = elaborate("trait RequiresCopy: Copy {}");
+    assert!(
+        unsupported.contains("supertrait prerequisite"),
+        "{unsupported}"
+    );
+    let mut wrong = program;
+    wrong
+        .generics
+        .impls
+        .retain(|d| d.application.name != "std::boards::Raw");
+    assert!(proverb_core::check_program(&wrong).is_err());
+}
+
+#[test]
 fn declared_propositions_construct_and_match_checked_proofs() {
     let source = include_str!("generic-proposition-proofs.prvb");
     let (core, diagnostics) = elaborate(source);
@@ -482,8 +780,16 @@ fn generic_replacement_uses_discard_evidence_and_keeps_old_proofs() {
     assert!(diagnostics.contains("P0200"), "{diagnostics}");
     let (_, diagnostics) = elaborate(&source.replace("prove(a === a) by old", "prove(x === a)"));
     assert!(diagnostics.contains("P0312"), "{diagnostics}");
-    let (_, diagnostics) = elaborate("fn bad<T:?Discard+Copy>(a:T,b:T)->T { let mut x=a; x=b; x }");
-    assert!(diagnostics.contains("P0300"), "{diagnostics}");
+    let (bad, diagnostics) =
+        elaborate("fn bad<T:?Discard+Copy>(a:T,b:T)->T { let mut x=a; x=b; x }");
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&bad.program).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("end x: it still holds a value that cannot be discarded"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -766,6 +1072,36 @@ fn quantified_proofs_are_not_instantiated_by_search() {
             diagnostics.contains(code),
             "expected {code} for {source}: {diagnostics}"
         );
+    }
+}
+
+#[test]
+fn named_enum_arm_proofs_check_in_logical_and_runtime_bodies() {
+    let source = include_str!("named-enum-arm.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    for (original, replacement) in [
+        ("prove(x === E::Some(n)) by h", "prove(x === E::None) by h"),
+        (
+            "rewrite x => E::Some(n) using h",
+            "rewrite x => E::None using h",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&source.replace(original, replacement));
+        assert!(
+            diagnostics.contains("P0200") || diagnostics.contains("P0312"),
+            "{diagnostics}"
+        );
+    }
+    for (original, replacement, code) in [
+        ("h: E::Some(n)", "n: E::Some(n)", "P0101"),
+        ("h: E::None => { prove", "E::None => { prove", "P0100"),
+    ] {
+        let invalid = source.replace(original, replacement);
+        let resolved = resolve(PackageSource::from_example(&invalid));
+        assert!(resolved.render().contains(code), "{}", resolved.render());
     }
 }
 
@@ -2146,6 +2482,129 @@ fn logical_indices_on_explicit_type_arguments_are_not_dropped() {
 }
 
 #[test]
+fn snapshots_retain_their_source_type_and_range_in_logical_signatures() {
+    let (core, diagnostics) = elaborate(include_str!("snapshot-signatures.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    for source in [
+        "logic fn bad(n: Nat) -> Snap<u8> { n }",
+        "logic fn bad(n: Nat) -> Snap<u8> { snap!(n) }",
+        "logic fn bad(x: Snap<u8>) -> Snap<u32> { snap!(x) }",
+        "logic fn bad(p: Prop, q: Prop, h: @p) -> @q { snap!(h) }",
+        "logic fn bad(x: Snap<u16>) -> Snap<u8> { x }",
+        "logic fn bad(x: Snap<u64>) -> Nat { x }",
+        "logic fn bad(x: Snap<u8>) -> Snap<u8> { x + x }",
+        "logic fn bad(x: Snap<@(7)>) -> Nat { x }",
+        "logic fn bad<T: Copy>(x: Snap<T>) -> T { x }",
+    ] {
+        let (core, diagnostics) = elaborate(source);
+        assert!(!core.diags.is_empty(), "accepted {source}: {diagnostics}");
+    }
+}
+
+#[test]
+fn explicit_snapshot_reads_check_the_range_of_the_current_place() {
+    let (core, diagnostics) = elaborate(include_str!("snapshot-reads.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for (source, expected) in [
+        (
+            "// file: lib/model/data.prvb\npub struct Data { hidden: bool }\n// file: lib/client.prvb\nuse lib::model::Data; fn expose(x: Data) needs(@(snap!(x.hidden) === true)) {}",
+            "P0204",
+        ),
+        (
+            "struct Inner { flag: bool } struct Outer { inner: Inner } fn gate(x:Outer) needs(@(snap!(x.inner.flag) === true)) {} fn bad() { gate(Outer { inner: Inner { flag: false } }); }",
+            "P0312",
+        ),
+        (
+            "fn mirror(x:bool)->(r:bool) gives(@(snap!(r) === snap!(x))) { !x }",
+            "P0312",
+        ),
+        (
+            "fn gate(x:bool) needs(@(snap!(x) === true)) {} fn f() { gate(false); }",
+            "P0312",
+        ),
+        (
+            "logic fn f(x:Snap<u16>)->@(x===x) {_} fn g()->u8 { let a:u8=7; let h=f(snap!(a)); a }",
+            "P0200",
+        ),
+        (
+            "fn g()->u8 { let mut a:u8=7; let b:u8=7; let h=prove(snap!(a) === snap!(b)); a=42; prove(snap!(a) === snap!(b)) by h; a }",
+            "P0200",
+        ),
+        (
+            "logic fn f(x:Snap<u8>)->@(x===x) {_} fn g(a:u8,b:u8)->u8 needs(@(a<=255)) { let mut n=a; let old=f(snap!(n)); n=b; let new=f(snap!(n)); n }",
+            "an unsigned snapshot without range evidence for the current value",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(source);
+        assert!(diagnostics.contains(expected), "{source}: {diagnostics}");
+    }
+}
+
+#[test]
+fn final_reads_belong_to_the_mutable_formal_at_return() {
+    let source = include_str!("snapshot-reads.prvb");
+    for invalid in [
+        source.replace("flag = true", "flag = false"),
+        source.replace("snap!(final!(flag))", "snap!(flag)"),
+        source.replace("prove(snap!(old) === false)", "prove(snap!(old) === true)"),
+        source.replace("prove(n === 42)", "prove(n === 0)"),
+    ] {
+        let (_, diagnostics) = elaborate(&invalid);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+    for invalid in [
+        "fn f(x:bool) gives(@(final!(x) === true)) {}",
+        "fn f(x:&bool) gives(@(final!(x) === true)) {}",
+        "fn f(x:&mut bool) needs(@(final!(x) === false)) {}",
+        "fn f(x:&mut bool) { let h=prove(final!(x) === true); }",
+    ] {
+        let (_, diagnostics) = elaborate(invalid);
+        assert!(
+            diagnostics.contains("final outside a mutable parameter's postcondition"),
+            "{invalid}: {diagnostics}"
+        );
+    }
+    for valid in [
+        source.replace("final!(flag)", "final(flag)"),
+        "fn final(x:bool)->bool {false} fn f(x:&mut bool) gives(@(snap!(final!(x)) === true)) { x=true; } fn caller()->bool {final(true)}".into(),
+    ] {
+        let (core, diagnostics) = elaborate(&valid);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
+fn unsigned_pointer_snapshot_uses_the_selected_target_width() {
+    for width in [32, 64] {
+        for fixed in [32, 64] {
+            let source = format!("logic fn width(x: Snap<usize>) -> Snap<u{fixed}> {{ x }}");
+            let resolved = resolve(PackageSource::from_example(&source));
+            assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+            let target = proverb_target::Target {
+                pointer_width: proverb_target::PointerWidth::from_bits(width).unwrap(),
+                ..proverb_target::Target::host()
+            };
+            let checked = proverb_types::check_for_target(&resolved, 1, true, target);
+            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+            let core = proverb_elab::elaborate(&resolved, &checked, 1);
+            assert_eq!(
+                core.diags.is_empty(),
+                width == fixed,
+                "{}",
+                core.render(&resolved)
+            );
+            if width == fixed {
+                proverb_core::check_program(&core.program).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
 fn proof_type_arguments_report_the_universe_gap_without_collapsing_sorts() {
     let (core, diagnostics) = elaborate(
         "logic fn identity<A: Logical + Copy>(value: A) -> A { value }\nlogic fn client(p: Prop, h: @p) -> @p { identity<@p>(h) }",
@@ -2247,6 +2706,43 @@ fn a_final_semicolon_does_not_return_a_logical_value_or_proof() {
 }
 
 #[test]
+fn biconditional_checks_both_directions_and_boolean_results() {
+    let (out, diagnostics) = elaborate(include_str!("biconditional-contract.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    assert!(
+        out.program
+            .fns
+            .iter()
+            .any(|f| f.typed_postcondition.is_some())
+    );
+    proverb_core::check_program(&out.program).unwrap();
+
+    let unproved = proverb_elab::codes::PROOF_NOT_FOUND;
+    for (bad, code) in [
+        (
+            "logic fn one_way(p: Prop, q: Prop, h: @(p ==> q)) -> @(p <==> q) { _ }",
+            unproved,
+        ),
+        (
+            "logic fn wrong(n: Nat) -> @(n <==> n) { _ }",
+            proverb_types::codes::MISMATCH,
+        ),
+        (
+            "fn only(flag: bool) -> u32 needs(@(flag <==> true)) { 42 } fn bad() -> u32 { only(false) }",
+            unproved,
+        ),
+        (
+            "fn wrong(flag: bool) -> (r: bool) gives(@(r <==> flag)) { true }",
+            unproved,
+        ),
+    ] {
+        let (out, diagnostics) = elaborate(bad);
+        assert_eq!(out.diags.len(), 1, "{bad}: {diagnostics}");
+        assert_eq!(out.diags[0].1.code, code, "{bad}: {diagnostics}");
+    }
+}
+
+#[test]
 fn logical_equivalence_is_not_unconditionally_sameness() {
     let (core, diagnostics) = elaborate("logic fn bad(p: Prop) -> @(p == p) { _ }");
     assert_eq!(core.diags.len(), 1, "{diagnostics}");
@@ -2292,6 +2788,61 @@ fn runtime_postconditions_export_a_checked_certificate_of_the_actual_body() {
         proverb_core::check_program(&forged).is_err(),
         "core must check the changed body independently"
     );
+}
+
+#[test]
+fn a_header_trust_marker_alone_does_not_supply_an_executable_binding() {
+    let (_, diagnostics) = elaborate(
+        r#"
+        use "sensor.h" {
+            trusted "calibration protocol" fn read_sensor(n: u32) -> u32;
+        }
+        fn main() -> u32 { read_sensor(42) }
+    "#,
+    );
+    assert!(diagnostics.contains("P0300"), "{diagnostics}");
+    assert!(
+        diagnostics.contains("a trusted declaration without a validated runtime binding"),
+        "{diagnostics}"
+    );
+    assert!(!diagnostics.contains("P0115"), "{diagnostics}");
+}
+
+#[test]
+fn a_trust_marker_on_a_body_preserves_its_typed_contract_obligations() {
+    let source = include_str!("loop-call-requirement.prvb")
+        .replace("fn checked(", r#"trusted "hardware wrapper" fn checked("#);
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let checked = core
+        .program
+        .fns
+        .iter()
+        .find(|f| f.name == "checked")
+        .unwrap();
+    assert!(
+        checked
+            .typed_postcondition
+            .as_ref()
+            .unwrap()
+            .requirement
+            .is_some()
+    );
+    proverb_core::check_program(&core.program).unwrap();
+
+    for invalid in [
+        source.replace("key(42))) { n }", "key(42))) { 0 }"),
+        source.replace("relay(42, true)", "checked(0)"),
+    ] {
+        let (rejected, diagnostics) = elaborate(&invalid);
+        assert!(
+            rejected
+                .diags
+                .iter()
+                .any(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+            "{diagnostics}"
+        );
+    }
 }
 
 #[test]
@@ -3118,6 +3669,8 @@ fn implication_and_branch_facts_produce_checked_proofs() {
         "logic fn compatible(b: bool,t: @(b === true),f: @(b === true)) -> @False { _ }",
         "logic fn different(a: bool,b: bool,t: @(a === true),f: @(b === false)) -> @False { _ }",
         "logic fn same_constructor(h: @(true === true)) -> @False { _ }",
+        "logic fn missing_premise(p: Prop,q: Prop,h: @(p ==> q ==> False),hp: @p) -> @False { _ }",
+        "logic fn no_instantiation(n: Nat,h: Nat -> @False) -> @False { _ }",
     ] {
         let (core, diagnostics) = elaborate(&format!("use std::logical::False; {source}"));
         assert_eq!(core.diags.len(), 1, "{diagnostics}");
@@ -3330,19 +3883,13 @@ fn a_runtime_predicate_does_not_certify_an_unused_body() {
 }
 
 #[test]
-fn required_mutable_contracts_report_the_source_gap() {
+fn required_mutable_member_accepts_a_typed_guarantee() {
     let source = "logic fn same(a: Nat,b: Nat) -> Prop { a === b } trait Mutate { fn change(&mut self,x: u32) -> (r: u32) gives(@(same(x,r))); }";
     let (core, diagnostics) = elaborate(source);
-    assert_eq!(core.diags.len(), 1, "{diagnostics}");
-    assert_eq!(
-        core.diags[0].1.code,
-        proverb_elab::codes::NOT_YET,
-        "{diagnostics}"
-    );
-    assert!(
-        diagnostics.contains("typed contract with mutable parameters"),
-        "{diagnostics}"
-    );
+    assert!(core.diags.is_empty(), "{diagnostics}");
+    let member = &core.program.generics.traits[0].members[0].definition;
+    assert!(member.typed_postcondition.is_some());
+    proverb_core::check_program(&core.program).unwrap();
 }
 
 #[test]
@@ -4018,6 +4565,7 @@ fn conditional_proof_values_check_every_arm_and_export_only_the_result() {
         "{RUNTIME_POST} fn learn(n:u32)->u32 gives(@(model(n) === n)) {{ rewrite model(n) => n using unfold!(model(n)); n }}"
     );
     for body in [
+        "let h = if { b } { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; prove(model(n) === n) by h; n",
         "fn choice(b:bool)->bool { b } let h = if choice(b) { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; prove(model(n) === n) by h; n",
         "let count = if c { 3u32 } else { 7u32 }; let h = if b { let y=learn(count); prove(model(count) === count) } else { let y=learn(count); prove(model(count) === count) }; prove(model(count) === count) by h; n",
         "let h = if b { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; prove(model(n) === n) by h; n",
@@ -4039,6 +4587,7 @@ fn conditional_proof_values_check_every_arm_and_export_only_the_result() {
         proverb_core::check_program(&core.program).unwrap();
     }
     for body in [
+        "let h = if { let bad: @(false) = _; b } { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; n",
         "let h = if b { let y=learn(n); prove(model(n) === n) } else { let y=keep(n); prove(model(n) === n) }; n",
         "let h = if b { let y=keep(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; n",
         "let h = if b { let bad: @(false) = _; let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; n",
@@ -4127,4 +4676,1331 @@ fn generic_compound_conditions_preserve_prior_named_values_and_check_ordinary_or
         !diagnostics.is_empty(),
         "disjunction requires an actual witness"
     );
+}
+
+#[test]
+fn ordered_boolean_matches_check_prior_guard_observations() {
+    let source = include_str!("guarded-bool-match.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for (goal, opposite) in [
+        ("first === false", "first === true"),
+        ("b === false", "b === true"),
+        ("b === true", "b === false"),
+    ] {
+        let changed = source.replace(goal, opposite);
+        let (_, diagnostics) = elaborate(&changed);
+        assert!(!diagnostics.is_empty(), "accepted the opposite of {goal}");
+    }
+}
+
+#[test]
+fn a_failed_enum_guard_preserves_the_constructor_and_the_observed_guard() {
+    let source = include_str!("guarded-enum-match.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let stale = source
+        .replacen("match event {", "let mut flag = flag; match event {", 1)
+        .replace(
+            "prove(flag === false);",
+            "flag = true; prove(flag === false);",
+        );
+    for (invalid, expected) in [
+        (source.replace("flag === false", "flag === true"), "P0312"),
+        (
+            source.replace("event === Reading::Value(m)", "event === Reading::Empty"),
+            "P0200",
+        ),
+        (stale, "P0312"),
+    ] {
+        let (_, diagnostics) = elaborate(&invalid);
+        assert!(diagnostics.contains(expected), "{diagnostics}");
+    }
+}
+
+#[test]
+fn typed_requirements_are_checked_at_source_calls_and_available_at_entry() {
+    let source = include_str!("typed-call-requirement.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let reader = core.program.fns.iter().find(|f| f.name == "read").unwrap();
+    assert!(
+        reader
+            .typed_postcondition
+            .as_ref()
+            .unwrap()
+            .requirement
+            .is_some()
+    );
+    for invalid in [
+        source.replace("read(7)", "read(8)"),
+        source.replace("    x\n", "    8\n"),
+    ] {
+        let (_, diagnostics) = elaborate(&invalid);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn implicit_call_proofs_follow_source_scope() {
+    let library = r#"
+        logic fn P()->Prop { 0 === 0 }
+        fn learn()->u32 gives(@(P())) {
+            rewrite P() => 0 === 0 using unfold!(P());
+            7
+        }
+        fn need()->u32 needs(@(P())) { prove(P()); 7 }
+    "#;
+    for (body, accepted) in [
+        ("learn(); need()", true),
+        ("need()", false),
+        ("{ learn(); }; need()", false),
+        ("if b { learn(); } else { learn(); }; need()", false),
+        ("if b { learn(); need() } else { 0 }", true),
+    ] {
+        let source = format!("{library} fn call(b:bool)->u32 {{ {body} }}");
+        let (core, diagnostics) = elaborate(&source);
+        assert_eq!(diagnostics.is_empty(), accepted, "{body}: {diagnostics}");
+        if accepted {
+            proverb_core::check_program(&core.program).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_generic_body_must_prove_an_ordinary_callees_requirement() {
+    let reader = include_str!("typed-call-requirement.prvb")
+        .split("fn main")
+        .next()
+        .unwrap();
+    let good = format!(
+        "{reader} fn relay<T>(unused:T)->u32 {{ read(7) }} fn main()->u32 {{ relay<bool>(true) }}"
+    );
+    let (core, diagnostics) = elaborate(&good);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) = elaborate(&good.replace("read(7)", "read(8)"));
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn generic_requirements_preserve_the_parameter_model_in_callers_and_callees() {
+    let source = include_str!("generic-call-requirement.prvb");
+    let without_guarantee = source.replace("    gives(@(r === b))\n", "");
+    for valid in [source, &without_guarantee] {
+        let (core, diagnostics) = elaborate(valid);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+        let (_, diagnostics) = elaborate(&valid.replace("42, 42", "42, 41"));
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn generic_call_requirements_use_the_selected_trait_witness() {
+    let (order, _) = include_str!("generic-max-u32.prvb")
+        .split_once("fn max<")
+        .unwrap();
+    let client = r#"
+        fn ordered<T: Copy + Order>(a:T,b:T)->(r:T)
+            needs(@(T::le(a,b))) gives(@(T::le(a,r))) { b }
+        fn diagonal<T: Copy + Order>(x:T,y:T)->T {
+            let proof = T::refl(x);
+            ordered<T>(x,x)
+        }
+        fn main()->u32 { diagonal<u32>(42,0) }
+    "#;
+    let source = format!("{order}{client}");
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) = elaborate(&source.replace("ordered<T>(x,x)", "ordered<T>(x,y)"));
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn mutable_contracts_keep_entry_and_final_models_distinct() {
+    let source = include_str!("typed-mutable-finals.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for invalid in [
+        source.replace("n = 42;", "n = 8;"),
+        source.replace("key(final(n)) === key(42)", "key(n) === key(42)"),
+        source.replace("prove(key(n) === key(42))", "prove(key(n) === key(7))"),
+        source.replace("key(old) === key(7)", "key(old) === key(42)"),
+        source.replace("mut n: u32 = 7", "mut n: u32 = 8"),
+    ] {
+        let (_, diagnostics) = elaborate(&invalid);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn two_mutable_outputs_keep_formal_order_when_actuals_are_reversed() {
+    let source = r#"
+        logic fn key(x:Nat)->Nat { x }
+        fn update(a:&mut u32,b:&mut u32)->u32
+            gives(@(key(final(a)) === key(b)), @(key(final(b)) === key(a))) {
+            let old=a; a=b; b=old; old
+        }
+        fn main()->u32 {
+            let mut x:u32=1; let mut y:u32=42;
+            update(&mut y,&mut x);
+            prove(key(x) === key(42));
+            prove(key(y) === key(1));
+            x
+        }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) = elaborate(&source.replace("key(y) === key(1)", "key(y) === key(42)"));
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn a_mutable_callee_without_a_guarantee_forgets_the_callers_old_value() {
+    let source = r#"
+        logic fn key(x:Nat)->Nat { x }
+        fn change(x:&mut u32) { x=42; }
+        fn main()->u32 {
+            let mut n:u32=7;
+            change(&mut n);
+            prove(key(n) === key(7));
+            n
+        }
+    "#;
+    let (_, diagnostics) = elaborate(source);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    let (core, diagnostics) = elaborate(&source.replace("key(7)", "key(n)"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn a_borrowed_permission_and_a_typed_proof_are_independent_call_obligations() {
+    let source = include_str!("borrowed-typed-requirement.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for name in ["checked", "relay"] {
+        let f = core
+            .program
+            .generics
+            .functions
+            .iter()
+            .map(|g| &g.definition)
+            .find(|f| f.name == name)
+            .unwrap();
+        assert_eq!(f.needs.len(), 1);
+        assert_eq!(f.needs[0].mode, proverb_core::Mode::Shr);
+        assert_eq!(
+            f.typed_postcondition
+                .as_ref()
+                .unwrap()
+                .requirement
+                .is_some(),
+            name == "checked"
+        );
+    }
+    let (_, wrong_value) = elaborate(&source.replace("checked<k>(42)", "checked<k>(41)"));
+    assert!(wrong_value.contains("P0312"), "{wrong_value}");
+    let (_, no_loan) = elaborate(&source.replace("    needs(&Alive(k))", ""));
+    assert!(
+        !no_loan.is_empty() && no_loan.contains("Alive"),
+        "{no_loan}"
+    );
+}
+
+#[test]
+fn trait_members_enforce_typed_requirements_at_concrete_and_abstract_calls() {
+    let source = include_str!("generic-member-requirement.prvb");
+    let concrete = source.replace("relay<u32>(42)", "<u32 as Read>::read(42)");
+    let (declaration, rest) = source.split_once("impl Read for u32").unwrap();
+    let (_, client) = rest.split_once("fn relay").unwrap();
+    let default = format!(
+        "{}impl Read for u32 {{}}\nfn relay{client}",
+        declaration.replace("key(r) === key(42)));", "key(r) === key(42))) { n }")
+    );
+    for good in [source, &concrete, &default] {
+        let (core, diagnostics) = elaborate(good);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+    for bad in [
+        concrete.replace("<u32 as Read>::read(42)", "<u32 as Read>::read(41)"),
+        source.replace("<T as Read>::read(n)", "<T as Read>::read(41)"),
+        default.replace("relay<u32>(42)", "relay<u32>(41)"),
+        source.replace("))) { value }", "))) { 41 }"),
+    ] {
+        let (_, diagnostics) = elaborate(&bad);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+    for bad in [
+        source.replace("key(value) === key(42)", "key(value) === key(41)"),
+        source.replace("needs(@(key(value) === key(42))) ", ""),
+        source.replace("key(value) === key(42)", "key(42) === key(value)"),
+    ] {
+        let (_, diagnostics) = elaborate(&bad);
+        assert!(
+            diagnostics.contains("P0200") && diagnostics.contains("requirement"),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn loop_entry_and_repeated_call_requirements_follow_place_versions() {
+    let source = include_str!("loop-call-requirement.prvb");
+    let no_explicit_proof = source.replace("        prove(key(n) === key(42));\n", "");
+    for good in [source, &no_explicit_proof] {
+        let (core, diagnostics) = elaborate(good);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+    let missing = no_explicit_proof.replace(
+        "    needs(@(key(n) === key(42))) gives(@(key(r) === key(42))) {\n    loop",
+        "    gives(@(key(r) === key(42))) {\n    loop",
+    );
+    let stale = no_explicit_proof
+        .replace("fn relay(n:", "fn relay(mut n:")
+        .replace("repeat = false;", "n = 41; repeat = false;");
+    for bad in [
+        missing,
+        stale,
+        source.replace("relay(42, true)", "relay(41, true)"),
+    ] {
+        let (_, diagnostics) = elaborate(&bad);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn loops_check_mutable_finals_and_count_mutable_calls_as_backedge_writes() {
+    let source = include_str!("loop-mutable-finals.prvb");
+    let after_break = source.replace(
+        "write(&mut n);\n        return old;\n    }",
+        "n = 42;\n        break;\n    }\n    old",
+    );
+    for good in [source, &after_break] {
+        let (core, diagnostics) = elaborate(good);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+    let backedge = source.replace(
+        "if repeat { n = 8;",
+        "prove(key(n) === key(7)); if repeat { write(&mut n);",
+    );
+    let mutator_without_guarantee = source.replace(
+        "gives(@(key(final(n)) === key(42)), @(key(old) === key(n)))",
+        "",
+    );
+    for bad in [
+        backedge,
+        mutator_without_guarantee,
+        after_break.replace("n = 42;\n        break;", "n = 8;\n        break;"),
+    ] {
+        let (_, diagnostics) = elaborate(&bad);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn integer_pattern_proofs_use_the_matched_value_and_the_observed_outcome() {
+    let source = include_str!("scalar-match.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for (before, after) in [
+        ("n === 7) by hit", "n === 8) by hit"),
+        ("n = 9; false", "n = 9; prove(n === 7) by before; false"),
+        ("(n === 7) ==> False", "(n === 8) ==> False"),
+        ("let min: i8 = -128i8", "let min: i8 = 127i8"),
+        ("n === 18446744073709551615", "n === 18446744073709551614"),
+    ] {
+        let changed = source.replace(before, after);
+        assert_ne!(source, changed);
+        let (_, diagnostics) = elaborate(&changed);
+        let expected = if before.contains("==>") {
+            "P0312"
+        } else {
+            "P0200"
+        };
+        assert!(diagnostics.contains(expected), "{after}: {diagnostics}");
+    }
+}
+
+#[test]
+fn character_match_proofs_keep_the_scalar_observed_at_dispatch() {
+    let source = include_str!("character-match-proofs.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    for incorrect in [
+        source.replace("128578) by face", "128579) by face"),
+        source.replace("c = '!';", "c = '!'; prove(model!(c) === 128578) by face;"),
+    ] {
+        let (_, diagnostics) = elaborate(&incorrect);
+        assert!(diagnostics.contains("P0200"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn borrowed_scalar_matches_preserve_the_place_and_check_the_requested_access() {
+    let source = include_str!("borrowed-scalar-match.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, stale) =
+        elaborate(&source.replace("n = 9; false", "n = 9; prove(n === 7) by initial; false"));
+    assert!(stale.contains("P0200"), "{stale}");
+
+    let readonly = "fn bad(n: &u32) -> u32 { match &mut n { 7 => 42, _ => 0 } }";
+    let resolved = resolve(PackageSource::from_example(readonly));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let diagnostics = checked.render(&resolved);
+    assert!(diagnostics.contains("borrowed by `&mut`"), "{diagnostics}");
+
+    let conflicting = r#"fn bad(mut n: u32) -> u32 {
+        let alias = &n;
+        match &mut n { 7 => alias, _ => 0 }
+    }"#;
+    let (_, diagnostics) = elaborate(conflicting);
+    assert!(diagnostics.contains("P0307"), "{diagnostics}");
+}
+
+#[test]
+fn borrowed_enum_guards_dispatch_on_the_original_tag_and_preserve_ownership() {
+    let source = include_str!("borrowed-enum-match.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let alias = source.replacen("Reading::Value(_) => 1", "Reading::Value(n) => n", 1);
+    let (core, diagnostics) = elaborate(&alias);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let mutable_alias = alias
+        .replace("r: &Reading", "r: &mut Reading")
+        .replace("match &r", "match &mut r")
+        .replace("observe(&r)", "observe(&mut r)");
+    let (_, diagnostics) = elaborate(&mutable_alias);
+    assert!(
+        diagnostics.contains("borrowed enum payload alias"),
+        "{diagnostics}"
+    );
+
+    let conflict =
+        "enum E { V(u32), Z } fn bad(n: &E) -> u32 { match &mut n { E::V(_) => 1, _ => 0 } }";
+    let resolved = resolve(PackageSource::from_example(conflict));
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let diagnostics = checked.render(&resolved);
+    assert!(diagnostics.contains("borrowed by `&mut`"), "{diagnostics}");
+}
+
+#[test]
+fn borrowed_constructor_proofs_describe_the_value_at_dispatch() {
+    let source = include_str!("borrowed-enum-proofs.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for invalid in [
+        source.replace(
+            "r = Reading::Pair(6, 7);",
+            "r = Reading::Pair(6, 7); prove(r === Reading::Empty) by before;",
+        ),
+        source.replace(
+            "Reading::Empty => 3",
+            "old: Reading::Empty => { prove(r === Reading::Empty) by old; 3 }",
+        ),
+        source.replace(
+            "Reading::Pair(_, _) => 42",
+            "h: Reading::Pair(_, _) => { prove(r === Reading::Pair(6, 7)) by h; 42 }",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&invalid);
+        assert!(diagnostics.contains("P0200"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn tag_only_value_matches_preserve_places_and_check_access() {
+    let source = include_str!("enum-tag-keeps-place.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let bind_through_shared = source.replace("Parcel::Item(_) => 1", "Parcel::Item(n) => n");
+    let (_, diagnostics) = elaborate(&bind_through_shared);
+    assert!(diagnostics.contains("P0308"), "{diagnostics}");
+
+    let read_after_move = source.replace(
+        "let p = keep(Parcel::Item(42u32));",
+        "let old = Parcel::Item(42u32); let p = keep(old); match old { _ => {} }",
+    );
+    let (core, diagnostics) = elaborate(&read_after_move);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&core.program).unwrap_err();
+    assert!(error.contains("requires a whole place"), "{error}");
+}
+
+#[test]
+fn mixed_value_match_moves_only_in_the_binding_arm() {
+    let source = include_str!("enum-arm-move.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    assert!(
+        core.program
+            .generics
+            .functions
+            .iter()
+            .any(|f| f.definition.name == "choose" && f.definition.typed_postcondition.is_some())
+    );
+    proverb_core::check_program(&core.program).unwrap();
+
+    for invalid in [
+        source.replace("return Parcel::Keep(value);", "return p;"),
+        source.replace("prove(value === value);", "prove(p === p);"),
+        source.replace("return p;", "return Parcel<T>::Empty;"),
+    ] {
+        let (core, diagnostics) = elaborate(&invalid);
+        assert!(
+            !diagnostics.is_empty() || proverb_core::check_program(&core.program).is_err(),
+            "invalid mixed match was admitted: {invalid}"
+        );
+    }
+}
+
+#[test]
+fn an_empty_logical_match_requires_a_proof_of_false() {
+    let source = r#"
+        use std::logical::False;
+        logic fn absurd_value(p: @False) -> Nat { match p {} }
+        logic fn absurd_proof(p: @False) -> @(1 === 2) { match p {} }
+        logic fn identity(p: @False) -> @False { p }
+        logic fn composed(p: @False) -> Nat { match identity(p) {} }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for wrong in [
+        "logic fn missing(p: @(0 === 0)) -> Nat { match p {} }",
+        "logic fn not_a_proof(p: Prop) -> Nat { match p {} }",
+    ] {
+        let (_, report) = elaborate(wrong);
+        assert!(!report.is_empty(), "{wrong}");
+    }
+}
+
+#[test]
+fn runtime_proof_inputs_are_checked_at_calls_and_erased() {
+    let source = include_str!("runtime-proof-input.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let keep = core.program.fns.iter().find(|f| f.name == "keep").unwrap();
+    assert_eq!(keep.params.len(), 1);
+    assert!(
+        keep.typed_postcondition
+            .as_ref()
+            .unwrap()
+            .requirement
+            .is_some()
+    );
+
+    let (_, wrong) = elaborate(&source.replace("both(42, _, _)", "both(41, _, _)"));
+    assert!(wrong.contains("P0312"), "{wrong}");
+    let (_, wrong_witness) =
+        elaborate(&source.replace("prove(n === 42) by a", "prove(n === 42) by b"));
+    assert!(!wrong_witness.is_empty());
+    let (main, diagnostics) = elaborate("fn main(p: @(42 === 42)) -> u32 { 42 }");
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&main.program).unwrap();
+    assert!(proverb_core::foreign::check_test_entry(&main.program).is_err());
+}
+
+#[test]
+fn runtime_empty_proof_match_checks_its_actual_subject() {
+    let source = r#"
+        use std::logical::False;
+        fn unreachable(p: @False) -> ! { match p {} }
+        fn dead(p: @False) -> u32 { unreachable(_) }
+        fn main() -> u32 { 42 }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for bad in [
+        source.replace("fn main() -> u32 { 42 }", "fn main() -> u32 { dead(_) }"),
+        source
+            .replace(
+                "unreachable(p: @False)",
+                "unreachable(p: @(0 === 0), q: @False)",
+            )
+            .replace("unreachable(_)", "unreachable(_, _)"),
+    ] {
+        let (_, diagnostics) = elaborate(&bad);
+        assert!(!diagnostics.is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn runtime_calls_check_each_written_witness_against_the_actual_input() {
+    let source = include_str!("explicit-call-witness.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for wrong in [
+        source.replace("sink(h)", "sink(prove(0 === 0))"),
+        source.replacen("f(n, h, _)", "f(n, z, _)", 1),
+        source.replace("f(n, _, z)", "f(n, _, h)"),
+        source.replace(
+            "let copy = if flag { n } else { n };",
+            "let copy = if flag { 41u32 } else { n };",
+        ),
+        source.replace("loop { break; }", "let n = 41u32; loop { break; }"),
+    ] {
+        let (_, diagnostic) = elaborate(&wrong);
+        assert!(!diagnostic.is_empty(), "{wrong}");
+    }
+    let delayed = source.replace(
+        "proof_first(h, id(42))",
+        "proof_first(prove(0 === 0), id(42))",
+    );
+    let (core, diagnostic) = elaborate(&delayed);
+    assert!(diagnostic.is_empty(), "{diagnostic}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn call_witnesses_capture_the_version_before_a_later_argument_changes_it() {
+    let source = include_str!("proof-argument-evaluation.prvb");
+    let (core, diagnostic) = elaborate(source);
+    assert!(diagnostic.is_empty(), "{diagnostic}");
+    proverb_core::check_program(&core.program).unwrap();
+    for wrong in [
+        source
+            .replace("let mut n: u32 = 42;", "let mut n: u32 = 41;")
+            .replace("n = 41;", "n = 42;")
+            .replace("key(final(n)) === key(41)", "key(final(n)) === key(42)"),
+        source.replace("prove(n === 42)", "prove(0 === 0)"),
+    ] {
+        let (_, diagnostic) = elaborate(&wrong);
+        assert!(!diagnostic.is_empty(), "{wrong}");
+    }
+}
+
+#[test]
+fn private_call_witnesses_do_not_discharge_other_goals() {
+    let declarations = r#"
+        logic fn known(n: Nat) -> Prop { n === n }
+        logic fn certificate(n: Nat) -> @(known(n)) {
+            rewrite known(n) => (n === n) using unfold!(known(n)); _
+        }
+        fn consume(p: @(known(42)), n: u32) -> u32 { n }
+        fn id(n: u32) -> u32 { n }
+    "#;
+    let valid = "consume(certificate(42), if flag { id(42) } else { id(42) })";
+    let program = |body: &str| format!("{declarations} fn test(flag: bool) -> u32 {{ {body} }}");
+    let (core, diagnostics) = elaborate(&program(valid));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for wrong in [
+        valid.replace("id(42)", "consume(_, 42)"),
+        format!("let n = {valid}; prove(known(42)); n"),
+    ] {
+        let (_, diagnostic) = elaborate(&program(&wrong));
+        assert!(!diagnostic.is_empty(), "{wrong}");
+    }
+}
+
+#[test]
+fn proof_requirements_propagate_through_intermediate_callers_and_cycles() {
+    let source = include_str!("transitive-proof-requirement.prvb");
+    let (core, diagnostic) = elaborate(source);
+    assert!(diagnostic.is_empty(), "{diagnostic}");
+    proverb_core::check_program(&core.program).unwrap();
+    for wrong in [
+        source.replace("outer(42)", "outer(41)"),
+        source.replace("middle(n)", "middle(41)"),
+    ] {
+        let (core, diagnostic) = elaborate(&wrong);
+        assert!(!diagnostic.is_empty() || proverb_core::check_program(&core.program).is_err());
+    }
+}
+
+#[test]
+fn resolved_false_and_explicit_models_select_typed_contracts() {
+    let source = include_str!("typed-model-final-requirements.prvb");
+    let (core, diagnostic) = elaborate(source);
+    assert!(diagnostic.is_empty(), "{diagnostic}");
+    proverb_core::check_program(&core.program).unwrap();
+    for name in ["write", "required", "only_if_false"] {
+        let f = core.program.fns.iter().find(|f| f.name == name).unwrap();
+        assert!(f.typed_postcondition.is_some(), "{name}");
+    }
+    for wrong in [
+        source.replace("required(42)", "required(41)"),
+        source.replace("capture(n) < 18446744073709551616", "capture(n) < 42"),
+        source.replace("n = 41;", "n = 40;"),
+        source.replace("needs(@Empty) gives(@Empty)", "gives(@Empty)"),
+        source.replace(
+            "fn main() -> u32 { entry(_) }",
+            "fn main() -> u32 { only_if_false() }",
+        ),
+    ] {
+        let (core, diagnostic) = elaborate(&wrong);
+        assert!(
+            !diagnostic.is_empty() || proverb_core::check_program(&core.program).is_err(),
+            "{wrong}"
+        );
+    }
+}
+
+#[test]
+fn a_field_write_must_establish_the_claimed_final_model() {
+    let source = include_str!("generic-record-edit.prvb");
+    let (_, diagnostics) = elaborate(&source.replace("x.flag = true;", "x.flag = false;"));
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let stale = source.replace("flag === true),", "flag === model!(x).flag),");
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn a_nested_constructor_cannot_be_elaborated_as_a_fresh_binding() {
+    let runtime = "enum Envelope { Payload(Option<u32>) }
+        fn read(x: Envelope) -> u32 {
+            match { x } { Envelope::Payload(None) => 7, Envelope::Payload(_) => 42 }
+        }
+        fn main() -> u32 { read(Envelope::Payload(Some(1u32))) }";
+    let logical = "use std::logical::ModelOf;
+        enum Envelope { Payload(Option<u32>) }
+        logic fn read(x: ModelOf<Envelope>) -> Nat {
+            match x { Envelope::Payload(None) => 7 }
+        }";
+    let proposition = "prop One() { Intro(n: Nat) => { n === n } }
+        logic fn read(h: @One()) -> @(0 === 0) {
+            match h { One::Intro(None) @ fact => _ }
+        }";
+    for (source, explanation) in [
+        (logical, "nested logical match pattern"),
+        (proposition, "nested proof witness pattern"),
+    ] {
+        let (_, diagnostics) = elaborate(source);
+        assert!(diagnostics.contains(explanation), "{diagnostics}");
+    }
+
+    let (program, diagnostics) = elaborate(runtime);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&program.program).unwrap();
+    // A parameter can shadow the prelude constructor. The nested spelling then binds.
+    let shadowed = runtime.replace("read(x:", "read(None: bool, x:").replace(
+        "read(Envelope::Payload(Some",
+        "read(true, Envelope::Payload(Some",
+    );
+    let (_, diagnostics) = elaborate(&shadowed);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+}
+
+#[test]
+fn a_nested_arm_equation_refines_only_the_captured_payload_and_version() {
+    let source = include_str!("nested-constructor-match.prvb");
+    let statement = "prove(p === Pair::Both(a, Signal::Off)) by h";
+    for invalid in [
+        "prove(p === Pair::Both(Signal::Off, a)) by h",
+        "prove(current === Pair::Both(a, Signal::Off)) by h",
+        "prove(p === Pair::Both(a, Signal::On)) by h",
+    ] {
+        let (_, diagnostics) = elaborate(&source.replace(statement, invalid));
+        assert!(diagnostics.contains("error[P0200]"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn a_nested_value_binding_checks_the_actual_payload_and_guarded_copy_evidence() {
+    let source = include_str!("nested-constructor-match.prvb");
+    let (_, diagnostic) = elaborate(&source.replace(
+        "prove(x === Message::Packet(i, Reading::Value(b))) by hit",
+        "prove(x === Message::Packet(b, Reading::Value(i))) by hit",
+    ));
+    assert!(diagnostic.contains("error[P0200]"), "{diagnostic}");
+
+    let start = source.find("enum Container<T>").unwrap();
+    let end = source.find("fn main()").unwrap();
+    let inner = "enum Reading { Value(u32), Missing }";
+    let guarded = source[start..end].replace(
+        "Container::Item(Reading::Value(n)) => n,",
+        "Container::Item(Reading::Value(n)) if n == 0 => n, Container::Item(Reading::Value(m)) => m,",
+    );
+    for prefix in ["", "#[derive(Copy)] "] {
+        let (program, diagnostic) = elaborate(&format!("{prefix}{inner}\n{guarded}"));
+        assert!(diagnostic.is_empty(), "{diagnostic}");
+        proverb_core::check_program(&program.program).unwrap();
+    }
+}
+
+#[test]
+fn a_single_expression_arm_does_not_export_its_anonymous_call_facts() {
+    let source = r#"
+        logic fn P() -> Prop { 0 === 0 }
+        fn learn() -> () gives(@(P())) { rewrite P() => 0 === 0 using unfold!(P()); () }
+        fn check(mut n: u32) -> u32 { match &mut n { slot => learn() }; prove(P()); 42 }
+    "#;
+    for program in [source.to_owned(), source.replace("match &mut n", "match n")] {
+        let (_, diags) = elaborate(&program);
+        assert!(diags.contains("error[P0312]"), "{diags}");
+        let (core, diags) = elaborate(&program.replace("prove(P());", ""));
+        assert!(diags.is_empty(), "{diags}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
+fn a_shared_field_hold_proves_only_the_projection_it_borrows() {
+    let source = include_str!("shared-match-field.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for name in ["left", "ordered"] {
+        assert!(
+            core.program
+                .fns
+                .iter()
+                .find(|f| f.name == name)
+                .unwrap()
+                .typed_postcondition
+                .is_some()
+        );
+    }
+    let (_, sibling) = elaborate(&source.replace("let value = &p.left;", "let value = &p.right;"));
+    assert!(sibling.contains("error[P0312]"), "{sibling}");
+    let (_, overlapping) = elaborate(&source.replace("p.right = 42u32;", "p.left = 42u32;"));
+    assert!(overlapping.contains("error[P0307]"), "{overlapping}");
+}
+
+#[test]
+fn ordered_borrowed_bindings_separate_the_tested_value_from_the_current_place() {
+    let source = include_str!("ordered-borrow-binding.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for name in ["read", "fallthrough"] {
+        assert!(
+            core.program
+                .fns
+                .iter()
+                .find(|f| f.name == name)
+                .unwrap()
+                .typed_postcondition
+                .is_some()
+        );
+    }
+    let (_, stale) = elaborate(&source.replace("prove(before === 7)", "prove(n === 7)"));
+    assert!(stale.contains("error[P0200]"), "{stale}");
+    for illegal in [
+        source.replace("slot = 42u32; false", "n = 42u32; false"),
+        source.replace("true } => slot,", "true } => n,"),
+    ] {
+        let (_, held) = elaborate(&illegal);
+        assert!(
+            held.contains("error[P0307]") && held.contains("`slot`, an alias of `n`"),
+            "{held}"
+        );
+    }
+}
+
+#[test]
+fn a_borrowed_match_binding_holds_the_place_until_its_arm_exits() {
+    let source = include_str!("borrowed-match-binding.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    for name in ["replace", "read"] {
+        let f = core.program.fns.iter().find(|f| f.name == name).unwrap();
+        assert!(f.typed_postcondition.is_some());
+    }
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, overlapping) = elaborate(&source.replace("slot = 42u32;", "n = 42u32;"));
+    assert!(
+        overlapping.contains("error[P0307]") && overlapping.contains("`slot`, an alias of `n`"),
+        "{overlapping}"
+    );
+    let (_, stale) =
+        elaborate(&source.replace("key(final(n)) === key(42)", "key(final(n)) === key(n)"));
+    assert!(stale.contains("error[P0312]"), "{stale}");
+}
+
+#[test]
+fn a_scalar_arm_binding_keeps_its_value_when_the_scrutinee_is_overwritten() {
+    let source = include_str!("scalar-arm-bindings.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let capture = core
+        .program
+        .fns
+        .iter()
+        .find(|f| f.name == "capture")
+        .unwrap();
+    assert!(capture.typed_postcondition.is_some());
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, stale) = elaborate(&source.replace("prove(saved === before)", "prove(saved === n)"));
+    assert!(
+        stale.contains("error[P0312]: cannot prove `(saved === n)`"),
+        "{stale}"
+    );
+}
+
+#[test]
+fn guarded_payloads_retain_their_match_time_identity() {
+    let source = include_str!("guard-binding-isolation.prvb");
+    let (_, diagnostics) = elaborate(&source.replace(
+        "visited = true;",
+        "prove(x === Reading::Value(n)) by before; visited = true;",
+    ));
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+    for source in [
+        source.replace("ready(&s)", "{ s = Sample::Value(7); false }"),
+        source
+            .replace("s: &Sample", "s: Sample")
+            .replace("ready(&s)", "ready(s)"),
+    ] {
+        let (_, diagnostics) = elaborate(&source);
+        assert!(
+            diagnostics.contains("changing or moving a non-Copy payload in a match guard"),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn a_nested_linear_match_transfers_its_payload_exactly_once() {
+    let source = include_str!("nested-linear-match.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let double_use = source.replace(
+        "Envelope::Item(Reading::Ready(_)) => consume(e),",
+        "Envelope::Item(Reading::Ready(_)) => { let first = consume(e); consume(e) },",
+    );
+    let (bad, diagnostics) = elaborate(&double_use);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&bad.program).unwrap_err();
+    assert!(error.to_string().contains("not whole: e"), "{error}");
+    let arm = "Delivery::Boxed(Reading::Later(t)) => t,";
+    let (moved, diagnostics) =
+        elaborate(&source.replace(arm, "Delivery::Boxed(Reading::Later(t)) => unpack(d),"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&moved.program).unwrap_err();
+    assert!(error.to_string().contains("not whole: d"), "{error}");
+    let (_, diagnostics) =
+        elaborate(&source.replace(arm, "Delivery::Boxed(Reading::Later(_)) => unpack(d),"));
+    assert!(
+        diagnostics.contains("needs the whole non-Copy place"),
+        "{diagnostics}"
+    );
+    // Failure would still need the original Reading for finish(rest).
+    let (_, diagnostics) =
+        elaborate(&source.replace("Envelope::Item(Reading::Ready(next)) => next,", ""));
+    assert!(
+        diagnostics.contains("nested non-Copy enum payload across a guard"),
+        "{diagnostics}"
+    );
+    let (bad, diagnostics) =
+        elaborate(&source.replace("Ready(t)) => t,", "Ready(t)) => { let other = t; t },"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&bad.program).unwrap_err();
+    assert!(error.to_string().contains("not whole"), "{error}");
+}
+
+#[test]
+fn restoring_an_owned_local_requires_the_previous_linear_value_to_be_consumed() {
+    let source = include_str!("nested-linear-match.prvb");
+    let bad = source.replace("let original = consume(e);", "let original = 39u32;");
+    let (core, diagnostics) = elaborate(&bad);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&core.program).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("end e: it still holds a value that cannot be discarded"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_exclusive_reborrow_restores_its_last_value_to_typed_contracts() {
+    let source = include_str!("exclusive-writeback.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let change = core
+        .program
+        .fns
+        .iter()
+        .find(|f| f.name == "change")
+        .unwrap();
+    assert!(change.typed_postcondition.is_some());
+    proverb_core::check_program(&core.program).unwrap();
+
+    let (_, stale) = elaborate(&source.replace("key(r) === key(42)", "key(r) === key(n)"));
+    assert!(stale.contains("error[P0312]"), "{stale}");
+    let (_, held) = elaborate(&source.replace("inner = 42u32;", "inner = 42u32; prove(n === n);"));
+    assert!(
+        held.contains("error[P0307]: `n` is used while `outer`, an alias of `n`, lasts"),
+        "{held}"
+    );
+}
+
+#[test]
+fn inspecting_nested_tags_by_mutable_borrow_requires_exclusive_access_in_core() {
+    let source = "
+enum Light { On, Off }
+enum Device { Signal(Light) }
+fn observe(x: &mut Device) -> u32 {
+    match &mut x { Device::Signal(Light::On) => 42, _ => 0 }
+}";
+    let (mut core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let observer = core
+        .program
+        .fns
+        .iter_mut()
+        .find(|f| f.name == "observe")
+        .unwrap();
+    observer.params[0].mode = proverb_core::Mode::Shr;
+    let err = proverb_core::check_program(&core.program).unwrap_err();
+    assert!(
+        err.to_string().contains("&mut of a place held by &"),
+        "{err}"
+    );
+}
+
+#[test]
+fn inspecting_nested_tags_keeps_the_owner_and_the_captured_equation() {
+    let source = r#"
+#[derive(Copy)]
+enum Signal { On, Off }
+#[derive(!Discard)]
+enum Envelope { Packet(Signal) }
+fn confirm(mut x: Envelope) -> Envelope {
+    match x {
+        h: Envelope::Packet(Signal::On) => { prove(x === Envelope::Packet(Signal::On)) by h; },
+        _ => {},
+    };
+    x
+}
+"#;
+    for subject in ["x", "&x", "&mut x"] {
+        let source = source.replace("match x", &format!("match {subject}"));
+        let (good, diagnostics) = elaborate(&source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&good.program).unwrap();
+        let (_, diagnostics) = elaborate(&source.replace("On)) by h", "Off)) by h"));
+        assert!(diagnostics.contains("error[P0200]"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn a_shared_pattern_proof_carries_the_selected_payload() {
+    let source = r#"#[derive(Copy)] enum Reading { Sample(u32), Empty }
+fn view(x: &Reading) -> u32 {
+    match &x {
+        h: Reading::Sample(n) => { prove(x === Reading::Sample(n)) by h; n },
+        Reading::Empty => 0,
+    }
+}
+fn main() -> u32 { let x = Reading::Sample(42); view(&x) }
+"#;
+    let (program, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&program.program).unwrap();
+    let (_, diagnostics) = elaborate(&source.replace("Sample(n)) by h", "Sample(0)) by h"));
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+
+#[test]
+fn explicit_receiver_never_lowers_as_an_argument_of_the_method_owner() {
+    let source = r#"
+struct Bag {}
+struct Handle {}
+impl Bag { fn identity(self: Self) -> Bag { self } }
+fn main() -> u32 { let b = Bag::identity(Bag {}); 42 }
+"#;
+    let (accepted, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&accepted.program).unwrap();
+
+    let wrapped = source
+        .replace("self: Self) -> Bag", "self: Handle) -> Handle")
+        .replace("identity(Bag {})", "identity(Handle {})");
+    let (_, diagnostics) = elaborate(&wrapped);
+    assert!(diagnostics.contains("Deref target"), "{diagnostics}");
+}
+
+#[test]
+fn indexed_match_borrows_require_bounds_and_exclude_overlapping_access() {
+    let source = include_str!("indexed-match-holds.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let (unbounded, diagnostics) = elaborate(&source.replace("index < items.len()", "true"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let missing_bound = proverb_core::check_program(&unbounded.program).unwrap_err();
+    assert!(
+        format!("{missing_bound:?}").contains("bound"),
+        "{missing_bound:?}"
+    );
+    let (_, conflict) =
+        elaborate(&source.replace("cell => { cell = 42u32; }", "cell => { a[i] = 42u32; }"));
+    assert!(conflict.contains("error[P0307]"), "{conflict}");
+}
+
+#[test]
+fn mutable_field_match_arms_check_access_until_release() {
+    let source = include_str!("mutable-field-match.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for access in ["p.value = 1u32;", "let snapshot = p;"] {
+        let (_, conflict) = elaborate(&source.replace("value = 21u32;", access));
+        assert!(conflict.contains("error[P0307]"), "{conflict}");
+    }
+}
+
+#[test]
+fn exclusive_field_models_restore_only_the_last_value_in_each_field() {
+    let source = include_str!("exclusive-field-model.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for (from, to) in [
+        ("flag = true;", "flag = false;"),
+        ("right = old;", "right = left;"),
+    ] {
+        let (_, stale) = elaborate(&source.replace(from, to));
+        assert!(stale.contains("error[P0312]"), "{stale}");
+    }
+}
+
+#[test]
+fn releasing_one_shared_field_reader_keeps_the_other_active() {
+    let source = include_str!("exclusive-field-model.prvb");
+    let (_, conflict) = elaborate(&source.replace("    sink = a;", "    p.first = a;"));
+    assert!(conflict.contains("error[P0307]"), "{conflict}");
+    let (_, stale) = elaborate(&source.replace("let field = &p.first;", "let field = &p.second;"));
+    assert!(stale.contains("error[P0312]"), "{stale}");
+}
+
+#[test]
+fn proofs_in_a_shared_scalar_return_arm_need_to_hold_on_every_path() {
+    let source = include_str!("common-match-return.prvb");
+    let (elab, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&elab.program).unwrap();
+    let (_, conditional) = elaborate(&source.replace(
+        "value = 42u32; prove(value === 42);",
+        "prove(value === 9); value = 42u32;",
+    ));
+    assert!(conditional.contains("error[P0312]"), "{conditional}");
+    let leaking = source
+        .replace("{ b = false; false }", "{ b = true; false }")
+        .replace(
+            "value = true; prove(value === true);",
+            "prove(value === true); value = true;",
+        );
+    let (_, guard_only) = elaborate(&leaking);
+    assert!(guard_only.contains("error[P0312]"), "{guard_only}");
+}
+
+#[test]
+fn a_branch_inside_an_open_record_retains_its_own_field_models() {
+    let source = include_str!("open-record-branch.prvb");
+    let (elab, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&elab.program).unwrap();
+    for stale in [
+        source.replace("else { slot = v; }", "else { slot = u; }"),
+        source.replace("sibling = u;", "sibling = v;"),
+        source.replace("flag = b;", "flag = true;"),
+    ] {
+        let (_, diagnostics) = elaborate(&stale);
+        assert!(diagnostics.contains("error[P0312]"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn field_comparisons_use_the_current_sibling_and_check_each_match_write() {
+    let source = include_str!("open-record-comparison.prvb");
+    let (elab, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&elab.program).unwrap();
+    for stale in [
+        source.replace("other = n;", "other = 7u32;"),
+        source.replace("p.second == 7u32 {", "p.keep == 7u32 {"),
+        source.replace("item => { item = 42u32; }", "item => { item = 11u32; }"),
+    ] {
+        let (_, diagnostics) = elaborate(&stale);
+        assert!(diagnostics.contains("error[P0312]"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn implications_in_scalar_contracts_and_local_proofs_reach_the_kernel() {
+    let source = include_str!("implication-contracts.prvb");
+    let (elab, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&elab.program).unwrap();
+    for invalid in [
+        source.replace("if n == 7u32", "if n == 8u32"),
+        source.replace("require(selected, true)", "require(6u32, true)"),
+        source.replace("require(selected, true)", "require(selected, false)"),
+        source.replace(
+            "prove!((n === 7) ==> (n === 7))",
+            "prove!((n === 8) ==> (n === 7))",
+        ),
+    ] {
+        let (elab, diagnostics) = elaborate(&invalid);
+        assert!(
+            elab.diags
+                .iter()
+                .any(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn explicit_computation_uses_conversion_and_the_opened_definitions_only() {
+    let source = include_str!("../../resolve/tests/ui/proof-procedure/app/main.prvb");
+    let (elab, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&elab.program).unwrap();
+    for invalid in [
+        source.replace("rewrite identity(n) => n using unfold!(identity(n));", ""),
+        source.replace("by (compute)", "by compute"),
+        source.replace("2 + 5 === 7", "2 + 5 === 8"),
+    ] {
+        let (elab, diagnostics) = elaborate(&invalid);
+        assert!(
+            elab.diags
+                .iter()
+                .any(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+            "{diagnostics}"
+        );
+        assert!(diagnostics.contains("by compute"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn borrowing_a_nested_enum_through_a_reference_requires_its_capability() {
+    let source = include_str!("shared-nested-projection.prvb");
+    let (good, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&good.program).unwrap();
+
+    let (_, diagnostics) = elaborate(&source.replace("needs(&Alive(k))", ""));
+    assert!(
+        !diagnostics.is_empty() && diagnostics.contains("Alive"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn selecting_a_generic_enum_from_a_shared_array_checks_bounds_and_class_descent() {
+    let source = include_str!("borrowed-array-projection.prvb");
+    let (mut lowered, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let program = &mut lowered.program;
+    proverb_core::check_program(program).unwrap();
+
+    let table = program
+        .generics
+        .structs
+        .iter_mut()
+        .find(|s| s.definition.name == "Table")
+        .unwrap();
+    let (_, rows) = &mut table.definition.fields[0];
+    let proverb_core::Ty::Array(entry, _) = rows else {
+        panic!("expected array field")
+    };
+    let proverb_core::Ty::Apply(_, arguments, _) = entry.as_mut() else {
+        panic!("expected enum element")
+    };
+    // Table<T> would now contain an Entry<Table<T>> by value.
+    arguments[0] = proverb_core::Ty::Apply(
+        "Table".into(),
+        vec![proverb_core::Ty::Param("T".into())],
+        vec![],
+    );
+    let error = proverb_core::generics::termination::check(program).unwrap_err();
+    assert!(
+        error.contains("cycle without size-change descent"),
+        "{error}"
+    );
+
+    let (unchecked, diagnostics) = elaborate(&source.replace("i < 2usize", "true"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&unchecked.program).unwrap_err();
+    assert!(error.to_string().contains("bound"), "{error}");
+}
+
+#[test]
+fn shared_accessor_temporaries_live_as_long_as_their_dependent_borrow() {
+    let source = r#"
+        struct Pair { value: u32 }
+        fn identity(pair: &Pair) -> &Pair { pair }
+        fn field(pair: &Pair) -> &u32 { pair.value }
+        fn main() -> u32 {
+            let mut pair = Pair { value: 7u32 };
+            let old = field(&pair);
+            { let kept = &field(&identity(&pair)); let seen = kept; }
+            pair.value = 42u32;
+            if old == 7u32 { field(&pair) } else { 0u32 }
+        }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let conflicting = source.replace("let seen = kept;", "pair.value = 8u32; let seen = kept;");
+    let (_, diagnostics) = elaborate(&conflicting);
+    assert!(diagnostics.contains("is changed while"), "{diagnostics}");
+}
+
+#[test]
+fn shared_element_accessors_require_a_bound_in_the_body_and_at_the_call() {
+    let source = include_str!("shared-accessor-element.prvb");
+    let slice = include_str!("shared-accessor-slice-element.prvb");
+    for (bad, expected) in [
+        (
+            slice.replace("1usize..3usize", "1usize..2usize"),
+            "cannot prove",
+        ),
+        (
+            source.replace("@(index < 2usize)", "@(index < 3usize)"),
+            "in bounds",
+        ),
+        (
+            source.replace("index = 1usize", "index = 2usize"),
+            "cannot prove",
+        ),
+        (
+            source.replace("values[index]", "values[2usize]"),
+            "in bounds",
+        ),
+    ] {
+        let (core, diagnostics) = elaborate(&bad);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        let error = proverb_core::check_program(&core.program).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
 }

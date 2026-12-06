@@ -63,6 +63,7 @@ pub(super) fn post(ty: &Ty, same: bool) -> TypedPostcondition {
         constant("True")
     };
     TypedPostcondition {
+        requirement: None,
         models: vec![],
         evidence: vec![],
         proof_arguments: None,
@@ -144,6 +145,26 @@ fn generated(seed: usize) -> Value {
         code.push(Stmt::Drop(Place::Loc("comparison".into())));
         code.push(Stmt::End("comparison".into()));
     }
+    let place = |name: &str| Place::Loc(name.to_owned());
+    if seed.is_multiple_of(4) {
+        // Compare every boundary across a reborrow and its writebacks.
+        code.extend([
+            Stmt::Hold("outer".into(), proverb_core::Mode::Mut, place("current")),
+            Stmt::Hold("inner".into(), proverb_core::Mode::Mut, place("outer")),
+            Stmt::Drop(place("inner")),
+            Stmt::Assign(place("inner"), RVal::Use(copy("input"))),
+            Stmt::Release("inner".into()),
+            Stmt::Release("outer".into()),
+        ]);
+    }
+    if seed % 4 == 1 {
+        code.extend([
+            Stmt::Hold("reader".into(), proverb_core::Mode::Shr, place("current")),
+            Stmt::Hold("other".into(), proverb_core::Mode::Shr, place("current")),
+            Stmt::Release("reader".into()),
+            Stmt::Release("other".into()),
+        ]);
+    }
     let invalid = seed.is_multiple_of(11);
     if invalid {
         code.push(Stmt::Drop(Place::Loc("current".into())));
@@ -195,7 +216,7 @@ fn rust(request: &Value) -> Result<Value, String> {
                 evidence,
                 entry_inputs,
             } => {
-                let locals=locals.iter().map(|(name,c)| json!({"name":name,"type":c.ty,"value":c.value,"readable":c.readable})).collect::<Vec<_>>();
+                let locals=locals.iter().map(|(name,c)| json!({"name":name,"type":c.ty,"value":c.value,"readable":c.readable,"exclusive_parent":c.exclusive_parent.as_deref()})).collect::<Vec<_>>();
                 let models = models
                     .iter()
                     .map(|(n, t)| json!([n, t]))
@@ -239,6 +260,10 @@ pub fn compare(root: &Path, count: usize) -> bool {
             include_str!("../../crates/elab/tests/generic-proof-sequence.prvb"),
             include_str!("../../crates/elab/tests/generic-unfold-equations.prvb"),
             include_str!("../../crates/elab/tests/generic-struct-models.prvb"),
+            include_str!("../../crates/elab/tests/generic-record-edit.prvb"),
+            include_str!("../../crates/elab/tests/exclusive-field-model.prvb"),
+            include_str!("../../crates/elab/tests/shared-permission-tuples.prvb"),
+            include_str!("../../crates/elab/tests/shared-match-field.prvb"),
             include_str!("../../crates/elab/tests/generic-enum-models.prvb"),
         ] {
             let resolved =

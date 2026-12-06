@@ -24,7 +24,7 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
 - Reserved words, which are not names and begin nothing: `export`,
   `import`, `interface`.
 - Words that are names everywhere except in one position: `needs`, `gives`
-  (before `(` after a signature), `by` (after `prove(..)`), `take` (before
+  (before `(` after a signature), `by` (after `prove!(..)` or `prove(..)`), `take` (before
   a name, at the start of an operand), `derive` (before `impl`), `perm`
   (before a name, where a declaration starts), `mod`, `pkg` (inside
   `pub(..)`).
@@ -84,7 +84,7 @@ perm        = `perm` name generics? (`(` list(param) `)`)? `;`
 
 ```
 type        = type1 (`->` type)?                       -- of a logic function
-type1       = path-type
+type1       = path-type | `!`
             | `&` `mut`? type1
             | `@` ( `(` expr `)` | path-type )         -- proofs of a proposition
             | `[` type `]` | `[` type `;` expr `]`
@@ -166,13 +166,18 @@ atom        = literal | `_` | path
             | `[` list(expr) `]` | `[` expr `;` expr `]`
             | block
             | `if` expr block (`else` (if | block))?
-            | `match` expr `{` ( pattern (`if` expr)? `=>` expr `,`? )* `}`
+            | `match` expr `{` ( (name `:`)? pattern (`if` expr)? `=>` expr `,`? )* `}`
             | `while` expr block | `loop` block | `for` pattern `in` expr block
             | `using` pattern `=` expr block
             | `continue`
-            | `prove` `(` expr `)` (`by` expr)?
+            | `prove` `!`? `(` expr `)` (`by` expr)?
+            | `assume` `!` `(` expr `)`
 path        = (name | `self` | `Self`) generic-args? (`::` (name | `Self`) generic-args?)*
 ```
+
+A bare `compute` after `by` selects the computation procedure. A call
+such as `by compute(n)` and a parenthesized proof such as `by (compute)`
+are ordinary expressions.
 
 ## Choices
 

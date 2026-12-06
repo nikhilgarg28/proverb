@@ -1,0 +1,15 @@
+struct Parcel<T> { before: u8, item: T, after: u32 }
+struct Row { first: u32, second: u32, third: u32 }
+fn replace<T>(p: &mut Parcel<T>, value: T) {
+    let root = &mut p;
+    let item = &mut root.item;
+    item = value;
+}
+fn main() -> u32 {
+    let mut a = Parcel { before: 1u8, item: Row { first: 1, second: 7, third: 8 }, after: 9u32 };
+    replace<Row>(&mut a, Row { first: 2, second: 42, third: 3 });
+    let mut b = Parcel { before: 2u8, item: (), after: 17u32 };
+    replace<()>(&mut b, ());
+    let view = &a.item;
+    if a.before == 1u8 && b.after == 17u32 && a.after == 9u32 && view.first == 2u32 && view.third == 3u32 { view.second } else { 0u32 }
+}

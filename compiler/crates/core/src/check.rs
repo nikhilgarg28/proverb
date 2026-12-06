@@ -22,10 +22,12 @@ use crate::intern::{
     MUL, NE, NONE, Name, RESULT, SHL32, SHR32, SLICE, SPLICE, STATE, SUB, Scope, TRUE, UNIT,
     UPDATE,
 };
-use crate::ir::{IArg, IArm, IIx, IOperand, IPlace, IRVal, IRoot, IStmt, Lists, Lower, Part};
+use crate::ir::{
+    IArg, IArm, ICaseInput, IIx, IOperand, IPlace, IRVal, IRoot, IStmt, Lists, Lower, Part,
+};
 use crate::search::Search;
 use crate::store::{Binds, G, Node, Store, TY_BOOL, TY_U32, TY_UNIT, TermId, TyId, TyNode, find};
-use crate::syntax::{FnDecl, Mode, Program, Stmt};
+use crate::syntax::{CaseAccess, FnDecl, Mode, Program, Stmt};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -105,10 +107,14 @@ struct Hold {
     mode: Mode,
     /// the places the hold keeps, each with the mode it keeps it by
     keeps: Vec<(IPlace, Mode)>,
+    /// Symbolic values of index locals at acquisition.
+    indices: Vec<(Name, TermId)>,
     permissions: Vec<(Name, Mode)>,
     /// for a hold of a path: the path, which a hold of mode `&mut` writes
     /// back at its release
     path: Option<IPlace>,
+    /// The selected constructor and field must agree at control-flow joins.
+    payload: Option<(Name, usize)>,
     /// for a hold of an accessor call: its `final` facts
     finals: Vec<TermId>,
     entered: bool,
@@ -658,6 +664,66 @@ impl<'a, 'p> Cx<'a, 'p> {
         }
     }
 
+    fn hold_place(
+        &mut self,
+        s: &mut Sym,
+        name: Name,
+        mode: Mode,
+        place: IPlace,
+        payload: Option<(Name, usize)>,
+    ) -> Chk<()> {
+        let keeps = vec![(place, mode)];
+        let indices = self.capture_indices(s, &keeps)?;
+        s.holds.push(Hold {
+            name,
+            mode,
+            keeps,
+            indices,
+            path: payload.is_none().then_some(place),
+            payload,
+            permissions: Vec::new(),
+            finals: Vec::new(),
+            entered: false,
+            mutable_loan: false,
+            token: None,
+            logical_results: Vec::new(),
+        });
+        Ok(())
+    }
+
+    fn capture_indices(&mut self, s: &Sym, keeps: &[(IPlace, Mode)]) -> Chk<Vec<(Name, TermId)>> {
+        let mut indices = Vec::new();
+        for &(place, _) in keeps {
+            if let IPlace::Part(id) = place {
+                let part = self.lists.part(id);
+                for ix in std::iter::once(part.lo).chain(part.hi) {
+                    if let IIx::Loc(name) = ix
+                        && !indices.iter().any(|(n, _)| *n == name)
+                    {
+                        indices.push((name, self.ix_term(s, ix)?));
+                    }
+                }
+            }
+        }
+        Ok(indices)
+    }
+
+    fn place_index(
+        &mut self,
+        s: &Sym,
+        ix: IIx,
+        captured: Option<&[(Name, TermId)]>,
+    ) -> Chk<TermId> {
+        match (ix, captured) {
+            (IIx::Loc(x), Some(indices)) => indices
+                .iter()
+                .find(|(n, _)| *n == x)
+                .map(|(_, value)| *value)
+                .ok_or_else(|| format!("index {} missing from captured hold", self.n(x))),
+            _ => self.ix_term(s, ix),
+        }
+    }
+
     /// The length of an array or slice whose content is `t`.
     fn len_term(&mut self, ty: TyId, t: TermId) -> Chk<TermId> {
         match self.st.ty_node(ty) {
@@ -819,7 +885,13 @@ impl<'a, 'p> Cx<'a, 'p> {
     /// core.check.call.part: after a part of a place is passed by `&mut`, or
     /// released from a hold of mode `&mut`, its content is `v`. A field of a
     /// whole struct, an element and a range update the whole's term.
-    fn update_part(&mut self, s: &mut Sym, p: IPlace, v: TermId) -> Chk<()> {
+    fn update_part(
+        &mut self,
+        s: &mut Sym,
+        p: IPlace,
+        v: TermId,
+        captured: Option<&[(Name, TermId)]>,
+    ) -> Chk<()> {
         match p {
             IPlace::Loc(x) => {
                 let local = self.local(s, x)?;
@@ -866,7 +938,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     return Err(format!("{} is never changed", self.place(p)));
                 };
                 let (_, t) = self.whole_root(s, part.root)?;
-                let lo = self.ix_term(s, part.lo)?;
+                let lo = self.place_index(s, part.lo, captured)?;
                 let t = match part.hi {
                     None => {
                         let u = self.st.konst(UPDATE);
@@ -875,7 +947,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                         self.st.app(u, v)
                     }
                     Some(hi) => {
-                        let hi = self.ix_term(s, hi)?;
+                        let hi = self.place_index(s, hi, captured)?;
                         let u = self.st.konst(SPLICE);
                         let u = self.st.app(u, t);
                         let u = self.st.app(u, lo);
@@ -892,7 +964,13 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     /// core.check.apart: whether two places may share storage, given what is
     /// known.
-    fn overlaps(&mut self, s: &Sym, p: IPlace, q: IPlace) -> bool {
+    fn overlaps(
+        &mut self,
+        s: &Sym,
+        p: IPlace,
+        q: IPlace,
+        captured: Option<&[(Name, TermId)]>,
+    ) -> bool {
         if self.lists.root(p) != self.lists.root(q) {
             return false;
         }
@@ -900,16 +978,20 @@ impl<'a, 'p> Cx<'a, 'p> {
             (IPlace::Field(_, f), IPlace::Field(_, g)) => f == g,
             (IPlace::Part(a), IPlace::Part(b)) => {
                 let (a, b) = (self.lists.part(a), self.lists.part(b));
-                match (a.hi, b.hi) {
-                    (None, None) => !self.proved2(s, NE, a.lo, b.lo),
+                let a_lo = self.ix_term(s, a.lo).ok();
+                let b_lo = self.place_index(s, b.lo, captured).ok();
+                let a_hi = a.hi.map(|hi| self.ix_term(s, hi).ok());
+                let b_hi = b.hi.map(|hi| self.place_index(s, hi, captured).ok());
+                match (a_hi, b_hi) {
+                    (None, None) => !self.proved2(s, NE, a_lo, b_lo),
                     (None, Some(hi)) => {
-                        !(self.proved2(s, LT, a.lo, b.lo) || self.proved2(s, LE, hi, a.lo))
+                        !(self.proved2(s, LT, a_lo, b_lo) || self.proved2(s, LE, hi, a_lo))
                     }
                     (Some(hi), None) => {
-                        !(self.proved2(s, LT, b.lo, a.lo) || self.proved2(s, LE, hi, b.lo))
+                        !(self.proved2(s, LT, b_lo, a_lo) || self.proved2(s, LE, hi, b_lo))
                     }
                     (Some(h1), Some(h2)) => {
-                        !(self.proved2(s, LE, h1, b.lo) || self.proved2(s, LE, h2, a.lo))
+                        !(self.proved2(s, LE, h1, b_lo) || self.proved2(s, LE, h2, a_lo))
                     }
                 }
             }
@@ -918,9 +1000,9 @@ impl<'a, 'p> Cx<'a, 'p> {
     }
 
     /// Whether `op i j` is proved of two indices; not if either is not one.
-    fn proved2(&mut self, s: &Sym, op: Name, i: IIx, j: IIx) -> bool {
-        match (self.ix_term(s, i), self.ix_term(s, j)) {
-            (Ok(a), Ok(b)) => {
+    fn proved2(&mut self, s: &Sym, op: Name, i: Option<TermId>, j: Option<TermId>) -> bool {
+        match (i, j) {
+            (Some(a), Some(b)) => {
                 let goal = self.st.mk2(op, a, b);
                 self.provable(&s.facts, goal)
             }
@@ -941,6 +1023,15 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     #[inline(never)]
     fn hold_check_slow(&mut self, s: &Sym, q: IPlace, reading: bool) -> Chk<()> {
+        if let IPlace::Part(id) = q {
+            let part = self.lists.part(id);
+            for ix in std::iter::once(part.lo).chain(part.hi) {
+                if let IIx::Loc(x) = ix {
+                    self.holds_check(s, IPlace::Loc(x), true)?;
+                    self.lent_check(s, x, true)?;
+                }
+            }
+        }
         self.holds_check(s, q, reading)?;
         match self.lists.local_root(q) {
             Some(x) => self.lent_check(s, x, reading),
@@ -959,7 +1050,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 ));
             }
             for &(p, m) in &h.keeps {
-                if self.overlaps(s, q, p) {
+                if self.overlaps(s, q, p, Some(&h.indices)) {
                     if m == Mode::Mut {
                         return Err(format!(
                             "{} is held by &mut while {} lasts, and is used only through {}",
@@ -1179,7 +1270,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 match self.read_fc(s, p)? {
                     FC::Whole(t) => {
                         let v = self.fresh()?;
-                        self.update_part(s, p, v)?;
+                        self.update_part(s, p, v, None)?;
                         self.m.push((name, t));
                         self.m.push((fin, v));
                         self.muts.push(p);
@@ -1248,7 +1339,7 @@ impl<'a, 'p> Cx<'a, 'p> {
         for &p in &muts {
             let mut n = 0;
             for &q in &all {
-                if self.overlaps(s, p, q) {
+                if self.overlaps(s, p, q, None) {
                     n += 1;
                 }
             }
@@ -1354,6 +1445,9 @@ impl<'a, 'p> Cx<'a, 'p> {
         kind: CallKind,
     ) -> Chk<(TermId, TyId, Vec<TermId>)> {
         let callee = self.sig_of(f)?;
+        if callee.requires_certificate && !self.sig.checks_requirements {
+            return Err("call requires a checked typed requirement certificate".into());
+        }
         if callee.resource_step != (kind == CallKind::ResourceStep) {
             return Err("an erased resource step must call a resource-step declaration".into());
         }
@@ -2084,14 +2178,44 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     /// core.check.return.
     fn check_return(&mut self, s: &mut Sym, o: IOperand, gives: &[Name]) -> Chk<()> {
+        if self.sig.ret_mode != Mode::Val {
+            return Err("an accessor must return a place".into());
+        }
         if let Some(h) = s.holds.first() {
             return Err(format!(
                 "at return, the hold {} is still in force (core.check.hold.exit)",
                 self.n(h.name)
             ));
         }
-        let (d, sig) = (self.d, self.sig);
         let (t, ty) = self.eval_op(s, o)?;
+        self.finish_return(s, t, ty, gives)
+    }
+
+    fn check_return_place(&mut self, s: &mut Sym, place: IPlace, gives: &[Name]) -> Chk<()> {
+        if self.sig.ret_mode != Mode::Shr {
+            return Err("a shared accessor result is required".into());
+        }
+        if self
+            .lists
+            .local_root(place)
+            .and_then(|name| self.param_mode(name))
+            != Some(Mode::Shr)
+            || matches!(place, IPlace::Part(id) if self.lists.part(id).hi.is_some())
+        {
+            return Err("the returned place must be rooted in a shared parameter".into());
+        }
+        if !s.holds.is_empty() {
+            return Err("passing an outstanding hold is not yet supported".into());
+        }
+        let ty = self.place_ty(s, place)?;
+        let FC::Whole(value) = self.read_fc(s, place)? else {
+            return Err("the returned place is not whole".into());
+        };
+        self.finish_return(s, value, ty, gives)
+    }
+
+    fn finish_return(&mut self, s: &mut Sym, t: TermId, ty: TyId, gives: &[Name]) -> Chk<()> {
+        let (d, sig) = (self.d, self.sig);
         if ty != self.st.import_ty(&d.store, sig.ret) {
             return Err("the returned value has the wrong type".to_string());
         }
@@ -2650,10 +2774,38 @@ impl<'a, 'p> Cx<'a, 'p> {
                     (false, false) => Ok(false),
                 }
             }
-            IStmt::Case(o, arms) => {
-                let (c, ty) = self.eval_op(s, *o)?;
+            IStmt::Case(input, arms) => {
+                let place_case = matches!(input, ICaseInput::Place(..));
+                let (c, ty) = match input {
+                    ICaseInput::Value(o) => self.eval_op(s, *o)?,
+                    ICaseInput::Place(access, place) => {
+                        let mode = match access {
+                            CaseAccess::Borrow(mode) => *mode,
+                            CaseAccess::MoveBound | CaseAccess::ShareBound => Mode::Shr,
+                        };
+                        if mode == Mode::Val {
+                            return Err("a borrowed case requires & or &mut".into());
+                        }
+                        if mode == Mode::Mut
+                            && (matches!(lists.root(*place), IRoot::Stat(_))
+                                || self.root_mode(s, *place) == Some(Mode::Shr))
+                        {
+                            return Err(
+                                "a mutable case requires an exclusively accessible place".into()
+                            );
+                        }
+                        self.hold_check(s, *place, mode == Mode::Shr)?;
+                        let FC::Whole(value) = self.read_fc(s, *place)? else {
+                            return Err("a borrowed case requires a whole place".into());
+                        };
+                        (value, self.place_ty(s, *place)?)
+                    }
+                };
                 let arms = lists.arms(*arms);
                 if self.st.ty_node(ty) == TyNode::Bool {
+                    if place_case {
+                        return Err("a borrowed case requires an enum".into());
+                    }
                     // a branch on a bool: each arm knows c, or not c
                     let names_ok = arms.len() == 2
                         && arms
@@ -2694,6 +2846,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     .enum_(n)
                     .ok_or_else(|| format!("{} is not an enum", self.n(n)))?;
                 let indices = self.shape_args(ty, &decl.slots)?;
+                let mut covered = vec![false; decl.variants.len()];
                 let mut outs = Vec::new();
                 for IArm {
                     variant,
@@ -2701,21 +2854,51 @@ impl<'a, 'p> Cx<'a, 'p> {
                     body,
                 } in arms
                 {
-                    let (_, tys) = decl
+                    let (index, (_, tys)) = decl
                         .variants
                         .iter()
-                        .find(|(v, _)| v == variant)
+                        .enumerate()
+                        .find(|(_, (v, _))| v == variant)
                         .ok_or_else(|| {
                             format!("{} has no variant {}", self.n(decl.name), self.n(*variant))
                         })?;
+                    if std::mem::replace(&mut covered[index], true) {
+                        return Err(format!(
+                            "case on {}: duplicate arm {}",
+                            self.n(decl.name),
+                            self.n(*variant)
+                        ));
+                    }
                     let binds = lists.names(*binds);
-                    if tys.len() != binds.len() {
+                    if matches!(input, ICaseInput::Place(CaseAccess::Borrow(_), _))
+                        && !binds.is_empty()
+                    {
+                        return Err(format!(
+                            "borrowed case arm {}: payload aliases are not represented",
+                            self.n(*variant)
+                        ));
+                    }
+                    if (!place_case || !binds.is_empty()) && tys.len() != binds.len() {
                         return Err(format!("arm {}: wrong number of names", self.n(*variant)));
                     }
                     let mut arm = s.clone();
-                    for (x, t) in binds.iter().zip(tys) {
+                    if let ICaseInput::Place(CaseAccess::MoveBound, place) = input
+                        && !binds.is_empty()
+                    {
+                        self.eval_op(&mut arm, IOperand::Move(*place))?;
+                    }
+                    for (field, (x, t)) in binds.iter().zip(tys).enumerate() {
                         let v = self.fresh()?;
-                        if arm.has_local(*x) {
+                        if let ICaseInput::Place(CaseAccess::ShareBound, p) = input {
+                            if arm.has_local(*x) {
+                                return Err(format!(
+                                    "arm {}: payload hold {} is already declared",
+                                    self.n(*variant),
+                                    self.n(*x)
+                                ));
+                            }
+                            self.hold_place(&mut arm, *x, Mode::Shr, *p, Some((*variant, field)))?;
+                        } else if arm.has_local(*x) {
                             arm.shadowed = true;
                         }
                         arm.g.push(Local {
@@ -2728,8 +2911,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                         outs.push(arm);
                     }
                 }
-                // each arm is taken to cover a variant not yet covered
-                if arms.len() < decl.variants.len() {
+                if covered.contains(&false) {
                     return Err(format!(
                         "case on {}: a variant has no arm",
                         self.n(decl.name)
@@ -2752,11 +2934,18 @@ impl<'a, 'p> Cx<'a, 'p> {
                 self.conts.push((*l, std::mem::take(s)));
                 Ok(false)
             }
+            IStmt::ReturnPlace(place, gives) => {
+                self.check_return_place(s, *place, lists.names(*gives))?;
+                Ok(false)
+            }
             IStmt::Ret(o, gives) => {
                 self.check_return(s, *o, lists.names(*gives))?;
                 Ok(false)
             }
-            IStmt::Abort => Ok(false),
+            IStmt::EliminateFalse if !self.sig.typed_postcondition => {
+                Err("elimination of False requires a checked body certificate".into())
+            }
+            IStmt::EliminateFalse | IStmt::Abort => Ok(false),
             IStmt::Prove(p) => {
                 // the proposition is written with the names of locals
                 let q = {
@@ -2933,18 +3122,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     ty,
                     c: Content::Flat(FC::Whole(t)),
                 });
-                s.holds.push(Hold {
-                    name: x,
-                    mode: m,
-                    keeps: vec![(p, m)],
-                    permissions: Vec::new(),
-                    path: Some(p),
-                    finals: Vec::new(),
-                    entered: false,
-                    mutable_loan: false,
-                    token: None,
-                    logical_results: Vec::new(),
-                });
+                self.hold_place(s, x, m, p, None)?;
                 Ok(true)
             }
             IStmt::HoldCall {
@@ -2957,10 +3135,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 // core.check.accessor
                 let args = lists.args(*args);
                 let largs = lists.largs(*largs);
-                let (r, ty, finals) =
-                    self.check_call(s, *f, args, largs, lists.names(*binds), CallKind::Accessor)?;
-                let mode = self.sig_of(*f)?.ret_mode;
-                let keeps = args
+                let keeps: Vec<_> = args
                     .iter()
                     .filter_map(|a| match a {
                         IArg::Shr(p) => Some((*p, Mode::Shr)),
@@ -2968,6 +3143,10 @@ impl<'a, 'p> Cx<'a, 'p> {
                         IArg::Val(_) => None,
                     })
                     .collect();
+                let indices = self.capture_indices(s, &keeps)?;
+                let (r, ty, finals) =
+                    self.check_call(s, *f, args, largs, lists.names(*binds), CallKind::Accessor)?;
+                let mode = self.sig_of(*f)?.ret_mode;
                 let permissions = largs
                     .iter()
                     .filter(|(_, m)| *m != Mode::Val)
@@ -2982,11 +3161,13 @@ impl<'a, 'p> Cx<'a, 'p> {
                     c: Content::Flat(FC::Whole(r)),
                 });
                 s.holds.push(Hold {
+                    indices,
                     name: *x,
                     mode,
                     keeps,
                     permissions,
                     path: None,
+                    payload: None,
                     finals,
                     entered: false,
                     mutable_loan: false,
@@ -3049,7 +3230,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     && let Some(t) = content
                 {
                     match h.path {
-                        Some(p) => self.update_part(s, p, t)?,
+                        Some(p) => self.update_part(s, p, t, Some(&h.indices))?,
                         None => {
                             for f in h.finals {
                                 let fact =
@@ -3147,7 +3328,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     // Only the reference can reach the referent now. Its
                     // prior value says nothing about the restored place.
                     let unknown = self.fresh()?;
-                    self.update_part(s, IPlace::Loc(parent), unknown)?;
+                    self.update_part(s, IPlace::Loc(parent), unknown, None)?;
                 }
                 s.g.push(Local {
                     name: v,
@@ -3314,7 +3495,37 @@ impl<'p> Worker<'p> {
         }
         let Some(body) = &f.body else { return Ok(()) };
         if sig.ret_mode != Mode::Val {
-            return Err("an accessor with a body is outside this model".to_string());
+            fn direct_projection(body: &Stmt) -> bool {
+                match body {
+                    Stmt::ReturnPlace(..) => true,
+                    Stmt::Ite(_, yes, no) => direct_projection(yes) && direct_projection(no),
+                    Stmt::CaseE(_, arms) => matches!(arms.as_slice(), [yes, no] if
+                        yes.variant == "true" && no.variant == "false" &&
+                        yes.binds.is_empty() && no.binds.is_empty() &&
+                        direct_projection(&yes.body) && direct_projection(&no.body)),
+                    Stmt::Block(stmts) => {
+                        let mut body = stmts.iter().filter(|s| !matches!(s, Stmt::Skip));
+                        body.next().is_some_and(direct_projection) && body.next().is_none()
+                    }
+                    _ => false,
+                }
+            }
+            if sig.ret_mode != Mode::Shr
+                || !direct_projection(body)
+                || d.store.is_unsized(sig.ret.0)
+                || sig.typed_postcondition
+                || !sig.lresults.is_empty()
+                || sig.params.iter().any(|p| p.mode == Mode::Mut)
+                || sig
+                    .params
+                    .iter()
+                    .enumerate()
+                    .any(|(i, p)| sig.params[..i].iter().any(|q| q.name == p.name))
+                || sig.needs.iter().any(|p| p.mode == Mode::Mut)
+                || sig.gives_p_final.contains(&true)
+            {
+                return Err("this accessor body requires a restoration certificate".into());
+            }
         }
         if sig.perm_param {
             return Err("a permission is not a runtime parameter".to_string());
@@ -3460,6 +3671,7 @@ fn check_program_impl(
     sources: &[crate::source_fact_scope::ScopedFunction],
     mut memo: Option<&mut crate::check_memo::CheckMemo>,
 ) -> Chk<()> {
+    crate::typed_postcondition::check_requirement_coverage(prog)?;
     let mut source_ids = std::collections::BTreeSet::new();
     for source in sources {
         if !source_ids.insert(source.declaration) {

@@ -12,6 +12,20 @@ import Proverb.GenericCalls
 
 namespace Proverb
 
+/-- An interpreter address identifies its storage even after another
+projection or a call. Indices and slice bounds are captured values. -/
+inductive StorageAddress where
+  | root (frame : Nat) (place : Root)
+  | payload (parent : StorageAddress) (tag : String) (index : Nat)
+  | field (parent : StorageAddress) (name : String)
+  | elem (parent : StorageAddress) (index : Nat)
+  | range (parent : StorageAddress) (lo hi : Nat)
+  deriving Repr, DecidableEq, Inhabited
+
+def StorageAddress.origin : StorageAddress → Nat × Root
+  | .root fi r => (fi, r)
+  | .field base _ | .elem base _ | .range base _ _ | .payload base _ _ => base.origin
+
 inductive Val where
   | int (n : Int)
   | bool (b : Bool)
@@ -25,7 +39,7 @@ inductive Val where
   /-- An interpreter handle for a fixed generic entry, not a closure ABI. -/
   | instance (target : CallTarget)
   /-- the address of a place of a frame, or of a static (frame unused) -/
-  | ref (frame : Nat) (p : Place)
+  | ref (address : StorageAddress)
   /-- a cell that holds nothing -/
   | empty
   deriving Inhabited
@@ -40,7 +54,7 @@ partial def Val.show : Val → String
   | .arr vs => "[" ++ ", ".intercalate (vs.map Val.show) ++ "]"
   | .fn f => s!"fn {f}"
   | .instance target => s!"fn {repr target}"
-  | .ref f p => s!"&{p.root}@{f}"
+  | .ref addr => s!"&{addr.origin.2.name}@{addr.origin.1}"
   | .empty => "<empty>"
 
 def Val.isEmpty : Val → Bool
@@ -51,7 +65,7 @@ def Val.isEmpty : Val → Bool
 that a hold names (core.dyn.steps, "A call", "hold"). -/
 inductive Slot where
   | own (v : Val)
-  | ref (frame : Nat) (p : Place)
+  | ref (address : StorageAddress)
   deriving Inhabited
 
 abbrev Frame := List (String × Slot)
@@ -105,129 +119,121 @@ def MState.unbind (st : MState) (x : String) : MState :=
       | some i => fr.eraseIdx i
       | none => fr }
 
-def isStaticPlace : Place → Bool
-  | .stat _ | .elem (.stat _) _ | .range (.stat _) _ _ => true
-  | _ => false
+/-- References store a resolved address. Following an argument in a callee
+therefore preserves the caller's complete path and the indices at capture. -/
+def rootAddress (st : MState) (fi : Nat) : Root → Run StorageAddress
+  | .stat x => pure (.root fi (.stat x))
+  | .loc x => do
+    match ← st.slot fi x with
+    | .own _ => pure (.root fi (.loc x))
+    | .ref addr => pure addr
 
-/-- The value of an index in frame `fi`. -/
+def Val.fieldValue (v : Val) (f : String) : Run Val :=
+  match v with
+  | .struct fs => pure ((fs.lookup f).getD .empty)
+  | .empty => pure .empty
+  | _ => stuck "field of a value that is not a struct"
+
+def readAddress (st : MState) : StorageAddress → Run Val
+  | .root _ (.stat x) =>
+    match st.statics.lookup x with
+    | some v => pure v
+    | none => stuck s!"unknown static {x}"
+  | .root fi (.loc x) => do
+    let .own v ← st.slot fi x | stuck "unresolved reference"
+    pure v
+  | .payload parent tag i => do
+    let .enum active fields ← readAddress st parent | stuck "payload of a non-enum"
+    unless active == tag do stuck "payload of an inactive variant"
+    let some value := fields[i]? | stuck "payload field outside its variant"
+    pure value
+  | .field parent f => do (← readAddress st parent).fieldValue f
+  | .elem parent i => do
+    let .arr vs ← readAddress st parent | stuck "an element of a value that is not an array"
+    let some v := vs[i]? | stuck s!"an index outside the array: {i} of {vs.length}"
+    pure v
+  | .range parent lo hi => do
+    let .arr vs ← readAddress st parent | stuck "a range of a value that is not an array"
+    if lo ≤ hi && hi ≤ vs.length then pure (.arr ((vs.drop lo).take (hi-lo)))
+    else stuck "a range outside the array"
+
+def readCell (st : MState) (addr : StorageAddress) : Run Val := do
+  let v ← readAddress st addr
+  if v.isEmpty then stuck s!"read of an empty cell at {repr addr}" else pure v
+
+mutual
+/-- Change just the addressed cell, rebuilding its enclosing structured values. -/
+def modifyAddress (st : MState) : StorageAddress → (Val → Run Val) → Run MState
+  | .root _ (.stat _), _ => stuck "a write to a static"
+  | .root fi (.loc x), edit => do
+    let .own old ← st.slot fi x | stuck "unresolved reference"
+    pure (st.setSlot fi x (.own (← edit old)))
+  | .payload .., _ => stuck "a write through a shared payload hold"
+  | .field parent f, edit => modifyAddress st parent fun old => do
+    let v ← edit (← old.fieldValue f)
+    match old with
+    | .empty => pure (.struct [(f, v)])
+    | .struct fs =>
+      if (fs.lookup f).isSome then
+        pure (.struct (fs.map fun (g,w) => if g == f then (g,v) else (g,w)))
+      else pure (.struct (fs ++ [(f,v)]))
+    | _ => stuck "field of a value that is not a struct"
+  | .elem parent i, edit => modifyElement st parent i edit
+  | .range .., _ => stuck "a write to a range as a whole"
+termination_by address _ => (sizeOf address, 0)
+
+/-- Keep slice ancestry on an address. Translate a slice-relative index
+only when applying the write to the backing array. -/
+private def modifyElement (st : MState) (parent : StorageAddress) (i : Nat)
+    (edit : Val → Run Val) : Run MState := match parent with
+  | .range base lo hi =>
+    if i < hi - lo then modifyElement st base (lo + i) edit else stuck "an index outside the slice"
+  | p => modifyAddress st p fun old => do
+    let .arr vs := old | stuck "an element of a value that is not an array"
+    let some current := vs[i]? | stuck s!"an index outside the array: {i} of {vs.length}"
+    pure (.arr (vs.set i (← edit current)))
+termination_by (sizeOf parent, 1)
+end
+
 def ixNat (st : MState) (fi : Nat) : Ix → Run Nat
   | .lit n => pure n
   | .loc y => do
-      match ← st.slot fi y with
-      | .own (.int n) => if n < 0 then stuck "a negative index" else pure n.toNat
-      | _ => stuck s!"the index {y} is not an integer"
+    let .int n ← readCell st (← rootAddress st fi (.loc y)) | stuck s!"the index {y} is not an integer"
+    if n < 0 then stuck "a negative index" else pure n.toNat
 
-/-- Replace the indices of a place by their values in frame `fi`. -/
-def fixPlace (st : MState) (fi : Nat) : Place → Run Place
-  | .elem r i => do pure (.elem r (.lit (← ixNat st fi i)))
-  | .range r lo hi => do pure (.range r (.lit (← ixNat st fi lo)) (.lit (← ixNat st fi hi)))
-  | p => pure p
+def addressOf (st : MState) (fi : Nat) : Place → Run StorageAddress
+  | .loc x => rootAddress st fi (.loc x)
+  | .stat x => rootAddress st fi (.stat x)
+  | .field x f => do pure (.field (← rootAddress st fi (.loc x)) f)
+  | .elem r idx => do
+    let i ← ixNat st fi idx
+    match ← rootAddress st fi r with
+    | parent@(.range _ lo hi) =>
+      if i < hi-lo then pure (.elem parent i) else stuck "an index outside the slice"
+    | base => pure (.elem base i)
+  | .range r low high => do
+    let lo ← ixNat st fi low
+    let hi ← ixNat st fi high
+    match ← rootAddress st fi r with
+    | parent@(.range _ start stop) =>
+      if lo ≤ hi && hi ≤ stop-start then pure (.range parent lo hi)
+      else stuck "a range outside the slice"
+    | base =>
+      let .arr vs ← readAddress st base | stuck "a range of a value that is not an array"
+      if lo ≤ hi && hi ≤ vs.length then pure (.range base lo hi) else stuck "a range outside the array"
 
-def litOf : Ix → Nat
-  | .lit n => n
-  | .loc _ => 0
+def readPlace (st : MState) (p : Place) : Run Val := do
+  readCell st (← addressOf st st.cur p)
 
-/-- Follow bindings to the frame and place that own the storage. The indices
-of `p` have their values already. A static resolves to itself. -/
-def resolve (st : MState) : Nat → Nat → Place → Run (Nat × Place)
-  | 0, _, _ => stuck "reference chain too long"
-  | n + 1, fi, p => do
-      if isStaticPlace p then return (fi, p)
-      match ← st.slot fi p.root with
-      | .own _ => pure (fi, p)
-      | .ref fj q =>
-          match p, q with
-          | .loc _, _ => resolve st n fj q
-          | .field _ f, .loc y => resolve st n fj (.field y f)
-          | .elem _ i, .loc y => resolve st n fj (.elem (.loc y) i)
-          | .elem _ i, .range r lo _ => resolve st n fj (.elem r (.lit (litOf lo + litOf i)))
-          | .elem _ i, .stat x => pure (fj, .elem (.stat x) i)
-          | .range _ lo hi, .loc y => resolve st n fj (.range (.loc y) lo hi)
-          | .range _ lo hi, .range r l0 _ =>
-              resolve st n fj (.range r (.lit (litOf l0 + litOf lo)) (.lit (litOf l0 + litOf hi)))
-          | .range _ lo hi, .stat x => pure (fj, .range (.stat x) lo hi)
-          | _, _ => stuck s!"a place of a place this model does not have: {repr p} of {repr q}"
+def writePlace (st : MState) (p : Place) (v : Val) : Run MState := do
+  modifyAddress st (← addressOf st st.cur p) fun _ => pure v
 
-/-- The whole value at the root of a resolved place. -/
-def rootVal (st : MState) (fi : Nat) : Root → Run Val
-  | .stat x =>
-      match st.statics.lookup x with
-      | some v => pure v
-      | none => stuck s!"unknown static {x}"
-  | .loc x => do
-      match ← st.slot fi x with
-      | .own v => pure v
-      | .ref _ _ => stuck "unresolved reference"
-
-def readResolved (st : MState) (fi : Nat) : Place → Run Val
-  | .stat x => rootVal st fi (.stat x)
-  | .loc x => rootVal st fi (.loc x)
-  | .field x f => do
-      match ← rootVal st fi (.loc x) with
-      | .struct fs => pure ((fs.lookup f).getD .empty)
-      | .empty => pure .empty
-      | _ => stuck "field of a value that is not a struct"
-  | .elem r i => do
-      match ← rootVal st fi r with
-      | .arr vs =>
-          match vs[litOf i]? with
-          | some v => pure v
-          | none => stuck s!"an index outside the array: {litOf i} of {vs.length}"
-      | _ => stuck "an element of a value that is not an array"
-  | .range r lo hi => do
-      match ← rootVal st fi r with
-      | .arr vs =>
-          if litOf lo ≤ litOf hi && litOf hi ≤ vs.length then pure (.arr ((vs.drop (litOf lo)).take (litOf hi - litOf lo)))
-          else stuck "a range outside the array"
-      | _ => stuck "a range of a value that is not an array"
-
-def readPlaceAt (st : MState) (frame : Nat) (p : Place) : Run Val := do
-  let p ← fixPlace st frame p
-  let (fi, q) ← resolve st (st.stack.size + 1) frame p
-  let r ← readResolved st fi q
-  if r.isEmpty then stuck s!"read of an empty cell at {repr p}" else pure r
-
-def readPlace (st : MState) (p : Place) : Run Val := readPlaceAt st st.cur p
-
-def writePlaceAt (st : MState) (frame : Nat) (p : Place) (v : Val) : Run MState := do
-  let p ← fixPlace st frame p
-  let (fi, q) ← resolve st (st.stack.size + 1) frame p
-  if isStaticPlace q then stuck "a write to a static" else
-  if let .range _ _ _ := q then stuck "a write to a range as a whole" else
-  match ← st.slot fi q.root with
-  | .ref _ _ => stuck "unresolved reference"
-  | .own old =>
-      match q with
-      | .loc x => pure (st.setSlot fi x (.own v))
-      | .field x f =>
-          match old with
-          | .struct fs =>
-              let fs' := if (fs.lookup f).isSome
-                then fs.map fun (g, w) => if g == f then (g, v) else (g, w)
-                else fs ++ [(f, v)]
-              pure (st.setSlot fi x (.own (.struct fs')))
-          | .empty => pure (st.setSlot fi x (.own (.struct [(f, v)])))
-          | _ => stuck "field of a value that is not a struct"
-      | .elem (.loc x) i =>
-          match old with
-          | .arr vs =>
-              if litOf i < vs.length then pure (st.setSlot fi x (.own (.arr (vs.set (litOf i) v))))
-              else stuck s!"an index outside the array: {litOf i} of {vs.length}"
-          | _ => stuck "an element of a value that is not an array"
-      | _ => stuck "a write this model does not have"
-
-def writePlace (st : MState) (p : Place) (v : Val) : Run MState := writePlaceAt st st.cur p v
-
-/-- The length of an array or slice place. -/
 def lenOfPlace (st : MState) (p : Place) : Run Nat := do
-  let p ← fixPlace st st.cur p
-  let (fi, q) ← resolve st (st.stack.size + 1) st.cur p
-  match q with
-  | .range _ lo hi => pure (litOf hi - litOf lo)
-  | _ =>
-      match ← readResolved st fi q with
-      | .arr vs => pure vs.length
-      | _ => stuck "the length of a value that is not an array"
+  match ← addressOf st st.cur p with
+  | .range _ lo hi => pure (hi-lo)
+  | addr =>
+    let .arr vs ← readCell st addr | stuck "the length of a value that is not an array"
+    pure vs.length
 
 def evalOperand (st : MState) : Operand → Run Val
   | .copy p | .move p => readPlace st p
@@ -307,13 +313,11 @@ def callTrusted (f : String) (args : List Val) (st : MState) : Run (Val × MStat
   | _, _ => pure (.unit, st)
 
 /-- The place an argument passed by `&` or `&mut` refers to. -/
-def argPlace (st : MState) (p : Place) : Run (Nat × Place) := do
-  let p ← fixPlace st st.cur p
-  resolve st (st.stack.size + 1) st.cur p
+def argPlace (st : MState) (p : Place) : Run StorageAddress := addressOf st st.cur p
 
 /-- The trusted accessors of the lifetime library, by name: `lend` yields
 the place it is given; `deref` yields the place a reference holds. -/
-def accessTrusted (f : String) (args : List Arg) (st : MState) : Run (Nat × Place) := do
+def accessTrusted (f : String) (args : List Arg) (st : MState) : Run StorageAddress := do
   if f.startsWith "lend" then
     match args with
     | [.shr p] | [.mut p] => argPlace st p
@@ -322,7 +326,7 @@ def accessTrusted (f : String) (args : List Arg) (st : MState) : Run (Nat × Pla
     match args with
     | [.val o] =>
         match ← evalOperand st o with
-        | .ref fi q => pure (fi, q)
+        | .ref addr => pure addr
         | _ => stuck "a read through a value that is not a reference"
     | _ => stuck s!"{f}: wrong arguments"
   else stuck s!"{f}: an accessor this model does not run"
@@ -332,7 +336,7 @@ gives a reference to the place it is called on. -/
 def scopeTrusted (f : String) (args : List Arg) (st : MState) : Option (Run Val) :=
   if f.startsWith "Lending.enter" || f.startsWith "LendingMut.enter" then
     some (match args with
-      | [.shr p] => do let (fi, q) ← argPlace st p; pure (.ref fi q)
+      | [.shr p] => do pure (.ref (← argPlace st p))
       | _ => stuck s!"{f}: wrong arguments")
   else if f.startsWith "Lending.exit" || f.startsWith "LendingMut.exit" then some (pure .unit)
   else none
@@ -340,14 +344,13 @@ def scopeTrusted (f : String) (args : List Arg) (st : MState) : Option (Run Val)
 def callIntrinsic (binding : Intrinsic) (args : List Arg) (st : MState) : Run Val :=
   match binding, args with
   | .beginSharedLifetime, [.shr p] | .beginMutableLifetime, [.shr p] => do
-    let (fi,q) ← argPlace st p
-    pure (.ref fi q)
+    pure (.ref (← argPlace st p))
   | .endSharedLifetime, [.shr _] | .endMutableLifetime, [.shr _] => pure .unit
   | .borrowSharedRef, [.val o] | .freezeMutableRef, [.val o] => evalOperand st o
   | .borrowMutableRef, [.mut p] => readPlace st p
   | .readSharedRef, [.val o] => do
-    let .ref fi p ← evalOperand st o | stuck "shared reference read has no reference"
-    readPlaceAt st fi p
+    let .ref addr ← evalOperand st o | stuck "shared reference read has no reference"
+    readCell st addr
   | _, _ => stuck "wrong arguments for the runtime binding"
 
 def findArm : Arms → String → Option (List String × Stmt)
@@ -360,8 +363,7 @@ def bindArgs (st : MState) : List Param → List Arg → Run (List (String × Sl
       let slot ← match a with
         | .val o => do let v ← evalOperand st o; pure (Slot.own v)
         | .shr q | .mut q => do
-            let (fi, r) ← argPlace st q
-            pure (Slot.ref fi r)
+            pure (Slot.ref (← argPlace st q))
       let rest ← bindArgs st ps as
       pure ((p.name, slot) :: rest)
   | _, _ => stuck "wrong number of arguments"
@@ -404,6 +406,21 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
             | some ([], body) => exec prog n body st
             | _ => stuck s!"no arm for {b}"
         | _ => stuck "branch on a value that is not a tag"
+    | .casePlace access p arms => do
+        let .enum variant fields ← readPlace st p | stuck "place case on a non-enum"
+        let some (names, body) := findArm arms variant | stuck s!"no arm for {variant}"
+        if names.isEmpty then exec prog n body st else
+          unless names.length == fields.length do stuck "invalid payload bindings for place case"
+          match access with
+          | .borrow _ => stuck "invalid payload bindings for place case"
+          | .moveBound =>
+            let st ← writePlace st p .empty
+            let slots := (names.zip fields).map fun (name, value) => (name, Slot.own value)
+            exec prog n body {st with stack := st.stack.modify st.cur fun frame => slots ++ frame}
+          | .shareBound =>
+            let address ← argPlace st p
+            let slots := names.zipIdx.map fun (name, i) => (name, Slot.ref (.payload address variant i))
+            exec prog n body {st with stack := st.stack.modify st.cur fun frame => slots ++ frame}
     | .loop l body => do
         match ← exec prog n body st with
         | (.next, st1) => exec prog n (.loop l body) st1
@@ -413,6 +430,8 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
     | .brk l => pure (.brk l, st)
     | .cont l => pure (.cont l, st)
     | .ret o _ => do let v ← evalOperand st o; pure (.ret v, st)
+    | .returnPlace p _ => do pure (.ret (.ref (← argPlace st p)), st)
+    | .eliminateFalse => stuck "reached an elimination of False"
     | .abort => .error .abort
     | .end_ x =>
         match st.stack[st.cur]? with
@@ -424,24 +443,27 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
         let st ← writePlace st p .empty
         pure (.next,st)
     | .hold x _ p => do
-        let (fi, q) ← argPlace st p
-        pure (.next, st.bind x (.ref fi q))
+        let addr ← argPlace st p
+        pure (.next, st.bind x (.ref addr))
     | .holdCall x f args _ _ => do
         match prog.fn? f with
         | some d =>
             if let some binding := d.intrinsic then do
-              let .ref fi q ← callIntrinsic binding args st
+              let .ref addr ← callIntrinsic binding args st
                 | stuck "accessor did not return a place"
-              pure (.next, st.bind x (.ref fi q))
+              pure (.next, st.bind x (.ref addr))
             else if d.body.isNone then do
-              let (fi, q) ← accessTrusted f args st
-              pure (.next, st.bind x (.ref fi q))
-            else stuck s!"{f}: an accessor with a body is outside this model"
+              let addr ← accessTrusted f args st
+              pure (.next, st.bind x (.ref addr))
+            else do
+              let (.ref addr, st') ← callFn prog n f args st
+                | stuck "accessor did not return a place"
+              pure (.next, st'.bind x (.ref addr))
         | none => stuck s!"call of unknown function {f}"
     | .holdCallInstance x target args _ _ => do
-        let (.ref fi q, st') ← callInstance prog n target args st
+        let (.ref addr, st') ← callInstance prog n target args st
           | stuck "shared accessor did not return a place"
-        pure (.next, st'.bind x (.ref fi q))
+        pure (.next, st'.bind x (.ref addr))
     | .release x => pure (.next, st.unbind x)
     | .enter v f x _ =>
         let args := [.shr (.loc x)]
@@ -551,6 +573,7 @@ def runMain (prog : Program) (fuel : Nat := 100000) : Outcome :=
   match prog.fn? "main" with
   | none => .stuck "no main"
   | some d =>
+      if (d.typedPostcondition.bind (·.requirement)).isSome then .stuck "main has a logical requirement" else
       match d.body with
       | none => .stuck "main has no body"
       | some body =>

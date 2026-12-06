@@ -368,6 +368,29 @@ impl P<'_> {
                 self.bump();
                 Hole
             }
+            Ident
+                if self.nth(1) == Bang && matches!(self.text_of(0), "snap" | "final" | "model") =>
+            {
+                let form = match self.text_of(0) {
+                    "snap" => SnapExpr,
+                    "final" => FinalExpr,
+                    _ => ModelExpr,
+                };
+                self.bump_n(2);
+                if self.expect(LParen, "`(` before the captured place") {
+                    self.expr_in_brackets();
+                    self.expect(RParen, "`)` after the captured place");
+                }
+                form
+            }
+            Ident if self.nth(1) == Bang && self.at_word(0, "assume") => {
+                self.bump_n(2);
+                if self.expect(LParen, "`(` before the assumed proposition") {
+                    self.expr_in_brackets();
+                    self.expect(RParen, "`)` after the assumed proposition");
+                }
+                AssumeExpr
+            }
             Ident if self.at_word(0, "cfg") && self.nth(1) == Bang => {
                 self.bump();
                 self.bump();
@@ -527,6 +550,7 @@ impl P<'_> {
             }
             Prove => {
                 self.bump();
+                self.eat(Bang);
                 if self.at(LParen) {
                     self.paren_expr();
                 } else {
@@ -534,7 +558,16 @@ impl P<'_> {
                 }
                 if self.at_word(0, "by") {
                     self.bump();
-                    self.expr();
+                    let start = self.pos;
+                    let compute = self.at_word(0, "compute");
+                    let witness = self.expr_bp(0);
+                    if compute
+                        && self.pos == start + 1
+                        && let Some(witness) = witness
+                    {
+                        let procedure = self.open_before(witness);
+                        self.close(procedure, ComputeProof);
+                    }
                 }
                 ProveExpr
             }
@@ -607,6 +640,11 @@ impl P<'_> {
             let m = self.open();
             let trouble = self.trouble;
             self.attributes();
+            // Only the arm head admits a named proof. Paths use a single
+            // ColonColon token, and field-pattern colons are nested in braces.
+            if self.at(Ident) && self.nth(1) == Colon {
+                self.bump_n(2);
+            }
             self.pat();
             if self.eat(If) {
                 self.expr();
@@ -695,8 +733,13 @@ impl P<'_> {
                 self.try_generic_args(&[LParen, ColonColon]);
             }
             self.close(seg, PathSeg);
-            if !(self.at(ColonColon) && matches!(self.nth(1), Ident | SelfUpper | Lt)) {
+            if !self.at(ColonColon) {
                 break;
+            }
+            match self.nth(1) {
+                Ident | SelfUpper | Lt => {}
+                Prove if self.nth(2) == Bang => {}
+                _ => break,
             }
             self.bump();
             if self.at(Lt) {
@@ -705,6 +748,33 @@ impl P<'_> {
                 if !self.eat(ColonColon) {
                     break;
                 }
+            }
+            if self.nth(1) == Bang
+                && matches!(
+                    self.text_of(0),
+                    "assume" | "prove" | "snap" | "final" | "model"
+                )
+            {
+                let message = match self.text_of(0) {
+                    "prove" => "the proof expression `prove!` cannot be qualified",
+                    "snap" => "the snapshot expression `snap!` cannot be qualified",
+                    "model" => "the model expression `model!` cannot be qualified",
+                    "final" => "the final-value expression `final!` cannot be qualified",
+                    _ => "the proof expression `assume!` cannot be qualified",
+                };
+                self.report(|p| {
+                    Diagnostic::new(
+                        codes::EXPECTED,
+                        message,
+                        p.tok(0).span(),
+                        "the bang form is a bare name",
+                    )
+                });
+                self.bump_n(2);
+                if self.at(LParen) {
+                    self.paren_expr();
+                }
+                return self.close(m, Error);
             }
             if !self.at_any(&[Ident, SelfUpper]) {
                 self.expected("a name");
@@ -851,8 +921,10 @@ impl P<'_> {
                 if self.at(LBrace) {
                     // the block form: the scope lasts for the block
                     self.block();
-                    self.close(m, UsingExpr);
-                    let _ = self.eat(Semi);
+                    let scope = self.close(m, UsingExpr);
+                    let stmt = self.open_before(scope);
+                    self.eat(Semi);
+                    self.close(stmt, ExprStmt);
                 } else {
                     self.end_of_stmt("after a `using`");
                     self.close(m, UsingStmt);

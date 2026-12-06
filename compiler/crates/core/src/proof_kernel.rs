@@ -804,7 +804,16 @@ impl CheckedLogicEnv {
             let result = match node {
                 Node::App(f, a) => {
                     let f = go(k, context, f)?;
-                    let a = go(k, context, a)?;
+                    // The last field of PSigma.mk.{u,0} is a checked proof.
+                    // Forcing it here would expand, for example, a compact
+                    // induction up to a 128-bit maximum into one step per Nat.
+                    // Projection and ordinary kernel conversion still reduce
+                    // proofs when an enclosing eliminator actually needs one.
+                    let (head, prefix) = k.spine(f);
+                    let proof_field = prefix.len() == 3
+                        && matches!(k.node(head),
+                        Node::Constant(name, levels) if name == "PSigma.mk" && levels.get(1) == Some(&0));
+                    let a = if proof_field { a } else { go(k, context, a)? };
                     k.intern(Node::App(f, a))
                 }
                 Node::Lam(domain, body) | Node::Pi(domain, body) => {

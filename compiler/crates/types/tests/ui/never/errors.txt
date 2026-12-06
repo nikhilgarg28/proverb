@@ -1,0 +1,44 @@
+error[P0200]: the function returns `!`, and its body ends without a value
+ --> example/main.prvb:9:26
+  |
+9 | fn falls_through() -> ! {}
+  |                       - the function returns `!`
+  |                          ^ the block ends here
+
+error[P0200]: expected `!`, found `u32`
+  --> example/main.prvb:10:29
+   |
+10 | fn returns_integer() -> ! { 42u32 }
+   |                         - the function returns `!`
+   |                             ^^^^^ this is `u32`
+
+error[P0200]: expected `!`, found `()`
+  --> example/main.prvb:12:25
+   |
+11 | fn sink(x: !) {}
+   |            - the parameter `x` is `!`
+12 | fn passes_unit() { sink(()); }
+   |                         ^^ this is `()`
+
+error[P0200]: expected `!`, found `()`
+  --> example/main.prvb:13:31
+   |
+13 | fn initializes() { let x: ! = (); }
+   |                           - annotated as `!`
+   |                               ^^ this is `()`
+
+error[P0200]: expected `[(); 0]`, found `[!; 0]`
+  --> example/main.prvb:14:47
+   |
+14 | fn changes_component(xs: [!; 0]) -> [(); 0] { xs }
+   |                                     ------- the function returns `[(); 0]`
+   |                                               ^^ this is `[!; 0]`
+
+error[P0206]: `as` does not convert `u32` to `!`
+  --> example/main.prvb:15:27
+   |
+15 | fn casts_integer() -> ! { 1u32 as ! }
+   |                           ^^^^^^^^^ not an admitted conversion pair
+   |
+   = `as` converts between integer types, or from `char` to `u32`; other conversions use explicit functions
+

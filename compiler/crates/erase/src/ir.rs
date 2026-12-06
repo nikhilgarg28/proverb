@@ -163,10 +163,16 @@ pub enum Stmt {
     Assign(Place, Value),
     If(Operand, StmtId, StmtId),
     Case(Operand, Vec<Arm>),
+    /// Load only the tag. The verifier requires empty payload bindings.
+    CasePlace(Place, Vec<Arm>),
+    CaseMove(Place, Vec<Arm>),
+    /// Store addresses of the selected fields in the arm's pointer locals.
+    CaseShared(Place, Vec<Arm>),
     Loop(usize, StmtId),
     Break(usize),
     Continue(usize),
     Return(Operand),
+    Unreachable,
     Abort,
     End(LocalId),
     Assert(Operand),
@@ -199,6 +205,7 @@ impl Program {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Index {
     Local(LocalId),
+    Deref(LocalId),
     Literal(u64),
 }
 

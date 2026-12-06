@@ -319,3 +319,153 @@ fn unfold_is_a_delimited_proof_expression_in_every_value_position() {
         check(&text, &parsed);
     }
 }
+
+#[test]
+fn assume_is_contextual_and_parses_one_proposition_or_a_hole() {
+    let text = r#"trusted "platform" fn f(n: u32) {
+        let a = assume!(n === 42);
+        let b: @(n === 42) = assume!(_);
+        use_proof(assume!(n === 42));
+    }
+    fn assume(n: u32) -> u32 { n }
+    fn ordinary() -> u32 { assume(42) }
+    fn qualified() -> u32 { self::assume(42) }
+    fn distinct(assume: u32) -> bool { assume != 42 }"#;
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let sites: Vec<_> = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::AssumeExpr)
+        .map(|n| n.text(text))
+        .collect();
+    assert_eq!(
+        sites,
+        ["assume!(n === 42)", "assume!(_)", "assume!(n === 42)"]
+    );
+    for path in ["self::assume", "board::sensor::assume"] {
+        let text =
+            format!(r#"trusted "calibration" fn f(n: u32) {{ let h = {path}!(n === 42); }}"#);
+        let parsed = parse(&text);
+        assert_eq!(parsed.diags.len(), 1, "{text}: {:?}", parsed.diags);
+        assert!(parsed.diags[0].message.contains("cannot be qualified"));
+        assert!(
+            !parsed
+                .tree
+                .all()
+                .any(|node| node.kind() == Kind::AssumeExpr)
+        );
+        check(&text, &parsed);
+    }
+    for invocation in ["assume!()", "assume! n", "assume!(n, n)", "assume!(_) )"] {
+        let text = format!("fn wrong(n: u32) {{ {invocation}; }}");
+        let parsed = parse(&text);
+        assert!(!parsed.diags.is_empty(), "{text}");
+        check(&text, &parsed);
+    }
+}
+
+#[test]
+fn capture_forms_are_bare_bang_expressions_with_one_operand() {
+    let source = "fn snap(n: u32) -> u32 { n } fn f(n:u32) { snap(n); snap!((n)); snap!(final!(n)); model!(n); }";
+    let parsed = parse(source);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let forms: Vec<_> = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::SnapExpr)
+        .map(|n| n.text(source))
+        .collect();
+    assert_eq!(forms, ["snap!((n))", "snap!(final!(n))"]);
+    assert!(
+        parsed
+            .tree
+            .all()
+            .any(|n| n.kind() == Kind::FinalExpr && n.text(source) == "final!(n)")
+    );
+    assert!(
+        parsed
+            .tree
+            .all()
+            .any(|n| n.kind() == Kind::ModelExpr && n.text(source) == "model!(n)")
+    );
+    check(source, &parsed);
+    for invocation in [
+        "model!()",
+        "model!(n,n)",
+        "self::model!(n)",
+        "snap!()",
+        "snap!(n,n)",
+        "self::snap!(n)",
+        "final!()",
+        "final!(n,n)",
+        "self::final!(n)",
+    ] {
+        let source = format!("fn f(n:u32) {{ {invocation}; }}");
+        let parsed = parse(&source);
+        assert!(!parsed.diags.is_empty(), "{source}");
+        check(&source, &parsed);
+    }
+}
+
+#[test]
+fn using_block_retains_its_statement_and_terminator() {
+    let text = "fn f() { using x = { a } { x }; using y = b; using z = c { z } }";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let statements: Vec<_> = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::ExprStmt && n.child(Kind::UsingExpr).is_some())
+        .collect();
+    assert_eq!(statements.len(), 2);
+    assert!(statements[0].child(Kind::Semi).is_some());
+    assert!(statements[1].child(Kind::Semi).is_none());
+    assert_eq!(
+        parsed
+            .tree
+            .all()
+            .filter(|n| n.kind() == Kind::UsingStmt)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn proof_bang_takes_a_proposition_and_an_optional_witness() {
+    let text = "fn f(n: u32) { let h = prove!(n === n); prove!(n === n) by h; }";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let proofs: Vec<_> = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::ProveExpr)
+        .map(|n| (n.text(text), n.child(Kind::ParenExpr).unwrap().text(text)))
+        .collect();
+    assert_eq!(
+        proofs,
+        [
+            ("prove!(n === n)", "(n === n)"),
+            ("prove!(n === n) by h", "(n === n)"),
+        ]
+    );
+    for bad in [
+        "self::prove!(true)",
+        "proofs::prove!(true)",
+        "prove!(true, false)",
+        "prove!()",
+        "prove! true",
+    ] {
+        let text = format!("fn f() {{ {bad}; }}");
+        let parsed = parse(&text);
+        assert!(!parsed.diags.is_empty(), "{bad}");
+        if bad.contains("::") {
+            assert_eq!(parsed.diags.len(), 1, "{bad}: {:?}", parsed.diags);
+            assert!(!parsed.tree.all().any(|n| n.kind() == Kind::ProveExpr));
+        }
+        check(&text, &parsed);
+    }
+}

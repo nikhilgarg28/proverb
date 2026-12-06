@@ -250,3 +250,106 @@ fn explicit_package_name_survives_relocation_and_rejects_invalid_metadata() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn assumptions_belong_only_to_the_innermost_explicitly_trusted_body() {
+    let source = r#"
+trusted "sensor" fn sample(n: u32) needs(@(assume!(true))) {
+    { let outer = assume!(_); }
+    fn nested() { let inner = assume!(_); }
+    trusted "local device" fn local() { let h = assume!(_); }
+    let callback = |x| assume!(x);
+    let again = assume!(_);
+}
+fn caller() { sample(7); let h = assume!(_); }
+"#;
+    let parsed = proverb_syntax::parse(source);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let resolved = resolve(PackageSource::from_example(source));
+    let mut sites: Vec<_> = resolved
+        .files
+        .iter()
+        .flat_map(|file| &file.diags)
+        .filter(|d| d.code == codes::TRUSTED_DECLARATION)
+        .map(|d| {
+            (
+                d.primary.span.start,
+                d.secondary.first().map(|label| label.span.start),
+            )
+        })
+        .collect();
+    sites.sort();
+    let starts: Vec<_> = source
+        .match_indices("assume!(")
+        .map(|(i, _)| i as u32)
+        .collect();
+    let outer = source.find("trusted").map(|i| i as u32);
+    let inner = source.find(r#"trusted "local device""#).map(|i| i as u32);
+    let mut owners = Vec::new();
+    for (file, names) in resolved.world.files.iter().zip(&resolved.files) {
+        let tree = &file.parsed.tree;
+        for site in &names.owned_assumptions {
+            let declaration = tree.node(site.declaration);
+            let name = declaration.child(proverb_syntax::Kind::Ident).unwrap();
+            let marker = declaration
+                .child(proverb_syntax::Kind::TrustedNote)
+                .unwrap();
+            let expression = tree.node(site.expression);
+            assert_eq!(expression.kind(), proverb_syntax::Kind::AssumeExpr);
+            assert_eq!(marker.index(), site.marker);
+            owners.push((expression.span().start, name.text(&file.text).to_owned()));
+        }
+    }
+    owners.sort();
+    assert_eq!(
+        owners,
+        vec![
+            (starts[1], "sample".into()),
+            (starts[3], "local".into()),
+            (starts[5], "sample".into())
+        ]
+    );
+    assert_eq!(starts.len(), 7);
+    // Both forms remain rejected until Core can admit a scoped proof site.
+    // The local device owns its site; the later outer site belongs to sample again.
+    assert_eq!(
+        sites,
+        starts
+            .into_iter()
+            .zip([None, outer, None, inner, None, outer, None])
+            .collect::<Vec<_>>(),
+        "{}",
+        resolved.render()
+    );
+}
+
+#[test]
+fn a_checked_body_requires_a_nonempty_trust_reason() {
+    for (reason, accepted) in [
+        (r#""""#, false),
+        (r#"" \n\t""#, false),
+        (r#"r"  ""#, false),
+        (r#"" sensor calibration ""#, true),
+        (r#"r"\t""#, true),
+    ] {
+        let source = format!("trusted {reason} fn sample() {{}}");
+        let resolved = resolve(PackageSource::from_example(&source));
+        if accepted {
+            assert_eq!(resolved.errors(), 0, "{source}: {}", resolved.render());
+        } else {
+            assert_eq!(resolved.errors(), 1, "{source}: {}", resolved.render());
+            let diagnostic = resolved
+                .files
+                .iter()
+                .flat_map(|file| &file.diags)
+                .next()
+                .unwrap();
+            assert_eq!(diagnostic.code, codes::TRUSTED_DECLARATION);
+            assert!(
+                resolved
+                    .render()
+                    .contains("a trusted declaration needs a nonempty reason")
+            );
+        }
+    }
+}

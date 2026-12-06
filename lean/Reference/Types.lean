@@ -233,6 +233,7 @@ structure FnSig where
   node : Nat
   generics : Array Generic
   receiver : Option (Mode × Nat)
+  writtenReceiver : Option Ty := none
   params : Array Param
   ret : Ty
   retMode : Mode
@@ -407,7 +408,7 @@ def genericsIn (f : SFile) (n : Nat) : Array Generic := Id.run do
   return out
 
 def isType (k : String) : Bool :=
-  ["PathType", "RefType", "ProofType", "ArrayType", "SliceType", "TupleType", "FnType",
+  ["PathType", "NeverType", "RefType", "ProofType", "ArrayType", "SliceType", "TupleType", "FnType",
    "ClosureType", "ArrowType", "QualifiedType"].contains k
 
 /-- Candidate identity comes from the source scope, never from the desired output. -/
@@ -497,6 +498,7 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
   let tf := w.files[sc.file]!
   let f := tf.src
   match f.kind n with
+  | "NeverType" => .never
   | "PathType" => if (f.child n "ValueArgs").isSome then .unknown else pathTy w sc n busy
   | "QualifiedType" => Id.run do
     let ts := (f.nodes n).filter (fun c => isType (f.kind c))
@@ -789,6 +791,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
   let gens := outer ++ genericsOf w fi n
   let sc : TyScope := { file := fi, generics := gens, selfTy := owner, traitContext }
   let mut receiver := none
+  let mut writtenReceiver := none
   let mut params := #[]
   if let some ps := f.child n "Params" then
     for p in f.nodes ps do
@@ -796,6 +799,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         let tok := (f.child p "SelfLower").getD p
         let m := if f.has p "Amp" then (if f.has p "Mut" then Mode.mut else .shr) else .val
         receiver := some (m, tok)
+        writtenReceiver := ((f.nodes p).find? (fun c => isType (f.kind c))).map (readTy w sc ·)
       else
         let some tok := f.child p "Ident" | continue
         let some t := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
@@ -814,7 +818,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         | some t => modeTy w sc t
         | none => (.val, unit)
   let name := (f.child n "Ident").map f.text |>.getD ""
-  return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, params, ret, retMode,
+  return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode,
            logic := f.has n "Logic", owner, traitContext, bounds := boundsOf w sc }
 
 def itemKinds : List String :=
@@ -1009,7 +1013,7 @@ structure FileResult where
 
 def FnSig.text (s : FnSig) : String :=
   let recv := match s.receiver with
-    | some (m, _) => [m.text ++ "self"]
+    | some (m, _) => [m.text ++ "self" ++ (s.writtenReceiver.map (":" ++ ·.text)).getD ""]
     | none => []
   let ps := recv ++ (s.params.toList.map fun p => p.mode.text ++ p.ty.text)
   s!"fn{if s.logic then " logic" else ""} {s.name}<{s.generics.size}>({", ".intercalate ps}) -> {s.retMode.text}{s.ret.text}"

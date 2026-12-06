@@ -1135,3 +1135,15 @@ The proof maps only positive premises and keeps the arguments of each recursive
 claim. Rust source elaboration now emits kernel terms for these shapes. The
 actual-kernel comparison separately checks those terms against Lean. The Lean
 frontend does not independently elaborate the source declarations.
+
+### 2026-12-05 — shared lifetime projection over concrete storage
+
+`Proverb.SharedProjection` checks the Project part of `life.rules` for
+the interpreter's record, enum and array storage. A path extends an existing
+address. Its selection witness identifies the field on that record, a payload
+of the active tag, or an in-bounds element or range. Given agreement between
+the original referent and its captured value, Lean proves agreement at the
+new address. The same lifetime key indexes the result, so End excludes a
+live read of the projected view. The model assumes the original Read
+premise. It does not establish arbitrary user model representations, caller
+possession of a permission, or preservation by source elaboration.

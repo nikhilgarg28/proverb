@@ -209,6 +209,7 @@ impl Engine<'_> {
                             ty: local.ty.clone(),
                             value: local.value.clone(),
                             readable: local.value.is_some(),
+                            exclusive_parent: local.origin.exclusive_parent(),
                             unavailable_at: None,
                         },
                     )
@@ -298,6 +299,7 @@ impl Engine<'_> {
                         .insert(
                             name.clone(),
                             Local {
+                                origin: LocalOrigin::Binding,
                                 ty: ty.clone(),
                                 value: None,
                             },
@@ -389,75 +391,33 @@ impl Engine<'_> {
                     .introduce(&bs[binders.len()..])
                 }
                 Stmt::Assign(Place::Loc(name), call) => {
-                    let (callee, args) = d.callee(call)?;
-                    contract_shape(&callee)?;
-                    if args.len() != callee.params.len()
-                        || state.locals.get(name).is_none_or(|l| l.ty != callee.ret)
-                    {
-                        return Err("proof loop trace: call signature mismatch".into());
-                    }
-                    let mut values = vec![];
-                    for (arg, parameter) in args.iter().zip(&callee.params) {
-                        let operand = match (arg, parameter.mode) {
-                            (crate::Arg::Val(o), Mode::Val) => o.clone(),
-                            (crate::Arg::Shr(Place::Loc(name)), Mode::Shr) => {
-                                Operand::Copy(Place::Loc(name.clone()))
-                            }
-                            _ => {
-                                return Err("proof loop trace: call mode is not represented".into());
-                            }
-                        };
-                        let ty = if operand == Operand::Unit {
-                            Ty::Unit
-                        } else {
-                            d.operand_type(&state.locals, &operand)?
-                        };
-                        if ty != parameter.ty {
-                            return Err("proof loop trace: call argument type mismatch".into());
-                        }
-                        values.push(state.consume(d, &operand)?);
-                    }
-                    let domain = d.declarations.model(&d.models, &callee.ret)?;
-                    let mut next = state.shifted(1)?;
-                    next.locals.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
-                    let mut domains = vec![domain.clone()];
+                    let transition = state.call(d, name, call)?;
+                    let count = transition.binders.len();
                     let mut bs = binders.to_vec();
-                    bs.push(Binder {
-                        path: path.clone(),
-                        origin: Origin::CallResult(name.clone()),
-                        domain,
-                    });
-                    if let Some(post) = &callee.typed_postcondition {
-                        let predicate =
-                            d.declarations
-                                .apply(&d.models, &d.evidence, post, &post.condition)?;
-                        let fact = applied(
-                            shift(&predicate, 0)?,
-                            values
-                                .iter()
-                                .map(|v| shift(v, 0))
-                                .collect::<Result<Vec<_>>>()?
-                                .into_iter()
-                                .chain([Term::Bound { index: 0 }]),
-                        );
-                        domains.push(fact.clone());
-                        bs.push(Binder {
-                            path: path.clone(),
-                            origin: Origin::CallGuarantee,
-                            domain: fact,
-                        });
-                        next = next.shifted(1)?;
+                    bs.extend(
+                        transition
+                            .binders
+                            .into_iter()
+                            .map(|(origin, domain)| Binder {
+                                path: path.clone(),
+                                origin,
+                                domain,
+                            }),
+                    );
+                    let continuation = self
+                        .analyze(
+                            &shift_derivation(d, count)?,
+                            state,
+                            shifted_inputs(count)?,
+                            &shift_frames(frames, count)?,
+                            &bs,
+                            &after,
+                        )?
+                        .introduce(&bs[binders.len()..]);
+                    match transition.requirement {
+                        Some(premise) => Report::together(Report::terminal(premise), continuation),
+                        None => continuation,
                     }
-                    let n = domains.len();
-                    self.analyze(
-                        &shift_derivation(d, n)?,
-                        next,
-                        shifted_inputs(n)?,
-                        &shift_frames(frames, n)?,
-                        &bs,
-                        &after,
-                    )?
-                    .introduce(&bs[binders.len()..])
                 }
                 Stmt::Drop(Place::Loc(name)) => {
                     state
@@ -470,7 +430,15 @@ impl Engine<'_> {
                         continue;
                     }
                 }
-                Stmt::End(name) => {
+                Stmt::End(name) | Stmt::Release(name) => {
+                    if matches!(code, Stmt::Release(_))
+                        && !state
+                            .locals
+                            .get(name)
+                            .is_some_and(|l| matches!(l.origin, LocalOrigin::SharedHold))
+                    {
+                        return Err("typed release requires a selected shared payload".into());
+                    }
                     state.locals.remove(name);
                     state.order.retain(|n| n != name);
                     {
@@ -478,6 +446,7 @@ impl Engine<'_> {
                         continue;
                     }
                 }
+                Stmt::EliminateFalse => Report::terminal(c("False")),
                 Stmt::Ret(o, permissions) if permissions.is_empty() => {
                     let ty = if *o == Operand::Unit {
                         Ty::Unit
@@ -487,10 +456,7 @@ impl Engine<'_> {
                     if &ty != self.result_type {
                         return Err("proof loop trace: return type mismatch".into());
                     }
-                    Report::terminal(app(
-                        applied(d.post.clone(), inputs),
-                        d.value(&state.locals, o)?,
-                    ))
+                    Report::terminal(d.return_goal(&state.locals, &inputs, o)?)
                 }
                 Stmt::Ite(test, yes, no) => self.branch(
                     d,
@@ -503,10 +469,29 @@ impl Engine<'_> {
                     [(0, yes), (1, no)],
                     &after,
                 )?,
+                Stmt::CasePlace(access, p, arms) => self.enum_match(
+                    d,
+                    state,
+                    inputs,
+                    frames,
+                    binders,
+                    path,
+                    enum_branches::Subject::Place(*access, p),
+                    arms,
+                    &after,
+                )?,
                 Stmt::CaseE(test, arms) => {
                     if d.operand_type(&state.locals, test)? != Ty::Bool {
                         self.enum_match(
-                            d, state, inputs, frames, binders, path, test, arms, &after,
+                            d,
+                            state,
+                            inputs,
+                            frames,
+                            binders,
+                            path,
+                            enum_branches::Subject::Value(test),
+                            arms,
+                            &after,
                         )?
                     } else {
                         if arms.len() != 2 || arms.iter().any(|a| !a.binds.is_empty()) {
@@ -701,7 +686,7 @@ impl Engine<'_> {
         frames: &[Frame<'a>],
         binders: &[Binder],
         path: &[usize],
-        test: &Operand,
+        subject: enum_branches::Subject<'_>,
         arms: &'a [crate::Arm],
         rest: &[Work<'a>],
     ) -> Result<Report> {
@@ -709,25 +694,20 @@ impl Engine<'_> {
             .declarations
             .program
             .ok_or("proof loop trace: missing enum declarations")?;
-        let ty = d.operand_type(&state.locals, test)?;
-        let value = state.consume(d, test)?;
-        let branches = enum_branches::derive(program, &d.models, &ty, &value, arms)?;
+        let test = subject.observation();
+        let ty = d.operand_type(&state.locals, &test)?;
+        let value = state.consume(d, &test)?;
+        let branches = enum_branches::derive(program, &d.models, &ty, &value, arms, &subject)?;
         let mut reports = Vec::new();
         for branch in branches {
             let mut bs = binders.to_vec();
-            for ((name, ty), domain) in branch
-                .arm
-                .binds
-                .iter()
-                .zip(&branch.types)
-                .zip(&branch.domains)
-            {
+            for (index, (ty, domain)) in branch.types.iter().zip(&branch.domains).enumerate() {
                 bs.push(Binder {
                     path: path.to_vec(),
                     domain: domain.clone(),
                     origin: Origin::EnumPayload {
                         variant: branch.arm.variant.clone(),
-                        name: name.clone(),
+                        name: branch.arm.binds.get(index).cloned(),
                         ty: ty.clone(),
                     },
                 });
@@ -745,7 +725,7 @@ impl Engine<'_> {
             reports.push(
                 self.analyze(
                     &shift_derivation(d, count)?,
-                    state.enum_arm(&branch)?,
+                    state.enum_arm(d, &subject, &branch)?,
                     inputs
                         .iter()
                         .map(|i| shifts(i, count))
@@ -860,7 +840,7 @@ pub fn derive(
     for _ in &function.params {
         evidence = shift_evidence(&evidence)?;
     }
-    let inputs = (0..function.params.len())
+    let mut inputs = (0..function.params.len())
         .map(|i| Term::Bound {
             index: (function.params.len() - 1 - i) as u32,
         })
@@ -876,6 +856,7 @@ pub fn derive(
             .insert(
                 parameter.name.clone(),
                 Local {
+                    origin: LocalOrigin::Binding,
                     ty: parameter.ty.clone(),
                     value: Some(value.clone()),
                 },
@@ -885,7 +866,8 @@ pub fn derive(
             return Err("proof loop trace: duplicate parameter".into());
         }
     }
-    let d = Derivation {
+    let mut d = Derivation {
+        function_params: &function.params,
         functions: &program.fns,
         generic_functions: &program.generics.functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,
@@ -899,7 +881,7 @@ pub fn derive(
         .chain(&domains)
         .cloned()
         .collect::<Vec<_>>();
-    let binders = entry_domains
+    let mut binders = entry_domains
         .iter()
         .enumerate()
         .map(|(i, domain)| Binder {
@@ -908,22 +890,35 @@ pub fn derive(
             domain: domain.clone(),
         })
         .collect::<Vec<_>>();
+    let required = declarations.requirement(&d.models, &d.evidence, post, &inputs)?;
+    let mut state = State {
+        locals,
+        order: names.clone(),
+    };
+    if let Some(premise) = &required {
+        binders.push(Binder {
+            path: vec![],
+            origin: Origin::EntryRequirement,
+            domain: premise.clone(),
+        });
+        d = d.shifted()?;
+        state = state.shifted(1)?;
+        inputs = inputs.iter().map(|v| shift(v, 0)).collect::<Result<_>>()?;
+    }
     let mut report = Engine {
         requested: points.as_ref(),
         result_type: &function.ret,
-        input_names: names.clone(),
+        input_names: names,
     }
     .analyze(
         &d,
-        State {
-            locals,
-            order: names,
-        },
+        state,
         inputs,
         &[],
         &binders,
         &[Work::Statement(vec![], code)],
     )?;
+    report = report.introduce(&binders[entry_domains.len()..]);
     report.goal = closed(&entry_domains, report.goal, false);
     let (condition_type, goal) = obligation_in(program, function, post, parameters, bounds)?;
     if report.goal != goal {

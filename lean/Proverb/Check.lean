@@ -53,10 +53,14 @@ structure Hold where
   mode : Mode
   /-- the places the hold keeps, each with the mode it keeps it by -/
   keeps : List (Place × Mode)
+  /-- Index values at acquisition, even if their source locals later change. -/
+  indices : List (String × Term) := []
   permissions : List (String × Mode) := []
   /-- for a hold of a path: the path, which a hold of mode `&mut` writes
   back at its release -/
   path : Option Place := none
+  /-- A projected hold keeps the identity of its selected constructor field at joins. -/
+  payload : Option (String × Nat) := none
   /-- for a hold of an accessor call: its `final` facts, completed at the
   release with `final result` -/
   finals : List Term := []
@@ -214,6 +218,25 @@ def ixTerm (s : Sym) : Ix → Chk Term
       | .flat (.whole t) => pure t
       | _ => err s!"the index {y} is not whole"
 
+def captureIndices (s : Sym) (places : List (Place × Mode)) : Chk (List (String × Term)) := do
+  let mut captured := []
+  for (p, _) in places do
+    let indices := match p with
+      | .elem _ i => [i]
+      | .range _ lo hi => [lo, hi]
+      | _ => []
+    for i in indices do
+      if let .loc name := i then
+        unless (captured.lookup name).isSome do
+          captured := (name, ← ixTerm s i) :: captured
+  return captured
+
+def heldIndex (captured : List (String × Term)) : Ix → Chk Term
+  | .lit n => pure (.nat n)
+  | .loc x => match captured.lookup x with
+    | some t => pure t
+    | none => err s!"index {x} missing from captured hold"
+
 /-- The length of an array or slice whose content is `t`. -/
 def lenTerm : Ty → Term → Chk Term
   | .array _ n, _ => pure (.nat n)
@@ -310,7 +333,8 @@ def Ty.mentions (x : String) : Ty → Bool
 /-- core.check.call.part: after a part `p` of a place is passed by `&mut`
 (or released from a hold of mode `&mut`), its content is `v`. A field of a
 whole struct, an element and a range update the whole's term. -/
-def updatePart (prog : Program) (s : Sym) (p : Place) (v : Term) : Chk Sym :=
+def updatePart (prog : Program) (s : Sym) (p : Place) (v : Term)
+    (index : Ix → Chk Term := ixTerm s) : Chk Sym :=
   match p with
   | .loc x => do
       let (ty, content) ← getLocal s x
@@ -332,44 +356,57 @@ def updatePart (prog : Program) (s : Sym) (p : Place) (v : Term) : Chk Sym :=
       | _ => setFC prog s p (.whole v)
   | .elem (.loc x) i => do
       let (_, t) ← wholeRoot prog s (.loc x)
-      let it ← ixTerm s i
+      let it ← index i
       pure (setLocal s x (.flat (.whole (Term.app (Term.app (Term.app (.const "update") t) it) v))))
   | .range (.loc x) lo hi => do
       let (_, t) ← wholeRoot prog s (.loc x)
-      let l ← ixTerm s lo
-      let h ← ixTerm s hi
+      let l ← index lo
+      let h ← index hi
       pure (setLocal s x (.flat (.whole
         (Term.app (Term.app (Term.app (Term.app (.const "splice") t) l) h) v))))
   | _ => err s!"{repr p} is never changed"
 
 /-- core.check.apart: whether two places may share storage, given what is
 known. -/
-def overlaps (s : Sym) (p q : Place) : Bool :=
+def overlaps (s : Sym) (p q : Place) (rightIndex : Ix → Chk Term := ixTerm s) : Bool :=
   if p.root != q.root then false else
   let ix (i : Ix) : Option Term := (ixTerm s i).toOption
+  let held (i : Ix) := (rightIndex i).toOption
   let prov (t : Term) := Term.provable s.facts t
   let lt (a b : Option Term) := match a, b with | some x, some y => prov (Term.mk2 "lt" x y) | _, _ => false
   let le (a b : Option Term) := match a, b with | some x, some y => prov (Term.mk2 "le" x y) | _, _ => false
   match p, q with
   | .field _ f, .field _ g => f == g
   | .elem _ i, .elem _ j =>
-      !(match ix i, ix j with | some x, some y => prov (Term.mk2 "ne" x y) | _, _ => false)
-  | .elem _ i, .range _ lo hi | .range _ lo hi, .elem _ i => !(lt (ix i) (ix lo) || le (ix hi) (ix i))
-  | .range _ l1 h1, .range _ l2 h2 => !(le (ix h1) (ix l2) || le (ix h2) (ix l1))
+      !(match ix i, held j with | some x, some y => prov (Term.mk2 "ne" x y) | _, _ => false)
+  | .elem _ i, .range _ lo hi => !(lt (ix i) (held lo) || le (held hi) (ix i))
+  | .range _ lo hi, .elem _ i => !(lt (held i) (ix lo) || le (ix hi) (held i))
+  | .range _ l1 h1, .range _ l2 h2 => !(le (ix h1) (held l2) || le (held h2) (ix l1))
   | _, _ => true
 
 /-- core.check.hold: a use of `q` against a hold in force. A read is
 allowed against a hold of mode `&`. -/
-def holdCheck (s : Sym) (q : Place) (reading : Bool) (exitAnchor : Option String := none) : Chk Unit := do
+private def checkHeldAccess (s : Sym) (q : Place) (reading : Bool) (exitAnchor : Option String := none) : Chk Unit := do
   for h in s.holds do
     if h.mutableLoan && q.root == h.name && exitAnchor != some h.name then
       err s!"{h.name} may only be used by the exit of its mutable lending scope"
     for (p, m) in h.keeps do
-      if overlaps s q p then
+      if overlaps s q p (heldIndex h.indices) then
         if m == .mut then
           err s!"{repr q} is held by &mut while {h.name} lasts, and is used only through {h.name}"
         else if !reading then
           err s!"{repr q} is held by & while {h.name} lasts, and is only read"
+
+/-- Evaluating a projection reads its index locals, even when the projected
+storage itself is a different root. A captured bound is never read again. -/
+def holdCheck (s : Sym) (q : Place) (reading : Bool) (exitAnchor : Option String := none) : Chk Unit := do
+  let indices := match q with
+    | .elem _ i => [i]
+    | .range _ lo hi => [lo, hi]
+    | _ => []
+  for index in indices do
+    if let .loc name := index then checkHeldAccess s (.loc name) true
+  checkHeldAccess s q reading exitAnchor
 
 /-- The pinned token named `k`, with the hold it belongs to. -/
 def pinnedOf (s : Sym) (k : String) : Option Hold :=
@@ -557,11 +594,24 @@ inductive CallKind where
 accessor its `final` facts. -/
 def scopedLogical (s : Sym) : List (String × Term) := s.holds.flatMap fun h => h.logical.filterMap fun (n, t) => n.map fun name => (name, t)
 
+private def containsTypedLoop : Stmt → Bool
+  | .loop .. => true
+  | .seq a b => containsTypedLoop a || containsTypedLoop b
+  | .caseE _ arms | .casePlace _ _ arms => containsTypedLoopArms arms
+  | _ => false
+where
+  containsTypedLoopArms : Arms → Bool
+    | .nil => false
+    | .cons _ _ body rest => containsTypedLoop body || containsTypedLoopArms rest
+
 def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
     (largs : List LArg) (binds : List String) (kind : CallKind := .plain)
     (instantiated : Option FnDecl := none) :
     Chk (Term × Ty × Sym × Aux × List Term) := do
   let some d := instantiated.orElse (fun _ => env.prog.fn? f) | err s!"unknown function {f}"
+  if (d.typedPostcondition.bind (·.requirement)).isSome &&
+      env.fn.typedPostcondition.isNone then
+    err "call requires a checked typed requirement certificate"
   if d.resourceStep != (kind == .resourceStep) then
     err "an erased resource step must call a resource-step declaration"
   let bound := d.lparams ++ d.lresults ++ (d.params ++ d.needs).map (·.name) ++ d.gives.map (·.1)
@@ -900,11 +950,9 @@ def localTerms (s : Sym) : List (String × Term) :=
       | .flat (.whole t) => some (x, t)
       | _ => none) ++ scopedLogical s
 
-/-- core.check.return. -/
-def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk Unit := do
-  if let some h := s.holds.head? then
-    err s!"at return, the hold {h.name} is still in force (core.check.hold.exit)" else
-  let (t, ty, s1) ← evalOp env s o
+/-- The same exit obligations apply to a returned value and a yielded place. -/
+private def finishReturn (env : Env) (s1 : Sym) (t : Term) (ty : Ty)
+    (gives : List String) : Chk Unit := do
   if ty != env.fn.ret then err "the returned value has the wrong type" else
   let m := ("result", t) :: env.paramTerms
   let rec give : List (String × Ty) → List String → Sym → Chk Sym
@@ -942,6 +990,62 @@ def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk 
   for k in env.borrowed do
     if (s2.L.lookup k).isNone then err s!"at return, the borrowed permission {k} is gone"
 
+def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk Unit := do
+  if env.fn.retMode != .val then err "an accessor must return a place"
+  if let some h := s.holds.head? then
+    err s!"at return, the hold {h.name} is still in force (core.check.hold.exit)"
+  let (t, ty, s1) ← evalOp env s o
+  finishReturn env s1 t ty gives
+
+private def checkReturnedPlace (env : Env) (s : Sym) (p : Place) (gives : List String) :
+    Chk Unit := do
+  unless env.fn.retMode == .shr do err "a shared accessor result is required"
+  unless (match p with | .loc _ | .field .. | .elem (.loc _) _ => true | _ => false) && env.paramMode p.root == some .shr do
+    err "the returned place must be rooted in a shared parameter"
+  unless s.holds.isEmpty do err "passing an outstanding hold is not yet supported"
+  let ty ← placeTy env.prog s p
+  let .whole t ← readFC env.prog s p | err "the returned place is not whole"
+  finishReturn env s t ty gives
+
+/-- Check access at discriminator capture. No payload or lasting alias is created. -/
+def borrowedCaseDecl (env : Env) (s : Sym) (mode : Mode) (p : Place) : Chk EnumDecl := do
+  if mode == .val then err "a borrowed case requires & or &mut"
+  if mode == .mut && (p.isStatic || env.modeOf s p.root == some .shr) then
+    err "a mutable case requires an exclusively accessible place"
+  holdCheck s p (mode == .shr)
+  let .whole _ ← readFC env.prog s p | err "a borrowed case requires a whole place"
+  let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
+  let some d := Generics.enumInfo env.prog ty | err "a borrowed case requires an enum"
+  return d
+
+/-- Decide ownership for this arm after selecting its tag. Value case operands
+were already evaluated. A place case may move the original only here. -/
+def enumArmState (env : Env) (s : Sym) (subject : Option (CaseAccess × Place))
+    (tag : String) (binds : List String) (fields : List Ty) : Chk Sym := do
+  match subject with
+  | some (.borrow _, _) =>
+      unless binds.isEmpty do err s!"borrowed case arm {tag}: payload aliases are not represented"
+      return s
+  | some (.shareBound, place) =>
+      if binds.isEmpty then return s
+      unless binds.length == fields.length do err s!"arm {tag}: wrong number of names"
+      let keeps := [(place, Mode.shr)]
+      let indices ← captureIndices s keeps
+      let mut holds := s.holds
+      for (name, field) in binds.zipIdx do
+        if (s.G.lookup name).isSome || holds.any (·.name == name) then
+          err s!"arm {tag}: payload hold {name} is already declared"
+        holds := holds ++ [{ name, mode := .shr, keeps, indices, payload := some (tag, field) }]
+      return { s with holds }
+  | some (.moveBound, place) =>
+      if binds.isEmpty then return s
+      unless binds.length == fields.length do err s!"arm {tag}: wrong number of names"
+      let (_, _, moved) ← evalOp env s (.move place)
+      return moved
+  | none =>
+      unless binds.length == fields.length do err s!"arm {tag}: wrong number of names"
+      return s
+
 /-- The arm names of a `case`; an arm that binds names is not an arm of a
 branch on a bool. -/
 def armNames : Arms → List String
@@ -963,7 +1067,7 @@ private def checkAccessor (env : Env) (s : Sym) (a : Aux) (x : String) (d : FnDe
   let permissions := largs.filterMap fun a => match a with
     | .shr k => some (k, Mode.shr) | .mut k => some (k, Mode.mut) | _ => none
   let s2 ← declareLocal s1 x ty (.flat (.whole r))
-  pure (some { s2 with holds := s2.holds ++ [{ name := x, mode := d.retMode, keeps := keeps, permissions := permissions, finals := finals }] }, a1)
+  pure (some { s2 with holds := s2.holds ++ [{ name := x, mode := d.retMode, keeps := keeps, indices := ← captureIndices s keeps, permissions := permissions, finals := finals }] }, a1)
 
 private def checkEnter (env : Env) (s : Sym) (a : Aux) (v x : String)
     (fn : FnDecl) (finish : String) (names : List String) : Chk (Option Sym × Aux) := do
@@ -1153,9 +1257,13 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       | _ =>
           match Generics.enumInfo env.prog ty with
           | some d =>
-              let (outs, a1) ← checkArms env heads d d.variants.length arms s0 a
+              let (outs, a1) ← checkArms env heads d none [] arms s0 a
               joinAll env "case" outs a1
           | none => err "case on a value that is not an enum or a bool"
+  | .casePlace mode p arms, s, a => do
+      let d ← borrowedCaseDecl env s mode.inspection p
+      let (outs, a1) ← checkArms env heads d (some (mode,p)) [] arms s a
+      joinAll env "case" outs a1
   | .loop l body, s, a => do
       -- First pass: find the locals the body changes.
       let (r1, a1) ← checkStmt env ((l, s) :: heads) body s { a with conts := [] }
@@ -1188,6 +1296,12 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
   | .ret o gives, s, a => do
       checkReturn env s o gives
       pure (none, a)
+  | .returnPlace p gives, s, a => do
+      checkReturnedPlace env s p gives
+      pure (none, a)
+  | .eliminateFalse, _, a =>
+      if env.fn.typedPostcondition.isSome then pure (none, a)
+      else err "elimination of False requires a checked body certificate"
   | .abort, _, a => pure (none, a)
   | .let_ _ p, s, a =>
       let q := p.substMany (localTerms s)
@@ -1222,7 +1336,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       match ← readFC env.prog s p with
       | .whole t => do
           let s1 ← declareLocal s x ty (.flat (.whole t))
-          pure (some { s1 with holds := s1.holds ++ [{ name := x, mode := m, keeps := [(p, m)], path := some p }] }, a)
+          pure (some { s1 with holds := s1.holds ++ [{ name := x, mode := m, keeps := [(p, m)], indices := ← captureIndices s [(p,m)], path := some p }] }, a)
       | _ => err s!"hold {x}: {repr p} is not whole"
   | .holdCall x f args largs binds, s, a => do
       let some d := env.prog.fn? f | err s!"unknown function {f}"
@@ -1253,7 +1367,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let s1 := { s with G := s.G.filter (·.1 != x), holds := s.holds.filter (·.name != x) }
       let some t := (if h.mode == .mut then content else none) | pure (some s1, a)
       if let some p := h.path then
-        let s2 ← updatePart env.prog s1 p t
+        let s2 ← updatePart env.prog s1 p t (heldIndex h.indices)
         pure (some s2, a)
       else
         pure (some { s1 with facts := s1.facts ++ h.finals.map (·.substMany [("final result", t)]) }, a)
@@ -1270,21 +1384,22 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       discard <| Generics.resolveCall env.prog env.genericScope exit
       checkEnter env s a v x {call.signature with lparams := []} finish binds
 
-/-- The arms of a `case`. `left` counts the variants not yet seen. -/
-def checkArms (env : Env) (heads : List (String × Sym)) (d : EnumDecl) (left : Nat) :
+/-- Each declared variant must occur exactly once among the arms of a `case`. -/
+def checkArms (env : Env) (heads : List (String × Sym)) (d : EnumDecl) (subject : Option (CaseAccess × Place)) (seen : List String) :
     Arms → Sym → Aux → Chk (List Sym × Aux)
-  | .nil, _, a => if left == 0 then pure ([], a) else err s!"case on {d.name}: a variant has no arm"
+  | .nil, _, a => if seen.length == d.variants.length then pure ([], a) else err s!"case on {d.name}: a variant has no arm"
   | .cons v binds body rest, s, a => do
       let some tys := d.variants.lookup v | err s!"{d.name} has no variant {v}"
-      if tys.length != binds.length then err s!"arm {v}: wrong number of names" else
+      if seen.contains v then err s!"case on {d.name}: duplicate arm {v}" else
+      let selected ← enumArmState env s subject v binds tys
       let rec bind : List String → List Ty → Sym → Aux → Sym × Aux
         | x :: xs, t :: ts, s, a =>
             let (tv, a') := freshT a
             bind xs ts { s with G := s.G ++ [(x, t, .flat (.whole tv))] } a'
         | _, _, s, a => (s, a)
-      let (s1, a1) := bind binds tys s a
+      let (s1, a1) := bind binds tys selected a
       let (r, a2) ← checkStmt env heads body s1 a1
-      let (others, a3) ← checkArms env heads d (left - 1) rest s a2
+      let (others, a3) ← checkArms env heads d subject (v :: seen) rest s a2
       pure (r.toList ++ others, a3)
 
 /-- The arms of a branch on a bool whose value is `c`. -/
@@ -1299,6 +1414,15 @@ def checkBoolArms (env : Env) (heads : List (String × Sym)) (c : Term) :
 
 end
 
+/-- Direct shared projections have no open edits, transferred holds or
+release-time obligations. More general bodies need restoration certificates. -/
+private def directProjection : Stmt → Bool
+  | .returnPlace .. => true
+  | .seq s .skip | .seq .skip s => directProjection s
+  | .caseE _ (.cons "true" [] yes (.cons "false" [] no .nil)) =>
+    directProjection yes && directProjection no
+  | _ => false
+
 /-- A function definition (core.syntax.functions). -/
 def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) : Chk Unit := do
   let f ← Generics.normalizeSignature prog genericScope f
@@ -1309,7 +1433,11 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) 
   match f.body with
   | none => pure ()
   | some body => do
-      if f.retMode != .val then err "an accessor with a body is outside this model" else
+      if f.retMode != .val && !(f.retMode == .shr && directProjection body && !f.ret.isUnsized &&
+          f.typedPostcondition.isNone && f.lresults.isEmpty &&
+          f.params.all (·.mode != .mut) && (f.params.map (·.name)).Nodup &&
+          f.needs.all (·.mode != .mut) && !f.givesP.any Term.hasFinal) then
+        err "this accessor body requires a restoration certificate" else
       if f.params.any (·.ty.isPerm) then err "a permission is not a runtime parameter" else
       let pt := (f.params ++ f.needs).map fun p => (p.name, Term.var ("#" ++ p.name))
       let g := f.params.map fun p => (p.name, p.ty, Content.flat (.whole (.var ("#" ++ p.name))))
@@ -1330,16 +1458,6 @@ def checkStatics (prog : Program) : Chk Unit := do
       | .bytes _ => if d.isMut then err "a text literal is immutable"
       | _ => err "a text static needs a UTF-8 literal"
     else if !isPlain prog d.ty then err s!"static {d.name}: its type is not plain"
-
-private def containsTypedLoop : Stmt → Bool
-  | .loop .. => true
-  | .seq a b => containsTypedLoop a || containsTypedLoop b
-  | .caseE _ arms => containsTypedLoopArms arms
-  | _ => false
-where
-  containsTypedLoopArms : Arms → Bool
-    | .nil => false
-    | .cons _ _ body rest => containsTypedLoop body || containsTypedLoopArms rest
 
 /-- Certificate components never replace runtime ownership/type or callee
 admission below. Only actual loops select the independently derived loop VC. -/
@@ -1502,6 +1620,21 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
     let some env := kernelEnvironment | err "runtime model metadata requires the proof kernel environment"
     RuntimeModel.validate env prog
 
+  if prog.fns.any (fun f => (f.typedPostcondition.bind (·.requirement)).isSome) then
+    let names := prog.fns.map (·.name)
+    unless names.eraseDups.length == names.length do err "typed requirements: duplicate function name"
+  let free := prog.fns ++ prog.genericFns.map (·.definition)
+  let declared := prog.traits.flatMap (·.members)
+  let supplied := prog.impls.flatMap (·.members)
+  for (f,mayOmitBody) in free.map (·,false) ++ declared.map (fun m => (m.definition,true)) ++
+      supplied.map (fun m => (m.definition,false)) do
+    if (f.typedPostcondition.bind (·.requirement)).isSome then
+      unless f.linkage == .internal && (mayOmitBody || f.body.isSome) &&
+          f.trusted.isNone && f.intrinsic.isNone && !f.resourceStep do
+        err "typed requirements need a checked internal declaration"
+  for f in free do
+    if (f.typedPostcondition.bind (·.requirement)).isSome && (prog.isEnter f.name || prog.isExit f.name) then
+      err "typed requirements on scope entry or exit require a scope certificate"
   for f in prog.fns do
     if f.typedPostcondition.isSome then
       let some env := kernelEnvironment | err "typed postconditions require the proof kernel environment"

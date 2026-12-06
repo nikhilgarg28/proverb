@@ -1,0 +1,19 @@
+{
+  "question": "Can the same trusted body construct both explicit and contextually typed proofs?",
+  "spec": [
+    "trust.assume.local",
+    "trust.assume.report",
+    "trust.base",
+    "mod.std.trusted",
+    "trust.no-assume",
+    "core.syntax.functions",
+    "overview.no-ub",
+    "core.sound.statement"
+  ],
+  "rfc": "0011",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/main.prvb": "logic fn calibrated(n: Nat) -> Prop { n === 12 }\ntrusted \"the board fixes the reading to its calibration value\"\nfn report(n: u32) -> (r: u32) gives(@(calibrated(r))) {\n    let explicit = assume!(calibrated(n));\n    let inferred: @(calibrated(n)) = assume!(_);\n    prove!(calibrated(n)) by inferred;\n    n\n}\nfn main() -> u32 { report(12) }\n"
+  }
+}

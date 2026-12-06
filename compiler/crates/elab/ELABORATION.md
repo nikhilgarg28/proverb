@@ -29,6 +29,7 @@ functions are declared with their bodies still to be written
 | An extern declaration | Preserve private C versus unrestricted public export linkage. Extern structs retain qualification and publication. Resolved extern aliases publish target typedefs only when unrestricted public |
 | A function, an associated function, a method | A core function. One in the root module of the first package keeps its name; any other is named by its module's path, `a::b::name`; a method by its type, `Type::name`. File-private duplicates and block-local functions have internal declaration suffixes so their identities survive removal of lexical scopes. Noncapturing block-local functions are collected before their bodies, so forward calls lower normally. A receiver is the parameter `self`, with its mode |
 | `let x = e;`, `let x;` | `var x: T;` and, with a value, the statements computing `e` into `x` |
+| Replacing an owned non-plain local | Save the right-hand side first, end the old binding, then initialize it again. An old linear value must already have been consumed, including when evaluating the right-hand side |
 | A place in value position | `copy p` if its type is `Copy`, else `move p`. A place is a local, a field, or a supported element projection |
 | A fixed array literal, including an annotated empty array, or a positive literal repetition | Array construction. A repeat evaluates the element once and needs `Copy` when the count exceeds one |
 | Indexing a local array or borrowed slice, and borrowing a half-open range of one | Core element and range places. The checker proves the bounds and any required argument disjointness. An index uses the target's unsigned width, and a computed index is saved before later argument evaluation |
@@ -159,17 +160,59 @@ Reported as P0300, the function or declaration left out:
 - an alias of an element, of a dereference or of a place an accessor
   yields; an alias with a tuple pattern (`values.alias.tuple`); a place
   taken apart through an alias; patterns in `let` other than a name and a
-  struct's fields; nested patterns, guards, a `match` on a borrow or on
-  anything but an enum;
+  struct's fields; mutable enum payload bindings and nested constructor
+  tests on several sibling fields;
 - a field of a field; a proposition about a place with a field moved out;
 - a `Drop` type's fields dropped one by one when it goes out of scope open
   (`values.open.owned`), and every other drop of a value that is not plain;
 - `let mut x;` with no value; `break` with a value; closures and `for`.
 
-A `match` by value moves the scrutinee in every arm. `values.match.move`
-moves it only in an arm whose pattern binds something by value; until that
-is done, a non-`Copy` scrutinee used after a `match` that binds nothing is
-rejected by the core.
+A value match on an enum place can inspect its tag without consuming the
+place. A nested pattern such as `Packet(Ready(_))` can borrow the field to
+read its tag and release the temporary holds before the guard. A guard can
+then replace the parent. The later candidates still test the original tags.
+Boolean, integer and character value matches can bind the captured scalar
+in a catch-all arm. A mutable binding changed by a successful guard keeps
+that value in its arm. A later arm receives a fresh binding of the captured
+scalar after a guard fails.
+
+When the first arm unconditionally binds the whole `&` or `&mut`
+scrutinee, the name is a lexical alias. Writes through it reach the
+original place, and early returns and loop exits release the hold.
+Shared whole-local holds retain the current proof model for both names.
+For a Boolean, integer or character local, later arms and guarded arms
+can also bind the borrowed place. The literal test uses the match-time
+value. A later alias reads the current contents, including writes made
+through a preceding alias before its guard failed. Both modes can bind a
+named field or an indexed element of a local. An element's index is saved
+at match entry. A shared field hold of a whole record reads the field's
+model. In a straight-line edit of an unpacked record, an exclusive hold
+takes that field's value. Release puts its latest value back into the
+same field. Multiple readers can hold one field while a writer updates a
+disjoint sibling. A Boolean branch checks the open fields separately on
+each path. Primitive comparisons in a guard read the current operand values,
+including writes to disjoint fields. Releasing an unchanged field projection
+can restore the original record model across a failed guard. Packing requires
+every field to be available on that path.
+Scalar implications in requirements, guarantees and local proofs use typed
+certificates. A failed comparison can prove a conditional guarantee when
+the implication's premise contradicts the observed result.
+Typed element models, enum branches within an open edit and ordered binds
+through temporary accessors remain open.
+
+In a returning scalar match, several dispatch paths can reach the same
+remaining source arms. The elaborator emits that suffix once, after those
+paths meet. A selected earlier arm returns directly. A skipped guard
+preserves its effects and the shared arm proves its statements at the join.
+
+An explicit shared or mutable scrutinee with nested tag-only patterns follows
+the same rule. A mutable scrutinee acquires an exclusive hold before the
+field reads. Its hold ends before the guard. For a whole-local exclusive hold, typed proof checking makes the parent
+unavailable and restores the last value of the alias on release. Nested
+reborrows restore each immediate parent in reverse order. Projected
+exclusive holds and carrying an exclusive hold around a loop remain open.
+A binding arm can consume its payload under `values.match.move`. A guarded
+move with a fallback that requires the same whole constructor still rejects.
 
 Defined extern signatures and marked types are admitted by type checking
 before elaboration. The core checker independently validates this metadata

@@ -49,7 +49,9 @@ There is no unwinding and no recoverable panic.
 
 r[overview.no-ub]
 A program accepted by the checker has no undefined behaviour, provided every
-trusted C declaration it imports states a true contract (chapter 11).
+trusted C declaration it imports states a true contract and every admitted
+source assumption is true of its captured values whenever execution reaches
+that site (chapter 11).
 
 r[overview.partial]
 Proofs are of partial correctness. A function's `gives` block holds when the

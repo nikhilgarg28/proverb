@@ -81,8 +81,10 @@ def substStmt (types : Types) (indices : Indices) : Stmt → Stmt
   | .var n t => .var n (subst types indices t)
   | .assign p v => .assign p (substRVal types indices v)
   | .caseE o as => .caseE (substOperand types indices o) (substArms types indices as)
+  | .casePlace m p as => .casePlace m p (substArms types indices as)
   | .loop n b => .loop n (substStmt types indices b)
   | .ret o gs => .ret (substOperand types indices o) gs
+  | .returnPlace p gs => .returnPlace p gs
   | .let_ n p => .let_ n (p.substMany indices)
   | .holdCall x f as ls bs => .holdCall x f (as.map (substArg types indices)) ls bs
   | .holdCallInstance x f as ls bs => .holdCallInstance x (substTarget types indices f) (as.map (substArg types indices)) ls bs

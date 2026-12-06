@@ -1,0 +1,16 @@
+{
+  "question": "Can an assumed equation for the entry value justify the same equation after mutation?",
+  "spec": [
+    "trust.assume.local"
+  ],
+  "rfc": "0011",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "logic fn calibrated(n: Nat) -> Prop { n === 12 }\ntrusted \"the sensor initially reports its calibration value\"\nfn read(mut n: u32) -> u32 {\n    let h = assume!(calibrated(n));\n    n = 13;\n    prove!(calibrated(n)) by h;\n    n\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "calibrated"
+  }
+}

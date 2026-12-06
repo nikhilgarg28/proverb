@@ -20,7 +20,7 @@ core-semantics/plain-join-reinitialize.accept.prvb: core accepts
 core-semantics/plain-join-unused.accept.prvb: core accepts
 core-semantics/typed-integer-boundaries.accept.prvb: core accepts
 core-semantics/zero-sized-layout.accept.prvb: 1 left out
-fn-accessor/accessor-chooses-field.accept.prvb: 1 left out
+fn-accessor/accessor-chooses-field.accept.prvb: core accepts
 fn-accessor/accessor-no-yield-fact.reject.prvb: 2 left out
 fn-accessor/accessor-returns-local.reject.prvb: 1 left out
 fn-accessor/accessor-write-updates-model.accept.prvb: 1 left out
@@ -95,7 +95,7 @@ name-binding/import-only-visible.accept.prvb: core accepts
 name-binding/interface-declared-members.accept.prvb: core accepts
 name-binding/interface-inherited.accept.prvb: core accepts
 name-binding/let-initializer-outer.accept.prvb: core accepts
-name-binding/local-pattern.accept.prvb: 2 left out
+name-binding/local-pattern.accept.prvb: 1 left out
 name-binding/logical-index-namespace.accept.prvb: core accepts
 name-binding/module-and-member.accept.prvb: core accepts
 name-binding/module-value-coexist.accept.prvb: core accepts
@@ -158,11 +158,11 @@ type-numeric/logical-division.accept.prvb: 2 left out
 type-numeric/logical-division.reject.prvb: 1 left out
 type-numeric/logical-result.accept.prvb: 1 left out
 type-numeric/logical-witness-field.accept.prvb: 2 left out
-type-numeric/match-replace.accept.prvb: 1 left out
+type-numeric/match-replace.accept.prvb: core accepts
 type-numeric/match-replace.reject.prvb: 1 left out
 type-numeric/native-byte-roundtrip.accept.prvb: 1 left out
 type-numeric/no-saturating-shift.accept.prvb: 1 left out
-type-numeric/optional-bound.accept.prvb: 1 left out
+type-numeric/optional-bound.accept.prvb: 3 left out
 type-numeric/permission-field.accept.prvb: 2 left out
 type-numeric/permission-field.reject.prvb: 2 left out
 type-numeric/pointer-identity.accept.prvb: 1 left out
@@ -210,7 +210,7 @@ types-param/linear-in-unmarked-param.reject.prvb: 1 left out
 types-param/param-used-twice.reject.prvb: 1 left out
 types-primitive/number-fixed-by-use.accept.prvb: core accepts
 types-primitive/unfixed-number-is-i32.accept.prvb: 1 left out
-values-alias/alias-as-accessor-result.accept.prvb: 3 left out
+values-alias/alias-as-accessor-result.accept.prvb: 2 left out
 values-alias/alias-index-frozen.accept.prvb: core accepts
 values-alias/alias-left-moved-out.reject.prvb: P0309
 values-alias/alias-read-keeps-root-readable.accept.prvb: 1 left out
@@ -223,7 +223,7 @@ values-alias/alias-shared-moved-out.reject.prvb: P0308
 values-alias/alias-shared-root-changed.reject.prvb: P0307
 values-alias/alias-slice.accept.prvb: 1 left out
 values-alias/alias-twice.reject.prvb: P0307
-values-drop/drop-wraps-linear.accept.prvb: 2 left out
+values-drop/drop-wraps-linear.accept.prvb: 1 left out
 values-element/assign-element.accept.prvb: core accepts
 values-element/assign-linear-element.reject.prvb: 1 left out
 values-element/fact-about-old-version-kept.accept.prvb: 1 left out

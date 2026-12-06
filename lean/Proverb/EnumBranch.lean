@@ -19,12 +19,23 @@ structure Branch where
 def Branch.values (branch : Branch) : List Term :=
   (List.range branch.names.length).map fun index => .bound (branch.names.length - index)
 
+/-- A borrowed match observes the model at dispatch. The symbolic read adds no runtime copy. -/
+def observation : Stmt → Option (Operand × Arms × Option CaseAccess)
+  | .caseE o arms => some (o, arms, none)
+  | .casePlace access p arms => some (.copy p, arms, some access)
+  | _ => none
+
+def branchOperand (subject : Stmt) (observed : Operand) (names : List String) : Operand :=
+  match subject with
+  | .casePlace .moveBound place _ => if names.isEmpty then observed else .move place
+  | _ => observed
+
 private def entries : Arms → List (String × List String × Stmt)
   | .nil => []
   | .cons tag names body rest => (tag,names,body) :: entries rest
 
 def derive (p : Program) (models : RuntimeModel.Models) (ty : Ty) (value : Term)
-    (arms : Arms) : Except String (List Branch) := do
+    (arms : Arms) (access : Option CaseAccess := none) : Except String (List Branch) := do
   let (shape,variants) ← RuntimeModel.enumModel p models ty
   let arms := entries arms
   unless arms.length == shape.variants.length &&
@@ -33,7 +44,11 @@ def derive (p : Program) (models : RuntimeModel.Models) (ty : Ty) (value : Term)
   (shape.variants.zip variants).mapM fun ((tag,types),fields) => do
     let some (_,names,body) := arms.find? (·.1 == tag) |
       throw "enum proof branch: missing declared variant"
-    unless names.length == fields.length && names.eraseDups.length == names.length do
+    let arityOK := match access with
+      | some (.borrow _) => names.isEmpty
+      | some .moveBound | some .shareBound => names.isEmpty || names.length == fields.length
+      | none => names.length == fields.length
+    unless arityOK && names.eraseDups.length == names.length do
       throw "enum proof branch: payload bindings must match the declared fields"
     let count := fields.length
     let domains := fields.zipIdx.map fun (field,index) => RuntimeModel.shift index field

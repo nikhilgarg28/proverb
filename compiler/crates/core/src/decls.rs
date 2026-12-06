@@ -74,6 +74,8 @@ pub struct Sig {
     pub gives: Vec<(Name, G<TyId>)>,
     pub gives_p: Vec<G<TermId>>,
     pub typed_postcondition: bool,
+    pub requires_certificate: bool,
+    pub checks_requirements: bool,
     /// for each of `gives_p`, whether it mentions a `final` value
     pub gives_p_final: Vec<bool>,
     /// whether a runtime parameter has a permission type
@@ -376,6 +378,11 @@ impl<'p> Decls<'p> {
                         .collect(),
                     gives_p_final: f.gives_p.iter().map(has_final).collect(),
                     typed_postcondition: f.typed_postcondition.is_some(),
+                    requires_certificate: f
+                        .typed_postcondition
+                        .as_ref()
+                        .is_some_and(|p| p.requirement.is_some()),
+                    checks_requirements: f.typed_postcondition.is_some() && f.body.is_some(),
                     lresults: f.lresults.iter().map(|x| names.intern(x)).collect(),
                     ret_mode: f.ret_mode,
                     internal: f.linkage == Linkage::Internal,

@@ -29,6 +29,8 @@ fn operand_effects(n: Node<'_>) -> bool {
 }
 
 type R<T> = Result<T, Box<Diagnostic>>;
+mod match_arms;
+mod match_enum;
 mod proof_exports;
 mod proof_sites;
 pub(crate) use proof_sites::Markers as SourceMarkers;
@@ -36,8 +38,30 @@ pub(crate) use proof_sites::Markers as SourceMarkers;
 /// Erased source statements are checked at the boundary where runtime lowering
 /// encountered them. This map is private compiler data, not core evidence.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) enum PatternNames {
+    Cases(Vec<(String, u32)>),
+    ScalarEquality(Vec<u32>),
+    NestedCases {
+        payload: String,
+        names: Vec<(String, u32)>,
+    },
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CallWitnesses {
+    pub arguments: Vec<u32>,
+    pub written_requirement: bool,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ProofEvent {
+    MatchNames(PatternNames),
     Statement(u32),
+    CaptureArgument(u32),
+    CallProofs {
+        call: Box<RVal>,
+        proofs: CallWitnesses,
+    },
     Export {
         statement: u32,
         value: u32,
@@ -72,6 +96,8 @@ pub(crate) struct ProofSites {
         proverb_core::typed_postcondition::control::Boundary,
         ProofEvent,
     )>,
+    pub captures: std::collections::BTreeSet<u32>,
+    pub match_names: BTreeMap<Vec<usize>, PatternNames>,
     pub locals: HashMap<u32, String>,
     pub origins: Vec<(std::ops::Range<usize>, Span)>,
 }
@@ -79,6 +105,7 @@ pub(crate) struct ProofSites {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct LoweredFunction {
     pub definition: FnDecl,
+    pub uses_never: bool,
     pub literals: Vec<proverb_core::StaticDecl>,
     pub proofs: ProofSites,
     pub source_scopes: Option<SourceMarkers>,
@@ -131,6 +158,7 @@ fn reject_unvisited_proofs(
 
 /// What is needed to turn a type into the core's.
 pub(crate) struct Types<'a> {
+    pub never_type_used: &'a std::sync::OnceLock<()>,
     pub sigs: &'a Sigs,
     pub names: &'a Names,
     pub local: Option<&'a proverb_types::ty::Interner>,
@@ -234,7 +262,10 @@ impl Types<'_> {
             Kind::Char => Some(CTy::Char),
             Kind::Float(w) => Some(CTy::Float(u32::from(w))),
             Kind::Tuple(l) if self.list_empty(l) => Some(CTy::Unit),
-            Kind::Never => Some(CTy::Unit),
+            Kind::Never => {
+                self.never_type_used.get_or_init(|| ());
+                Some(CTy::Named(crate::NEVER_ENUM.into()))
+            }
             Kind::Param(i) => self
                 .parameters
                 .get(i as usize)
@@ -295,11 +326,18 @@ impl Types<'_> {
     }
     /// Whether a value of the type is used by value any number of times.
     fn copy(&self, t: Ty) -> bool {
+        self.copy_with(t, &|i| {
+            self.parameters.get(i as usize).is_some_and(|p| p.copy)
+        })
+    }
+
+    /// Evaluate Copy for a declaration type in its own parameter environment.
+    fn copy_with(&self, t: Ty, parameter: &impl Fn(u32) -> bool) -> bool {
         match self.kind(t) {
             Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Never => true,
             Kind::Tuple(l) => self.list_empty(l),
-            Kind::Array(elem, _) => self.copy(elem),
-            Kind::Param(i) => self.parameters.get(i as usize).is_some_and(|p| p.copy),
+            Kind::Array(elem, _) => self.copy_with(elem, parameter),
+            Kind::Param(i) => parameter(i),
             Kind::Associated(id, token, _) => self
                 .sigs
                 .traits
@@ -313,7 +351,7 @@ impl Types<'_> {
                         .list(l)
                         .into_iter()
                         .zip(&adt.generics)
-                        .all(|(t, p)| !p.copy || self.copy(t))
+                        .all(|(t, p)| !p.copy || self.copy_with(t, parameter))
             }
             _ => false,
         }
@@ -354,6 +392,9 @@ struct Lw<'a> {
     loops: Vec<(String, usize)>,
     /// the core name of each local, by its declaring token
     names: HashMap<u32, String>,
+    /// Arm-local copies and shared holds introduced when their guard is reached.
+    guard_bindings: HashMap<u32, Vec<match_arms::GuardBinding>>,
+    borrowed_arms: HashMap<u32, match_arms::ArmBorrow<'a>>,
     taken: FastSet<String>,
     next: u32,
     /// each local declared with no value: whether it has one yet, on the
@@ -379,12 +420,12 @@ struct Lw<'a> {
     /// Root-block proof statements selected for checked certificate generation.
     logical_rewrites: FastSet<u32>,
     proof_markers: proof_sites::Markers,
+    captured_arguments: std::collections::BTreeSet<u32>,
+    pending_call_proofs: Option<(u32, CallWitnesses)>,
     proof_scopes: Vec<u32>,
     proof_loops: Vec<u32>,
     proof_root: Option<u32>,
     typed_proofs: bool,
-    /// Loop replay uses a persistent source context and explicit enum arm entries.
-    loop_proofs: bool,
     proof_origins: Vec<(std::ops::Range<usize>, Span)>,
     discard_evidence: HashMap<Ty, bool>,
 }
@@ -410,6 +451,7 @@ struct Alias {
     at: Span,
     lifetime: Option<LifetimeScope>,
     temporary: bool,
+    guard_binding: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -529,6 +571,7 @@ fn is_expr_kind(k: K) -> bool {
                 | K::TupleType
                 | K::FnType
                 | K::ClosureType
+                | K::NeverType
                 | K::ArrowType
                 | K::QualifiedType
         )
@@ -586,12 +629,6 @@ pub(crate) fn function(
     let file = world.file(f.file);
     let tree = &file.parsed.tree;
     let decl = tree.node(f.node);
-    fn contains_loop(node: Node<'_>) -> bool {
-        matches!(node.kind(), K::LoopExpr | K::WhileExpr | K::ForExpr)
-            || (node.kind() != K::FnItem
-                && node.children().filter(|n| !n.is_token()).any(contains_loop))
-    }
-    let loop_proofs = typed_contract && decl.child(K::Block).is_some_and(contains_loop);
     let extended;
     let parameters = if f.logical_results.is_empty() {
         &f.generics
@@ -599,7 +636,9 @@ pub(crate) fn function(
         extended = [f.generics.as_slice(), &f.logical_results].concat();
         &extended
     };
+    let never_type_used = std::sync::OnceLock::new();
     let tys = Types {
+        never_type_used: &never_type_used,
         sigs: &checked.sigs,
         names,
         local: Some(&body.local),
@@ -666,6 +705,8 @@ pub(crate) fn function(
         scopes: vec![Vec::new()],
         loops: Vec::new(),
         names: HashMap::default(),
+        guard_bindings: HashMap::default(),
+        borrowed_arms: HashMap::default(),
         taken: crate::logical_parameters(&f.generics).into_iter().collect(),
         next: 0,
         deferred: HashMap::default(),
@@ -717,8 +758,9 @@ pub(crate) fn function(
         proof_loops: vec![],
         proof_root: decl.child(K::Block).map(|n| n.index()),
         typed_proofs: typed_contract,
-        loop_proofs,
         proof_markers: proof_sites::Markers::default(),
+        captured_arguments: Default::default(),
+        pending_call_proofs: None,
         proof_origins: Vec::new(),
         discard_evidence: HashMap::default(),
     };
@@ -739,7 +781,14 @@ pub(crate) fn function(
         Mode::Shr => proverb_core::Mode::Shr,
         Mode::Mut => proverb_core::Mode::Mut,
     };
-    if let (Some((mode, tok)), Some(ty)) = (f.receiver, f.self_ty) {
+    if let (Some((mode, tok)), Some(ty)) = (f.receiver, f.written_receiver.or(f.self_ty)) {
+        if f.written_receiver.is_some() && Some(ty) != f.self_ty {
+            return Err(ny(
+                tree.node(tok).span(),
+                "this receiver",
+                "checking the Deref target of an explicitly typed receiver",
+            ));
+        }
         let span = tree.node(tok).span();
         let ty = lw.core_ty(ty, span)?;
         let name = lw.declare(tok, "self");
@@ -754,7 +803,12 @@ pub(crate) fn function(
             ty,
         });
     }
+    let erase_proofs =
+        typed_contract && crate::has_proof_inputs(f) && decl.child(K::Block).is_some();
     for p in &f.params {
+        if erase_proofs && p.proof_type.is_some() {
+            continue;
+        }
         let ty = lw.core_ty(p.ty, p.span)?;
         let name = lw.declare(p.decl, &p.name);
         match p.mode {
@@ -771,18 +825,34 @@ pub(crate) fn function(
     let ret_span = f.ret_span.unwrap_or(f.name_span);
     let ret = lw.core_ty(f.ret, ret_span)?;
     let intrinsic = names.lifetime_bindings.get(&id).copied();
-    if f.ret_mode != Mode::Val && !intrinsic.is_some_and(|i| i.lifetime_accessor().is_some()) {
-        return Err(ny(
-            ret_span,
-            "returned by a mode",
-            "an accessor, a function that returns by `&` or `&mut`",
-        ));
-    }
+    let projected =
+        if f.ret_mode != Mode::Val && !intrinsic.is_some_and(|i| i.lifetime_accessor().is_some()) {
+            let unsupported = || {
+                ny(
+                    ret_span,
+                    "returned by a mode",
+                    "an accessor, a function that returns by `&` or `&mut`",
+                )
+            };
+            if !Lw::shared_projection_signature(f)
+                || typed_contract
+                || decl.child(K::Gives).is_some()
+                || matches!(ret, CTy::Slice(_) | CTy::Str)
+            {
+                return Err(unsupported());
+            }
+            let block = decl.child(K::Block).ok_or_else(unsupported)?;
+            Some(lw.shared_projection_body(block, ret_span)?)
+        } else {
+            None
+        };
     // what the function needs and gives, as propositions over its
     // parameters and its result
     let mut needs_p = Vec::new();
     let mut gives_p = Vec::new();
-    if let Some(n) = decl.child(K::Needs) {
+    if let Some(n) = decl.child(K::Needs)
+        && !typed_contract
+    {
         lw.contract(n, &mut needs_p)?;
     }
     if let Some(g) = decl.child(K::Gives)
@@ -798,20 +868,24 @@ pub(crate) fn function(
         .and_then(|note| note.child(K::Str))
         .and_then(|reason| proverb_syntax::lex::string_value(reason.text(&file.text)));
     if trusted.is_some() != intrinsic.is_some() {
-        let unsupported = if resolved.files[f.file.0 as usize]
+        let unsupported = if trusted.is_none() {
+            "a runtime binding without its required trust declaration"
+        } else if resolved.files[f.file.0 as usize]
             .trusted_c_imports
             .contains(&f.node)
         {
             "a trusted C import without a validated runtime binding"
         } else {
-            "a standard declaration without a validated runtime binding"
+            "a trusted declaration without a validated runtime binding"
         };
         return Err(ny(f.name_span, "trusted declaration", unsupported));
     }
     if block.is_none() && f.trait_owner.is_none() && trusted.is_none() {
         return Err(ny(f.name_span, "no body", "a function with no body"));
     }
-    if let Some(block) = block {
+    if let Some(projection) = projected {
+        lw.emit(projection);
+    } else if let Some(block) = block {
         let unit = matches!(ret, CTy::Unit);
         let value = if lw.proof_root.is_some() {
             lw.block_return(block)?;
@@ -825,6 +899,13 @@ pub(crate) fn function(
             lw.emit(Stmt::Ret(v, Vec::new()));
         }
     }
+    if lw.pending_call_proofs.is_some() {
+        return Err(ny(
+            decl.span(),
+            "here",
+            "an explicit proof without its runtime call",
+        ));
+    }
     let stmts = lw.blocks.pop().unwrap_or_default();
     if let Some(node) = lw
         .logical_rewrites
@@ -837,6 +918,7 @@ pub(crate) fn function(
             "a proof statement in unreachable source",
         ));
     }
+    let mut match_names = BTreeMap::new();
     let (stripped_body, events, source_scopes) = if typed_contract {
         let stripped = lw
             .proof_markers
@@ -845,9 +927,22 @@ pub(crate) fn function(
         let mut events = Vec::new();
         let stripped_body = Stmt::Block(stripped.code);
         for site in stripped.sites {
-            let boundary = proof_sites::boundary(&stripped_body, site.path)
+            if let ProofEvent::CaptureArgument(node) = site.event
+                && !lw.captured_arguments.contains(&node)
+            {
+                continue;
+            }
+            let call = match &site.event {
+                ProofEvent::CallProofs { call, .. } => Some(call.as_ref()),
+                _ => None,
+            };
+            let boundary = proof_sites::boundary(&stripped_body, site.path, call)
                 .map_err(|message| Box::new(crate::codes::core_rejected(decl.span(), &message)))?;
-            events.push((boundary, site.event));
+            if let ProofEvent::MatchNames(names) = site.event {
+                match_names.insert(boundary.path, names);
+            } else {
+                events.push((boundary, site.event));
+            }
         }
         for (range, _) in &mut lw.proof_origins {
             *range = stripped.root_offsets[range.start]..stripped.root_offsets[range.end];
@@ -893,6 +988,8 @@ pub(crate) fn function(
     } else {
         ProofSites {
             events,
+            captures: lw.captured_arguments,
+            match_names,
             locals: lw.names,
             origins: lw.proof_origins,
         }
@@ -900,6 +997,7 @@ pub(crate) fn function(
     let mut literals = lw.text_literals.into_iter().collect::<Vec<_>>();
     literals.sort_unstable_by_key(|(node, _)| *node);
     Ok(LoweredFunction {
+        uses_never: never_type_used.get().is_some(),
         definition,
         proofs,
         literals: literals.into_iter().map(|(_, literal)| literal).collect(),
@@ -1166,6 +1264,13 @@ impl<'a> Lw<'a> {
                 continue;
             }
             if a.mode == Mode::Mut || kind == Use::Change {
+                if a.guard_binding {
+                    return Err(ny(
+                        at,
+                        "the payload is needed if this guard fails",
+                        "changing or moving a non-Copy payload in a match guard",
+                    ));
+                }
                 let used = &self.text[at.start as usize..at.end as usize];
                 return Err(Box::new(crate::codes::overlaps_alias(
                     used,
@@ -1209,6 +1314,11 @@ impl<'a> Lw<'a> {
             return Err(ny(pat.span(), "here", "an alias with a pattern"));
         }
         let inner = first_expr(init).ok_or_else(|| ny(init.span(), "here", "this alias"))?;
+        if self.ordinary_projection(inner) && init.child(K::Mut).is_none() {
+            let name = name_tok.text(self.text);
+            let core = self.declare(name_tok.index(), name);
+            return self.hold_projection(inner, core, name.to_owned());
+        }
         if let Some((_, result_mode)) = self.reference_accessor(inner) {
             let requested = if init.child(K::Mut).is_some() {
                 Mode::Mut
@@ -1238,12 +1348,24 @@ impl<'a> Lw<'a> {
                 "an alias of an element, of a dereference or of a place an accessor yields",
             ));
         }
+        let place = self.place(inner)?;
+        let core = self.declare(name_tok.index(), name_tok.text(self.text));
+        self.hold_source_place(name_tok, init, inner, place, core)
+    }
+
+    fn hold_source_place(
+        &mut self,
+        name_tok: Node<'a>,
+        init: Node<'a>,
+        inner: Node<'a>,
+        place: Place,
+        core: String,
+    ) -> R<()> {
         let mode = if init.child(K::Mut).is_some() {
             Mode::Mut
         } else {
             Mode::Shr
         };
-        let place = self.place(inner)?;
         if let Some(parent) = self.aliases.iter_mut().find(|a| a.core == root(&place)) {
             parent.temporary = false;
         }
@@ -1292,23 +1414,210 @@ impl<'a> Lw<'a> {
                 ));
             }
         }
-        let core = self.declare(name_tok.index(), name_tok.text(self.text));
+        self.emit_place_hold(
+            core,
+            place,
+            mode,
+            name_tok.text(self.text),
+            inner,
+            init.span(),
+        );
+        Ok(())
+    }
+
+    fn emit_place_hold(
+        &mut self,
+        core: String,
+        place: Place,
+        mode: Mode,
+        name: &str,
+        origin: Node<'a>,
+        at: Span,
+    ) {
         let core_mode = match mode {
             Mode::Mut => proverb_core::Mode::Mut,
             _ => proverb_core::Mode::Shr,
         };
         self.emit(Stmt::Hold(core.clone(), core_mode, place.clone()));
-        let shown = self.text[inner.span().start as usize..inner.span().end as usize].to_string();
         self.aliases.push(Alias {
             core,
             place,
             mode,
             depth: self.scopes.len(),
-            name: name_tok.text(self.text).to_string(),
-            shown,
-            at: init.span(),
+            name: name.to_owned(),
+            shown: origin.text(self.text).to_owned(),
+            at,
             lifetime: None,
             temporary: false,
+            guard_binding: false,
+        });
+    }
+
+    fn shared_projection_signature(f: &FnSig) -> bool {
+        if f.ret_mode != Mode::Shr || !f.generics.is_empty() || f.trait_owner.is_some() {
+            return false;
+        }
+        let modes = f
+            .receiver
+            .map(|(mode, _)| mode)
+            .into_iter()
+            .chain(f.params.iter().map(|p| p.mode));
+        modes.clone().all(|m| m != Mode::Mut) && modes.filter(|m| *m == Mode::Shr).count() == 1
+    }
+
+    fn shared_projection_body(&mut self, expr: Node<'a>, at: Span) -> R<Stmt> {
+        let unsupported = || {
+            ny(
+                at,
+                "returned by a mode",
+                "an accessor, a function that returns by `&` or `&mut`",
+            )
+        };
+        match expr.kind() {
+            K::Block => {
+                let mut statements = expr.children().filter(|n| !n.is_token());
+                let stmt = statements
+                    .next()
+                    .filter(|s| s.kind() == K::ExprStmt)
+                    .ok_or_else(unsupported)?;
+                let value = first_expr(stmt).ok_or_else(unsupported)?;
+                if statements.next().is_some()
+                    || (stmt.child(K::Semi).is_some() && value.kind() != K::ReturnExpr)
+                {
+                    return Err(unsupported());
+                }
+                self.shared_projection_body(value, at)
+            }
+            K::RefExpr | K::ParenExpr | K::ReturnExpr => {
+                self.shared_projection_body(first_expr(expr).ok_or_else(unsupported)?, at)
+            }
+            K::IfExpr => {
+                let (test, yes, Some(no)) = expr.conditional_parts().ok_or_else(unsupported)?
+                else {
+                    return Err(unsupported());
+                };
+                if !matches!(test.kind(), K::PathExpr | K::Lit) {
+                    return Err(unsupported());
+                }
+                Ok(Stmt::Ite(
+                    self.operand(test)?,
+                    Box::new(self.shared_projection_body(yes, at)?),
+                    Box::new(self.shared_projection_body(no, at)?),
+                ))
+            }
+            K::IndexExpr => {
+                let parts = exprs(expr);
+                let [base, index] = parts.as_slice() else {
+                    return Err(unsupported());
+                };
+                if base.kind() != K::PathExpr
+                    || !matches!(
+                        self.tys.kind(self.ty_of(*base)?),
+                        Kind::Array(..) | Kind::Slice(_)
+                    )
+                    || !matches!(index.kind(), K::PathExpr | K::Lit)
+                {
+                    return Err(unsupported());
+                }
+                let Place::Loc(parent) = self.place(*base)? else {
+                    return Err(unsupported());
+                };
+                if !self.shared.contains(&parent)
+                    || !matches!(
+                        self.core_ty(self.ty_of(*index)?, index.span())?,
+                        CTy::TargetInt(_, false)
+                    )
+                {
+                    return Err(unsupported());
+                }
+                // Returning ends the frame. The address captures this index
+                // immediately, before the caller can change it.
+                let ix = match self.operand(*index)? {
+                    Operand::Copy(Place::Loc(name)) => Ix::Loc(name),
+                    Operand::TargetInteger(_, false, value) => {
+                        Ix::Lit(value.parse().map_err(|_| unsupported())?)
+                    }
+                    _ => return Err(unsupported()),
+                };
+                Ok(Stmt::ReturnPlace(
+                    Place::Elem(Root::Loc(parent), ix),
+                    vec![],
+                ))
+            }
+            K::PathExpr | K::FieldExpr => {
+                if expr.kind() == K::FieldExpr
+                    && !first_expr(expr).is_some_and(|e| e.kind() == K::PathExpr)
+                {
+                    return Err(unsupported());
+                }
+                let place = self.place(expr)?;
+                if !matches!(&place, Place::Loc(x) | Place::Field(x, _) if self.shared.contains(x))
+                {
+                    return Err(unsupported());
+                }
+                Ok(Stmt::ReturnPlace(place, vec![]))
+            }
+            _ => Err(unsupported()),
+        }
+    }
+
+    fn ordinary_projection(&self, e: Node<'_>) -> bool {
+        self.body.calls.get(&e.index()).is_some_and(|call| {
+            let signature = &self.checked.sigs.fns[call.function.0 as usize];
+            Self::shared_projection_signature(signature)
+                && self
+                    .resolved
+                    .world
+                    .file(signature.file)
+                    .parsed
+                    .tree
+                    .node(signature.node)
+                    .child(K::Block)
+                    .is_some()
+                && !self
+                    .tys
+                    .names
+                    .lifetime_bindings
+                    .contains_key(&call.function)
+        })
+    }
+
+    fn hold_projection(&mut self, expression: Node<'a>, core: String, name: String) -> R<()> {
+        let called = if expression.kind() == K::MethodCall {
+            self.method_call(expression)?
+        } else {
+            self.call(expression)?
+        };
+        let RVal::Call(target, args, perms, gives) = called else {
+            return Err(ny(
+                expression.span(),
+                "here",
+                "a shared accessor requiring generic dispatch",
+            ));
+        };
+        let Some(parent) = args.iter().find_map(|a| match a {
+            Arg::Shr(p) => Some(p),
+            _ => None,
+        }) else {
+            return Err(ny(
+                expression.span(),
+                "here",
+                "a shared accessor without its borrowed parent",
+            ));
+        };
+        let place = parent.clone();
+        self.emit(Stmt::HoldCall(core.clone(), target, args, perms, gives));
+        self.aliases.push(Alias {
+            core,
+            place,
+            mode: Mode::Shr,
+            depth: self.scopes.len(),
+            name,
+            shown: expression.text(self.text).to_owned(),
+            at: expression.span(),
+            lifetime: None,
+            temporary: false,
+            guard_binding: false,
         });
         Ok(())
     }
@@ -1375,6 +1684,7 @@ impl<'a> Lw<'a> {
             at: expression.span(),
             lifetime: None,
             temporary: false,
+            guard_binding: false,
         });
         Ok(())
     }
@@ -1449,6 +1759,7 @@ impl<'a> Lw<'a> {
                 at: statement.span(),
                 lifetime: None,
                 temporary: false,
+                guard_binding: false,
             });
             held = Place::Loc(parent);
         }
@@ -1492,6 +1803,7 @@ impl<'a> Lw<'a> {
                 exit,
             }),
             temporary: false,
+            guard_binding: false,
         });
         Ok(())
     }
@@ -1736,6 +2048,15 @@ impl<'a> Lw<'a> {
                 )),
             },
             K::Lit if e.child(K::Str).is_some() => self.text_place(e.child(K::Str).unwrap()),
+            K::CallExpr | K::MethodCall if self.ordinary_projection(e) => {
+                let temporary = self.fresh_name();
+                self.hold_projection(e, temporary.clone(), e.text(self.text).to_owned())?;
+                self.aliases
+                    .last_mut()
+                    .expect("just bound the accessor")
+                    .temporary = true;
+                Ok(Place::Loc(temporary))
+            }
             K::MethodCall if self.reference_accessor(e).is_some() => {
                 let temporary = self.fresh_name();
                 self.hold_reference_accessor(e, temporary.clone(), e.text(self.text).to_owned())?;
@@ -1751,16 +2072,43 @@ impl<'a> Lw<'a> {
                     .skip_while(|c| c.kind() != K::Dot)
                     .find(|c| c.kind() == K::Ident)
                     .ok_or_else(|| ny(e.span(), "here", "a field of a tuple"))?;
-                match self.place(base)? {
-                    Place::Loc(x) => Ok(Place::Field(x, field.text(self.text).to_string())),
-                    _ => Err(ny(e.span(), "a field of a field", "a field of a field")),
-                }
+                let root = self.projection_root(base, || {
+                    ny(e.span(), "a field of a field", "a field of a field")
+                })?;
+                Ok(Place::Field(root, field.text(self.text).to_owned()))
             }
             _ => Err(ny(
                 e.span(),
                 "not a place",
                 "a borrow of a value that is not a place",
             )),
+        }
+    }
+
+    /// Core field and element projections start at a local. Reborrow an
+    /// intermediate part of an already shared place at its original address.
+    fn projection_root(
+        &mut self,
+        base: Node<'a>,
+        unsupported: impl FnOnce() -> Box<Diagnostic>,
+    ) -> R<String> {
+        let place = self.place(base)?;
+        match place {
+            Place::Loc(root) => Ok(root),
+            Place::Field(..) | Place::Elem(..) if self.held_by_shared(&place).is_some() => {
+                self.check_use(&place, Use::Read, base.span())?;
+                let alias = self.fresh_name();
+                self.emit_place_hold(
+                    alias.clone(),
+                    place,
+                    Mode::Shr,
+                    base.text(self.text),
+                    base,
+                    base.span(),
+                );
+                Ok(alias)
+            }
+            _ => Err(unsupported()),
         }
     }
 
@@ -1792,13 +2140,9 @@ impl<'a> Lw<'a> {
         ) {
             return Err(ny(base.span(), "here", "indexing through an accessor"));
         }
-        let Place::Loc(name) = self.place(*base)? else {
-            return Err(ny(
-                base.span(),
-                "here",
-                "indexing a place other than a local",
-            ));
-        };
+        let name = self.projection_root(*base, || {
+            ny(base.span(), "here", "indexing a place other than a local")
+        })?;
         if index.kind() != K::RangeExpr {
             return Ok(Place::Elem(Root::Loc(name), self.index_value(*index)?));
         }
@@ -1834,7 +2178,9 @@ impl<'a> Lw<'a> {
         match e.kind() {
             K::ParenExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
             K::PathExpr => self.local_of(e).is_some(),
-            K::MethodCall => self.reference_accessor(e).is_some(),
+            K::CallExpr | K::MethodCall => {
+                self.reference_accessor(e).is_some() || self.ordinary_projection(e)
+            }
             K::FieldExpr | K::IndexExpr => first_expr(e).is_some_and(|b| self.is_place(b)),
             K::Lit => e.child(K::Str).is_some_and(|t| {
                 let text = t.text(self.text);
@@ -1936,35 +2282,7 @@ impl<'a> Lw<'a> {
                 let Kind::Int(t) = self.tys.kind(self.ty_of(e)?) else {
                     return Err(ny(e.span(), "here", "this integer type"));
                 };
-                let text: String = tok.text(self.text).chars().filter(|c| *c != '_').collect();
-                let digits = text.trim_end_matches(t.name());
-                let (radix, digits) = if let Some(d) = digits.strip_prefix("0x") {
-                    (16, d)
-                } else if let Some(d) = digits.strip_prefix("0o") {
-                    (8, d)
-                } else if let Some(d) = digits.strip_prefix("0b") {
-                    (2, d)
-                } else {
-                    (10, digits)
-                };
-                let n = u128::from_str_radix(digits, radix)
-                    .map_err(|_| ny(e.span(), "here", "this integer literal"))?;
-                if t == IntTy::U32 {
-                    Ok(Operand::Nat(n.try_into().map_err(|_| {
-                        ny(e.span(), "here", "this integer literal")
-                    })?))
-                } else {
-                    let constructor = if matches!(t, IntTy::Usize | IntTy::Isize) {
-                        Operand::TargetInteger
-                    } else {
-                        Operand::Integer
-                    };
-                    Ok(constructor(
-                        t.bits(self.checked.sigs.target),
-                        t.signed(),
-                        n.to_string(),
-                    ))
-                }
+                self.integer_literal_operand(tok, t, false)
             }
             _ => Err(ny(
                 e.span(),
@@ -1994,7 +2312,7 @@ impl<'a> Lw<'a> {
             }
             _ => {
                 let r = self.rval(e)?;
-                self.emit(Stmt::Assign(dst, r));
+                self.emit_assignment(e, dst, r)?;
                 Ok(())
             }
         }
@@ -2026,6 +2344,9 @@ impl<'a> Lw<'a> {
                     }
                     _ => Err(ny(e.span(), "here", "bitwise negation of a non-integer")),
                 }
+            }
+            K::CallExpr | K::MethodCall if self.ordinary_projection(e) => {
+                Ok(RVal::Use(self.operand(e)?))
             }
             K::CallExpr => self.call(e),
             K::CastExpr => {
@@ -2149,6 +2470,41 @@ impl<'a> Lw<'a> {
             raw.to_string(),
         );
         Ok(RVal::Unary(proverb_core::UnaryOp::FloatFromBits, operand))
+    }
+
+    fn integer_literal_operand(&self, tok: Node<'_>, t: IntTy, negative: bool) -> R<Operand> {
+        let text: String = tok.text(self.text).chars().filter(|c| *c != '_').collect();
+        let digits = text.trim_end_matches(t.name());
+        let (radix, digits) = if let Some(d) = digits.strip_prefix("0x") {
+            (16, d)
+        } else if let Some(d) = digits.strip_prefix("0o") {
+            (8, d)
+        } else if let Some(d) = digits.strip_prefix("0b") {
+            (2, d)
+        } else {
+            (10, digits)
+        };
+        let n = u128::from_str_radix(digits, radix)
+            .map_err(|_| ny(tok.span(), "here", "this integer literal"))?;
+
+        if t == IntTy::U32 {
+            let value =
+                u32::try_from(n).map_err(|_| ny(tok.span(), "out of range", "this u32 literal"))?;
+            if negative {
+                return Err(ny(
+                    tok.span(),
+                    "unsigned type",
+                    "this negative integer literal",
+                ));
+            }
+            return Ok(Operand::Nat(u64::from(value)));
+        }
+        let value = if negative && n != 0 {
+            format!("-{n}")
+        } else {
+            n.to_string()
+        };
+        Ok(self.integer_operand(t, value))
     }
 
     fn integer_operand(&self, ty: IntTy, value: String) -> Operand {
@@ -2306,14 +2662,91 @@ impl<'a> Lw<'a> {
         })
     }
 
-    fn args(&mut self, call: Node<'a>, modes: &[Mode]) -> R<Vec<Arg>> {
-        let args: Vec<Node<'a>> = call.child(K::Args).map(exprs).unwrap_or_default();
-        let mut out = Vec::new();
-        for (i, a) in args.into_iter().enumerate() {
-            let mode = modes.get(i).copied().unwrap_or(Mode::Val);
-            out.push(self.arg(a, mode)?);
+    fn args(&mut self, call: Node<'a>, f: &FnSig) -> R<Vec<Arg>> {
+        let written = call.child(K::Args).map(exprs).unwrap_or_default();
+        let has_proofs = crate::has_proof_inputs(f);
+        if has_proofs && written.len() != f.params.len() {
+            return Err(ny(call.span(), "called here", "this proof argument list"));
         }
-        Ok(out)
+        let mut formals = f
+            .receiver
+            .iter()
+            .map(|(mode, _)| (*mode, None))
+            .chain(f.params.iter().map(|p| (p.mode, p.proof_type)));
+        let mut runtime = Vec::with_capacity(written.len());
+        let mut proofs = Vec::new();
+        let mut explicit = false;
+        let mut pending_captures = Vec::new();
+        let last_runtime = has_proofs
+            .then(|| f.params.iter().rposition(|p| p.proof_type.is_none()))
+            .flatten();
+        for (position, argument) in written.into_iter().enumerate() {
+            let (mode, proof) = formals.next().unwrap_or((Mode::Val, None));
+            if has_proofs && proof.is_some() {
+                proofs.push(argument.index());
+                if argument.kind() != K::Hole {
+                    explicit = true;
+                    if last_runtime.is_some_and(|last| position < last) {
+                        // Keep this boundary only if a later argument actually
+                        // emits code. Other witnesses use the call-site context.
+                        pending_captures.push(argument.index());
+                        self.proof_event(
+                            ProofEvent::CaptureArgument(argument.index()),
+                            argument.span(),
+                        )?;
+                    }
+                }
+            } else {
+                let before = self.blocks.last().unwrap().len();
+                runtime.push(self.arg(argument, mode)?);
+                if self.blocks.last().unwrap().len() != before {
+                    self.captured_arguments.extend(pending_captures.drain(..));
+                }
+            }
+        }
+        if explicit {
+            if !self.typed_proofs || self.pending_call_proofs.is_some() {
+                return Err(ny(
+                    call.span(),
+                    "called here",
+                    "a call witness without its typed proof site",
+                ));
+            }
+            let decl = self.resolved.world.file(f.file).parsed.tree.node(f.node);
+            self.pending_call_proofs = Some((
+                call.index(),
+                CallWitnesses {
+                    arguments: proofs,
+                    written_requirement: decl
+                        .child(K::Needs)
+                        .is_some_and(crate::logic::has_proof_item),
+                },
+            ));
+        }
+        Ok(runtime)
+    }
+
+    /// Attach witnesses after evaluating arguments and immediately before the
+    /// checked call, including calls emitted solely for their effects.
+    fn emit_assignment(&mut self, source: Node<'a>, dst: Place, value: RVal) -> R<()> {
+        if let Some((call, proofs)) = self.pending_call_proofs.take() {
+            if call != source.index() || !matches!(value, RVal::Call(..) | RVal::Instance(..)) {
+                return Err(ny(
+                    source.span(),
+                    "here",
+                    "a witness attached to a different call",
+                ));
+            }
+            self.proof_event(
+                ProofEvent::CallProofs {
+                    call: Box::new(value.clone()),
+                    proofs,
+                },
+                source.span(),
+            )?;
+        }
+        self.emit(Stmt::Assign(dst, value));
+        Ok(())
     }
 
     fn arg(&mut self, a: Node<'a>, mode: Mode) -> R<Arg> {
@@ -2326,6 +2759,15 @@ impl<'a> Lw<'a> {
         if mode == Mode::Val {
             return Ok(Arg::Val(self.operand(inner)?));
         }
+        let place = self.borrowed_argument_place(inner, mode)?;
+        Ok(if mode == Mode::Shr {
+            Arg::Shr(place)
+        } else {
+            Arg::Mut(place)
+        })
+    }
+
+    fn borrowed_argument_place(&mut self, inner: Node<'a>, mode: Mode) -> R<Place> {
         let p = self.place(inner)?;
         if matches!(p, Place::Stat(_)) && mode == Mode::Mut {
             return Err(ny(
@@ -2351,11 +2793,7 @@ impl<'a> Lw<'a> {
         if let Place::Loc(x) = &p {
             self.whole(x, inner.span())?;
         }
-        Ok(if mode == Mode::Shr {
-            Arg::Shr(p)
-        } else {
-            Arg::Mut(p)
-        })
+        Ok(p)
     }
 
     fn fn_called(&self, call: Node<'_>) -> Option<(FnId, &'a FnSig)> {
@@ -2413,14 +2851,6 @@ impl<'a> Lw<'a> {
             ));
         }
         Ok(())
-    }
-
-    fn modes_of(f: &FnSig) -> Vec<Mode> {
-        f.receiver
-            .map(|(m, _)| m)
-            .into_iter()
-            .chain(f.params.iter().map(|p| p.mode))
-            .collect()
     }
 
     fn call(&mut self, e: Node<'a>) -> R<RVal> {
@@ -2551,8 +2981,7 @@ impl<'a> Lw<'a> {
                 "a runtime call inside a resource step",
             ));
         }
-        let modes = Self::modes_of(f);
-        let args = self.args(e, &modes)?;
+        let args = self.args(e, f)?;
         let permissions = self.lifetime_arguments(fid, e)?;
         if !f.generics.is_empty()
             || f.trait_owner.is_some()
@@ -2718,6 +3147,7 @@ impl<'a> Lw<'a> {
                     ));
                 }
                 let lw = Types {
+                    never_type_used: self.tys.never_type_used,
                     sigs: self.tys.sigs,
                     names: self.tys.names,
                     local: None,
@@ -3072,18 +3502,10 @@ impl<'a> Lw<'a> {
             }
             K::MatchExpr => self.match_body(value, None, true),
             K::IfExpr => {
-                let condition = exprs(value)
-                    .into_iter()
-                    .find(|n| n.kind() != K::Block)
-                    .ok_or_else(|| ny(value.span(), "here", "this condition"))?;
+                let (condition, yes, no) = value
+                    .conditional_parts()
+                    .ok_or_else(|| ny(value.span(), "here", "this conditional"))?;
                 let test = self.operand(condition)?;
-                let yes = value
-                    .child(K::Block)
-                    .ok_or_else(|| ny(value.span(), "here", "this branch"))?;
-                let no = value
-                    .children()
-                    .skip_while(|n| n.kind() != K::Else)
-                    .find(|n| matches!(n.kind(), K::Block | K::IfExpr));
                 let deferred = self.deferred.clone();
                 self.settle();
                 let opened = self.opened.clone();
@@ -3244,7 +3666,12 @@ impl<'a> Lw<'a> {
         let continuing = self.statement_inner(s)?;
         if continuing {
             for i in (existing..self.aliases.len()).rev() {
-                if self.aliases[i].temporary {
+                // A named result can keep a temporary accessor parent until block exit.
+                if self.aliases[i].temporary
+                    && !self.aliases[i + 1..]
+                        .iter()
+                        .any(|child| root(&child.place) == self.aliases[i].core)
+                {
                     self.release_alias(i, s.span(), true)?;
                     self.aliases.remove(i);
                 }
@@ -3454,7 +3881,16 @@ impl<'a> Lw<'a> {
                 let ty = self.ty_of(e)?;
                 let core = self.core_ty(ty, e.span())?;
                 let t = self.temp(core);
-                self.emit(Stmt::Assign(Place::Loc(t), r));
+                let result = Place::Loc(t);
+                self.emit_assignment(e, result.clone(), r)?;
+                if self.tys.kind(ty) == Kind::Never {
+                    self.emit(Stmt::CaseE(Operand::Move(result), vec![]));
+                }
+                Ok(())
+            }
+            _ if self.is_place(e) && self.tys.kind(self.ty_of(e)?) == Kind::Never => {
+                let value = self.operand(e)?;
+                self.emit(Stmt::CaseE(value, vec![]));
                 Ok(())
             }
             K::ProveExpr => self.prove(e),
@@ -3528,13 +3964,12 @@ impl<'a> Lw<'a> {
     /// The propositions of a `needs` or `gives` clause.
     fn contract(&mut self, clause: Node<'a>, out: &mut Vec<Term>) -> R<()> {
         for item in clause.children().filter(|c| c.kind() == K::ContractItem) {
-            if let Some(path) = item
-                .child(K::PathType)
-                .or_else(|| item.child(K::RefType).and_then(|r| r.child(K::PathType)))
-                && let Some(Def::Item(id)) =
-                    segments(path).last().and_then(|token| self.def(*token))
-                && crate::permissions::alive_item(self.resolved, id)
-            {
+            if crate::permissions::permission_contract_item(
+                self.resolved,
+                self.file,
+                clause.kind(),
+                item,
+            ) {
                 continue;
             }
             let prop = item
@@ -3547,14 +3982,6 @@ impl<'a> Lw<'a> {
             self.conjuncts(prop, out)?;
         }
         Ok(())
-    }
-
-    /// Whether a call is of `final`, of `std::logical`.
-    fn is_final(&self, call: Node<'_>) -> bool {
-        call.kind() == K::CallExpr
-            && first_expr(call).is_some_and(|target| {
-                crate::logic::capture_builtin(self.resolved, self.file, target) == Some("final")
-            })
     }
 
     fn is_dead(&self, node: Node<'_>) -> bool {
@@ -3774,15 +4201,15 @@ impl<'a> Lw<'a> {
                 }
                 Err(ny(e.span(), "here", "this method in a proposition"))
             }
-            K::CallExpr
-                if first_expr(e).is_some_and(|target| {
-                    crate::logic::capture_builtin(self.resolved, self.file, target) == Some("model")
-                }) =>
+            K::ModelExpr | K::CallExpr
+                if crate::logic::capture_form(self.resolved, self.file, e) == Some("model") =>
             {
-                let target = first_expr(e).expect("checked in the match guard");
-                let argument = crate::logic::model_argument(e, target)?;
+                let argument = crate::logic::model_argument(e)?;
                 crate::logic::model_place(self.resolved, self.file, argument)?;
-                if argument.kind() != K::PathExpr && !self.is_final(argument) {
+                if argument.kind() != K::PathExpr
+                    && crate::logic::capture_form(self.resolved, self.file, argument)
+                        != Some("final")
+                {
                     return Err(ny(
                         argument.span(),
                         "captured here",
@@ -3792,12 +4219,10 @@ impl<'a> Lw<'a> {
                 self.term(argument)
             }
             // `final(x)`: what the `&mut` parameter `x` holds at the end
-            K::CallExpr if self.is_final(e) => {
-                let arguments = e.child(K::Args).map(exprs).unwrap_or_default();
-                let [arg] = arguments.as_slice() else {
-                    return Err(ny(e.span(), "here", "`final` without exactly one place"));
-                };
-                let arg = *arg;
+            K::FinalExpr | K::CallExpr
+                if crate::logic::capture_form(self.resolved, self.file, e) == Some("final") =>
+            {
+                let arg = crate::logic::final_operand(e)?;
                 let decl = self.local_of(arg).ok_or_else(|| {
                     ny(
                         arg.span(),
@@ -3995,10 +4420,12 @@ impl<'a> Lw<'a> {
             // the core assigns only to a moved-out place: the old value goes
             // first
             let plain = self.tys.plain(lty);
-            let abstract_drop = !plain
+            let borrowed = self.borrowed.contains(&x) || self.alias_of(&x).is_some();
+            let abstract_drop = borrowed
+                && !plain
                 && matches!(self.tys.kind(lty), Kind::Param(_))
                 && self.can_discard(lty, l)?;
-            if !plain && !abstract_drop {
+            if borrowed && !plain && !abstract_drop {
                 return Err(ny(
                     e.span(),
                     "here",
@@ -4006,10 +4433,7 @@ impl<'a> Lw<'a> {
                 ));
             }
             // what a parameter or an alias holds is not ended, only replaced
-            if self.borrowed.contains(&x)
-                || self.alias_of(&x).is_some()
-                || (!abstract_drop && self.tys.copy(lty))
-            {
+            if borrowed || (plain && self.tys.copy(lty)) {
                 // The RHS must be read before moving out its old source. This
                 // also repairs ordinary Copy self-assignment (x = x).
                 if matches!(&value, Operand::Copy(place) if place.root() == x) {
@@ -4026,10 +4450,9 @@ impl<'a> Lw<'a> {
                     self.emit(Stmt::Drop(Place::Loc(d)));
                 }
             } else {
-                // Freeze the RHS before ending the old binding. Cleanup emits
-                // an explicit generic Drop only if the old value is still
-                // whole; the RHS may have consumed it. Discard is not plain.
-                // A plain local may also be unavailable after a join.
+                // The RHS may consume the old binding, including in x = x.
+                // Cleanup drops a remaining Discard value. Core rejects End
+                // if this binding still owns a linear value at this point.
                 let tmp = self.temp(core.clone());
                 self.emit(Stmt::Assign(Place::Loc(tmp.clone()), RVal::Use(value)));
                 self.emit(Stmt::End(x.clone()));
@@ -4106,8 +4529,9 @@ impl<'a> Lw<'a> {
                 .ok_or_else(|| ny(fp.span(), "here", "this field pattern"))?;
             // `f`, or `f: y`
             let name_tok = match fp.child(K::IdentPat) {
-                Some(p) if p.child(K::Ident).is_some() && p.children().count() == 1 => {
-                    p.child(K::Ident).unwrap_or(field)
+                Some(p) if p.children().count() == 1 => {
+                    crate::pattern_binding(self.resolved, self.file, p)
+                        .ok_or_else(|| ny(p.span(), "here", "a refutable field pattern"))?
                 }
                 Some(_) => return Err(ny(fp.span(), "here", "a nested pattern")),
                 None if fp.children().any(|c| !c.is_token()) => {
@@ -4225,18 +4649,10 @@ impl<'a> Lw<'a> {
 
     /// `if`, its value put in `dst` if it has one.
     fn if_expr(&mut self, e: Node<'a>, dst: Option<Place>) -> R<()> {
-        let cond = exprs(e)
-            .into_iter()
-            .find(|c| c.kind() != K::Block)
+        let (cond, then, els) = e
+            .conditional_parts()
             .ok_or_else(|| ny(e.span(), "here", "this `if`"))?;
         let c = self.operand(cond)?;
-        let then = e
-            .child(K::Block)
-            .ok_or_else(|| ny(e.span(), "here", "this `if`"))?;
-        let els = e
-            .children()
-            .skip_while(|c| c.kind() != K::Else)
-            .find(|c| matches!(c.kind(), K::Block | K::IfExpr));
         // a local given its first value in a branch has one after the `if`
         // only if every branch gives it one
         let before = self.deferred.clone();
@@ -4316,19 +4732,145 @@ impl<'a> Lw<'a> {
     }
     fn match_body(&mut self, e: Node<'a>, dst: Option<Place>, returning: bool) -> R<()> {
         let scrut = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this `match`"))?;
-        if scrut.kind() == K::RefExpr {
-            return Err(ny(scrut.span(), "here", "a `match` on a borrow"));
+        let subject = if scrut.kind() == K::RefExpr {
+            first_expr(scrut)
+                .ok_or_else(|| ny(scrut.span(), "here", "this borrowed match place"))?
+        } else {
+            scrut
+        };
+        if self.typed_proofs
+            && e.child(K::MatchArm).is_none()
+            && scrut.kind() != K::RefExpr
+            && self
+                .ty_of(subject)
+                .is_ok_and(|ty| self.tys.kind(ty) == Kind::Unknown)
+        {
+            self.proof_event(ProofEvent::Statement(e.index()), e.span())?;
+            self.emit(Stmt::EliminateFalse);
+            return Ok(());
         }
-        let sty = self.ty_of(scrut)?;
-        let Kind::Adt(id, _) = self.tys.kind(sty) else {
+        let sty = self.ty_of(subject)?;
+        if self.tys.kind(sty) == Kind::Never && e.child(K::MatchArm).is_none() {
+            if scrut.kind() == K::RefExpr {
+                let mode = if scrut.child(K::Mut).is_some() {
+                    Mode::Mut
+                } else {
+                    Mode::Shr
+                };
+                let place = self.borrowed_argument_place(subject, mode)?;
+                self.emit(Stmt::CasePlace(
+                    proverb_core::CaseAccess::Borrow(if mode == Mode::Mut {
+                        proverb_core::Mode::Mut
+                    } else {
+                        proverb_core::Mode::Shr
+                    }),
+                    place,
+                    vec![],
+                ));
+                return Ok(());
+            }
+            return self.effect(subject);
+        }
+        if scrut.kind() == K::RefExpr
+            && self.irrefutable_borrow_arm(e, scrut, dst.clone(), returning)?
+        {
+            return Ok(());
+        }
+        if self.tys.kind(sty) == Kind::Bool {
+            return self.bool_match(e, scrut, dst, returning);
+        }
+        if matches!(self.tys.kind(sty), Kind::Int(_) | Kind::Char) {
+            return self.scalar_match(e, scrut, sty, dst, returning);
+        }
+        let Kind::Adt(id, arguments) = self.tys.kind(sty) else {
             return Err(ny(
                 scrut.span(),
                 "here",
                 "a `match` on a value other than an enum",
             ));
         };
+        let arms = || e.children().filter(|arm| arm.kind() == K::MatchArm);
+        let place = self.is_place(scrut);
+        if scrut.kind() == K::RefExpr || (place && arms().all(match_enum::tag_arm)) {
+            let mode = if scrut.kind() == K::RefExpr && scrut.child(K::Mut).is_some() {
+                Mode::Mut
+            } else {
+                Mode::Shr
+            };
+            let place = self.borrowed_argument_place(subject, mode)?;
+            let source = if scrut.kind() == K::RefExpr
+                && arms().any(|arm| self.nested_tag_arm(arm))
+                && arms().all(|arm| self.nonbinding_arm(arm))
+            {
+                // Tag inspection releases its temporary projections before
+                // user code. Core must still check an explicit exclusive borrow.
+                if mode == Mode::Mut {
+                    let hold = self.fresh_name();
+                    self.emit(Stmt::Hold(hold.clone(), proverb_core::Mode::Mut, place));
+                    match_enum::Subject::InspectTags {
+                        place: Place::Loc(hold.clone()),
+                        holds: vec![hold],
+                    }
+                } else {
+                    match_enum::Subject::InspectTags {
+                        place,
+                        holds: vec![],
+                    }
+                }
+            } else {
+                match_enum::Subject::Borrow(mode, place)
+            };
+            return self.ordered_enum_match(e, source, (id, arguments), dst, returning);
+        }
+        let nested = arms().any(|arm| self.nested_tag_arm(arm));
+        if nested && place && !self.tys.copy(sty) {
+            let fieldless = arms().any(match_enum::names_fieldless_variant);
+            let inspect = !fieldless && arms().all(|arm| self.nonbinding_arm(arm));
+            if !inspect && (fieldless || arms().any(|arm| arm.child(K::If).is_some())) {
+                return Err(ny(
+                    scrut.span(),
+                    "here",
+                    "inspecting nested constructors in a non-Copy place with guarded or fieldless arms",
+                ));
+            }
+            let place = self.borrowed_argument_place(scrut, Mode::Shr)?;
+            let subject = if inspect {
+                match_enum::Subject::InspectTags {
+                    place,
+                    holds: vec![],
+                }
+            } else {
+                match_enum::Subject::MoveBound(place, Some((sty, scrut.span())))
+            };
+            return self.ordered_enum_match(e, subject, (id, arguments), dst, returning);
+        }
+        if nested || arms().any(|arm| arm.child(K::If).is_some()) {
+            let value = self.operand(scrut)?;
+            return self.ordered_enum_match(
+                e,
+                match_enum::Subject::Value(value),
+                (id, arguments),
+                dst,
+                returning,
+            );
+        }
+        if place
+            && !self.tys.copy(sty)
+            && arms().any(match_enum::tag_arm)
+            && !arms().any(match_enum::names_fieldless_variant)
+        {
+            let place = self.borrowed_argument_place(scrut, Mode::Shr)?;
+            return self.ordered_enum_match(
+                e,
+                match_enum::Subject::MoveBound(place, Some((sty, scrut.span()))),
+                (id, arguments),
+                dst,
+                returning,
+            );
+        }
         let adt = &self.checked.sigs.adts[&id];
         let o = self.operand(scrut)?;
+        let mut names_by_variant = Vec::new();
         let mut arms: Vec<Arm> = Vec::new();
         let mut rest: Option<Node<'a>> = None;
         let before = self.deferred.clone();
@@ -4337,6 +4879,11 @@ impl<'a> Lw<'a> {
         let opened = self.opened.clone();
         let mut open_after: Vec<Opened> = Vec::new();
         for arm in e.children().filter(|c| c.kind() == K::MatchArm) {
+            // An earlier unguarded wildcard wins for every remaining variant.
+            if rest.is_some() {
+                reject_unvisited_proofs(self.resolved, self.checked, self.body, self.file, &[arm])?;
+                continue;
+            }
             if arm.child(K::If).is_some() {
                 return Err(ny(arm.span(), "here", "an arm with a guard"));
             }
@@ -4350,6 +4897,9 @@ impl<'a> Lw<'a> {
                 .last()
                 .ok_or_else(|| ny(arm.span(), "here", "this arm"))?;
             if pat.kind() == K::WildPat {
+                if arm.child(K::Ident).is_some() {
+                    return Err(ny(pat.span(), "here", "a named proof on a wildcard arm"));
+                }
                 rest = Some(body);
                 continue;
             }
@@ -4366,6 +4916,13 @@ impl<'a> Lw<'a> {
                 ));
             };
             let variant = adt.variants[v as usize].name.clone();
+            if arms.iter().any(|prior| prior.variant == variant) {
+                reject_unvisited_proofs(self.resolved, self.checked, self.body, self.file, &[arm])?;
+                continue;
+            }
+            if let Some(proof) = arm.child(K::Ident) {
+                names_by_variant.push((variant.clone(), proof.index()));
+            }
             self.open();
             let mut binds = Vec::new();
             for sub in pat.children().filter(|c| {
@@ -4381,9 +4938,14 @@ impl<'a> Lw<'a> {
             }) {
                 match sub.kind() {
                     K::IdentPat => {
-                        let tok = sub
-                            .child(K::Ident)
-                            .ok_or_else(|| ny(sub.span(), "here", "this pattern"))?;
+                        let tok = crate::pattern_binding(self.resolved, self.file, sub)
+                            .ok_or_else(|| {
+                                ny(
+                                    sub.span(),
+                                    "here",
+                                    "a nested constant or constructor pattern",
+                                )
+                            })?;
                         let x = self.declare(tok.index(), tok.text(self.text));
                         self.scopes.last_mut().expect("open").push(x.clone());
                         binds.push(x);
@@ -4455,7 +5017,24 @@ impl<'a> Lw<'a> {
         self.opened = self.agree(last_token(e), open_after)?.unwrap_or(opened);
         // in the order the enum declares its variants
         arms.sort_by_key(|a| adt.variants.iter().position(|v| v.name == a.variant));
-        if self.loop_proofs {
+        self.emit_enum_match(
+            e,
+            |arms| Stmt::CaseE(o, arms),
+            arms,
+            (!names_by_variant.is_empty()).then_some(PatternNames::Cases(names_by_variant)),
+            continuing,
+        )
+    }
+
+    fn emit_enum_match(
+        &mut self,
+        e: Node<'a>,
+        make_case: impl FnOnce(Vec<Arm>) -> Stmt,
+        mut arms: Vec<Arm>,
+        names: Option<PatternNames>,
+        continuing: bool,
+    ) -> R<()> {
+        if self.typed_proofs {
             let branch = self
                 .proof_markers
                 .branch_id()
@@ -4471,12 +5050,15 @@ impl<'a> Lw<'a> {
                     .map_err(|m| Box::new(crate::codes::core_rejected(e.span(), &m)))?;
                 arm.body = Stmt::Block(vec![marker, std::mem::replace(&mut arm.body, Stmt::Skip)]);
             }
-            self.emit(Stmt::CaseE(o, arms));
+            if let Some(names) = names {
+                self.proof_event(ProofEvent::MatchNames(names), e.span())?;
+            }
+            self.emit(make_case(arms));
             if continuing {
                 self.proof_event(ProofEvent::Join(branch), e.span())?;
             }
         } else {
-            self.emit(Stmt::CaseE(o, arms));
+            self.emit(make_case(arms));
         }
         Ok(())
     }
@@ -4591,12 +5173,8 @@ impl<'a> Lw<'a> {
 
     /// `while c { body }`: a `loop` that tests `c` and breaks.
     fn while_expr(&mut self, e: Node<'a>) -> R<()> {
-        let cond = exprs(e)
-            .into_iter()
-            .find(|c| c.kind() != K::Block)
-            .ok_or_else(|| ny(e.span(), "here", "this `while`"))?;
-        let body = e
-            .child(K::Block)
+        let (cond, body, _) = e
+            .conditional_parts()
             .ok_or_else(|| ny(e.span(), "here", "this `while`"))?;
         let label = self.label(e.index());
         if self.typed_proofs {

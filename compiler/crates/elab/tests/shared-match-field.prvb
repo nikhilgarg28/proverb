@@ -1,0 +1,32 @@
+struct Pair<T: Copy> { left: T, right: T }
+logic fn key(n: Nat) -> Nat { n }
+
+fn left(p: &Pair<u32>) -> (r: u32) gives(@(key(r) === key(model!(p).left))) {
+    let value = &p.left;
+    value
+}
+
+fn ordered(p: &Pair<u32>) -> (r: u32) gives(@(key(r) === key(model!(p).left))) {
+    match &p.left { 0 => p.left, view if false => view, rest => rest }
+}
+
+fn sibling(mut p: Pair<u32>) -> u32 {
+    match &p.left {
+        view if { p.right = 42u32; false } => 0u32,
+        0 => 0u32,
+        view => if view == 7u32 { p.right } else { 0u32 },
+    }
+}
+
+fn first<T: Copy>(p: &Pair<T>) -> (r: T) gives(@(model!(r) === model!(p).left)) {
+    let view = &p.left;
+    view
+}
+
+fn main() -> u32 {
+    let p = Pair { left: 42u32, right: 7u32 };
+    let flags = Pair { left: true, right: false };
+    if first<u32>(&p) == 42u32 && first<bool>(&flags) && left(&p) == 42u32 && ordered(&p) == 42u32 {
+        sibling(Pair { left: 7u32, right: 0u32 })
+    } else { 0u32 }
+}

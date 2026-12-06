@@ -115,7 +115,7 @@ def SourceView.enterBinder (view : SourceView) (binder : PlanBinder) : SourceVie
   let rewrites := view.rewrites.map fun r => {r with
     model := shift 1 r.model,left := shift 1 r.left,right := shift 1 r.right,proof := shift 1 r.proof}
   let isFact := match binder.origin with
-    | .callGuarantee _ | .comparisonFacts _ | .branchGuard _ _ | .enumGuard _ _ => true
+    | .entryRequirement | .callGuarantee _ | .comparisonFacts _ | .branchGuard _ _ | .enumGuard _ _ => true
     | _ => false
   let fact : VisibleFact := {
     origin := .runtime binder.origin,owner := view.owner,
@@ -164,6 +164,24 @@ private def kernelAt (env : Lean.Environment) (definitions : List ProofKernel.De
     definitions
     term := domains.foldr ProofKernel.Term.lam proof
     type := domains.foldr ProofKernel.Term.pi type}
+
+/-- Check the conditional part of a local proof assumption at a reconstructed
+source point. The returned term has type P → goal in that point's telescope.
+It cannot supply P. Authorizing a source site to introduce P is separate. -/
+def SourcePoint.conditionalProof (point : SourcePoint) (env : Lean.Environment)
+    (defs : List ProofKernel.Definition) (written expected : Option LTerm)
+    (goal body : LTerm) : Except String LTerm := do
+  let some premise := written.orElse (fun _ => expected) | throw "missing expected proof type"
+  let domains := point.kernel.telescope.map (·.domain)
+  kernelAt env defs domains premise (.sort 0)
+  if let some target := expected then
+    if written.isSome then
+      -- The type of the same hypothesis checks definitional equality in this context.
+      kernelAt env defs (domains ++ [premise]) (.bound 0) (shift 1 target)
+  kernelAt env defs domains goal (.sort 0)
+  let result := ProofKernel.Term.lam premise body
+  kernelAt env defs domains result (.pi premise (shift 1 goal))
+  return result
 
 /-- Replay a source event in its exact kernel telescope. Loop trace contexts
 use this domain-only interface without inventing ordinary binder provenance. -/

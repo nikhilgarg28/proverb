@@ -30,14 +30,16 @@ pub enum Origin {
         site: u32,
         ordinal: usize,
     },
+    CallFinal(String),
     CallResult(String),
+    EntryRequirement,
     CallGuarantee,
     ComparisonResult(String),
     ComparisonFacts,
     BranchGuard(bool),
     EnumPayload {
         variant: String,
-        name: String,
+        name: Option<String>,
         ty: Ty,
     },
     EnumGuard(String),
@@ -196,6 +198,7 @@ impl Trace {
                             ty: local.ty.clone(),
                             value: local.value.clone(),
                             readable: view.readable.contains(name),
+                            exclusive_parent: local.origin.exclusive_parent(),
                             unavailable_at: view.unavailable.get(name).copied(),
                         },
                     )
@@ -418,6 +421,27 @@ pub struct SourcePoint {
     pub state: PointState,
     pub source: SourceContext,
 }
+impl SourcePoint {
+    /// Type-check a conditional proof using the binders reconstructed at this point.
+    pub fn conditional_proof(
+        &self,
+        environment: &mut CheckedLogicEnv,
+        written: Option<&Term>,
+        expected: Option<&Term>,
+        goal: &Term,
+        continuation: Term,
+    ) -> Result<Term> {
+        conditional_proof(
+            environment,
+            &self.state.domains,
+            written,
+            expected,
+            goal,
+            continuation,
+        )
+    }
+}
+
 pub struct SourcePlan {
     pub kernel: Plan,
     pub points: Vec<SourcePoint>,
@@ -431,6 +455,36 @@ pub(super) fn check_at(
 ) -> Result<()> {
     environment.check_in_context(&state.domains, &value, &ty)
 }
+/// Check the conditional proof P → goal in the telescope reconstructed for a
+/// source site. The caller still needs authority to introduce P at that site.
+/// This only constructs a lambda, even when the proposed premise is False.
+pub fn conditional_proof(
+    environment: &mut CheckedLogicEnv,
+    domains: &[Term],
+    written: Option<&Term>,
+    expected: Option<&Term>,
+    goal: &Term,
+    continuation: Term,
+) -> Result<Term> {
+    let premise = written.or(expected).ok_or("missing expected proof type")?;
+    let prop = Term::Sort { level: 0 };
+    environment.check_in_context(domains, premise, &prop)?;
+    if let (Some(_), Some(target)) = (written, expected) {
+        environment.check_in_context(
+            domains.iter().chain([premise]),
+            &Term::Bound { index: 0 },
+            &shift(target, 0)?,
+        )?;
+    }
+    environment.check_in_context(domains, goal, &prop)?;
+    let result = Term::Lam {
+        domain: Box::new(premise.clone()),
+        body: Box::new(continuation),
+    };
+    environment.check_in_context(domains, &result, &pi(premise.clone(), shift(goal, 0)?))?;
+    Ok(result)
+}
+
 fn contains(term: &Term, needle: &Term) -> Result<bool> {
     if term == needle {
         return Ok(true);
@@ -576,6 +630,7 @@ impl SourceContext {
             rewrite.proof = shift(&rewrite.proof, 0)?;
         }
         let category = match binder.origin {
+            Origin::EntryRequirement => Some("requirement"),
             Origin::CallGuarantee => Some("call"),
             Origin::ComparisonFacts => Some("comparison"),
             Origin::BranchGuard(_) => Some("guard"),

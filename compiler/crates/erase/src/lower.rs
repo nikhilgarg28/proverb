@@ -23,6 +23,9 @@ struct Loop<'p> {
 
 struct Lower<'a, 'p> {
     checked: &'a LoweringInput<'p>,
+    decl: &'p c::FnDecl,
+    /// For a generated layout callback, the output parameter for each selected field.
+    projection_outputs: Option<&'a dictionary::ProjectionOutputs>,
     locals: Vec<Local>,
     slots: FxMap<(&'p str, TypeId), LocalId>,
     env: FxMap<&'p str, Binding>,
@@ -189,6 +192,24 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
         }
     }
+    fn call_args(&mut self, params: &[c::Param], args: &[c::Arg]) -> Result<Vec<Arg>> {
+        if args.len() != params.len() {
+            return Err(Error::new("wrong runtime argument count"));
+        }
+        let mut lowered = Vec::new();
+        for (a, p) in args.iter().zip(params) {
+            if self.checked.ty(&p.ty)?.is_none() {
+                continue;
+            }
+            lowered.push(match a {
+                c::Arg::Val(o) => Arg::Value(self.operand(o)?),
+                c::Arg::Shr(p) => Arg::Shared(self.borrow_place(p)?),
+                c::Arg::Mut(p) => Arg::Mutable(self.borrow_place(p)?),
+            });
+        }
+        Ok(lowered)
+    }
+
     fn borrow_place(&mut self, p: &c::Place) -> Result<Place> {
         let (base, lo, hi) = match p {
             c::Place::Range(root, lo, hi) => {
@@ -229,7 +250,11 @@ impl<'a, 'p> Lower<'a, 'p> {
     fn index(&self, ix: &c::Ix) -> Result<Index> {
         Ok(match ix {
             c::Ix::Lit(i) => Index::Literal(*i),
-            c::Ix::Loc(x) => Index::Local(self.local(x)?),
+            c::Ix::Loc(x) => match self.env.get(x.as_str()) {
+                Some(Binding::Local(id) | Binding::Alias(Place::Local(id))) => Index::Local(*id),
+                Some(Binding::Alias(Place::Deref(id))) => Index::Deref(*id),
+                _ => return Err(Error::new(format!("{x} has no addressable index value"))),
+            },
         })
     }
     fn place_ty(&self, p: Place) -> TypeId {
@@ -402,20 +427,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                     }
                     return Ok((Value::Use(Operand::Unit), self.type_id(Type::Unit)?));
                 }
-                if args.len() != f.params.len() {
-                    return Err(Error::new("wrong runtime argument count"));
-                }
-                let mut lowered = Vec::new();
-                for (a, p) in args.iter().zip(&f.params) {
-                    if self.checked.ty(&p.ty)?.is_none() {
-                        continue;
-                    }
-                    lowered.push(match a {
-                        c::Arg::Val(o) => Arg::Value(self.operand(o)?),
-                        c::Arg::Shr(p) => Arg::Shared(self.borrow_place(p)?),
-                        c::Arg::Mut(p) => Arg::Mutable(self.borrow_place(p)?),
-                    });
-                }
+                let lowered = self.call_args(&f.params, args)?;
                 (
                     Value::Call(id, lowered),
                     self.checked
@@ -535,6 +547,22 @@ impl<'a, 'p> Lower<'a, 'p> {
         })
     }
 
+    fn projection_store(&self, parameter: usize, address: LocalId) -> Result<Stmt> {
+        let output = self
+            .decl
+            .params
+            .get(parameter)
+            .ok_or_else(|| Error::new("missing projection output parameter"))?;
+        let target = self.local(&output.name)?;
+        Ok(Stmt::Assign(
+            Place::Local(target),
+            Value::PointerCast(
+                Operand::Read(Place::Local(address)),
+                self.locals[target.0].ty,
+            ),
+        ))
+    }
+
     /// The bool is fallthrough, so dead code (which the core checker does
     /// not inspect) never reaches code generation.
     fn stmt(&mut self, s: &'p c::Stmt) -> Result<(StmtId, bool)> {
@@ -623,8 +651,15 @@ impl<'a, 'p> Lower<'a, 'p> {
                 }
                 (Stmt::If(o, a, b), af || bf)
             }
-            c::Stmt::CaseE(o, arms) => {
-                let o = self.operand(o)?;
+            c::Stmt::CaseE(_, arms) | c::Stmt::CasePlace(_, _, arms) => {
+                let (o, tag_place) = match s {
+                    c::Stmt::CaseE(o, _) => (self.operand(o)?, None),
+                    c::Stmt::CasePlace(access, p, _) => {
+                        let place = self.place(p)?;
+                        (Operand::Read(place), Some((*access, place)))
+                    }
+                    _ => unreachable!(),
+                };
                 if *self.node(self.operand_ty(o)) == Type::Bool {
                     let yes = arms
                         .iter()
@@ -657,7 +692,21 @@ impl<'a, 'p> Lower<'a, 'p> {
                 let mut out = Vec::new();
                 let mut exit = None;
                 let mut seen = vec![false; decl.variants.len()];
-                for arm in arms {
+                let outputs = if matches!(tag_place, Some((c::CaseAccess::ShareBound, _))) {
+                    match self.projection_outputs.take() {
+                        Some(dictionary::ProjectionOutputs::Case(arms)) => Some(arms),
+                        Some(_) => return Err(Error::new("expected case projection outputs")),
+                        None => None,
+                    }
+                } else {
+                    None
+                };
+                if outputs.is_some_and(|xs| xs.len() != arms.len()) {
+                    return Err(Error::new(
+                        "projection callback arm count differs from its layout",
+                    ));
+                }
+                for (index, arm) in arms.iter().enumerate() {
                     self.rollback(checkpoint);
                     let v = decl
                         .variants
@@ -671,12 +720,34 @@ impl<'a, 'p> Lower<'a, 'p> {
                     let mut binds = Vec::new();
                     for (name, ty) in arm.binds.iter().zip(&decl.variants[v].1) {
                         if let Some(t) = self.checked.ty(ty)? {
-                            binds.push(self.slot(name, t));
+                            if matches!(tag_place, Some((c::CaseAccess::ShareBound, _))) {
+                                let ptr = self.pointer_type(t);
+                                let local = self.slot(name, ptr);
+                                self.bind(name, Some(Binding::Alias(Place::Deref(local))));
+                                binds.push(local);
+                            } else {
+                                binds.push(self.slot(name, t));
+                            }
                         } else {
                             self.bind(name, Some(Binding::Ghost));
                         }
                     }
-                    let (body, flow) = self.stmt(&arm.body)?;
+                    let (mut body, flow) = self.stmt(&arm.body)?;
+                    if let Some(outputs) = outputs {
+                        if outputs[index].len() != binds.len() {
+                            return Err(Error::new(
+                                "projection callback payload differs from its layout",
+                            ));
+                        }
+                        let mut code = vec![body];
+                        for (&field, &parameter) in binds.iter().zip(&outputs[index]) {
+                            let store = self.projection_store(parameter, field)?;
+                            code.push(StmtId(self.statements.len()));
+                            self.statements.push(store);
+                        }
+                        body = StmtId(self.statements.len());
+                        self.statements.push(Stmt::Block(code));
+                    }
                     if flow && exit.is_none() {
                         exit = Some(self.changes[checkpoint..].to_vec());
                     }
@@ -693,7 +764,13 @@ impl<'a, 'p> Lower<'a, 'p> {
                 if let Some(ref e) = exit {
                     self.replay(e);
                 }
-                (Stmt::Case(o, out), exit.is_some())
+                let case = match tag_place {
+                    Some((c::CaseAccess::MoveBound, place)) => Stmt::CaseMove(place, out),
+                    Some((c::CaseAccess::ShareBound, place)) => Stmt::CaseShared(place, out),
+                    Some((c::CaseAccess::Borrow(_), place)) => Stmt::CasePlace(place, out),
+                    None => Stmt::Case(o, out),
+                };
+                (case, exit.is_some())
             }
             c::Stmt::Loop(name, body) => {
                 let checkpoint = self.changes.len();
@@ -728,7 +805,21 @@ impl<'a, 'p> Lower<'a, 'p> {
                     (Stmt::Continue(id), false)
                 }
             }
+            c::Stmt::ReturnPlace(p, _) => {
+                let place = self.place(p)?;
+                let ty = self.pointer_type(self.place_ty(place));
+                let pointer = LocalId(self.locals.len());
+                self.locals.push(Local {
+                    name: "returned address".into(),
+                    ty,
+                });
+                self.pending.push(StmtId(self.statements.len()));
+                self.statements
+                    .push(Stmt::Assign(Place::Local(pointer), Value::Address(place)));
+                (Stmt::Return(Operand::Read(Place::Local(pointer))), false)
+            }
             c::Stmt::Ret(o, _) => (Stmt::Return(self.operand(o)?), false),
+            c::Stmt::EliminateFalse => (Stmt::Unreachable, false),
             c::Stmt::Abort => (Stmt::Abort, false),
             c::Stmt::Assert(o) => (Stmt::Assert(self.operand(o)?), true),
             c::Stmt::End(name) => {
@@ -741,8 +832,32 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
             c::Stmt::Hold(name, _, p) => {
                 let p = self.borrow_place(p)?;
-                self.bind(name, Some(Binding::Alias(p)));
-                empty()
+                if let Some(dictionary::ProjectionOutputs::Hold(parameter)) =
+                    self.projection_outputs
+                {
+                    self.projection_outputs = None;
+                    let ty = self.pointer_type(self.place_ty(p));
+                    let pointer = self.slot(name, ty);
+                    self.pending.push(StmtId(self.statements.len()));
+                    self.statements
+                        .push(Stmt::Assign(Place::Local(pointer), Value::Address(p)));
+                    (self.projection_store(*parameter, pointer)?, true)
+                } else {
+                    match p {
+                        Place::Local(_) | Place::Deref(_) => {
+                            self.bind(name, Some(Binding::Alias(p)));
+                            empty()
+                        }
+                        _ => {
+                            // Keep the address reached at this hold. A later projection
+                            // starts from it, even if an index local has since changed.
+                            let ty = self.pointer_type(self.place_ty(p));
+                            let pointer = self.slot(name, ty);
+                            self.bind(name, Some(Binding::Alias(Place::Deref(pointer))));
+                            (Stmt::Assign(Place::Local(pointer), Value::Address(p)), true)
+                        }
+                    }
+                }
             }
             c::Stmt::Release(name) => {
                 self.bind(name, None);
@@ -754,84 +869,102 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .source
                     .fn_(callee)
                     .ok_or_else(|| Error::new("unknown accessor"))?;
-                if let Some(mode) = f.intrinsic.and_then(c::Intrinsic::lifetime_accessor) {
+                if f.body.is_some() && f.ret_mode == c::Mode::Shr {
                     let pointee = self.checked.ty(&f.ret)?.ok_or_else(|| {
-                        Error::new("a reference accessor requires a runtime place")
+                        Error::new("a logical accessor result has no runtime address")
                     })?;
-                    let pointer_ty = self.pointer_type(pointee);
-                    let callee = self.checked.functions[callee.as_str()];
-                    let value = match (mode, args.as_slice()) {
-                        (c::Mode::Shr, [c::Arg::Val(reference)]) => {
-                            let reference = self.operand(reference)?;
-                            if let Operand::Read(Place::Local(local)) = reference {
-                                Value::Use(Operand::Read(Place::Field(local, 0)))
-                            } else {
-                                Value::Call(callee, vec![Arg::Value(reference)])
-                            }
-                        }
-                        (c::Mode::Mut, [c::Arg::Mut(reference)]) => {
-                            let reference = self.borrow_place(reference)?;
-                            if let Place::Local(local) = reference {
-                                Value::Use(Operand::Read(Place::Field(local, 0)))
-                            } else {
-                                Value::Call(callee, vec![Arg::Mutable(reference)])
-                            }
-                        }
-                        _ => return Err(Error::new("invalid reference accessor argument")),
-                    };
-                    let pointer = self.slot(name, pointer_ty);
-                    let statement = StmtId(self.statements.len());
-                    self.statements
-                        .push(Stmt::Assign(Place::Local(pointer), value));
+                    let ty = self.pointer_type(pointee);
+                    let arguments = self.call_args(&f.params, args)?;
+                    let pointer = self.slot(name, ty);
                     self.bind(name, Some(Binding::Alias(Place::Deref(pointer))));
-                    return Ok((statement, true));
-                }
-                if f.body.is_some() {
-                    return Err(Error::new("defined accessors are not implemented"));
-                }
-                let p = if (callee.starts_with("lend.") || callee.starts_with("lend_mut."))
-                    && args.len() == 1
-                {
-                    let name = f
-                        .ret
-                        .decl_name()
-                        .ok_or_else(|| Error::new("invalid model lending result"))?;
-                    if self.checked.model_view(name).is_none() {
-                        return Err(Error::new("invalid model lending result"));
-                    }
-                    let place = match &args[0] {
-                        c::Arg::Shr(p) | c::Arg::Mut(p) => self.place(p)?,
-                        _ => return Err(Error::new("invalid model lending binding")),
-                    };
-                    if self.checked.ty(&f.ret)? != Some(self.place_ty(place)) {
-                        return Err(Error::new("model lending binding changes runtime type"));
-                    }
-                    place
-                } else if (callee.starts_with("Ref.deref.") || callee.starts_with("RefMut.deref."))
-                    && args.len() == 1
-                {
-                    let c::Arg::Val(o) = &args[0] else {
-                        return Err(Error::new("invalid model deref binding"));
-                    };
-                    let o = self.operand(o)?;
-                    let ty = self.operand_ty(o);
-                    let Type::Pointer(target) = self.node(ty) else {
-                        return Err(Error::new("invalid model reference layout"));
-                    };
-                    if self.checked.ty(&f.ret)? != Some(*target) {
-                        return Err(Error::new("model dereference result has the wrong type"));
-                    }
-                    let id = self.slot(name, ty);
-                    let s = StmtId(self.statements.len());
-                    self.statements
-                        .push(Stmt::Assign(Place::Local(id), Value::Use(o)));
-                    self.bind(name, Some(Binding::Alias(Place::Deref(id))));
-                    return Ok((s, true));
+                    (
+                        Stmt::Assign(
+                            Place::Local(pointer),
+                            Value::Call(self.checked.functions[callee.as_str()], arguments),
+                        ),
+                        true,
+                    )
                 } else {
-                    return Err(Error::new("no runtime accessor binding was supplied"));
-                };
-                self.bind(name, Some(Binding::Alias(p)));
-                empty()
+                    if let Some(mode) = f.intrinsic.and_then(c::Intrinsic::lifetime_accessor) {
+                        let pointee = self.checked.ty(&f.ret)?.ok_or_else(|| {
+                            Error::new("a reference accessor requires a runtime place")
+                        })?;
+                        let pointer_ty = self.pointer_type(pointee);
+                        let callee = self.checked.functions[callee.as_str()];
+                        let value = match (mode, args.as_slice()) {
+                            (c::Mode::Shr, [c::Arg::Val(reference)]) => {
+                                let reference = self.operand(reference)?;
+                                if let Operand::Read(Place::Local(local)) = reference {
+                                    Value::Use(Operand::Read(Place::Field(local, 0)))
+                                } else {
+                                    Value::Call(callee, vec![Arg::Value(reference)])
+                                }
+                            }
+                            (c::Mode::Mut, [c::Arg::Mut(reference)]) => {
+                                let reference = self.borrow_place(reference)?;
+                                if let Place::Local(local) = reference {
+                                    Value::Use(Operand::Read(Place::Field(local, 0)))
+                                } else {
+                                    Value::Call(callee, vec![Arg::Mutable(reference)])
+                                }
+                            }
+                            _ => return Err(Error::new("invalid reference accessor argument")),
+                        };
+                        let pointer = self.slot(name, pointer_ty);
+                        let statement = StmtId(self.statements.len());
+                        self.statements
+                            .push(Stmt::Assign(Place::Local(pointer), value));
+                        self.bind(name, Some(Binding::Alias(Place::Deref(pointer))));
+                        return Ok((statement, true));
+                    }
+                    if f.body.is_some() {
+                        return Err(Error::new("defined accessors are not implemented"));
+                    }
+                    let p = if (callee.starts_with("lend.") || callee.starts_with("lend_mut."))
+                        && args.len() == 1
+                    {
+                        let name = f
+                            .ret
+                            .decl_name()
+                            .ok_or_else(|| Error::new("invalid model lending result"))?;
+                        if self.checked.model_view(name).is_none() {
+                            return Err(Error::new("invalid model lending result"));
+                        }
+                        let place = match &args[0] {
+                            c::Arg::Shr(p) | c::Arg::Mut(p) => self.place(p)?,
+                            _ => return Err(Error::new("invalid model lending binding")),
+                        };
+                        if self.checked.ty(&f.ret)? != Some(self.place_ty(place)) {
+                            return Err(Error::new("model lending binding changes runtime type"));
+                        }
+                        place
+                    } else if (callee.starts_with("Ref.deref.")
+                        || callee.starts_with("RefMut.deref."))
+                        && args.len() == 1
+                    {
+                        let c::Arg::Val(o) = &args[0] else {
+                            return Err(Error::new("invalid model deref binding"));
+                        };
+                        let o = self.operand(o)?;
+                        let ty = self.operand_ty(o);
+                        let Type::Pointer(target) = self.node(ty) else {
+                            return Err(Error::new("invalid model reference layout"));
+                        };
+                        if self.checked.ty(&f.ret)? != Some(*target) {
+                            return Err(Error::new("model dereference result has the wrong type"));
+                        }
+                        let id = self.slot(name, ty);
+                        let s = StmtId(self.statements.len());
+                        self.statements
+                            .push(Stmt::Assign(Place::Local(id), Value::Use(o)));
+                        self.bind(name, Some(Binding::Alias(Place::Deref(id))));
+                        return Ok((s, true));
+                    } else {
+                        return Err(Error::new("no runtime accessor binding was supplied"));
+                    };
+                    self.bind(name, Some(Binding::Alias(p)));
+                    empty()
+                }
             }
             c::Stmt::Enter(name, callee, held, _) => {
                 let f = self
@@ -899,9 +1032,12 @@ impl<'a, 'p> Lower<'a, 'p> {
 pub(super) fn function<'p>(
     checked: &LoweringInput<'p>,
     f: &'p c::FnDecl,
+    projection_outputs: Option<&dictionary::ProjectionOutputs>,
 ) -> Result<(Function, Vec<Type>)> {
     let mut l = Lower {
         checked,
+        decl: f,
+        projection_outputs,
         locals: Vec::new(),
         slots: FxMap::default(),
         env: FxMap::default(),
@@ -928,6 +1064,9 @@ pub(super) fn function<'p>(
     let mut result = checked
         .ty(&f.ret)?
         .ok_or_else(|| Error::new("logical runtime return"))?;
+    if f.body.is_some() && f.ret_mode == c::Mode::Shr {
+        result = l.pointer_type(result);
+    }
     let body = match f.intrinsic {
         None if f.resource_step => {
             // Ghost steps are erased at the call. Reserve the function index
@@ -1029,6 +1168,9 @@ pub(super) fn function<'p>(
             .map(|b| l.stmt(b).map(|(s, _)| s))
             .transpose()?,
     };
+    if l.projection_outputs.is_some() {
+        return Err(Error::new("a projection callback did not select a variant"));
+    }
     Ok((
         Function {
             name: f.name.clone(),

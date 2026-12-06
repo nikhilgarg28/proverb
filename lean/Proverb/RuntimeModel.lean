@@ -51,7 +51,7 @@ private partial def model (p : Program) (models : Models) (active : List String)
   | .param name => match models.lookup name with
     | some t => return t
     | none => throw "runtime model: missing abstract model"
-  | .int _ | .targetInt _ false => return c "Nat"
+  | .int _ | .targetInt _ false | .char => return c "Nat"
   | .sint _ | .targetInt _ true => return c "Int"
   | .bool => return c "Bool"
   | .unit => return unit

@@ -6,6 +6,7 @@ use proverb_core::runtime_model as model;
 #[derive(Clone)]
 struct Arm<'a> {
     body: Node<'a>,
+    proof: Option<u32>,
     names: Vec<Option<u32>>,
 }
 
@@ -51,11 +52,15 @@ impl Context<'_> {
             if arm.child(K::If).is_some() {
                 return Err(unsupported(arm, "a guarded logical match arm"));
             }
+            let proof = arm.child(K::Ident).map(|token| token.index());
             let parts = children(arm);
             let [pattern, body] = parts.as_slice() else {
                 return Err(unsupported(arm, "this logical match arm"));
             };
             if pattern.kind() == K::WildPat {
+                if proof.is_some() {
+                    return Err(unsupported(*pattern, "a named proof on a wildcard arm"));
+                }
                 if arms.iter().all(Option::is_some) {
                     return Err(unsupported(*pattern, "an overlapping logical match arm"));
                 }
@@ -63,6 +68,7 @@ impl Context<'_> {
                     if slot.is_none() {
                         *slot = Some(Arm {
                             body: *body,
+                            proof,
                             names: vec![None; variant.payload.len()],
                         });
                     }
@@ -92,9 +98,8 @@ impl Context<'_> {
             for binding in children(*pattern) {
                 match binding.kind() {
                     K::IdentPat => names.push(Some(
-                        binding
-                            .child(K::Ident)
-                            .ok_or_else(|| unsupported(binding, "this logical payload binding"))?
+                        crate::pattern_binding(self.resolved, self.file, binding)
+                            .ok_or_else(|| unsupported(binding, "a nested logical match pattern"))?
                             .index(),
                     )),
                     K::WildPat => names.push(None),
@@ -117,7 +122,11 @@ impl Context<'_> {
                     .help("bind each payload value, using `_` for a value you do not need"),
                 ));
             }
-            arms[index] = Some(Arm { body: *body, names });
+            arms[index] = Some(Arm {
+                body: *body,
+                proof,
+                names,
+            });
         }
         let missing = arms
             .iter()
@@ -229,7 +238,7 @@ impl Context<'_> {
                         constructor.clone(),
                     ],
                 );
-                self.parameters.push((u32::MAX, guard));
+                self.parameters.push((arm.proof.unwrap_or(u32::MAX), guard));
                 self.join_rewrites.push(opening::Rewrite {
                     left: traits::shifted(&value, count + 1, 0),
                     right: traits::shifted(&constructor, 1, 0),

@@ -1,0 +1,16 @@
+logic fn key(x: Nat) -> Nat { x }
+fn set(n: &mut u32) -> (old:u32)
+    needs(@(key(n) === key(7)))
+    gives(@(key(final(n)) === key(42)), @(key(old) === key(n)))
+{
+    let old = n;
+    n = 42;
+    old
+}
+fn main() -> u32 {
+    let mut n: u32 = 7;
+    let old = set(&mut n);
+    prove(key(old) === key(7));
+    prove(key(n) === key(42));
+    n
+}

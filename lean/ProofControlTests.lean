@@ -59,6 +59,38 @@ def main : IO Unit := do
   assertThat "control metadata retains the ordinary obligation exactly" (plan.kernel.erase == authoritative.2)
   let yes ← point plan 10
   let no ← point plan 20
+  let n ← checked (yes.kernel.capture "n")
+  let premise := eq n (.nat "12")
+  for (written, expected) in [(some premise,none), (none,some premise), (some premise,some premise)] do
+    let conditional ← checked (yes.conditionalProof env [] written expected premise (.bound 0))
+    assertThat "a local conditional returns a function requiring the premise"
+      (conditional == .lam premise (.bound 0))
+  let pair : LTerm := .app (.app (c "And") premise) (c "True")
+  let .bound i := n | throw (IO.userError "expected the captured input binder")
+  let project (helper : String) := [eq (.bound (i + 1)) (.nat "12"), c "True", .bound 0].foldl ProofKernel.Term.app (c helper)
+  let projected ← checked (yes.conditionalProof env [] none (some pair) premise (project "And.left"))
+  assertThat "a conditional proof may pass its local hypothesis to an ordinary eliminator"
+    (projected == .lam pair (project "And.left"))
+  assertThat "selecting the other conjunct cannot establish the requested proposition"
+    (!(yes.conditionalProof env [] none (some pair) premise (project "And.right")).isOk)
+  assertThat "the hole needs an expected proposition"
+    (!(yes.conditionalProof env [] none none (c "True") (c "True.intro")).isOk)
+  assertThat "a logical value type cannot be assumed"
+    (!(yes.conditionalProof env [] (some (c "Nat")) none (c "True") (c "True.intro")).isOk)
+  assertThat "different well-formed propositions cannot be interchanged"
+    (!(yes.conditionalProof env [] (some premise) (some (eq n (.nat "13"))) premise (.bound 0)).isOk)
+  let samePremise := ProofKernel.Term.app (.lam (.sort 0) (.bound 0)) premise
+  assertThat "the annotation can present a definitionally equal proposition"
+    (yes.conditionalProof env [] (some premise) (some samePremise) premise (.bound 0)).isOk
+  assertThat "a proof continuation cannot return a runtime value type"
+    (!(yes.conditionalProof env [] (some premise) none (c "Nat") (.nat "42")).isOk)
+  let conditionalFalse ← checked (yes.conditionalProof env [] (some (c "False")) none (c "False") (.bound 0))
+  assertThat "the conditional on False does not prove False"
+    (!(ProofKernel.check env {term := conditionalFalse, type := c "False"}).isOk)
+  assertThat "a local hypothesis cannot prove an unrelated goal"
+    (!(yes.conditionalProof env [] (some premise) none (c "False") (.bound 0)).isOk)
+  assertThat "a term scoped to the larger branch telescope cannot be moved unchanged"
+    (!(no.conditionalProof env [] (some premise) none premise (.bound 0)).isOk)
   assertThat "source site occurs once per terminal arm" (plan.points.length == 2)
   assertThat "call result and guarantee belong only to the actual branch telescope"
     (yes.kernel.telescope.length == 5 && no.kernel.telescope.length == 3)

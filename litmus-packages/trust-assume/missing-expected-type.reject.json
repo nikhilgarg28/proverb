@@ -1,0 +1,16 @@
+{
+  "question": "Can the inferred form manufacture an unconstrained proposition?",
+  "spec": [
+    "trust.assume.local"
+  ],
+  "rfc": "0011",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "trusted \"the board supplies a calibration reading\"\nfn reading() -> u32 {\n    let h = assume!(_);\n    12\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected proof type"
+  }
+}

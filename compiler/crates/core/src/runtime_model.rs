@@ -137,30 +137,33 @@ pub fn product_value(
     }
     Ok(result)
 }
+fn project_pair(name: &str, fields: &[Term], tail: &Term, value: Term) -> Result<Term> {
+    let (first, rest) = fields.split_first().ok_or("runtime model: unknown field")?;
+    let family = lam(
+        first.clone(),
+        shift(&product_type(rest, tail.clone())?, 1, 0)?,
+    );
+    Ok(apps(c(name, &[1, 1]), [first.clone(), family, value]))
+}
+
+pub(crate) fn suffix(fields: &[Term], tail: &Term, mut value: Term, count: usize) -> Result<Term> {
+    if count > fields.len() {
+        return Err("runtime model: unknown field suffix".into());
+    }
+    for i in 0..count {
+        value = project_pair("PSigma.snd", &fields[i..], tail, value)?;
+    }
+    Ok(value)
+}
+
 pub fn project(fields: &[Term], tail: &Term, value: Term, index: usize) -> Result<Term> {
-    if index >= fields.len() {
-        return Err("runtime model: unknown field".into());
-    }
-    let mut current = value;
-    for i in 0..=index {
-        let field = &fields[i];
-        let family = lam(
-            field.clone(),
-            shift(&product_type(&fields[i + 1..], tail.clone())?, 1, 0)?,
-        );
-        current = apps(
-            c(
-                if i == index {
-                    "PSigma.fst"
-                } else {
-                    "PSigma.snd"
-                },
-                &[1, 1],
-            ),
-            [field.clone(), family, current],
-        );
-    }
-    Ok(current)
+    let rest = fields.get(index..).ok_or("runtime model: unknown field")?;
+    project_pair(
+        "PSigma.fst",
+        rest,
+        tail,
+        suffix(fields, tail, value, index)?,
+    )
 }
 
 pub struct StructShape {
@@ -376,7 +379,7 @@ fn derive(
             .get(name)
             .cloned()
             .ok_or_else(|| "runtime model: missing abstract model".into()),
-        Ty::Int(_) | Ty::TargetInt(_, false) => Ok(c("Nat", &[])),
+        Ty::Int(_) | Ty::TargetInt(_, false) | Ty::Char => Ok(c("Nat", &[])),
         Ty::SInt(_) | Ty::TargetInt(_, true) => Ok(c("Int", &[])),
         Ty::Bool => Ok(c("Bool", &[])),
         Ty::Unit => Ok(c("PUnit", &[1])),

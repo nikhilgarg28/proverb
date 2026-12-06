@@ -1,0 +1,92 @@
+#[derive(Copy)] enum Reading { Value(u32), Missing }
+#[derive(Copy)] enum Message { Packet(u32, Reading), Empty }
+
+fn choose(input: Message, flag: bool) -> u32 {
+    let mut seen = false;
+    let value = match input {
+        Message::Packet(_, _) if { seen = flag; false } => 0u32,
+        Message::Packet(n, Reading::Value(_)) if { seen = !seen; false } => n,
+        Message::Packet(n, Reading::Missing) if seen => n,
+        Message::Packet(_, Reading::Value(_)) if seen => 21u32,
+        Message::Packet(_, _) => 7u32,
+        Message::Empty => 1u32,
+    };
+    value
+}
+
+enum Envelope { Payload(Option<u32>) }
+fn prelude(x: Envelope) -> u32 {
+    match { x } { Envelope::Payload(None) => 7, Envelope::Payload(_) => 42 }
+}
+
+fn full(x: Message, flag: bool) -> u32 {
+    match x {
+        early: Message::Packet(n, Reading::Missing) if {
+            prove(x === Message::Packet(n, Reading::Missing)) by early;
+            flag
+        } => 7,
+        hit: Message::Packet(n, Reading::Missing) => {
+            prove(x === Message::Packet(n, Reading::Missing)) by hit;
+            prove(flag === false);
+            n
+        },
+        Message::Packet(n, Reading::Value(_)) => n,
+        Message::Empty => 0,
+    }
+}
+
+#[derive(Copy)] enum Signal { On, Off }
+#[derive(Copy)] enum Pair { Both(Signal, Signal) }
+fn captured(p: Pair) -> u32 {
+    let mut current = p;
+    match current {
+        h: Pair::Both(a, Signal::Off) => {
+            current = Pair::Both(Signal::Off, Signal::On);
+            prove(p === Pair::Both(a, Signal::Off)) by h;
+            42
+        },
+        _ => 7,
+    }
+}
+
+fn contents(x: Message, whole: bool) -> u32 {
+    match x {
+        Message::Packet(_, r) if whole => match r {
+            Reading::Value(n) => n,
+            Reading::Missing => 0,
+        },
+        Message::Packet(_, Reading::Value(a)) if a == 0 => 7,
+        hit: Message::Packet(i, Reading::Value(b)) => {
+            prove(x === Message::Packet(i, Reading::Value(b))) by hit;
+            b
+        },
+        _ => 1,
+    }
+}
+
+enum Container<T> { Item(T) }
+fn item(x: Container<Reading>) -> u32 {
+    match { x } {
+        Container::Item(Reading::Value(n)) => n,
+        Container::Item(Reading::Missing) => 0,
+    }
+}
+
+fn main() -> u32 {
+    if item(Container::Item(Reading::Value(42))) == 42 &&
+       item(Container::Item(Reading::Missing)) == 0 &&
+       contents(Message::Packet(1, Reading::Value(42)), false) == 42 &&
+       contents(Message::Packet(1, Reading::Value(2)), true) == 2 &&
+       contents(Message::Packet(1, Reading::Value(0)), false) == 7 &&
+       contents(Message::Packet(1, Reading::Missing), false) == 1 &&
+       choose(Message::Packet(42, Reading::Missing), true) == 42 &&
+       choose(Message::Packet(42, Reading::Value(0)), true) == 7 &&
+       choose(Message::Packet(42, Reading::Value(0)), false) == 21 &&
+       choose(Message::Packet(42, Reading::Missing), false) == 7 &&
+       choose(Message::Empty, true) == 1 &&
+       full(Message::Packet(42, Reading::Missing), false) == 42 &&
+       full(Message::Packet(42, Reading::Value(1)), true) == 42 &&
+       captured(Pair::Both(Signal::On, Signal::Off)) == 42 &&
+       captured(Pair::Both(Signal::Off, Signal::On)) == 7 &&
+       prelude(Envelope::Payload(None)) == 7 { prelude(Envelope::Payload(Some(1u32))) } else { 0 }
+}

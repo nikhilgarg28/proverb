@@ -36,9 +36,11 @@ def shiftEvidence (n : Nat) (evidence : LogicalWitness.Evidence) : LogicalWitnes
   evidence.map fun (application,term) => (application,shift n term)
 
 structure State where
+  sharedPayloads : List String := []
   types : List (String × Ty)
   locals : List (String × Option Term)
   resultType : Ty
+  finalNames : List String := []
   models : LogicalWitness.Models := []
   evidence : LogicalWitness.Evidence := []
   /-- Frozen function input captures, distinct from mutable current places. -/
@@ -121,7 +123,8 @@ private def consumed : Operand → Except String (List String)
 private def argumentEffects : Arg → Except String (List String)
   | .val operand => consumed operand
   | .shr _ => pure []
-  | .mut _ => throw "proof loop: mutable call effects are not represented"
+  | .mut (.loc x) => pure [x]
+  | .mut _ => throw "proof loop: projected mutable call effects are not represented"
 
 private def valueEffects : RVal → Except String (List String)
   | .use operand => consumed operand
@@ -135,8 +138,8 @@ mutual
 private def effects : Stmt → Except String Effects
   | .skip | .var _ _ => pure [(.normal,[])]
   | .assign (.loc name) value => return [(.normal,name :: (← valueEffects value))]
-  | .drop (.loc name) | .end_ name => pure [(.normal,[name])]
-  | .ret _ _ => pure [(.returned,[])]
+  | .drop (.loc name) | .end_ name | .release name => pure [(.normal,[name])]
+  | .eliminateFalse | .ret _ _ => pure [(.returned,[])]
   | .brk label => pure [(.break_ label,[])]
   | .cont label => pure [(.continue_ label,[])]
   | .seq first second => do
@@ -148,8 +151,10 @@ private def effects : Stmt → Except String Effects
       if exit == .normal then
         paths := mergeEffects paths (second.map fun (e,more) => (e,(names ++ more).eraseDups))
     return paths
+  | .casePlace .moveBound p arms => armEffects arms (some p)
+  | .casePlace _ _ arms => armEffects arms none
   | .caseE operand arms => do
-    let branches ← armEffects arms
+    let branches ← armEffects arms none
     let used ← consumed operand
     return branches.map fun (exit,names) => (exit,(used ++ names).eraseDups)
   | .loop label body => do
@@ -167,9 +172,15 @@ private def effects : Stmt → Except String Effects
       | .returned => paths := mergeEffects paths [(exit,(repeated ++ names).eraseDups)]
     return paths
   | _ => throw "proof loop: statement effects are not represented"
-private def armEffects : Arms → Except String Effects
-  | .nil => pure []
-  | .cons _ _ body rest => return mergeEffects (← effects body) (← armEffects rest)
+private def armEffects : Arms → Option Place → Except String Effects
+  | .nil, _ => pure []
+  | .cons _ names body rest, place => do
+    let mut paths ← effects body
+    if let some p := place then
+      unless names.isEmpty do
+        let used ← consumed (.move p)
+        paths := paths.map fun (exit,writes) => (exit,(used ++ writes).eraseDups)
+    return mergeEffects paths (← armEffects rest place)
 end
 
 /-- Carry exactly the entry places whose contents or availability can change
@@ -368,6 +379,34 @@ def dischargeInvariant (env : Lean.Environment) (definitions : List ProofKernel.
   checkAt env definitions domains proof goal
   return proof
 
+/-- A call captures its inputs before writing fresh mutable finals, then writes
+    its result. The caller must prove its requirement in the pre-call state. -/
+structure CallTransition where
+  state : State
+  outputs : List TypedPostcondition.CallOutput
+  guarantee : Option Term
+  requirement : Option Term
+
+def callTransition (p : Program) (context : Generics.Scope) (state : State) (dst : String)
+    (call : RVal) : Except String CallTransition := do
+  let (callee,args) ← TypedPostcondition.runtimeCallee p call
+  unless TypedPostcondition.representedSignature callee && state.types.lookup dst == some callee.ret do
+    throw "proof loop: this call signature or destination is not represented"
+  let outputs ← TypedPostcondition.callOutputs p state.models callee args dst
+  let mut next := state
+  let mut arguments := []
+  for (arg,param) in args.zip callee.params do
+    let operand ← TypedPostcondition.entryOperand arg
+    unless (← next.operandType operand p) == param.ty do throw "proof loop: call argument type mismatch"
+    arguments := arguments ++ [← next.read operand p]
+    next ← next.consume operand p
+  for output in outputs do
+    next := (next.shift 1).assign output.place (some (.bound 0))
+  let some post := callee.typedPostcondition | return ⟨next,outputs,none,none⟩
+  let guarantee ← TypedPostcondition.callGuarantee p context state.models state.evidence post arguments outputs.length
+  let requirement ← TypedPostcondition.requirementAt p context state.models state.evidence post arguments
+  return ⟨next.shift 1,outputs,some guarantee,requirement⟩
+
 private partial def body (program : Program) (context : Generics.Scope) (state : State) (inputs : List Term) (post : Term)
     (frames : List Frame) : List Stmt → Except String Term
   | [] => throw "proof loop: a path does not return or jump"
@@ -408,52 +447,40 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
     let goal ← body program context next (inputs.map (shift 2)) (shift 2 post) (shiftFrames 2 frames) rest
     return .pi (c "Bool") (.pi fact goal)
   | .assign (.loc name) call :: rest => do
-    let (callee,args) ← TypedPostcondition.runtimeCallee program call
-    unless callee.lparams.isEmpty && callee.lresults.isEmpty && callee.needs.isEmpty && callee.needsP.isEmpty &&
-        callee.gives.isEmpty && callee.givesP.isEmpty && callee.retMode == .val &&
-        callee.params.all (·.mode != .mut) && args.length == callee.params.length do
-      throw "proof loop: this call signature is not represented"
-    unless state.types.lookup name == some callee.ret do throw "proof loop: call result has the wrong destination type"
-    let resultType ← model state.models callee.ret program
-    let mut consumed := state
-    let mut arguments := []
-    for (arg,parameter) in args.zip callee.params do
-      let operand ← match arg,parameter.mode with
-        | .val operand,.val => pure operand
-        | .shr (.loc name),.shr => pure (.copy (.loc name))
-        | _,_ => throw "proof loop: this call argument is not represented"
-      unless (← consumed.operandType operand program) == parameter.ty do throw "proof loop: call argument has the wrong type"
-      arguments := arguments ++ [← consumed.read operand program]
-      consumed ← consumed.consume operand program
-    let next := (consumed.shift 1).assign name (some (.bound 0))
-    match callee.typedPostcondition with
-    | none => return .pi resultType (← body program context next (inputs.map (shift 1)) (shift 1 post) (shiftFrames 1 frames) rest)
-    | some contract =>
-      let condition ← TypedPostcondition.predicateInScope program context state.models state.evidence contract contract.condition
-      let fact := apply (shift 1 condition) (arguments.map (shift 1) ++ [.bound 0])
-      let goal ← body program context (next.shift 1) (inputs.map (shift 2)) (shift 2 post) (shiftFrames 2 frames) rest
-      return .pi resultType (.pi fact goal)
+    let step ← callTransition program context state name call
+    let domains := step.outputs.map (·.domain) ++ step.guarantee.toList
+    let n := domains.length
+    let tail ← body program context step.state (inputs.map (shift n)) (shift n post) (shiftFrames n frames) rest
+    let goal := domains.foldr ProofKernel.Term.pi tail
+    return step.requirement.elim goal (fun r => conjunction r goal)
   | .drop (.loc name) :: rest => do
     unless state.types.lookup name |>.isSome do throw "proof loop: unknown disposed place"
     body program context (state.assign name none) inputs post frames rest
+  | .release name :: rest => do
+    unless state.sharedPayloads.contains name do throw "typed release requires a selected shared payload"
+    body program context state inputs post frames (.end_ name :: rest)
   | .end_ name :: rest =>
     body program context {state with
+      sharedPayloads := state.sharedPayloads.erase name
       types := state.types.filter (·.1 != name),locals := state.locals.filter (·.1 != name)} inputs post frames rest
+  | .eliminateFalse :: _ => pure (.constant "False" [])
   | .ret operand [] :: _ => do
     unless (← state.operandType operand program) == state.resultType do
       throw "proof loop: return has the wrong runtime type"
-    return apply post (inputs ++ [← state.read operand program])
-  | .caseE operand arms :: rest => do
+    TypedPostcondition.returnGoal program state.models state.types state.locals state.finalNames inputs post operand
+  | subject@(.caseE ..) :: rest | subject@(.casePlace ..) :: rest => do
+    let some (operand,arms,access) := EnumBranch.observation subject | throw "typed loop: missing case"
     let ty ← state.operandType operand program
-    if ty != .bool then
-      let branches ← EnumBranch.derive program state.models ty (← state.read operand program) arms
-      let consumed ← state.consume operand program
+    if access.isSome || ty != .bool then
+      let branches ← EnumBranch.derive program state.models ty (← state.read operand program) arms access
       let goals ← branches.mapM fun branch => do
+        let consumed ← state.consume (EnumBranch.branchOperand subject operand branch.names) program
         unless branch.names.all (fun name => (state.types.lookup name).isNone) do
           throw "proof loop: payload binding shadows an existing place"
-        let count := branch.names.length+1
+        let count := branch.domains.length+1
         let next := consumed.shift count
         let next := {next with
+          sharedPayloads := if access == some .shareBound then branch.names ++ next.sharedPayloads else next.sharedPayloads
           types := next.types ++ branch.names.zip branch.types
           locals := next.locals ++ branch.names.zip (branch.values.map some)}
         let goal ← body program context next (inputs.map (shift count)) (shift count post)
@@ -514,13 +541,14 @@ def obligation (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : Lis
     types := f.params.map fun p => (p.name,p.ty)
     locals := (f.params.map (·.name)).zip (inputs.map some)
     entryInputs := (f.params.map (·.name)).zip inputs
-    resultType := f.ret
+    resultType := f.ret,finalNames := (f.params.filter (·.mode == .mut)).map (·.name)
     models := shiftModels domains.length scope.models
     evidence := shiftEvidence domains.length scope.evidence}
   let condition ← TypedPostcondition.predicateInScope program {parameters,bounds} state.models state.evidence post post.condition
   let goal ← body program {parameters,bounds} state inputs condition [] [code]
   let close (term : Term) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi term)
-  return (close (.pi result (.sort 0)),close goal)
+  let required ← TypedPostcondition.requirementAt program {parameters,bounds} state.models state.evidence post inputs
+  return (close result,close (required.elim goal (fun r => .pi r (shift 1 goal))))
 
 /-- Check this certificate after ordinary core admission has independently
 validated runtime ownership/types and every supplied callee declaration and
@@ -533,6 +561,7 @@ def check (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (program : Program := {}) (bounds : List TraitApplication := []) : Except String Unit := do
   let (conditionType,goal) ← obligation f post functions parameters genericFns program bounds
   let program := {program with fns := functions,genericFns}
+  TypedPostcondition.checkRequirement env definitions program f parameters bounds post
   let scope ← LogicalWitness.scope program parameters bounds
   let condition ← TypedPostcondition.predicateInScope program {parameters,bounds} scope.models scope.evidence post post.condition
   let proofPost := match post.proofArguments with

@@ -1,0 +1,10 @@
+struct Bag {}
+struct Handle {}
+impl Bag {
+    fn ordinary(self: Self) -> Bag { self }
+    fn handle(self: Handle) -> Handle { self }
+    fn invalid_body(self: Handle) -> Bag { self }
+}
+fn take_handle(h: Handle) -> Handle { Bag::handle(h) }
+fn wrong_argument(b: Bag) -> Handle { Bag::handle(b) }
+fn wrong_dot(b: Bag) -> Handle { b.handle() }

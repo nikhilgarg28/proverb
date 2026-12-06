@@ -1,0 +1,28 @@
+use "sensor.h" {
+    trusted "calibration protocol" fn read_sensor(n: u32) -> u32;
+    trusted "external promise" fn reported() needs(@(assume!(true)));
+    trusted "no body in a header" fn with_body() { let h = assume!(_); }
+    trusted "\t" fn blank();
+}
+
+trusted "source body" fn caller() -> u32 {
+    let h = assume!(_);
+    read_sensor(42)
+}
+trusted "outside the header" fn invented();
+
+use "calibration.h" {
+    trusted "external theorem" logic fn calibrated(n: u32) -> Prop;
+}
+
+trusted "outer body" fn local_header() {
+    use "local.h" {
+        trusted "foreign declaration" fn device() {
+            let forged = assume!(_);
+            trusted "nested source" fn nested() { let hidden = assume!(_); }
+        }
+        trusted "foreign proposition" logic fn invented_local() -> Prop;
+        trusted "foreign runtime" fn unavailable();
+    }
+    let own = assume!(_);
+}

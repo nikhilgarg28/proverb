@@ -7,6 +7,20 @@ mathematical model is an unbounded Nat or Int after projection. A target gets
 concrete types by supplying its selected pointer width here. -/
 def Unsigned (width : Nat) := Fin (IntegerModel.pow2 width)
 
+/-- The dependent pair used by the Core proof kernel for an unsigned
+snapshot. Its second field describes the first field at the selected width. -/
+def UnsignedCertificate (width : Nat) :=
+  PSigma fun value : Nat => value ≤ IntegerModel.pow2 width - 1
+
+def toCertificate (s : Unsigned width) : UnsignedCertificate width :=
+  ⟨s.val, Nat.le_sub_one_of_lt s.isLt⟩
+
+def fromCertificate (p : UnsignedCertificate width) : Unsigned width :=
+  ⟨p.fst, (Nat.le_sub_one_iff_lt (Nat.two_pow_pos width)).mp p.snd⟩
+
+theorem from_toCertificate (s : Unsigned width) : fromCertificate (toCertificate s) = s := rfl
+theorem to_fromCertificate (p : UnsignedCertificate width) : toCertificate (fromCertificate p) = p := rfl
+
 def signedLimit (width : Nat) : Int := Int.ofNat (IntegerModel.pow2 (width - 1))
 
 def FitsSigned (width : Nat) (value : Int) : Prop :=

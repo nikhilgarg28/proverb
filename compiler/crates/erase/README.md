@@ -14,8 +14,9 @@ bool, unit, pointers, structs, enums, fixed arrays, slices, indirect calls,
 immutable scalar/array statics, structured control flow and holds. Integer
 arithmetic remains the model's u32 fragment, including remainder, shifts,
 and bitwise operators. Boolean bitwise operators retain boolean results.
-Shift counts and nonzero divisors have been proved before erasure. Direct holds become aliases;
-the model's trusted monomorphic lifetime declarations use the same
+Shift counts and nonzero divisors have been proved before erasure. A hold on a local or dereference reuses its storage.
+A projected hold captures its address once, including any dynamic index.
+The model's trusted monomorphic lifetime declarations use the same
 one-pointer representation as legacy references. Logical keys and tokens
 never become pointer fields. General accessor bodies, arbitrary trusted
 accessor implementations, projected references beyond the represented
@@ -45,6 +46,13 @@ Development dictionary bodies also reuse such slots when their core types are
 exactly equal. Different type parameters or logical indices do not become the
 same type because an instance has equal layouts. Repeated local names with
 different core types remain explicitly unsupported by dictionary lowering.
+
+A whole-local hold in a shared development body reuses the current slot
+address. Field and element holds ask the instance's layout callback for the
+address. An element hold evaluates its index when the hold is made.
+A branch on a projected Boolean reads it through the layout callback
+before the shared body chooses a successor. Release restores the slot's home address. Nested holds therefore
+read and write the original storage, including across calls.
 
 Bindings use an undo journal across branches and loops. Only changes are
 saved for a control-flow exit; the local table is not copied at branches.

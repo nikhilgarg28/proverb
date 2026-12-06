@@ -1,0 +1,23 @@
+struct Pair<T: ?Discard> { flag: bool, item: T }
+
+#[derive(!Discard)]
+struct Ticket { n: u32 }
+
+fn enable<T: ?Discard>(x: &mut Pair<T>)
+    gives(@(model!(final!(x)).flag === true),
+          @(model!(final!(x)).item === model!(x).item)) {
+    x.flag = true;
+}
+
+fn consume(x: Pair<Ticket>) -> u32 {
+    let Pair { flag, item } = x;
+    let Ticket { n } = item;
+    n
+}
+
+fn main() -> u32 {
+    let mut c = Pair { flag: false, item: Ticket { n: 42 } };
+    enable<Ticket>(&mut c);
+    prove(model!(c).flag === true);
+    consume(c)
+}

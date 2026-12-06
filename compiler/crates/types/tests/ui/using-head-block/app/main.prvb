@@ -1,0 +1,20 @@
+fn check_both<S>(scope: S) {
+    let result = using value = { let bad_head: u32 = true; scope } {
+        let bad_body: bool = 42u32;
+        value
+    };
+}
+
+fn wrong_result<S>(scope: S) -> u32 {
+    using value = { scope } { false }
+}
+fn body_fits<S>(scope: S) -> u8 {
+    using value = { scope } { 42 }
+}
+fn early<S>(scope: S) -> bool {
+    using value = { scope } { return true; }
+}
+fn non_tail<S>(scope: S) {
+    using value = { scope } { true }
+    let done = false;
+}

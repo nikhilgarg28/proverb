@@ -1,0 +1,24 @@
+use std::logical::False;
+fn sink(p: @False) -> ! { match p {} }
+fn impossible(h: @False) -> u32 { sink(h) }
+fn f(n: u32, a: @(n === 42), b: @(0 === 0)) -> (r: u32)
+    needs(@(1 === 1)) gives(@(r === 42)) { n }
+fn pass(n: u32, h: @(n === 42), z: @(0 === 0), flag: bool) -> u32 {
+    if flag { f(n, h, _) } else { f(n, _, z) }
+}
+fn id(n: u32) -> u32 { n }
+fn proof_first(p: @(0 === 0), n: u32) -> u32 { n }
+fn forward(h: @(0 === 0)) -> u32 { proof_first(h, id(42)) }
+fn joined(n: u32, h: @(n === 42), flag: bool) -> u32 {
+    let copy = if flag { n } else { n };
+    f(copy, h, _)
+}
+fn after_loop(n: u32, h: @(n === 42)) -> u32 {
+    loop { break; }
+    f(n, h, _)
+}
+fn main() -> u32 {
+    if joined(42, _, false) == 42 && after_loop(42, _) == 42 && forward(_) == 42 {
+        pass(42, prove(42 === 42), prove(0 === 0), true)
+    } else { 0 }
+}

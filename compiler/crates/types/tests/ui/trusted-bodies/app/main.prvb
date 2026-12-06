@@ -1,0 +1,27 @@
+trusted "device protocol" fn read(n: u32) -> u32 {
+    let h = assume!(n === 7u32);
+    false
+}
+
+trusted "device protocol" fn sampled(n: u32) -> u32 {
+    let h: @(n === 7u32) = assume!(_);
+    n
+}
+
+trusted "ADC returns a calibrated reading" fn wrong_value(n: u32) -> u32 {
+    assume!(n === 7u32)
+}
+
+trusted "device protocol" fn wrong_annotation() -> bool {
+    let reading: bool = assume!(_);
+    reading
+}
+
+fn wrong_proof_result(n: u32) -> u32 {
+    return prove(n === n);
+}
+
+logic fn step(n: Nat) -> Nat { n + 1 }
+fn wrong_unfold_result() -> bool {
+    unfold!(step(1))
+}

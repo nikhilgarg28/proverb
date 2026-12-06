@@ -198,8 +198,20 @@ def run : IO Unit := do
   checkExpr "cast-directed target literal" "usize" (castTo (lit "4294967296") "usize") ["P0207"] 32
   checkExpr "cast-directed wide target literal" "usize" (castTo (lit "4294967296") "usize") [] 64
   assertThat "source identities remain nominal" (!(evalBody (unify (.int "usize") (.int "u64"))))
-  let genericState := ((hasEq (.param 0) { w := build #[], fi := 0, sig := default, sc := default }).run {}).2
-  assertThat "generic comparison-bound gap explicitly reported" genericState.unsupported.isSome
+  for standard in [true, false] do
+    let (w, _) := comparisonWorld "PartialEq" "Same" standard
+    let traitFile := w.files[0]!
+    let key := keyOf traitFile (traitFile.src.nodes 0)[0]!
+    let requirement : TraitApplication := {key, receiver := .param 0}
+    for bounds in [#[], #[requirement]] do
+      let sig := { (default : FnSig) with bounds }
+      for (receiver, allowed) in [(Ty.param 0, standard && !bounds.isEmpty), (.param 1, false)] do
+        let (eq, eqState) := ((hasEq receiver {w, fi := 1, sig, sc := default}).run {})
+        let (ord, ordState) := ((hasOrd receiver {w, fi := 1, sig, sc := default}).run {})
+        assertThat "generic comparison queries must return a verdict"
+          (eqState.unsupported.isNone && ordState.unsupported.isNone)
+        assertThat "only matching standard equality evidence allows equality" (eq == allowed)
+        assertThat "equality evidence does not establish ordering" (!ord)
   for t in [Ty.bool, .ptr (.adt "NoEq" []), .array .bool (some 0), .slice .bool,
       .tuple (List.replicate 24 (.ptr (.adt "NoEq" [])))] do
     assertThat s!"equality on {t.text}" (evalBody (hasEq t))
@@ -273,6 +285,20 @@ def run : IO Unit := do
   let (indexedFiles, _) := checkAll #[sourceFile [indexed, sigOnly]] false
   assertThat "logical-index declaration signature explicitly skipped"
     ((indexedFiles[0]!.skipped.any (fun (_, _, _, _, _, root) => root)) && indexedFiles[0]!.uses.isEmpty)
+  -- The proof stage checks the proposition. The runtime type comparison
+  -- must still visit the function containing either source form.
+  for premise in [path "P", node "Hole" [tok "Underscore" "_"]] do
+    let site := node "AssumeExpr" [tok "Ident" "assume", tok "Bang" "!", premise]
+    check "ordinary result after an assumption expression"
+      [fnTree (some (ty "u32")) [letTree "h" site, stmt (lit "42u32")]] []
+    check "an assumption cannot supply the function's runtime result"
+      [fnTree (some (ty "u32")) [stmt site]] ["P0200"]
+    check "wrong runtime result after an assumption expression"
+      [fnTree (some (ty "bool")) [letTree "h" site, stmt (lit "42u32")]] ["P0200"]
+  for kind in ["ProveExpr", "UnfoldExpr"] do
+    let proof := node kind [path "P"]
+    check "a proof expression cannot supply runtime data"
+      [fnTree (some (ty "bool")) [stmt proof]] ["P0200"]
   let unsupportedBody := checkAll #[sourceFile [fnTree none [stmt (node "UnknownExpr" [])]]] false
   assertThat "body-only skip retains signature coverage"
     (unsupportedBody.1[0]!.uses.size == 1 && unsupportedBody.1[0]!.skipped.any (fun (_, _, _, _, _, root) => !root))

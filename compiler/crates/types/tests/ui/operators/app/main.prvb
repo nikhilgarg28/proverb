@@ -17,3 +17,23 @@ fn main(a: Point, b: Point, flag: bool, f: f32) {
     let imp = flag ==> flag;
     let _ = (s, same, less, bits, m, sh, wide, fbits, bshift, neg, not, c, eq, imp);
 }
+
+use std::cmp::PartialEq as CanCompare;
+use std::cmp::Ord as Total;
+trait Ranked: Total {}
+trait PartialEq { fn eq(&self, other: &Self) -> bool; }
+trait Collection { type Item: CanCompare; }
+
+fn bounded<T: CanCompare>(a: T, b: T) -> bool { a == b }
+fn inherited<T: Ranked>(a: T, b: T) -> bool { a < b }
+fn associated<T: Collection>(a: T::Item, b: T::Item) -> bool { a != b }
+fn unbounded<T>(a: T, b: T) -> bool { a == b }
+fn equality_only<T: CanCompare>(a: T, b: T) -> bool { a < b }
+fn namesake<T: PartialEq>(a: T, b: T) -> bool { a == b }
+fn identity<T>(a: T) -> T { a }
+fn inferred<T: CanCompare>(a: T, b: T) -> bool { identity(a) == b }
+fn components<T>(a: (T, bool), b: (T, bool)) -> bool { a == b }
+fn copy_arg<T: Copy>(a: T) -> T { a }
+fn missing_copy<T: CanCompare>(a: T) -> T { copy_arg(a) }
+fn missing_discard<T: CanCompare + ?Discard>(a: T) -> T { identity(a) }
+fn has_copy<T: CanCompare + Copy>(a: T) -> T { copy_arg(a) }

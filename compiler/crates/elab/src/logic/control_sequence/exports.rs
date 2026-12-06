@@ -66,12 +66,16 @@ pub(super) fn restore_joined(
     cx: &mut Context<'_>,
     scopes: &mut SourceScopes,
     point: &SourcePoint,
+    private_arguments: &std::collections::BTreeSet<u32>,
 ) -> Result<()> {
     let depth = point.state.domains.len();
     for fact in &point.source.facts {
         let FactOrigin::Named(token) = fact.origin else {
             continue;
         };
+        if private_arguments.contains(&token) {
+            continue;
+        }
         if let Some((_, value, at_depth)) = cx
             .local_values
             .iter_mut()

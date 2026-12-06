@@ -14,10 +14,64 @@ use crate::typed_postcondition::control::{self, Boundary, Event, EventKind, Orig
 use crate::{FnDecl, Mode, Operand, Param, Place, Program, RVal, Stmt, Ty, TypedPostcondition};
 
 #[test]
+fn a_local_premise_is_checked_as_a_conditional_proof() {
+    let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+    let n = Term::Bound { index: 0 };
+    let domains = [c("Nat")];
+    let premise = named_equal(c("Nat"), n.clone(), n.clone());
+    let h = Term::Bound { index: 0 };
+    let mut prepare = |domains: &[Term], written, expected, goal, body| {
+        control::conditional_proof(&mut env, domains, written, expected, goal, body)
+    };
+    for (written, expected) in [
+        (Some(&premise), None),
+        (None, Some(&premise)),
+        (Some(&premise), Some(&premise)),
+    ] {
+        let proof = prepare(&domains, written, expected, &premise, h.clone()).unwrap();
+        assert_eq!(proof, lam(premise.clone(), h.clone()));
+    }
+    let false_type = c("False");
+    let nat = c("Nat");
+    assert!(prepare(&domains, None, None, &premise, h.clone()).is_err());
+    assert!(prepare(&domains, Some(&nat), None, &premise, h.clone()).is_err());
+    assert!(
+        prepare(
+            &domains,
+            Some(&premise),
+            Some(&false_type),
+            &premise,
+            h.clone()
+        )
+        .is_err()
+    );
+    assert!(prepare(&domains, Some(&premise), None, &false_type, h.clone()).is_err());
+    assert!(prepare(&[], Some(&premise), None, &premise, h.clone()).is_err());
+    let alias = Term::App {
+        r#fn: Box::new(lam(Term::Sort { level: 0 }, h.clone())),
+        arg: Box::new(premise.clone()),
+    };
+    assert!(prepare(&domains, Some(&premise), Some(&alias), &premise, h.clone()).is_ok());
+    assert!(
+        prepare(
+            &domains,
+            Some(&premise),
+            None,
+            &nat,
+            Term::Nat { value: "42".into() }
+        )
+        .is_err()
+    );
+    let conditional = prepare(&[], Some(&false_type), None, &false_type, h).unwrap();
+    assert!(env.check(conditional, false_type).is_err());
+}
+
+#[test]
 fn later_branches_compose_every_predecessor_without_losing_old_captures() {
     let copy = |name: &str| Operand::Copy(Place::Loc(name.into()));
     let assign = |value| Stmt::Assign(Place::Loc("answer".into()), RVal::Use(Operand::Nat(value)));
     let post = TypedPostcondition {
+        requirement: None,
         models: vec![],
         evidence: vec![],
         proof_arguments: None,
@@ -180,6 +234,27 @@ fn later_branches_compose_every_predecessor_without_losing_old_captures() {
             },
         )
         .unwrap();
+    for (site, tag) in [(201, true), (202, false)] {
+        let mut flow = initial.clone();
+        let literal = c(if tag { "Bool.true" } else { "Bool.false" });
+        flow.joined
+            .extend(
+                &mut env,
+                control::Binder {
+                    path: vec![],
+                    origin: Origin::JoinValue {
+                        site: 200,
+                        name: "captured".into(),
+                    },
+                    domain: c("Bool"),
+                },
+                vec![literal.clone(); flow.predecessors.len()],
+            )
+            .unwrap();
+        let arm = flow.enter_branch(&mut env, at(site)).unwrap();
+        let guard = &arm.joined.point.state.binders.last().unwrap().domain;
+        assert!(matches!(guard, Term::App { arg, .. } if **arg == literal));
+    }
     let yes = initial.clone().enter_branch(&mut env, at(201)).unwrap();
     let no = initial.clone().enter_branch(&mut env, at(202)).unwrap();
     let ending = |tag| {
@@ -331,6 +406,7 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
                         ty: Ty::Int(32),
                         value: Some(nat(0)),
                         readable: true,
+                        exclusive_parent: None,
                         unavailable_at: None,
                     },
                 )]
@@ -538,6 +614,7 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
         ty: Ty::Int(32),
         value: Some(nat(5)),
         readable: true,
+        exclusive_parent: None,
         unavailable_at: None,
     };
     outer

@@ -20,6 +20,34 @@ def main : IO Unit := do
   let .ok (shape,fields) := RuntimeModel.structModel p [] (.named "Pair")
     | throw (IO.userError "missing Pair shape")
   let (tail,marker) := RuntimeModel.marker shape.origin
+  let .ok wanted := RuntimeModel.project fields tail (.bound 1) 0 | throw (IO.userError "missing field")
+  let .ok actualField := RuntimeModel.project fields tail (.bound 0) 0 | throw (IO.userError "missing field")
+  let readField : FnDecl := {
+    name := "readField", params := [{name := "x", ty := .named "Pair", mode := .shr}], ret := .int 32
+    body := some (blk [.hold "view" .shr (.field "x" "n"), .var "v" (.int 32),
+      .assign (.loc "v") (.use (.copy (.loc "view"))), .release "view", .ret (.move (.loc "v")) []])
+    typedPostcondition := some {
+      condition := .lam model (.lam (c "Nat") (apps (.constant "Eq" [1]) [c "Nat",.bound 0,wanted]))
+      proof := .lam model (apps (.constant "Eq.refl" [1]) [c "Nat",actualField])}}
+  require "a shared hold reads its declared field projection" (checkProgram {p with fns := [readField]} (some env)).isOk
+  let writeBody (replacement : Operand) := blk [
+    .unpack "x", .hold "view" .mut (.field "x" "n"), .var "old" (.int 32),
+    .assign (.loc "old") (.use (.move (.loc "view"))),
+    .assign (.loc "view") (.use replacement), .release "view", .pack "x",
+    .ret (.copy (.field "x" "n")) []]
+  let writeField : FnDecl := {
+    name := "writeField", params := [{name := "x", ty := .named "Pair", mode := .mut},
+      {name := "v", ty := .int 32, mode := .val}], ret := .int 32
+    body := some (writeBody (.copy (.loc "v")))
+    typedPostcondition := some {
+      condition := .lam model (.lam (c "Nat") (.lam model (.lam (c "Nat")
+        (apps (.constant "Eq" [1]) [c "Nat",.bound 0,.bound 2]))))
+      proof := .lam model (.lam (c "Nat") (apps (.constant "Eq.refl" [1]) [c "Nat",.bound 0]))}}
+  let written := checkProgram {p with fns := [writeField]} (some env)
+  require s!"release restores the latest field value: {repr written}" written.isOk
+  let staleWrite := {writeField with body := some (writeBody (.copy (.loc "old")))}
+  require "a restored old field cannot prove the newly claimed value"
+    (!(checkProgram {p with fns := [staleWrite]} (some env)).isOk)
   let constructor (n : ProofKernel.Term) := RuntimeModel.productValue fields tail [n,c "Bool.true"] marker
   let .ok predicted := constructor (.bound 1) | throw (IO.userError "missing predicted constructor")
   let .ok actual := constructor (.bound 0) | throw (IO.userError "missing actual constructor")

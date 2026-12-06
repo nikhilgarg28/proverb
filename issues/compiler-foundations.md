@@ -1,0 +1,808 @@
+# Compiler foundations for checked generic libraries
+
+- **Kind:** task
+- **Status:** open
+- **Rules:** `logic.match.refine`, `logic.version`, `logic.unreachable`, `fn.accessor.restore`, `ops.for.iter`, `gen.std.iter`, `ops.using`, `life.rules`, `mod.std.trusted`
+
+## Work and acceptance
+
+1. Check typed logical requirements and guarantees in Lean and Rust Core. Instantiate requirements at every call and provide them at function entry. Check malformed and unused declarations, permission channels, mutable entry/final models and accessor release timing.
+2. Drive enum facts from actual constructor and guard tests. Retain the matched version when ownership moves. Make the constructor equation nameable with `h: Variant(x)` and verify scope, nesting, and incorrect evidence. A skipped guarded arm only establishes failure of the complete test on that execution. A guard may have effects. Preserve evaluation order and version identity. Cover borrowed, nested and scalar patterns and checked `unreachable` with surface `!`.
+3. Select reachable std trait implementations by declaration identity, including model bounds, operators, calls within libraries, development dictionaries and release specialization.
+4. Elaborate general Scope implementations including derived Lend/LendMut through ordinary method resolution. Verify pinned tokens, early exits, and a non-lifetime scope with executable cleanup. Use general erasure for ghosts and checked place/address operations for runtime references. Track the resource implementation in std-lifetime-build. Add same-key checked projection for fields, active variant payloads and in-bounds elements.
+5. Type and elaborate callbacks and verify capture modes and ownership. Implement iterator-based for loops over Iterator and the owning conversion protocol, with shared/mutable lending, iterator needs, pattern bindings and normal loop cleanup. The present spec calls the owning trait Consume. Reconcile the requested IntoIterator name without introducing competing implementations.
+6. Specify the scope of explicitly trusted bodies and local `assume!(P)` or contextually typed `assume!(_)`. Record the exact assumptions in the build trust report. Check ordinary bodies, callers, ownership and permission transfer. Track Try adoption and early-exit cleanup with RFC 0002.
+
+Use stand-alone client types and incorrect programs to check each feature across its source, Lean, Core and executable boundaries. Option, Result and std::mem implementations belong to the separate library work.
+
+## Remaining work ranked by impact on std
+
+The December 5 ranking uses the library probes on #78 and the implemented
+checkpoints on #87 (f21d3525) and #86 (4d82514e). Rank measures the number
+and importance of library APIs unblocked. A lower-ranked prerequisite can
+start earlier. Example method names identify clients of the compiler work.
+The Option, Result and std::mem implementations have separate owners.
+
+- [ ] **1. Verify ordinary generic enum contracts end to end.** Close the gaps exposed by proved extraction and by-value methods. Check match-shaped needs and gives, named and inferred constructor evidence about the entry value after moving a non-Copy payload, explicit proof arguments, and checked divergence on an impossible arm. Compile representative unwrap, unwrap_or, flatten and ok_or bodies with their published contracts intact. An incorrect precondition or returned tag must reject. Direct typed calls and the basic unreachable eliminator already work.
+- [ ] **2. Complete borrowed and move-sensitive matches.** Cover nested borrowed payloads, mutable payload bindings, and guards whose failure must preserve a linear value for a later arm. Keep evidence for the actual earlier pattern and guard failures through joins and loops. Finish exhaustiveness for nested alternatives and resolve the recorded fieldless-constructor consumption question. This supplies the bodies of observers and payload accessors across enum-based libraries.
+- [ ] **3. Finish generic std trait operations and models.** Select and lower equality, ordering, and other applicable ordinary std trait members using the actual implementation and its bounds. Complete the needed Model and Snap cases, including generic receivers, aggregates, signed snapshots and model equivalence. Check library-to-library and client calls in both compilation profiles. Reachable declarations, ordinary dictionaries and named supertraits already work in represented cases.
+- [ ] **4. Type and execute callbacks and closures.** Check callback arguments, results, contracts and captures, including movement, borrowing and scope. Carry invocation through Core, erasure and both compilation profiles. This unblocks map, and_then, filter and the lazy fallback families across Option, Result and iterators.
+- [ ] **5. Finish generic and mutable accessors with restoration proofs.** Return fields, active payloads and indexed places from generic bodies. Check typed final values, parent invariants and outstanding permissions at release through nested calls, branches and loops. Reject stale proofs and overlapping edits. This is the compiler foundation for get_mut, insert and mutable collection indexing.
+- [ ] **6. Return first-class shared references with the input lifetime.** Connect checked selector execution to source and lowering for fields, active payloads and bounded elements. Preserve the precise subplace, capture and key. A client must be able to store the result and use it with the original Alive(k). This enables as_ref and borrowed collection views. Scoped element access already runs, and Lean models first-class projection.
+- [ ] **7. Generalize permission contracts and resource laws.** Carry user-defined permissions and checked resource laws through needs/gives, ordinary mixed data and permission arguments/results, fields and control-flow joins. Check generic Token operations, associated permission requirements, Fungible evidence and unique determination of implicit needs. This is shared infrastructure for iterator needs, scopes, allocators and lifetime-backed APIs. Coordinate #86 with #46/#50.
+- [ ] **8. Dispatch using through Scope, Lend and LendMut.** Resolve enter/exit as ordinary trait methods, check the yielded pattern and pinned token, and clean up on every applicable exit. Erase ghost types and computations by the general rules. Exercise a user-defined non-lifetime scope with observable cleanup alongside shared and mutable lending.
+- [ ] **9. Execute Iterator and IntoIterator loops.** Lower the loop to the selected conversion and next calls. Cover owned, shared and mutable heads, wrapped receivers, lifetime-indexed associated iterator types, iterator permissions, pattern binding and cleanup on break, continue and return. Owned-head trait selection and item inference already work.
+- [ ] **10. Finish the lifetime resource lifecycle.** Make End return first-class death evidence, execute Lent and reclaim with the latest contents, and migrate Lifetime and Alive to the general resource machinery. Check wrong-key and double-reclaim rejection. This matters for owners that lend storage and then recover it. Much of the representation migration is transparent to ordinary shared readers.
+- [ ] **11. Admit scoped trusted proof assumptions.** Subject to RFC 0011, elaborate assume!(P) and assume!(_) to a checked, erased proof site owned by the exact trusted body. Replay authority on saved Core and emit the proposition, reason and provenance for the trust report. This unblocks trusted low-level implementations. Package trust authorization belongs to the build driver.
+- [ ] **12. Implement Try once RFC 0002 is settled.** Lower the approved branching and residual conversions and check ownership, facts and cleanup at early exits. This enables ? and try blocks for clients of fallible APIs. Libraries can already express the control flow with explicit matches.
+
+Each item requires a positive source client and a rejection that exercises
+its guarantee, the applicable independent Lean checks, source-level diagnostics
+for newly covered failures, and execution in the affected profiles and backends.
+Keep performance measurements with changes to measured stages. Use the library
+clients to track which API families actually become usable.
+
+## Log
+
+### 2026-12-05, owner requests foundational compiler work
+
+Carry these projects through in dependency order. The first match implementation can reuse the independently reconstructed enum-arm equation in the existing checked logical eliminator.
+
+An arm-head identifier followed by a single colon is unambiguous in the current grammar. A path uses a double colon and a field pattern consumes its colon inside braces. The first implementation binds the existing constructor equation for explicit, unguarded enum variants in logical matches and runtime body certificates. Remaining work includes guarded and nested patterns, failure evidence for earlier arms, and borrowed matches.
+
+The Lean ordered-match model records each earlier arm's actual pattern and guard observation and threads guard effects to the next test. Its selection carries a proof of failure at each step. A checked example reaches a second arm with the same pattern after the first guard changes state and returns false. Connecting this model to compiler-generated decision trees and source proof search is outstanding.
+
+Runtime Boolean matches lower their literal and wildcard patterns to Core conditionals. Guards run in source order, and the false edge carries the observed Boolean fact into the next candidate. A regression exercises a failed guard that changes a later guard's result. A by-value enum case binds its payload once and tests the relevant flat variant and wildcard guards in order. A name on a flat Boolean literal or enum variant denotes its checked pattern equation in the guard and body. Separate arms testing the same tag may give that equation different names. The selected body also has the guard outcome. In the unguarded enum path, earlier wildcards and duplicate variants take priority over later arms.
+
+The Iterator and Consume declarations now live in std::iter. Both resolve as source traits and type-check with the shipped library. This step does not yet provide the callable protocol for a for loop.
+
+The trust authority for source assumptions is tracked in [trusted-body-assumptions.md](trusted-body-assumptions.md). The proposed operation checks an expected proposition, and the executable implementation remains subject to the ordinary ownership and call rules. The existing shared projection API issue tracks the recommendation of a single checked selector that keeps the original lifetime key, including a proof of the active variant or element bound when applicable.
+
+Lean now derives a typed requirement from the actual operands of an ordinary direct Core call. A certificate proves that requirement and then checks the continuation under the callee's guarantee. A callee can use its own entry requirement, indexed by its entry arguments, even after a local changes. A separate contract test checks an entire group of internal direct-call bodies, rejects an unmet call, a stale entry fact and malformed declarations, and runs in CI. Production Core admission, the Rust checker, source translation, generic and indirect call paths, loops and mutable finals still need integration.
+
+Production Rust and Lean Core admission now read the optional typed requirement on an ordinary function's declaration. Both check its type even when unused, check the proof at the actual arguments of every represented direct call, and allow the callee to use its entry premise. Five generated Core fixtures cover acceptance and rejection through the normal admission path. This first group is internal, closed and loop-free. Source translation, generic calls, mixed resource contracts and mutable finals remain open.
+
+Ordinary source contracts that use a logical declaration in a proof requirement now use the typed translator. Direct callers get certificates even without a written postcondition. A source regression uses an opaque logical key in both contracts. Passing 7 succeeds, passing 8 fails, and returning 8 independently fails. The first source path covers straight-line returns in the direct-call group. Scoped proof statements, mutable finals, mixed permissions and generic requirements need further implementation.
+
+Core checks caller coverage at the call itself. Unrelated ordinary functions can keep their existing bodies without a typed certificate. The model and fixtures include a library with such an unrelated function. A caller of a requirement still needs a certificate covering that direct call.
+
+Typed proof statements can use a function's entry requirement. The scoped planner checks an implicit call requirement before binding its result and guarantee, and rechecks the erased plan against the Core goal. A regression uses an opaque proposition to distinguish same-block evidence from a discarded inner-block fact, including two arms that each learned the proposition. A call inside the arm that learns the proposition accepts. Both Lean and Rust reconstruct the direct-call and entry obligations.
+
+The direct-call requirement is taken from the selected Core declaration in both checkers. Packages can also contain generic definitions and scopes. Generic callers must prove the requirements of ordinary callees at the actual arguments. A requirement on a scope hook still needs a scope certificate.
+
+A free generic function may now declare typed proof requirements using its parameter models and declared logical trait evidence. Generic and concrete callers check the instantiated proposition before using its result guarantee. Development dictionaries and release specialization both use the checked declaration. Lean derives the same obligation independently. Regressions cover the wrong argument, requirements without a written guarantee and an ordering law that applies only to the diagonal pair.
+
+Typed guarantees now distinguish mutable parameters’ entry models from their final models at return. Direct calls on whole locals update each mutable argument before assigning the call result. Regressions cover two reversed arguments, a stale caller proof, a wrong final store and a result assigned over a mutated argument. Projected borrows and restoration at accessor release remain open.
+
+Shared permission arguments and typed proof obligations now coexist on direct calls. The source example borrows Alive under its selected lifetime key and proves a separate proposition about its integer argument. A permission-only needs clause leaves the typed predicate absent. Handwritten Core examples check the same separation for a user-declared Ticket, including missing and wrong-index permissions. Mutable or owned permission channels, permission-dependent proof terms and accessor restoration remain open.
+
+Trait member proof requirements use the public substituted contract at concrete and abstract calls. Both Core checkers validate the requirement on unused abstract declarations and independently check each default or implementation body. A missing or different requirement in an implementation rejects. The executable example forwards a call through an abstract bound and proves a guarantee using the member’s entry requirement.
+
+Loops can now discharge typed requirements at repeated calls and use their own entry premises on the original parameter values. Both checkers derive the premise before introducing the call’s result or guarantee. Wrong initial values and stale proofs after a loop-carried mutation reject. Mutable reference formals and mutable call effects inside typed loops still require separate support.
+
+Loop certificates now track mutable formal values at each return and whole-local mutable arguments at calls. The loop effect analysis counts these calls as writes when deriving invariants. Tests distinguish an early return from a break followed by a return, reject a stale entry model on the backedge and invalidate old values even for a mutator with no guarantee. Projected borrows and accessor restoration remain open.
+
+The parser recognizes both `assume!(P)` and `assume!(_)` and preserves their exact source ranges. An ordinary function named `assume` remains callable. Resolution diagnoses attempts in contracts, ordinary functions and closures, including a closure or ordinary local function inside a trusted body. Even a site owned by a marked body still rejects pending scoped Core admission and the trust decision in RFC 0011. No proof is manufactured in this frontend step.
+
+By-value integer and character literal matches capture the scrutinee once. A failed guard may change the source variable, and later arms still test the captured value. An integer arm can use its named pattern proof in the guard or body. The certificate derives it by applying the equality primitive's positive implication to the observed Boolean result. The negative implication justifies excluding that integer in a fallback. Source tests reject a proof about the wrong integer and use after a write. Signed and unsigned integer proofs use Int and Nat respectively. Character matching executes, but a typed proof over a character still needs a character model. Borrowed and nested patterns and checked divergence remain open.
+
+Boolean, integer and character literal/wildcard matches now read a borrowed scalar place in its requested mode. With no bound payload alias, the guard or arm can replace the whole mutable place. Later patterns test the captured value. A name on the pattern equation denotes a proof about that value. The shared and mutable cases use the same place and overlap checks as borrowed call arguments. Aggregate payload aliases and borrowed match expressions that yield places still need Core support.
+
+Both Core checkers now require one arm for each enum variant. Repeating a tag cannot conceal an omitted variant, even when the number of arms matches the declaration. An extra duplicate after exhaustive coverage also rejects. This applies to compiler output and imported Core.
+
+The executable Lean model now checks a borrowed enum discriminator without moving or copying the value. A tag-only arm binds no payload and keeps the existing obligation to consume or restore the parent. Shared and exclusive access check the current holds, even when the arm has no writes. The model tests a live non-discardable payload, repeated inspection and reversed arm order. Source lowering, Rust admission, checked pattern equations and payload aliases for borrowed enums remain open.
+
+Rust now admits the same tag-only borrowed enum case as Lean. Runtime IR verifies that the place has enum type, the tags cover it exactly, and no arm reads a payload binding. C, Cranelift and LLVM load the discriminator from the original place. The dictionary callback reads the tag from each instantiated layout; the specialized version retains the same operation. Two handwritten Core programs execute on all three backends in both profiles. One preserves an owned linear payload for later consumption, and one inspects two generic layouts. These are Core clients. Source dispatch, borrowed pattern proof equations and borrowed payload aliases still need implementation.
+
+Source matches on shared and mutable enum places now dispatch once when the patterns bind no payload. Failed guards keep their writes and later arms still test the captured tag. The source fact overlay preserves the access mode, place and arm bodies through cleanup and generic preparation; changing the mode in the overlay rejects in both checkers. The accepted whole-place replacement example now reaches Core admission. A source executable observes by shared borrow, replaces the scrutinee in a failed guard and later reads the new payload by value. Named constructor proofs and payload aliases on borrowed enum patterns remain open.
+
+A borrowed enum arm can now name the equation for the value observed at dispatch. Both proof checkers quantify over every constructor field, including hidden fields of a generic linear type. These fields are available only in the branch proposition. They introduce no runtime locals or copy obligations. A failed guard may replace the scrutinee, and its original equation cannot establish the contents of the replacement. The source fixtures also exercise continuing joins and a generic loop. Named payload aliases and nested borrowed patterns remain open.
+
+A trusted marker on a source body now preserves its typed requirements and guarantees. The caller must prove the requirement and the body must prove the guarantee. Only a bodyless trusted binding takes the separately validated intrinsic path. This fixes contract checking for existing marked functions and introduces no trusted proof site.
+
+A by-value match on an enum place now reads the tag when every arm binds no payload. This preserves a generic linear input across the match, even when an arm names the constructor proof. A value-producing scrutinee still evaluates exactly once. A moved place cannot be inspected, and binding a payload by value through a shared parameter still rejects. Mixed arms that move a place only on some paths, borrowed payload aliases and nested patterns remain open.
+
+Flat unguarded value matches can transfer a non-Copy enum place in a binding
+arm and keep it in another. Rust and Lean check the move on the selected
+arm, then apply their ordinary join and return checks. A constructor proof
+name does not move the subject. A generic source loop checks both retained
+and moved paths, including a rejected proof that reads the original after
+the move. Mixed guarded patterns, nested matches within patterns, and
+borrowed payload aliases remain open.
+Mixed matches with a named fieldless constructor retain their existing
+lowering pending [the fieldless constructor decision](nullary-enum-pattern-consumption.md).
+
+The resolver validates the written reason on a checked source body too.
+Empty and whitespace-only strings reject after escape decoding. This also
+applies when the body has no assumption sites.
+
+The written empty type `!` now reaches both frontend type checkers and Core.
+A non-returning expression can supply an expected result. A returning value
+cannot supply `!`, and an empty component does not make two aggregate types
+interchangeable. The elaborator uses an internal enum with zero constructors.
+A call producing that type ends its path with an empty case. The executable
+fixture also contains empty matches on an owned and a shared empty place.
+The library function eliminating a proof of `False` still needs its proof
+argument carried into a checked Core elimination.
+
+In pure logical code an empty match on a proof of `False` now elaborates
+to the existing checked eliminator at the result's universe. In an ordinary
+runtime function, by-value proof parameters contribute caller obligations
+alongside written proof requirements. Named parameters refer to the corresponding
+entry proofs, including when there is more than one proof parameter. A direct
+call can supply a proof hole. Explicit call witnesses, trait-member proof
+parameters and runtime empty elimination still need integration. The executable
+and test launchers both reject entry signatures with an erased proof requirement.
+
+The ordinary source body of `std::ops::unreachable(p: @False) -> !` now
+eliminates its actual argument. The typed Core terminator requires a proof
+of the built-in `False` at that point, even in saved Core. A direct call can
+supply a checked proof hole. The argument erases in both build profiles.
+
+Ordinary direct calls now accept explicit proof expressions, including
+`unreachable(p)`. Each written witness checks against its component of the
+callee's requirement instantiated with the actual Core arguments. Holes and
+a separate written requirement are still discharged individually. A wrong
+witness rejects even if the caller holds the correct proof under another
+name. Coverage includes named entry proofs, proof expressions, selected
+branches, a shared join and a loop exit. Proof arguments erase in both
+profiles. An immutable entry witness keeps its original proposition across
+later argument evaluation. For other expressions, retaining their proof
+across an intervening runtime computation still requires capturing the
+witness at its source evaluation point. These calls currently reject.
+
+When evaluating a later runtime argument emits code, an earlier explicit
+proof expression with an inferable proposition is now checked at its own
+source position. Its checked value crosses branches as private evidence
+for that argument. A later mutation cannot retarget the witness or discharge
+an earlier obligation. Other arguments and subsequent code cannot use the
+capture as an unnamed fact. A constructor requiring an expected proposition
+at an earlier evaluation site still needs contextual inference.
+
+Typed caller obligations propagate along direct call edges, including cycles.
+A promoted caller that declares its own requirement propagates it to its
+callers. A source contract that names the built-in False through an alias,
+or explicitly captures a model in a requirement or mutable guarantee, now
+uses its typed predicate. Closed natural inequalities in these contracts
+use a checked induction proof of x <= x + d instantiated at d = y - x.
+This proof has constant constructor depth in the size of the numerical gap.
+
+The independent Lean resolver now checks declaration reasons and the lexical
+boundary of both forms of `assume!`. Reference comparison checks each P0115
+site's byte offset and its owning marker, including the absence of a marker
+in a contract, an ordinary nested function or a closure. The resolver still
+rejects all such sites pending checked Core admission and RFC 0011.
+
+Resolution now distinguishes a trusted C header declaration from a source
+function with a checked body. Top-level imported declarations bind names in
+their enclosing module. Their trust reason applies to the external contract
+and supplies no lexical authority for a source proof assumption. Rust and
+Lean compare those bindings and diagnostics. Executable C import binding
+and its downstream trust report remain separate from this name check.
+
+Only a valid source trust marker identifies an assumption's owner. An
+explicitly marked local function owns its own sites. Returning from that
+function restores the outer owner. An invalid reason grants no ownership.
+
+A use of a standard-library proposition or one of its arms now selects the
+resolved source declaration, including through an import alias. Its arm
+types and predicates bring in the propositions and logical helper bodies
+they reference. The ordinary proposition and proof checks validate that
+closure. Sealed `Dead` follows the same selection rule. Unused library
+proofs are outside this compilation.
+
+Standard-library structs, enums and their variant constructors now select
+their resolved declarations, including field and payload type dependencies.
+An ordinary aggregate containing an applied generic type uses the same
+prepared type for its fields, enum payloads and local variables in Rust Core.
+A source fixture reads both kinds of payload in a generic function and
+dispatches on the shipped `std::cmp::Ordering`. Selecting std trait
+implementations and their supertrait evidence is still open.
+
+A call to an inherent std method now selects the actual method identified
+by type checking. Its body can call another inherent method, including a
+private helper in the same module. Uncalled methods remain outside the
+selected program. The source regression makes an invalid method reachable
+through a public wrapper and checks that its own false guarantee is diagnosed.
+Trait implementations and supertrait evidence still require separate work.
+
+Packages can implement a selected standard trait under an import alias and
+call its checked member through an abstract type bound. The selected trait
+supplies its own signature and member guarantees. A wrong result in the
+package implementation rejects in Core. The optional-equality litmus still
+requires supertraits, Model and operator lowering. Selecting its actual std
+declarations exposes those unsupported forms.
+
+When a generic call needs a concrete std dictionary, type checking records
+the chosen source implementations, including dictionaries that discharge
+their bounds. Elaboration follows these declarations from reachable bodies
+and checks their methods. For example, Read for Wrap<Device> can use Raw for
+Device without compiling Raw for an unrelated type. Core independently
+resolves each requirement again. Removing the Raw implementation from saved
+Core rejects in both checkers. Qualified calls and inherited default method
+bodies follow the same checked source declarations.
+
+Named supertraits now reach Core as typed prerequisites. In a generic body
+bounded by Child, a qualified call to a method of Parent<A> can use that
+inherited application. A different A still rejects. A std implementation
+taking its parent witness from another std implementation retains both
+declarations. Both Core checkers reject a saved program with the parent
+removed. Qualified lookup is covered in both frontend references.
+Short lookup of inherited members and Self class prerequisites remain open.
+
+Resolution now preserves the exact expression, owning function declaration
+and written marker of each candidate assumption in its source file. Ordinary
+nested functions, closures and contracts acquire no such entry. The independent
+Lean resolver derives the three syntax nodes as well. This supplies source
+identity for later typed elaboration. A candidate entry grants no proof.
+
+Short static and receiver calls now follow the named supertraits of declared
+bounds. Reaching the same application along both sides of a diamond gives
+one candidate. Reaching Raw<u32> and Raw<bool> gives two, even with a known
+result type. Both frontends check termination of the reachable trait headers
+before expanding applications. The source execution fixture passes a borrowed
+receiver through the inherited dictionary in development and release builds.
+
+For a proposed assumption site, the Lean and Rust proof models now check the
+continuation as an ordinary conditional proof P → goal over the site's local
+telescope. The explicit proposition and contextual proof type must agree up to
+definitional equality. The hole form requires a contextual proposition. The
+result still requires a proof of P. Introducing P at an authorized source
+site, replaying that authority on imported Core and recording its trust
+dependency remain separate admission work under RFC 0011.
+
+The frontend checks comparisons on type parameters and associated types against
+their declared ordinary bounds, including named ancestors. A comparison trait
+alias keeps its std declaration identity. A same-named trait from a user
+module supplies no built-in operator. The Lean reference now compares these
+verdicts; executing the selected standard comparison still requires lowering.
+
+Calls that pass bare type parameters and require only Copy or Discard now check
+those classes from the caller's parameter declarations. Resolving unrelated
+trait implementations previously hid missing class evidence in this path.
+The operator fixtures check both rejection cases and the successful call
+through an inferred type argument. Both frontends now compare that function.
+
+Logical expressions and typed contracts now elaborate P <==> Q as a pair of
+implications. A Boolean operand means that its captured value equals true.
+A caller can use either implication, including in its own typed guarantee.
+An unmet biconditional at a call rejects. Both Core checkers reject a saved
+definition with only one direction. Standard PartialEq still needs the
+declared equivalence of ModelOf<Self> and support for Model's associated
+result type; logical equivalence of an arbitrary model is not sameness.
+
+Logical signatures can now name unsigned integer snapshots. Their checked
+type contains the mathematical value and a proof of its selected width's
+upper bound. Passing a plain Nat or a snapshot with another bound rejects.
+Snap<usize> uses the compilation target. Boolean values, Nat, Int, Prop,
+proofs and Copy logical type parameters keep their logical representation
+in snapshot annotations. These are types in signatures. Capturing an integer
+from a live place still needs range evidence at the read. Generic Snap<Self>
+for a runtime receiver, signed and aggregate snapshots, custom Model
+implementations and declared model equivalence remain open.
+
+For every width, Lean proves that converting between the unsigned Core
+certificate and the reference model's finite integer preserves the value in
+both directions. This establishes the representation used in signatures.
+A live-place capture still has to supply the particular value's range proof.
+
+In typed proof expressions, `snap!(place)` now reads a Boolean or unsigned
+integer from the current model of a binding or visible field. The source type
+determines the snapshot representation. For an unsigned integer Core checks
+that the captured value and its range witness belong together. A later write
+needs evidence for its own value. Boolean snapshots can appear in requirements
+and guarantees, including a requirement on a nested field. These captures
+erase. A runtime path that lacks implicit integer range evidence still needs
+a provable bound in the current context. Transporting a snapshot as an
+ordinary erased local, signed and aggregate captures, and generic runtime
+receivers remain open.
+
+The built-in expression `final!(flag)` names the final model of its mutable
+formal in a typed guarantee. `snap!(final!(flag))` snapshots that final value.
+The entry value, final value and returned value remain separate binders even
+when all three have type bool. A caller with just a local `prove` can use a
+callee's typed guarantee, including a final integer value. Capturing a final
+value in a requirement, in an ordinary proof in the body, or from a shared
+formal rejects. The existing resolved function spelling still works on this
+branch. Final snapshots inherit the currently implemented scalar snapshot
+types and range-evidence limits.
+
+The built-in expression `model!(place)` uses the same current place model as
+implicit capture. A source helper named `model` can coexist with the bang
+form. Typed requirements, guarantees and local proofs use this expression on
+generic values, visible fields and mutable finals. Field lookup on
+`model!(final!(x))` uses the original aggregate declaration for visibility and
+the final value for projection. A whole-record replacement is covered. The
+typed runtime-body checker still needs to reconstruct the containing model for
+an assignment to an individual field. A private field, computed non-place
+or stale proof remains unusable.
+
+A typed guarantee can now describe an assignment to one field of a mutable
+record. During Core unpack/pack, a move empties its particular slot. Packing
+requires every slot to be filled. Only then can a proof use the new whole
+record. Untouched fields retain their entry values, including a generic
+payload with no Copy or Discard bound. The source fixture sets a flag, proves
+its new value, and consumes its linear sibling through the updated record.
+
+The Rust and Lean symbolic checkers follow straight-line field transfers
+on one open record at a time. They reuse the unchanged suffix of its model.
+Nested edits, control flow or calls while a record is open, and the separate
+loop-proof traversal still need coverage. Ordinary Core ownership and
+invariant checks apply throughout.
+
+In a pure logical function, `snap!(n)` on a parameter of type Nat, Int or
+Prop returns that logical value. The same holds for a proof parameter, an
+existing snapshot and a type parameter with Logical and Copy bounds. The
+elaborator consults the parameter's source declaration. A runtime u32 whose
+model is Nat still needs range evidence to construct its snapshot, and a
+captured proof retains its original proposition. This covers named formals;
+aggregate captures and general erased local bindings remain open.
+
+For an owned loop head, Rust and Lean now select the standard iteration
+trait by declaration identity. An Iterator supplies Item directly. Otherwise
+a Consume implementation supplies IntoIter and its Iterator supplies Item.
+The evidence check precedes projection. The loop body receives that type,
+including an abstract associated type in generic code. A same-named trait
+or an implementation with unmet bounds cannot authorize the loop. When
+both protocols apply the direct iterator wins. A block used as the head
+and the subsequent loop body are checked at their own positions.
+
+The owning protocol is still declared as Consume. A client can import it as
+IntoIterator. Borrowed heads and source queries outside the represented
+generic fragment still lack complete frontend checks. The equivalent explicit
+next call currently reaches P0300 for the shared permission Self::Needs.
+Checked permission lookup for that associated type and executable loop
+lowering remain open.
+
+Shared, unnamed permission tuples now elaborate for unit and resolved Alive
+components. A nested tuple retains the declared lifetime key and source order
+of each shared need. A caller may satisfy two positions from one shared
+permission with the same key. Missing or different keys fail lookup. Unit
+contributes no permission slot and leaves adjacent proof obligations intact.
+The independent Lean Core checker can replay the emitted permission and scope
+metadata. Named tuple bindings, other permission carriers and generic
+associated permission requirements still need representation.
+
+The proof-control comparison now reconstructs the Core point for a proposed
+assumption before checking the explicit or inferred proposition. A fact about
+a call result fits after the call and fails before it. On success, Rust and
+Lean must return identical conditional proof terms, including for a premise
+of False. These terms still require a premise. Source admission and emitted
+trust evidence remain pending under RFC 0011.
+
+Character contracts and named scalar arm proofs now use the Unicode scalar
+value as their Nat model. Runtime comparison checks retain the character
+type. Both Core checkers reject a surrogate, a value above U+10FFFF, an
+integer substituted for a character operand, and a certificate for the wrong
+character. A failed guard may write the place. Its proof still describes the
+value selected at dispatch. Nested patterns and borrowed payload aliases
+remain open.
+
+Rust and Lean now resolve a block-valued for or using head before introducing
+its pattern. A same-named outer value is visible in the head, the body sees
+the pattern, and the outer binding is visible again after the block. A using
+statement introduces its pattern for the following statements. The iterator
+fixture checks that the shadowing body binder has the associated item type.
+The generic using fallback now checks a block-valued head and its distinct
+body. Two independent type errors in these blocks are both visible. The
+general entry and yielded pattern types still need the Scope protocol.
+
+The parser now preserves a braced using in statement position as an
+expression statement, including its optional semicolon. A final using can
+return the block value. A non-final one runs its body and cleanup, including
+on an early return. A semicolon must dispose of the result lawfully. The
+execution fixture exercises the existing shared lifetime implementation.
+
+The result of a braced using now comes from its body even while its general
+Scope pattern type is unknown. Both frontends use the surrounding expected
+type for a tail literal and accept divergence inside the body. They reject
+a Boolean tail where an integer is required and a normally returning Boolean
+in a non-tail scope without a semicolon. Checking the body's result does
+not establish that the head implements Scope.
+
+Block-valued conditions now use their syntactic position in runtime and
+proof-valued if expressions and while loops. Proof-export coverage includes
+the entire condition and counts only result branches as exported leaves.
+The guarded match fixture combines a failed guard, a named equation and an
+effectful loop condition. When reconstructing a source branch after a join,
+both proof models abstract the tested value and retain the actual Boolean
+constructor. A separate source capture with the same value can no longer
+replace that constructor in the guard equation.
+
+Named parameters in a callback type are visible to later parameter types
+and its result. The closure's own parameter shadows an outer lifetime key
+in those positions. A forward reference, a duplicate binder in the same
+signature and a use after the signature all reject during resolution.
+The Lean resolver now tracks the same order independently for callback
+types, closure patterns and quantifiers. Calling and lowering typed
+callbacks and validating their captures remain open.
+
+Scalar literal patterns are checked against the scrutinee type in both
+frontends, including nested scalar patterns. A signed minimum is a single
+literal. Unsigned negation rejects even for a zero pattern. An integer outside
+the scrutinee's range rejects before lowering. This type check does not
+establish exhaustiveness or imply that every nested pattern lowers.
+
+A declared enum with no variants can be eliminated with an empty match on
+an owned or borrowed value. Core still requires an arm for each actual
+constructor. Rust counts constructor coverage by the receiver's declaration
+and variant index. A same-named variant of another enum cannot cover it.
+The independent Lean frontend now compares P0214 for flat match coverage,
+including guarded arms and patterns covering only some payloads. Combining
+refutable payload patterns into an exhaustive partition remains open.
+
+A bare identifier inside an enum payload or proposition witness can resolve
+to a constructor or constant. The runtime and proof elaborators now consult
+that resolution before binding a local. Previously, matching a present
+payload against a nested absent constructor could take the absent arm.
+Unsupported nested tests reject before Core emission. A local that shadows
+the constructor still binds normally. Executing general nested patterns and
+providing their refined arm evidence remain open.
+
+An owned enum value or a Copy enum place can now test the constructor of
+one payload field in each outer variant. Tests support both qualified tags
+and resolved bare constructors. The emitted inner case borrows the extracted
+field to inspect its tag. Guards run only for matching rows, once per
+candidate in source order. Both frontends recognize exhaustive unguarded
+coverage of that field, including a generic field instantiated with an enum.
+Tags in different fields or rows requiring a guard do not establish coverage.
+Borrowed payload projection, binding the contents of an inner constructor,
+and composing its equation for a named arm remain open.
+
+A name on a represented nested runtime arm now denotes the refined outer
+equation. It can be used in the guard or body. The elaborator transports
+the outer constructor equation along the checked inner equation with Eq.rec.
+The telescope identifies the captured field and the version selected by the
+match. Replacing an equal-typed sibling, claiming another tag or using the
+equation about an overwritten place rejects. Both levels of case and the
+transport are checked by the existing Core rules.
+
+The Lean runtime type reference now visits the rest of a function containing
+either form of `assume!`. Both frontends report a wrong runtime return type
+after an assumption. Proof typing and lexical authorization are separate
+checks. The resolver continues to reject both sites in the source regression
+pending RFC 0011 admission.
+
+An owned match can bind a field inside a nested Copy enum. The compiler
+checks Copy for the actual instantiation of the outer enum and retains its
+captured field for guards that bind the whole field. The inner case supplies
+the checked payload to the named pattern proof. An equal-typed outer field
+cannot replace the inner binding in that equation. Moving out of a nested
+non-Copy enum and borrowing its interior still require separate lowering.
+
+A guard that mutates its by-value Copy pattern binding now sees its own
+local. The selected body sees the updated local. If the guard fails, the
+next arm binds from the original captured payload and observes any writes
+to outer state. Previously, assigning 7 to a binding of 42 in a failed
+guard could make the next arm return 7. Named equations still describe the
+value captured at dispatch. The Lean ordered-match model tracks the captured
+payload, final arm locals and outer state separately.
+
+A guard that uses a non-Copy payload inspects it under a shared Core hold.
+The hold ends before the selected body and on early return. Changing or
+moving the payload during the guard remains unsupported. Taking a shared
+borrow in the guard and consuming the original payload in a later arm works.
+
+A nested pattern on an owned value can transfer non-Copy contents when its
+tag selects one unconditional candidate. Core moves the captured inner enum
+only on tags with payload bindings. A fallback that binds the whole inner
+enum retains it. The generic execution fixture transfers a !Discard ticket
+by each path. A competing guard on the moving tag still needs a later move
+point; the current elaborator rejects that case.
+
+The Lean interpreter now retains the complete storage address of a hold
+across a projection and a call. Taking a second field through an alias of
+the first field used to stop interpretation of admitted Core. Actual field
+writes now reach the original record. Element and slice reborrows retain
+their original bounds and captured indices. Rust erasure captures the address
+at a projected hold so that subsequent field accesses and calls reach the
+same storage. Borrowing an enum payload needs an address for the selected
+constructor field and corresponding Core authority.
+
+An indexed hold captures the logical values of its index and range bounds.
+Both Core checkers use those values for overlap checks, and a mutable
+release updates the original element or range in the current aggregate.
+Previously, after holding element zero, assigning two to the index local
+could authorize another access to zero and a false proof of a write at two.
+The Core fixtures exercise both rejections and the corresponding valid cases.
+
+Indexing an array or taking a range reads the index locals. An exclusive
+hold on an index permits that read through the held name. Using the
+original index local directly while exclusively held rejects, even if the
+array itself is freely accessible. A borrowed record field can supply an
+index. The runtime IR loads its integer value through the held address.
+
+Nested arms for the same constructor can share a moved non-Copy payload
+across guards. Each guard using the linear binding receives a shared hold,
+and the selected body takes ownership. A different constructor can retain
+its whole value. A guard followed by an arm that needs the same constructor
+whole still needs a borrowed projection before the ownership decision.
+
+A shared enum match can now bind the selected payload by reference, including
+a nested constructor. Each binder is a checked shared hold on the observed
+parent and variant field. A guard can read a linear payload. Releasing the
+holds makes the original value available to its owner. A named constructor
+proof describes the observed field value. Core rejects moving the held
+payload, an exclusive reborrow, replacing the parent, and joining holds
+from different variants. Development dictionaries and specialized code
+take the address of the selected field using its actual layout. The tests
+cover linear, scalar, padded and zero-sized payloads. Mutable payload
+aliases, place-valued match results and a guarded owned payload with a
+fallback that needs the original whole constructor still require work.
+
+The local assumption continuation can pass its proof to an ordinary logical
+helper. Both models check a conjunction over a captured call result: selecting
+its first conjunct proves the requested result; selecting its second fails.
+CI now executes the Lean proof-control suite that checks this boundary.
+The checked term still requires its premise.
+
+An unguarded nested match can consume a non-Copy local directly. The
+elaborator applies the existing Core move rule separately to each outer
+variant. For example, a Boxed arm may move a nested ticket while a Direct
+fallback can still pass the original delivery to a second match. Reading
+the whole delivery in the consuming arm rejects. Retaining the whole
+place on some inner tags of the same outer variant needs later projection
+before the ownership decision.
+
+
+The build driver now enforces version-scoped dependency trust approvals
+before loading cached frontend results. A trusted C import keeps its
+external declaration identity. Source assumptions retain a distinct
+lexical owner and continue to require Core admission. Cached function
+bodies retain their selected trait implementations, propagated proof
+requirements and use of the empty enum representing the never type.
+
+Manifest packages can import std::IntoIterator directly. It is a
+public re-export of Consume. Implementing either spelling supplies the same
+conversion and loop item type. Two implementations for the same receiver
+overlap. Loose-source clients can import Consume under the local name
+IntoIterator. Executable for loops still need associated permission
+requirements and call lowering.
+
+A trusted C header function must be a runtime declaration. The independent
+Lean resolver now rejects a bodyless logical declaration at its trust marker,
+as the compiler already did. The same fixture accepts a bodyless runtime
+import and rejects an assumption in an imported contract.
+
+The resolver checks C header provenance even inside a source block. A
+function written inside the import cannot own an assumption, including a
+marked function nested inside a purported imported body. A later assumption
+in the enclosing source body still belongs to its own declaration. Rust and
+Lean agree on these owners and diagnostics. A trusted block-local runtime
+import still needs a module-scope binding.
+
+A method's explicit receiver and its owner now have separate frontend
+types. Previously a method of Bag written with self: Handle could return
+self as a Bag and accept Bag::method(Bag {}). Both the type checker and
+complete source check accepted this program. Both type checkers now
+check the written type in the body and at calls, including the receiver
+of a qualified trait call. The owning type still selects the implementation.
+An executable wrapped receiver requires evidence that its Deref target is
+the owner. Elaboration reports this missing check. Borrowing iteration also
+needs indexed associated iterator results and the iterator's permission.
+For example, with a concrete Bag implementation whose Iter(k) is Cursor,
+the type-only pass can currently accept a qualified iter call in a function
+returning bool. Full checking rejects the indexed definition. Completing the
+borrowed-loop path requires rejecting that wrong result before publishing
+the borrowing traits as supported.
+
+When every pattern only inspects tags, a nested value match can keep the
+whole linear scrutinee. The compiler releases temporary field holds after
+capturing the inner tag and before running a guard. A failed guard may
+replace the parent; later candidates match the captured tags and their
+bodies see the replacement. Consuming the parent twice still rejects.
+
+A trusted function returning a runtime reading cannot return
+`assume!(valid(reading))` in its place. Both frontend checkers now diagnose
+that type mismatch at the expression, including `assume!(_)` with a concrete
+runtime annotation. The same check applies to ordinary proof and unfolding
+expressions. Source admission of a local assumption still depends on RFC 0011.
+
+An owned mutable local can be initialized again after its linear value moves.
+The right-hand side is evaluated first, so `x = x` can transfer the same
+linear value. The nested-match fixture consumes and restores a local in a
+failed guard. Rust and Lean reject abandoning the previous owner's contents.
+A rejection first found at Core admission can still surface as P0900 in the
+build driver; mapping that rejection to the source assignment remains open.
+
+Nested tag-only enum patterns also work on explicit shared and mutable
+scrutinees. The mutable form acquires an exclusive hold on the source
+place. Both forms release their temporary holds before a guard can replace
+the owner. Shared matches can bind the nested constructor equation. Named
+proofs on this mutable path still require typed proof planning for the
+exclusive hold and release. Mutable payload bindings remain open.
+
+Typed certificates now track whole-local exclusive holds and reborrows,
+including the temporary hold for a named proof in a nested tag-only
+mutable match. Releasing each hold restores its latest value to its
+immediate parent. A typed postcondition about the old value fails after
+a write, and a proof cannot read the parent while the child holds it.
+Projected mutable payloads and loop-carried exclusive holds remain open.
+
+By-value Boolean, integer and character matches can use an ordinary binding
+as a catch-all arm. It receives the value captured before guards ran. A
+successful guard can update its own mutable binding for the selected body.
+A failed guard keeps its writes to outer locals, and the next arm binds the
+original value. Binding an explicitly borrowed scalar place remains open.
+
+An unguarded first arm binding the whole borrowed scrutinee now uses the
+ordinary lexical place hold. It excludes conflicting owner access even if
+the binding is unused. Normal completion, return and break release it.
+Typed certificates can read a shared whole-local hold alongside its
+parent; releasing one of two readers leaves the other active. A mutable
+arm write reaches the parent's final model. A single-expression arm also
+ends its unnamed proof facts when dispatch has only one possible path.
+Borrowed bindings behind an earlier literal or guard remain open.
+
+Guarded or later catch-all arms of a scalar match can now borrow a local
+place. A failed guard releases its alias before the next arm. Its writes
+reach the next alias, while literal tests and named equations still refer
+to the match-time value. A successful guard keeps the alias through the
+selected body. Reading the exclusive parent in that body or guard rejects.
+This also covers shared arms, Boolean and integer dispatch, fallthrough,
+early return, and break. Ordered borrowing from projections remains open.
+
+A typed proof can now read a shared hold of a field of a whole record.
+Its model comes from the actual held field, including when two sibling
+fields have the same type. Ordered scalar matches can borrow that field.
+A failed guard releases the borrow and preserves writes to a disjoint
+sibling. Exclusive field models, projected temporaries and index bindings
+remain open. A source proof in a catch-all copied below multiple guarded
+literal branches still needs a common proof context at the join.
+
+Generic development bodies can now hold whole locals and record fields by
+address. Shared reads and exclusive writes run through nested reborrows,
+including an aggregate field and a zero-sized field. Specialization and
+dictionary calls both execute the typed generic field-read certificate.
+This covers local and field places; general indexed holds remain open.
+
+Ordered scalar bindings can borrow an array or slice element of a local.
+Dispatch and later arms use the same saved index, even if a failed literal
+guard changes the source index. Bounds and exclusive access still need to
+check. Development dictionaries capture the element address when a generic
+hold executes; changing its source index cannot redirect later writes.
+Typed element models and arbitrary accessor projections remain open.
+
+An ordered scalar arm can hold a direct record field exclusively. Writes to
+the alias and a disjoint sibling survive a failed guard. Literal dispatch
+continues to use the original scalar. Core checks release on normal and
+early exits, including a break that repacks an owned parent. Typed proof
+models for the exclusive field hold are a separate obligation.
+
+Typed contracts now follow exclusive field holds through straight-line
+unpack/edit/pack sequences. Disjoint aliases can exchange fields; release
+restores each current value to its own slot. A generic flag update preserves
+a linear sibling's model and permission. Reusing the swap certificate after
+restoring an old field instead rejects. Branches inside the open edit and
+typed models for indexed element contents remain open.
+
+An open record edit now models multiple shared readers of a field alongside
+an exclusive hold of a sibling. Each release ends exactly that reader.
+Generic copies through the views preserve the selected field's model; drops
+and lexical ends of replaced temporaries are checked. Holding a reader over
+a conflicting field write rejects.
+
+A returning scalar match now emits the common suffix of its guarded
+candidate lists once. An earlier selected arm returns directly; failing
+guards meet before the shared suffix. This removes duplicate proof markers
+from returning integer, character and Boolean catch-all arms, preserves
+guard effects, and rejects facts available on just one incoming path.
+Matches that assign a result and continue, enum paths, and common arms
+outside the suffix still need general proof-site handling.
+
+A Boolean decision inside an open record edit now checks each path with
+its own field values and outstanding holds. Entering a branch hypothesis
+shifts previously written fields, the original record and the generic
+model types. Its test can read the current contents of a disjoint Boolean
+field, including a write that preceded the decision. The fixture selects between two generic writes,
+preserves an earlier sibling write and an untouched field, and uses an
+arm-local proof. The development dictionary reads a projected Boolean
+through its layout callback. Enum decisions and loops inside an open edit
+remain open.
+
+A scalar comparison during an open record edit now introduces evidence about
+the operands' current values. Rust and Lean both carry the field slots and
+readers under the result and proof binders. In the source fixture a guard on
+a rewritten sibling proves what was written. An ordered mutable field match
+also proves the same final value after all three arms rejoin. Releasing an
+unchanged projection after a failed guard preserves the original slot. This
+lets the joined proof retain the original model of untouched siblings.
+
+An implication over scalar captures in a runtime requirement, guarantee or
+local proof now uses a typed proposition even without an explicit model
+expression. A failed comparison can contradict an implication premise. The
+elaborator builds a proof of False from the comparison and the premises
+visible on that path, then uses ordinary elimination. Passing the wrong
+integer or Boolean at a call, or changing the compared literal, rejects.
+
+Runtime and logical bodies accept the RFC 0006 spelling `prove!(P)`,
+including an explicit proof expression after `by`. Both spellings use
+the same proof term and scope. The compiler rejects qualified bang forms.
+The two RFC package fixtures now run through the driver. It accepts
+reflexive equality and rejects the attempt to prove false at the proposition. Bare `by compute` uses checked constructors
+for truth, equality, natural order, conjunction and disjunction after
+reduction. Local facts or opaque definitions alone cannot supply that proof.
+An ordinary function call `by compute(n)` still resolves normally.
+Named linear arithmetic remains open.
+
+A nested field path rooted at a shared borrow can be matched without copying
+its intermediate records. For example, a generic function taking a
+`Ref<k, Envelope<T>>` and `&Alive(k)` can match
+`&r.deref().packet.slot` and read the active variant's payload. Development
+dictionary callbacks obtain the address from the captured accessor receiver.
+Both Core checkers reject a saved accessor call with its permission removed.
+The Lean reader now decodes direct and generic accessor holds. Returning
+the projected payload as a first-class reference with the original lifetime
+still requires a checked Project operation.
+
+The Lean library model now checks Project against the interpreter's storage.
+A selection begins at the original address and carries evidence for each
+field, active constructor, element or bounded range. The returned view has
+the original key and the selected value's capture. If the parent agrees
+with storage, reading the projected address yields that exact value.
+The lifetime ledger's death evidence rules out a live read of the
+projection. This model does not yet admit a source selector or create a
+first-class projected reference in generated code.
+
+A shared field and a bounded element can now occur in either order in a
+source projection. For example, a generic client can match
+`&r.deref().rows[i]` and read the active enum payload, or read a field of
+`r.deref().rows[i]`. Development dictionary dispatch uses the saved element
+address. Both termination checkers follow a known array's element when
+checking its ownership class. A table of finite generic entries now checks;
+an array of entries containing the table itself by value still rejects.
+Removing the index bound also rejects. These reads occur within the
+original hold. Returning a first-class same-key reference remains open.
+
+The executable Lean projection model now replays a field, active payload,
+element or range path against the captured parent. It checks that a
+selector returned that exact address under the input reference. A sibling
+with the same storage root and the same value rejects. Lean proves that
+every valid path witness replays, and that a successful result on a
+readable input reads the selected capture at the returned address with
+the original key. This check runs in the reference model. Source selector
+lowering and a first-class projected reference in Core remain open.
+
+Both frontend type checkers now distinguish a result borrowed from a
+method's returned place from a field of its owned temporary. If
+`owned(&self) -> Packet`, returning `&p.owned().value` as a place rejects.
+Changing the method to yield `&Packet` allows its field to be forwarded by
+shared borrow. Forwarding an exclusive result requires a mutable place on
+each returning arm. Selected method modes are available during lightweight
+type checking as well as when the frontend retains the typed body. This
+checks result shape and mutability. Proving that a local or alias
+originates in a permitted caller root, and executing an ordinary accessor
+body through Core, remain separate obligations.
+
+A concrete source function or inherent method with one shared parent can
+return that parent or one of its direct fields, including a Boolean choice
+between fields. Both Core checkers require each return to select storage
+rooted in a shared parameter and to have the declared type. The caller
+retains the parent while it holds the result. An unnamed read releases
+the hold after its statement. A named borrow through a temporary accessor
+keeps that parent until the borrow ends. The Lean interpreter and native
+backends return the selected address. The source fixture reads non-Copy
+fields without moving them. First-class same-key Ref projection, generic
+and exclusive accessor bodies, typed accessor contracts, and returning
+through arbitrary nested paths remain open.
+
+A concrete shared accessor can return an element of an array or slice
+parameter. The selector can use a literal index or a usize parameter.
+Core checks the bound at the return against the actual extent, and checks
+the accessor's requirement at the call. A later assignment to the caller's
+index leaves the returned address unchanged. A slice with a nonzero
+offset yields the element of that slice. A shorter slice rejects a call
+whose index would still fit the backing array.
+
+In the Lean Project model, a selector's actual return address now determines
+the path relative to the input Ref. Both branches of a checked accessor
+are exercised after its frame has returned. The input can itself designate
+a subplace. Another subplace of the same allocation with identical contents
+cannot substitute for it. Lean proves that an address from any witnessed
+selection recovers the same path and capture, and that a successful result
+preserves readability under the input key. The interpreter retains each
+slice extent on a returned address. A write through a nested slice applies
+its offsets to the backing array. For an in-bounds element return, Lean proves
+that the interpreter address recovers the exact parameter and relative index.
+Source admission and erasure of a first-class same-key Ref projection remain
+open.

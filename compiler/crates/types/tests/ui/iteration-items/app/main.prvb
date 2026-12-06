@@ -1,0 +1,63 @@
+use std::iter::{Iterator as Step, Consume as IntoIterator};
+use std::option::Option;
+
+pub struct Numbers {}
+struct Values {}
+impl Step for Numbers {
+    type Item = u32;
+    type Needs = ();
+    fn next(&mut self) -> Option<u32> needs(&()) { Option::None }
+}
+impl IntoIterator for Values {
+    type IntoIter = Numbers;
+    fn into_iter(self) -> Numbers { Numbers {} }
+}
+
+trait Inherited: Step {}
+fn require_item<I: Step>(value: <I as Step>::Item) {}
+fn generic<I: Inherited>(source: I) {
+    for value in source { require_item<I>(value); }
+}
+fn wrong_generic<I: Step>(source: I) { for value in source { let wrong: bool = value; } }
+fn wrong_converted<C: IntoIterator>(source: C) { for value in source { let wrong: bool = value; } }
+fn concrete(source: Numbers) { for value in source { let n: u32 = value; } }
+fn converted(source: Values) { for value in source { let n: u32 = value; } }
+fn wrong_concrete(source: Values) { for value in source { let wrong: bool = value; } }
+
+struct Both {}
+impl Step for Both {
+    type Item = bool;
+    type Needs = ();
+    fn next(&mut self) -> Option<bool> needs(&()) { Option::None }
+}
+impl IntoIterator for Both {
+    type IntoIter = Numbers;
+    fn into_iter(self) -> Numbers { Numbers {} }
+}
+fn direct_wins(source: Both) { for value in source { let b: bool = value; } }
+fn wrong_priority(source: Both) { for value in source { let wrong: u32 = value; } }
+fn block_head(source: Numbers) { for value in { source } { let wrong: bool = value; } }
+
+struct NoIteration {}
+fn missing(source: NoIteration) { for value in source {} }
+trait Iterator { type Item; }
+fn unrelated<I: Iterator>(source: I) { for value in source {} }
+
+trait Enabled {}
+struct Ready {}
+impl Enabled for Ready {}
+struct Conditional<T> { value: T }
+impl<T: Enabled> Step for Conditional<T> {
+    type Item = T;
+    type Needs = ();
+    fn next(&mut self) -> Option<T> needs(&()) { Option::None }
+}
+fn eligible(source: Conditional<Ready>) { for value in source { let item: Ready = value; } }
+fn unmet(source: Conditional<NoIteration>) { for value in source {} }
+
+fn shadowed<I: Step>(source: I) {
+    for source in { source } { require_item<I>(source); }
+}
+fn wrong_shadowed<I: Step>(source: I) {
+    for source in { source } { let wrong: bool = source; }
+}

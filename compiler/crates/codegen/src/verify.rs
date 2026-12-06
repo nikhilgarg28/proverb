@@ -206,16 +206,19 @@ struct Verify<'a> {
 }
 impl Verify<'_> {
     fn index(&self, i: Index) -> Result<()> {
-        if let Index::Local(l) = i
-            && !matches!(
-                self.p.types[self.local(l)?.0],
-                Type::U32
-                    | Type::Integer {
-                        bits: 64,
-                        signed: false
-                    }
-            )
-        {
+        let ty = match i {
+            Index::Literal(_) => return Ok(()),
+            Index::Local(l) => self.local(l)?,
+            Index::Deref(l) => self.place(Place::Deref(l))?,
+        };
+        if !matches!(
+            self.p.types[ty.0],
+            Type::U32
+                | Type::Integer {
+                    bits: 64,
+                    signed: false
+                }
+        ) {
             return Err("index requires u32 or a 64-bit unsigned integer".into());
         }
         Ok(())
@@ -598,8 +601,19 @@ impl Verify<'_> {
                         child(*b)?;
                         child(*a)?;
                     }
-                    Stmt::Case(o, arms) => {
-                        let Type::Enum(e) = self.p.types[self.operand(*o)?.0] else {
+                    Stmt::Case(_, arms)
+                    | Stmt::CasePlace(_, arms)
+                    | Stmt::CaseMove(_, arms)
+                    | Stmt::CaseShared(_, arms) => {
+                        let (ty, tag_only) = match s {
+                            Stmt::Case(o, _) => (self.operand(*o)?, false),
+                            Stmt::CasePlace(p, _) => (self.place(*p)?, true),
+                            Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
+                                (self.place(*p)?, false)
+                            }
+                            _ => unreachable!(),
+                        };
+                        let Type::Enum(e) = self.p.types[ty.0] else {
                             return Err("case requires an enum".into());
                         };
                         let variants = &self.p.enums[e].variants;
@@ -610,7 +624,14 @@ impl Verify<'_> {
                                 return Err("duplicate case variant".into());
                             }
                             matched[arm.variant] = true;
-                            if arm.binds.len() != v.fields.len() {
+                            let hidden = matches!(s, Stmt::CaseMove(..) | Stmt::CaseShared(..))
+                                && arm.binds.is_empty();
+                            let bind_count = if tag_only || hidden {
+                                0
+                            } else {
+                                v.fields.len()
+                            };
+                            if arm.binds.len() != bind_count {
                                 return Err("case binding count differs from variant".into());
                             }
                             let mut binds = HashSet::new();
@@ -618,7 +639,12 @@ impl Verify<'_> {
                                 if !binds.insert(l) {
                                     return Err("duplicate case binding".into());
                                 }
-                                self.expect(self.local(l)?, t)?;
+                                let field = if matches!(s, Stmt::CaseShared(..)) {
+                                    self.pointee(l)?
+                                } else {
+                                    self.local(l)?
+                                };
+                                self.expect(field, t)?;
                             }
                             child(arm.body)?;
                         }
@@ -647,7 +673,7 @@ impl Verify<'_> {
                         }
                     }
                     Stmt::Return(o) => self.expect(self.operand(*o)?, self.f.result)?,
-                    Stmt::Abort => (),
+                    Stmt::Unreachable | Stmt::Abort => (),
                     Stmt::End(l) => {
                         self.local(*l)?;
                     }

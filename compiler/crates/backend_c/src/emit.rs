@@ -28,6 +28,7 @@ impl Emit<'_> {
         match i {
             Index::Literal(n) => format!("UINT64_C({n})"),
             Index::Local(id) => self.local(id),
+            Index::Deref(id) => self.place(Place::Deref(id)),
         }
     }
     fn place(&self, p: Place) -> String {
@@ -360,17 +361,29 @@ impl Emit<'_> {
                 self.depth -= 1;
                 self.line("}");
             }
-            Stmt::Case(o, arms) => {
+            Stmt::Case(_, arms)
+            | Stmt::CasePlace(_, arms)
+            | Stmt::CaseMove(_, arms)
+            | Stmt::CaseShared(_, arms) => {
                 let tmp = self.next;
                 self.next += 1;
                 self.line("{");
                 self.depth += 1;
-                self.line(format!(
-                    "{} pv_case{tmp} = {};",
-                    c_type(self.operand_ty(*o)),
-                    self.operand(*o)
-                ));
-                self.line(format!("switch (pv_case{tmp}.tag) {{"));
+                let source = match s {
+                    Stmt::Case(o, _) => {
+                        self.line(format!(
+                            "{} pv_case{tmp} = {};",
+                            c_type(self.operand_ty(*o)),
+                            self.operand(*o)
+                        ));
+                        format!("pv_case{tmp}")
+                    }
+                    Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
+                        format!("({})", self.place(*p))
+                    }
+                    _ => unreachable!(),
+                };
+                self.line(format!("switch ({source}.tag) {{"));
                 self.depth += 1;
                 for arm in arms {
                     self.line(format!("case {}:", arm.variant));
@@ -381,11 +394,20 @@ impl Emit<'_> {
                         .enumerate()
                         .filter(|(_, id)| !self.p.zero_sized(self.f.locals[id.0].ty))
                     {
-                        self.line(format!(
-                            "{} = pv_case{tmp}.payload.v{}.f{field};",
-                            self.local(*id),
-                            arm.variant
-                        ));
+                        let member = format!("{source}.payload.v{}.f{field}", arm.variant);
+                        let value = if matches!(s, Stmt::CaseShared(..)) {
+                            let Type::Pointer(ty) = self.p.types[self.f.locals[id.0].ty.0] else {
+                                unreachable!()
+                            };
+                            if self.p.zero_sized(ty) {
+                                "((void *)0)".into()
+                            } else {
+                                format!("&({member})")
+                            }
+                        } else {
+                            member
+                        };
+                        self.line(format!("{} = {value};", self.local(*id)));
                     }
                     self.stmt(arm.body);
                     self.line("break;");
@@ -414,6 +436,7 @@ impl Emit<'_> {
                     self.line(format!("return {};", self.operand(*o)))
                 }
             }
+            Stmt::Unreachable => self.line("PV_UNREACHABLE();"),
             Stmt::Abort => self.line("pv_abort(\"explicit abort\");"),
             Stmt::End(_) => (),
             Stmt::Assert(o) => self.line(format!(

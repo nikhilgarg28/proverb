@@ -1,0 +1,25 @@
+error[P0203]: the qualified method `raw` has no unique declared trait evidence
+ --> app/main.prvb:5:56
+  |
+5 | fn invalid<T: Read>(n: u32) -> u32 { <T as Raw<bool>>::raw(n) }
+  |                                                        ^^^ method is unavailable
+help: declare the required trait bound or provide its unique implementation
+
+error[P0219]: more than one declared bound supplies the member `raw`
+  --> app/main.prvb:10:43
+   |
+10 | fn ambiguous<T: Both>(n: u32) -> u32 { T::raw(n) }
+   |                                           ^^^ ambiguous member
+   |
+   = generic bodies use only their declared trait evidence
+help: write a fully qualified call naming the intended trait application
+
+error[P0203]: no declared bound of `T` supplies the member `leaf`
+  --> app/main.prvb:13:55
+   |
+13 | fn invalid_cycle<T: Growing<u32>>(n: u32) -> u32 { T::leaf(n) }
+   |                                                       ^^^^ member is unavailable
+   |
+   = generic bodies use only their declared trait evidence
+help: add the trait bound that declares this member
+

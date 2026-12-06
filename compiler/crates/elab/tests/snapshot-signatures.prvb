@@ -1,0 +1,21 @@
+use std::logical::Snap as Snapshot;
+logic fn keep<T: Logical + Copy>(x: Snapshot<T>) -> T { x }
+logic fn keep_bool(x: Snap<bool>) -> bool { x }
+logic fn keep_proof(p: Prop, h: Snap<@p>) -> @p { h }
+logic fn keep_byte(x: Snap<u8>) -> Snap<Snap<u8>> { keep<Snap<u8>>(x) }
+logic fn keep_word(x: Snap<usize>) -> Snap<usize> { x }
+logic fn keep_wide(x: Snap<u128>) -> Snap<u128> { x }
+logic fn word_law(x: Snap<usize>) -> @(keep_word(x) === x) { unfold!(keep_word(x)) }
+logic fn natural_law(n: Nat) -> @(keep<Nat>(n) === n) { unfold!(keep<Nat>(n)) }
+logic fn capture_natural(n: Nat) -> Snap<Nat> { snap!(n) }
+logic fn capture_integer(i: Int) -> Snap<Int> { snap!(i) }
+logic fn capture_prop(p: Prop) -> Snap<Prop> { snap!(p) }
+logic fn capture_proof(p: Prop, h: @p) -> @p { snap!(h) }
+logic fn capture_byte(x: Snapshot<u8>) -> Snap<u8> { snap!(x) }
+logic fn capture<A: Logical + Copy>(value: A) -> A { snap!(value) }
+logic fn capture_law(n: Nat) -> @(capture<Nat>(n) === n) { unfold!(capture<Nat>(n)) }
+fn mirror(x: bool) -> (r: bool) gives(@(r === keep_bool(x))) {
+    rewrite keep_bool(x) => x using unfold!(keep_bool(x));
+    x
+}
+fn main() -> u32 { if mirror(true) { 42 } else { 0 } }

@@ -212,6 +212,28 @@ fn checked_lending_builds_report_the_three_admitted_assumptions() {
 }
 
 #[test]
+fn replay_preserves_the_empty_enum_used_by_a_diverging_function() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"diverging\"\n");
+    w.write(
+        "src/main.prvb",
+        "mod seed; fn stop() -> ! { loop {} } fn main() -> u32 { seed::value() }",
+    );
+    for n in [41, 42] {
+        w.write(
+            "src/seed.prvb",
+            format!("pub fn value() -> u32 {{ {n}u32 }}"),
+        );
+        let run = w.run(&["run", "--backend", "cranelift", "--timings"]);
+        assert_eq!(run.status.code(), Some(n), "{}", text(&run));
+        if n == 42 {
+            assert!(reuse_counts(&run, "lowered-body").0 > 0, "{}", text(&run));
+        }
+    }
+}
+
+#[test]
 fn warm_lending_build_preserves_borrows_after_a_callee_body_edit() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -854,6 +876,31 @@ fn source_fact_scopes_are_checked_before_every_build_profile() {
     }
     w.write("main.prvb","fn keep(n:u32)->(r:u32) gives(@(r === n)) { n } fn main() { let x=keep(7); { prove(x === 7); }; prove(x === 7); }");
     success(w.run(&["check", "main.prvb"]));
+}
+
+#[test]
+fn standard_unreachable_checks_the_call_and_erases_the_proof() {
+    let ws = Workspace::new();
+    let source = include_str!("../../elab/tests/runtime-false-elimination.prvb");
+    ws.write("sample.prvb", source);
+    let accepted = success(ws.run(&["elab", "--core", "sample.prvb"]));
+    let mut program: Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    let functions = program["fns"].as_array_mut().unwrap();
+    let library = functions
+        .iter()
+        .find(|f| f["name"] == "std::ops::unreachable")
+        .unwrap();
+    assert_eq!(library["body"]["Block"], json!(["EliminateFalse"]));
+    assert_eq!(library["params"], json!([]));
+    let main = functions.iter_mut().find(|f| f["name"] == "main").unwrap();
+    main["body"] = json!({"Block": ["EliminateFalse"]});
+    ws.write("forged.json", serde_json::to_vec(&program).unwrap());
+    assert!(!ws.run(&["check", "--core", "forged.json"]).status.success());
+    ws.write(
+        "sample.prvb",
+        source.replace("{ 42 }", "{ unreachable(_) }"),
+    );
+    assert!(!ws.run(&["check", "sample.prvb"]).status.success());
 }
 
 #[test]
@@ -2340,6 +2387,50 @@ chmod +x "$2"
         "{diagnostic}"
     );
     assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn into_iterator_is_a_public_name_for_the_same_owning_conversion() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"iteration\"\n");
+    let source = r#"use std::IntoIterator;
+use std::iter::{Consume, Iterator};
+use std::option::Option;
+struct Values {}
+pub struct Cursor {}
+impl Iterator for Cursor {
+    type Item = u32;
+    type Needs = ();
+    fn next(&mut self) -> Option<u32> needs(&()) { Option::None }
+}
+impl IntoIterator for Values {
+    type IntoIter = Cursor;
+    fn into_iter(self) -> Cursor { Cursor {} }
+}
+fn convert(v: Values) -> Cursor { <Values as Consume>::into_iter(v) }
+fn visit(v: Values) { for n in v { let item: u32 = n; } }
+fn main() -> u32 { 42 }
+"#;
+    w.write("src/main.prvb", source);
+    success(w.run(&["typecheck", "."]));
+    w.write(
+        "src/main.prvb",
+        source.replace("let item: u32", "let item: bool"),
+    );
+    let wrong = w.run(&["typecheck", "."]);
+    assert!(
+        !wrong.status.success() && text(&wrong).contains("expected `bool`, found `u32`"),
+        "{}",
+        text(&wrong)
+    );
+    w.write("src/main.prvb", format!("{source}impl Consume for Values {{ type IntoIter = Cursor; fn into_iter(self) -> Cursor {{ Cursor {{}} }} }}"));
+    let overlap = w.run(&["typecheck", "."]);
+    assert!(
+        !overlap.status.success() && text(&overlap).contains("no unique declared trait evidence"),
+        "{}",
+        text(&overlap)
+    );
 }
 
 #[test]

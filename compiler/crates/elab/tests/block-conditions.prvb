@@ -1,0 +1,15 @@
+fn choose(value: u32) -> u32 {
+    let mut first = true;
+    let mut reached = false;
+    while { let take = first; first = false; take } {
+        reached = true;
+    }
+    let selected = match value {
+        h: 42 if { if { reached } { prove(value === 42) by h; false } else { true } } => 0u32,
+        h: 42 => { prove(value === 42) by h; value },
+        _ => 0u32,
+    };
+    let result = if { reached } { selected } else { 0u32 };
+    if { reached && !first } { result } else if { first } { 0u32 } else { 1u32 }
+}
+fn main() -> u32 { choose(42) }
