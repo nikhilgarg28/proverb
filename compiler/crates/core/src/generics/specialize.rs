@@ -588,6 +588,9 @@ impl<'p> Builder<'p> {
             Stmt::Ret(o, gs) => Stmt::Ret(self.operand(o)?, gs.clone()),
             Stmt::Assert(o) => Stmt::Assert(self.operand(o)?),
             Stmt::Store(n, o, k) => Stmt::Store(n.clone(), self.operand(o)?, k.clone()),
+            Stmt::StepInstance(target, needs, gives) => {
+                Stmt::Step(self.instance(target)?, needs.clone(), gives.clone())
+            }
             Stmt::HoldCall(x, n, args, ls, gs) => Stmt::HoldCall(
                 x.clone(),
                 n.clone(),

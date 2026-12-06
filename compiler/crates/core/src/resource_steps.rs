@@ -1,6 +1,6 @@
 //! Admission of erased resource steps. A runtime call cannot be made
 //! invisible to execution by placing it in a Step statement.
-use crate::{Linkage, Mode, Operand, Program, Stmt, Ty, intern::FxMap};
+use crate::{CallTarget, Linkage, Mode, Operand, Program, Stmt, Ty, intern::FxMap};
 
 pub(crate) fn check(program: &Program) -> Result<(), String> {
     let functions = program.fns.iter().chain(
@@ -47,7 +47,9 @@ pub(crate) fn check(program: &Program) -> Result<(), String> {
 fn callees<'a>(body: &'a Stmt, dependencies: &mut Vec<&'a str>) -> Result<(), ()> {
     match body {
         Stmt::Skip | Stmt::Prove(_) | Stmt::Let(..) | Stmt::Ret(Operand::Unit, _) => {}
-        Stmt::Step(name, ..) => dependencies.push(name),
+        Stmt::Step(name, ..) | Stmt::StepInstance(CallTarget::Function(name, ..), ..) => {
+            dependencies.push(name)
+        }
         Stmt::Block(statements) => {
             for statement in statements {
                 callees(statement, dependencies)?;

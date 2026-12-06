@@ -1046,7 +1046,10 @@ fn run(
                             .or_default()
                             .push(generic);
                     }
-                } else if (f.generics.is_empty() || f.resource_step) && generic.bounds.is_empty() {
+                } else if (f.generics.is_empty()
+                    || (f.resource_step && f.generics.iter().all(|g| g.opaque_index.is_some())))
+                    && generic.bounds.is_empty()
+                {
                     program.fns.push(generic.definition);
                 } else {
                     program.generics.functions.push(generic);

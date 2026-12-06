@@ -249,6 +249,7 @@ pub enum Stmt {
     Var(String, Ty),
     Assign(Place, RVal),
     Step(String, Vec<LArg>, Vec<String>),
+    StepInstance(CallTarget, Vec<LArg>, Vec<String>),
     Take(String, Place),
     Put(Place, String),
     Unpack(String),

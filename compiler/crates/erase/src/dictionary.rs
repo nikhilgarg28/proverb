@@ -1306,6 +1306,7 @@ impl Plan {
             c::Stmt::Skip
             | c::Stmt::Var(..)
             | c::Stmt::Step(..)
+            | c::Stmt::StepInstance(..)
             | c::Stmt::Take(..)
             | c::Stmt::Put(..)
             | c::Stmt::Unpack(..)
@@ -1466,6 +1467,9 @@ impl<'p> Builder<'p> {
             c::Stmt::Ret(o, gs) => c::Stmt::Ret(self.operand(o)?, gs.clone()),
             c::Stmt::Assert(o) => c::Stmt::Assert(self.operand(o)?),
             c::Stmt::Store(n, o, k) => c::Stmt::Store(n.clone(), self.operand(o)?, k.clone()),
+            // Core has checked the instance already. An erased step does
+            // not require a dictionary entry or a runtime specialization.
+            c::Stmt::StepInstance(..) => c::Stmt::Skip,
             c::Stmt::HoldCall(x, n, args, ls, gs) => c::Stmt::HoldCall(
                 x.clone(),
                 n.clone(),

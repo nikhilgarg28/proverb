@@ -435,6 +435,16 @@ impl Builder<'_> {
                 self.import_ordinary(scope, rename, name)?;
                 s.clone()
             }
+            Stmt::StepInstance(target, needs, gives) => {
+                if !matches!(target, CallTarget::Function(..)) {
+                    return Err("a resource step requires a free declaration".into());
+                }
+                Stmt::Step(
+                    self.call(scope, rename, target)?,
+                    needs.clone(),
+                    gives.clone(),
+                )
+            }
             Stmt::HoldCall(x, n, args, ls, gs) => {
                 self.import_ordinary(scope, rename, n)?;
                 Stmt::HoldCall(

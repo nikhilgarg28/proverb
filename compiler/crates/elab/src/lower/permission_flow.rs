@@ -14,11 +14,14 @@ pub(super) fn transfers(names: &Names, id: FnId) -> bool {
 
 pub(super) fn keys_from_needs(names: &Names, id: FnId, generics: &[Generic]) -> bool {
     names.lifetime_needs.get(&id).is_some_and(|needs| {
-        generics.iter().all(|key| {
-            needs
-                .iter()
-                .any(|need| crate::permissions::lifetime_key(&need.ty) == Some(key.name.as_str()))
-        })
+        generics
+            .iter()
+            .filter(|g| g.opaque_index.is_some())
+            .all(|key| {
+                needs.iter().any(|need| {
+                    crate::permissions::lifetime_key(&need.ty) == Some(key.name.as_str())
+                })
+            })
     })
 }
 
@@ -321,9 +324,30 @@ impl<'a> Lw<'a> {
         binds: Option<Node<'a>>,
         ordinary_result: Option<String>,
     ) -> R<()> {
+        let signature = &self.checked.sigs.fns[id.0 as usize];
+        let selected = if signature
+            .generics
+            .iter()
+            .any(|g| g.kind == super::GenericKind::Type)
+        {
+            let target = self.body.calls.get(&call.index()).ok_or_else(|| {
+                ny(
+                    call.span(),
+                    "called here",
+                    "a generic resource step without retained type arguments",
+                )
+            })?;
+            Some(self.call_target(target, call.span())?)
+        } else {
+            None
+        };
         let (passed, outputs) =
             self.call_permissions(id, call, arguments, binds, ordinary_result, None)?;
-        self.emit(Stmt::Step(self.tys.names.fns[&id].clone(), passed, outputs));
+        self.emit(if let Some(selected) = selected {
+            Stmt::StepInstance(selected, passed, outputs)
+        } else {
+            Stmt::Step(self.tys.names.fns[&id].clone(), passed, outputs)
+        });
         Ok(())
     }
 
