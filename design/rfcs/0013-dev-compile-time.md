@@ -42,7 +42,7 @@ recomputed items were identical in every run.
 
 Each cell is recomputed over total. Four things follow.
 
-1. **Adding an item recomputes everything.** `Revisions::new` in
+1. **Adding an item recomputes almost everything.** `Revisions::new` in
    `types/src/replay.rs` hashes every item's name, kind, visibility, module
    and file, plus the header of every declaration that is not a function, into
    one environment hash. Every body revision includes it. The module object
@@ -62,8 +62,8 @@ Each cell is recomputed over total. Four things follow.
    linking, 14 ms in the core-check stage with every item reused, 12 ms
    reading the whole-program frontend memo (1.25 MB of JSON here), 6.5 ms
    identifying the compiler (which hashes the 25.6 MB `proverb` binary), and
-   about 6 ms erasing and verifying the whole program. Module objects are emitted one module at
-   a time; each module is parallel only within itself.
+   about 6 ms erasing and verifying the whole program. Module objects are
+   emitted one module at a time; each module is parallel only within itself.
 4. **Internal verification is on in every development build.** `native_isa`
    sets `enable_verifier=true`. A local build with it off cut the codegen stage
    on the cold build from 74.5 to 55.8 ms (median of three).
