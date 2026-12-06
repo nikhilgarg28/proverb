@@ -43,6 +43,7 @@ pub(super) struct Implementation {
     snapshot_parameters: Vec<u32>,
     pub bounds: Vec<(Receiver, ItemId)>,
     pub task: u32,
+    model_carrier: Option<Receiver>,
     members: Vec<ImplementedMember>,
 }
 #[derive(Clone)]
@@ -1235,11 +1236,18 @@ impl Traits {
                     name: format!("$source logical witness {i}"),
                 },
             );
-            if result.standard_model == Some(*tr) {
+            let model_carrier = if result.standard_model == Some(*tr) {
                 result
                     .model_implementations
                     .push(result.implementations.len());
-            }
+                imp.associated
+                    .iter()
+                    .find(|associated| associated.name == "M")
+                    .and_then(|associated| associated.value)
+                    .and_then(|ty| Receiver::from_type(checked, ty, &imp.generics))
+            } else {
+                None
+            };
             result.implementations.push(Implementation {
                 source: i,
                 trait_id: *tr,
@@ -1248,6 +1256,7 @@ impl Traits {
                 snapshot_parameters,
                 bounds,
                 task: witness,
+                model_carrier,
                 members,
             });
         }
@@ -1918,14 +1927,23 @@ impl Traits {
             projection(&members, *member, value)
         }))
     }
-    fn declared_model_implementation(&self, receiver: &Receiver) -> Option<&Implementation> {
+    fn declared_model_implementation(
+        &self,
+        receiver: &Receiver,
+    ) -> Option<(&Implementation, BTreeMap<u32, Receiver>)> {
         self.model_implementations.iter().find_map(|&position| {
             let implementation = &self.implementations[position];
+            let mut bindings = BTreeMap::new();
             implementation
                 .receiver
-                .matches(receiver, &implementation.parameters, &mut BTreeMap::new())
-                .then_some(implementation)
+                .matches(receiver, &implementation.parameters, &mut bindings)
+                .then_some((implementation, bindings))
         })
+    }
+
+    pub(super) fn declared_model_carrier(&self, receiver: &Receiver) -> Option<Receiver> {
+        let (implementation, bindings) = self.declared_model_implementation(receiver)?;
+        Some(implementation.model_carrier.as_ref()?.substitute(&bindings))
     }
 
     pub(super) fn has_declared_models(&self) -> bool {
@@ -1975,7 +1993,7 @@ impl Traits {
                 },
             )));
         }
-        let Some(implementation) = self.declared_model_implementation(receiver) else {
+        let Some((implementation, _)) = self.declared_model_implementation(receiver) else {
             if self.model_declarations.iter().any(|(candidate, i)| {
                 candidate.matches(
                     receiver,

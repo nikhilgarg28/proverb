@@ -6452,6 +6452,49 @@ fn bound_runtime_models_keep_the_observed_value_in_logical_scope() {
 }
 
 #[test]
+fn equivalence_uses_the_declared_logical_model_type() {
+    let source = include_str!("declared-model-equivalence.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    for wrong in [
+        source.replace(
+            "result <==> model!(a) == model!(b)",
+            "result <==> model!(a) === model!(b)",
+        ),
+        source.replace(
+            "    let related = Label::related(model!(a), model!(b));\n",
+            "",
+        ),
+    ] {
+        assert_ne!(wrong, source);
+        let (_, diagnostics) = elaborate(&wrong);
+        assert!(diagnostics.contains("error[P0312]"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn equivalence_keeps_distinct_model_type_identities() {
+    let source = include_str!("declared-model-equivalence.prvb");
+    let unrelated = format!(
+        r#"{source}
+        #[derive(Logical, Copy)]
+        pub enum Other {{ On, Off }}
+        struct Panel {{ on: bool }}
+        impl Model for Panel {{
+            type M = Other;
+            logic fn model(s: Snap<Self>) -> M {{ if s.on {{ Other::On }} else {{ Other::Off }} }}
+        }}
+        fn compare_unrelated(a: &Lamp<u32>, b: &Panel) {{
+            let bad = prove(model!(a) == model!(b));
+        }}"#
+    );
+    let (_, diagnostics) = elaborate(&unrelated);
+    assert!(diagnostics.contains("error[P0200]"), "{diagnostics}");
+}
+
+#[test]
 fn borrowed_constructor_proofs_describe_the_value_at_dispatch() {
     let source = include_str!("borrowed-enum-proofs.prvb");
     let (core, diagnostics) = elaborate(source);

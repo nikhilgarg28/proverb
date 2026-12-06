@@ -1,0 +1,51 @@
+use std::logical::{Model, PartialEquiv as Equivalence};
+
+#[derive(Logical, Copy)]
+pub enum Label { On, Off }
+
+impl Equivalence for Label {
+    logic fn equiv(a: Self, b: Self) -> Prop { 0 === 0 }
+
+    logic fn sym(a: Self, b: Self, ab: @(Self::equiv(a, b))) -> @(Self::equiv(b, a)) {
+        rewrite Self::equiv(a, b) => (0 === 0) using unfold!(Self::equiv(a, b));
+        rewrite Self::equiv(b, a) => (0 === 0) using unfold!(Self::equiv(b, a));
+        ab
+    }
+
+    logic fn trans(a: Self, b: Self, c: Self, ab: @(Self::equiv(a, b)), bc: @(Self::equiv(b, c)))
+        -> @(Self::equiv(a, c)) {
+        rewrite Self::equiv(a, b) => (0 === 0) using unfold!(Self::equiv(a, b));
+        rewrite Self::equiv(a, c) => (0 === 0) using unfold!(Self::equiv(a, c));
+        ab
+    }
+}
+
+struct Lamp<T> { on: bool, payload: T }
+
+impl<T> Model for Lamp<T> {
+    type M = Label;
+    logic fn model(s: Snap<Self>) -> M { if s.on { Label::On } else { Label::Off } }
+}
+
+fn compare(a: &Lamp<u32>, b: &Lamp<u32>) -> (result: bool)
+    needs(@(<Label as Equivalence>::equiv(model!(a), model!(b))))
+    gives(@(result <==> model!(a) == model!(b)))
+{
+    let known = prove(model!(a) == model!(b));
+    true
+}
+
+impl Label {
+    logic fn related(a: Label, b: Label) -> @(<Label as Equivalence>::equiv(a, b)) {
+        rewrite <Label as Equivalence>::equiv(a, b) => (0 === 0)
+            using unfold!(<Label as Equivalence>::equiv(a, b));
+        _
+    }
+}
+
+fn main() -> u32 {
+    let a = Lamp { on: true, payload: 4u32 };
+    let b = Lamp { on: false, payload: 9u32 };
+    let related = Label::related(model!(a), model!(b));
+    if compare(&a, &b) && a.on && !b.on { 42 } else { 0 }
+}

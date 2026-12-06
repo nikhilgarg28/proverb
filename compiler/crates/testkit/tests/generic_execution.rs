@@ -2438,6 +2438,13 @@ fn bound_runtime_models_erase_in_both_profiles() {
 }
 
 #[test]
+fn declared_model_equivalence_checks_and_erases_through_a_call() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/declared-model-equivalence.prvb"
+    ));
+}
+
+#[test]
 fn abstract_mutable_final_snapshots_erase_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/abstract-mutable-final-snapshot.prvb"

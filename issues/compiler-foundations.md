@@ -1771,3 +1771,12 @@ such an explicitly captured entry model. Reusing that equation for a
 changed payload rejects, as does returning the logical binding as runtime
 data. The generic regression carries a bound model through a branch join
 and instantiates the function with a scalar and an enum.
+
+Logical equality on a concrete declared model selects the model type's
+checked `PartialEquiv` witness. The source regression compares the logical
+enum models of two instances of a generic runtime record through a
+function contract. A caller without the required relation rejects, as does
+promising that the models are the same value from equivalence alone.
+Contracts on an abstract instantiation of that generic record still
+need to carry the type argument's snapshot. Evidence for the associated
+model of an abstract `T: Model` still needs the trait's associated bound.

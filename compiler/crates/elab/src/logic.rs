@@ -1407,9 +1407,22 @@ impl<'a> Context<'a> {
                             && !matches!(&ty, Term::Constant {name,levels} if levels.is_empty() && matches!(name.as_str(), "Nat" | "Int" | "Bool"))
                             && !snapshots::is_bounded_integer_type(&ty)
                         {
-                            let receiver = self.model_value_receiver(es[0]).ok_or_else(|| {
-                                unsupported(n, "the declared equivalence of this logical type")
-                            })?;
+                            let mut receiver =
+                                self.model_value_receiver(es[0]).ok_or_else(|| {
+                                    unsupported(n, "the declared equivalence of this logical type")
+                                })?;
+                            // A runtime type's Model can return a different logical
+                            // carrier. Use its relation only on values of that carrier.
+                            if let Some(carrier) = self.traits.declared_model_carrier(&receiver)
+                                && self
+                                    .model(&receiver)
+                                    .is_none_or(|raw| raw != ty && !self.check(a.clone(), raw))
+                                && self.model(&carrier).is_some_and(|model| {
+                                    model == ty || self.check(a.clone(), model)
+                                })
+                            {
+                                receiver = carrier;
+                            }
                             let relation = self.traits.equivalence(self, &receiver, n)?;
                             apps(relation, [a, b])
                         } else {
