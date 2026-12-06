@@ -420,3 +420,13 @@ The driver now uses the full logical module digest already assigned to native ob
 The insertion test builds a three-helper module, inserts an earlier module and a helper, and verifies that the existing archive files keep their paths. The old modules gain exactly one typed-body and one lowered-body bucket. The fresh compiler oracle agrees with the executable, and at least three native function stencils are reused. Same-name and anonymous identity transfer and semantic replay of renumbered references remain open.
 
 The five-sample Linux storage replay captures 1,095 active entries at the helper insertion, compared with 1,152 when obsolete ordinal buckets were still captured. A single body edit had 1,091 of 1,093 entries hit and a median packed storage time of 0.89 ms. The helper insertion itself still invalidates the conservatively checked source revisions.
+
+## Typed scalar bodies after declaration renumbering
+
+Checked numeric, boolean, character and unit bodies with ordinary direct calls can now replay across changes in numeric declaration IDs. Current name resolution supplies each call's qualified declaration and signature. Cached call sites are relative to their owning function and are rebound to the current function IDs on load. The cached type arena is restricted to scalar types. Generic arguments, contracts, lending and trait dispatch keep the existing conservative key. Lowering still uses that conservative key as well.
+
+The driver regression inserts an unrelated module, verifies the result and typed-body cache hits, retargets an import to a different function with the same signature and checks that it runs, then changes the original callee's argument type and checks the compiler rejects the old call. Every successful run compares its incremental artifacts with a fresh build. The full driver suite passed 73 tests.
+
+In eleven interleaved Linux runs of `proverb check` over 32 modules with 16 functions each, adding a helper reused 513 of 528 typed bodies, up from zero, and adding an unrelated struct reused 513 of 527, also up from zero. Median elapsed time changed from 53.59 to 52.94 ms for the helper and from 63.97 to 58.26 ms for the struct. Editing a single body reused 526 of 527 in both versions, with medians of 36.89 and 35.93 ms. Lowering and later stages still account for work on these edits even when the type checker reuses nearly every body.
+
+The 49-case warm-versus-clean sequence passed, including seven rejected edits and zero linker fallbacks. The five-sample storage replay found no changed encodings for identical keys. Across typed bodies, lowerings and module signatures, the helper and struct edits respectively hit 513 and 515 of 1,095 active entries, up from zero and two before the change.

@@ -3978,6 +3978,54 @@ fn native_stencils_survive_module_and_function_insertion() {
 }
 
 #[test]
+fn scalar_typed_bodies_rebind_direct_calls_after_module_insertion() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"scalar_replay\"\n");
+    w.write(
+        "src/main.prvb",
+        "mod middle; mod tail; fn main() -> u32 { middle::value() }",
+    );
+    let middle = |module| {
+        w.write(
+            "src/middle.prvb",
+            format!("use super::{module}::id as pick; pub fn value() -> u32 {{ if true {{ pick(7u32) }} else {{ 8u32 }} }}"),
+        );
+    };
+    middle("tail");
+    w.write("src/tail.prvb", "pub fn id(x: u32) -> u32 { x }");
+    let args = ["run", "--verify-incremental", "--timings"];
+    assert_eq!(w.run(&args).status.code(), Some(7));
+    w.write(
+        "src/main.prvb",
+        "mod earlier; mod middle; mod tail; fn main() -> u32 { middle::value() }",
+    );
+    w.write("src/earlier.prvb", "pub fn id(x: u32) -> u32 { x + 12u32 }");
+    let inserted = w.run(&args);
+    assert_eq!(inserted.status.code(), Some(7), "{}", text(&inserted));
+    assert!(
+        reuse_counts(&inserted, "typed-body").0 >= 3,
+        "{}",
+        text(&inserted)
+    );
+    middle("earlier");
+    let rebound = w.run(&args);
+    assert_eq!(rebound.status.code(), Some(19), "{}", text(&rebound));
+    middle("tail");
+
+    w.write(
+        "src/tail.prvb",
+        "pub fn id(x: bool) -> u32 { if x { 1u32 } else { 0u32 } }",
+    );
+    let bad = w.run(&args);
+    assert!(!bad.status.success());
+    assert!(text(&bad).contains("expected `bool`"), "{}", text(&bad));
+    w.write("src/tail.prvb", "pub fn id(x: u32) -> u32 { x }");
+    let restored = w.run(&args);
+    assert_eq!(restored.status.code(), Some(7), "{}", text(&restored));
+}
+
+#[test]
 fn shifted_generic_proof_plans_match_fresh_compilation() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

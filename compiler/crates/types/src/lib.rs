@@ -165,13 +165,35 @@ fn run(
             return (check::check_fn(&cx, id), Some((key, None)));
         }
         if let Some(wire) = cache.read("typed-body", signature.file.0 as usize, slots[i], key)
-            && let Some(body) = replay::decode_body(&sigs, decl, &wire)
+            && let Some(body) = replay::decode_body(&sigs, decl, &wire, None)
+        {
+            return (body, Some((key, Some(Some(started.elapsed())))));
+        }
+        let portable = replay::ScalarReplay::new(resolved, &sigs, signature);
+        if let Some(portable) = &portable
+            && let Some(wire) = cache.read(
+                "typed-body",
+                signature.file.0 as usize,
+                slots[i],
+                portable.revision,
+            )
+            && let Some(body) = replay::decode_body(&sigs, decl, &wire, Some(portable))
         {
             return (body, Some((key, Some(Some(started.elapsed())))));
         }
         let body = check::check_fn(&cx, id);
         let counted = body.body.is_some() || !body.diags.is_empty();
-        if let Some(wire) = replay::encode_body(&sigs, decl, &body) {
+        if let Some(portable) = &portable
+            && let Some(wire) = replay::encode_body(&sigs, decl, &body, Some(portable))
+        {
+            cache.write(
+                "typed-body",
+                signature.file.0 as usize,
+                slots[i],
+                portable.revision,
+                wire,
+            );
+        } else if let Some(wire) = replay::encode_body(&sigs, decl, &body, None) {
             cache.write("typed-body", signature.file.0 as usize, slots[i], key, wire);
         }
         (body, counted.then_some((key, Some(None))))

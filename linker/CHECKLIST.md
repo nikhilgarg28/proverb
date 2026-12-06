@@ -16,6 +16,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Keep package-qualified core names stable across unrelated dependency insertion and nested function symbols stable across checkout paths and insertion of differently named siblings. Verify cold and warm binaries.
 - [x] Place native function stencils by logical module, qualified function name and wrapper role. Exercise insertion of a preceding module and helper with every module object rebuilt.
 - [x] Keep source archive paths and native stencil buckets keyed by the same logical module identity. Preserve named-function history buckets across unrelated module and function insertion.
+- [x] Replay checked scalar bodies after declaration renumbering. Rebind direct calls through current resolution and retest after a callee signature change or import retargeting.
 - [ ] W1: share stable crate/module/item identities across types, elaboration, core and native caches, with insertion and anonymous-item tests.
 - [x] Key native objects on their actual imported function signatures, include function-address uses and verify private and cross-module ABI edits against fresh code generation.
 - [x] Reuse native objects across unused aggregate additions. Invalidate nested layout users across module boundaries and share validated layouts across native partitions.
