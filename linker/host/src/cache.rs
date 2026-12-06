@@ -84,6 +84,8 @@ impl Cache {
         digest: &blake3::Hash,
         candidate: &File,
     ) -> std::io::Result<()> {
+        let guard = File::open(&self.directory)?;
+        guard.lock_shared()?;
         let path = self.generation(digest);
         if !fs::read(&path).is_ok_and(|stored| blake3::hash(&stored) == *digest) {
             // Published outputs are writable by the caller. Give the cache a

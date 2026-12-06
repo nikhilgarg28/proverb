@@ -25,6 +25,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Retain versioned local runtime and source-overlay core-check receipts. Reuse historical receipts on undo, and validate them against current definitions through the ordinary checker.
 - [x] Capture real compiler archive snapshots and compare five small-entry storage candidates on Linux. Add a three-OS CI replay of identical trace bytes. Native filesystem qualification remains in W11.
 - [x] Retain audited executable generations by content and restore exact past requests across distinct placement histories. Test cache damage and public-output mutation.
+- [x] Trim private ELF generation images off the build path against a logical byte budget, preserve explicit pins and verify evicted requests rebuild exactly.
 - [ ] W11: benchmark small-entry backends, move stage artifacts and linker generations into an immutable store, and retain multiple input-key revisions. Exercise edit/undo and branch switches, namespace deletion, pinned generations, off-path size-budget trimming and local-only proof receipts.
 - [ ] W12: canonicalize resolved binders and references, retain semantically relevant names, transfer identities for unambiguous exact-content renames/moves, and expose hidden identity symbols alongside readable names. Test ambiguity, changed bodies, private and external names and module moves.
 - [x] W10 extension: measure undo, branches, renames and moves alongside store size and recomputation counts in the benchmark history.

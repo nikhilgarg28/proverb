@@ -4,6 +4,7 @@ mod cache;
 mod delta;
 mod placement;
 mod publish;
+mod retention;
 mod stubs;
 use object::{Object, ObjectSection, ObjectSymbol};
 use std::{
@@ -568,7 +569,10 @@ impl std::fmt::Display for Unsupported {
 impl Error for Unsupported {}
 
 fn run() -> Result<()> {
-    let mut args = env::args_os().skip(1);
+    let mut args = env::args_os().skip(1).peekable();
+    if args.next_if(|arg| arg == "gc-generations").is_some() {
+        return retention::collect(args);
+    }
     let mut compiler_main = false;
     let mut content_addressed = false;
     let mut delta_input = false;

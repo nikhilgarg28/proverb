@@ -34,6 +34,10 @@ The x86-64 ELF writer preserves virtual extents by module identity, section spel
 
 The driver can request an ordered list of objects by their BLAKE3 digests. An exact match to an audited executable satisfies that request without opening its backing objects in the linker. The driver still validates cached module blobs before making the request. On a body edit it can stream newly emitted module objects from memory. Each stream names the previous executable by digest. In a changed object, whole sections of at least 32 bytes that match prior image bytes can refer to their base offsets. Other section data, relocations, symbols and object headers travel literally. Each reconstructed object must match the requested content digest. Missing base, damaged frame, or invalid order triggers the ordinary file path. An explicit audit rechecks the candidate against all current inputs. System linking continues to use the normal ELF objects.
 
+## Trimming historical ELF images
+
+Run `proverb-link gc-generations CACHE_DIR MAX_BYTES [IMAGE ...]` outside the build loop. The budget counts private generation files in one linker cache. Collection retains the newest stored generation and the digests of any image paths supplied, even when those files alone exceed the budget. It removes older private copies first. Public executables, placement records used by debuggers and cached objects survive collection. Requesting an evicted generation again reconstructs it from the input objects.
+
 ## Measuring changes
 
 `tests/profile.py` takes the linker executable and the directory containing BLAKE3's portable C implementation. It measures identical cached input objects, validates the official digest after each execution, and reports medians for each available system linker. The C file is a benchmark input. `tests/profile_tests.py` runs two actual Proverb test packages through the public CLI and records cold, unchanged and one-test-edit times.

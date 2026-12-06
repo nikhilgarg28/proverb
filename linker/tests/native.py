@@ -491,6 +491,38 @@ def grow_earlier_module(linker, work):
     link(8192)
 
 
+def generation_collection(linker, work):
+    root = work / "retention"
+    root.mkdir()
+    cache = root / "cache"
+    images = []
+    objects = []
+    for i in range(3):
+        asm = root / f"{i}.s"
+        obj = asm.with_suffix(".o")
+        image = root / f"image-{i}"
+        asm.write_text(f".text\n.globl _start\n_start: mov ${i}, %edi\nmov $60, %eax\nsyscall\n")
+        run("as", "-o", obj, asm)
+        run(linker, "--cache-dir", cache, "-o", image, obj)
+        images.append(image)
+        objects.append(obj)
+        # Order images deterministically even on coarse-resolution filesystems.
+        blob, = [p for p in cache.glob("generation-*") if p.read_bytes() == image.read_bytes()]
+        os.utime(blob, (100 + i, 100 + i))
+    other = cache / "unrelated"
+    other.write_text("keep")
+    result = run(linker, "gc-generations", cache, "0", images[0], capture_output=True)
+    assert b"removed 1 cached generations" in result.stdout
+    assert other.read_text() == "keep"
+    for i, (image, obj) in enumerate(zip(images, objects)):
+        assert subprocess.run([image]).returncode == i
+        run(linker, "--check-image", image, "--cache-dir", cache, obj)
+        output = root / f"restored-{i}"
+        link = run(linker, "--stats", "--cache-dir", cache, "-o", output, obj, capture_output=True)
+        assert (b"reused audited executable" in link.stderr) == (i != 1)
+        assert output.read_bytes() == image.read_bytes()
+
+
 def grow_sibling_section(linker, work):
     root = work / "section-growth"
     root.mkdir()
@@ -710,6 +742,7 @@ if __name__ == "__main__":
         compiler_import_index(args.compiler, args.linker, Path(directory))
         insert_compiler_module(args.compiler, args.linker, Path(directory))
         grow_earlier_module(args.linker, Path(directory))
+        generation_collection(args.linker, Path(directory))
         grow_sibling_section(args.linker, Path(directory))
         standalone_reports(args.linker, Path(directory))
         competing_generations(args.linker, Path(directory))
