@@ -419,7 +419,7 @@ without changing it.
 
 | Rule | Examples |
 |---|---|
-| `test.cache` | None: reuse across invocations is not a property of one program's acceptance. A driver test runs a test twice, then after editing a declared input, and checks which results are marked cached |
+| `test.cache` | `litmus-packages/test-cache/pure-test.accept.json`. Reuse across invocations is not a property of one program's acceptance, so there is no rejected side; a driver test runs a test twice, then after editing a declared input, and checks which results are marked cached |
 
 ## Interactions
 
