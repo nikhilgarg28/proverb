@@ -61,16 +61,30 @@ impl TargetCache {
         self.directory.join("linked-modules")
     }
 
-    pub fn source_memo(&self) -> CheckMemo {
-        CheckMemo::new(
-            self.context,
-            self.read("source-core.json").unwrap_or_default(),
-        )
+    pub fn check_memo(&self, stage: &str, revision: Option<Digest>) -> CheckMemo {
+        let latest = || self.read::<Digest>(stage);
+        let prior = revision
+            .and_then(|key| self.read_keyed(stage, key))
+            .or_else(|| {
+                let key = latest()?;
+                if Some(key) == revision {
+                    return None;
+                }
+                self.read_keyed(stage, key)
+            });
+        CheckMemo::new(self.context, prior.unwrap_or_default())
     }
 
-    pub fn save_source_memo(&self, memo: CheckMemo) {
+    pub fn save_check_memo(&self, stage: &str, revision: Option<Digest>, memo: CheckMemo) {
         if memo.checked != 0 {
-            self.write("source-core.json", &memo.receipts());
+            let receipts = memo.receipts();
+            let key = revision.unwrap_or_else(|| {
+                let mut hash = blake3::Hasher::new();
+                encode(&mut hash, &receipts);
+                *hash.finalize().as_bytes()
+            });
+            self.write_keyed(stage, key, &receipts);
+            self.write(stage, &key);
         }
     }
 
@@ -129,16 +143,17 @@ impl TargetCache {
     pub fn checked<'a>(
         &self,
         program: &'a proverb_core::Program,
+        revision: Option<Digest>,
         threads: usize,
         timings: &mut Timings,
     ) -> Result<proverb_erase::Checked<'a>, proverb_erase::Error> {
-        let mut memo = CheckMemo::new(self.context, self.read("core.json").unwrap_or_default());
+        let mut memo = self.check_memo("core-check", revision);
         let result = timings.measure("core-check+erase-prepare", || {
             proverb_erase::Checked::with_memo(program, threads, &mut memo)
         });
         timings.reuse("core-check", memo.reused, memo.checked);
-        if result.is_ok() && memo.checked != 0 {
-            self.write("core.json", &memo.receipts());
+        if result.is_ok() {
+            self.save_check_memo("core-check", revision, memo);
         }
         result
     }

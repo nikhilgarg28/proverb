@@ -1922,6 +1922,7 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
         assert_eq!(reverted.status.code(), Some(value), "{}", text(&reverted));
         assert_reuse(&reverted, "frontend", 1, 0);
         assert_reuse(&reverted, "parse-files", 2, 0);
+        assert_reuse(&reverted, "core-check", 3, 0);
     }
     for context in fs::read_dir(w.0.join("target/proverb-cache/v1")).unwrap() {
         for blob in fs::read_dir(context.unwrap().path().join("blobs")).unwrap() {
