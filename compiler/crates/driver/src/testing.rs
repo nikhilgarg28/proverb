@@ -367,6 +367,8 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             "--lib"
             | "--no-default-features"
             | "--workspace"
+            | "--verify-incremental"
+            | "--verify-codegen"
             | "--timings"
             | "--locked"
             | "--offline"
@@ -799,6 +801,9 @@ fn build(
 ) -> Result<(PathBuf, Vec<usize>)> {
     let artifacts = artifacts::TestArtifacts::new(loaded.cache.as_ref(), options.release);
     let native = proverb_backend_cranelift::NativeOptions {
+        skip_verifier: !options.verify_codegen
+            && !options.release
+            && std::env::var_os("CI").is_none(),
         optimize: options.release,
         retain_ir: false,
     };
@@ -922,10 +927,11 @@ typedef struct NumericReport {
 const LAUNCHER: &str = concat!(
     "#include <stdio.h>\n",
     "#include <stdlib.h>\n",
+    "#include <string.h>\n",
     r#"extern const size_t pv_test_count;
 extern NumericReport (*const pv_test_entries[])(void);
 int main(int argc, char **argv) {
-  if (argc != 3) return 2;
+  if (argc != 4 || strlen(argv[3]) != 32) return 2;
   unsigned long index = strtoul(argv[1], NULL, 10);
   if (index >= pv_test_count) return 2;
   NumericReport outcome = pv_test_entries[index]();
@@ -943,9 +949,10 @@ int main(int argc, char **argv) {
   } else return 2;
   FILE *out = fopen(argv[2], "wb");
   if (!out) return 2;
+  size_t prefix = fwrite(argv[3], 1, 32, out);
   size_t written = fwrite(bytes, 1, len, out);
   int closed = fclose(out);
-  return written == len && closed == 0 ? 0 : 2;
+  return prefix == 32 && written == len && closed == 0 ? 0 : 2;
 }
 "#,
 );
@@ -1026,6 +1033,15 @@ fn child(
     (timeout, nocapture): (Duration, bool),
     timings: &mut ChildTimings,
 ) -> Result<Option<TestFailure>> {
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(|e| {
+        Failure::new(
+            903,
+            format!("cannot generate test nonce: {e}"),
+            "Check OS random source availability.",
+        )
+    })?;
+    let nonce = format!("{:032x}", u128::from_be_bytes(random));
     let report = scratch.join(format!("result-{id}"));
     let stream = |stream| {
         if nocapture {
@@ -1042,6 +1058,7 @@ fn child(
     let mut child = Command::new(executable)
         .arg(selection.to_string())
         .arg(&report)
+        .arg(&nonce)
         .current_dir(directory)
         .stdin(Stdio::null())
         .stdout(out)
@@ -1056,41 +1073,30 @@ fn child(
         })?;
     timings.startup += start.elapsed();
     let execution = Instant::now();
-    let status = loop {
-        let since_spawn = execution.elapsed();
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                timings.execution += since_spawn;
-                return Err(Failure::new(
-                    903,
-                    format!(
-                        "cannot wait for test executable {}: {e}",
-                        executable.display()
-                    ),
-                    "Check whether the test process can be monitored.",
-                ));
-            }
-        }
-        if start.elapsed() >= timeout {
+    let waited =
+        wait_timeout::ChildExt::wait_timeout(&mut child, timeout.saturating_sub(start.elapsed()));
+    let status = match waited {
+        Ok(Some(status)) => status,
+        other => {
             let _ = child.kill();
             let _ = child.wait();
-            timings.execution += since_spawn;
-            return Ok(Some(TestFailure::Process("timeout".into())));
+            timings.execution += execution.elapsed();
+            return match other {
+                Err(e) => Err(Failure::io(executable, e)),
+                _ => Ok(Some(TestFailure::Process("timeout".into()))),
+            };
         }
-        thread::sleep(Duration::from_millis(5));
     };
     timings.execution += execution.elapsed();
     if !status.success() {
         return Ok(Some(TestFailure::Process(status.to_string())));
     }
     let mut frame = Vec::new();
-    let read = fs::File::open(report).and_then(|f| f.take(6).read_to_end(&mut frame));
+    let read = fs::File::open(report).and_then(|f| f.take(38).read_to_end(&mut frame));
     if read.is_err() {
         return Ok(decode_frame(&[]));
     }
-    Ok(decode_frame(&frame))
+    Ok(decode_frame(
+        frame.strip_prefix(nonce.as_bytes()).unwrap_or_default(),
+    ))
 }

@@ -1,0 +1,24 @@
+# Development build and linker checklist
+
+This is the shared implementation order for [RFC 0012](https://github.com/nikhilgarg28/proverb/pull/90) and [RFC 0013](https://github.com/nikhilgarg28/proverb/pull/92). Check an item when its exit test runs. The engineering log holds measurements and proof limitations.
+
+- [x] Bootstrap the Proverb byte kernel, check the scalar write contract, exercise range and slab edges, independently audit ELF PC32 fields, and run a cached-object workload against system linkers.
+- [x] Build and warm-link freestanding x86-64 Linux programs. Move a callee, execute both generations, and reject corrupted output. Retain platform fallback.
+- [x] Measure cold, unchanged, body, private function/type, public header and source-line edits. Compare warm and clean executables for a repeatable edit sequence.
+- [ ] Complete W10 with per-stage hit time and historical regression tracking. The runner measures cfg flips and hosted-test environment changes.
+- [x] Replace 5 ms test-child polling with timed blocking waits and bind each child outcome to its invocation with a nonce (W8/W9).
+- [ ] W3: implement item-level verification mode, randomized sequences including rejected programs, and compare diagnostics, checked core and objects in CI before narrowing keys.
+- [x] W5: link checked native module objects directly from content-addressed cache paths.
+- [x] W5: use the executing Linux inode and boot identity in local cache keys, retaining the content hash fallback.
+- [ ] W5/W9: receipt for unchanged executable, one codegen pool across modules, depfile and tool-environment keys on Linux and macOS.
+- [ ] W1: share stable crate/module/item identities across types, elaboration, core and native caches, with insertion and anonymous-item tests.
+- [ ] W2: record positive and negative queries, trait/impl selection, embedded lowerings, opened proof definitions, referenced core declarations and external ABI dependencies.
+- [ ] W4/W5: derive downstream revisions without rebuilding, decode on demand, use per-module binary archives, and erase and prepare per item. Measure the 1.25× single-body/no-edit target.
+- [x] W6: expose codegen verification, retain it in CI, differential tests and release, and qualify the development default. Retain runtime IR verification until per-item erasure has qualified.
+- [ ] ELF storage: prove disjoint ownership, reclassification, alignment, bounded plan framing and safe reconstruction of permissions from serialized state. Mutate stale slots and overlapping placements.
+- [ ] ELF warm link: deterministic persistent section placement, indexed reverse dependencies, versioned generation-bound metadata, crash/concurrency tests, large sections and stub overflow. Force high-fanout code/data moves and reachability changes.
+- [ ] Compiler handoff: deterministic object index and compiler delta input. Compare each path byte-for-byte from the same base. Complete verifier mutation coverage of synthesized bytes, permissions and missing dependencies.
+- [ ] W8: emit native child launcher and selection table, qualify hosted filtered tests and standalone report-channel behavior. Move the launcher to std::test after the entry/report protocol and I/O trust boundary are settled.
+- [ ] W7: item-relative line positions, line tables by default, opt-in variable locations, split DWARF, Mach-O debug map and Windows PDB policy. Exercise backtraces and debugger launch.
+- [ ] Target qualification: early Apple Silicon clone/patch/sign/execute spike, Mach-O arm64 unwind/fixups/veneers and PE/COFF relocations, unwind and executable sharing. Test overlapping generations on each OS.
+- [ ] Driver policy and qualification: time clean/incremental/platform paths, copy vs clone, startup, teardown, bytes and disk usage on growing applications, branch switches, proof-only edits and filtered tests. Log fallback rate and reasons. Tune selection with hysteresis and promote defaults only on qualifying targets.

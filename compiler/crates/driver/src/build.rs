@@ -407,6 +407,9 @@ fn build(
                 }
                 Backend::Cranelift => {
                     let native = proverb_backend_cranelift::NativeOptions {
+                        skip_verifier: !options.verify_codegen
+                            && !options.release
+                            && std::env::var_os("CI").is_none(),
                         optimize: options.release,
                         retain_ir: options.emit == Emit::Clif,
                     };
@@ -633,46 +636,44 @@ pub(crate) fn cranelift_objects(
         if part.defines_statics {
             encode(&mut key, &statics);
         }
-        let path = loaded
+        let key = key.finalize();
+        if let Some(path) = loaded.cache.as_ref().and_then(|cache| {
+            timings.measure("native-object-cache-read", || cache.read_module(key))
+        }) {
+            reused += 1;
+            files.push(path);
+            continue;
+        }
+        recomputed += 1;
+        let stencils = loaded
             .cache
             .as_ref()
-            .map(|cache| cache.object(key.finalize()));
-        let cached = path.as_ref().and_then(|path| {
-            timings.measure("native-object-cache-read", || crate::cache::read(path))
-        });
-        let bytes = if let Some(bytes) = cached {
-            reused += 1;
-            bytes
-        } else {
-            recomputed += 1;
-            let stencils = loaded
-                .cache
+            .map(|cache| NativeStencils { cache, module });
+        let output = proverb_backend_cranelift::emit_part(
+            prepared,
+            native,
+            entry,
+            part,
+            stencils
                 .as_ref()
-                .map(|cache| NativeStencils { cache, module });
-            let output = proverb_backend_cranelift::emit_part(
-                prepared,
-                native,
-                entry,
-                part,
-                stencils
-                    .as_ref()
-                    .map(|s| s as &dyn proverb_backend_cranelift::FunctionCache),
-            )
-            .map_err(backend_error)?;
-            timings.add("codegen-cranelift", output.lower_compile_ms);
-            timings.work("native-lower-work", output.lower_work_ms);
-            timings.work("native-compile-work", output.compile_work_ms);
-            timings.add("native-object", output.object_ms);
-            reused_functions += output.reused_functions;
-            compiled_functions += output.compiled_functions;
-            if let Some(path) = path {
-                timings.measure("native-object-cache-write", || {
-                    crate::cache::write(&path, &output.object)
-                });
-            }
-            output.object
-        };
-        files.push(scratch.write(&format!("module-{module}.o"), bytes)?);
+                .map(|s| s as &dyn proverb_backend_cranelift::FunctionCache),
+        )
+        .map_err(backend_error)?;
+        timings.add("codegen-cranelift", output.lower_compile_ms);
+        timings.work("native-lower-work", output.lower_work_ms);
+        timings.work("native-compile-work", output.compile_work_ms);
+        timings.add("native-object", output.object_ms);
+        reused_functions += output.reused_functions;
+        compiled_functions += output.compiled_functions;
+        let cached = loaded.cache.as_ref().and_then(|cache| {
+            timings.measure("native-object-cache-write", || {
+                cache.store_module(key, &output.object)
+            })
+        });
+        files.push(match cached {
+            Some(path) => path,
+            None => scratch.write(&format!("module-{module}.o"), output.object)?,
+        });
     }
     timings.reuse("native-object", reused, recomputed);
     timings.reuse("native-functions", reused_functions, compiled_functions);

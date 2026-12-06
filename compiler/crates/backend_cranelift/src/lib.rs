@@ -24,6 +24,7 @@ use std::time::Instant;
 
 #[derive(Clone, Debug, Default)]
 pub struct NativeOptions {
+    pub skip_verifier: bool,
     pub optimize: bool,
     /// Retain textual Cranelift IR for diagnostics/profiling; off by default.
     pub retain_ir: bool,
@@ -247,7 +248,14 @@ fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::
     for (name, value) in [
         ("opt_level", if native.optimize { "speed" } else { "none" }),
         ("is_pic", "true"),
-        ("enable_verifier", "true"),
+        (
+            "enable_verifier",
+            if native.skip_verifier && !native.optimize {
+                "false"
+            } else {
+                "true"
+            },
+        ),
         ("enable_llvm_abi_extensions", "true"),
         ("preserve_frame_pointers", "true"),
         ("unwind_info", "false"),

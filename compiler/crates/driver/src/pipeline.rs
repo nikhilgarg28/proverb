@@ -170,6 +170,7 @@ fn source_entry(
     }
     Ok(())
 }
+#[derive(Clone, Copy)]
 pub struct PackageInput<'a> {
     pub resolution: &'a crate::manifest::Resolution,
     pub graph: &'a crate::package_graph::PackageGraph,
@@ -185,6 +186,7 @@ struct ManifestSources {
 }
 
 fn read_manifest_sources(
+    use_cache: bool,
     options: &Options,
     package: &PackageInput<'_>,
     graph: &crate::package_graph::Reachable<'_>,
@@ -213,6 +215,9 @@ fn read_manifest_sources(
                     &selected.name,
                     &selected.configuration,
                     |file, text| {
+                        if !use_cache {
+                            return proverb_syntax::parse_module(text);
+                        }
                         let (parsed, hit) =
                             crate::cache::parse(&package.resolution.cache_root, file, text);
                         parse_reused += usize::from(hit);
@@ -282,6 +287,7 @@ pub fn resolve_manifest(
         mut organization,
         ..
     } = read_manifest_sources(
+        true,
         options,
         &package,
         &graph,
@@ -314,6 +320,38 @@ pub fn load(
     timings: &mut Timings,
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
+) -> Result<Loaded> {
+    let warm = load_impl(options, timings, protected, package, true)?;
+    if options.verify_incremental && package.is_some() {
+        timings.measure("verify-incremental-frontend", || -> Result<()> {
+            let cold = load_impl(
+                options,
+                &mut Timings::new(),
+                &mut Vec::new(),
+                package,
+                false,
+            )?;
+            if serde_json::to_vec(&warm.program).expect("serialize warm core")
+                != serde_json::to_vec(&cold.program).expect("serialize cold core")
+            {
+                return Err(Failure::new(
+                    903,
+                    "incremental and fresh core disagree",
+                    "Preserve the cache and report the edit sequence.",
+                ));
+            }
+            Ok(())
+        })?;
+    }
+    Ok(warm)
+}
+
+fn load_impl(
+    options: &Options,
+    timings: &mut Timings,
+    protected: &mut Vec<PathBuf>,
+    package: Option<PackageInput<'_>>,
+    use_cache: bool,
 ) -> Result<Loaded> {
     if options.core {
         let path = &options.paths[0];
@@ -352,16 +390,25 @@ pub fn load(
     let (resolved, inputs) = if let Some(package) = package {
         check_manifest_std(options)?;
         let graph = package.graph.reachable(package.root);
-        cache = timings.measure("cache-context", || {
-            crate::cache::TargetCache::new(package.resolution, &graph.units, &graph.edges, options)
-        });
+        cache = if use_cache {
+            timings.measure("cache-context", || {
+                crate::cache::TargetCache::new(
+                    package.resolution,
+                    &graph.units,
+                    &graph.edges,
+                    options,
+                )
+            })
+        } else {
+            None
+        };
         let ManifestSources {
             mut sources,
             mut parsed,
             mut organization,
             inputs,
             report_wrappers: wrappers,
-        } = read_manifest_sources(options, &package, &graph, timings, protected)?;
+        } = read_manifest_sources(use_cache, options, &package, &graph, timings, protected)?;
         report_wrappers = wrappers;
         if cache.is_some() && !options.types && parsed.iter().all(|p| p.diags.is_empty()) {
             frontend_key = Some(timings.measure("selected-source-key", || {

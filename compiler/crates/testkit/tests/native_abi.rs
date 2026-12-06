@@ -176,6 +176,7 @@ fn aggregate_c_abi_matches_c_across_register_and_stack_boundaries() {
             &ir,
             &options,
             &proverb_backend_cranelift::NativeOptions {
+                skip_verifier: false,
                 optimize,
                 retain_ir: false,
             },
@@ -315,6 +316,7 @@ fn trusted_c_bindings_return_small_and_large_aggregates() {
                 &ir,
                 &options,
                 &proverb_backend_cranelift::NativeOptions {
+                    skip_verifier: false,
                     optimize,
                     retain_ir: false,
                 },

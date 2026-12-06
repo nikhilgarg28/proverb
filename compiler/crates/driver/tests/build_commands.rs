@@ -2279,14 +2279,14 @@ cat >"$2" <<'CHILD'
 #!/bin/sh
 if [ "${PROVERB_TEST_PASS_ONLY:-}" ]; then
   echo 'hidden passing output'
-  printf 'P\n' >"$2"
+  printf '%sP\n' "$3" >"$2"
   exit 0
 fi
 case "$1" in
   0) echo 'exited on stderr' >&2; exit 13 ;;
-  1) echo 'hidden passing output'; printf 'P\n' >"$2" ;;
+  1) echo 'hidden passing output'; printf '%sP\n' "$3" >"$2" ;;
   2) echo 'reported on stdout'; printf '%8200s' '' ; echo 'hidden tail'
-     echo 'reported on stderr' >&2; printf 'F\007\000\000\000' >"$2" ;;
+     echo 'reported on stderr' >&2; printf '%sF\007\000\000\000' "$3" >"$2" ;;
   3) echo 'started before timeout'; while :; do :; done ;;
 esac
 CHILD

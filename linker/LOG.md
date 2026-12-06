@@ -35,3 +35,11 @@ Nine runs per test package measured the public CLI. On the current hosted runtim
 | Code organization example | 82.8 | 26.7 | 52.2 | 16.1 |
 
 Next measure a supported multi-module application with high function and data fan-out, report bytes reprocessed and fallback frequency, and repeat the hosted test workload once that runner can use the custom linker.
+
+## Edit-loop qualification
+
+The ordered [combined checklist](CHECKLIST.md) tracks RFCs 0012 and 0013. Run `cargo xtask bench --edits --proverb /absolute/path/to/proverb` from the compiler workspace. Add `--verify-incremental` to re-elaborate from uncached source and compare core. The runner compares the final executable bytes and process result after each edit against an independent cold build.
+
+Module object cache files previously contained an appended checksum and had to be copied to scratch before linking. The checksum-protected build receipt now names a raw object by content digest. Reuse verifies the digest and passes the immutable path directly to the linker. An unavailable cache still permits a scratch build.
+
+The test child protocol now echoes a fresh per-invocation nonce. Updating the spooled-stream fixture exposed its fake launcher's dependence on the old five-byte protocol. Apple Silicon publication has a dedicated native CI experiment that times cloning, patching, signing and launching while a process still uses the old executable.

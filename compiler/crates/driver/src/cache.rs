@@ -26,6 +26,35 @@ fn compiler() -> Option<Digest> {
     static EXECUTABLE_DIGEST: OnceLock<Option<Digest>> = OnceLock::new();
     *EXECUTABLE_DIGEST.get_or_init(|| {
         let mut hash = blake3::Hasher::new();
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::MetadataExt;
+            // Query the executing inode even if an installer has replaced its path.
+            // Only use this shortcut with a session identity and subsecond timestamps.
+            if let (Ok(meta), Ok(boot)) = (
+                fs::metadata("/proc/self/exe"),
+                fs::read("/proc/sys/kernel/random/boot_id"),
+            ) && boot.len() == 37
+                && meta.ino() != 0
+                && meta.ctime_nsec() != 0
+            {
+                hash.update(b"local compiler inode v1");
+                hash.update(&boot);
+                encode(
+                    &mut hash,
+                    &(
+                        meta.dev(),
+                        meta.ino(),
+                        meta.len(),
+                        meta.ctime(),
+                        meta.ctime_nsec(),
+                        meta.mtime(),
+                        meta.mtime_nsec(),
+                    ),
+                );
+                return Some(*hash.finalize().as_bytes());
+            }
+        }
         hash.update_reader(File::open(std::env::current_exe().ok()?).ok()?)
             .ok()?;
         Some(*hash.finalize().as_bytes())
@@ -184,6 +213,48 @@ impl TargetCache {
 
     pub fn object(&self, key: blake3::Hash) -> PathBuf {
         self.directory.join(format!("{}.o", key.to_hex()))
+    }
+
+    /// Module objects are consumed by external linkers. Their content-addressed
+    /// files contain just object bytes, while a checked receipt maps the build key.
+    fn raw_module(&self, digest: &blake3::Hash) -> PathBuf {
+        self.directory
+            .join("module-objects")
+            .join(format!("{}.o", digest.to_hex()))
+    }
+
+    pub fn read_module(&self, key: blake3::Hash) -> Option<PathBuf> {
+        let receipt = self
+            .directory
+            .join("module-keys")
+            .join(key.to_hex().as_str());
+        let digest = blake3::Hash::from_bytes(read(&receipt)?.try_into().ok()?);
+        let path = self.raw_module(&digest);
+        let actual = blake3::Hasher::new()
+            .update_reader(File::open(&path).ok()?)
+            .ok()?
+            .finalize();
+        (actual == digest).then_some(path)
+    }
+
+    pub fn store_module(&self, key: blake3::Hash, bytes: &[u8]) -> Option<PathBuf> {
+        let digest = blake3::hash(bytes);
+        let path = self.raw_module(&digest);
+        let scratch = Scratch::new(&path).ok()?;
+        let published = scratch
+            .write("object", bytes)
+            .ok()
+            .and_then(|tmp| fs::rename(tmp, &path).ok());
+        let _ = fs::remove_dir_all(scratch.path);
+        published?;
+        write(
+            &self
+                .directory
+                .join("module-keys")
+                .join(key.to_hex().as_str()),
+            digest.as_bytes(),
+        );
+        Some(path)
     }
 
     pub fn test_artifact(&self, key: blake3::Hash) -> PathBuf {
