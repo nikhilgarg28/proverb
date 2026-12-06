@@ -7,7 +7,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-fn object(result: u32) -> Vec<u8> {
+fn named_object(name: &str, result: u32) -> Vec<u8> {
     let mut object = Object::new(
         BinaryFormat::MachO,
         Architecture::Aarch64,
@@ -20,7 +20,7 @@ fn object(result: u32) -> Vec<u8> {
         .collect();
     object.append_section_data(text, &body, 4);
     object.add_symbol(Symbol {
-        name: b"main".to_vec(),
+        name: name.as_bytes().to_vec(),
         value: 0,
         size: 0,
         kind: SymbolKind::Text,
@@ -30,6 +30,10 @@ fn object(result: u32) -> Vec<u8> {
         flags: SymbolFlags::None,
     });
     object.write().unwrap()
+}
+
+fn object(result: u32) -> Vec<u8> {
+    named_object("main", result)
 }
 
 fn command(output: &Path) -> Command {
@@ -123,4 +127,85 @@ fn mach_o_uses_authenticated_predecessor_bytes_and_recovers_from_a_stale_delta()
             .success()
     );
     assert_eq!(fs::read(&warm).unwrap(), expected);
+}
+
+#[test]
+fn mach_o_replays_same_size_text_with_an_unchanged_object_offline() {
+    let work = tempfile::tempdir().unwrap();
+    let write = |bytes: &[u8]| {
+        let path = work.path().join(format!("{}.o", blake3::hash(bytes)));
+        fs::write(&path, bytes).unwrap();
+        path
+    };
+    let base = work.path().join("base");
+    let warm = work.path().join("warm");
+    let cold = work.path().join("cold");
+    let cache = work.path().join("cache");
+    let retained = named_object("retained", 0);
+    let untouched = write(&retained);
+    let edited = write(&object(43));
+    assert!(
+        command(&base)
+            .arg("--cache-dir")
+            .arg(&cache)
+            .arg(write(&object(42)))
+            .arg(&untouched)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        command(&cold)
+            .arg("--audit")
+            .args([&edited, &untouched])
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    fs::remove_file(&untouched).unwrap();
+    let relink = |input: &Path| {
+        command(&warm)
+            .arg("--cache-dir")
+            .arg(&cache)
+            .arg("--stats")
+            .arg("--previous")
+            .arg(&base)
+            .arg(input)
+            .arg(&untouched)
+            .output()
+            .unwrap()
+    };
+    let run = relink(&edited);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "{stderr}");
+    assert!(stderr.contains("patched 1 of 2 Mach-O objects"), "{stderr}");
+    let expected = fs::read(&cold).unwrap();
+    assert_eq!(fs::read(&warm).unwrap(), expected);
+
+    fs::write(&untouched, &retained).unwrap();
+    let bad = relink(&write(&named_object("fail", 43)));
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("missing Mach-O entry"));
+    assert_eq!(fs::read(&warm).unwrap(), expected);
+
+    let state = cache.join(format!(
+        "overlay-state-v1-{}",
+        blake3::hash(&fs::read(&base).unwrap())
+    ));
+    fs::write(state, b"damaged state").unwrap();
+    let refreshed = write(&object(44));
+    let run = relink(&refreshed);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "{stderr}");
+    assert!(stderr.contains("linked target executable"), "{stderr}");
+    assert!(
+        command(&cold)
+            .arg("--audit")
+            .args([&refreshed, &untouched])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(fs::read(&warm).unwrap(), fs::read(&cold).unwrap());
 }

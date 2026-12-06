@@ -13,7 +13,14 @@ fn word(data: &[u8], offset: usize) -> Result<usize> {
     ) as usize)
 }
 
-pub fn verify(image: &[u8]) -> Result<usize> {
+struct Slots {
+    limit: usize,
+    page: usize,
+    start: usize,
+    count: usize,
+}
+
+fn slots(image: &[u8]) -> Result<Slots> {
     let file = MachOFile64::<LittleEndian>::parse(image)?;
     if file.architecture() != object::Architecture::Aarch64
         || file.kind() != object::ObjectKind::Executable
@@ -55,13 +62,14 @@ pub fn verify(image: &[u8]) -> Result<usize> {
             let blob = signature
                 .get(offset..)
                 .ok_or("missing primary CodeDirectory")?;
-            primary = Some(
+            primary = Some((
+                offset,
                 blob.get(..word(blob, 4)?)
                     .ok_or("invalid primary CodeDirectory length")?,
-            );
+            ));
         }
     }
-    let dir = primary.ok_or("missing primary CodeDirectory")?;
+    let (offset, dir) = primary.ok_or("missing primary CodeDirectory")?;
     let header = match word(dir, 8)? {
         0x20400 => 88,
         0x20500 if word(dir, 92)? == 0 => 96,
@@ -89,11 +97,62 @@ pub fn verify(image: &[u8]) -> Result<usize> {
     if word(dir, 28)? != pages || hashes < header + 32 * special_count {
         return Err("invalid code slot table".into());
     }
-    let table = dir
-        .get(hashes..hashes + 32 * pages)
+    dir.get(hashes..hashes + 32 * pages)
         .ok_or("truncated code slots")?;
-    for (i, (data, expected)) in image[..limit]
-        .chunks(page)
+    Ok(Slots {
+        limit,
+        page,
+        start: limit + offset + hashes,
+        count: pages,
+    })
+}
+
+pub fn signed_len(image: &[u8]) -> Result<usize> {
+    Ok(slots(image)?.limit)
+}
+
+fn uuid_offset(image: &[u8]) -> Result<usize> {
+    let file = MachOFile64::<LittleEndian>::parse(image)?;
+    let mut commands = file.macho_load_commands()?;
+    let mut offset = size_of::<macho::MachHeader64<LittleEndian>>();
+    let mut uuid = None;
+    while let Some(command) = commands.next()? {
+        let size = command.raw_data().len();
+        if command.cmd() == macho::LC_UUID && (size != 24 || uuid.replace(offset + 8).is_some()) {
+            return Err("expected one Mach-O UUID".into());
+        }
+        offset += size;
+    }
+    uuid.ok_or_else(|| "missing Mach-O UUID".into())
+}
+
+pub fn resign(image: &mut [u8]) -> Result<()> {
+    let slots = slots(image)?;
+    let uuid = uuid_offset(image)?;
+    let (body, signature) = image.split_at_mut(slots.limit);
+    // LLDB keys debug information by UUID. Derive it from the signed body
+    // with just the UUID field zeroed, even when replay patches only one page.
+    body.get_mut(uuid..uuid + 16)
+        .ok_or("UUID outside signed body")?
+        .fill(0);
+    let id = blake3::derive_key("Proverb arm64 executable UUID v2", body);
+    body[uuid..uuid + 16].copy_from_slice(&id[..16]);
+    let start = slots.start - slots.limit;
+    for (data, hash) in body.chunks(slots.page).zip(
+        signature[start..start + 32 * slots.count]
+            .as_chunks_mut::<32>()
+            .0,
+    ) {
+        hash.copy_from_slice(&Sha256::digest(data));
+    }
+    Ok(())
+}
+
+pub fn verify(image: &[u8]) -> Result<usize> {
+    let slots = slots(image)?;
+    let table = &image[slots.start..slots.start + 32 * slots.count];
+    for (i, (data, expected)) in image[..slots.limit]
+        .chunks(slots.page)
         .zip(table.as_chunks::<32>().0)
         .enumerate()
     {
@@ -101,7 +160,7 @@ pub fn verify(image: &[u8]) -> Result<usize> {
             return Err(format!("signed page {i} differs").into());
         }
     }
-    Ok(pages)
+    Ok(slots.count)
 }
 
 #[cfg(test)]

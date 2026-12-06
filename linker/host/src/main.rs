@@ -1000,6 +1000,70 @@ struct CleanTarget<'a> {
     audit: bool,
 }
 
+fn target_image_key(
+    cache: &cache::Cache,
+    target: &str,
+    entry: &str,
+    ids: &[blake3::Hash],
+) -> blake3::Hash {
+    let mut hash = blake3::Hasher::new_derive_key("Proverb target image request v1");
+    hash.update(target.as_bytes());
+    hash.update(cache.image_key(entry, ids).as_bytes());
+    hash.finalize()
+}
+
+fn replay_macho(
+    cache: &cache::Cache,
+    request: &CleanTarget<'_>,
+    mut image: Vec<u8>,
+    digest: &blake3::Hash,
+    ids: &[blake3::Hash],
+    streamed: &std::collections::BTreeMap<usize, Vec<u8>>,
+) -> Result<Option<(Vec<u8>, blake3::Hash, usize)>> {
+    let accepted = (|| {
+        use std::borrow::Cow;
+        let state = overlay::State::load(cache.directory(), digest)?;
+        let old_key = target_image_key(cache, request.target, request.entry, &state.inputs);
+        if ids.len() != state.inputs.len() || !state.certified_request(cache, digest, &old_key) {
+            return None;
+        }
+        let mut edits = HashMap::new();
+        for (i, (id, old)) in ids.iter().zip(&state.inputs).enumerate() {
+            if id == old {
+                continue;
+            }
+            let bytes = if let Some(bytes) = streamed.get(&i) {
+                Cow::Borrowed(bytes.as_slice())
+            } else {
+                let bytes = fs::read(request.paths.get(i)?).ok()?;
+                if blake3::hash(&bytes) != *id {
+                    return None;
+                }
+                Cow::Owned(bytes)
+            };
+            edits.insert(i, bytes);
+        }
+        let limit = macho_pages::signed_len(&image).ok()?;
+        let edited = state.apply(
+            cache.directory(),
+            &mut image[..limit],
+            |i| edits.get(&i).map(|bytes| bytes.as_ref()),
+            ids,
+        )?;
+        Some((state.recipe, edited))
+    })();
+    let Some((recipe, edited)) = accepted else {
+        return Ok(None);
+    };
+    macho_pages::resign(&mut image)?;
+    macho_pages::verify(&image).map_err(|error| {
+        std::io::Error::other(format!(
+            "independent Mach-O replay signature audit: {error}"
+        ))
+    })?;
+    Ok(Some((image, recipe, edited)))
+}
+
 fn clean_target(request: CleanTarget<'_>) -> Result<()> {
     let CleanTarget {
         paths,
@@ -1048,12 +1112,7 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
     };
     // PE and Mach-O clean placement is deterministic for an ordered input list.
     // Scope this request separately from ELF, whose layout also depends on lineage.
-    let request = cache.map(|cache| {
-        let mut hash = blake3::Hasher::new_derive_key("Proverb target image request v1");
-        hash.update(target.as_bytes());
-        hash.update(cache.image_key(entry, &ids).as_bytes());
-        (cache, hash.finalize())
-    });
+    let receipt = cache.map(|cache| target_image_key(cache, target, entry, &ids));
     let mut pending = tempfile::NamedTempFile::new_in(
         output
             .parent()
@@ -1061,7 +1120,7 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
             .unwrap_or(Path::new(".")),
     )?;
     if !audit
-        && let Some((cache, key)) = &request
+        && let Some((cache, key)) = cache.zip(receipt.as_ref())
         && let Some((source, digest)) = cache.historical_image(key)
         && let Some((publication, size)) = publish::restore_image(&mut pending, source, digest)?
     {
@@ -1074,54 +1133,99 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
         }
         return commit_output(pending, output);
     }
-    let inputs = if content_addressed {
-        let mut streamed = if let Some(sections) = delta {
-            let base = previous.and_then(|p| fs::read(p).ok());
-            let base_id = base.as_deref().map(publish::image_digest);
-            delta::read(base.as_deref().zip(base_id.as_ref()), &ids, sections).unwrap_or_default()
-        } else {
-            Default::default()
-        };
-        let mut requests: Vec<_> = paths
-            .iter()
-            .zip(&ids)
-            .enumerate()
-            .map(|(i, (path, id))| ObjectInput {
-                path,
-                expected: Some(*id),
-                streamed: streamed.remove(&i),
-            })
-            .collect();
-        read_objects(&mut requests, true)?
-            .into_iter()
-            .map(|(bytes, _)| bytes)
-            .collect()
+    let macho_cache = cache.filter(|_| target == "aarch64-apple-darwin");
+    let replay_cache = macho_cache.filter(|_| content_addressed && !audit);
+    let base = if replay_cache.is_some() || delta.is_some() {
+        previous.and_then(|p| fs::read(p).ok())
     } else {
-        match loaded {
-            Some(inputs) => inputs,
-            None => load_inputs()?,
-        }
+        None
     };
-    let image = match link(&inputs, entry) {
-        Ok(image) => image,
-        Err(error) if error.is::<std::io::Error>() => return Err(error),
-        Err(error) => return Err(Box::new(Unsupported(error.to_string()))),
+    let base_id = base.as_deref().map(publish::image_digest);
+    let mut streamed = delta
+        .and_then(|sections| delta::read(base.as_deref().zip(base_id.as_ref()), &ids, sections))
+        .unwrap_or_default();
+    let replay = if let Some((cache, (base, digest))) = replay_cache.zip(base.zip(base_id.as_ref()))
+    {
+        replay_macho(cache, &request, base, digest, &ids, &streamed)?
+    } else {
+        None
+    };
+    let (image, replay_recipe) = if let Some((image, recipe, edited)) = replay {
+        if stats {
+            eprintln!(
+                "patched {edited} of {} Mach-O objects in audited image",
+                ids.len()
+            );
+        }
+        (image, Some(recipe))
+    } else {
+        let inputs = if content_addressed {
+            let mut requests: Vec<_> = paths
+                .iter()
+                .zip(&ids)
+                .enumerate()
+                .map(|(i, (path, id))| ObjectInput {
+                    path,
+                    expected: Some(*id),
+                    streamed: streamed.remove(&i),
+                })
+                .collect();
+            read_objects(&mut requests, true)?
+                .into_iter()
+                .map(|(bytes, _)| bytes)
+                .collect()
+        } else {
+            match loaded {
+                Some(inputs) => inputs,
+                None => load_inputs()?,
+            }
+        };
+        let built = if macho_cache.is_some() {
+            macho_image::link_image(&inputs, entry, true)
+        } else {
+            link(&inputs, entry).map(|image| (image, None))
+        };
+        let (image, recipe) = match built {
+            Ok(built) => built,
+            Err(error) if error.is::<std::io::Error>() => return Err(error),
+            Err(error) => return Err(Box::new(Unsupported(error.to_string()))),
+        };
+        let recipe = recipe.and_then(|recipe| match recipe.save(macho_cache?.directory()) {
+            Ok(recipe) => Some(recipe),
+            Err(error) => {
+                eprintln!("Mach-O replay recipe write: {error}");
+                None
+            }
+        });
+        if stats {
+            eprintln!("linked target executable");
+        }
+        (image, recipe)
     };
     let publication = publish::write_image(&mut pending, previous, &image)?;
-    if let Some((cache, key)) = request
-        && let Err(error) = cache.remember_image(
-            &key,
-            None,
-            &image,
-            &blake3::hash(&image),
-            pending.as_file(),
-            None,
-        )
-    {
-        eprintln!("executable receipt write: {error}");
+    if let Some((cache, key)) = cache.zip(receipt.as_ref()) {
+        let digest = publish::image_digest(&image);
+        let overlay = replay_recipe.and_then(|recipe| {
+            let state = overlay::State {
+                anchor: digest,
+                recipe,
+                inputs: ids,
+            };
+            match state.save(cache.directory(), &digest) {
+                Ok(overlay) => Some(overlay),
+                Err(error) => {
+                    eprintln!("Mach-O replay state write: {error}");
+                    None
+                }
+            }
+        });
+        if let Err(error) =
+            cache.remember_image(key, None, &image, &digest, pending.as_file(), overlay)
+        {
+            eprintln!("executable receipt write: {error}");
+        }
     }
     if stats {
-        eprintln!("linked target executable");
         report_publication(&publication, image.len());
     }
     commit_output(pending, output)

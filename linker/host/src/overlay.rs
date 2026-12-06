@@ -71,6 +71,34 @@ fn disjoint_file_ranges(bytes: &[u8], file: &object::File<'_>) -> Option<()> {
 }
 
 impl Recipe {
+    pub fn text_spans(
+        inputs: &[Vec<u8>],
+        spans: Vec<Option<(Range<usize>, usize)>>,
+    ) -> Option<Self> {
+        if spans.len() != inputs.len() || spans.iter().all(Option::is_none) {
+            return None;
+        }
+        let modules = inputs
+            .iter()
+            .zip(spans)
+            .map(|(bytes, span)| {
+                let patches: Vec<_> = span
+                    .into_iter()
+                    .map(|(source, destination)| Patch {
+                        source,
+                        destination,
+                    })
+                    .collect();
+                Some(Module {
+                    size: bytes.len(),
+                    fixed: fixed_bytes(bytes, &patches)?,
+                    patches,
+                })
+            })
+            .collect::<Option<_>>()?;
+        Some(Self(Kind::Payload(modules)))
+    }
+
     pub fn record(
         inputs: &[Vec<u8>],
         files: &[object::File<'_>],
@@ -237,11 +265,16 @@ impl State {
     }
 
     pub fn certified(&self, cache: &Cache, generation: &blake3::Hash, entry: &str) -> bool {
-        cache.matches_overlay(
-            &cache.image_key(entry, &self.inputs),
-            generation,
-            &self.seal(),
-        )
+        self.certified_request(cache, generation, &cache.image_key(entry, &self.inputs))
+    }
+
+    pub fn certified_request(
+        &self,
+        cache: &Cache,
+        generation: &blake3::Hash,
+        key: &blake3::Hash,
+    ) -> bool {
+        cache.matches_overlay(key, generation, &self.seal())
     }
 
     pub fn apply<'a>(

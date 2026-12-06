@@ -208,7 +208,8 @@ def check_hosted_tests(proverb, root):
     manifest = root / "Proverb.toml"
     (root / "src" / "lib.prvb").write_text("#[test] fn example() { assert(42u32 == 42u32); }\n")
     run = subprocess.run([proverb, "test", "--lib", "--backend", "cranelift",
-                          "--manifest-path", manifest], capture_output=True, text=True, check=True)
+                          "--manifest-path", manifest], capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr
     passed = [line.removesuffix(" ... ok").rsplit("::", 1)[-1]
               for line in run.stdout.splitlines() if line.endswith(" ... ok")]
     assert passed == ["example"], run.stdout

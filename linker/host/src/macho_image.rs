@@ -1,11 +1,10 @@
 //! A thin macOS arm64 executable assembled from ordinary text contributions.
-use super::Result;
+use super::{Result, overlay};
 use object::{
     LittleEndian, Object, ObjectSection, ObjectSymbol, macho as m, read::macho::MachOFile64,
     write::macho as w,
 };
-use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, ops::Range};
 
 unsafe extern "C" {
     fn proverb_link_check_branch26(site: u32, target: u32, original: u32, word: u32) -> bool;
@@ -18,9 +17,17 @@ const SIGN_PAGE: usize = 4096;
 const SIGN_IDENTIFIER: &[u8; 8] = b"proverb\0";
 
 pub fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
+    link_image(inputs, entry, false).map(|(image, _)| image)
+}
+
+pub fn link_image(
+    inputs: &[Vec<u8>],
+    entry: &str,
+    record: bool,
+) -> Result<(Vec<u8>, Option<overlay::Recipe>)> {
     let mut text = Text::default();
     for input in inputs {
-        text.append(input)?;
+        text.append(input, record)?;
     }
     let start = *text
         .definitions
@@ -35,7 +42,83 @@ pub fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
     text.audit_rebases(&image, prefix).map_err(|error| {
         std::io::Error::other(format!("independent Mach-O rebase audit: {error}"))
     })?;
-    Ok(image)
+    let recipe = if record {
+        for (_, offset) in text.replay_spans.iter_mut().flatten() {
+            *offset += TEXT_OFFSET + prefix;
+        }
+        overlay::Recipe::text_spans(inputs, text.replay_spans)
+    } else {
+        None
+    };
+    Ok((image, recipe))
+}
+
+// Admit relocation-free text only when no object metadata or other payload
+// shares its file range. Everything outside this range is included in the
+// recipe fingerprint, including the section's own symbol and relocation data.
+fn replay_span(file: &MachOFile64<'_, LittleEndian>) -> Option<Range<usize>> {
+    let text = file.section_by_name("__text")?;
+    let (start, size) = text.file_range()?;
+    let end = start.checked_add(size)?;
+    let overlaps = |offset: u64, size: u64| {
+        size != 0 && offset < end && offset.checked_add(size).is_none_or(|end| end > start)
+    };
+    if size == 0
+        || !text.macho_relocations().ok()?.is_empty()
+        || overlaps(
+            0,
+            32 + u64::from(file.macho_header().sizeofcmds.get(LittleEndian)),
+        )
+    {
+        return None;
+    }
+    for section in file.sections() {
+        if section.index() != text.index()
+            && section
+                .file_range()
+                .is_some_and(|(off, len)| overlaps(off, len))
+        {
+            return None;
+        }
+        let raw = section.macho_section();
+        if overlaps(
+            u64::from(raw.reloff.get(LittleEndian)),
+            8 * u64::from(raw.nreloc.get(LittleEndian)),
+        ) {
+            return None;
+        }
+    }
+    let mut commands = file.macho_load_commands().ok()?;
+    while let Some(command) = commands.next().ok()? {
+        if let Some(table) = command.symtab().ok()?
+            && (overlaps(
+                u64::from(table.symoff.get(LittleEndian)),
+                16 * u64::from(table.nsyms.get(LittleEndian)),
+            ) || overlaps(
+                u64::from(table.stroff.get(LittleEndian)),
+                u64::from(table.strsize.get(LittleEndian)),
+            ))
+        {
+            return None;
+        }
+        if command.cmd() == m::LC_DYSYMTAB {
+            let table: &m::DysymtabCommand<LittleEndian> = command.data().ok()?;
+            if [
+                table.ntoc,
+                table.nmodtab,
+                table.nextrefsyms,
+                table.nindirectsyms,
+                table.nextrel,
+                table.nlocrel,
+            ]
+            .iter()
+            .any(|count| count.get(LittleEndian) != 0)
+            {
+                return None;
+            }
+        }
+    }
+    Some(usize::try_from(start).ok()?..usize::try_from(end).ok()?)
 }
 
 fn branch_field(site: usize, target: usize) -> Option<u32> {
@@ -77,6 +160,7 @@ struct Text {
     pointers: BTreeMap<usize, String>,
     branches: BTreeMap<usize, String>,
     page_refs: BTreeMap<usize, (String, PageRef)>,
+    replay_spans: Vec<Option<(Range<usize>, usize)>>,
 }
 
 enum PageRef {
@@ -275,7 +359,7 @@ impl Text {
         Ok(())
     }
 
-    fn append(&mut self, input: &[u8]) -> Result<()> {
+    fn append(&mut self, input: &[u8], record: bool) -> Result<()> {
         let file = MachOFile64::<LittleEndian>::parse(input)?;
         if file.architecture() != object::Architecture::Aarch64
             || file.kind() != object::ObjectKind::Relocatable
@@ -397,6 +481,10 @@ impl Text {
             .next_multiple_of(text.align().max(4) as usize);
         if base as u64 + text.size() > 256 << 20 {
             return Err("combined ARM64 text exceeds supported extent".into());
+        }
+        if record {
+            self.replay_spans
+                .push(replay_span(&file).map(|span| (span, base)));
         }
         self.code.resize(base, 0);
         self.code.extend_from_slice(text.data()?);
@@ -769,23 +857,7 @@ fn executable(text: &Text, rebases: &[u8], entry: usize, prefix: usize) -> Resul
     loader.extend_from_slice(b"/usr/lib/dyld\0");
     loader.resize(loader.len().next_multiple_of(8), 0);
     enc.load_command(&mut commands, m::LC_LOAD_DYLINKER, &loader);
-    let mut identity = blake3::Hasher::new_derive_key("Proverb arm64 executable UUID v1");
-    identity.update(&entry.to_le_bytes());
-    identity.update(&(code.len() as u64).to_le_bytes());
-    identity.update(code);
-    identity.update(&(constants.len() as u64).to_le_bytes());
-    identity.update(constants);
-    identity.update(&text.unwind);
-    identity.update(&text.data);
-    identity.update(rebases);
-    identity.update(&functions);
-    identity.update(&symbols);
-    identity.update(&strings);
-    enc.load_command(
-        &mut commands,
-        m::LC_UUID,
-        &identity.finalize().as_bytes()[..16],
-    );
+    enc.load_command(&mut commands, m::LC_UUID, &[0; 16]);
     enc.build_version_command(
         &mut commands,
         &w::BuildVersionCommand {
@@ -870,10 +942,8 @@ fn executable(text: &Text, rebases: &[u8], entry: usize, prefix: usize) -> Resul
     image.extend((text_end as u64).to_be_bytes());
     image.extend(1u64.to_be_bytes()); // CS_EXECSEG_MAIN_BINARY
     image.extend(SIGN_IDENTIFIER);
-    for i in 0..pages {
-        let digest = Sha256::digest(&image[i * SIGN_PAGE..((i + 1) * SIGN_PAGE).min(signed_len)]);
-        image.extend_from_slice(&digest);
-    }
+    image.resize(signed_len + signature_len, 0);
+    super::macho_pages::resign(&mut image)?;
     super::macho_pages::verify(&image).map_err(|error| {
         std::io::Error::other(format!("independent Mach-O signature audit: {error}"))
     })?;
@@ -1006,7 +1076,7 @@ mod tests {
         }
         words[1] |= 1 << 10;
         let bad = reloc_module("main", &words, Some("value"), &relocs);
-        assert!(Text::default().append(&bad).is_err());
+        assert!(Text::default().append(&bad, false).is_err());
     }
 
     #[test]
@@ -1051,7 +1121,7 @@ mod tests {
         let image = link(&inputs, "_main").unwrap();
         let mut expected = Text::default();
         for input in &inputs {
-            expected.append(input).unwrap();
+            expected.append(input, false).unwrap();
         }
         let mut damaged = image.clone();
         damaged[expected.data_start()] ^= 1;
