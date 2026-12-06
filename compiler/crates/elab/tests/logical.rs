@@ -4063,6 +4063,12 @@ fn enum_tag_requirements_check_the_actual_and_forwarded_value() {
             "accepted an unproved tag: {diagnostics}"
         );
     }
+    // The correct premise is also in scope. The explicitly supplied witness
+    // must itself prove the requested tag.
+    let wrong = source.replace("false }) by h;", "false }) by prove(0 === 0);");
+    assert_ne!(wrong, source);
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
 }
 
 #[test]

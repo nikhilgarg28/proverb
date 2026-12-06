@@ -8,8 +8,14 @@ fn forward<T>(x: &Slot<T>)
     require_full(&x);
 }
 
+fn require_witness<T>(x: &Slot<T>, h: @(match x { Slot::Full(_) => true, Slot::Empty => false })) {
+    prove(match x { Slot::Full(_) => true, Slot::Empty => false }) by h;
+    require_full(&x);
+}
+
 fn main() -> u32 {
     let x: Slot<u32> = Slot::Full(42);
+    require_witness(&x, _);
     forward(&x);
     42
 }

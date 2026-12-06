@@ -972,7 +972,7 @@ impl<'a> Context<'a> {
     }
     fn ty(&mut self, n: Node<'_>) -> Result<Term> {
         match n.kind() {
-            K::ProofType => self.expr(one(n)?),
+            K::ProofType => self.proposition(one(n)?),
             K::PathType => {
                 let last = n.children().filter(|s| s.kind() == K::PathSeg).last();
                 let definition = last
@@ -1092,6 +1092,11 @@ impl<'a> Context<'a> {
             _ => Err(unsupported(n, "this logical type")),
         }
     }
+    fn proposition(&mut self, at: Node<'_>) -> Result<Term> {
+        let term = self.expr(at)?;
+        self.proposition_operand(term, at)
+    }
+
     fn proposition_operand(&mut self, term: Term, at: Node<'_>) -> Result<Term> {
         if self.check(term.clone(), Term::Sort { level: 0 }) {
             Ok(term)
@@ -2550,9 +2555,7 @@ fn contract_proposition(cx: &mut Context<'_>, clause: Node<'_>) -> Result<Term> 
         let proof = item
             .child(K::ProofType)
             .ok_or_else(|| unsupported(item, "a permission in this typed contract"))?;
-        let expression = one(proof)?;
-        let term = cx.expr(expression)?;
-        propositions.push(cx.proposition_operand(term, expression)?);
+        propositions.push(cx.ty(proof)?);
     }
     let proposition = propositions
         .into_iter()
@@ -2665,11 +2668,7 @@ fn postcondition(
         let mut requirements = Vec::new();
         for proof in f.params.iter().filter_map(|p| p.proof_type) {
             let proof = cx.resolved.world.file(f.file).parsed.tree.node(proof);
-            let proposition = cx.expr(one(proof)?)?;
-            if !cx.check(proposition.clone(), Term::Sort { level: 0 }) {
-                return Err(cx.mismatch(proof));
-            }
-            requirements.push(proposition);
+            requirements.push(cx.ty(proof)?);
         }
         if let Some(needs) = decl.child(K::Needs) {
             let proposition = contract_proposition(cx, needs)?;

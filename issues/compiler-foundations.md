@@ -901,3 +901,12 @@ including the nested xor guarantee and extraction of the error payload;
 each returned 42. The library author's unpublished #78 tree remains a
 separate integration check. A contract on get, which returns a borrowed
 payload as a place, still encounters the accessor/result-place gap (P0300).
+
+An explicit proof parameter can carry the same Boolean tag proposition as a
+needs clause. A callee may use the witness in prove and forward the requirement
+to another generic function. Supplying a proof of a different proposition
+rejects even when the right witness is already in scope. For shared get, the
+next missing Core link is checking a typed guarantee on returnPlace against
+the model of the selected payload. The existing executable borrowed-parameter
+and field-address examples have value-return contracts excluded by the typed
+admission path. Source selection also excludes generic accessor signatures.
