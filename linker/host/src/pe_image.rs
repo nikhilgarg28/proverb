@@ -1,6 +1,5 @@
 //! Freestanding AMD64 COFF objects to a PE32+ console image.
-//! Restrict inputs to plain text and read-only data until unwind, writable
-//! data, imports, COMDAT selection and base relocations are independently audited.
+//! Accept plain text, read-only data and simple x64 stack unwind records.
 use super::{Result, Unsupported};
 use object::{
     Object, ObjectSection, ObjectSymbol, pe,
@@ -12,6 +11,10 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+
+unsafe extern "C" {
+    fn proverb_link_check_rva32(target: u32, addend: u32, field: u32) -> bool;
+}
 
 #[derive(Clone, Copy)]
 struct Contribution {
@@ -25,7 +28,7 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
         .iter()
         .map(|b| object::read::coff::CoffFile::<&[u8]>::parse(&**b))
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    let mut areas = [Vec::new(), Vec::new()];
+    let mut areas: [Vec<u8>; 4] = Default::default();
     let mut placed = HashMap::new();
     for (module, file) in files.iter().enumerate() {
         if file.architecture() != object::Architecture::X86_64
@@ -50,6 +53,8 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
             let class = match name {
                 ".text" => 0,
                 ".rdata" => 1,
+                ".pdata" => 2,
+                ".xdata" => 3,
                 _ => return Err(format!("unsupported COFF section {name}").into()),
             };
             let object::SectionFlags::Coff { characteristics } = section.flags() else {
@@ -67,6 +72,9 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
             let align = usize::try_from(section.align())?;
             if !align.is_power_of_two() || align > 4096 {
                 return Err("unsupported COFF section alignment".into());
+            }
+            if class == 2 && (section.size() % 12 != 0 || align > 4) {
+                return Err("expected a packed AMD64 runtime function table".into());
             }
             let area = &mut areas[class];
             let offset = area.len().next_multiple_of(align);
@@ -97,14 +105,20 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
     let mut writer = Writer::new(true, 4096, 512, &mut image);
     writer.reserve_dos_header_and_stub();
     writer.reserve_nt_headers(16);
-    writer.reserve_section_headers(if areas[1].is_empty() { 1 } else { 2 });
+    writer.reserve_section_headers(areas.iter().filter(|a| !a.is_empty()).count() as u16);
     let text = writer.reserve_text_section(areas[0].len() as u32);
     let rodata = if areas[1].is_empty() {
         Default::default()
     } else {
         writer.reserve_rdata_section(areas[1].len() as u32)
     };
-    let ranges = [text, rodata];
+    let mut ranges = [text, rodata, Default::default(), Default::default()];
+    if !areas[2].is_empty() {
+        ranges[2] = writer.reserve_pdata_section(areas[2].len() as u32);
+    }
+    if !areas[3].is_empty() {
+        ranges[3] = writer.reserve_xdata_section(areas[3].len() as u32);
+    }
     let address = |c: Contribution, offset: u64| -> Result<u32> {
         if offset > c.len as u64 {
             return Err("COFF symbol outside its section".into());
@@ -152,7 +166,13 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
                 let object::RelocationFlags::Coff { typ } = rel.flags() else {
                     return Err("expected COFF relocation".into());
                 };
-                if !(pe::IMAGE_REL_AMD64_REL32.0..=pe::IMAGE_REL_AMD64_REL32_5.0).contains(&typ.0)
+                let rva = typ == pe::IMAGE_REL_AMD64_ADDR32NB;
+                if location.class == 3 || (location.class == 2 && (!rva || offset % 4 != 0)) {
+                    return Err("unsupported unwind relocation".into());
+                }
+                if !rva
+                    && !(pe::IMAGE_REL_AMD64_REL32.0..=pe::IMAGE_REL_AMD64_REL32_5.0)
+                        .contains(&typ.0)
                     || !rel.has_implicit_addend()
                 {
                     return Err(format!("unsupported AMD64 COFF relocation {typ}").into());
@@ -188,10 +208,35 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
                         symbol.address(),
                     )?
                 };
+                // Sorting the final exception table can move individual rows.
+                if ranges[2].virtual_size > 0
+                    && (ranges[2].virtual_address
+                        ..ranges[2].virtual_address + ranges[2].virtual_size)
+                        .contains(&target)
+                {
+                    return Err("reference into sorted exception table".into());
+                }
                 let place = address(location, offset)?;
                 let pos = location.offset + offset as usize;
                 let site = &mut areas[location.class][pos..pos + 4];
                 let original = i32::from_le_bytes(site[..].try_into()?);
+                if rva {
+                    let value = u32::try_from(i64::from(target) + i64::from(original))?;
+                    site.copy_from_slice(&value.to_le_bytes());
+                    // The scalar Proverb kernel independently widens both input words.
+                    if !unsafe {
+                        proverb_link_check_rva32(
+                            target,
+                            original as u32,
+                            u32::from_le_bytes(site[..].try_into()?),
+                        )
+                    } {
+                        return Err(
+                            "COFF image-relative field disagrees with Proverb auditor".into()
+                        );
+                    }
+                    continue;
+                }
                 let bias = i64::from(typ.0 - pe::IMAGE_REL_AMD64_REL32.0) + 4;
                 let displacement = i32::try_from(
                     i64::from(target) + i64::from(original) - (i64::from(place) + bias),
@@ -206,8 +251,12 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
                     return Err("COFF PC-relative field disagrees with Proverb auditor".into());
                 }
             }
+            if location.class == 2 && sites.len() != location.len / 4 {
+                return Err("missing runtime function RVA relocation".into());
+            }
         }
     }
+    order_unwind(&mut areas, &ranges, &placed)?;
     writer.write_dos_header_and_stub()?;
     writer.write_nt_headers(NtHeaders {
         machine: pe::IMAGE_FILE_MACHINE_AMD64,
@@ -237,6 +286,78 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
         writer.write_section(range.file_offset, bytes);
     }
     Ok(image)
+}
+
+// PE binary search requires records ordered by beginning RVA. Check ranges
+// against individual contributions so padding cannot describe executable code.
+fn order_unwind(
+    areas: &mut [Vec<u8>; 4],
+    ranges: &[object::write::pe::SectionRange; 4],
+    placed: &HashMap<(usize, object::SectionIndex), Contribution>,
+) -> Result<()> {
+    if areas[2].is_empty() {
+        return Ok(());
+    }
+    let mut extents: [BTreeMap<u32, u32>; 4] = Default::default();
+    for c in placed.values() {
+        let start = ranges[c.class].virtual_address + c.offset as u32;
+        extents[c.class].insert(start, start + c.len as u32);
+    }
+    let word = |b: &[u8]| u32::from_le_bytes(b.try_into().expect("runtime function field"));
+    let mut rows = Vec::new();
+    for row in areas[2].as_chunks::<12>().0 {
+        let (start, end, info) = (word(&row[..4]), word(&row[4..8]), word(&row[8..]));
+        if start >= end
+            || !extents[0]
+                .range(..=start)
+                .next_back()
+                .is_some_and(|(_, limit)| end <= *limit)
+        {
+            return Err("runtime function range outside a text contribution".into());
+        }
+        let (_, limit) = extents[3]
+            .range(..=info)
+            .next_back()
+            .ok_or("unplaced unwind info")?;
+        if info % 4 != 0 || info >= *limit {
+            return Err("invalid unwind info RVA".into());
+        }
+        let record = &areas[3][(info - ranges[3].virtual_address) as usize
+            ..(*limit - ranges[3].virtual_address) as usize];
+        if record.len() < 4 || record[0] != 1 || record[3] != 0 {
+            return Err(
+                "expected version-one unwind info without a frame register or handler".into(),
+            );
+        }
+        let prolog = record[1];
+        let slots = usize::from(record[2]);
+        if u32::from(prolog) > end - start || record.len() < 4 + 2 * slots.next_multiple_of(2) {
+            return Err("truncated unwind code array or prolog outside function".into());
+        }
+        let mut last = prolog;
+        for code in record[4..4 + slots * 2].as_chunks::<2>().0 {
+            let opcode = code[1] & 15;
+            let reg = code[1] >> 4;
+            if code[0] > last
+                || code[0] == 0
+                || !(opcode == 2 || opcode == 0 && matches!(reg, 3 | 5 | 6 | 7 | 12..=15))
+            {
+                return Err("unsupported or out-of-order AMD64 unwind operation".into());
+            }
+            last = code[0];
+        }
+        rows.push((start, end, info));
+    }
+    rows.sort_unstable();
+    if rows.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+        return Err("overlapping runtime function ranges".into());
+    }
+    for ((start, end, info), row) in rows.into_iter().zip(areas[2].as_chunks_mut::<12>().0) {
+        row[..4].copy_from_slice(&start.to_le_bytes());
+        row[4..8].copy_from_slice(&end.to_le_bytes());
+        row[8..].copy_from_slice(&info.to_le_bytes());
+    }
+    Ok(())
 }
 
 pub fn write(paths: &[PathBuf], entry: &str, output: &Path) -> Result<()> {

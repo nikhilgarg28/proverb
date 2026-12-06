@@ -52,9 +52,6 @@ def check(linker, root, output):
             "/fixed", f"/out:{reference}", start, answer, data)
         assert sections(image) == sections(reference)
     compare()
-    if output:
-        shutil.copyfile(image, output)
-
     # COFF stores the signed addend in the source bytes. Exercise REL32 and
     # every biased REL32_n variant, independently of the assembler's choice.
     raw = bytearray(answer.read_bytes())
@@ -80,6 +77,82 @@ def check(linker, root, output):
         failed = subprocess.run([*args, start, answer, data], capture_output=True)
         assert failed.returncode == 2, (mutation, failed.stderr)
         assert image.read_bytes() == good
+
+    # Two framed functions with genuinely different stack allocations. Put
+    # the input rows in reverse order. Compare the unwind data the OS sees
+    # after resolving RVAs (lld merges .xdata into its .rdata section).
+    frame = assemble("frames", """.text
+.globl entry, first_end, second, second_end
+entry: sub $40,%rsp
+call second
+add $40,%rsp
+ret
+first_end:
+second: sub $8,%rsp
+mov $42,%eax
+add $8,%rsp
+ret
+second_end:
+.section .xdata,"a"
+.balign 4
+.globl small,large
+small: .byte 1,4,1,0,4,2,0,0
+large: .byte 1,4,1,0,4,0x42,0,0
+""")
+    table = assemble("table", """.section .pdata,"a"
+.balign 4
+.long second, second_end, small
+.long entry, first_end, large
+""")
+    raw = bytearray(table.read_bytes())
+    section_count, = struct.unpack_from("<H", raw, 2)
+    pdata = next(20+40*i for i in range(section_count) if raw[20+40*i:26+40*i] == b".pdata")
+    reloc, = struct.unpack_from("<I", raw, pdata + 24)
+    # GNU objcopy emits ADDR32 for .long. PE runtime function rows use ADDR32NB.
+    for i in range(6):
+        struct.pack_into("<H", raw, reloc + 10*i + 8, 3)
+    table.write_bytes(raw)
+    run(*args, frame, table)
+    run(lld, "-flavor", "link", "/entry:entry", "/subsystem:console", "/nodefaultlib",
+        "/fixed", f"/out:{reference}", frame, table)
+
+    def exception_rows(exe):
+        content = exe.read_bytes()
+        pe, = struct.unpack_from("<I", content, 60)
+        base, length = struct.unpack_from("<II", content, pe + 24 + 112 + 3*8)
+        entry_rva, mapped = sections(exe)
+        def at(rva, size):
+            for origin, contents in mapped.values():
+                if origin <= rva and rva + size <= origin + len(contents):
+                    return contents[rva-origin:rva-origin+size]
+            raise AssertionError("unmapped unwind RVA")
+        assert length == 24
+        return [(begin - entry_rva, end - entry_rva, at(info, 8))
+                for begin, end, info in struct.iter_unpack("<III", at(base, length))]
+    rows = exception_rows(image)
+    assert rows == exception_rows(reference)
+    assert rows[0][0] == 0 and rows[0][1] == rows[1][0] and rows[0][2][5] == 0x42
+    if output:
+        shutil.copyfile(image, output)
+    good = image.read_bytes()
+    valid_frame = frame.read_bytes()
+    count, = struct.unpack_from("<H", valid_frame, 2)
+    xdata = next(20+40*i for i in range(count) if valid_frame[20+40*i:26+40*i] == b".xdata")
+    at, = struct.unpack_from("<I", valid_frame, xdata + 20)
+    for offset, change in ((0, 9), (1, 127), (2, 250), (4, 6), (5, 15)):
+        damaged = bytearray(valid_frame)
+        damaged[at + offset] = change
+        frame.write_bytes(damaged)
+        rejected = subprocess.run([*args, frame, table], capture_output=True)
+        assert rejected.returncode == 2 and image.read_bytes() == good
+    frame.write_bytes(valid_frame)
+    # Duplicate the first row's three relocation targets.
+    for i in range(3):
+        raw[reloc+(i+3)*10+4:reloc+(i+3)*10+8] = raw[reloc+i*10+4:reloc+i*10+8]
+    table.write_bytes(raw)
+    rejected = subprocess.run([*args, frame, table], capture_output=True)
+    assert rejected.returncode == 2 and b"overlapping runtime" in rejected.stderr, rejected.stderr
+    assert image.read_bytes() == good
 
 
 if __name__ == "__main__":

@@ -76,6 +76,13 @@ pub extern fn proverb_link_check_pc32(symbol_hi: u32, symbol_lo: u32,
     fits_pc32(value) && ((value & 4294967295i128) == widen_word(field))
 }
 
+// AMD64 COFF ADDR32NB. The input field carries the addend in two's complement.
+pub extern fn proverb_link_check_rva32(target: u32, addend: u32, field: u32) -> bool {
+    let raw = widen_word(addend);
+    let delta = if addend >= 2147483648u32 { raw - 4294967296i128 } else { raw };
+    widen_word(target) + delta == widen_word(field)
+}
+
 pub fn write_byte(destination: &mut u8, value: u8)
     gives(@(final(destination) === value))
 {
@@ -167,6 +174,14 @@ mod tests {
         let valid = [first, second];
         assert(apply_plan(&mut image[..], &data[..], &valid[..]));
         assert(image[0] == 1u8 && image[1] == 8u8 && image[2] == 3u8 && image[3] == 9u8);
+    }
+
+    #[test]
+    fn rva_fields() {
+        assert(proverb_link_check_rva32(4294967295u32, 0u32, 4294967295u32));
+        assert(proverb_link_check_rva32(2147483648u32, 2147483648u32, 0u32));
+        assert(!proverb_link_check_rva32(0u32, 4294967295u32, 4294967295u32));
+        assert(!proverb_link_check_rva32(4294967295u32, 1u32, 0u32));
     }
 
     #[test]

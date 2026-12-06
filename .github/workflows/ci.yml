@@ -88,11 +88,11 @@ jobs:
           cargo build --locked --release --manifest-path linker/host/Cargo.toml
           python3 linker/tests/native.py "$PROVERB" linker/host/target/release/proverb-link
       - name: Compare PE relocations with lld-link
-        run: python3 linker/tests/pe.py linker/host/target/release/proverb-link --output "$RUNNER_TEMP/proverb-leaf.exe"
+        run: python3 linker/tests/pe.py linker/host/target/release/proverb-link --output "$RUNNER_TEMP/proverb-frames.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: proverb-pe-image
-          path: ${{ runner.temp }}/proverb-leaf.exe
+          path: ${{ runner.temp }}/proverb-frames.exe
       - name: Compare warm and clean edit sequences
         run: python3 compiler/xtask/edit-scenarios/run.py --proverb "$PWD/compiler/target/debug/proverb" --seed 42 --verify-incremental --record "$RUNNER_TEMP/edit-scenarios.jsonl"
       - name: Audit native edit sequences against clean system-linked executables
@@ -110,6 +110,7 @@ jobs:
     needs: reproducible-linux-c
     runs-on: windows-2022
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: proverb-pe-image
@@ -117,9 +118,15 @@ jobs:
       - name: Run the AMD64 PE emitted by the Proverb linker
         shell: pwsh
         run: |
-          & .\image\proverb-leaf.exe
+          & .\image\proverb-frames.exe
           if ($LASTEXITCODE -ne 42) { throw "unexpected PE exit status $LASTEXITCODE" }
           exit 0
+      - name: Unwind both frames with the Windows runtime
+        shell: pwsh
+        run: |
+          clang -o unwind.exe linker/tests/pe_unwind_windows.c -Xlinker /subsystem:console -Xlinker /entry:wmainCRTStartup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\unwind.exe (Resolve-Path image/proverb-frames.exe).Path
 
   storage-comparison:
     needs: reproducible-linux-c
