@@ -20,7 +20,7 @@ inductive StorageAddress where
   | field (parent : StorageAddress) (name : String)
   | elem (parent : StorageAddress) (index : Nat)
   | range (parent : StorageAddress) (lo hi : Nat)
-  deriving Repr, Inhabited
+  deriving Repr, DecidableEq, Inhabited
 
 def StorageAddress.origin : StorageAddress → Nat × Root
   | .root fi r => (fi, r)

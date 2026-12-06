@@ -21,6 +21,24 @@ private theorem valueSelected : Selects packet selected (.int 42) :=
 -- A selector through both a variant and a bounded range keeps the key.
 private def projected : View 5 := view.project selected valueSelected rfl
 
+-- The address the selector returned must match the witnessed path, even
+-- when another part of the same allocation contains the same value.
+private def sibling : Path := .elem (.payload (.field .here "other") "Full" 0) 0
+#guard (view.projectAt? selected (selected.address view.address)).isSome
+#guard (view.projectAt? selected (sibling.address view.address)).isNone
+#guard (view.projectAt? selected (selected.address (.root 1 (.loc "p")))).isNone
+private def reproject (p : Path) : Option (View 5) :=
+  view.projectAt? p (p.address view.address)
+#guard (reproject (.field .here "absent")).isNone
+#guard (reproject (.payload (.field .here "slot") "Empty" 0)).isNone
+#guard (reproject (.payload (.field .here "slot") "Full" 1)).isNone
+#guard (reproject (.range items 2 1)).isNone
+#guard (reproject (.range items 0 3)).isNone
+#guard (reproject (.range items 2 2)).isSome
+#guard (reproject (.elem (.range items 1 2) 1)).isNone
+private def partlyMoved : View 5 := ⟨view.address, .struct [("slot", .empty)], rfl⟩
+#guard (partlyMoved.projectAt? (.field .here "slot") (.field view.address "slot")).isNone
+
 private def state : MState := ({} : MState).bind "p" (.own packet)
 
 example : readAddress state projected.address = .ok (.int 42) :=

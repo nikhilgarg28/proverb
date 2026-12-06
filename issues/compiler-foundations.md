@@ -726,3 +726,12 @@ checking its ownership class. A table of finite generic entries now checks;
 an array of entries containing the table itself by value still rejects.
 Removing the index bound also rejects. These reads occur within the
 original hold. Returning a first-class same-key reference remains open.
+
+The executable Lean projection model now replays a field, active payload,
+element or range path against the captured parent. It checks that a
+selector returned that exact address under the input reference. A sibling
+with the same storage root and the same value rejects. Lean proves that
+every valid path witness replays, and that a successful result on a
+readable input reads the selected capture at the returned address with
+the original key. This check runs in the reference model. Source selector
+lowering and a first-class projected reference in Core remain open.
