@@ -409,30 +409,43 @@ private def variantRange (program : Program) (models : RuntimeModel.Models) (ty 
   let payload ← RuntimeModel.project [EnumModel.payloadType variants] (RuntimeModel.marker shape.origin).1 root 0
   EnumModel.selectProposition variants handlers payload
 
+structure CallResultRanges where
+  fields : List (String × List (List Nat)) := []
+  variants : List (String × List (List EnumRangeField)) := []
+  deriving BEq, Inhabited
+
 private structure BodyContract where
   finalNames : List String
-  resultRanges : List (String × List (List EnumRangeField))
+  resultRanges : CallResultRanges
 
-def callResultRanges (post : Proverb.TypedPostcondition) :
-    Except String (List (String × List (List EnumRangeField))) := do
-  let ranges := post.callResultRangeVariants
-  let names := ranges.map Prod.fst
-  unless names == names.mergeSort && names == names.eraseDups do
-    throw "typed postcondition: call range destinations must be strictly increasing"
-  return ranges
+def callResultRanges (post : Proverb.TypedPostcondition) : Except String CallResultRanges := do
+  for names in [post.callResultRangeFields.map Prod.fst, post.callResultRangeVariants.map Prod.fst] do
+    unless names == names.mergeSort && names == names.eraseDups do
+      throw "typed postcondition: call range destinations must be strictly increasing"
+  for (_,paths) in post.callResultRangeFields do
+    unless !paths.isEmpty && paths == paths.mergeSort (fun a b => a == b || a.lex b) &&
+        paths == paths.eraseDups do
+      throw "typed postcondition: call range selection must be nonempty with strictly increasing paths"
+  return {fields := post.callResultRangeFields, variants := post.callResultRangeVariants}
 
 private def bodyContract (f : FnDecl) (post : Proverb.TypedPostcondition) :
     Except String BodyContract := do
   return {finalNames := (finalParameters f).map (·.name), resultRanges := ← callResultRanges post}
 
 def callFacts (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence)
-    (ranges : List (String × List (List EnumRangeField))) (callee : FnDecl) (destination : String)
+    (ranges : CallResultRanges) (callee : FnDecl) (destination : String)
     (arguments : List LTerm) (outputCount : Nat) : Except String (Option LTerm) := do
   let guarantee ← callee.typedPostcondition.mapM fun post =>
     callGuarantee p context models evidence post arguments outputCount
-  let range ← (ranges.lookup destination).mapM fun positions =>
-    variantRange p (shiftModels outputCount models) callee.ret (.bound 0) positions
-  return conjoinRanges (guarantee.toList ++ range.toList)
+  let fieldPaths := ranges.fields.lookup destination
+  let variantPaths := ranges.variants.lookup destination
+  if fieldPaths.isNone && variantPaths.isNone then return guarantee
+  let resultModels := shiftModels outputCount models
+  let fields ← fieldPaths.getD [] |>.mapM fun path =>
+    rangeAtPath p resultModels callee.ret (.bound 0) path
+  let variant ← variantPaths.mapM fun positions =>
+    variantRange p resultModels callee.ret (.bound 0) positions
+  return conjoinRanges (guarantee.toList ++ fields ++ variant.toList)
 
 def callRequirement (p : Program) (context : Generics.Scope) (models : Models)
     (evidence : Evidence) (callee : FnDecl) (arguments : List LTerm) :

@@ -153,30 +153,37 @@ impl Derivation<'_> {
         }
         // The returned value is the most recent model binder. Any mutable
         // arguments have already received their separate, final model binders.
-        if let Ok(index) = self
-            .call_result_range_variants
-            .binary_search_by(|(name, _)| name.as_str().cmp(destination))
-        {
-            let p = self
-                .declarations
-                .program
-                .ok_or("typed postcondition: a call result range needs a declaration")?;
+        let fields = CallResultRanges::select(self.call_result_ranges.fields, destination);
+        let variants = CallResultRanges::select(self.call_result_ranges.variants, destination);
+        if fields.is_some() || variants.is_some() {
+            let program = self.declarations.program;
             let models = self
                 .models
                 .iter()
                 .map(|(name, model)| Ok((name.clone(), loops::shifts(model, binders.len())?)))
                 .collect::<Result<Models>>()?;
-            let range = enum_entry_range(
-                p,
-                &models,
-                destination_type,
-                Term::Bound { index: 0 },
-                &self.call_result_range_variants[index].1,
-            )?;
-            guarantee = Some(match guarantee {
-                Some(fact) => conjunction(fact, range),
-                None => range,
+            let fields = fields.into_iter().flatten().map(|path| {
+                range_at_path(
+                    program,
+                    &models,
+                    destination_type,
+                    Term::Bound { index: 0 },
+                    path,
+                )
             });
+            let variants = variants.into_iter().map(|positions| {
+                let p = program
+                    .ok_or("typed postcondition: a call result range needs a declaration")?;
+                enum_entry_range(
+                    p,
+                    &models,
+                    destination_type,
+                    Term::Bound { index: 0 },
+                    positions,
+                )
+            });
+            guarantee =
+                conjoin_ranges(guarantee.into_iter().map(Ok).chain(fields).chain(variants))?;
         }
         if let Some(fact) = guarantee {
             binders.push((control::Origin::CallGuarantee, fact));

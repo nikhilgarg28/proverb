@@ -2843,6 +2843,7 @@ fn postcondition(
                     .map(move |path| (i as u32, path))
                 })
                 .collect(),
+            call_result_range_fields: vec![],
             call_result_range_variants: vec![],
             entry_range_variants: core
                 .params
@@ -2899,8 +2900,7 @@ fn postcondition(
         .child(K::Block)
         .is_some_and(|block| any_descendant(block, &mut |node| node.kind() == K::SnapExpr))
     {
-        post.call_result_range_variants =
-            runtime::call_result_ranges(core, &cx.traits.model_program);
+        runtime::call_result_ranges(core, &cx.traits.model_program, &mut post);
     }
     if let Some(range) = proverb_core::typed_postcondition::entry_range_premise(
         Some(program),

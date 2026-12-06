@@ -357,7 +357,7 @@ fn comparison_facts(op: &str, ty: &Ty, left: Term, right: Term, result: Term) ->
 #[derive(Clone)]
 struct Derivation<'a> {
     function_params: &'a [crate::Param],
-    call_result_range_variants: &'a [(String, crate::EnumRangePaths)],
+    call_result_ranges: CallResultRanges<'a>,
     functions: &'a [FnDecl],
     generic_functions: &'a [crate::GenericFnDecl],
     post: Term,
@@ -587,7 +587,7 @@ impl Derivation<'_> {
     fn shifted(&self) -> Result<Self> {
         Ok(Self {
             function_params: self.function_params,
-            call_result_range_variants: self.call_result_range_variants,
+            call_result_ranges: self.call_result_ranges,
             functions: self.functions,
             generic_functions: self.generic_functions,
             post: shift(&self.post, 0)?,
@@ -1647,14 +1647,41 @@ pub fn entry_range_premise(
     })))
 }
 
-fn call_result_ranges(post: &TypedPostcondition) -> Result<&[(String, crate::EnumRangePaths)]> {
-    let ranges = &post.call_result_range_variants;
-    if ranges.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
-        return Err(
-            "typed postcondition: call range destinations must be strictly increasing".into(),
-        );
+#[derive(Clone, Copy)]
+struct CallResultRanges<'a> {
+    fields: &'a [(String, Vec<Vec<u32>>)],
+    variants: &'a [(String, crate::EnumRangePaths)],
+}
+
+impl<'a> CallResultRanges<'a> {
+    fn new(post: &'a TypedPostcondition) -> Result<Self> {
+        let fields = &post.call_result_range_fields;
+        let variants = &post.call_result_range_variants;
+        if fields.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+            || variants.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+        {
+            return Err(
+                "typed postcondition: call range destinations must be strictly increasing".into(),
+            );
+        }
+        if fields
+            .iter()
+            .any(|(_, paths)| paths.is_empty() || paths.windows(2).any(|pair| pair[0] >= pair[1]))
+        {
+            return Err(
+                "typed postcondition: call range selection must be nonempty with strictly increasing paths"
+                    .into(),
+            );
+        }
+        Ok(Self { fields, variants })
     }
-    Ok(ranges)
+
+    fn select<T>(entries: &'a [(String, T)], destination: &str) -> Option<&'a T> {
+        let position = entries
+            .binary_search_by(|(name, _)| name.as_str().cmp(destination))
+            .ok()?;
+        Some(&entries[position].1)
+    }
 }
 
 fn obligation_scoped(
@@ -1700,7 +1727,7 @@ fn obligation_scoped(
     }
     let mut derivation = Derivation {
         function_params: &function.params,
-        call_result_range_variants: call_result_ranges(post)?,
+        call_result_ranges: CallResultRanges::new(post)?,
         functions,
         generic_functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,
@@ -1873,6 +1900,7 @@ pub(crate) fn discharge_evidence(
         entry_range_parameters: post.entry_range_parameters.clone(),
         entry_range_fields: post.entry_range_fields.clone(),
         entry_range_variants: post.entry_range_variants.clone(),
+        call_result_range_fields: post.call_result_range_fields.clone(),
         call_result_range_variants: post.call_result_range_variants.clone(),
         requirement: Declarations::from(program).requirement(
             &Models::new(),

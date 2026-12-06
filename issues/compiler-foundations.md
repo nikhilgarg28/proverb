@@ -1384,3 +1384,13 @@ specialization. The source checks include a capture inside a loop and a
 callee that returns 255 when its input has a proof of a tighter bound.
 Reusing that input proof for the result rejects. Results containing
 abstract fields and ranges for mutable final models still need support.
+
+The same call-result evidence now covers standalone fixed-width integers
+and integer fields of returned records. Rust and Lean derive each range
+from the return type at the selected target width. The empty field path
+selects a scalar result. Other paths select fields in the returned record
+under the result's own binder. The source regressions include a nested
+record with signed and unsigned fields, 32-bit and 64-bit pointer widths,
+and rejection of tighter bounds that hold only on the input. Core
+rejects using a wider scalar or a sibling field to establish the requested
+range. Capture of opaque mutable finals and abstract payloads remains open.

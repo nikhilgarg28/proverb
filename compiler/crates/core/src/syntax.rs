@@ -411,6 +411,9 @@ pub struct TypedPostcondition {
     /// Entry parameter positions with selected integer field paths for each variant.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entry_range_variants: Vec<(u32, EnumRangePaths)>,
+    /// Call destinations and selected integer paths. An empty path selects the whole result.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_result_range_fields: Vec<(String, Vec<Vec<u32>>)>,
     /// Call destinations whose new result models supply selected enum ranges.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub call_result_range_variants: Vec<(String, EnumRangePaths)>,

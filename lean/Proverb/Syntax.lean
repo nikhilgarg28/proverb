@@ -853,6 +853,8 @@ structure TypedPostcondition where
   entryRangeFields : List (Nat × List Nat) := []
   /-- A parameter position and selected integer field paths for each variant. -/
   entryRangeVariants : List (Nat × List (List EnumRangeField)) := []
+  /-- A call destination and its selected integer paths. The empty path selects the whole result. -/
+  callResultRangeFields : List (String × List (List Nat)) := []
   /-- A call destination and the selected integer field paths for each returned variant. -/
   callResultRangeVariants : List (String × List (List EnumRangeField)) := []
   deriving Repr, Inhabited

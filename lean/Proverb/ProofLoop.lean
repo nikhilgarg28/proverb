@@ -41,7 +41,7 @@ structure State where
   locals : List (String × Option Term)
   resultType : Ty
   finalNames : List String := []
-  callResultRanges : List (String × List (List EnumRangeField)) := []
+  callResultRanges : TypedPostcondition.CallResultRanges := {}
   models : LogicalWitness.Models := []
   evidence : LogicalWitness.Evidence := []
   /-- Frozen function input captures, distinct from mutable current places. -/

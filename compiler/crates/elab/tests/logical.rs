@@ -122,6 +122,53 @@ fn opaque_enum_call_results_have_ranges_for_the_actual_returned_model() {
 }
 
 #[test]
+fn opaque_scalar_and_record_results_have_ranges_for_the_actual_returned_value() {
+    let source = include_str!("opaque-field-call-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    for (binding, goal) in [
+        ("bounded", "byte <= 254"),
+        ("saved", "row.item.code <= 254"),
+    ] {
+        let narrower = source
+            .replace(
+                "row_input: Row<Leaf>, use_input: bool) {",
+                "row_input: Row<Leaf>, use_input: bool) needs(@(byte_input <= 254), @(row_input.item.code <= 254)) {",
+            )
+            .replace(
+                &format!("    let {binding} = snap!("),
+                &format!("    prove({goal});\n    let {binding} = snap!("),
+            );
+        let (_, diagnostics) = elaborate(&narrower);
+        assert!(
+            diagnostics.contains("P0312") && diagnostics.contains(goal),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn opaque_call_result_ranges_use_the_selected_target_width() {
+    let template = include_str!("opaque-field-call-snapshot.prvb").replace("u8", "usize");
+    for (width, max) in [(32, "4294967295usize"), (64, "18446744073709551615usize")] {
+        let source = template.replace("255usize", max);
+        let resolved = resolve(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let target = proverb_target::Target {
+            pointer_width: proverb_target::PointerWidth::from_bits(width).unwrap(),
+            ..proverb_target::Target::host()
+        };
+        let checked = proverb_types::check_for_target(&resolved, 1, true, target);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let core = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(core.diags.is_empty(), "{}", core.render(&resolved));
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
 fn concrete_parameter_ranges_are_available_in_typed_bodies() {
     let source = include_str!("scalar-entry-snapshot.prvb");
     let resolved = resolve(PackageSource::from_example(source));

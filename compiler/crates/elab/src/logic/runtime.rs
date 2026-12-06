@@ -268,10 +268,12 @@ fn body_statements(function: &proverb_core::FnDecl) -> impl Iterator<Item = &pro
     })
 }
 
+/// Select concrete paths once, before specialization can change a result type's shape.
 pub(super) fn call_result_ranges(
     function: &proverb_core::FnDecl,
     program: &proverb_core::Program,
-) -> Vec<(String, proverb_core::EnumRangePaths)> {
+    post: &mut proverb_core::TypedPostcondition,
+) {
     use proverb_core::{Place, RVal, Stmt, Ty, runtime_model};
     let mut destinations = BTreeSet::new();
     let mut types = function
@@ -281,7 +283,10 @@ pub(super) fn call_result_ranges(
         .collect::<HashMap<_, _>>();
     for statement in body_statements(function) {
         match statement {
-            Stmt::Var(name, ty @ (Ty::Apply(..) | Ty::Named(_))) => {
+            Stmt::Var(
+                name,
+                ty @ (Ty::Apply(..) | Ty::Named(_) | Ty::Int(_) | Ty::SInt(_) | Ty::TargetInt(..)),
+            ) => {
                 types.insert(name.as_str(), ty);
             }
             Stmt::Assign(Place::Loc(name), RVal::Call(..) | RVal::Instance(..)) => {
@@ -290,13 +295,29 @@ pub(super) fn call_result_ranges(
             _ => {}
         }
     }
-    destinations
-        .into_iter()
-        .filter_map(|name| {
-            runtime_model::enum_integer_fields(program, types.get(name)?)
-                .map(|positions| (name.to_owned(), positions))
-        })
-        .collect()
+    post.call_result_range_fields.clear();
+    post.call_result_range_variants.clear();
+    for name in destinations {
+        let Some(ty) = types.get(name) else { continue };
+        match ty {
+            Ty::Int(_) | Ty::SInt(_) | Ty::TargetInt(..) => {
+                post.call_result_range_fields
+                    .push((name.to_owned(), vec![vec![]]));
+            }
+            Ty::Named(_) | Ty::Apply(..) => {
+                if let Some(positions) = runtime_model::enum_integer_fields(program, ty) {
+                    post.call_result_range_variants
+                        .push((name.to_owned(), positions));
+                } else {
+                    let paths = runtime_model::record_integer_fields(program, ty);
+                    if !paths.is_empty() {
+                        post.call_result_range_fields.push((name.to_owned(), paths));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Runtime member calls refer to their declaration's contract, including when
@@ -517,6 +538,7 @@ pub(super) fn canonicalize(
     expected.entry_range_parameters = actual.entry_range_parameters.clone();
     expected.entry_range_fields = actual.entry_range_fields.clone();
     expected.entry_range_variants = actual.entry_range_variants.clone();
+    expected.call_result_range_fields = actual.call_result_range_fields.clone();
     expected.call_result_range_variants = actual.call_result_range_variants.clone();
     expected.proof_arguments =
         Some(

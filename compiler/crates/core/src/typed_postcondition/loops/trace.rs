@@ -869,7 +869,7 @@ pub fn derive(
     }
     let mut d = Derivation {
         function_params: &function.params,
-        call_result_range_variants: call_result_ranges(post)?,
+        call_result_ranges: CallResultRanges::new(post)?,
         functions: &program.fns,
         generic_functions: &program.generics.functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,

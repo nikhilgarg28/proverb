@@ -420,7 +420,61 @@ private def callResultRangeTests : List Test :=
         accept := false, prog := {shape with fns := [make,checked [("packet",[[.direct 1],[]])]]}}
     ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ [
+private def callFieldRangeTests : List Test :=
+  let byte := Ty.int 8
+  let wide := Ty.int 16
+  let leaf := Ty.named "ResultLeaf"
+  let row := Ty.named "ResultRow"
+  let shape : Program := {
+    structs := [
+      {name := "ResultLeaf",plain := true,fields := [("sibling",byte),("value",byte)]},
+      {name := "ResultRow",plain := true,fields := [("leaf",leaf),("count",wide)]}]}
+  let make (ty : Ty) (body : Stmt) : FnDecl := {name := "make", ret := ty, body := some body}
+  let recordMake := make row (blk [
+    letv "leaf" leaf (.struct "ResultLeaf" [("sibling",.integer 8 false 1),("value",.integer 8 false 255)]),
+    letv "row" row (.struct "ResultRow" [("leaf",mv "leaf"),("count",.integer 16 false 256)]),
+    .ret (mv "row") []])
+  let range (ty : Ty) (path : List Nat) : Except String LTerm := do
+    let formal : FnDecl := {name := "formal", params := [{name := "value",mode := .val,ty}], ret := ty}
+    let seed : Proverb.TypedPostcondition := {
+      condition := c "True", proof := c "True.intro",
+      entryRangeParameters := if path.isEmpty then [0] else [],
+      entryRangeFields := if path.isEmpty then [] else [(0,path)]}
+    let some expected ← TypedPostcondition.entryRangePremise shape [] formal seed
+      | throw "expected a call field range"
+    return expected
+  match do
+    let scalar ← range byte []
+    let field ← range row [0,1]
+    let rowModel ← RuntimeModel.type shape [] row
+    return (scalar,field,rowModel) with
+  | .error reason => panic! reason
+  | .ok (scalar,field,rowModel) =>
+    let checked (ty : Ty) (model expected : LTerm) (path : List Nat) : FnDecl := {
+      name := "return_call", ret := ty
+      body := some (blk [letv "value" ty (.call "make" [] [] []), .ret (mv "value") []])
+      typedPostcondition := some {
+        condition := .lam model expected
+        proof := .lam model (.lam expected (.bound 0))
+        callResultRangeFields := [("value",[path])]}}
+    [
+      {name := "typed ranges describe opaque scalar call results", rule := "logic.capture",
+        accept := true, run := some (.returned "42"),
+        prog := {fns := [make byte (.ret (.integer 8 false 42) []),checked byte (c "Nat") scalar [],
+          mainFn byte [letv "value" byte (.call "return_call" [] [] []), .ret (mv "value") []]]}},
+      {name := "a wider scalar call result does not prove a byte range", rule := "logic.capture",
+        accept := false, prog := {fns := [
+          make wide (.ret (.integer 16 false 256) []),checked wide (c "Nat") scalar []]}},
+      {name := "typed ranges describe fields of opaque record call results", rule := "logic.capture",
+        accept := true, run := some (.returned "42"),
+        prog := {shape with fns := [recordMake,checked row rowModel field [0,1],mainFn u32 [
+          letv "row" row (.call "return_call" [] [] []),
+          .ret (.nat 42) []]]}},
+      {name := "a record call result sibling cannot establish the selected range", rule := "logic.capture",
+        accept := false, prog := {shape with fns := [recordMake,checked row rowModel field [0,0]]}}
+    ]
+
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,
