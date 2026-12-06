@@ -1,0 +1,18 @@
+{
+  "question": "Is a trait value rejected where a type implementing its bound is expected?",
+  "spec": [
+    "gen.dyn.no-impl"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nfn show_all<X: Show>(x: &X) -> u32 { x.show() }\n\nfn bad(d: &dyn<S: Show> Box<S>) -> u32 { show_all(d) }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "does not implement `Show`"
+  }
+}

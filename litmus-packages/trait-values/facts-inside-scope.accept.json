@@ -1,0 +1,14 @@
+{
+  "question": "Do facts about an unpacked type's model hold until the end of the block that introduced it?",
+  "spec": [
+    "gen.dyn.unpack.escape"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Gauge {\n    logic fn level(s: Self) -> Nat;\n    fn read(&self) -> (n: u32) gives(@(n === Self::level(self)));\n}\n\nfn twice(g: &dyn<S: Gauge> Box<S>) -> (a: u32, c: u32) gives(@(a === c)) {\n    using b = g.unpack<T>();\n    let a = b.read();\n    let c = b.read();\n    (a, c)\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+  }
+}

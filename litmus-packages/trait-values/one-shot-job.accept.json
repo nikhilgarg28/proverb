@@ -1,0 +1,14 @@
+{
+  "question": "May a method taking its receiver by value be called by moving the hidden value out under `unpack_owned`?",
+  "spec": [
+    "gen.dyn.unpack"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Job { fn run(self) -> u32; }\n\nfn finish(j: dyn<S: Job> Box<S>) -> u32 {\n    using b = j.unpack_owned<T>();\n    let t = Box::into_inner(b);\n    t.run()\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+  }
+}

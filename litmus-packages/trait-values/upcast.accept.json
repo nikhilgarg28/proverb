@@ -1,0 +1,14 @@
+{
+  "question": "May an unpacked trait value be packed again under a supertrait of its bound?",
+  "spec": [
+    "gen.dyn.pack"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn widen(d: dyn<S: Ord> Box<S>) -> dyn<S: Eq> Box<S> {\n    using b = d.unpack_owned<T>();\n    pack b\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+  }
+}
