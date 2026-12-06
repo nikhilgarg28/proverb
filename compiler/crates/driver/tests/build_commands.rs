@@ -2224,6 +2224,20 @@ fn warm_source_proofs_replay_after_runtime_edits_and_observe_opened_bodies() {
     w.write("src/edits.prvb", "pub fn value() -> u32 { 2u32 }");
     assert_reuse(&success(check()), "source-proofs", 4, 0);
 
+    let laws = fs::read_to_string(w.0.join("src/laws.prvb")).unwrap();
+    w.write(
+        "src/laws.prvb",
+        format!("// Shift statement spans.\n{laws}"),
+    );
+    w.write("src/edits.prvb", "pub fn value() -> u32 { 3u32 }");
+    let shifted = success(w.run(&["check", "--timings", "--verify-incremental"]));
+    assert_eq!(
+        reuse_counts(&shifted, "lowered-body").1,
+        1,
+        "{}",
+        text(&shifted)
+    );
+
     law("n + 1");
     let stale = check();
     assert!(!stale.status.success(), "{}", text(&stale));

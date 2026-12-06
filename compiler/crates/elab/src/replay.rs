@@ -47,7 +47,7 @@ pub(crate) fn lowered_key(
 #[derive(Serialize)]
 struct WriteLowered<'a> {
     node: u32,
-    start: u32,
+    span_len: u32,
     end: u32,
     typed: bool,
     function: &'a LoweredFunction,
@@ -56,7 +56,7 @@ struct WriteLowered<'a> {
 #[derive(Deserialize)]
 struct ReadLowered {
     node: u32,
-    start: u32,
+    span_len: u32,
     end: u32,
     typed: bool,
     function: LoweredFunction,
@@ -69,23 +69,39 @@ pub(crate) fn encode_lowered(
 ) -> Option<Vec<u8>> {
     let node = decl.index();
     let end = decl.end_index();
-    // Functions with typed proof sites still carry file
-    // positions. Ordinary runtime bodies can store their locations relative
-    // to the item, so an edit before it does not change the blob.
+    // Typed proof events still refer to absolute syntax node IDs. All byte
+    // spans, and ordinary runtime location markers, can move with the item.
     let relative = function.proofs.events.is_empty();
+    let span = decl.span();
+    if function
+        .proofs
+        .origins
+        .iter()
+        .any(|(_, at)| at.start < span.start || at.start > at.end || at.end > span.end)
+    {
+        return None;
+    }
     let mut markers = None;
     if relative && let Some(original) = &function.source_scopes {
         let mut normalized = original.clone();
         normalized.relocate_locations(node, 0, end.checked_sub(node)?)?;
         markers = function.source_scopes.replace(normalized);
     }
+    for (_, origin) in &mut function.proofs.origins {
+        origin.start -= span.start;
+        origin.end -= span.start;
+    }
     let bytes = rmp_serde::to_vec_named(&WriteLowered {
         node: if relative { 0 } else { node },
-        start: if relative { 0 } else { decl.span().start },
+        span_len: span.end - span.start,
         end: if relative { end - node } else { end },
         typed,
         function,
     });
+    for (_, origin) in &mut function.proofs.origins {
+        origin.start += span.start;
+        origin.end += span.start;
+    }
     if markers.is_some() {
         function.source_scopes = markers;
     }
@@ -93,25 +109,34 @@ pub(crate) fn encode_lowered(
 }
 
 pub(crate) fn decode_lowered(bytes: &[u8], decl: Node<'_>) -> Option<(bool, LoweredFunction)> {
-    read_at(bytes, decl.index(), decl.span().start, decl.end_index())
+    read_at(bytes, decl.index(), decl.span(), decl.end_index())
 }
 
 fn read_at(
     bytes: &[u8],
     current_node: u32,
-    current_start: u32,
+    span: proverb_syntax::Span,
     current_end: u32,
 ) -> Option<(bool, LoweredFunction)> {
     let ReadLowered {
         end: _,
         node,
-        start,
+        span_len,
         typed,
         mut function,
     } = rmp_serde::from_slice(bytes).ok()?;
     // Typed proof metadata contains both source nodes and byte spans.
-    if !function.proofs.events.is_empty() && (current_node != node || current_start != start) {
+    if span.end.checked_sub(span.start)? != span_len
+        || (!function.proofs.events.is_empty() && current_node != node)
+    {
         return None;
+    }
+    for (_, origin) in &mut function.proofs.origins {
+        if origin.start > origin.end || origin.end > span_len {
+            return None;
+        }
+        origin.start += span.start;
+        origin.end += span.start;
     }
     if let Some(markers) = &mut function.source_scopes {
         markers.relocate_locations(node, current_node, current_end)?;
@@ -125,7 +150,12 @@ pub fn lowered_replay_agrees(stored: &[u8], fresh: &[u8]) -> bool {
     let Ok(current) = rmp_serde::from_slice::<ReadLowered>(fresh) else {
         return false;
     };
-    let Some((typed, function)) = read_at(stored, current.node, current.start, current.end) else {
+    let Some((typed, function)) = read_at(
+        stored,
+        current.node,
+        proverb_syntax::Span::new(0, current.span_len),
+        current.end,
+    ) else {
         return true;
     };
     typed == current.typed && function == current.function
