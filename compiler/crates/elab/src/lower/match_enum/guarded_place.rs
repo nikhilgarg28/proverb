@@ -36,13 +36,19 @@ impl<'a> Lw<'a> {
                 if pattern.kind() == K::WildPat {
                     covered.fill(true);
                 } else {
-                    let (_, tag) = self.payload_tag(pattern).ok_or_else(unsupported)?;
+                    let (variant_owner, tag) = self.payload_tag(pattern).ok_or_else(unsupported)?;
+                    if variant_owner != owner {
+                        return Err(unsupported());
+                    }
                     covered[tag] = true;
                 }
                 suffix.push(arm);
                 continue;
             }
-            let (_, tag) = self.payload_tag(pattern).ok_or_else(unsupported)?;
+            let (variant_owner, tag) = self.payload_tag(pattern).ok_or_else(unsupported)?;
+            if variant_owner != owner {
+                return Err(unsupported());
+            }
             if covered[tag] {
                 return Err(unsupported());
             }
@@ -50,13 +56,31 @@ impl<'a> Lw<'a> {
                 return Err(unsupported());
             };
             let fields: Vec<_> = pattern.children().filter(|n| !n.is_token()).collect();
-            if !fields.iter().any(|p| p.kind() == K::IdentPat)
-                || fields.iter().any(|p| {
-                    p.kind() != K::WildPat
-                        && (crate::pattern_binding(self.resolved, self.file, *p).is_none()
-                            || p.child(K::Mut).is_some())
-                })
-            {
+            if fields.len() != variants[tag].payload.len() {
+                return Err(unsupported());
+            }
+            for &field in &fields {
+                if field.kind() == K::WildPat {
+                    continue;
+                }
+                let binding = crate::pattern_binding(self.resolved, self.file, field)
+                    .ok_or_else(unsupported)?;
+                if field.child(K::Mut).is_some() && self.guard_uses_binding(guard, binding) {
+                    let ty = self
+                        .body
+                        .locals
+                        .get(&binding.index())
+                        .ok_or_else(unsupported)?
+                        .ty;
+                    // A Copy binding used by the guard requires its own local.
+                    // A non-Copy binding is inspected by shared hold regardless
+                    // of whether the selected arm will have a mutable local.
+                    if self.tys.copy(ty) {
+                        return Err(unsupported());
+                    }
+                }
+            }
+            if fields.iter().all(|field| field.kind() == K::WildPat) {
                 return Err(unsupported());
             }
             if let Some(name) = arm.child(K::Ident) {

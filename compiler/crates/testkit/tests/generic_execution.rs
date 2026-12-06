@@ -2098,3 +2098,8 @@ fn repeated_payload_guards_commit_the_first_successful_arm() {
 fn named_guard_checks_the_linear_parent_before_transfer() {
     assert_source_returns_42(include_str!("../../elab/tests/guarded-place-evidence.prvb"));
 }
+
+#[test]
+fn successful_arm_can_mutate_a_payload_inspected_by_its_guard() {
+    assert_source_returns_42(include_str!("../../elab/tests/mutable-after-guard.prvb"));
+}

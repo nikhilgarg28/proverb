@@ -1166,3 +1166,10 @@ tag remains a barrier. The regression checks the order and effects for
 both tags and a failed pair of Mail guards.
 The named-evidence client also uses the proof object after transferring
 the payload. A fresh read of its consumed parent still rejects.
+
+A flat guarded arm can bind its payload with `mut` for the selected body.
+A non-Copy payload is still shared during guard evaluation. Its owner can
+change the field after transfer. A Copy binding with no uses in its guard
+also needs no provisional local. The false path sees both original fields.
+Core rejects an attempt to mutate the non-Copy payload inside the guard.
+A mutable Copy binding used by the guard still needs isolated storage.

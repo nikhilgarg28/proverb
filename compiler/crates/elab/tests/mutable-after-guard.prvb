@@ -1,0 +1,34 @@
+#[derive(!Discard)]
+struct Ticket { seat: u32 }
+enum Delivery<T: ?Discard> { Mail(T, u32), Desk(T, u32) }
+fn ready<T: ?Discard>(value: &T, pass: bool) -> bool { pass }
+
+fn read(ticket: Ticket, extra: u32) -> u32 {
+    let Ticket { seat } = ticket;
+    if extra == 7 { seat } else { 0 }
+}
+fn original(d: Delivery<Ticket>) -> u32 {
+    match d {
+        Delivery::Mail(t, n) => read(t, n),
+        Delivery::Desk(t, n) => read(t, n),
+    }
+}
+
+fn deliver(d: Delivery<Ticket>, accept: bool) -> u32 {
+    match d {
+        Delivery::Mail(mut ticket, mut extra) if ready(&ticket, accept) => {
+            ticket.seat = 42;
+            extra = 6;
+            let Ticket { seat } = ticket;
+            if extra == 6 { seat } else { 0 }
+        },
+        _ => original(d),
+    }
+}
+
+fn main() -> u32 {
+    let yes = deliver(Delivery::Mail(Ticket { seat: 8 }, 7), true);
+    let no = deliver(Delivery::Mail(Ticket { seat: 9 }, 7), false);
+    let desk = deliver(Delivery::Desk(Ticket { seat: 3 }, 7), true);
+    if no == 9 && desk == 3 { yes } else { 0 }
+}

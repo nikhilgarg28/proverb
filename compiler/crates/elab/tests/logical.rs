@@ -6439,3 +6439,20 @@ fn guarded_place_evidence_names_the_tested_parent_and_payload() {
     let (_, errors) = elaborate(&moved);
     assert!(errors.contains("P0303"), "{errors}");
 }
+
+#[test]
+fn a_mutable_arm_binding_still_borrows_its_noncopy_payload_in_the_guard() {
+    let source = include_str!("mutable-after-guard.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong = source.replace(
+        "if ready(&ticket, accept)",
+        "if { ticket.seat = 10; accept }",
+    );
+    let (core, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let error = proverb_core::check_program(&core.program).unwrap_err();
+    assert!(error.to_string().contains("it is held by &"), "{error}");
+}
