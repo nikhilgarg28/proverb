@@ -171,6 +171,15 @@ with lower-camel tagged record constructors (`sort`, `bound`, `constant`, `app`,
 natural literals as decimal strings. This is distinct from legacy core `Term`.
 An old reader that ignores this field has not validated the program's laws.
 
+When `logical_self_snapshot` is set on a trait, its logical interface takes
+the structural snapshot type of `Self` after the inputs listed in
+`logical_models`. An implementation's `logical_witness` first takes the
+model types of its ordinary parameters, then the snapshot types of
+parameters appearing in its receiver, then its declared logical evidence.
+Both type groups follow implementation parameter order. Witness selection
+instantiates models and snapshots independently from the actual types.
+This also preserves parameters used only as phantom arguments.
+
 ## Typed runtime postconditions
 
 A function may contain `typed_postcondition` with optional `models` (an array

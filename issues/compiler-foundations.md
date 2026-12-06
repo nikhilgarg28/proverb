@@ -1554,3 +1554,14 @@ returned record. The checker rejects reuse of the entry, the other final,
 or a returned field to prove the selected final. Abstract aggregate
 mutable finals, projected mutable arguments, and public abstract snapshot
 contracts still need support.
+
+A logical trait implementation may now use `Snap<Self>` when its receiver
+is a generic record or enum with a represented structural snapshot. The
+implementation has a separate snapshot type for each receiver parameter,
+in declaration order, alongside its model types. The selected witness
+instantiates them from the actual type arguments. A generic record fixture
+returns the snapshot of one field as a logical associated type at two
+concrete instantiations and checks an inherited law. Both Core checkers reject a
+witness that substitutes a model type or swaps the parameter snapshots.
+Abstract snapshot-bearing bounds and custom `Model` capture still need
+separate support.

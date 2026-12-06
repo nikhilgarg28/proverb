@@ -238,6 +238,20 @@ pub fn compare(root: &Path, count: usize) -> bool {
         for source in [
             include_str!("../../crates/elab/tests/loop-call-requirement.prvb"),
             include_str!("../../crates/elab/tests/loop-mutable-finals.prvb"),
+            r#"
+                fn overwrite<T: Copy>(out: &mut T, value: T) { out = value; }
+                fn capture<T: Copy>(entry: T, next: T) -> T {
+                    let mut slot = entry;
+                    let mut again = true;
+                    while again {
+                        overwrite(&mut slot, next);
+                        let image = snap!(slot);
+                        prove(snap!(slot) === image);
+                        again = false;
+                    }
+                    slot
+                }
+            "#,
             include_str!("../../crates/elab/tests/generic-struct-models.prvb"),
             include_str!("../../crates/elab/tests/generic-enum-models.prvb"),
             include_str!("../../crates/elab/tests/generic-enum-matches.prvb"),

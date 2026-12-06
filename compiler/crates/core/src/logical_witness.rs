@@ -25,7 +25,19 @@ pub(crate) fn instantiated_with(
     t: &TraitDecl,
     a: &TraitApplication,
     interface: &Term,
+    model: impl FnMut(&Ty) -> Result<Term>,
+) -> Result<Term> {
+    instantiated_with_snapshot(t, a, interface, model, |ty| {
+        crate::runtime_model::snapshot_type(program, ty)
+    })
+}
+
+fn instantiated_with_snapshot(
+    t: &TraitDecl,
+    a: &TraitApplication,
+    interface: &Term,
     mut model: impl FnMut(&Ty) -> Result<Term>,
+    snapshot: impl FnOnce(&Ty) -> Result<Term>,
 ) -> Result<Term> {
     if t.parameters.len() != a.types.len() {
         return Err("wrong logical interface type argument count".into());
@@ -50,10 +62,7 @@ pub(crate) fn instantiated_with(
                 })
             })?;
     Ok(if t.logical_self_snapshot {
-        app(
-            family,
-            crate::runtime_model::snapshot_type(program, &a.receiver)?,
-        )
+        app(family, snapshot(&a.receiver)?)
     } else {
         family
     })
@@ -100,10 +109,32 @@ fn shift(term: &Term, depth: u32) -> Result<Term> {
         _ => term.clone(),
     })
 }
+fn mentions_snapshot_parameter(ty: &Ty, name: &str) -> bool {
+    match ty {
+        Ty::Param(parameter) => parameter == name,
+        Ty::Apply(_, arguments, _) => arguments
+            .iter()
+            .any(|ty| mentions_snapshot_parameter(ty, name)),
+        _ => false,
+    }
+}
+
+fn implementation_snapshot_parameters<'a>(
+    declaration: &TraitDecl,
+    implementation: &'a crate::ImplDecl,
+) -> impl Iterator<Item = &'a TypeParameter> {
+    let uses_snapshot = declaration.logical_self_snapshot;
+    implementation.parameters.iter().filter(move |parameter| {
+        uses_snapshot
+            && mentions_snapshot_parameter(&implementation.application.receiver, &parameter.name)
+    })
+}
+
 /// Shared ABI for witness validation, source construction and runtime contracts.
 /// Bounds are deduplicated in the declaration, never after substitution.
 pub struct Scope {
     pub models: Models,
+    snapshots: Models,
     pub evidence: Evidence,
     pub domains: Vec<Term>,
 }
@@ -121,9 +152,20 @@ impl Scope {
         bounds: &[TraitApplication],
         program: Option<&Program>,
     ) -> Result<Self> {
+        Self::with_snapshot_parameters(traits, parameters, bounds, program, &[])
+    }
+
+    fn with_snapshot_parameters(
+        traits: &[TraitDecl],
+        parameters: &[TypeParameter],
+        bounds: &[TraitApplication],
+        program: Option<&Program>,
+        snapshot_parameters: &[&TypeParameter],
+    ) -> Result<Self> {
+        let input_count = parameters.len() + snapshot_parameters.len();
         let mut models = Models::new();
         for (i, p) in parameters.iter().enumerate() {
-            let index = u32::try_from(parameters.len() - 1 - i)
+            let index = u32::try_from(input_count - 1 - i)
                 .map_err(|_| "too many logical model parameters")?;
             if models
                 .insert(p.name.clone(), Term::Bound { index })
@@ -132,10 +174,20 @@ impl Scope {
                 return Err("duplicate logical witness model parameter".into());
             }
         }
+        let snapshots = snapshot_parameters
+            .iter()
+            .enumerate()
+            .map(|(i, parameter)| {
+                let index = u32::try_from(snapshot_parameters.len() - 1 - i)
+                    .map_err(|_| "too many logical snapshot parameters")?;
+                Ok((parameter.name.clone(), Term::Bound { index }))
+            })
+            .collect::<Result<Models>>()?;
         let mut scope = Self {
             models,
+            snapshots,
             evidence: vec![],
-            domains: vec![Term::Sort { level: 1 }; parameters.len()],
+            domains: vec![Term::Sort { level: 1 }; input_count],
         };
         for bound in bounds {
             if scope.evidence.iter().any(|(a, _)| a == bound) {
@@ -152,6 +204,9 @@ impl Scope {
             })?;
             scope.domains.push(domain);
             for term in scope.models.values_mut() {
+                *term = shift(term, 0)?;
+            }
+            for term in scope.snapshots.values_mut() {
                 *term = shift(term, 0)?;
             }
             for (_, term) in &mut scope.evidence {
@@ -270,7 +325,11 @@ pub(crate) fn selected(
                 }
                 arguments.push(self.resolve(&m.substitution.application(bound))?);
             }
-            let mut term = witness.clone();
+            if d.parameters.is_empty() && arguments.is_empty() {
+                self.active.pop();
+                return Ok(WitnessRef::Outer(witness));
+            }
+            let mut term = witness;
             for parameter in &d.parameters {
                 let ty = m
                     .substitution
@@ -289,13 +348,6 @@ pub(crate) fn selected(
                     )?,
                 );
             }
-            for argument in &arguments {
-                term = app(term, argument.at(self.nodes.len())?);
-            }
-            self.active.pop();
-            if d.parameters.is_empty() && arguments.is_empty() {
-                return Ok(WitnessRef::Outer(witness));
-            }
             let tr = self
                 .environment
                 .program
@@ -304,6 +356,20 @@ pub(crate) fn selected(
                 .iter()
                 .find(|t| t.name == application.name)
                 .ok_or("unknown logical witness trait")?;
+            for parameter in implementation_snapshot_parameters(tr, d) {
+                let ty = m
+                    .substitution
+                    .types
+                    .get(&parameter.name)
+                    .ok_or("undetermined logical witness snapshot parameter")?;
+                let snapshot =
+                    crate::runtime_model::snapshot_type(Some(self.environment.program), ty)?;
+                term = app(term, shifted_by(&snapshot, self.nodes.len())?);
+            }
+            for argument in &arguments {
+                term = app(term, argument.at(self.nodes.len())?);
+            }
+            self.active.pop();
             let interface = tr
                 .logical_interface
                 .as_ref()
@@ -369,10 +435,22 @@ pub fn implementation_type(p: &Program, d: &crate::ImplDecl) -> Result<Term> {
         .logical_interface
         .as_ref()
         .ok_or("no logical implementation interface")?;
-    let scope = Scope::new_in(&p.generics.traits, &d.parameters, &d.bounds, Some(p))?;
-    let result = instantiated_with(Some(p), declaration, &d.application, interface, |ty| {
-        crate::runtime_model::model_type(Some(p), &scope.models, ty)
-    })?;
+    let snapshot_parameters =
+        implementation_snapshot_parameters(declaration, d).collect::<Vec<_>>();
+    let scope = Scope::with_snapshot_parameters(
+        &p.generics.traits,
+        &d.parameters,
+        &d.bounds,
+        Some(p),
+        &snapshot_parameters,
+    )?;
+    let result = instantiated_with_snapshot(
+        declaration,
+        &d.application,
+        interface,
+        |ty| crate::runtime_model::model_type(Some(p), &scope.models, ty),
+        |ty| crate::runtime_model::snapshot_type_in(Some(p), &scope.snapshots, ty),
+    )?;
     Ok(scope.close(result, false))
 }
 

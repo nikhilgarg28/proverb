@@ -40,6 +40,7 @@ pub(super) struct Implementation {
     pub trait_id: ItemId,
     pub receiver: Receiver,
     pub parameters: Vec<proverb_types::Generic>,
+    snapshot_parameters: Vec<u32>,
     pub bounds: Vec<(Receiver, ItemId)>,
     pub task: u32,
     members: Vec<ImplementedMember>,
@@ -375,10 +376,6 @@ impl Traits {
         runtime_type(receiver, &self.model_names, &[], self.model_program.target)
     }
 
-    pub(super) fn snapshot(&self, receiver: &Receiver) -> Option<Term> {
-        self.snapshot_in(receiver, &[])
-    }
-
     pub(super) fn snapshot_inputs(
         &self,
         receiver: &Receiver,
@@ -433,16 +430,39 @@ impl Traits {
         proverb_core::runtime_model::enum_snapshot_in(&self.model_program, &carriers, &ty).ok()
     }
 
+    fn snapshot_with_parameters(
+        &self,
+        receiver: &Receiver,
+        parameters: &[u32],
+        snapshots: impl IntoIterator<Item = Term>,
+    ) -> Option<Term> {
+        let available = parameters
+            .iter()
+            .zip(snapshots)
+            .map(|(&decl, snapshot)| (Receiver::Local(decl), snapshot))
+            .collect::<Vec<_>>();
+        self.snapshot_in(receiver, &available)
+    }
+
     fn scoped_inputs(
         &self,
         interface: &Interface,
         receiver: &Receiver,
         parameters: &[proverb_types::Generic],
+        snapshot_parameters: &[u32],
         depth: usize,
     ) -> Option<Vec<Term>> {
         interface.inputs(
             || self.scoped_implementation_model(receiver, parameters, depth),
-            || self.snapshot(receiver),
+            || {
+                self.snapshot_with_parameters(
+                    receiver,
+                    snapshot_parameters,
+                    (0..snapshot_parameters.len()).map(|i| Term::Bound {
+                        index: (depth - 1 - parameters.len() - i) as u32,
+                    }),
+                )
+            },
         )
     }
     pub(super) fn model(
@@ -537,6 +557,16 @@ impl Traits {
     }
 }
 impl Receiver {
+    fn mentions_parameter(&self, declaration: u32) -> bool {
+        match self {
+            Self::Local(decl) => *decl == declaration,
+            Self::Applied(_, arguments) => arguments
+                .iter()
+                .any(|receiver| receiver.mentions_parameter(declaration)),
+            _ => false,
+        }
+    }
+
     pub(super) fn from_type(
         checked: &Checked,
         ty: proverb_types::Ty,
@@ -970,8 +1000,22 @@ impl Traits {
                 ));
                 continue;
             }
+            let snapshot_parameters = imp
+                .generics
+                .iter()
+                .filter(|parameter| {
+                    interface.self_snapshot && receiver.mentions_parameter(parameter.decl)
+                })
+                .map(|parameter| parameter.decl)
+                .collect::<Vec<_>>();
             if result
-                .scoped_inputs(interface, &receiver, &imp.generics, imp.generics.len())
+                .scoped_inputs(
+                    interface,
+                    &receiver,
+                    &imp.generics,
+                    &snapshot_parameters,
+                    imp.generics.len() + snapshot_parameters.len(),
+                )
                 .is_none()
             {
                 let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
@@ -1030,6 +1074,7 @@ impl Traits {
                         &result.interfaces[&bound.interface],
                         &receiver,
                         &imp.generics,
+                        &[],
                         imp.generics.len(),
                     )
                     .is_none()
@@ -1098,6 +1143,9 @@ impl Traits {
                         for parameter in &imp.generics {
                             cx.bind_model(Receiver::Local(parameter.decl));
                         }
+                        for &parameter in &snapshot_parameters {
+                            cx.bind_snapshot(Receiver::Local(parameter));
+                        }
                         for (receiver, bound) in &bounds {
                             cx.bind_witness(
                                 receiver.clone(),
@@ -1157,6 +1205,7 @@ impl Traits {
                 trait_id: *tr,
                 receiver,
                 parameters: imp.generics.clone(),
+                snapshot_parameters,
                 bounds,
                 task: witness,
                 members,
@@ -1353,6 +1402,12 @@ impl Traits {
                 })?,
             );
         }
+        for parameter in &imp.snapshot_parameters {
+            let actual = &bindings[parameter];
+            arguments.push(cx.snapshot(actual).ok_or_else(|| {
+                unsupported(at, "this logical implementation argument's snapshot")
+            })?);
+        }
         for (receiver, tr) in &imp.bounds {
             arguments.push(self.witness(cx, &receiver.substitute(&bindings), *tr, at)?);
         }
@@ -1360,11 +1415,18 @@ impl Traits {
     }
     /// Scope used by every supplied logical member and by its sealed witness.
     fn implementation_scope(&self, imp: &Implementation) -> (Vec<Term>, Vec<Term>) {
-        let mut domains = vec![Term::Sort { level: 1 }; imp.parameters.len()];
+        let mut domains =
+            vec![Term::Sort { level: 1 }; imp.parameters.len() + imp.snapshot_parameters.len()];
         for (receiver, tr) in &imp.bounds {
             let interface = &self.interfaces[tr];
             let inputs = self
-                .scoped_inputs(interface, receiver, &imp.parameters, domains.len())
+                .scoped_inputs(
+                    interface,
+                    receiver,
+                    &imp.parameters,
+                    &imp.snapshot_parameters,
+                    domains.len(),
+                )
                 .expect("validated implementation-bound receiver inputs");
             domains.push(interface.type_at(inputs));
         }
@@ -1387,6 +1449,9 @@ impl Traits {
         };
         for parameter in &imp.parameters {
             cx.bind_model(Receiver::Local(parameter.decl));
+        }
+        for &parameter in &imp.snapshot_parameters {
+            cx.bind_snapshot(Receiver::Local(parameter));
         }
         for (receiver, tr) in &imp.bounds {
             cx.bind_witness(receiver.clone(), *tr, at)?;
@@ -1547,6 +1612,13 @@ impl Traits {
                         unsupported(at, "this logical implementation argument's model")
                     })?;
                     value = app(value, shifted(&model, self.nodes.len() as u32, 0));
+                }
+                for parameter in &imp.snapshot_parameters {
+                    let actual = &bindings[parameter];
+                    let snapshot = self.cx.snapshot(actual).ok_or_else(|| {
+                        unsupported(at, "this logical implementation argument's snapshot")
+                    })?;
+                    value = app(value, shifted(&snapshot, self.nodes.len() as u32, 0));
                 }
                 for bound in &bound_values {
                     value = app(value, bound.at(self.nodes.len()));
@@ -1823,7 +1895,13 @@ impl Traits {
                     let interface = &self.interfaces[&i.trait_id];
                     let (domains, arguments) = self.implementation_scope(i);
                     let inputs = self
-                        .scoped_inputs(interface, &i.receiver, &i.parameters, domains.len())
+                        .scoped_inputs(
+                            interface,
+                            &i.receiver,
+                            &i.parameters,
+                            &i.snapshot_parameters,
+                            domains.len(),
+                        )
                         .expect("validated implementation receiver inputs");
                     let members = interface.members_at(&inputs);
                     let preceding = i.members[..m]
@@ -1864,7 +1942,16 @@ impl Traits {
                     arguments.iter().cloned(),
                 )
             },
-            || self.snapshot(&implementation.receiver),
+            || {
+                self.snapshot_with_parameters(
+                    &implementation.receiver,
+                    &implementation.snapshot_parameters,
+                    arguments
+                        .iter()
+                        .skip(implementation.parameters.len())
+                        .cloned(),
+                )
+            },
         ) else {
             return vec![];
         };
@@ -1891,7 +1978,13 @@ impl Traits {
         let interface = &self.interfaces[&imp.trait_id];
         let (domains, arguments) = self.implementation_scope(imp);
         let inputs = self
-            .scoped_inputs(interface, &imp.receiver, &imp.parameters, domains.len())
+            .scoped_inputs(
+                interface,
+                &imp.receiver,
+                &imp.parameters,
+                &imp.snapshot_parameters,
+                domains.len(),
+            )
             .expect("validated implementation receiver inputs");
         let members = interface.members_at(&inputs);
         let values: Vec<_> = imp
@@ -2365,7 +2458,13 @@ impl Traits {
             .unwrap();
         let (domains, prefix) = self.implementation_scope(imp);
         let mut arguments = self
-            .scoped_inputs(interface, &imp.receiver, &imp.parameters, domains.len())
+            .scoped_inputs(
+                interface,
+                &imp.receiver,
+                &imp.parameters,
+                &imp.snapshot_parameters,
+                domains.len(),
+            )
             .expect("validated implementation receiver inputs");
         arguments.extend(
             self.default_members(resolved, checked, fid)

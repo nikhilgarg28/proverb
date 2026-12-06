@@ -1,4 +1,5 @@
 import Proverb.Litmus
+import Proverb.LogicalWitness
 
 namespace Proverb.LogicalWitnessLitmus
 open Litmus
@@ -300,7 +301,58 @@ private def genericWitnessTests : List Test := [
       {d with bounds := [truth (wrapped (wrapped (.param "T")))]} else d}}
 ]
 
-def tests : List Test := genericWitnessTests ++ [
+private def genericReceiverSnapshot (fault : Nat) (reverse : Bool) : Except String Program := do
+  let a := Ty.param "A"
+  let b := Ty.param "B"
+  let parameters : List TypeParameter := [{name := "A"},{name := "B"}]
+  let pair (left right : Ty) := Ty.apply "Pair" [left,right] []
+  let receiver := if reverse then pair b a else pair a b
+  let implementation : TraitApplication := {name := "Image",receiver}
+  let family : LTerm := .lam (.sort 1) (.pi (.bound 0) (.bound 1))
+  let trait : TraitDecl := {name := "Image",logicalSelfSnapshot := true,logicalInterface := some family}
+  let base : Program := {
+    traits := [trait],
+    genericStructs := [{parameters,definition := {name := "Pair",fields := [("left",a),("right",b)]}}],
+    fns := [main]}
+  let carriers := [("A",.bound 1),("B",.bound 0)]
+  let supplied := if fault == 1 then [("A",.bound 3),("B",.bound 2)]
+    else if fault == 2 then carriers.reverse.map Prod.fst |>.zip [.bound 1,.bound 0] else carriers
+  let implemented ← RuntimeModel.snapshotTypeIn base supplied receiver
+  let witness := (List.replicate 4 (.sort 1)).foldr ProofKernel.Term.lam (.lam implemented (.bound 0))
+  let prog := {base with impls := [{name := "generic-image",application := implementation,parameters,logicalWitness := some witness}]}
+  if fault != 0 then return prog
+  let mut definitions := []
+  for (index,left,right) in [(0,.int 8,.sint 16),(1,.sint 8,.int 16)] do
+    let receiver := pair left right
+    let applied : TraitApplication := {name := "Image",receiver}
+    let domain ← RuntimeModel.snapshotType prog receiver
+    let value ← LogicalWitness.selected prog {} [] [] applied
+    let equal := [domain,.app (RuntimeModel.shift 1 value) (.bound 0),.bound 0].foldl app (.constant "Eq" [1])
+    let proof := [domain,.bound 0].foldl app (.constant "Eq.refl" [1])
+    definitions := definitions ++ [{name := s!"image_selected_{index}",type := .pi domain equal,value := .lam domain proof}]
+  return {prog with logicalDefinitions := definitions}
+
+private def genericReceiverSnapshotTests : List Test :=
+  [("a generic receiver snapshot witness checks at distinct widths",true,0),
+   ("a generic receiver snapshot witness cannot substitute model carriers",false,1),
+   ("a generic receiver snapshot witness cannot swap its snapshot carriers",false,2)].map
+    fun (name,accept,fault) =>
+      match genericReceiverSnapshot fault false with
+      | .ok prog => {name,rule := "types.logical.snapshot",accept,prog,run := if accept then some (.returned "42") else none}
+      | .error error => {
+          name := s!"{name}: {error}"
+          rule := "types.logical.snapshot"
+          accept := true
+          prog := {}
+          run := some (.returned "42")}
+
+def generatedReceiverSnapshot (seed : Nat) : Program × Bool :=
+  let fault := seed % 3
+  match genericReceiverSnapshot fault (seed / 3 % 2 == 1) with
+  | .ok program => (program, fault == 0)
+  | .error error => (panic! error, true)
+
+def tests : List Test := genericWitnessTests ++ genericReceiverSnapshotTests ++ [
   {name := "a record snapshot witness preserves nested field ranges",rule := "core.check.generic-logic",accept := true,
     prog := recordSnapshot 8 8,run := some (.returned "42")},
   {name := "a record snapshot cannot substitute a wider nested field",rule := "core.check.generic-logic",accept := false,

@@ -662,6 +662,11 @@ impl<'a> Context<'a> {
             self.parameters.push((u32::MAX, Term::Sort { level: 1 }));
         }
     }
+    fn bind_snapshot(&mut self, receiver: Receiver) {
+        self.snapshot_parameters
+            .push((receiver, self.parameters.len()));
+        self.parameters.push((u32::MAX, Term::Sort { level: 1 }));
+    }
     fn model(&self, receiver: &Receiver) -> Option<Term> {
         if let Some((_, position)) = self.runtime_models.iter().find(|(r, _)| r == receiver) {
             return Some(Term::Bound {
@@ -2609,9 +2614,7 @@ fn signature<'s>(
                         "a snapshot parameter on a logical member",
                     ));
                 }
-                cx.snapshot_parameters
-                    .push((Receiver::Local(token.index()), cx.parameters.len()));
-                cx.parameters.push((u32::MAX, Term::Sort { level: 1 }));
+                cx.bind_snapshot(Receiver::Local(token.index()));
             }
             for tr in trait_bounds {
                 cx.bind_witness(Receiver::Local(token.index()), tr, generic)?;

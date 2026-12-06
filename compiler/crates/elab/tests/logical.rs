@@ -2,6 +2,21 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn generic_logical_witnesses_use_the_receiver_snapshot_parameters() {
+    let source = include_str!("generic-receiver-snapshot-witness.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace("-> Out { s.second }", "-> Out { s.first }");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("s.first"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn opaque_enum_snapshots_use_the_actual_entry_payload_ranges() {
     let source = include_str!("opaque-enum-snapshot.prvb");
     let (checked, diagnostics) = elaborate(source);

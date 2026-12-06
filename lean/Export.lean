@@ -533,6 +533,8 @@ def main (args : List String) : IO UInt32 := do
       exportEntrySnapshots "call-field-snapshot" n file TypedPostconditionLitmus.generatedCallFieldSnapshot
   | ["call-variant-snapshot", n, file] =>
       exportEntrySnapshots "call-variant-snapshot" n file TypedPostconditionLitmus.generatedCallVariantSnapshot
+  | ["generic-receiver-snapshot", n, file] =>
+      exportEntrySnapshots "generic-receiver-snapshot" n file LogicalWitnessLitmus.generatedReceiverSnapshot
   | ["mutable-call-snapshot", n, file] =>
       exportEntrySnapshots "mutable-call-snapshot" n file TypedPostconditionLitmus.generatedMutableCallSnapshot
   | ["comparison-certificate", n, file] =>
