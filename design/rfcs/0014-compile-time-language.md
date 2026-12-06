@@ -491,6 +491,28 @@ dependent's checks across targets and features, but it forbids
 feature-gated public API and needs a mechanism for per-target bodies. For
 build and test it adds nothing over C1′. Deferred, possibly for good.
 
+### 4. Module cycles and import placement
+
+Modules in one crate may depend on each other in cycles (`mod.cycles`), and
+`use` may appear anywhere, including in blocks (`mod.use.file`). Neither is
+changed.
+
+- **Imports at the top of a file** would let a scheduler find a file's
+  dependencies before parsing its bodies. It does not: bodies name other
+  modules directly (`crate::b::f()`, `super::g()`), parsing is parallel and
+  cheap, and a block-local `use` affects only its own body.
+- **No module cycles (M2, deferred).** Making modules compilation units in
+  dependency order, as Go's packages are, pays only when cyclic groups of
+  modules are large. The compiler can get the same parallelism by grouping
+  the modules in each cycle and building import tables, signatures and
+  layouts group by group (`issues/module-group-scheduling.md`). Without
+  globs (G1) the incidental edges that make groups large are fewer. M2 is
+  revisited if real code shows large groups.
+
+Without `use super::*`, a test is written in the module it tests, as a
+module-level `#[test]` function, or names what it uses through an alias of
+the parent (`use super as p;`).
+
 ## Rules
 
 | Rule | Examples |
@@ -567,7 +589,7 @@ is rejected as expected. `unreachable(_)` is not yet translated.
 ## Unresolved questions
 
 The decisions are in `issues/compile-time-language.md`. In discussion the
-owner agreed with H1 to H9, G1 and C1′ as written, deferred C2, and dropped cited facts. What
+owner agreed with H1 to H9, G1 and C1′ as written, deferred C2 and M2, and dropped cited facts. What
 remains open:
 
 - **H5:** the budget's number, set by measurement.

@@ -78,3 +78,11 @@ chose G1: glob imports are removed, enum-variant globs included.
 Section 3 added. The owner chose C1′ and deferred C2, possibly for good.
 Keying items by their selected text (C0) is filed as
 [configuration-in-every-key](configuration-in-every-key.md).
+
+### 2026-12-06, modules
+
+Section 4 added. The owner agreed to no language change for module cycles
+and import placement: M2 is deferred, imports-at-top dropped, and group-by-
+group scheduling is filed as
+[module-group-scheduling](module-group-scheduling.md). Tests without globs
+qualify names.
