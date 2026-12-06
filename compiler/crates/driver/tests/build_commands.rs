@@ -1846,6 +1846,30 @@ fn known_values() {}
     assert!(output.status.success(), "{}", text(&output));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn parse_trees_survive_replacement_of_the_driver() {
+    if proverb_syntax::CACHE_REVISION.is_none() {
+        return;
+    }
+    let w = Workspace::new();
+    w.write("Proverb.toml", "[package]\nname = \"syntax_identity\"\n");
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("src/lib.prvb", "pub fn f() -> u32 { 7u32 }");
+    let args = ["check", "--timings"];
+    assert_reuse(&success(w.run(&args)), "parse-files", 0, 1);
+    let other = w.0.join("other-proverb");
+    fs::copy(env!("CARGO_BIN_EXE_proverb"), &other).unwrap();
+    let second = success(
+        Command::new(other)
+            .args(args)
+            .current_dir(&w.0)
+            .output()
+            .unwrap(),
+    );
+    assert_reuse(&second, "parse-files", 1, 0);
+}
+
 #[test]
 fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     let w = Workspace::new();

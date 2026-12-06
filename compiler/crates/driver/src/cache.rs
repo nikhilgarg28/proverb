@@ -31,12 +31,16 @@ pub fn encode(hash: &mut blake3::Hasher, data: &impl Serialize) {
 }
 
 pub fn parse(root: &Path, source: &str) -> (Parsed, bool) {
-    let Some(compiler) = compiler() else {
+    let stage = proverb_syntax::CACHE_REVISION
+        .and_then(|hex| blake3::Hash::from_hex(hex).ok())
+        .map(|hash| *hash.as_bytes())
+        .or_else(compiler);
+    let Some(stage) = stage else {
         return (parse_module(source), false);
     };
     // Parsing has no path, target or cfg input. The selected configuration
     // and diagnostic paths are attached after decoding this source tree.
-    let mut hash = blake3::Hasher::new_keyed(&compiler);
+    let mut hash = blake3::Hasher::new_keyed(&stage);
     hash.update(source.as_bytes());
     let digest = hash.finalize();
     let path = root.join("parsed-v2").join(digest.to_hex().as_str());

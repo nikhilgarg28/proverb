@@ -15,6 +15,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Emit a logical module identity in each partitioned ELF development object. Insert a module before two others in a separate checkout and verify three of four module receipts hit and the executable still runs.
 - [ ] W1: share stable crate/module/item identities across types, elaboration, core and native caches, with insertion and anonymous-item tests.
 - [ ] W2: record positive and negative queries, trait/impl selection, embedded lowerings, opened proof definitions, referenced core declarations and external ABI dependencies.
+- [x] Version clean parse trees by parser and codec sources, toolchain and Cargo configuration. Replacing the driver keeps parsed artifacts; changing parser code changes its revision. Unqualified compiler flags and wrappers use the whole-tool identity.
 - [ ] W11a: version each stage by its implementing crates, schema, toolchain and dependencies. Change one implementing crate and verify only that stage and affected consumers miss.
 - [x] Retain whole-frontend outputs across input revisions in a local hash-addressed blob store. Verify A → B → A → B frontend hits and recovery from a damaged blob.
 - [x] Retain parsed source across edits, version test discovery by its existing input key, and reuse a previously built filtered executable after switching test selections. Exercise undo, focused tests and suite reuse through the CLI.

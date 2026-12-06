@@ -54,6 +54,14 @@ jobs:
       - name: Exercise fresh signed generations on Apple Silicon
         run: python3 linker/tests/macos_publish.py
 
+  windows-generation-publication:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Exercise PE generation handoff with a live executable
+        run: python linker/tests/windows_publish.py
+
   reproducible-linux-c:
     runs-on: ubuntu-latest
     steps:
@@ -62,6 +70,8 @@ jobs:
       - name: Build Proverb
         working-directory: compiler
         run: cargo build --locked --package proverb-driver
+      - name: Check parser cache compatibility across compiler edits
+        run: python3 linker/tests/stage_identity.py
       - name: Bootstrap and exercise the native development linker
         env:
           PROVERB: ${{ github.workspace }}/compiler/target/debug/proverb
