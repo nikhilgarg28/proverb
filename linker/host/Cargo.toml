@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 proverb-build-identity = { path = "../../compiler/crates/build_identity" }
-object = { version = "=0.40.0", default-features = false, features = ["read_core", "elf", "std"] }
+object = { version = "=0.40.0", default-features = false, features = ["read_core", "elf", "pe", "write_std", "std"] }
 tempfile = "3"
 blake3 = "=1.8.9"
 rustix = { version = "1", features = ["fs"] }

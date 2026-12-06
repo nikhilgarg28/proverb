@@ -2,6 +2,7 @@
 mod audit;
 mod cache;
 mod delta;
+mod pe_image;
 mod placement;
 mod publish;
 mod retention;
@@ -573,6 +574,7 @@ fn run() -> Result<()> {
     if args.next_if(|arg| arg == "gc-generations").is_some() {
         return retention::collect(args);
     }
+    let mut target = None;
     let mut compiler_main = false;
     let mut content_addressed = false;
     let mut delta_input = false;
@@ -591,6 +593,7 @@ fn run() -> Result<()> {
             Some("--cache-dir") => {
                 cache_dir = Some(PathBuf::from(args.next().ok_or("missing cache directory")?))
             }
+            Some("--target") => target = Some(args.next().ok_or("missing target")?),
             Some("--previous") => {
                 previous = Some(PathBuf::from(
                     args.next().ok_or("missing previous executable")?,
@@ -626,6 +629,24 @@ fn run() -> Result<()> {
     }
     if compiler_main && (entry != "_start" || fallback.is_some()) {
         return Err("driver startup requires _start and delegates fallback to the driver".into());
+    }
+    if let Some(target) = target {
+        if target != "x86_64-pc-windows-msvc"
+            || compiler_main
+            || content_addressed
+            || delta_input
+            || cache_dir.is_some()
+            || previous.is_some()
+            || check_image.is_some()
+            || fallback.is_some()
+            || stats
+            || audit_image
+        {
+            return Err(Box::new(Unsupported(
+                "unsupported target or PE link options".into(),
+            )));
+        }
+        return pe_image::write(&paths, &entry, &output.ok_or("missing output")?);
     }
     let startup =
         compiler_main.then_some(include_bytes!(concat!(env!("OUT_DIR"), "/start.o")).as_slice());

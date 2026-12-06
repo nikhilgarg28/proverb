@@ -238,3 +238,9 @@ The native suite verifies both historical layouts for the same object set, check
 The standalone linker now accepts an explicit byte budget for historical image copies. The collector opens each requested pin before removing anything, keeps the newest stored image, skips symlinks and leaves published files and the sidecars required to audit them in place. Generation writers share a directory lock and collection holds it exclusively, so a concurrent publication cannot enter the sweep partway through. The generation scan happens only on the collection command. It can temporarily delay a writer that shares the directory.
 
 The Linux integration test seeds three independently runnable images, pins the oldest and trims to zero. The middle image is evicted and rebuilt from objects, the other two restore exactly, and all three public executables still pass the independent audit. The budget counts logical image bytes. Source artifacts, receipt storage and automatic per-target retention are still separate work.
+
+## First AMD64 PE image
+
+The standalone linker can now clean-link freestanding AMD64 COFF text and read-only data into a fixed-base PE32+ console executable. It resolves strong symbols and checks REL32 through REL32_5 using the signed addend in the input field. The existing Proverb displacement predicate checks the emitted field with the object reader's bias. Unknown sections, relocations and unresolved symbols return the unsupported-input status before publication.
+
+The differential fixture links the same ordinary objects with rust-lld in COFF mode. Entry RVA, section RVAs and loaded section bytes agree for all six displacement variants. Mutations cover an unsupported relocation, a truncated relocation table and a missing symbol. CI transfers the generated image to Windows for execution. The host bootstrap still runs on Linux. Native Windows execution, unwind tables and incremental PE linking have distinct qualification criteria.

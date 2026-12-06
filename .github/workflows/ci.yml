@@ -87,6 +87,12 @@ jobs:
           cargo test --locked --release --manifest-path linker/host/Cargo.toml
           cargo build --locked --release --manifest-path linker/host/Cargo.toml
           python3 linker/tests/native.py "$PROVERB" linker/host/target/release/proverb-link
+      - name: Compare PE relocations with lld-link
+        run: python3 linker/tests/pe.py linker/host/target/release/proverb-link --output "$RUNNER_TEMP/proverb-leaf.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proverb-pe-image
+          path: ${{ runner.temp }}/proverb-leaf.exe
       - name: Compare warm and clean edit sequences
         run: python3 compiler/xtask/edit-scenarios/run.py --proverb "$PWD/compiler/target/debug/proverb" --seed 42 --verify-incremental --record "$RUNNER_TEMP/edit-scenarios.jsonl"
       - name: Audit native edit sequences against clean system-linked executables
@@ -99,6 +105,21 @@ jobs:
           path: ${{ runner.temp }}/edit-scenarios.jsonl
       - name: Compare cold Linux C executables
         run: python3 .github/scripts/reproduce_linux_c.py compiler/target/debug/proverb
+
+  execute-pe-image:
+    needs: reproducible-linux-c
+    runs-on: windows-2022
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: proverb-pe-image
+          path: image
+      - name: Run the AMD64 PE emitted by the Proverb linker
+        shell: pwsh
+        run: |
+          & .\image\proverb-leaf.exe
+          if ($LASTEXITCODE -ne 42) { throw "unexpected PE exit status $LASTEXITCODE" }
+          exit 0
 
   storage-comparison:
     needs: reproducible-linux-c
