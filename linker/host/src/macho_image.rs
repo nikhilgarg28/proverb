@@ -23,6 +23,7 @@ pub fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
         .get(entry)
         .ok_or("missing Mach-O entry symbol")?;
     let prefix = text.resolve_branches()?;
+    text.resolve_page_refs(prefix)?;
     executable(&text.code, (start + prefix) as u64)
 }
 
@@ -35,12 +36,20 @@ fn branch_field(site: usize, target: usize) -> Option<u32> {
 
 // Mach-O ARM64 reserves x16 for linker-generated branch islands. ADRP operates
 // on architectural 4 KiB pages, independently of the segment alignment.
-fn veneer(site: usize, target: usize) -> [u32; 3] {
+fn page_field(site: usize, target: usize) -> u32 {
     let from = TEXT_OFFSET + site;
     let to = TEXT_OFFSET + target;
     let pages = ((to >> 12) as i64 - (from >> 12) as i64) as u32;
-    let adrp = 0x90000010 | ((pages & 3) << 29) | (((pages >> 2) & 0x7ffff) << 5);
-    let add = 0x91000210 | (((to & 0xfff) as u32) << 10);
+    ((pages & 3) << 29) | (((pages >> 2) & 0x7ffff) << 5)
+}
+
+fn page_offset_field(target: usize) -> u32 {
+    (((TEXT_OFFSET + target) & 0xfff) as u32) << 10
+}
+
+fn veneer(site: usize, target: usize) -> [u32; 3] {
+    let adrp = 0x90000010 | page_field(site, target);
+    let add = 0x91000210 | page_offset_field(target);
     [adrp, add, 0xd61f0200]
 }
 
@@ -49,6 +58,12 @@ struct Text {
     code: Vec<u8>,
     definitions: BTreeMap<String, usize>,
     branches: BTreeMap<usize, String>,
+    page_refs: BTreeMap<usize, (String, PageRef)>,
+}
+
+enum PageRef {
+    Adrp,
+    Add,
 }
 
 impl Text {
@@ -107,6 +122,25 @@ impl Text {
             bytes.copy_from_slice(&(opcode | field).to_le_bytes());
         }
         Ok(prefix)
+    }
+
+    fn resolve_page_refs(&mut self, prefix: usize) -> Result<()> {
+        for (&offset, (name, kind)) in &self.page_refs {
+            let target = prefix
+                + self
+                    .definitions
+                    .get(name)
+                    .ok_or("unresolved ARM64 page reference")?;
+            let site = prefix + offset;
+            let bits = match kind {
+                PageRef::Adrp => page_field(site, target),
+                PageRef::Add => page_offset_field(target),
+            };
+            let bytes = &mut self.code[site..site + 4];
+            let op = u32::from_le_bytes(bytes[..].try_into()?);
+            bytes.copy_from_slice(&(op | bits).to_le_bytes());
+        }
+        Ok(())
     }
 
     fn append(&mut self, input: &[u8]) -> Result<()> {
@@ -195,26 +229,34 @@ impl Text {
         }
         for raw in text.macho_relocations()? {
             let r = raw.info(LittleEndian);
-            if r.r_type != m::ARM64_RELOC_BRANCH26 || !r.r_pcrel || r.r_length != 2 || !r.r_extern {
-                return Err("unsupported ARM64 text relocation".into());
+            if r.r_length != 2 || !r.r_extern {
+                return Err("unsupported ARM64 relocation width or binding".into());
             }
             let offset = r.r_address as usize;
             if offset % 4 != 0 || offset as u64 + 4 > text.size() {
-                return Err("invalid ARM64 branch site".into());
+                return Err("invalid ARM64 relocation site".into());
             }
             let site = base + offset;
             let op = u32::from_le_bytes(self.code[site..site + 4].try_into()?);
-            if op != 0x14000000 && op != 0x94000000 {
-                return Err("expected ARM64 B or BL with zero addend".into());
-            }
             let symbol = file.symbol_by_index(object::SymbolIndex(r.r_symbolnum as usize))?;
             if !symbol.is_global()
-                || self
-                    .branches
-                    .insert(site, symbol.name()?.to_owned())
-                    .is_some()
+                || self.branches.contains_key(&site)
+                || self.page_refs.contains_key(&site)
             {
-                return Err("invalid or duplicate ARM64 branch reference".into());
+                return Err("invalid or duplicate ARM64 reference".into());
+            }
+            let name = symbol.name()?.to_owned();
+            match (r.r_type, r.r_pcrel) {
+                (m::ARM64_RELOC_BRANCH26, true) if matches!(op, 0x14000000 | 0x94000000) => {
+                    self.branches.insert(site, name);
+                }
+                (m::ARM64_RELOC_PAGE21, true) if op & !31 == 0x90000000 => {
+                    self.page_refs.insert(site, (name, PageRef::Adrp));
+                }
+                (m::ARM64_RELOC_PAGEOFF12, false) if op & !1023 == 0x91000000 => {
+                    self.page_refs.insert(site, (name, PageRef::Add));
+                }
+                _ => return Err("unsupported ARM64 instruction relocation or addend".into()),
             }
         }
         Ok(())
@@ -403,6 +445,15 @@ mod tests {
     use object::write::{Object as Writer, Relocation, StandardSection, Symbol, SymbolSection};
 
     fn module(name: &str, words: &[u32], branch: Option<&str>) -> Vec<u8> {
+        reloc_module(name, words, branch, &[(0, m::ARM64_RELOC_BRANCH26, true)])
+    }
+
+    fn reloc_module(
+        name: &str,
+        words: &[u32],
+        target: Option<&str>,
+        relocs: &[(u64, m::RelocationType, bool)],
+    ) -> Vec<u8> {
         let mut obj = Writer::new(
             object::BinaryFormat::MachO,
             object::Architecture::Aarch64,
@@ -422,24 +473,55 @@ mod tests {
             flags: object::SymbolFlags::None,
         };
         obj.add_symbol(symbol(name, SymbolSection::Section(section)));
-        if let Some(target) = branch {
+        if let Some(target) = target {
             let id = obj.add_symbol(symbol(target, SymbolSection::Undefined));
-            obj.add_relocation(
-                section,
-                Relocation {
-                    offset: 0,
-                    symbol: id,
-                    addend: 0,
-                    flags: object::RelocationFlags::MachO {
-                        r_type: m::ARM64_RELOC_BRANCH26,
-                        r_pcrel: true,
-                        r_length: 2,
+            for &(offset, r_type, r_pcrel) in relocs {
+                obj.add_relocation(
+                    section,
+                    Relocation {
+                        offset,
+                        symbol: id,
+                        addend: 0,
+                        flags: object::RelocationFlags::MachO {
+                            r_type,
+                            r_pcrel,
+                            r_length: 2,
+                        },
                     },
-                },
-            )
-            .unwrap();
+                )
+                .unwrap();
+            }
         }
         obj.write().unwrap()
+    }
+
+    #[test]
+    fn materializes_cross_page_function_addresses_without_relaxing_instructions() {
+        let relocs = [
+            (0, m::ARM64_RELOC_PAGE21, true),
+            (4, m::ARM64_RELOC_PAGEOFF12, false),
+        ];
+        let mut words = vec![0; 1025];
+        words[..2].copy_from_slice(&[0x9000000f, 0x910001ee]); // adrp x15; add x14,x15
+        let caller = reloc_module("main", &words, Some("value"), &relocs);
+        let target = module("value", &[0xd65f03c0], None);
+        for (inputs, site, adrp, add) in [
+            (
+                vec![caller.clone(), target.clone()],
+                0,
+                0xb000000fu32,
+                0x911011eeu32,
+            ),
+            (vec![target, caller], 4, 0x9000000f, 0x911001ee),
+        ] {
+            let image = link(&inputs, "_main").unwrap();
+            let site = TEXT_OFFSET + site;
+            assert_eq!(image[site..site + 4], adrp.to_le_bytes());
+            assert_eq!(image[site + 4..site + 8], add.to_le_bytes());
+        }
+        words[1] |= 1 << 10;
+        let bad = reloc_module("main", &words, Some("value"), &relocs);
+        assert!(Text::default().append(&bad).is_err());
     }
 
     #[test]

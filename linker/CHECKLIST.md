@@ -64,6 +64,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Emit a signed ARM64 Mach-O executable from one ordinary relocation-free text object. Compare instruction bytes and entry offset with ld64.lld and audit every code page.
 - [x] Resolve in-range ARM64 external B and BL instructions across text objects. Exercise both directions and reject malformed sites, missing targets and duplicate definitions.
 - [x] Extend out-of-range ARM64 B/BL instructions through position-independent veneers. Independently decode both transfer directions across 128 MiB.
+- [x] Materialize Mach-O text addresses with PAGE21 and ADD PAGEOFF12, preserving registers and opcodes across page boundaries. Exercise cross-object address taking in the native fixture.
 - [ ] Target qualification: Mach-O arm64 unwind/fixups/veneers and PE/COFF relocations, unwind and executable sharing. Test overlapping generations on each OS.
 - [x] Measure opt-in native binary edits against clean system-linked executions, record attempted links and fallback reasons separately for binaries and tests, and verify whole-image reuse rejects changed bytes or entry points.
 - [ ] Driver policy and qualification: time clean/incremental/platform paths, copy vs clone, startup, teardown, bytes and disk usage on growing applications, branch switches, proof-only edits and filtered tests. Log fallback rate and reasons. Tune selection with hysteresis and promote defaults only on qualifying targets.

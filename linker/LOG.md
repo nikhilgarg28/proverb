@@ -318,3 +318,7 @@ The clean Mach-O path places each text contribution at its requested alignment a
 ## Branch reach on Apple Silicon
 
 Distant branches share a three-instruction veneer per destination at the nearer end of the text. Moving all input contributions by a 16-byte-aligned prefix preserves their internal displacements. The veneer uses x16 and architectural 4 KiB ADRP pages inside a segment aligned to 16 KiB. A test places two branch sites more than 128 MiB apart and decodes both complete transfer paths against the target positions. When an island itself escapes branch reach the linker declines the image.
+
+## Mach-O text address materialization
+
+The PAGE21 and unshifted 64-bit ADD PAGEOFF12 handlers resolve against final text placement, after reserving branch islands. Tests cover same-page and next-page targets, arbitrary registers and rejection of encoded addends. The native fixture takes a function address across object boundaries and calls it through x16. Load/store page offsets and loader rebases remain separate work.

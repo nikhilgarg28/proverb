@@ -1,6 +1,7 @@
 .text
 .p2align 2
-.globl _value
-_value:
-    mov w0, #42
-    ret
+.globl _dispatch
+_dispatch:
+    adrp x16, _value@PAGE
+    add x16, x16, _value@PAGEOFF
+    br x16
