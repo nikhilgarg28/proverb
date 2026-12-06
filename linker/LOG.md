@@ -637,3 +637,20 @@ A full link previously hashed every loadable section of 32 bytes or more for pos
 Across 31 interleaved samples against the prior revision, with 15 separate phase samples, the BLAKE3 seed fell from 40.03 to 34.31 ms. The indexed Cranelift seed fell from 10.68 to 9.99 ms and its index phase from 0.50 to 0.02 ms. Clean medians were 17.21 and 5.85 ms against Wild's 30.60 and 6.75 ms. Digest-addressed edits measured 13.43 and 2.74 ms. The native driver integration sent a section delta with actual predecessor references after a body edit and compared the result with a full audited link.
 
 The driver timings now expose `input_preparation_ms` before the linker subprocess. This covers the driver's predecessor read, digest and range-index load. Measuring that field on actual edits will distinguish transport overhead from linker time before changing how the driver hands off its blobs.
+
+On the 96-module source fixture with 16 functions per module, 15 interleaved pairs of two-module edits and no-op builds exercised both driver policies. Before integrating the latest main, the median elapsed time for an edit was 113.72 ms with the opt-in linker and 154.68 ms with the default system link. No-op builds measured 34.83 and 37.11 ms. Every executable returned the expected status. The opt-in linker stage measured 4.22 ms after an edit, including 0.09 ms of input preparation, with zero system-link fallbacks across those 15 edits. These workload timings put clean seeding and large-image publication ahead of changing delta transport for this Cranelift case.
+
+After integrating `06b8361a` from main, the standalone gates still passed. Clean and edited BLAKE3 links took 17.00 and 13.06 ms against Wild's 27.12 ms. Clean and edited Cranelift links took 5.50 and 2.63 ms against Wild's 6.17 ms. The two cache-seeding medians were 33.34 and 9.69 ms.
+
+The source edit harness now selects one of two tests, edits its helper, switches the filter and returns to the first filter. It checks the actual test names and records the driver's link input preparation separately. An audited run passed 69 scenarios with 52 binary and seven test link attempts and no system-link fallbacks. Five paired ordinary runs used `cargo xtask bench --edits --modules 16 --functions 16 --random-edits 0` with the two driver policies and seeds 41–45. Medians in milliseconds follow.
+
+| Scenario | Opt-in linker | System default |
+|---|---:|---:|
+| No-op build | 11.90 | 13.38 |
+| One body edited | 31.35 | 51.99 |
+| Simulated branch switch | 45.37 | 72.73 |
+| Proof-only edit | 29.84 | 29.67 |
+| Filtered test after a helper edit | 35.93 | 49.02 |
+| Return to an earlier filter | 13.34 | 14.99 |
+
+All 140 native link attempts in those ordinary runs used the standalone linker. The fixture covers supported source and test runners. It leaves the fallback rates of packages with broader native dependencies and the publication cost on a cloning filesystem open.

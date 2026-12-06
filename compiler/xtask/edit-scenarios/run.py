@@ -151,15 +151,33 @@ def run(args, directory):
         results.append({"edit": scenario, "linker": selection.get("linker", "system"),
                         "fallback_reason": selection.get("fallback_reason"), "total_ms": report["total_ms"], "stages": report["stages"], "store_bytes": store_bytes(warm)})
     tests = warm / "src/lib.prvb"
-    tests.write_text("#[test] fn check_value() { assert(3u32 == 3u32); }\n")
-    for label in ("test-cold", "test-noop", "test-environment"):
+    test_source = """fn focus_value() -> u32 { 7u32 }
+#[test] fn check_focus() { assert(focus_value() == 7u32); }
+#[test] fn check_other() { assert(3u32 == 3u32); }
+"""
+    tests.write_text(test_source)
+    test_cases = [
+        ("test-cold", None), ("test-noop", None), ("test-environment", None),
+        ("test-filter-focus", "check_focus"), ("test-filter-edit", "check_focus"),
+        ("test-filter-switch", "check_other"), ("test-filter-return", "check_focus"),
+    ]
+    for label, selected in test_cases:
         env = os.environ.copy()
         if label == "test-environment":
             env["PROVERB_UNUSED_BENCHMARK_INPUT"] = "changed"
+        if label == "test-filter-edit":
+            tests.write_text(test_source.replace("7u32", "11u32"))
+        filters = ["--", selected, "--require-match"] if selected else []
+        verify = ["--verify-incremental"] if args.verify_incremental else []
         start = time.perf_counter()
-        proc = subprocess.run([args.proverb, "test", "--lib", "--timings", "--dev-linker", args.dev_linker],
+        proc = subprocess.run([args.proverb, "test", "--lib", "--timings", *verify,
+                               "--dev-linker", args.dev_linker, *filters],
                               cwd=warm, env=env, check=True, text=True, capture_output=True)
         elapsed = 1000 * (time.perf_counter() - start)
+        passed = {name.rsplit("::", 1)[-1] for name in re.findall(r"^test (.+) \.\.\. ok$", proc.stdout, re.M)}
+        expected = {selected} if selected else {"check_focus", "check_other"}
+        if passed != expected:
+            raise RuntimeError(f"{label} ran {passed}, expected {expected}: {proc.stdout}")
         counters = re.findall(r"^\s*([\w-]+)\s+(\d+) reused, (\d+) recomputed", proc.stderr, re.M)
         durations = re.findall(r"^\s*([\w-]+)\s+([\d.]+) ms( worker time)?$", proc.stderr, re.M)
         stages = [{"stage": name, "work_ms" if worker else "ms": float(ms)}
@@ -191,6 +209,8 @@ def run(args, directory):
                     row["recomputed"][name] = row["recomputed"].get(name, 0) + stage["recomputed"]
                 if "hit_work_ms" in stage:
                     row["hit_work_ms"][name] = row["hit_work_ms"].get(name, 0) + stage["hit_work_ms"]
+                if "input_preparation_ms" in stage:
+                    row["link_input_preparation_ms"] = row.get("link_input_preparation_ms", 0) + stage["input_preparation_ms"]
             if "diagnostics" in result:
                 row["codes"] = [d["code"] for d in result["diagnostics"]]
             history.append(row)
