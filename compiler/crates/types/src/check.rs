@@ -880,7 +880,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 },
             );
         }
-        let _ = decl;
         for p in &f.params {
             let span = self.cx.reader.tree(self.file).node(p.decl).span();
             self.locals.insert(
@@ -891,6 +890,44 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     mutable: p.mutable || p.mode == Mode::Mut,
                     mode: p.mode,
                     span,
+                    deferred: false,
+                    origin: Origin::Param,
+                },
+            );
+        }
+        for entry in decl.child(K::Needs).into_iter().flat_map(|n| n.children()) {
+            let Some(name) = entry.child(K::Ident) else {
+                continue;
+            };
+            let Some(path) = entry
+                .child(K::PathType)
+                .or_else(|| entry.child(K::RefType)?.child(K::PathType))
+            else {
+                continue;
+            };
+            let is_alive = last_segment(path)
+                .and_then(|token| self.cx.reader.def(self.file, token.index()))
+                .is_some_and(|def| {
+                    matches!(def, Def::Item(id)
+                    if self.cx.reader.resolved.world.is_std_item(id, "lifetime", "Alive"))
+                });
+            if !is_alive {
+                continue;
+            }
+            let mode = match entry.child(K::RefType) {
+                Some(reference) if reference.child(K::Mut).is_some() => Mode::Mut,
+                Some(_) => Mode::Shr,
+                None => Mode::Val,
+            };
+            let ty = self.lower(path);
+            self.locals.insert(
+                name.index(),
+                Local {
+                    name: name.text(self.text).to_owned(),
+                    ty,
+                    mutable: mode == Mode::Mut,
+                    mode,
+                    span: name.span(),
                     deferred: false,
                     origin: Origin::Param,
                 },
@@ -3866,7 +3903,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             self.field_not_visible(name_tok, adt, i);
                         }
                         let args = self.tys.list(l).to_vec();
-                        if adt.fields[i].logical {
+                        if adt.fields[i].logical
+                            && !matches!(self.tys.kind(adt.fields[i].ty), Kind::Std(Std::Alive, _))
+                        {
                             return self.unknown();
                         }
                         self.tys.subst(adt.fields[i].ty, &args)
@@ -4172,6 +4211,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Str => interfaces.iter().any(|n| matches!(*n, "PartialEq" | "Eq")),
             Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) => true,
             Kind::Std(Std::Ptr, _) => true,
+            Kind::Std(Std::Alive, _) => false,
             Kind::Param(_) | Kind::Associated(..) => {
                 let bounds = self.available_method_bounds(t);
                 let world = &self.cx.reader.resolved.world;
@@ -4651,7 +4691,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if !self.visible(adt.fields[i].vis, adt.file) {
                         self.field_not_visible(name_tok, adt, i);
                     }
-                    if adt.fields[i].logical {
+                    if adt.fields[i].logical
+                        && !matches!(self.tys.kind(adt.fields[i].ty), Kind::Std(Std::Alive, _))
+                    {
                         self.field_init(*init, None);
                         continue;
                     }
@@ -5135,7 +5177,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if !self.visible(adt.fields[i].vis, adt.file) {
                         self.field_not_visible(name_tok, adt, i);
                     }
-                    let t = if adt.fields[i].logical {
+                    let t = if adt.fields[i].logical
+                        && !matches!(self.tys.kind(adt.fields[i].ty), Kind::Std(Std::Alive, _))
+                    {
                         self.unknown()
                     } else {
                         self.tys.subst(adt.fields[i].ty, &args)

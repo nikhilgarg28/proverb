@@ -31,6 +31,8 @@ fn operand_effects(n: Node<'_>) -> bool {
 type R<T> = Result<T, Box<Diagnostic>>;
 mod match_arms;
 mod match_enum;
+mod permission_fields;
+mod permission_flow;
 mod proof_exports;
 mod proof_sites;
 pub(crate) use proof_sites::Markers as SourceMarkers;
@@ -263,6 +265,21 @@ impl Types<'_> {
             Kind::Slice(elem) => Some(CTy::Slice(Box::new(self.core_ty(elem)?))),
             Kind::Char => Some(CTy::Char),
             Kind::Float(w) => Some(CTy::Float(u32::from(w))),
+            Kind::Std(proverb_types::Std::Alive, args) => {
+                let args = self.list(args);
+                let [key] = args.as_slice() else { return None };
+                let name = match self.kind(*key) {
+                    Kind::Param(index) => self
+                        .parameters
+                        .get(index as usize)
+                        .filter(|p| p.opaque_index.is_some())?
+                        .name
+                        .clone(),
+                    Kind::ScopedIndex(scope, _) => crate::permissions::scope_key(scope),
+                    _ => return None,
+                };
+                Some(proverb_core::intrinsics::alive(Term::Var(name)))
+            }
             Kind::Tuple(l) if self.list_empty(l) => Some(CTy::Unit),
             Kind::Never => {
                 self.never_type_used.get_or_init(|| ());
@@ -432,6 +449,9 @@ struct Lw<'a> {
     typed_proofs: bool,
     proof_origins: Vec<(std::ops::Range<usize>, Span)>,
     discard_evidence: HashMap<Ty, bool>,
+    /// The logical context for straight-line permission transfers.
+    resource_permissions: Vec<Param>,
+    tracks_permissions: bool,
 }
 
 /// An alias, `let x = &p;` or `let x = &mut p;` (`values.alias`): in the
@@ -454,6 +474,7 @@ struct Alias {
     /// the binding
     at: Span,
     lifetime: Option<LifetimeScope>,
+    borrowed_permission: Option<String>,
     temporary: bool,
     guard_binding: bool,
 }
@@ -651,22 +672,55 @@ pub(crate) fn function(
     let member = f.trait_owner.is_some()
         || f.owner
             .is_some_and(|i| checked.sigs.impls[i.0 as usize].interface.is_some());
+    let ordinary_permissions = names
+        .ordinary_permissions
+        .get(&id)
+        .copied()
+        .unwrap_or_default();
+    if (ordinary_permissions.inputs != 0 || ordinary_permissions.output)
+        && (f.owner.is_some()
+            || f.trait_owner.is_some()
+            || decl.child(K::Extern).is_some()
+            || ordinary_permissions.inputs != 0 && ordinary_permissions.inputs != f.params.len())
+    {
+        return Err(ny(
+            decl.span(),
+            "these permissions",
+            "ordinary permission arguments or results on a foreign function, method, or mixed argument list",
+        ));
+    }
     if f.resource_step
         && (f.owner.is_some()
             || f.trait_owner.is_some()
-            || !f.params.is_empty()
+            || ordinary_permissions.inputs != f.params.len()
             || !f.logical_results.is_empty()
             || !f.bounds.is_empty()
             || f.generics.iter().any(|g| g.opaque_index.is_none())
-            || decl.child(K::Gives).is_some()
-            || !names.borrowed_lifetime_needs.contains_key(&id))
+            || (!ordinary_permissions.output
+                && !matches!(checked.sigs.interner.global_kind(f.ret), Kind::Tuple(parts)
+                if checked.sigs.interner.global_list(parts).is_empty()))
+            || !permission_flow::keys_from_needs(names, id, &f.generics))
     {
         return Err(ny(
             decl.span(),
             "this resource step",
-            "a resource step other than a unit function borrowing Alive",
+            "a resource step without a unit result and lifetime keys fixed by its needs",
         ));
     }
+    let permission_local = decl.child(K::Block).is_some_and(|block| {
+        body.locals.iter().any(|(decl, local)| {
+            (block.index()..block.end_index()).contains(decl)
+                && matches!(tys.kind(local.ty), Kind::Std(proverb_types::Std::Alive, _))
+        })
+    });
+    let transfers_permissions = !names.lifetime_bindings.contains_key(&id)
+        && (permission_flow::transfers(names, id)
+            || permission_local
+            || ordinary_permissions.inputs != 0);
+    if transfers_permissions && let Some(block) = decl.child(K::Block) {
+        permission_flow::straight_line(block)?;
+    }
+    let tracks_permissions = f.resource_step || transfers_permissions;
     if f.generics
         .iter()
         .any(|p| p.kind != GenericKind::Type && (member || p.opaque_index.is_none()))
@@ -769,6 +823,12 @@ pub(crate) fn function(
         pending_call_proofs: None,
         proof_origins: Vec::new(),
         discard_evidence: HashMap::default(),
+        resource_permissions: if tracks_permissions {
+            names.lifetime_needs.get(&id).cloned().unwrap_or_default()
+        } else {
+            Vec::new()
+        },
+        tracks_permissions,
     };
     if decl.child(K::Extern).is_some()
         && std::iter::once(f.ret)
@@ -782,6 +842,9 @@ pub(crate) fn function(
         ));
     }
     let mut params = Vec::new();
+    if tracks_permissions {
+        lw.bind_resource_inputs(decl);
+    }
     let core_mode = |m: Mode| match m {
         Mode::Val => proverb_core::Mode::Val,
         Mode::Shr => proverb_core::Mode::Shr,
@@ -816,6 +879,10 @@ pub(crate) fn function(
             continue;
         }
         let ty = lw.core_ty(p.ty, p.span)?;
+        if matches!(ty, CTy::Perm(..)) {
+            lw.names.insert(p.decl, p.name.clone());
+            continue;
+        }
         let name = lw.declare(p.decl, &p.name);
         match p.mode {
             Mode::Mut => lw.borrowed.push(name.clone()),
@@ -829,7 +896,11 @@ pub(crate) fn function(
         });
     }
     let ret_span = f.ret_span.unwrap_or(f.name_span);
-    let ret = lw.core_ty(f.ret, ret_span)?;
+    let ret = if ordinary_permissions.output {
+        CTy::Unit
+    } else {
+        lw.core_ty(f.ret, ret_span)?
+    };
     let intrinsic = names.lifetime_bindings.get(&id).copied();
     let projected =
         if f.ret_mode != Mode::Val && !intrinsic.is_some_and(|i| i.lifetime_accessor().is_some()) {
@@ -901,7 +972,7 @@ pub(crate) fn function(
         if let Some(v) = value {
             let v = if unit { Operand::Unit } else { v };
             lw.returning(block_end(block))?;
-            lw.emit(Stmt::Ret(v, Vec::new()));
+            lw.emit_return(v, block_end(block))?;
         }
     }
     if lw.pending_call_proofs.is_some() {
@@ -971,11 +1042,7 @@ pub(crate) fn function(
         name: names.fns[&id].clone(),
         params,
         lparams: crate::logical_parameters(&f.generics),
-        needs: names
-            .borrowed_lifetime_needs
-            .get(&id)
-            .cloned()
-            .unwrap_or_default(),
+        needs: names.lifetime_needs.get(&id).cloned().unwrap_or_default(),
         needs_p,
         ret,
         gives: names
@@ -1451,6 +1518,7 @@ impl<'a> Lw<'a> {
             shown: origin.text(self.text).to_owned(),
             at,
             lifetime: None,
+            borrowed_permission: None,
             temporary: false,
             guard_binding: false,
         });
@@ -1649,6 +1717,7 @@ impl<'a> Lw<'a> {
             shown: expression.text(self.text).to_owned(),
             at: expression.span(),
             lifetime: None,
+            borrowed_permission: None,
             temporary: false,
             guard_binding: false,
         });
@@ -1684,8 +1753,16 @@ impl<'a> Lw<'a> {
             .ok_or_else(|| ny(expression.span(), "here", "this reference accessor"))?;
         let receiver =
             first_expr(expression).ok_or_else(|| ny(expression.span(), "here", "this accessor"))?;
-        let borrowed = self.lifetime_arguments(call.function, expression)?;
         let target = self.call_target(call, expression.span())?;
+        let (borrowed, outputs) =
+            self.call_permissions(call.function, expression, None, None, None)?;
+        if !outputs.is_empty() {
+            return Err(ny(
+                expression.span(),
+                "this accessor",
+                "an accessor returning permissions",
+            ));
+        }
         let (arg, place, mode) = if mode == proverb_core::Mode::Mut {
             let arg = self.arg(receiver, Mode::Mut)?;
             let Arg::Mut(place) = &arg else {
@@ -1699,6 +1776,10 @@ impl<'a> Lw<'a> {
                 Place::Loc(self.fresh_name()),
                 Mode::Shr,
             )
+        };
+        let borrowed_permission = match borrowed.as_slice() {
+            [proverb_core::LArg::Shr(name)] if self.tracks_permissions => Some(name.clone()),
+            _ => None,
         };
         self.emit(Stmt::HoldCallInstance(
             core.clone(),
@@ -1716,6 +1797,7 @@ impl<'a> Lw<'a> {
             shown: expression.text(self.text).to_owned(),
             at: expression.span(),
             lifetime: None,
+            borrowed_permission,
             temporary: false,
             guard_binding: false,
         });
@@ -1791,6 +1873,7 @@ impl<'a> Lw<'a> {
                 shown: place.text(self.text).to_owned(),
                 at: statement.span(),
                 lifetime: None,
+                borrowed_permission: None,
                 temporary: false,
                 guard_binding: false,
             });
@@ -1835,6 +1918,7 @@ impl<'a> Lw<'a> {
                 reference,
                 exit,
             }),
+            borrowed_permission: None,
             temporary: false,
             guard_binding: false,
         });
@@ -1966,7 +2050,7 @@ impl<'a> Lw<'a> {
         if self.proof_root.is_some() {
             self.proof_event(ProofEvent::Return, at)?;
         }
-        self.emit(Stmt::Ret(v, Vec::new()));
+        self.emit_return(v, at)?;
         Ok(())
     }
 
@@ -1974,6 +2058,13 @@ impl<'a> Lw<'a> {
     /// out of a field opens the place (`values.open.move`); a move of a
     /// whole alias leaves it moved-out until it is given a value again.
     fn place_operand(&mut self, p: Place, ty: Ty, at: Span) -> R<Operand> {
+        if matches!(self.tys.kind(ty), Kind::Std(proverb_types::Std::Alive, _)) {
+            return Err(ny(
+                at,
+                "this permission",
+                "a permission used as a runtime value",
+            ));
+        }
         let copy = self.tys.copy(ty);
         if !copy && matches!(p, Place::Elem(..) | Place::Range(..)) {
             return Err(ny(
@@ -2382,6 +2473,7 @@ impl<'a> Lw<'a> {
                 Ok(RVal::Use(self.operand(e)?))
             }
             K::CallExpr => self.call(e),
+            K::WithPerms => self.contract_call(e, None, None),
             K::CastExpr => {
                 let value = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this conversion"))?;
                 if self.tys.kind(self.ty_of(value)?) != Kind::Char
@@ -2962,6 +3054,16 @@ impl<'a> Lw<'a> {
     }
 
     fn call(&mut self, e: Node<'a>) -> R<RVal> {
+        self.call_with_permissions(e, None, None, None)
+    }
+
+    fn call_with_permissions(
+        &mut self,
+        e: Node<'a>,
+        permission_arguments: Option<Node<'a>>,
+        permission_bindings: Option<Node<'a>>,
+        ordinary_permission_result: Option<String>,
+    ) -> R<RVal> {
         let callee = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this call"))?;
         let path_segments: Vec<_> = callee
             .children()
@@ -3074,12 +3176,13 @@ impl<'a> Lw<'a> {
         })?;
         self.check_std_source(fid, callee.span())?;
         if f.resource_step {
-            let permissions = self.lifetime_arguments(fid, e)?;
-            self.emit(Stmt::Step(
-                self.tys.names.fns[&fid].clone(),
-                permissions,
-                Vec::new(),
-            ));
+            self.resource_call(
+                fid,
+                e,
+                permission_arguments,
+                permission_bindings,
+                ordinary_permission_result,
+            )?;
             return Ok(RVal::Use(Operand::Unit));
         }
         if self.checked.sigs.fns[self.current.0 as usize].resource_step {
@@ -3089,8 +3192,24 @@ impl<'a> Lw<'a> {
                 "a runtime call inside a resource step",
             ));
         }
-        let args = self.args(e, f)?;
-        let permissions = self.lifetime_arguments(fid, e)?;
+        let args = if self
+            .tys
+            .names
+            .ordinary_permissions
+            .get(&fid)
+            .is_some_and(|p| p.inputs != 0)
+        {
+            Vec::new()
+        } else {
+            self.args(e, f)?
+        };
+        let (permissions, outputs) = self.call_permissions(
+            fid,
+            e,
+            permission_arguments,
+            permission_bindings,
+            ordinary_permission_result,
+        )?;
         if !f.generics.is_empty()
             || f.trait_owner.is_some()
             || f.owner
@@ -3107,21 +3226,23 @@ impl<'a> Lw<'a> {
                 self.call_target(call, e.span())?,
                 args,
                 permissions,
-                vec![],
+                outputs,
             ));
         }
         Ok(RVal::Call(
             self.tys.names.fns[&fid].clone(),
             args,
             permissions,
-            Vec::new(),
+            outputs,
         ))
     }
 
-    fn lifetime_arguments(&self, target: FnId, call: Node<'a>) -> R<Vec<proverb_core::LArg>> {
-        let Some(needs) = self.tys.names.borrowed_lifetime_needs.get(&target) else {
-            return Ok(vec![]);
-        };
+    fn lifetime_substitution(
+        &self,
+        target: FnId,
+        call: Node<'a>,
+        needs: &[Param],
+    ) -> R<proverb_core::generics::substitute::Substitution> {
         let signature = &self.checked.sigs.fns[target.0 as usize];
         let Some((_, indices)) = self
             .body
@@ -3155,17 +3276,24 @@ impl<'a> Lw<'a> {
                 .help("write the lifetime as a generic argument"),
             ));
         };
-        let subst = proverb_core::generics::substitute::Substitution {
+        Ok(proverb_core::generics::substitute::Substitution {
             indices: crate::logical_parameters(&signature.generics)
                 .into_iter()
                 .zip(indices)
                 .collect(),
             ..Default::default()
+        })
+    }
+
+    fn lifetime_arguments(&self, target: FnId, call: Node<'a>) -> R<Vec<proverb_core::LArg>> {
+        let Some(needs) = self.tys.names.lifetime_needs.get(&target) else {
+            return Ok(vec![]);
         };
+        let subst = self.lifetime_substitution(target, call, needs)?;
         let available = self
             .tys
             .names
-            .borrowed_lifetime_needs
+            .lifetime_needs
             .get(&self.current)
             .map(Vec::as_slice)
             .unwrap_or_default();
@@ -3363,7 +3491,7 @@ impl<'a> Lw<'a> {
         for (a, p) in rest.into_iter().zip(&f.params) {
             args.push(self.arg(a, p.mode)?);
         }
-        let permissions = self.lifetime_arguments(found, e)?;
+        let (permissions, outputs) = self.call_permissions(found, e, None, None, None)?;
         if !f.generics.is_empty()
             || f.trait_owner.is_some()
             || f.owner
@@ -3380,14 +3508,14 @@ impl<'a> Lw<'a> {
                 self.call_target(call, e.span())?,
                 args,
                 permissions,
-                vec![],
+                outputs,
             ));
         }
         Ok(RVal::Call(
             self.tys.names.fns[&found].clone(),
             args,
             permissions,
-            Vec::new(),
+            outputs,
         ))
     }
 
@@ -3404,6 +3532,14 @@ impl<'a> Lw<'a> {
             .cloned()
             .ok_or_else(|| ny(e.span(), "here", "a value of this struct"))?;
         let adt = &self.checked.sigs.adts[&id];
+        if adt.fields.iter().any(|f| {
+            matches!(
+                self.checked.sigs.interner.global_kind(f.ty),
+                Kind::Std(proverb_types::Std::Alive, _)
+            )
+        }) {
+            return self.construct_permission_struct(e, ty, id);
+        }
         let mut given: HashMap<String, Operand> = HashMap::default();
         for init in e.children().filter(|c| c.kind() == K::FieldInit) {
             let Some(fname) = init.child(K::Ident) else {
@@ -3588,12 +3724,21 @@ impl<'a> Lw<'a> {
                 self.release(0, block_end(block), true)?;
                 self.returning(block_end(block))?;
                 self.proof_event(ProofEvent::Return, block_end(block))?;
-                self.emit(Stmt::Ret(Operand::Unit, vec![]));
+                self.emit_return(Operand::Unit, block_end(block))?;
             }
         }
         self.proof_leave(block, entered, true)
     }
     fn return_expr(&mut self, value: Node<'a>) -> R<()> {
+        if self
+            .tys
+            .names
+            .ordinary_permissions
+            .get(&self.current)
+            .is_some_and(|p| p.output)
+        {
+            return self.return_permission(value);
+        }
         match value.kind() {
             K::ParenExpr => self.return_expr(
                 first_expr(value)
@@ -3629,7 +3774,7 @@ impl<'a> Lw<'a> {
                     self.release(0, value.span(), false)?;
                     self.returning(value.span())?;
                     self.proof_event(ProofEvent::Return, value.span())?;
-                    self.emit(Stmt::Ret(Operand::Unit, vec![]));
+                    self.emit_return(Operand::Unit, value.span())?;
                 }
                 let no = self.end_branch(true);
                 self.deferred = deferred;
@@ -3852,8 +3997,35 @@ impl<'a> Lw<'a> {
             self.effect(init)?;
             return Ok(false);
         }
+        let binds = s.child(K::PermBinds);
+        if let Some(binds) = binds
+            && pat.is_some_and(|p| p.kind() == K::WildPat)
+        {
+            let Some(init) = init else {
+                return Err(ny(
+                    binds.span(),
+                    "these results",
+                    "permission bindings without an initializer",
+                ));
+            };
+            let ty = self.core_ty(self.ty_of(init)?, init.span())?;
+            if ty != CTy::Unit {
+                return Err(ny(
+                    init.span(),
+                    "this result",
+                    "discarding a data result with permission bindings",
+                ));
+            }
+            let r = self.contract_call(init, Some(binds), None)?;
+            if r != RVal::Use(Operand::Unit) {
+                let dst = self.temp(ty);
+                self.emit_assignment(init, Place::Loc(dst), r)?;
+            }
+            return Ok(true);
+        }
         if let (Some(pat), Some(init)) = (pat, init)
             && pat.kind() == K::StructPat
+            && binds.is_none()
         {
             return self.let_struct(pat, init).map(|()| true);
         }
@@ -3864,7 +4036,7 @@ impl<'a> Lw<'a> {
                 "a `let` with a pattern other than a name",
             ));
         };
-        if let Some(init) = init.filter(|i| i.kind() == K::RefExpr) {
+        if let Some(init) = init.filter(|i| i.kind() == K::RefExpr && binds.is_none()) {
             return self.bind_alias(pat, init).map(|()| true);
         }
         let name_tok = pat
@@ -3878,14 +4050,36 @@ impl<'a> Lw<'a> {
             .ok_or_else(|| ny(s.span(), "here", "this `let`"))?;
         let ty = self.core_ty(local.ty, name_tok.span())?;
         let x = self.declare(name_tok.index(), name_tok.text(self.text));
+        if matches!(ty, CTy::Perm(..)) {
+            let value =
+                init.ok_or_else(|| ny(s.span(), "this binding", "an uninitialized permission"))?;
+            if value.kind() == K::FieldExpr && binds.is_none() {
+                let from = self.place(value)?;
+                return self
+                    .take_permission_field(from, ty, x, value.span())
+                    .map(|()| true);
+            }
+            return self.bind_permission_call(value, binds, x).map(|()| true);
+        }
         self.emit(Stmt::Var(x.clone(), ty));
         self.scopes
             .last_mut()
             .expect("a scope is open")
             .push(x.clone());
         match init {
+            Some(e) if binds.is_some() => {
+                let r = self.contract_call(e, binds, None)?;
+                self.emit_assignment(e, Place::Loc(x), r)?;
+            }
             Some(e) => self.compute_into(e, Place::Loc(x))?,
             None => {
+                if let Some(binds) = binds {
+                    return Err(ny(
+                        binds.span(),
+                        "these results",
+                        "permission bindings without an initializer",
+                    ));
+                }
                 if local.mutable {
                     return Err(ny(s.span(), "here", "a `let mut` with no value"));
                 }
@@ -3968,6 +4162,16 @@ impl<'a> Lw<'a> {
                 self.return_expr(first_expr(e).unwrap())
             }
             K::ReturnExpr => {
+                if self
+                    .tys
+                    .names
+                    .ordinary_permissions
+                    .get(&self.current)
+                    .is_some_and(|p| p.output)
+                    && let Some(value) = first_expr(e)
+                {
+                    return self.return_permission(value);
+                }
                 let (v, ty) = match first_expr(e) {
                     Some(v) => {
                         let ty = self.ty_of(v)?;
@@ -3980,7 +4184,7 @@ impl<'a> Lw<'a> {
                 };
                 self.ret(v, ty, e.span())
             }
-            K::CallExpr | K::MethodCall => {
+            K::CallExpr | K::MethodCall | K::WithPerms => {
                 // `assert` is a statement of its own, with no value
                 let r = self.rval(e)?;
                 if let RVal::Use(_) = r {
@@ -4002,7 +4206,7 @@ impl<'a> Lw<'a> {
                 Ok(())
             }
             K::ProveExpr => self.prove(e),
-            K::QuantExpr | K::TakeExpr | K::WithPerms | K::WitnessExpr | K::Hole => {
+            K::QuantExpr | K::TakeExpr | K::WitnessExpr | K::Hole => {
                 Err(ny(e.span(), "here", "logical code and permissions"))
             }
             _ => {
@@ -4623,6 +4827,32 @@ impl<'a> Lw<'a> {
             }
         }
         let ty = self.ty_of(init)?;
+        if let Kind::Adt(item, _) = self.tys.kind(ty) {
+            let adt = &self.checked.sigs.adts[&item];
+            if let Some(field) = adt.fields.iter().find(|field| {
+                matches!(
+                    self.checked.sigs.interner.global_kind(field.ty),
+                    Kind::Std(proverb_types::Std::Alive, _)
+                ) && !pat
+                    .children()
+                    .filter(|node| node.kind() == K::FieldPat)
+                    .filter_map(|node| node.child(K::Ident))
+                    .any(|name| name.text(self.text) == field.name)
+            }) {
+                return Err(Box::new(
+                    Diagnostic::new(
+                        crate::codes::DISCARD_REQUIRED,
+                        format!(
+                            "this pattern leaves the permission in `{}` unused",
+                            field.name
+                        ),
+                        pat.span(),
+                        "the field holds a linear permission",
+                    )
+                    .help("bind the permission field and transfer or consume it"),
+                ));
+            }
+        }
         let core = self.core_ty(ty, init.span())?;
         let value = self.operand(init)?;
         let x = self.temp(core);
@@ -4652,13 +4882,18 @@ impl<'a> Lw<'a> {
                 .ok_or_else(|| ny(fp.span(), "here", "this field pattern"))?;
             let ty = self.core_ty(local.ty, name_tok.span())?;
             let y = self.declare(name_tok.index(), name_tok.text(self.text));
+            let f = field.text(self.text).to_string();
+            let from = Place::Field(x.clone(), f.clone());
+            if matches!(ty, CTy::Perm(..)) {
+                self.emit(Stmt::Take(y.clone(), from));
+                self.record_permission(y, ty);
+                continue;
+            }
             self.emit(Stmt::Var(y.clone(), ty));
             self.scopes
                 .last_mut()
                 .expect("a scope is open")
                 .push(y.clone());
-            let f = field.text(self.text).to_string();
-            let from = Place::Field(x.clone(), f.clone());
             let o = if self.tys.copy(local.ty) {
                 Operand::Copy(from)
             } else {
@@ -4691,6 +4926,16 @@ impl<'a> Lw<'a> {
         let op = self.operator(e);
         let lty = self.ty_of(l)?;
         let core = self.core_ty(lty, l.span())?;
+        if matches!(core, CTy::Perm(..)) {
+            if op != "=" {
+                return Err(ny(
+                    e.span(),
+                    "this operator",
+                    "a compound assignment to a permission field",
+                ));
+            }
+            return self.replace_permission_field(place, r, &core, l.span());
+        }
         if op != "=" && !matches!(self.tys.kind(lty), Kind::Int(_) | Kind::Bool) {
             return Err(ny(
                 e.span(),

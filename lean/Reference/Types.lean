@@ -493,13 +493,43 @@ private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
     if !candidates.contains projection then candidates := candidates ++ [projection]
   return some candidates
 
+private def standardLifetimeItem (w : World) (d : RDef) (kind name : String) : Bool :=
+  match d with
+  | .item key => (w.locate key).any fun (fi, node) =>
+    let tf := w.files[fi]!
+    tf.standard && tf.path == "lifetime/lifetime.prvb" && tf.src.kind node == kind &&
+      (tf.src.children node).any (fun child => tf.src.kind child == "Ident" && tf.src.text child == name)
+  | _ => false
+
+/-- Read the one represented permission type, preserving the logical binder
+identity. This represents types only; ownership transfers are checked in Core. -/
+private def aliveTy (w : World) (sc : TyScope) (path args : Nat) : Option Ty := do
+  let tf := w.files[sc.file]!
+  let f := tf.src
+  let name ← (segments f path).1.back?
+  let declaration ← tf.names[name]?
+  if !standardLifetimeItem w declaration "PermItem" "Alive" then none else do
+    let [arg] := (f.nodes args).toList | some .unknown
+    let found := do
+      let token ← (segments f arg).1.back?
+      let .loc binder "generic" ← tf.names[token]? | none
+      sc.generics.findIdx? fun generic => generic.decl == binder && generic.kind == .logical &&
+        generic.boundNodes.any (fun bound => ((f.child bound "PathType").bind fun ty =>
+          (segments f ty).1.back?).any fun name =>
+            standardLifetimeItem w (tf.names[name]?.getD .unresolved) "StructItem" "Lifetime")
+    return match found with
+      | some binder => .adt "Alive" [.param binder]
+      | none => .unknown
+
 /-- Read a written type with exact declaration-reading cycle keys. -/
 partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := []) : Ty :=
   let tf := w.files[sc.file]!
   let f := tf.src
   match f.kind n with
   | "NeverType" => .never
-  | "PathType" => if (f.child n "ValueArgs").isSome then .unknown else pathTy w sc n busy
+  | "PathType" => match f.child n "ValueArgs" with
+    | some args => (aliveTy w sc n args).getD .unknown
+    | none => pathTy w sc n busy
   | "QualifiedType" => Id.run do
     let ts := (f.nodes n).filter (fun c => isType (f.kind c))
     let some receiver := ts[0]? | return .error

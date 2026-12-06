@@ -280,3 +280,27 @@ different key. The fact erases with the cleanup operation. Source
 scoped lending still binds the key only within the scope. Turning an
 End event into a first-class proof for callers outside scoped cleanup
 remains part of the owned lending and permission-transfer work.
+
+### 2026-12-06, owned Alive transfer on the current compiler
+
+Ported the owned-transfer path from #86. Checked source can transfer
+`Alive(k)` in a straight-line function through `needs`, `gives`, ordinary
+parameters and results, and explicitly linear runtime structs. A logical
+resource step can transfer its owned arguments and results without a
+runtime call. The Core checker still validates the exact key and
+ownership. Borrowed inputs cannot satisfy owned results, and moving a
+permission removes it from the caller's available context.
+
+The source-to-execution test elaborates a logical helper and a generic
+runtime relay that packs and extracts an `Alive` field. Its entry harness
+reuses the Lean Core fixture's permission supply and consumption, because
+source lending pins its token to the matching exit. The tested code
+returns 42 through C, Cranelift and LLVM in development and release.
+Specialization retains the dependent field for Core rechecking and
+erasure removes it from the runtime layout.
+
+This checkpoint covers `Alive`, with its existing sealed
+representation. Arbitrary source permission declarations, control-flow
+joins for ownership transfer, mixed ordinary permission/data argument
+lists, generic `Token` and checked `Fungible`, and source creation of an
+owned lifetime permission remain part of this task.

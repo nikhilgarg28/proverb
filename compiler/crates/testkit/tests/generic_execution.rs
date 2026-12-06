@@ -81,6 +81,103 @@ fn indexed_permission_fields_keep_outer_key_bindings() {
 }
 
 #[test]
+fn owned_permission_transfers_execute_in_all_profiles() {
+    let cases = fixtures();
+    for name in [
+        "a runtime function returns a permission transferred by an erased step",
+        "an owned permission crosses a call in an aggregate field",
+    ] {
+        let (_, fixture) = cases.iter().find(|(_, f)| f.name == name).unwrap();
+        for (program, release) in ExecutionProfiles::new(&fixture.program).cases() {
+            assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+            assert_eq!(run_native(program, release).unwrap(), "returns 42");
+        }
+    }
+}
+
+#[test]
+fn source_permission_transfer_survives_erasure() {
+    use proverb_core::{Arg, CallTarget, LArg, Operand, Place, RVal, Stmt, Term, Ty};
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+        #[derive(!Discard)]
+        struct Envelope<k: Lifetime> { data: u32, permission: Alive(k) }
+
+        logic fn pass<k: Lifetime>(permission: Alive(k)) -> Alive(k) { permission }
+
+        fn relay<k: Lifetime>(data: u32) -> u32 needs(permission: Alive(k)) gives(Alive(k)) {
+            let carried = pass(permission);
+            let envelope = Envelope { data, permission: carried };
+            let Envelope { data: answer, permission: returned } = envelope;
+            answer
+        }
+        fn main() -> u32 { 0 }
+    "#;
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let lowered = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(lowered.diags.is_empty(), "{}", lowered.render(&resolved));
+    let mut program = lowered.program;
+    let relay = program
+        .fns
+        .iter()
+        .chain(program.generics.functions.iter().map(|f| &f.definition))
+        .find(|f| f.name.ends_with("::relay") || f.name == "relay")
+        .unwrap_or_else(|| {
+            let ordinary: Vec<_> = program.fns.iter().map(|f| &f.name).collect();
+            let generic: Vec<_> = program
+                .generics
+                .functions
+                .iter()
+                .map(|f| &f.definition.name)
+                .collect();
+            panic!("missing relay in {ordinary:?} and {generic:?}");
+        })
+        .name
+        .clone();
+    // Source currently introduces Alive via using, where the token is pinned.
+    // Supply an owned input with the existing model fixture's test adapters.
+    let (_, fixture) = fixtures()
+        .into_iter()
+        .find(|(_, f)| f.name == "an owned permission crosses a call in an aggregate field")
+        .unwrap();
+    for name in ["mintEnvelope", "redeemEnvelope"] {
+        program.fns.push(fixture.program.fn_(name).unwrap().clone());
+    }
+    let result = Place::Loc("answer".into());
+    program
+        .fns
+        .iter_mut()
+        .find(|f| f.name == "main")
+        .unwrap()
+        .body = Some(Stmt::Block(vec![
+        Stmt::Step("mintEnvelope".into(), vec![], vec!["input".into()]),
+        Stmt::Var("answer".into(), Ty::Int(32)),
+        Stmt::Assign(
+            result.clone(),
+            RVal::Instance(
+                CallTarget::Function(relay, vec![], vec![Term::Const("envelope key".into())]),
+                vec![Arg::Val(Operand::Nat(42))],
+                vec![LArg::Own("input".into())],
+                vec!["output".into()],
+            ),
+        ),
+        Stmt::Step(
+            "redeemEnvelope".into(),
+            vec![LArg::Own("output".into())],
+            vec![],
+        ),
+        Stmt::Ret(Operand::Move(result), vec![]),
+    ]));
+    for (program, release) in ExecutionProfiles::new(&program).cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
+}
+
+#[test]
 fn validated_shared_reference_bindings_execute_in_all_backends() {
     let (_, fixture) = fixtures()
         .into_iter()

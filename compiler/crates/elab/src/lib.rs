@@ -98,11 +98,18 @@ pub(crate) struct Names {
     fns: HashMap<FnId, String>,
     logical_types: HashMap<ItemId, String>,
     std_logical_props: std::collections::HashSet<ItemId>,
-    borrowed_lifetime_needs: HashMap<FnId, Vec<proverb_core::Param>>,
+    lifetime_needs: HashMap<FnId, Vec<proverb_core::Param>>,
     lifetime_gives: HashMap<FnId, Vec<proverb_core::Param>>,
+    ordinary_permissions: HashMap<FnId, OrdinaryPermissions>,
     lifetime_bindings: HashMap<FnId, proverb_core::Intrinsic>,
     shared_scope: Option<(FnId, FnId)>,
     mutable_scope: Option<(FnId, FnId)>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct OrdinaryPermissions {
+    inputs: usize,
+    output: bool,
 }
 
 /// The core name of a declaration; `modules` holds each module's path,
@@ -317,8 +324,9 @@ fn run(
         fns: HashMap::default(),
         logical_types: HashMap::default(),
         std_logical_props: source_std.logical_props.clone(),
-        borrowed_lifetime_needs: HashMap::default(),
+        lifetime_needs: HashMap::default(),
         lifetime_gives: HashMap::default(),
+        ordinary_permissions: HashMap::default(),
         lifetime_bindings: HashMap::default(),
         shared_scope: None,
         mutable_scope: None,
@@ -425,7 +433,7 @@ fn run(
             names.lifetime_bindings.insert(id, binding);
         }
         for (clause, entries) in [
-            (SyntaxKind::Needs, &mut names.borrowed_lifetime_needs),
+            (SyntaxKind::Needs, &mut names.lifetime_needs),
             (SyntaxKind::Gives, &mut names.lifetime_gives),
         ] {
             match permissions::contract(resolved, f, clause, intrinsic) {
@@ -434,6 +442,67 @@ fn run(
                 }
                 Ok(_) => {}
                 Err(diagnostic) => diags.push((f.file, *diagnostic)),
+            }
+        }
+        let lifetime_types = lower::Types {
+            sigs,
+            names: &names,
+            local: None,
+            parameters: &f.generics,
+            never_type_used: &names.never_type_used,
+        };
+        let inputs: Vec<_> = f
+            .params
+            .iter()
+            .filter_map(|p| {
+                if !matches!(
+                    sigs.interner.global_kind(p.ty),
+                    Kind::Std(proverb_types::Std::Alive, _)
+                ) {
+                    return None;
+                }
+                let mode = match p.mode {
+                    proverb_types::Mode::Val => proverb_core::Mode::Val,
+                    proverb_types::Mode::Shr => proverb_core::Mode::Shr,
+                    proverb_types::Mode::Mut => proverb_core::Mode::Mut,
+                };
+                Some(proverb_core::Param {
+                    name: p.name.clone(),
+                    ty: lifetime_types.core_ty(p.ty)?,
+                    mode,
+                })
+            })
+            .collect();
+        let output = matches!(
+            sigs.interner.global_kind(f.ret),
+            Kind::Std(proverb_types::Std::Alive, _)
+        )
+        .then(|| lifetime_types.core_ty(f.ret))
+        .flatten();
+        if !inputs.is_empty() || output.is_some() {
+            names.ordinary_permissions.insert(
+                id,
+                OrdinaryPermissions {
+                    inputs: inputs.len(),
+                    output: output.is_some(),
+                },
+            );
+            if !inputs.is_empty() {
+                names
+                    .lifetime_needs
+                    .entry(id)
+                    .or_default()
+                    .splice(..0, inputs);
+            }
+            if let Some(ty) = output {
+                names.lifetime_gives.entry(id).or_default().insert(
+                    0,
+                    proverb_core::Param {
+                        name: "$returned permission".into(),
+                        ty,
+                        mode: proverb_core::Mode::Val,
+                    },
+                );
             }
         }
         let name = if let Some(tr) = f.trait_owner {
@@ -489,7 +558,16 @@ fn run(
         type_exports: Vec::new(),
         structs: Vec::new(),
         enums: Vec::new(),
-        perms: if names.borrowed_lifetime_needs.is_empty() {
+        perms: if names.lifetime_needs.is_empty()
+            && names.lifetime_gives.is_empty()
+            && !adts.iter().any(|(_, adt)| {
+                adt.fields.iter().any(|f| {
+                    matches!(
+                        sigs.interner.global_kind(f.ty),
+                        Kind::Std(proverb_types::Std::Alive, _)
+                    )
+                })
+            }) {
             Vec::new()
         } else {
             vec![(permissions::TOKEN.into(), true)]
@@ -557,23 +635,33 @@ fn run(
                 let sealed_reference = representation != StructRepresentation::Ordinary;
                 let mut fields = Vec::new();
                 let mut ok = true;
-                for f in adt.fields.iter().filter(|f| f.logical) {
-                    diags.push((
-                        adt.file,
-                        codes::not_yet(
-                            f.span,
-                            "this logical field",
-                            "proof or permission fields in a source struct",
-                        ),
-                    ));
-                    ok = false;
-                }
-                for f in adt.fields.iter().filter(|f| !f.logical) {
+                for f in &adt.fields {
                     let ty = if sealed_reference {
                         lw.sealed_ref_field(f.ty)
                     } else {
                         lw.core_ty(f.ty)
                     };
+                    if f.logical {
+                        let unsupported = match ty {
+                            Some(proverb_core::Ty::Perm(..))
+                                if adt.not_discard && !adt.logical && !adt.foreign =>
+                            {
+                                None
+                            }
+                            Some(proverb_core::Ty::Perm(..)) => {
+                                Some("an Alive field outside a runtime struct declared `!Discard`")
+                            }
+                            _ => Some("proof or permission fields in a source struct"),
+                        };
+                        if let Some(unsupported) = unsupported {
+                            diags.push((
+                                adt.file,
+                                codes::not_yet(f.span, "this logical field", unsupported),
+                            ));
+                            ok = false;
+                            continue;
+                        }
+                    }
                     match ty {
                         // Every named field type in an extern layout must itself
                         // opt in. Check the float at its declaring field once,

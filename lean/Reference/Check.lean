@@ -1712,6 +1712,10 @@ def signatureHasLogicalIndices (w : World) (s : FnSig) : Bool :=
 
 /-- A logical declaration with a permission contract has a statement body. -/
 private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
+  let isAlive : Ty → Bool := fun t => match t with
+    | .adt "Alive" [_] => true
+    | _ => false
+  if isAlive s.ret || s.params.any (fun p => isAlive p.ty) then return true
   let tf := w.files[s.file]!
   let f := tf.src
   for kind in ["Needs", "Gives"] do
@@ -1740,6 +1744,15 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
     for p in s.params do
       let l : Local := { ty := p.ty, mode := p.mode, mutable := p.mutable || p.mode == .mut }
       modify fun st => { st with locals := st.locals.insert p.decl l }
+    if let some needs := f.child s.node "Needs" then
+      for item in f.nodes needs do
+        if f.kind item != "ContractItem" then continue
+        let some name := f.child item "Ident" | continue
+        let some written := (f.child item "RefType").orElse (fun _ => f.child item "PathType") | continue
+        let (mode, ty) := modeTy w sc written
+        if let .adt "Alive" [_] := ty then
+          let l : Local := { ty, mode, mutable := mode == .mut }
+          modify fun st => { st with locals := st.locals.insert name l }
     if let some (m, tok) := s.receiver then
       let l : Local := { ty := (s.writtenReceiver <|> s.owner).getD .unknown, mode := m, mutable := m == .mut }
       modify fun st => { st with locals := st.locals.insert tok l }

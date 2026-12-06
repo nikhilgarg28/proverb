@@ -230,11 +230,9 @@ impl<'p> Builder<'p> {
                     .iter()
                     .find(|d| d.definition.name == *n)
                 {
-                    check_layout_slots(
-                        &d.indices,
-                        d.definition.fields.iter().map(|(_, ty)| ty),
-                        &d.definition.invariants,
-                    )?;
+                    // Erasure drops permission fields. When retaining a body
+                    // for rechecking, keep the dependent shape slots below.
+                    check_layout_slots(&d.indices, std::iter::empty(), &d.definition.invariants)?;
                     let subst = Substitution {
                         types: d
                             .parameters
