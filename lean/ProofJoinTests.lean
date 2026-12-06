@@ -467,4 +467,31 @@ def main : IO Unit := do
   require "a named update cannot claim a stale witness proves the current template"
     (!(replaceNamed outside env [] (namedJoin.point.kernel.telescope.map (·.domain))
       910 (eq (.nat "11") (.nat "12")) (refl (.nat "11"))).isOk)
+  let valuePoints ← raw.points.mapM fun point => do
+    let .ok captured := point.kernel.capture "answer" | throw (IO.userError "logical binding capture unavailable")
+    let .ok source := point.source.eventAt env [] (point.kernel.telescope.map (·.domain))
+      (.boundValue 911 (c "Nat") captured) | throw (IO.userError "named logical value invalid")
+    pure {point with source}
+  let .ok valueJoin := mergeNamed env [] valuePoints | throw (IO.userError "logical bindings did not join")
+  let some retained := valueJoin.point.source.facts.find? (·.origin == .namedValue 911)
+    | throw (IO.userError "joined logical binding lost")
+  let sourceValue : SourceLemma := {
+    domains := valueJoin.point.kernel.telescope.map (·.domain),goal := retained.type,proof := retained.proof}
+  let valueEdges := valueJoin.edges.map fun edge =>
+    ({domains := edge.domains,arguments := edge.arguments,goal := c "Nat"} : Predecessor)
+  require "named logical bindings can be instantiated at every actual predecessor"
+    (instantiateValue env [] sourceValue valueEdges).isOk
+  let wrongValueEdges := valueEdges.modify 1 fun edge => {edge with goal := c "Bool"}
+  require "a logical binding cannot have a different type on one predecessor"
+    (!(instantiateValue env [] sourceValue wrongValueEdges).isOk)
+  require "a logical value cannot serve as a proof at the same site"
+    (!(instantiate env [] sourceValue valueEdges).isOk)
+  require "a proof cannot reuse the identifier of a live logical value"
+    (!(valueJoin.point.source.eventAt env [] sourceValue.domains
+      (.boundProof 911 (c "True") (c "True.intro"))).isOk)
+  let reclassified := valuePoints.modify 1 fun point => {point with source := {point.source with
+    facts := point.source.facts.map fun fact => if fact.origin == .namedValue 911 then
+      {fact with origin := .named 911,type := c "True",proof := c "True.intro"} else fact}}
+  require "a shared logical binding cannot change to proof evidence on one predecessor"
+    (!(mergeNamed env [] reclassified).isOk)
   IO.println "proof-join: checked source lemma transport, dependent telescopes and capture rejection controls passed"

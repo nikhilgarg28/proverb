@@ -40,9 +40,14 @@ private def contains (needle : LTerm) : LTerm → Bool
 inductive FactOrigin where
   | runtime (binder : BinderOrigin)
   | named (id : FactId)
+  | namedValue (id : FactId)
   | anonymous (id : FactId)
   | joinValue (site : SiteId) (name : String)
   deriving BEq, Repr, Inhabited
+
+def FactOrigin.binding : FactOrigin → Option FactId
+  | .named id | .namedValue id => some id
+  | _ => none
 
 structure VisibleFact where
   origin : FactOrigin
@@ -131,6 +136,7 @@ inductive EventKind where
   becomes a known fact. Its term/type are in this exact point's telescope. -/
   | proved (id : FactId) (type proof : LTerm)
   | boundProof (id : FactId) (type proof : LTerm)
+  | boundValue (id : FactId) (type value : LTerm)
   /-- An explicit returned proof value bound in an outer scope. Assignments to
   existing kept bindings additionally need their versioned type template and
   are a later increment; this event cannot silently replace such a binding. -/
@@ -207,17 +213,25 @@ def SourceView.eventAt (env : Lean.Environment) (definitions : List ProofKernel.
   | .proved id type proof | .boundProof id type proof =>
     let named := match event with | .boundProof .. => true | _ => false
     let origin := if named then FactOrigin.named id else .anonymous id
-    if view.facts.any (·.origin == origin) then throw "proof-control metadata: duplicate visible proof binding"
+    if view.facts.any (fun f => f.origin == origin || (named && f.origin.binding == some id)) then
+      throw "proof-control metadata: duplicate visible proof binding"
     kernelAt env definitions domains proof type
     kernelAt env definitions domains type (.sort 0)
     return {view with facts := view.facts ++ [{origin,owner := view.owner,type,proof}]}
+  | .boundValue id type value =>
+    let origin := FactOrigin.namedValue id
+    if view.facts.any (fun f => f.origin.binding == some id) then
+      throw "proof-control metadata: duplicate visible logical binding"
+    kernelAt env definitions domains type (.sort 1)
+    kernelAt env definitions domains value type
+    return {view with facts := view.facts ++ [{origin,owner := view.owner,type,proof := value}]}
   | .exportProof target id type proof =>
     unless target != view.owner && view.scopes.contains target do
       throw "proof-control metadata: an explicit proof export needs an active outer scope"
     kernelAt env definitions domains proof type
     kernelAt env definitions domains type (.sort 0)
     let origin := FactOrigin.named id
-    if view.facts.any (fun f => f.origin == origin && f.owner == target) then
+    if view.facts.any (fun f => f.origin.binding == some id && f.owner == target) then
       throw "proof-control metadata: kept proof assignments are not represented"
     return {view with facts := view.facts ++ [{origin,owner := target,type,proof}]}
   | .rewrite id model left right proof =>

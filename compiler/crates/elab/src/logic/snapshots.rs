@@ -55,6 +55,28 @@ fn known_enum_payload<'a>(
 }
 
 impl Context<'_> {
+    pub(super) fn check_erased_statement(
+        &mut self,
+        statement: Node<'_>,
+        ty: &Term,
+    ) -> Result<bool> {
+        if snapshot_binding(statement) && self.check(ty.clone(), Term::Sort { level: 1 }) {
+            let binding = statement
+                .child(K::IdentPat)
+                .and_then(|p| p.child(K::Ident))
+                .ok_or_else(|| unsupported(statement, "this snapshot binding pattern"))?;
+            self.snapshot_bindings.insert(binding.index());
+            Ok(true)
+        } else if self.check(ty.clone(), Term::Sort { level: 0 }) {
+            Ok(false)
+        } else {
+            Err(unsupported(
+                statement,
+                "a non-proof binding in erased runtime proof code",
+            ))
+        }
+    }
+
     pub(super) fn declared_snapshot(&self, annotation: Node<'_>) -> Option<Receiver> {
         if annotation.kind() != K::PathType {
             return None;

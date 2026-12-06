@@ -284,7 +284,7 @@ impl Replay<'_, '_> {
             .rev()
             // Named bindings are already candidates through local_values.
             // Searching them here too repeats normalization of large proofs.
-            .filter(|f| !matches!(f.origin, FactOrigin::Named(_)))
+            .filter(|f| f.origin.binding().is_none())
             .map(|f| f.proof.clone())
             .chain((0..self.initial).rev().map(|i| Term::Bound {
                 index: (depth - 1 - i) as u32,
@@ -681,12 +681,7 @@ impl Replay<'_, '_> {
                                 } else {
                                     cx.logical_statement(statement)?
                                 };
-                                if !cx.check(ty.clone(), Term::Sort { level: 0 }) {
-                                    return Err(unsupported(
-                                        statement,
-                                        "a non-proof binding in erased runtime proof code",
-                                    ));
-                                }
+                                cx.check_erased_statement(statement, &ty)?;
                                 frames.push(Frame::Check(ty, value));
                             }
                             ProofEvent::MatchNames(_)
@@ -981,6 +976,8 @@ impl Replay<'_, '_> {
                 let ty = cx.infer(proof.clone(), self.block)?;
                 let origin = if *token == u32::MAX {
                     FactOrigin::Anonymous(index as u32)
+                } else if cx.snapshot_bindings.contains(token) {
+                    FactOrigin::NamedValue(*token)
                 } else {
                     FactOrigin::Named(*token)
                 };
@@ -1080,11 +1077,9 @@ impl Replay<'_, '_> {
             .source
             .facts
             .iter()
-            .filter_map(|f| match f.origin {
-                FactOrigin::Named(token) if !self.sites.captures.contains(&token) => {
-                    Some((token, f.proof.clone(), depth))
-                }
-                _ => None,
+            .filter_map(|f| {
+                let token = f.origin.binding()?;
+                (!self.sites.captures.contains(&token)).then(|| (token, f.proof.clone(), depth))
             })
             .collect();
         cx.rewrites = rewrites.unwrap_or_default();
@@ -1396,6 +1391,7 @@ impl Replay<'_, '_> {
                         self.join_equations(&current.joined.point.source, depth)?;
                     cx.join_rewrites = equations;
                     cx.join_conditions = (!conditions.is_empty()).then_some((depth, conditions));
+                    let mut bound_value = false;
                     let checked = match sites[0].event {
                         ProofEvent::CaptureArgument(node) => self.capture_argument(cx, *node),
                         ProofEvent::Statement(node)
@@ -1415,14 +1411,8 @@ impl Replay<'_, '_> {
                                 cx.logical_statement(statement)
                             };
                             checked.and_then(|(ty, proof)| {
-                                if cx.check(ty.clone(), Term::Sort { level: 0 }) {
-                                    Ok((ty, proof))
-                                } else {
-                                    Err(unsupported(
-                                        statement,
-                                        "a non-proof binding in shared runtime proof code",
-                                    ))
-                                }
+                                bound_value = cx.check_erased_statement(statement, &ty)?;
+                                Ok((ty, proof))
                             })
                         }
                         ProofEvent::Return | ProofEvent::CallProofs { .. } => {
@@ -1516,18 +1506,22 @@ impl Replay<'_, '_> {
                         } else if let Some(token) =
                             statement.child(K::IdentPat).and_then(|p| p.child(K::Ident))
                         {
-                            current
-                                .event(
-                                    &mut cx.environment,
-                                    &EventKind::BoundProof {
-                                        id: token.index(),
-                                        ty: goal.clone(),
-                                        proof: proof.clone(),
-                                    },
-                                )
-                                .map_err(|e| {
-                                    Box::new(codes::core_rejected(statement.span(), &e))
-                                })?;
+                            let binding = if bound_value {
+                                EventKind::BoundValue {
+                                    id: token.index(),
+                                    ty: goal.clone(),
+                                    value: proof.clone(),
+                                }
+                            } else {
+                                EventKind::BoundProof {
+                                    id: token.index(),
+                                    ty: goal.clone(),
+                                    proof: proof.clone(),
+                                }
+                            };
+                            current.event(&mut cx.environment, &binding).map_err(|e| {
+                                Box::new(codes::core_rejected(statement.span(), &e))
+                            })?;
                         }
                     }
                     let lemma = join::SourceLemma {
@@ -1554,9 +1548,12 @@ impl Replay<'_, '_> {
                             })
                         })
                         .collect::<Result<Vec<_>>>()?;
-                    let instances =
+                    let instances = if bound_value {
+                        join::instantiate_value(&mut cx.environment, &lemma, &predecessors)
+                    } else {
                         join::instantiate(&mut cx.environment, &lemma, &predecessors)
-                            .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
+                    }
+                    .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
                     for (site, instance) in sites.iter().zip(instances) {
                         holes[site.hole] = Some((instance.goal, instance.proof));
                     }

@@ -17,13 +17,25 @@ logic fn argument(s: Snap<Command<u8>>, fallback: Snap<u8>) -> Snap<u8> {
 
 fn start(byte: u8) -> (r: u8) needs(@(byte <= 255)) gives(@(r === byte)) {
     let command = Command::Start(byte);
-    prove(is_start(snap!(command)) === true) by unfold!(is_start(snap!(command)));
-    prove(argument(snap!(command), snap!(byte)) === snap!(byte))
-        by unfold!(argument(snap!(command), snap!(byte)));
+    let captured = snap!(command);
+    prove(is_start(captured) === true) by unfold!(is_start(captured));
+    prove(argument(captured, snap!(byte)) === snap!(byte))
+        by unfold!(argument(captured, snap!(byte)));
     byte
+}
+
+fn capture_across_join(change: bool) {
+    let mut place = false;
+    let before = snap!(place);
+    if change { place = true; }
+    let after = (snap!(place));
+    prove(before === false);
+    prove(after === place);
 }
 
 fn main() -> (r: u32) gives(@(r === 42)) {
     start(255u8);
+    capture_across_join(true);
+    capture_across_join(false);
     42
 }

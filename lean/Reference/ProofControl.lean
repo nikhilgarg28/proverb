@@ -83,6 +83,9 @@ private def event (mapping : Addresses) (j : Json) : Except String Event := do
       fields data ["kind","id","type","proof"]
       pure ((if name == "proved" then EventKind.proved else .boundProof)
         (← number "id") (← term "type") (← term "proof"))
+    | "boundValue" =>
+      fields data ["kind","id","type","value"]
+      pure (.boundValue (← number "id") (← term "type") (← term "value"))
     | "exportProof" =>
       fields data ["kind","target","id","type","proof"]
       pure (.exportProof (← number "target") (← number "id") (← term "type") (← term "proof"))
@@ -95,6 +98,7 @@ private def event (mapping : Addresses) (j : Json) : Except String Event := do
 private def writeFact (f : VisibleFact) : Json :=
   let origin := match f.origin with
     | .named id => Json.mkObj [("kind",.str "named"),("id",toJson id)]
+    | .namedValue id => Json.mkObj [("kind",.str "namedValue"),("id",toJson id)]
     | .anonymous id => Json.mkObj [("kind",.str "anonymous"),("id",toJson id)]
     | .joinValue site name => Json.mkObj [("kind",.str "joinValue"),("site",toJson site),("name",toJson name)]
     | .runtime binder => Json.mkObj [("kind",.str "runtime"),("category",.str (match binder with

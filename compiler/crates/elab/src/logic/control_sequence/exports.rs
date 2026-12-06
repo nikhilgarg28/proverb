@@ -70,7 +70,7 @@ pub(super) fn restore_joined(
 ) -> Result<()> {
     let depth = point.state.domains.len();
     for fact in &point.source.facts {
-        let FactOrigin::Named(token) = fact.origin else {
+        let Some(token) = fact.origin.binding() else {
             continue;
         };
         if private_arguments.contains(&token) {

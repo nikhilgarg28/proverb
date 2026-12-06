@@ -105,6 +105,23 @@ pub fn instantiate(
     source: &SourceLemma,
     edges: &[Predecessor],
 ) -> Result<Vec<Instance>> {
+    instantiate_at(env, source, edges, 0)
+}
+
+pub fn instantiate_value(
+    env: &mut CheckedLogicEnv,
+    source: &SourceLemma,
+    edges: &[Predecessor],
+) -> Result<Vec<Instance>> {
+    instantiate_at(env, source, edges, 1)
+}
+
+fn instantiate_at(
+    env: &mut CheckedLogicEnv,
+    source: &SourceLemma,
+    edges: &[Predecessor],
+    level: u32,
+) -> Result<Vec<Instance>> {
     if edges.is_empty() {
         return Err("proof join: a source proof site has no continuing predecessor".into());
     }
@@ -112,7 +129,7 @@ pub fn instantiate(
         env,
         &source.domains,
         source.goal.clone(),
-        Term::Sort { level: 0 },
+        Term::Sort { level },
     )?;
     check_at(
         env,
@@ -136,7 +153,7 @@ pub fn instantiate(
             }
             let proof = substitute(&edge.arguments, &source.proof)?;
             let goal = substitute(&edge.arguments, &source.goal)?;
-            check_at(env, &edge.domains, goal, Term::Sort { level: 0 })?;
+            check_at(env, &edge.domains, goal, Term::Sort { level })?;
             check_at(env, &edge.domains, proof.clone(), edge.goal.clone())?;
             Ok(Instance {
                 goal: edge.goal.clone(),
@@ -1391,9 +1408,9 @@ impl FlowState {
             .event(env, &self.joined.point.state, event)
     }
 }
-/// Join the current values of named source proofs through the already checked
-/// runtime substitutions. A changed proposition must have one shared image;
-/// private arm proof search cannot manufacture that image or its witnesses.
+/// Join named logical bindings through the checked runtime substitutions.
+/// Each binding type must have one shared image, and each predecessor supplies
+/// a checked value in that image.
 pub fn merge_named(env: &mut CheckedLogicEnv, points: &[SourcePoint]) -> Result<JoinedPoint> {
     let joined = merge_conditional(env, points)?;
     merge_named_into(env, joined, points)
@@ -1429,8 +1446,10 @@ pub fn merge_named_into(
         .first()
         .ok_or("proof join: missing named predecessor")?;
     for candidate in &first.source.facts {
-        let control::FactOrigin::Named(id) = candidate.origin else {
-            continue;
+        let (id, level) = match candidate.origin {
+            control::FactOrigin::Named(id) => (id, 0),
+            control::FactOrigin::NamedValue(id) => (id, 1),
+            _ => continue,
         };
         let mut matching = vec![];
         for point in points {
@@ -1438,14 +1457,15 @@ pub fn merge_named_into(
                 .source
                 .facts
                 .iter()
-                .filter(|f| {
-                    f.origin == control::FactOrigin::Named(id) && f.owner == candidate.owner
-                })
+                .filter(|f| f.origin.binding() == Some(id) && f.owner == candidate.owner)
                 .collect::<Vec<_>>();
             if facts.len() > 1 {
                 return Err("proof join: duplicate named proof on a predecessor".into());
             }
             if let [fact] = facts.as_slice() {
+                if fact.origin != candidate.origin {
+                    return Err("proof join: named binding changes kind on a predecessor".into());
+                }
                 if !point.source.scopes.contains(&fact.owner) {
                     return Err("proof join: named proof has no active owner".into());
                 }
@@ -1453,7 +1473,7 @@ pub fn merge_named_into(
                     env,
                     &point.state.domains,
                     fact.ty.clone(),
-                    Term::Sort { level: 0 },
+                    Term::Sort { level },
                 )?;
                 check_at(
                     env,

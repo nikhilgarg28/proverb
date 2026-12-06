@@ -482,6 +482,19 @@ fn logical_call_statement(
         .any(|n| logical_call(resolved, checked, body, file, n))
 }
 
+fn snapshot_binding(statement: Node<'_>) -> bool {
+    fn snapshot(mut expression: Node<'_>) -> bool {
+        while expression.kind() == K::ParenExpr {
+            let Ok(inner) = one(expression) else {
+                return false;
+            };
+            expression = inner;
+        }
+        expression.kind() == K::SnapExpr
+    }
+    statement.kind() == K::LetStmt && children(statement).last().is_some_and(|&n| snapshot(n))
+}
+
 pub(super) fn runtime_proof_statement(
     resolved: &Resolved,
     checked: &Checked,
@@ -492,6 +505,7 @@ pub(super) fn runtime_proof_statement(
     entry_proof_statement(n)
         || logical_call_statement(resolved, checked, body, file, n)
         || kept::assignment(resolved, file, n).is_some()
+        || snapshot_binding(n)
 }
 
 pub(super) fn proof_assignment_value<'a>(
@@ -535,6 +549,7 @@ struct Context<'a> {
     model_values: BTreeMap<u32, Receiver>,
     /// Snapshot projections use the declaration's snapshot field types.
     snapshot_values: BTreeMap<u32, Receiver>,
+    snapshot_bindings: std::collections::BTreeSet<u32>,
     runtime_values: BTreeMap<u32, sequence::RuntimeValue>,
     /// Mutable formals' result-model binders, present only while checking gives.
     final_parameters: Vec<(u32, usize)>,
@@ -587,6 +602,7 @@ impl<'a> Context<'a> {
             local_values: vec![],
             model_values: BTreeMap::new(),
             snapshot_values: BTreeMap::new(),
+            snapshot_bindings: std::collections::BTreeSet::new(),
             runtime_values: BTreeMap::new(),
             final_parameters: vec![],
             visible_facts: None,

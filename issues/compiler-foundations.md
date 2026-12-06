@@ -1316,3 +1316,10 @@ snapshot, including the original numeric range obligation. Tests reject
 changing the tag, changing its payload, or omitting the range evidence.
 An opaque enum value still needs a way to supply bounds for the active
 variant's payload.
+
+An ordinary `let` can bind a snapshot for erased checking. The binding
+keeps the value from its own capture point when the source place changes.
+The source proof context carries named logical values through joins with
+their checked types. It validates each predecessor and keeps the binding
+in its lexical scope. A logical value cannot serve as proof evidence or
+change into a proof binding on one predecessor.

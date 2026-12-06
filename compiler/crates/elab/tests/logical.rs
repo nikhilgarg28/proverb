@@ -14,18 +14,43 @@ fn enum_capture_converts_the_known_payload_and_preserves_its_tag() {
     );
     let (_, diagnostics) = elaborate(&wrong_tag);
     assert!(
-        diagnostics.contains("P0200") && diagnostics.contains("is_start(snap!(command))"),
+        diagnostics.contains("P0200") && diagnostics.contains("is_start(captured)"),
         "{diagnostics}"
     );
     let wrong_value = source.replace("Command::Start(byte)", "Command::Start(0u8)");
     let (_, diagnostics) = elaborate(&wrong_value);
     assert!(
-        diagnostics.contains("P0200") && diagnostics.contains("argument(snap!(command)"),
+        diagnostics.contains("P0200") && diagnostics.contains("argument(captured,"),
         "{diagnostics}"
     );
     let (_, diagnostics) = elaborate(&source.replace(" needs(@(byte <= 255))", ""));
     assert!(
         diagnostics.contains("snapshot without range evidence"),
+        "{diagnostics}"
+    );
+    let stale = source.replace("prove(after === place)", "prove(after === before)");
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(
+        (diagnostics.contains("P0200") || diagnostics.contains("P0312"))
+            && diagnostics.contains("after === before"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn a_snapshot_binding_cannot_supply_a_runtime_result() {
+    let source = "fn f(x: bool) -> bool { let erased = snap!(x); erased }";
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let diagnostics = if checked.errors() == 0 {
+        let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+        elaborated.render(&resolved)
+    } else {
+        checked.render(&resolved)
+    };
+    assert!(
+        diagnostics.contains("error[") && diagnostics.contains("erased"),
         "{diagnostics}"
     );
 }
