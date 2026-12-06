@@ -8,6 +8,7 @@ pub fn check(
     inputs: &[Vec<u8>],
     placements: &HashMap<Location, Segment>,
     slots: &HashMap<String, u64>,
+    indexes: &[Option<Vec<&str>>],
     entry: &str,
     bytes: &[u8],
 ) -> Result<()> {
@@ -64,6 +65,7 @@ pub fn check(
         }
     }
     for (module, file) in files.iter().enumerate() {
+        let mut observed = std::collections::BTreeSet::new();
         for source in file.sections() {
             let object::SectionFlags::Elf { sh_flags, .. } = source.flags() else {
                 return Err("unexpected source format".into());
@@ -116,6 +118,11 @@ pub fn check(
                     return Err("invalid relocation target".into());
                 };
                 let sym = file.symbol_by_index(id)?;
+                if indexes[module].is_some()
+                    && (sym.is_undefined() || super::stubs::is_canonical(sym.name()?))
+                {
+                    observed.insert(sym.name()?);
+                }
                 let target = if super::stubs::is_canonical(sym.name()?) {
                     *slots
                         .get(sym.name()?)
@@ -145,6 +152,11 @@ pub fn check(
             if original[cursor..] != actual[cursor..] {
                 return Err("unexplained bytes after final relocation".into());
             }
+        }
+        if let Some(index) = &indexes[module]
+            && !observed.into_iter().eq(index.iter().copied())
+        {
+            return Err("compiler import index disagrees with object relocations".into());
         }
     }
     Ok(())

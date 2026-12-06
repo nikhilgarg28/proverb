@@ -277,6 +277,58 @@ def insert_dependency(compiler, linker, work):
     assert build(True) == prior
 
 
+def compiler_import_index(compiler, linker, work):
+    root = work / "index"
+    (root / "src").mkdir(parents=True)
+    manifest = root / "Proverb.toml"
+    manifest.write_text('[package]\nname="indexed"\n')
+    (root / "src/main.prvb").write_text("mod sibling; fn main() -> u32 { sibling::value() }")
+    (root / "src/sibling.prvb").write_text("pub fn value() -> u32 { 23u32 }")
+    run(compiler, "build", "--manifest-path", manifest, "-o", root / "system")
+    assert subprocess.run([root / "system"]).returncode == 23
+    objects = sorted(root.glob("target/proverb-cache/v1/*/module-objects/*.o"))
+    stripped = []
+    imports = {}
+    for i, obj in enumerate(objects):
+        metadata = root / f"index-{i}"
+        plain = root / f"plain-{i}.o"
+        run("objcopy", "--dump-section", f".proverb.imports.v1={metadata}", obj, root / "dump.o")
+        imports[obj] = metadata.read_bytes()
+        run("objcopy", "--remove-section", ".proverb.imports.v1", obj, plain)
+        stripped.append(plain)
+    target = b"pv_dev_" + b"indexed::sibling::value".hex().encode()
+    assert any(target in data.split(b"\0") for data in imports.values()), imports
+    common = [linker, "--proverb-main", "--audit", "--cache-dir", root / "cache"]
+    base = root / "base"
+    run(*common, "-o", base, *objects)
+    images = []
+    for i, inputs in enumerate([objects, stripped]):
+        out = root / f"image-{i}"
+        run(*common, "--previous", base, "-o", out, *inputs)
+        assert subprocess.run([out]).returncode == 23
+        images.append(out.read_bytes())
+    assert images[0] == images[1]
+    # An extra import resolving successfully must still fail the independent audit.
+    provider = next(obj for obj, data in imports.items() if not data)
+    fake = root / "fake"
+    fake.write_bytes(b"_start\0")
+    damaged = root / "damaged.o"
+    run("objcopy", "--update-section", f".proverb.imports.v1={fake}", provider, damaged)
+    result = subprocess.run([*common, "-o", base,
+                             *(damaged if obj == provider else obj for obj in objects)],
+                            capture_output=True)
+    assert result.returncode and b"index disagrees" in result.stderr, result.stderr
+    assert base.read_bytes() == images[0]
+    importer = next(obj for obj, data in imports.items() if target in data.split(b"\0"))
+    fake.write_bytes(b"")
+    run("objcopy", "--update-section", f".proverb.imports.v1={fake}", importer, damaged)
+    result = subprocess.run([linker, "--proverb-main", "-o", base,
+                             *(damaged if obj == importer else obj for obj in objects)],
+                            capture_output=True)
+    assert result.returncode and b"canonical reference lacks a stub" in result.stderr, result.stderr
+    assert base.read_bytes() == images[0]
+
+
 def insert_compiler_module(compiler, linker, work):
     # Fresh checkouts have distinct paths and the second package inserts a
     # module before both original ones. Use the actual compiler's cached ELF.
@@ -511,6 +563,7 @@ if __name__ == "__main__":
         audit_stub_generations(args.linker, Path(directory))
         nested_function_identity(args.compiler, args.linker, Path(directory))
         insert_dependency(args.compiler, args.linker, Path(directory))
+        compiler_import_index(args.compiler, args.linker, Path(directory))
         insert_compiler_module(args.compiler, args.linker, Path(directory))
         grow_earlier_module(args.linker, Path(directory))
         grow_sibling_section(args.linker, Path(directory))

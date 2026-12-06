@@ -37,6 +37,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Add and remove the only incoming call to a canonical function in an unchanged object. Check reuse, independent audit and execution of all three generations.
 - [x] ELF warm link: deterministic persistent section placement, indexed reverse dependencies, versioned generation-bound metadata, crash/concurrency tests, large sections and stub overflow. Force high-fanout code/data moves and reachability changes.
 - [x] Independently check ELF section file mappings, canonical reference placement, fixed header fields and padding. Reject mutations to the header, a page gap and the unused tail of a forwarding stub.
+- [x] Emit a deterministic ELF relocation-import index from Cranelift, use it to build the reverse index, and independently validate it. Compare indexed and ordinary objects from one base and reject missing or invented imports.
 - [ ] Compiler handoff: deterministic object index and compiler delta input. Compare each path byte-for-byte from the same base. Complete verifier mutation coverage of synthesized bytes, permissions and missing dependencies.
 - [x] W8 stage A on Linux x86-64: supply a native launcher and emit its relative dispatch table. Validate the nonce and numeric report through the existing process harness.
 - [ ] W8: emit native child launcher and selection table, qualify hosted filtered tests and standalone report-channel behavior. Move the launcher to std::test after the entry/report protocol and I/O trust boundary are settled.

@@ -137,10 +137,12 @@ fn link(
     }];
     let mut image = vec![0; PAGE];
     let mut pending = Vec::new();
+    let mut import_indexes = Vec::new();
     let mut module_ids = Vec::with_capacity(files.len());
     let mut seen = std::collections::BTreeSet::new();
     for (module, file) in files.iter().enumerate() {
         let mut explicit_id = None;
+        let mut imports = None;
         if file.format() != object::BinaryFormat::Elf
             || file.architecture() != object::Architecture::X86_64
             || !file.is_little_endian()
@@ -169,6 +171,29 @@ fn link(
                     return Err("invalid module identity section".into());
                 }
                 explicit_id = Some(<[u8; 32]>::try_from(section.data()?)?);
+                continue;
+            }
+            if section.name()? == ".proverb.imports.v1" {
+                if flags != 0
+                    || sh_type != object::elf::SHT_PROGBITS
+                    || section.relocations().next().is_some()
+                    || imports.is_some()
+                {
+                    return Err("invalid import index section".into());
+                }
+                let data = section.data()?;
+                let names = if data.is_empty() {
+                    Vec::new()
+                } else {
+                    let body = data.strip_suffix(&[0]).ok_or("unterminated import index")?;
+                    body.split(|&b| b == 0)
+                        .map(std::str::from_utf8)
+                        .collect::<std::result::Result<Vec<_>, _>>()?
+                };
+                if names.iter().any(|s| s.is_empty()) || names.windows(2).any(|p| p[0] >= p[1]) {
+                    return Err("unordered import index".into());
+                }
+                imports = Some(names);
                 continue;
             }
             if flags & 2 == 0 {
@@ -234,6 +259,7 @@ fn link(
             return Err("duplicate native module identity".into());
         }
         module_ids.push(id);
+        import_indexes.push(imports);
     }
     // One load segment per protection class. Preserve module and object order
     // within each segment; group independent functions on the same pages.
@@ -354,6 +380,15 @@ fn link(
     let mut needed = std::collections::BTreeSet::new();
     let mut referrers = std::collections::BTreeMap::<_, std::collections::BTreeSet<_>>::new();
     for (module, file) in files.iter().enumerate() {
+        if let Some(index) = &import_indexes[module] {
+            for &name in index {
+                if stubs::is_canonical(name) {
+                    needed.insert(name);
+                }
+                referrers.entry(name).or_default().insert(module);
+            }
+            continue;
+        }
         for section in file.sections() {
             for (_, rel) in section.relocations() {
                 if let object::RelocationTarget::Symbol(id) = rel.target() {
@@ -382,7 +417,10 @@ fn link(
     }
     let mut bindings = vec![blake3::Hasher::new(); files.len()];
     for (name, modules) in referrers {
-        let address = globals.get(name).ok_or("unresolved symbol")?.0;
+        let address = globals
+            .get(name)
+            .ok_or_else(|| format!("unresolved symbol {name}"))?
+            .0;
         for module in modules {
             let hash = &mut bindings[module];
             hash.update(&(name.len() as u64).to_le_bytes());
@@ -479,11 +517,12 @@ fn link(
         }
     }
     header(&mut image, start, &segments);
-    if audit_image || reused != 0 {
+    if audit_image || reused != 0 || import_indexes.iter().any(Option::is_some) {
         audit::check(
             inputs,
             &sections,
             &slots,
+            &import_indexes,
             entry,
             previous_image_to_verify.unwrap_or(&image),
         )

@@ -670,12 +670,51 @@ fn emit_impl(
     };
     let lower_compile_ms = started.elapsed().as_secs_f64() * 1000.0;
     let started = Instant::now();
+    // The v1 index covers user-symbol relocations in code. Initializers above
+    // contain only scalar bytes. Other relocation producers use the object path.
+    let mut import_index = stable_symbols.then(BTreeSet::new);
     let mut texts = String::new();
     let mut reused_functions = 0;
     let mut lower_work_ms = 0.0;
     let mut compile_work_ms = 0.0;
     for (job, result) in jobs.iter().zip(results) {
         let (alignment, bytes, relocs, text, reused, lowering, compiling) = result?;
+        if let Some(imports) = import_index.as_mut() {
+            for reloc in &relocs {
+                use cranelift_module::ModuleRelocTarget;
+                let (name, linkage) = match reloc.name {
+                    ModuleRelocTarget::User {
+                        namespace: 0,
+                        index,
+                    } => {
+                        let decl = module
+                            .declarations()
+                            .get_function_decl(FuncId::from_u32(index));
+                        (&decl.name, decl.linkage)
+                    }
+                    ModuleRelocTarget::User {
+                        namespace: 1,
+                        index,
+                    } => {
+                        let decl = module.declarations().get_data_decl(DataId::from_u32(index));
+                        (&decl.name, decl.linkage)
+                    }
+                    ModuleRelocTarget::FunctionOffset(_, _) => continue,
+                    _ => {
+                        import_index = None;
+                        break;
+                    }
+                };
+                if linkage == NativeLinkage::Import {
+                    if let Some(name) = name {
+                        imports.insert(name.clone());
+                    } else {
+                        import_index = None;
+                        break;
+                    }
+                }
+            }
+        }
         reused_functions += usize::from(reused);
         lower_work_ms += lowering;
         compile_work_ms += compiling;
@@ -706,6 +745,19 @@ fn emit_impl(
             object::SectionKind::Other,
         );
         product.object.append_section_data(index, &id, 1);
+        if let Some(imports) = import_index {
+            let mut bytes = Vec::new();
+            for name in imports {
+                bytes.extend_from_slice(name.as_bytes());
+                bytes.push(0);
+            }
+            let section = product.object.add_section(
+                Vec::new(),
+                b".proverb.imports.v1".to_vec(),
+                object::SectionKind::Other,
+            );
+            product.object.append_section_data(section, &bytes, 1);
+        }
     }
     let object = product.emit().map_err(|e| e.to_string())?;
     Ok(Output {
