@@ -117,7 +117,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 
 ## Apple Silicon development builds
 
-- [ ] Build the standalone host natively and verify its signed outputs, fresh-inode publication and cache recovery in macOS CI.
+- [x] Build the standalone host natively and verify its signed outputs, fresh-inode publication and cache recovery in macOS CI.
 - [ ] Qualify Cranelift's ARM64 Mach-O objects against the system linker, including the Darwin C ABI at runtime and foreign call boundaries.
 - [ ] Enable the opt-in `build`, `run` and `test` paths. Compare program and test behavior with the system link, including abort reporting and unsupported-input fallback.
 - [ ] Carry verified object and section deltas into Mach-O replay. Compare edited bytes with a full audit and exercise changed layout, import bindings, fixups, unwind and signature coverage.

@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import platform
+import signal
 import subprocess
 import sys
 import tempfile
@@ -51,8 +52,51 @@ def check(linker, root):
     verify(image)
 
 
+def check_cranelift(proverb, root):
+    app = root / "main.prvb"
+    app.write_text("fn value() -> u32 { 42u32 } fn main() -> u32 { value() }\n")
+    program = root / "program"
+
+    def build(source, output, *options):
+        subprocess.run([proverb, "build", "--backend", "cranelift", source,
+                        "-o", output, *options], check=True)
+
+    build(app, program)
+    verify(program)
+
+    app.write_text("fn main() { assert(false); }\n")
+    build(app, program)
+    aborted = subprocess.run([program], capture_output=True, text=True)
+    assert aborted.returncode == -signal.SIGABRT, aborted
+    assert aborted.stderr == "proverb: assertion failed\n", aborted.stderr
+
+    library = root / "abi.prvb"
+    library.write_text("""pub extern fn prefer(a: u32, b: u32, c: u32, d: u32,
+    e: u32, f: u32, g: u32, h: u32, keep: bool, value: u32) -> u32 {
+    if keep { value } else { a }
+}
+""")
+    obj = root / "abi.o"
+    build(library, obj, "--emit", "obj")
+    caller = root / "caller.c"
+    caller.write_text("""#include <stdbool.h>
+#include <stdint.h>
+extern uint32_t prefer(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
+                       uint32_t, uint32_t, uint32_t, bool, uint32_t);
+int main(void) {
+    if (prefer(7, 1, 2, 3, 4, 5, 6, 8, true, 42) != 42) return 1;
+    if (prefer(7, 1, 2, 3, 4, 5, 6, 8, false, 42) != 7) return 2;
+    return 0;
+}
+""")
+    subprocess.run(["xcrun", "clang", caller, obj, "-o", program], check=True)
+    subprocess.run([program], check=True)
+
+
 if __name__ == "__main__":
     if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
         raise SystemExit("requires Apple Silicon macOS")
     with tempfile.TemporaryDirectory() as directory:
         check(Path(sys.argv[1]).resolve(), Path(directory))
+        if len(sys.argv) > 2:
+            check_cranelift(Path(sys.argv[2]).resolve(), Path(directory))

@@ -220,8 +220,11 @@ pub struct NativeProgram<'a, 'p> {
 
 impl<'a, 'p> NativeProgram<'a, 'p> {
     pub fn new(prepared: &'a Prepared<'p>, native: &'a NativeOptions) -> Result<Self> {
-        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-            return Err("the Cranelift prototype supports Linux x86-64 hosts only; use the C backend on this host".into());
+        if !cfg!(any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64")
+        )) {
+            return Err("Cranelift supports Linux x86-64 and Apple Silicon macOS hosts; use the C backend on this host".into());
         }
         let p = prepared.program();
         if p.target
@@ -465,6 +468,7 @@ fn emit_impl(
     let mut builder = ObjectBuilder::new(isa, "proverb", libcalls).map_err(|e| e.to_string())?;
     builder.per_function_section(stable_symbols);
     let mut module = ObjectModule::new(builder);
+    let c_convention = module.make_signature().call_conv;
     let declare =
         |m: &mut ObjectModule, name: &str, abi: Abi, linkage: NativeLinkage| -> Result<Decl> {
             let id = m
@@ -550,7 +554,12 @@ fn emit_impl(
                 Linkage::Export(name) => (name.clone(), NativeLinkage::Export),
                 _ => (format!("pv_c{id}"), NativeLinkage::Local),
             };
-            let decl = declare(&mut module, &name, Abi::c(p, f, layouts)?, linkage)?;
+            let decl = declare(
+                &mut module,
+                &name,
+                Abi::c(p, f, layouts, c_convention)?,
+                linkage,
+            )?;
             jobs.push(Job {
                 decl,
                 kind: Kind::Export(id),
@@ -624,7 +633,16 @@ fn emit_impl(
             fputs: imported("fputs", &[I64, I64], Some(I32))?,
             abort: imported("abort", &[], None)?,
             stderr: module
-                .declare_data("stderr", NativeLinkage::Import, false, false)
+                .declare_data(
+                    if cfg!(target_os = "macos") {
+                        "__stderrp"
+                    } else {
+                        "stderr"
+                    },
+                    NativeLinkage::Import,
+                    false,
+                    false,
+                )
                 .map_err(|e| e.to_string())?,
         },
     };
@@ -637,7 +655,7 @@ fn emit_impl(
             let mut decl = declare(
                 &mut module,
                 name,
-                Abi::c(p, f, layouts)?,
+                Abi::c(p, f, layouts, c_convention)?,
                 NativeLinkage::Import,
             )?;
             decl.local = test_runtime;

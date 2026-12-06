@@ -85,7 +85,7 @@ jobs:
         run: |
           cargo test --locked --release --manifest-path linker/host/Cargo.toml
           cargo build --locked --release --manifest-path linker/host/Cargo.toml
-          python3 linker/tests/macho_native.py linker/host/target/release/proverb-link
+          python3 linker/tests/macho_native.py linker/host/target/release/proverb-link "$PROVERB"
 
   reproducible-linux-c:
     needs: apple-generation-publication
