@@ -22,13 +22,15 @@ def run : IO Unit := do
   let borrowArgs := [Arg.shr (.field "record" "slot")]
   let permissions := [LArg.shr "alive"]
   let target := CallTarget.function "view" [.param "T"] [.var "key"]
-  for hold in [Stmt.holdCall "alias" "view" borrowArgs permissions ["fact"],
-               Stmt.holdCallInstance "alias" target borrowArgs permissions ["fact"]] do
-    let source := {caller with body := some hold}
+  for statement in [Stmt.holdCall "alias" "view" borrowArgs permissions ["fact"],
+                    Stmt.holdCallInstance "alias" target borrowArgs permissions ["fact"],
+                    Stmt.step "view" permissions ["fact"],
+                    Stmt.stepInstance target permissions ["fact"]] do
+    let source := {caller with body := some statement}
     let encoded ← checked (Json.parse (Export.program {fns := [source]}))
     let decoded ← checked (Reference.ProofPlan.decodeProgram encoded)
-    require "accessor hold retains its target, arguments, permissions and result bindings"
-      ((decoded.fns.head? >>= (·.body)).map Export.stmt == some (Export.stmt hold))
+    require "statement retains its target, arguments, permissions and result bindings"
+      ((decoded.fns.head? >>= (·.body)).map Export.stmt == some (Export.stmt statement))
   for bits in [32, 64] do
     let size := Ty.targetInt bits false
     let length : FnDecl := {name := "length", params := [], ret := size, body := some (blk [
