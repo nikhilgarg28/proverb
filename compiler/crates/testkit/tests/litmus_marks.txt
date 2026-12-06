@@ -26,7 +26,7 @@ fn-closure/closure-consumes-capture.reject.prvb:10 P0317: not yet: a value of a 
 fn-closure/closure-needs-kept.reject.prvb:6 P0225: stopped: P0100 on line 4
 fn-closure/move-closure-called-twice.reject.prvb:8 P0310: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 fn-closure/move-closure-captures-borrow.reject.prvb:8 P0233: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-fn-contract/perm-ambiguous.reject.prvb:15 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+fn-contract/perm-ambiguous.reject.prvb:15 P0224: not yet: a field of a type the core cannot hold yet
 fn-pointer/fn-pointer-compare.reject.prvb:6 P0206: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 fn-pointer/fn-pointer-contract.reject.prvb:7 P0226: not yet: this operation in a proposition
 fn-pointer/fn-pointer-result-fact.reject.prvb:8 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
@@ -35,7 +35,7 @@ gen-assoc/definition-names-itself.reject.prvb:10 P0236: reported
 gen-assoc/definitions-name-each-other.reject.prvb:11 P0236: reported
 gen-assoc/linear-item-undeclared.reject.prvb:18 P0225: stopped: P0200 on line 24
 gen-assoc/two-bounds-two-types.reject.prvb:15 P0200: reported
-gen-impl/identity-differs.reject.prvb:16 P0225: not yet: a struct or enum with unsupported value parameters
+gen-impl/identity-differs.reject.prvb:16 P0225: not yet: an unsupported trait declaration requirement
 gen-impl/overlapping.reject.prvb:10 P0235: reported
 gen-instance/argument-not-copy.reject.prvb:12 P0225: reported
 gen-instance/unequal-keys-miss-bound.reject.prvb:17 P0225: reported
@@ -51,13 +51,13 @@ logic-fn/create-is-not-a-term.reject.prvb:8 P0230: not yet: this logical witness
 logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: not yet: this runtime snapshot type
 logic-kept/kept-fact-not-reassigned.reject.prvb:10 P0313: not yet: this runtime body in a typed postcondition
 logic-prop/witness-leaves-proof.reject.prvb:11 P0232: not yet: arguments on this logical type or value
-mem-alloc/free-interior.reject.prvb:9 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-mem-alloc/free-with-empty-block.reject.prvb:12 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: not yet: a function with const or logical generic parameters
-mem-cell/cell-freed-with-value-inside.reject.prvb:12 P0200: stopped: P0203 on line 13
-mem-containers/container-not-released.reject.prvb:10 P0311: not yet: a function with const or logical generic parameters
-mem-containers/deinit-nonempty.reject.prvb:13 P0312: not yet: a function with const or logical generic parameters
-mem-frac/write-with-half.reject.prvb:9 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+mem-alloc/free-interior.reject.prvb:9 P0224: not yet: proof or permission fields in a source struct
+mem-alloc/free-with-empty-block.reject.prvb:12 P0312: stopped: P0203 on line 10
+mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: wrong: reports P0202
+mem-cell/cell-freed-with-value-inside.reject.prvb:12 P0200: not yet: proof or permission fields in a source struct
+mem-containers/container-not-released.reject.prvb:10 P0311: stopped: P0202 on line 9
+mem-containers/deinit-nonempty.reject.prvb:13 P0312: wrong: reports P0202
+mem-frac/write-with-half.reject.prvb:9 P0224: not yet: a field of a type the core cannot hold yet
 mod-method/method-clash.reject.prvb:8 P0219: wrong: reports P0100
 mod-method/method-outside-not-imported.reject.prvb:11 P0203: stopped: P0100 on line 6
 mod-prelude/memory-primitive-needs-import.reject.prvb:5 P0100: reported
@@ -116,7 +116,7 @@ ops-using/using-key-escapes.reject.prvb:8 P0234: not yet: a value of a type othe
 ops-using/using-place-held.reject.prvb:6 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 ops-using/using-token-ended.reject.prvb:8 P0316: wrong: reports P0100
 static-class/static-linear.reject.prvb:7 P0227: not yet: a static
-static-mut/static-mut-initial-value.reject.prvb:10 P0312: not yet: a static
+static-mut/static-mut-initial-value.reject.prvb:10 P0312: not yet: a field of a type the core cannot hold yet
 static-mut/static-mut-no-permission.reject.prvb:6 P0224: not yet: a static
 static-mut/static-mut-not-released.reject.prvb:8 P0311: not yet: a static
 static-read/static-written.reject.prvb:7 P0228: not yet: a static
@@ -166,7 +166,7 @@ types-class/linear-field-undeclared.reject.prvb:7 P0216: reported
 types-class/not-discard-dropped.reject.prvb:7 P0311: core rejects
 types-class/use-handle-after-remove.reject.prvb:7 P0310: stopped: P0100 on line 4
 types-float/float-arithmetic-fact.reject.prvb:6 P0312: not yet: an operator on a type other than an integer or `bool`
-types-logical/snapshot-grants-nothing.reject.prvb:11 P0200: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+types-logical/snapshot-grants-nothing.reject.prvb:11 P0200: not yet: a field of a type the core cannot hold yet
 types-param/generic-discards-param.reject.prvb:5 P0311: core rejects
 types-param/linear-in-unmarked-param.reject.prvb:8 P0225: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 types-param/param-used-twice.reject.prvb:6 P0310: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums

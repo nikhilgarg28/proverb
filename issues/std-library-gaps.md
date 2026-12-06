@@ -200,3 +200,33 @@ primitives (`PointsTo`, `init`, `take`, `cell_ref`, ...) are not written:
 they need the type of a fraction (question 2 above), a decision on how a
 permission's state is declared before `Token` is lowered, and a compiler
 binding for each trusted primitive (`mod.std.trusted`).
+
+### 2026-12-06, the memory permissions, allocation and container skeletons
+
+`std::mem` declares `Addr`, `Frac` and the four memory permissions as
+logical structs with their stable indices and state (`perm.state`), and the
+trusted primitives of `mem.trusted` with the contracts the chapter gives.
+`Frac` is opaque, made by `Frac::one` and `Frac::half`; its representation
+is the number of halvings, so `halves`/`whole` keep equality structural. Two
+interim departures, marked in the source: a private `Seal` field stands in
+for the `Token<Heap>` field, and the types carry no cell identity index.
+`std::alloc` declares `AllocId`, `Heap`, `Block`, `Raw`, `Allocator` (with
+`Needs`, after RFC 0003) and `System`. `std::vec` and `std::boxed` hold
+skeletons of `VecIn<a, T>` and `BoxIn<a, T>`.
+
+Gaps, each still open:
+
+- No form names a fixed logical value in a type argument, so `SYS`,
+  `impl Allocator<SYS> for System`, `Vec<T>` and `Box<T>` cannot be
+  declared ([generic-argument-expressions](generic-argument-expressions.md)).
+- Elaboration rejects a source struct with proof or permission fields, so
+  no program can use `Block`, `Raw`, `VecIn` or `BoxIn`; and `Ptr<T>`
+  values are not translated, so no program can use the primitives either.
+- Each trusted primitive needs a compiler binding (`mod.std.trusted`).
+- Missing library steps: retyping bytes into cells (`mem.retype`,
+  `as_cells`), the range steps of `mem.derived` (`split_first`, `append`,
+  ...), `with_cell`, `range_slice`, a pointer not from an allocation, and
+  an empty `Block` made from nothing. `push`, `pop`, `new`, `deinit`,
+  `BoxIn::new` and `into_inner` keep `{ .. }` bodies until these exist.
+- `Token` is not lowered, so the permissions are sealed rather than built
+  over `Token<Heap>`.

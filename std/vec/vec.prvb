@@ -1,4 +1,116 @@
-// Growable arrays.
+// Growable arrays (`mem.containers`).
 //
-// Still to be written here: `Vec` and `VecIn`. Until then the compiler finds
-// these names here with no declaration (`issues/compiler-reads-std.md`).
+// A skeleton. `VecIn<a, T>` owns a buffer from the allocator `a`: cells
+// `0..len` initialized (`init`), cells `len..cap` spare (`spare`), and the
+// `Block` that returns the buffer to `a` (`mem.containers`). Every allocating
+// call takes the allocator and needs its `Needs` (RFC 0003).
+//
+// `Vec<T>`, bound to the system allocator (`mem.containers.sys`), is not
+// declared yet: it needs the name `SYS` (std/alloc). RFC 0003 (F16) would
+// instead rename `VecIn<a, T>` to `Vec<a, T>` and drop `Vec<T>`.
+//
+// Bodies written `{ .. }` wait for a gap named beside them.
+
+use std::alloc::{AllocId, Allocator, Block};
+use std::logical::Seq;
+use std::mem::{Frac, Range, UninitRange, range_at, range_at_mut};
+use std::option::Option;
+use std::result::Result;
+
+#[derive(!Discard)]
+pub struct VecIn<a: AllocId, T: ?Discard> {
+    buf: Ptr<T>,
+    len: usize,
+    cap: usize,
+    block: Block(a, buf.addr, cap * size_of<T>()),
+    init: Range<T>(buf.addr, 0, len, Frac::one()),
+    spare: UninitRange<T>(buf.addr, len, cap),
+}
+
+impl<a: AllocId, T: ?Discard> VecIn<a, T> {
+    // An empty vector; it allocates nothing.
+    //
+    // Waits for: a pointer that is not from an allocation (Rust's dangling
+    // pointer) and an empty `Block(a, _, 0)` made from nothing.
+    pub fn new() -> (v: VecIn<a, T>)
+        gives(@(v.len === 0))
+    { .. }
+
+    pub fn len(&self) -> (n: usize)
+        gives(@(n === self.len))
+    {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> (r: bool)
+        gives(@(r <==> self.len === 0))
+    {
+        self.len == 0
+    }
+
+    pub fn capacity(&self) -> (n: usize)
+        gives(@(n === self.cap))
+    {
+        self.cap
+    }
+
+    // The values, as a sequence of snapshots.
+    pub logic fn values(v: Snap<Self>) -> Seq<Snap<T>> { v.init.values }
+
+    // Element `i`, as a shared place. Proved, like slice indexing.
+    pub fn get(&self, i: usize) -> (e: &T)
+        needs(@(i < self.len))
+        gives(@(snap(e) === self.init.values[i]))
+    {
+        range_at(self.buf, i) # (&self.init)
+    }
+
+    // Element `i`, as an exclusive place.
+    pub fn get_mut(&mut self, i: usize) -> (e: &mut T)
+        needs(@(i < self.len))
+        gives(@(snap(e) === self.init.values[i]),
+              @(final(self).init.values === self.init.values.update(i, snap(final(e)))))
+    {
+        range_at_mut(self.buf, i) # (&mut self.init)
+    }
+
+    // Appends `x`, growing the buffer from `alloc` if it is full, or hands
+    // `x` back if growing fails.
+    //
+    // Waits for: the range steps that move one cell between `spare` and
+    // `init` (`split_first`, `append`; `mem.derived`), and `realloc` or
+    // `move_range` into a fresh buffer.
+    pub fn push<A: Allocator<a>>(&mut self, alloc: &mut A, x: T) -> (r: Result<(), T>)
+        needs(&A::Needs)
+        gives(@(match r {
+            Ok(_) => final(self).len === self.len + 1,
+            Err(_) => final(self).len === self.len,
+        }))
+    { .. }
+
+    // Removes the last element, if any.
+    //
+    // Waits for: the range step that moves the last cell from `init` back
+    // to `spare` (`split_last`, `prepend`).
+    pub fn pop(&mut self) -> (r: Option<T>)
+        gives(@(match r {
+            Some(_) => final(self).len + 1 === self.len,
+            None => self.len === 0 && final(self).len === 0,
+        }))
+    { .. }
+
+    // Returns the empty buffer to `alloc`.
+    //
+    // Waits for: retyping `spare` back into the bytes `free` needs
+    // (`mem.retype`), and an empty block for a vector that never allocated.
+    pub fn deinit<A: Allocator<a>>(self, alloc: &mut A)
+        needs(@(self.len === 0))
+    { .. }
+}
+
+// Dropping the elements needs `T: Discard`.
+impl<a: AllocId, T> VecIn<a, T> {
+    pub fn clear(&mut self)
+        gives(@(final(self).len === 0))
+    { .. }
+}
