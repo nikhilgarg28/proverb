@@ -380,7 +380,7 @@ impl Traits {
         runtime_type(receiver, &self.model_names, &[], self.model_program.target)
     }
 
-    pub(super) fn snapshot_inputs(
+    pub(super) fn representation_inputs(
         &self,
         receiver: &Receiver,
         available: &[(Receiver, Term)],
@@ -404,7 +404,7 @@ impl Traits {
         receiver: &Receiver,
         available: &[(Receiver, Term)],
     ) -> Option<Term> {
-        let (ty, carriers) = self.snapshot_inputs(receiver, available)?;
+        let (ty, carriers) = self.representation_inputs(receiver, available)?;
         proverb_core::runtime_model::snapshot_type_in(Some(&self.model_program), &carriers, &ty)
             .ok()
     }
@@ -416,7 +416,7 @@ impl Traits {
         value: Term,
         field: &str,
     ) -> Option<Term> {
-        let (ty, carriers) = self.snapshot_inputs(receiver, available)?;
+        let (ty, carriers) = self.representation_inputs(receiver, available)?;
         let (shape, types) =
             proverb_core::runtime_model::struct_snapshot_in(&self.model_program, &carriers, &ty)
                 .ok()?;
@@ -430,7 +430,7 @@ impl Traits {
         receiver: &Receiver,
         available: &[(Receiver, Term)],
     ) -> Option<(proverb_core::runtime_model::EnumShape, Vec<Vec<Term>>)> {
-        let (ty, carriers) = self.snapshot_inputs(receiver, available)?;
+        let (ty, carriers) = self.representation_inputs(receiver, available)?;
         proverb_core::runtime_model::enum_snapshot_in(&self.model_program, &carriers, &ty).ok()
     }
 

@@ -2,6 +2,28 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn generic_structural_models_use_the_associated_field_model() {
+    let source = include_str!("generic-structural-model.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let raw_field = source.replace("-> ModelOf<T> { row.item }", "-> Snap<T> { row.item }");
+    let (_, diagnostics) = elaborate(&raw_field);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("row.item"),
+        "{diagnostics}"
+    );
+
+    let wrong_variant = source.replace("    Choice<T>::Here(item)\n}", "    Choice<T>::Empty\n}");
+    let (_, diagnostics) = elaborate(&wrong_variant);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("unfold!(present<T>(item))"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn structural_enums_compose_the_model_of_the_selected_payload() {
     let source = include_str!("enum-model-composition.prvb");
     let (checked, diagnostics) = elaborate(source);
@@ -50,15 +72,6 @@ fn model_of_a_bound_parameter_uses_its_associated_type() {
     let (_, diagnostics) = elaborate(&wrong);
     assert!(
         diagnostics.contains("P0200") && diagnostics.contains("<T as View>::model(s)"),
-        "{diagnostics}"
-    );
-
-    let structural = format!(
-        "{source}\nstruct Wrap<T> {{ field: T }}\n\nlogic fn same<T: View>(x: ModelOf<Wrap<T>>) -> ModelOf<Wrap<T>> {{ x }}"
-    );
-    let (_, diagnostics) = elaborate(&structural);
-    assert!(
-        diagnostics.contains("a structural model with a custom component model"),
         "{diagnostics}"
     );
 

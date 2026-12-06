@@ -610,6 +610,12 @@ impl Context<'_> {
                 ));
             }
             if self.structural_components_use_declared_models(&receiver) {
+                if self.traits.snapshot_receiver_type(&receiver).is_none() {
+                    return Err(unsupported(
+                        place,
+                        "capturing this abstract structural model",
+                    ));
+                }
                 let shape = self.source_model_shape(&receiver, place, None)?;
                 return self.read_model_shape(&shape, place, raw);
             }
@@ -791,7 +797,7 @@ impl Context<'_> {
 
     fn scoped_snapshot(&self, receiver: &Receiver) -> Option<(Ty, SnapshotScope)> {
         let available = self.snapshot_carriers();
-        let (ty, snapshots) = self.traits.snapshot_inputs(receiver, &available)?;
+        let (ty, snapshots) = self.traits.representation_inputs(receiver, &available)?;
         // Assign the same type-parameter keys to both representations. The
         // raw models and snapshots may be different types.
         let mut models = runtime_model::Models::new();

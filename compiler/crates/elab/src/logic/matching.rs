@@ -167,18 +167,7 @@ impl Context<'_> {
             ));
         }
         let arms = arms.into_iter().flatten().collect::<Vec<_>>();
-        let available = self
-            .runtime_models
-            .iter()
-            .map(|(r, position)| {
-                (
-                    r.clone(),
-                    Term::Bound {
-                        index: (self.parameters.len() - 1 - position) as u32,
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
+        let available = self.model_carriers();
         let (shape, variants) = if snapshot.is_some() {
             self.traits
                 .enum_snapshot(&receiver, &self.snapshot_carriers())

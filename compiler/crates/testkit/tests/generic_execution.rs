@@ -2325,6 +2325,13 @@ fn composed_enum_models_erase_in_each_profile() {
 }
 
 #[test]
+fn generic_structural_models_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-structural-model.prvb"
+    ));
+}
+
+#[test]
 fn conditional_logical_snapshot_witnesses_erase_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/snapshot-bearing-trait-bound.prvb"

@@ -673,8 +673,11 @@ impl<'a> Context<'a> {
                 index: (self.parameters.len() - 1 - position) as u32,
             });
         }
-        let available = self
-            .runtime_models
+        self.traits.model(receiver, &self.model_carriers())
+    }
+
+    fn model_carriers(&self) -> Vec<(Receiver, Term)> {
+        self.runtime_models
             .iter()
             .map(|(r, position)| {
                 (
@@ -684,8 +687,7 @@ impl<'a> Context<'a> {
                     },
                 )
             })
-            .collect::<Vec<_>>();
-        self.traits.model(receiver, &available)
+            .collect()
     }
 
     fn bind_witness(

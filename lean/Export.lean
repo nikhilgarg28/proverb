@@ -543,6 +543,8 @@ def main (args : List String) : IO UInt32 := do
       exportEntrySnapshots "composed-record-model" n file LogicalWitnessLitmus.generatedComposedRecordModel
   | ["composed-enum-model", n, file] =>
       exportEntrySnapshots "composed-enum-model" n file LogicalWitnessLitmus.generatedComposedEnumModel
+  | ["generic-structural-model", n, file] =>
+      exportEntrySnapshots "generic-structural-model" n file LogicalWitnessLitmus.generatedGenericStructuralModel
   | ["generic-receiver-snapshot", n, file] =>
       exportEntrySnapshots "generic-receiver-snapshot" n file LogicalWitnessLitmus.generatedReceiverSnapshot
   | ["mutable-call-snapshot", n, file] =>

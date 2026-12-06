@@ -1659,3 +1659,10 @@ One borrowed-match boundary is recorded in
 [borrowed-match-guard-replacement.md](borrowed-match-guard-replacement.md).
 A failed tag-only guard can change the place before a later candidate
 would bind the original payload. The compiler currently rejects that write.
+
+Pure logical functions can now use `ModelOf` on a record or enum whose
+component is bound by `T: Model`. Their fields carry that bound's associated
+`M`, and `Snap<T>` and Core's underlying carrier remain distinct. The source
+fixture proves that constructing and matching a generic enum returns the
+original modeled payload, then checks the proof with both a Boolean model
+and a bounded integer model. Abstract runtime captures remain open.

@@ -303,9 +303,14 @@ impl Context<'_> {
         }
         let unsupported_record =
             || unsupported(at, "a structural model with a custom component model");
-        let ty = self
+        let (ty, models) = self
             .traits
             .snapshot_receiver_type(receiver)
+            .map(|ty| (ty, Default::default()))
+            .or_else(|| {
+                self.traits
+                    .representation_inputs(receiver, &self.model_carriers())
+            })
             .ok_or_else(unsupported_record)?;
         let program = &self.traits.model_program;
         let is_enum = match receiver {
@@ -318,7 +323,7 @@ impl Context<'_> {
             _ => false,
         };
         if is_enum {
-            let (shape, raw_types) = runtime_model::enum_model(program, &Default::default(), &ty)
+            let (shape, raw_types) = runtime_model::enum_model(program, &models, &ty)
                 .map_err(|_| unsupported_record())?;
             let mut variants = Vec::with_capacity(raw_types.len());
             for (variant, fields) in raw_types.iter().enumerate() {
@@ -348,8 +353,8 @@ impl Context<'_> {
                 conversion: ModelConversion::Enum(model),
             });
         }
-        let (shape, raw_types) = runtime_model::struct_model(program, &Default::default(), &ty)
-            .map_err(|_| unsupported_record())?;
+        let (shape, raw_types) =
+            runtime_model::struct_model(program, &models, &ty).map_err(|_| unsupported_record())?;
         // Preserve the record's nominal origin when changing its field types.
         let (tail_type, tail_value) =
             runtime_model::marker(&shape.origin).map_err(|_| unsupported_record())?;
@@ -662,18 +667,7 @@ impl Context<'_> {
             return runtime_model::project(&record.types(), &record.tail_type, value, index)
                 .map_err(|_| unsupported(expression, "this structural model field"));
         }
-        let available = self
-            .runtime_models
-            .iter()
-            .map(|(r, position)| {
-                (
-                    r.clone(),
-                    Term::Bound {
-                        index: (self.parameters.len() - 1 - position) as u32,
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
+        let available = self.model_carriers();
         self.traits
             .field_model(&receiver, &available, value, name.text(self.text))
             .ok_or_else(|| unsupported(expression, "this structural model field"))

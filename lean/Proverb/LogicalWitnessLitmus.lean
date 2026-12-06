@@ -592,7 +592,66 @@ private def composedEnumTests : List Test :=
     {name,rule := "types.logical.model.structural",prog,accept := !fault,
      run := if fault then none else some (.returned "42")}
 
-def tests : List Test := composedEnumTests ++ composedRecordTests ++ modelBoundTests ++ genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ customCaptureTests ++ [
+private def genericRecordModel (rawResult : Bool) (reverse := false) : Except String Program := do
+  let witness := app carrierInterface (.bound 0)
+  let model := carrier 1 (.bound 0)
+  let (tail,_) := RuntimeModel.marker {name := "GenericWrap",arguments := [.bound 2]}
+  let fields := if reverse then [c "Bool",model] else [model,c "Bool"]
+  let record := RuntimeModel.productType fields tail
+  let field ← RuntimeModel.project (fields.map (RuntimeModel.shift 1))
+    (RuntimeModel.shift 1 tail) (.bound 0) (if reverse then 1 else 0)
+  let result := if rawResult then .bound 3 else RuntimeModel.shift 1 model
+  let projection : ProofKernel.Definition := {
+    name := "generic_model_field"
+    type := .pi (.sort 1) (.pi (.sort 1) (.pi witness (.pi record result)))
+    value := .lam (.sort 1) (.lam (.sort 1) (.lam witness (.lam record field)))
+    opaqueBody := true}
+  return {fns := [main],logicalDefinitions := [projection]}
+
+private def genericRecordModelTests : List Test :=
+  [("a structural model can compose an abstract field's associated model",false),
+   ("a structural model cannot identify an abstract field's model with its raw carrier",true)].map fun (name,fault) =>
+    let prog := (genericRecordModel fault).toOption.getD {}
+    {name,rule := "types.logical.model.structural",prog,accept := !fault,
+     run := if fault then none else some (.returned "42")}
+
+private def genericEnumModel (rawResult : Bool) (reverse := false) : Except String Program := do
+  let witness := app carrierInterface (.bound 0)
+  let model := carrier 1 (.bound 0)
+  let (tail,_) := RuntimeModel.marker {name := "GenericChoice",arguments := [.bound 2]}
+  let fields := if reverse then [[model],[]] else [[],[model]]
+  let enum := RuntimeModel.productType [EnumModel.payloadType fields] tail
+  let variantTypes := fields.map (List.map (RuntimeModel.shift 2))
+  let payloadType := EnumModel.payloadType variantTypes
+  let payload ← RuntimeModel.project [payloadType] (RuntimeModel.shift 2 tail) (.bound 1) 0
+  let result := RuntimeModel.shift 2 model
+  let selected : LTerm := .lam result (.bound 0)
+  let handlers := if reverse then [selected,.bound 0] else [.bound 0,selected]
+  let value ← selectEnumModel result variantTypes handlers payload
+  let declared := if rawResult then .bound 4 else result
+  let read : ProofKernel.Definition := {
+    name := "generic_model_payload"
+    type := .pi (.sort 1) (.pi (.sort 1) (.pi witness (.pi enum (.pi (RuntimeModel.shift 1 model) declared))))
+    value := .lam (.sort 1) (.lam (.sort 1) (.lam witness (.lam enum (.lam (RuntimeModel.shift 1 model) value))))
+    opaqueBody := true}
+  return {fns := [main],logicalDefinitions := [read]}
+
+private def genericEnumModelTests : List Test :=
+  [("a structural enum observer returns the associated payload model",false),
+   ("a structural enum observer cannot return an abstract raw carrier in place of its model",true)].map fun (name,fault) =>
+    let prog := (genericEnumModel fault).toOption.getD {}
+    {name,rule := "types.logical.model.structural",prog,accept := !fault,
+     run := if fault then none else some (.returned "42")}
+
+def generatedGenericStructuralModel (seed : Nat) : Program × Bool :=
+  let rawResult := seed % 2 == 1
+  let reverse := seed / 2 % 2 == 1
+  let result := if seed / 4 % 2 == 0 then genericRecordModel rawResult reverse else genericEnumModel rawResult reverse
+  match result with
+  | .ok program => (program,!rawResult)
+  | .error message => (panic! message,true)
+
+def tests : List Test := genericEnumModelTests ++ genericRecordModelTests ++ composedEnumTests ++ composedRecordTests ++ modelBoundTests ++ genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ customCaptureTests ++ [
   {name := "logical equivalence may relate distinct values",rule := "logic.eq.equiv",
     accept := true,prog := coarseRelation false,run := some (.returned "42")},
   {name := "logical equivalence cannot substitute for identity",rule := "logic.eq.equiv",

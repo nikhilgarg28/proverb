@@ -66,18 +66,7 @@ impl Context<'_> {
             .get(&id)
             .ok_or_else(|| unsupported(path, "construction of a declared proposition proof"))?;
         self.model_requirements(&receiver, path)?;
-        let available = self
-            .runtime_models
-            .iter()
-            .map(|(r, position)| {
-                (
-                    r.clone(),
-                    Term::Bound {
-                        index: (self.parameters.len() - 1 - position) as u32,
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
+        let available = self.model_carriers();
         let (shape, variants) = self.source_enum_model(&receiver, path, &available)?;
         let fields = &variants[variant];
         if fields.len() != args.len() {
