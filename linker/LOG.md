@@ -532,3 +532,11 @@ In 13 paired Linux runs with 16 functions per module, median native module work 
 ## Frontend revision inputs in the driver
 
 Whole-frontend snapshots now fingerprint the driver's input selection, manifest and package graph, trust checks, snapshot codec and test discovery. Revisions still cover the frontend crates, embedded standard library, target settings and Rust toolchain. A change to native object preparation affects the native revision and preserves the frontend revision. A change to link-delta transport preserves both. Pipeline and trust edits invalidate the frontend snapshot. The stage mutation probe exercises those cases through the compiled build scripts. Driver code shared across stages, including the cache codec, still invalidates its consumers together.
+
+## Per-function erasure experiment
+
+The prototype reused each admitted Core body's revision, the ordered function headers and the prepared type IDs to look up erased IR in its module archive. Verification recomputed the cached body and compared the result. On the 32-module fixture a body edit reused 512 erased functions and regenerated one. Across 13 paired runs, median erasure increased from 1.02 to 1.97 ms and median build time increased from 42.95 to 44.57 ms. A second fixture with 32 larger functions reduced erasure from 1.95 to 1.55 ms while median build time increased from 65.27 to 66.93 ms. All 55 edit comparisons passed. The implementation is left out of the build path. Replaying each buffer still requires whole-program type preparation, reconstructing runtime IR and walking it in backend preparation.
+
+## Object reads during an edited link
+
+The standalone linker reads and hashes objects serially. The compiler schedules native module work on a worker pool and can write an input delta concurrently with the linker subprocess. On the 48-copy BLAKE3 fixture plus its entry object, a syscall trace of an actual edit read 403,256 bytes from 49 objects, 404,581 bytes from the published predecessor and about 12 KiB from other inputs. Reflink returned `EOPNOTSUPP` on the benchmark filesystem, so publication took the copy path. The trace establishes the number and size of the I/O operations. Its timings include tracing overhead and do not establish how much latency an async implementation could hide.
