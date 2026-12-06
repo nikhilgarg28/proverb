@@ -712,6 +712,7 @@ private def constructedAbstractSnapshotTests : List Test :=
       name := "SnapshotPacket",variants := [("Read",[row]),("Write",[row]),("Empty",[])]}}]}
   match do
     let carrier : LTerm := .bound 2
+    let resultType ← RuntimeModel.type declarations [("T",carrier)] packet
     let snapshots := [("T",carrier)]
     let rowType ← RuntimeModel.snapshotTypeIn declarations snapshots row
     let packetType ← RuntimeModel.snapshotTypeIn declarations snapshots packet
@@ -731,25 +732,30 @@ private def constructedAbstractSnapshotTests : List Test :=
         (apps (.constant "Eq.refl" [1]) [packetType,original]) (c "True.intro")
       let domains : List LTerm := [.sort 1,.bound 0,.bound 1,.sort 1,.bound 0,.bound 1]
       domains.foldr ProofKernel.Term.lam assertion
-    return (proof original,proof other,proof otherTag) with
+    return (resultType,proof original,proof other,proof otherTag) with
   | .error reason => panic! reason
-  | .ok (valid,wrongField,wrongTag) =>
+  | .ok (resultType,valid,wrongField,wrongTag) =>
     let inspect (proof : LTerm) : GenericFnDecl := {
       parameters
       definition := {
-        name := "inspect_packet",ret := .unit
+        name := "inspect_packet",ret := packet
         params := [{name := "x",mode := .shr,ty := parameter},{name := "y",mode := .shr,ty := parameter}]
         body := some (blk [
           letv "row" row (.construct row [("item",cp "x")]),
           letv "packet" packet (.variant packet "Read" [mv "row"]),
-          .drop (.loc "packet"), .ret .unit []])
+          .ret (mv "packet") []])
         typedPostcondition := some {
           models := [parameter],entrySnapshotGroups := [[0,1]],proof
-          condition := .lam (.sort 1) (.lam (.bound 0) (.lam (.bound 1) (.lam (.constant "PUnit" [1]) (c "True"))))}}}
+          condition := .lam (.sort 1) (.lam (.bound 0) (.lam (.bound 1) (.lam resultType (c "True"))))}}}
+    let finishPayload := blk [
+      .unpack "payload", letv "item" u32 (.use (.move (.field "payload" "item"))),
+      .end_ "payload", .ret (mv "item") []]
     let main := mainFn u32 [
       letv "x" u32 (.use (.nat 42)), letv "y" u32 (.use (.nat 7)),
-      letv "unit" .unit (.instance (.function "inspect_packet" [u32] []) [.shr (.loc "x"),.shr (.loc "y")] [] []),
-      .ret (.nat 42) []]
+      letv "packet" (.apply "SnapshotPacket" [u32] [])
+        (.instance (.function "inspect_packet" [u32] []) [.shr (.loc "x"),.shr (.loc "y")] [] []),
+      .caseE (mv "packet") (.cons "Read" ["payload"] finishPayload
+        (.cons "Write" ["payload"] finishPayload (.cons "Empty" [] (.ret (.nat 0) []) .nil)))]
     [
       {name := "a constructed generic snapshot retains its nested payload",rule := "logic.capture",
         accept := true,run := some (.returned "42"),
