@@ -137,7 +137,30 @@ private def clearAfterGuard (released : Bool) : Program :=
         (.cons "Empty" [] clear .nil)),
       .caseE (mv "p") (.cons "Full" ["n"] (.ret (mv "n") []) (.cons "Empty" [] (.ret (.nat 42) []) .nil))]]}
 
+private def nestedMutation (outerFirst : Bool) (entry := 7) (written := 42) : Program :=
+  let inner := Ty.named "Inner"
+  let outer := Ty.named "Outer"
+  let releases := if outerFirst then [Stmt.release "inner", .release "value"] else [.release "value", .release "inner"]
+  {enums := [{name := "Inner", plain := true, variants := [("Item",[u32]),("None",[])]},
+             {name := "Outer", plain := true, variants := [("Packed",[inner]),("Empty",[])]}],
+   fns := [mainFn u32 [
+     letv "original" inner (.enum "Inner" "Item" [.nat entry]),
+     letv "outer" outer (.enum "Outer" "Packed" [mv "original"]),
+     .casePlace .mut (.loc "outer") (.cons "Packed" ["inner"]
+       (.casePlace .mut (.loc "inner") (.cons "Item" ["value"]
+         (blk ([.drop (.loc "value"),.assign (.loc "value") (.use (.nat written))] ++ releases))
+         (.cons "None" [] (.release "inner") .nil)))
+       (.cons "Empty" [] .skip .nil)),
+     .caseE (mv "outer") (.cons "Packed" ["unpacked"]
+       (.caseE (mv "unpacked") (.cons "Item" ["value"] (.ret (mv "value") [])
+         (.cons "None" [] (.ret (.nat 0) []) .nil)))
+       (.cons "Empty" [] (.ret (.nat 0) []) .nil))]]}
+
 def tests : List Test := [
+  {name := "an exclusive nested payload restores both enum places", rule := "core.check.release",
+   accept := true, prog := nestedMutation false, run := some (.returned "42")},
+  {name := "a parent enum hold cannot be released before its child hold", rule := "core.check.release",
+   accept := false, prog := nestedMutation true},
   {name := "a guard can release the payload before the wildcard replaces its parent", rule := "values.match.assign",
    accept := true, prog := clearAfterGuard true, run := some (.returned "42")},
   {name := "a wildcard cannot edit a parent with a remaining payload hold", rule := "core.check.release",
@@ -167,9 +190,12 @@ def generated (seed : Nat) : Program × Bool :=
   let index := seed / 2
   if seed % 2 == 0 then
     (sample (index/8+19) (index%8),index%8 == 0)
-  else
+  else if index % 2 == 0 then
     let overlap := index % 3 == 1
     (guardedPayload overlap (index % 13) (index % 61 + 13), !overlap)
+  else
+    let outerFirst := index / 2 % 2 == 1
+    (nestedMutation outerFirst (index % 13) (index % 61 + 13), !outerFirst)
 def generatedChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
     let (p,expected) := generated seed

@@ -1620,3 +1620,12 @@ before the body can replace the parent. Rust and Lean check both continuing
 paths and reject a parent write with a live hold. Nested mutable aliases
 and paths needing to resume payload binding after a tag-only guard remain
 open.
+
+An unguarded mutable pattern can now bind a payload inside a second enum.
+The nested case borrows the original field exclusively, and the child
+hold ends before the parent hold. Scalar proofs see the updated field,
+and a generic replacement works with a move-only payload. Other variants
+explicitly discard the unused replacement. The source checker rejects a
+stale proof and an overlapping parent write, and names the binding in the
+pattern. Guarded nested aliases and mixed nested patterns that replace a
+parent still need work.

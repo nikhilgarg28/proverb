@@ -182,6 +182,38 @@ impl<'a> Lw<'a> {
         Ok(())
     }
 
+    fn name_payload_borrows(&mut self, pattern: Node<'_>, ancestors: usize) {
+        let Some(name) = crate::pattern_binding(self.resolved, self.file, pattern) else {
+            for field in pattern.children().filter(|node| !node.is_token()) {
+                self.name_payload_borrows(field, ancestors + 1);
+            }
+            return;
+        };
+        let Some(mut position) = self
+            .names
+            .get(&name.index())
+            .and_then(|slot| self.aliases.iter().position(|alias| &alias.core == slot))
+        else {
+            return;
+        };
+        for remaining in (0..=ancestors).rev() {
+            let alias = &mut self.aliases[position];
+            alias.name = name.text(self.text).to_owned();
+            alias.at = name.span();
+            if remaining == 0 {
+                break;
+            }
+            let parent = self.aliases[position].place.root();
+            let Some(outer) = self.aliases[..position]
+                .iter()
+                .rposition(|alias| alias.core == parent)
+            else {
+                break;
+            };
+            position = outer;
+        }
+    }
+
     /// A binding of the whole borrowed subject is a lexical place alias. It
     /// needs no discriminant, and its hold survives until the arm exits.
     pub(super) fn irrefutable_borrow_arm(
@@ -615,14 +647,8 @@ impl<'a> Lw<'a> {
         if let Some(pattern) = arm.payload_pattern {
             // The same Core hold serves several candidates for this tag.
             // Point diagnostics at the binding in the current candidate.
-            for field in pattern.children().filter(|node| node.kind() == K::IdentPat) {
-                if let Some(name) = crate::pattern_binding(self.resolved, self.file, field)
-                    && let Some(slot) = self.names.get(&name.index())
-                    && let Some(alias) = self.aliases.iter_mut().find(|alias| &alias.core == slot)
-                {
-                    alias.name = name.text(self.text).to_owned();
-                    alias.at = name.span();
-                }
+            for field in pattern.children().filter(|node| !node.is_token()) {
+                self.name_payload_borrows(field, 0);
             }
         }
         self.restore_guard_copies(arm.body)?;

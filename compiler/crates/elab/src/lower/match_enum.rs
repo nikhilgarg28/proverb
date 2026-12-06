@@ -472,8 +472,9 @@ impl<'a> Lw<'a> {
                     }
                     if matches!(subject, Subject::Borrow(Mode::Mut, _))
                         && fields.iter().any(|p| {
-                            !matches!(p.kind(), K::WildPat | K::IdentPat)
-                                || self.payload_tag(*p).is_some()
+                            let nested = self.payload_tag(*p).is_some();
+                            (!matches!(p.kind(), K::WildPat | K::IdentPat) && !nested)
+                                || (nested && guard.is_some())
                         })
                     {
                         return Err(ny(
@@ -609,6 +610,15 @@ impl<'a> Lw<'a> {
                 self.place_operand(place.clone(), *ty, *at)?;
             }
             if let Subject::Borrow(mode, parent) = &subject {
+                let shown = self
+                    .shown
+                    .get(parent.root())
+                    .cloned()
+                    .or_else(|| {
+                        self.alias_of(parent.root())
+                            .map(|ancestor| ancestor.shown.clone())
+                    })
+                    .unwrap_or_else(|| self.source_name(parent.root()));
                 for name in &path.binds {
                     self.aliases.push(Alias {
                         core: name.clone(),
@@ -616,7 +626,7 @@ impl<'a> Lw<'a> {
                         mode: *mode,
                         depth: self.scopes.len(),
                         name: self.source_name(name),
-                        shown: self.source_name(parent.root()),
+                        shown: shown.clone(),
                         at: expr.span(),
                         lifetime: None,
                         temporary: false,
@@ -661,8 +671,8 @@ impl<'a> Lw<'a> {
                     let mut holds = holds.clone();
                     holds.extend(path.binds.iter().cloned());
                     Subject::InspectTags { place, holds }
-                } else if share_fields {
-                    Subject::Borrow(Mode::Shr, place)
+                } else if let Subject::Borrow(mode, _) = subject {
+                    Subject::Borrow(mode, place)
                 } else if move_contents {
                     // Candidates for this tag can inspect the same bound payload
                     // across guards. A candidate for the whole field may need the

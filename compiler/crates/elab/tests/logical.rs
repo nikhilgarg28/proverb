@@ -2,6 +2,29 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn a_nested_mutable_payload_restores_each_enclosing_enum() {
+    let source = include_str!("nested-mutable-payload.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let stale = source.replace("prove(value === 42)", "prove(value === 7)");
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("value === 7"),
+        "{diagnostics}"
+    );
+
+    let overlap = source.replace("value = 42u32;", "x = Outer::Empty; value = 42u32;");
+    let (_, diagnostics) = elaborate(&overlap);
+    assert!(
+        diagnostics.contains("P0307") && diagnostics.contains("while `value`"),
+        "{diagnostics}"
+    );
+    assert!(!diagnostics.contains("$match payload"), "{diagnostics}");
+}
+
+#[test]
 fn a_failed_mutable_payload_guard_preserves_the_edit_for_the_next_arm() {
     let source = include_str!("mutable-payload-guard.prvb");
     let (checked, diagnostics) = elaborate(source);
