@@ -189,11 +189,19 @@ pub struct Body {
     pub locals: FastMap<u32, BodyLocal>,
     /// Resolved declaration and inferred arguments retained for elaboration.
     pub calls: FastMap<u32, BodyCall>,
-    /// Concrete dictionaries needed by checked calls in this body.
+    /// Concrete dictionaries needed by checked calls and operators in this body.
     pub implementations: Vec<ImplId>,
     /// Opaque argument positions fixed before unifying the call's result.
     pub call_input_indices: FastMap<u32, Vec<usize>>,
     pub lends: FastMap<u32, Lending>,
+}
+
+fn retain_implementations(into: &mut Vec<ImplId>, selected: impl IntoIterator<Item = ImplId>) {
+    for id in selected {
+        if !into.contains(&id) {
+            into.push(id);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -969,10 +977,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.report(d);
             }
         }
+        let mut implementations = Vec::new();
         for (span, ty) in std::mem::take(&mut self.comparisons) {
             let op = &self.text[span.start as usize..span.end as usize];
             let ordered = !matches!(op, "==" | "!=");
-            if !self.comparable(ty, ordered) {
+            let mut selected = Vec::new();
+            if self.comparable(ty, ordered, &mut selected) {
+                retain_implementations(&mut implementations, selected);
+            } else {
                 let what = if ordered {
                     "ordering is defined on numbers and characters, and on types that implement `PartialOrd`"
                 } else {
@@ -996,7 +1008,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         let mut calls = std::mem::take(&mut self.calls);
-        let mut implementations = Vec::new();
         for (node, fid, arguments) in &mut calls {
             for t in arguments.iter_mut() {
                 *t = self.final_type(*t);
@@ -1038,11 +1049,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.missing_requirement(span, callee, arguments, &required, missing)
                 }
                 Ok(crate::queries::CallEvidence::Satisfied(selected)) if self.cx.locals => {
-                    for id in selected {
-                        if !implementations.contains(&id) {
-                            implementations.push(id);
-                        }
-                    }
+                    retain_implementations(&mut implementations, selected);
                 }
                 _ => {}
             }
@@ -3990,6 +3997,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         actual: Ty,
         interfaces: &[&str],
         component_rule: bool,
+        selected: &mut Vec<ImplId>,
     ) -> bool {
         let actual = self.zonk(actual);
         let sigs = self.cx.sigs;
@@ -4007,12 +4015,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // T1/T2 specify component-wise availability for the two std enums.
             if component_rule {
-                return crate::coherence::receiver_may_match(
+                let matches = crate::coherence::receiver_may_match(
                     sigs,
                     &self.tys,
                     implementation.self_ty,
                     actual,
                 );
+                if matches && self.cx.locals {
+                    selected.push(*id);
+                }
+                return matches;
             }
             let Ok(Some(arguments)) = crate::queries::comparison_arguments(
                 &self.cx.reader,
@@ -4025,6 +4037,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 return false;
             };
             let mut required = Vec::new();
+            let mut prerequisites = Vec::new();
             for bound in &implementation.bounds {
                 let goal = TraitApplication {
                     interface: bound.interface,
@@ -4044,14 +4057,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .into_iter()
                     .find(|name| world.is_std_item(goal.interface, "cmp", name))
                 {
-                    if !goal.arguments.is_empty() || !self.comparable_as(goal.receiver, &[name]) {
+                    if !goal.arguments.is_empty()
+                        || !self.comparable_as(goal.receiver, &[name], &mut prerequisites)
+                    {
                         return false;
                     }
                 } else {
                     required.push(goal);
                 }
             }
-            matches!(
+            let Ok(crate::queries::CallEvidence::Satisfied(dictionaries)) =
                 crate::queries::parameter_requirements(
                     &self.cx.reader,
                     sigs,
@@ -4059,23 +4074,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.f,
                     (implementation.file, &implementation.generics),
                     &arguments,
-                    &required
-                ),
-                Ok(crate::queries::CallEvidence::Satisfied(_))
-            )
+                    &required,
+                )
+            else {
+                return false;
+            };
+            if self.cx.locals {
+                retain_implementations(
+                    selected,
+                    prerequisites.into_iter().chain(dictionaries).chain([*id]),
+                );
+            }
+            true
         })
     }
 
-    fn comparable(&mut self, t: Ty, ordered: bool) -> bool {
+    fn comparable(&mut self, t: Ty, ordered: bool, selected: &mut Vec<ImplId>) -> bool {
         let interfaces = if ordered {
             ["PartialOrd", "Ord"]
         } else {
             ["PartialEq", "Eq"]
         };
-        self.comparable_as(t, &interfaces)
+        self.comparable_as(t, &interfaces, selected)
     }
 
-    fn comparable_as(&mut self, t: Ty, interfaces: &[&str]) -> bool {
+    fn comparable_as(&mut self, t: Ty, interfaces: &[&str], selected: &mut Vec<ImplId>) -> bool {
         match self.kind(t) {
             Kind::Int(_) | Kind::Char | Kind::Bool => true,
             Kind::Float(_) => interfaces
@@ -4095,20 +4118,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             Kind::ScopedIndex(..) => false,
             Kind::Tuple(l) => (0..self.tys.list(l).len())
-                .all(|i| self.comparable_as(self.tys.at(l, i), interfaces)),
+                .all(|i| self.comparable_as(self.tys.at(l, i), interfaces, selected)),
             Kind::Adt(id, args) => {
                 let world = &self.cx.reader.resolved.world;
                 let standard_aggregate = world.is_std_item(id, "option", "Option")
                     || world.is_std_item(id, "result", "Result");
                 if standard_aggregate
                     && !(0..self.tys.list(args).len())
-                        .all(|i| self.comparable_as(self.tys.at(args, i), interfaces))
+                        .all(|i| self.comparable_as(self.tys.at(args, i), interfaces, selected))
                 {
                     return false;
                 }
-                self.comparison_impl(id, t, interfaces, standard_aggregate)
+                self.comparison_impl(id, t, interfaces, standard_aggregate, selected)
             }
-            Kind::Array(t, _) | Kind::Slice(t) => self.comparable_as(t, interfaces),
+            Kind::Array(t, _) | Kind::Slice(t) => self.comparable_as(t, interfaces, selected),
         }
     }
 

@@ -49,3 +49,46 @@ fn integer_methods_use_declared_signatures() {
     assert!(errors("fn f(x: u8) -> u8 { x.wrapping_shl(1u8) }").contains("P0200"));
     assert!(errors("fn f(x: u8) -> u8 { x.leading_zeros() }").contains("P0200"));
 }
+
+#[test]
+fn operators_retain_only_their_selected_dictionaries() {
+    let source = "use std::cmp::PartialEq as Equal;
+        trait Eligible {}
+        struct Yes {} struct Other {} struct No {}
+        impl Eligible for Yes {} impl Eligible for Other {}
+        struct Inner<T> { value: T }
+        impl<T: Eligible> Equal for Inner<T> { fn eq(&self, other: &Self) -> bool { true } }
+        struct Outer<T> { value: T }
+        impl<T: Equal> Equal for Outer<T> { fn eq(&self, other: &Self) -> bool { true } }
+        fn compare(a: Outer<Inner<Yes>>, b: Outer<Inner<Yes>>) -> bool { a == b && a != b }
+        fn unavailable(a: (Outer<Inner<Yes>>, No), b: (Outer<Inner<Yes>>, No)) -> bool { a == b }";
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let typed = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(typed.errors(), 1, "{}", typed.render(&resolved));
+    let selected = |function: &str| {
+        let index = typed
+            .sigs
+            .fns
+            .iter()
+            .position(|f| f.name == function)
+            .unwrap();
+        let body = typed.bodies[index].as_ref().unwrap();
+        body.implementations
+            .iter()
+            .map(|id| {
+                let implementation = &typed.sigs.impls[id.0 as usize];
+                let proverb_types::Kind::Adt(id, _) =
+                    typed.sigs.interner.global_kind(implementation.self_ty)
+                else {
+                    panic!("expected a nominal dictionary")
+                };
+                resolved.world.item(id).name.as_str()
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut witnesses = selected("compare");
+    witnesses.sort_unstable();
+    assert_eq!(witnesses, ["Inner", "Outer", "Yes"]);
+    assert!(selected("unavailable").is_empty());
+}

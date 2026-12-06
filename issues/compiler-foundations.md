@@ -849,3 +849,9 @@ are outside the source query fragment. An unsuccessful search without the
 caller's assumptions cannot establish a missing requirement. The Rust
 size-change checker builds its closure by extending paths with original
 edges. Its acceptance criterion and the independent Lean model are unchanged.
+
+The type checker retains the concrete implementation identities used by an
+accepted operator, including its nested comparison and named prerequisites.
+Repeated uses share entries in the body’s existing dictionary list.
+A failed aggregate comparison contributes no partial evidence. Calling
+the corresponding method from the lowered operator is still pending.
