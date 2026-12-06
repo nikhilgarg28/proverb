@@ -54,6 +54,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Publish a new private PE generation while the original executable is running on Windows Server 2022.
 - [x] Emit a clean AMD64 PE image for freestanding text/read-only data, compare all six REL32 variants with lld-link and reject malformed inputs before publication.
 - [x] Sort AMD64 exception rows, validate supported xdata records, and compare resolved ranges and unwind programs with lld-link. Exercise Windows runtime unwinding in native CI.
+- [x] Emit and independently check AMD64 absolute data-pointer fields and compare multi-page PE base-relocation directories with lld-link.
 - [ ] Target qualification: Mach-O arm64 unwind/fixups/veneers and PE/COFF relocations, unwind and executable sharing. Test overlapping generations on each OS.
 - [x] Measure opt-in native binary edits against clean system-linked executions, record attempted links and fallback reasons separately for binaries and tests, and verify whole-image reuse rejects changed bytes or entry points.
 - [ ] Driver policy and qualification: time clean/incremental/platform paths, copy vs clone, startup, teardown, bytes and disk usage on growing applications, branch switches, proof-only edits and filtered tests. Log fallback rate and reasons. Tune selection with hysteresis and promote defaults only on qualifying targets.

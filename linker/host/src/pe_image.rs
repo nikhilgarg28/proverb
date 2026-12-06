@@ -1,6 +1,8 @@
 //! Freestanding AMD64 COFF objects to a PE32+ console image.
 //! Accept plain text, read-only data and simple x64 stack unwind records.
 use super::{Result, Unsupported};
+
+const IMAGE_BASE: u64 = 0x140000000;
 use object::{
     Object, ObjectSection, ObjectSymbol, pe,
     write::pe::{NtHeaders, Writer},
@@ -13,6 +15,15 @@ use std::{
 };
 
 unsafe extern "C" {
+    fn proverb_link_check_va64(
+        base_hi: u32,
+        base_lo: u32,
+        target: u32,
+        addend_hi: u32,
+        addend_lo: u32,
+        field_hi: u32,
+        field_lo: u32,
+    ) -> bool;
     fn proverb_link_check_rva32(target: u32, addend: u32, field: u32) -> bool;
 }
 
@@ -28,7 +39,8 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
         .iter()
         .map(|b| object::read::coff::CoffFile::<&[u8]>::parse(&**b))
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    let mut areas: [Vec<u8>; 4] = Default::default();
+    let mut areas: [Vec<u8>; 5] = Default::default();
+    let mut has_pointers = false;
     let mut placed = HashMap::new();
     for (module, file) in files.iter().enumerate() {
         if file.architecture() != object::Architecture::X86_64
@@ -39,7 +51,10 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
         }
         for section in file.sections() {
             // The convenience iterator treats a malformed relocation table as empty.
-            section.coff_relocations()?;
+            let relocations = section.coff_relocations()?;
+            has_pointers |= relocations
+                .iter()
+                .any(|rel| rel.typ.get(object::LittleEndian) == pe::IMAGE_REL_AMD64_ADDR64);
             if section.address() != 0 {
                 return Err("expected zero COFF input section address".into());
             }
@@ -55,6 +70,7 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
                 ".rdata" => 1,
                 ".pdata" => 2,
                 ".xdata" => 3,
+                ".data" => 4,
                 _ => return Err(format!("unsupported COFF section {name}").into()),
             };
             let object::SectionFlags::Coff { characteristics } = section.flags() else {
@@ -63,6 +79,10 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
             let flags = characteristics.0 & !pe::IMAGE_SCN_ALIGN_MASK;
             let expected = if class == 0 {
                 pe::IMAGE_SCN_CNT_CODE | pe::IMAGE_SCN_MEM_READ | pe::IMAGE_SCN_MEM_EXECUTE
+            } else if class == 4 {
+                pe::IMAGE_SCN_CNT_INITIALIZED_DATA
+                    | pe::IMAGE_SCN_MEM_READ
+                    | pe::IMAGE_SCN_MEM_WRITE
             } else {
                 pe::IMAGE_SCN_CNT_INITIALIZED_DATA | pe::IMAGE_SCN_MEM_READ
             };
@@ -105,20 +125,32 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
     let mut writer = Writer::new(true, 4096, 512, &mut image);
     writer.reserve_dos_header_and_stub();
     writer.reserve_nt_headers(16);
-    writer.reserve_section_headers(areas.iter().filter(|a| !a.is_empty()).count() as u16);
+    writer.reserve_section_headers(
+        areas.iter().filter(|a| !a.is_empty()).count() as u16 + u16::from(has_pointers),
+    );
     let text = writer.reserve_text_section(areas[0].len() as u32);
     let rodata = if areas[1].is_empty() {
         Default::default()
     } else {
         writer.reserve_rdata_section(areas[1].len() as u32)
     };
-    let mut ranges = [text, rodata, Default::default(), Default::default()];
+    let mut ranges = [
+        text,
+        rodata,
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    ];
     if !areas[2].is_empty() {
         ranges[2] = writer.reserve_pdata_section(areas[2].len() as u32);
     }
     if !areas[3].is_empty() {
         ranges[3] = writer.reserve_xdata_section(areas[3].len() as u32);
     }
+    if !areas[4].is_empty() {
+        ranges[4] = writer.reserve_data_section(areas[4].len() as u32, areas[4].len() as u32);
+    }
+    let mut fixups = BTreeSet::new();
     let address = |c: Contribution, offset: u64| -> Result<u32> {
         if offset > c.len as u64 {
             return Err("COFF symbol outside its section".into());
@@ -161,33 +193,37 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
             let Some(&location) = placed.get(&(module, section.index())) else {
                 continue;
             };
-            let mut sites = BTreeSet::new();
+            let mut sites = BTreeMap::new();
             for (offset, rel) in section.relocations() {
                 let object::RelocationFlags::Coff { typ } = rel.flags() else {
                     return Err("expected COFF relocation".into());
                 };
+                let pointer = typ == pe::IMAGE_REL_AMD64_ADDR64 && matches!(location.class, 1 | 4);
                 let rva = typ == pe::IMAGE_REL_AMD64_ADDR32NB;
                 if location.class == 3 || (location.class == 2 && (!rva || offset % 4 != 0)) {
                     return Err("unsupported unwind relocation".into());
                 }
-                if !rva
+                if !pointer
+                    && !rva
                     && !(pe::IMAGE_REL_AMD64_REL32.0..=pe::IMAGE_REL_AMD64_REL32_5.0)
                         .contains(&typ.0)
                     || !rel.has_implicit_addend()
                 {
                     return Err(format!("unsupported AMD64 COFF relocation {typ}").into());
                 }
-                if offset
-                    .checked_add(4)
-                    .is_none_or(|end| end > location.len as u64)
-                    || sites
-                        .range(offset.saturating_sub(3)..=offset + 3)
-                        .next()
-                        .is_some()
+                let width = if pointer { 8 } else { 4 };
+                let end = offset
+                    .checked_add(width)
+                    .filter(|e| *e <= location.len as u64)
+                    .ok_or("invalid COFF relocation extent")?;
+                if sites
+                    .range(..end)
+                    .next_back()
+                    .is_some_and(|(_, prev_end)| *prev_end > offset)
                 {
-                    return Err("invalid COFF relocation site".into());
+                    return Err("overlapping COFF relocation sites".into());
                 }
-                sites.insert(offset);
+                sites.insert(offset, end);
                 let object::RelocationTarget::Symbol(id) = rel.target() else {
                     return Err("unsupported COFF relocation target".into());
                 };
@@ -218,6 +254,14 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
                 }
                 let place = address(location, offset)?;
                 let pos = location.offset + offset as usize;
+                if pointer {
+                    apply_pointer(
+                        (&mut areas[location.class][pos..pos + 8]).try_into()?,
+                        target,
+                    )?;
+                    fixups.insert(place);
+                    continue;
+                }
                 let site = &mut areas[location.class][pos..pos + 4];
                 let original = i32::from_le_bytes(site[..].try_into()?);
                 if rva {
@@ -257,17 +301,27 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
         }
     }
     order_unwind(&mut areas, &ranges, &placed)?;
+    for site in fixups {
+        writer.add_reloc(site, pe::IMAGE_REL_BASED_DIR64);
+    }
+    if has_pointers {
+        writer.reserve_reloc_section();
+    }
     writer.write_dos_header_and_stub()?;
     writer.write_nt_headers(NtHeaders {
         machine: pe::IMAGE_FILE_MACHINE_AMD64,
         time_date_stamp: 0,
         characteristics: pe::IMAGE_FILE_EXECUTABLE_IMAGE
             | pe::IMAGE_FILE_LARGE_ADDRESS_AWARE
-            | pe::IMAGE_FILE_RELOCS_STRIPPED,
+            | if has_pointers {
+                pe::FileFlags(0)
+            } else {
+                pe::IMAGE_FILE_RELOCS_STRIPPED
+            },
         major_linker_version: 1,
         minor_linker_version: 0,
         address_of_entry_point: start,
-        image_base: 0x140000000,
+        image_base: IMAGE_BASE,
         major_operating_system_version: 6,
         minor_operating_system_version: 0,
         major_image_version: 0,
@@ -275,7 +329,13 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
         major_subsystem_version: 6,
         minor_subsystem_version: 0,
         subsystem: pe::IMAGE_SUBSYSTEM_WINDOWS_CUI,
-        dll_characteristics: pe::IMAGE_DLLCHARACTERISTICS_NX_COMPAT,
+        dll_characteristics: pe::IMAGE_DLLCHARACTERISTICS_NX_COMPAT
+            | if has_pointers {
+                pe::IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE
+                    | pe::IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA
+            } else {
+                pe::DllFlags(0)
+            },
         size_of_stack_reserve: 1 << 20,
         size_of_stack_commit: 4096,
         size_of_heap_reserve: 1 << 20,
@@ -285,20 +345,44 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
     for (range, bytes) in ranges.iter().zip(&areas) {
         writer.write_section(range.file_offset, bytes);
     }
+    writer.write_reloc_section();
     Ok(image)
+}
+
+fn apply_pointer(site: &mut [u8; 8], target: u32) -> Result<()> {
+    let addend = i64::from_le_bytes(*site);
+    let value = u64::try_from(i128::from(IMAGE_BASE) + i128::from(target) + i128::from(addend))?;
+    site.copy_from_slice(&value.to_le_bytes());
+    let field = u64::from_le_bytes(*site);
+    // The independent scalar checker reconstructs the signed addend
+    // from its two words and checks the full unsigned result.
+    if !unsafe {
+        proverb_link_check_va64(
+            (IMAGE_BASE >> 32) as u32,
+            IMAGE_BASE as u32,
+            target,
+            (addend >> 32) as u32,
+            addend as u32,
+            (field >> 32) as u32,
+            field as u32,
+        )
+    } {
+        return Err("COFF absolute pointer disagrees with Proverb auditor".into());
+    }
+    Ok(())
 }
 
 // PE binary search requires records ordered by beginning RVA. Check ranges
 // against individual contributions so padding cannot describe executable code.
 fn order_unwind(
-    areas: &mut [Vec<u8>; 4],
-    ranges: &[object::write::pe::SectionRange; 4],
+    areas: &mut [Vec<u8>; 5],
+    ranges: &[object::write::pe::SectionRange; 5],
     placed: &HashMap<(usize, object::SectionIndex), Contribution>,
 ) -> Result<()> {
     if areas[2].is_empty() {
         return Ok(());
     }
-    let mut extents: [BTreeMap<u32, u32>; 4] = Default::default();
+    let mut extents: [BTreeMap<u32, u32>; 5] = Default::default();
     for c in placed.values() {
         let start = ranges[c.class].virtual_address + c.offset as u32;
         extents[c.class].insert(start, start + c.len as u32);

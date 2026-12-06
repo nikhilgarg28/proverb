@@ -67,11 +67,23 @@ fn unsigned_pair(hi: u32, lo: u32) -> i128 {
     widen_word(hi) * 4294967296i128 + widen_word(lo)
 }
 
+fn signed_pair(hi: u32, lo: u32) -> i128 {
+    let raw = unsigned_pair(hi, lo);
+    if hi >= 2147483648u32 { raw - 18446744073709551616i128 } else { raw }
+}
+
+// Absolute COFF data pointers are encoded at the image's preferred load base.
+pub extern fn proverb_link_check_va64(base_hi: u32, base_lo: u32, target: u32,
+                                      addend_hi: u32, addend_lo: u32,
+                                      field_hi: u32, field_lo: u32) -> bool {
+    unsigned_pair(base_hi, base_lo) + widen_word(target) + signed_pair(addend_hi, addend_lo)
+        == unsigned_pair(field_hi, field_lo)
+}
+
 pub extern fn proverb_link_check_pc32(symbol_hi: u32, symbol_lo: u32,
                                       addend_hi: u32, addend_lo: u32,
                                       place_hi: u32, place_lo: u32, field: u32) -> bool {
-    let unsigned = unsigned_pair(addend_hi, addend_lo);
-    let addend = if addend_hi >= 2147483648u32 { unsigned - 18446744073709551616i128 } else { unsigned };
+    let addend = signed_pair(addend_hi, addend_lo);
     let value = pc_value(unsigned_pair(symbol_hi, symbol_lo), addend, unsigned_pair(place_hi, place_lo));
     fits_pc32(value) && ((value & 4294967295i128) == widen_word(field))
 }
@@ -174,6 +186,13 @@ mod tests {
         let valid = [first, second];
         assert(apply_plan(&mut image[..], &data[..], &valid[..]));
         assert(image[0] == 1u8 && image[1] == 8u8 && image[2] == 3u8 && image[3] == 9u8);
+    }
+
+    #[test]
+    fn absolute_fields() {
+        assert(proverb_link_check_va64(1u32, 4294967295u32, 2u32, 0u32, 0u32, 2u32, 1u32));
+        assert(proverb_link_check_va64(0u32, 7u32, 3u32, 4294967295u32, 4294967286u32, 0u32, 0u32));
+        assert(!proverb_link_check_va64(4294967295u32, 4294967295u32, 1u32, 0u32, 0u32, 0u32, 0u32));
     }
 
     #[test]

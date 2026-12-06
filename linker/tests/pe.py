@@ -89,7 +89,8 @@ add $40,%rsp
 ret
 first_end:
 second: sub $8,%rsp
-mov $42,%eax
+mov slot@PLT(%rip),%rax
+mov (%rax),%eax
 add $8,%rsp
 ret
 second_end:
@@ -104,6 +105,15 @@ large: .byte 1,4,1,0,4,0x42,0,0
 .long second, second_end, small
 .long entry, first_end, large
 """)
+    pointers = assemble("pointers", """.data
+.balign 8
+.globl slot
+slot: .quad datum
+.space 4096
+.quad datum
+.long 42
+""")
+    target = assemble("target", ".data\n.globl datum\ndatum: .long 42\n")
     raw = bytearray(table.read_bytes())
     section_count, = struct.unpack_from("<H", raw, 2)
     pdata = next(20+40*i for i in range(section_count) if raw[20+40*i:26+40*i] == b".pdata")
@@ -112,9 +122,9 @@ large: .byte 1,4,1,0,4,0x42,0,0
     for i in range(6):
         struct.pack_into("<H", raw, reloc + 10*i + 8, 3)
     table.write_bytes(raw)
-    run(*args, frame, table)
+    run(*args, frame, table, pointers, target)
     run(lld, "-flavor", "link", "/entry:entry", "/subsystem:console", "/nodefaultlib",
-        "/fixed", f"/out:{reference}", frame, table)
+        "/dynamicbase", f"/out:{reference}", frame, table, pointers, target)
 
     def exception_rows(exe):
         content = exe.read_bytes()
@@ -129,6 +139,37 @@ large: .byte 1,4,1,0,4,0x42,0,0
         assert length == 24
         return [(begin - entry_rva, end - entry_rva, at(info, 8))
                 for begin, end, info in struct.iter_unpack("<III", at(base, length))]
+    def base_relocations(exe):
+        content = exe.read_bytes()
+        header, = struct.unpack_from("<I", content, 60)
+        optional = header + 24
+        image_base, = struct.unpack_from("<Q", content, optional + 24)
+        dll_flags, = struct.unpack_from("<H", content, optional + 70)
+        assert dll_flags & 0x40
+        _, mapped = sections(exe)
+        address, size = struct.unpack_from("<II", content, optional + 112 + 5*8)
+        assert mapped[b".reloc"][0] == address
+        directory = mapped[b".reloc"][1]
+        assert len(directory) == size
+        data_rva, payload = mapped[b".data"]
+        pos = 0
+        sites = []
+        while pos < size:
+            page, length = struct.unpack_from("<II", directory, pos)
+            assert page % 4096 == 0 and 8 < length <= size-pos and length % 4 == 0
+            for (fixup,) in struct.iter_unpack("<H", directory[pos+8:pos+length]):
+                if fixup == 0:
+                    continue
+                assert fixup >> 12 == 10
+                offset = page + (fixup & 4095) - data_rva
+                pointer, = struct.unpack_from("<Q", payload, offset)
+                dest = pointer - image_base - data_rva
+                assert struct.unpack_from("<I", payload, dest) == (42,)
+                sites.append((offset, dest))
+            pos += length
+        return sites
+    fixups = base_relocations(image)
+    assert fixups == base_relocations(reference) and [offset for offset, _ in fixups] == [0, 4104]
     rows = exception_rows(image)
     assert rows == exception_rows(reference)
     assert rows[0][0] == 0 and rows[0][1] == rows[1][0] and rows[0][2][5] == 0x42
@@ -143,14 +184,14 @@ large: .byte 1,4,1,0,4,0x42,0,0
         damaged = bytearray(valid_frame)
         damaged[at + offset] = change
         frame.write_bytes(damaged)
-        rejected = subprocess.run([*args, frame, table], capture_output=True)
+        rejected = subprocess.run([*args, frame, table, pointers, target], capture_output=True)
         assert rejected.returncode == 2 and image.read_bytes() == good
     frame.write_bytes(valid_frame)
     # Duplicate the first row's three relocation targets.
     for i in range(3):
         raw[reloc+(i+3)*10+4:reloc+(i+3)*10+8] = raw[reloc+i*10+4:reloc+i*10+8]
     table.write_bytes(raw)
-    rejected = subprocess.run([*args, frame, table], capture_output=True)
+    rejected = subprocess.run([*args, frame, table, pointers, target], capture_output=True)
     assert rejected.returncode == 2 and b"overlapping runtime" in rejected.stderr, rejected.stderr
     assert image.read_bytes() == good
 
