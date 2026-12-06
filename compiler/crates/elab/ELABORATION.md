@@ -514,18 +514,26 @@ by the Lean frontend reference.
 
 ### Explicit model capture
 
-The builtin `model(x)` and imports of that declaration select the same
+The builtin `model!(x)` and imports of that declaration select the same
 current model as an implicit read of `x`. Typed proof expressions and
 represented postconditions support locals, parameters, results and visible
 struct fields, including abstract generic models. Scalar arithmetic contracts
-also support explicit capture, including `model(final(x))` for their supported
+also support explicit capture, including `model!(final!(x))` for their supported
 mutable parameters. A capture does not consume its place. Proofs keep the
 values they read, and a fresh capture requires a readable place.
 
 The compiler diagnoses extra arguments and a computed value in place of a
-binding. Other projections, standalone model bindings in runtime bodies,
-custom models, and explicit snapshots still require implementation. A user
-function named `model` follows ordinary call rules.
+binding. A user function named `model` follows ordinary call rules.
+
+`snap!(x)` captures represented concrete scalar and aggregate values from
+checked field and variant information. A standalone generic logical
+function can accept and return `Snap<T>`, project a field or match a variant
+of an aggregate snapshot containing `T`, and forward the snapshot type
+through logical calls. Elaboration binds its carrier separately from
+`ModelOf<T>` and uses the structural snapshot type at each concrete call.
+These operations erase. Capturing live values of abstract type and
+carrying snapshot evidence through logical members and generic runtime
+contracts still require implementation.
 
 ### Declared proposition proofs
 

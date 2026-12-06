@@ -2212,6 +2212,13 @@ fn enum_snapshot_observers_erase() {
 }
 
 #[test]
+fn generic_snapshot_observers_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-snapshot-observer.prvb"
+    ));
+}
+
+#[test]
 fn enum_snapshot_converts_a_known_payload_without_runtime_code() {
     assert_source_returns_42(include_str!("../../elab/tests/enum-snapshot-capture.prvb"));
 }

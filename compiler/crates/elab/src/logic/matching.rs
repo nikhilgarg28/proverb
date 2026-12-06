@@ -180,7 +180,8 @@ impl Context<'_> {
             })
             .collect::<Vec<_>>();
         let (shape, variants) = if snapshot.is_some() {
-            self.traits.enum_snapshot(&receiver)
+            self.traits
+                .enum_snapshot(&receiver, &self.snapshot_carriers())
         } else {
             self.traits.enum_model(&receiver, &available)
         }

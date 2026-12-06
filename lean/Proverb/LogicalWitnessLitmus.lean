@@ -105,6 +105,23 @@ private def phantomSnapshot (writtenWidth : Nat) : Program :=
   let snapshot := (RuntimeModel.marker {name := "Packet",arguments := [unsignedSnapshot writtenWidth]}).1
   {aggregateSnapshot (.apply "Packet" [.int 8] []) snapshot with
     genericStructs := [{parameters := [{name := "T"}],definition := {name := "Packet",fields := []}}]}
+
+private def abstractSnapshot (useModel : Bool) : Except String Program := do
+  let packet := Ty.apply "SnapshotPacket" [.param "T"] []
+  let declarations : Program := {genericEnums := [{
+    parameters := [{name := "T"}]
+    definition := {name := "SnapshotPacket",variants := [("Read",[.param "T"]),("Empty",[])]}}]}
+  -- The earlier binder is the model's carrier and the later one is the
+  -- snapshot's carrier. They can be instantiated with different types.
+  let model ← RuntimeModel.type declarations [("T",.bound 1)] packet
+  let snapshot ← RuntimeModel.snapshotTypeIn declarations [("T",.bound 0)] packet
+  let signature : LTerm := .pi (.sort 1) (.pi (.sort 1)
+    (.pi snapshot (RuntimeModel.shift 1 snapshot)))
+  let implementation : LTerm := .lam (.sort 1) (.lam (.sort 1)
+    (.lam (if useModel then model else snapshot) (.bound 0)))
+  return {declarations with
+    logicalDefinitions := [{name := "keep_snapshot",type := signature,value := implementation}]
+    fns := [main]}
 private def program : Program := {
   traits := [{name := "Truth",logicalInterface := some interface}]
   impls := [{name := "truth-u32",application := {name := "Truth",receiver := u32},logicalWitness := some witness}]
@@ -304,6 +321,10 @@ def tests : List Test := genericWitnessTests ++ [
     prog := phantomSnapshot 8,run := some (.returned "42")},
   {name := "a snapshot cannot use an unrelated phantom argument",rule := "core.check.generic-logic",accept := false,
     prog := phantomSnapshot 16},
+  {name := "an abstract enum snapshot binds its own payload carrier",rule := "types.logical.snapshot",accept := true,
+    prog := (abstractSnapshot false).toOption.get!,run := some (.returned "42")},
+  {name := "an abstract enum snapshot cannot take the payload model carrier",rule := "types.logical.snapshot",accept := false,
+    prog := (abstractSnapshot true).toOption.get!},
   {name := "a snapshot witness uses the signed range of its receiver",rule := "core.check.generic-logic",accept := true,
     prog := snapshotProgram (.sint 8) 8 true,run := some (.returned "42")},
   {name := "a snapshot witness uses the width of its receiver",rule := "core.check.generic-logic",accept := false,

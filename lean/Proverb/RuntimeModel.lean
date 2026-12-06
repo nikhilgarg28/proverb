@@ -97,20 +97,25 @@ private partial def derive (snapshot : Bool) (p : Program) (models : Models) (ac
       let fields ← s.fields.mapM fun (_,t) => derive snapshot p models (name::active) (arguments.zip args ++ known) t
       return productType fields (marker origin).1
   | t =>
-    if snapshot then return ← scalarSnapshot t
     match t with
     | .param name => match models.lookup name with
       | some value => return value
-      | none => throw "runtime model: missing abstract model"
-    | .int _ | .targetInt _ false | .char => return c "Nat"
-    | .sint _ | .targetInt _ true => return c "Int"
-    | .bool => return c "Bool"
-    | .unit => return unit
-    | _ => throw "runtime model: this runtime type is not represented"
+      | none => throw (if snapshot then "runtime model: missing abstract snapshot"
+                      else "runtime model: missing abstract model")
+    | t => if snapshot then scalarSnapshot t else
+      match t with
+      | .int _ | .targetInt _ false | .char => return c "Nat"
+      | .sint _ | .targetInt _ true => return c "Int"
+      | .bool => return c "Bool"
+      | .unit => return unit
+      | _ => throw "runtime model: this runtime type is not represented"
 
 def type (p : Program) (models : Models) (ty : Ty) : Except String Term := derive false p models [] [] ty
 
-def snapshotType (p : Program) (ty : Ty) : Except String Term := derive true p [] [] [] ty
+def snapshotTypeIn (p : Program) (snapshots : Models) (ty : Ty) : Except String Term :=
+  derive true p snapshots [] [] ty
+
+def snapshotType (p : Program) (ty : Ty) : Except String Term := snapshotTypeIn p [] ty
 
 def structModel (p : Program) (models : Models) (ty : Ty) : Except String (StructShape × List Term) := do
   let (s,arguments) ← shape p ty

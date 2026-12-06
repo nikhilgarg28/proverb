@@ -376,19 +376,49 @@ impl Traits {
     }
 
     pub(super) fn snapshot(&self, receiver: &Receiver) -> Option<Term> {
-        let ty = self.snapshot_receiver_type(receiver)?;
-        proverb_core::runtime_model::snapshot_type(Some(&self.model_program), &ty).ok()
+        self.snapshot_in(receiver, &[])
+    }
+
+    fn snapshot_inputs(
+        &self,
+        receiver: &Receiver,
+        available: &[(Receiver, Term)],
+    ) -> Option<(proverb_core::Ty, proverb_core::runtime_model::Models)> {
+        let ty = runtime_type(
+            receiver,
+            &self.model_names,
+            available,
+            self.model_program.target,
+        )?;
+        let carriers = available
+            .iter()
+            .enumerate()
+            .map(|(i, (_, t))| (format!("$model{i}"), t.clone()))
+            .collect();
+        Some((ty, carriers))
+    }
+
+    pub(super) fn snapshot_in(
+        &self,
+        receiver: &Receiver,
+        available: &[(Receiver, Term)],
+    ) -> Option<Term> {
+        let (ty, carriers) = self.snapshot_inputs(receiver, available)?;
+        proverb_core::runtime_model::snapshot_type_in(Some(&self.model_program), &carriers, &ty)
+            .ok()
     }
 
     pub(super) fn snapshot_field(
         &self,
         receiver: &Receiver,
+        available: &[(Receiver, Term)],
         value: Term,
         field: &str,
     ) -> Option<Term> {
-        let ty = self.snapshot_receiver_type(receiver)?;
+        let (ty, carriers) = self.snapshot_inputs(receiver, available)?;
         let (shape, types) =
-            proverb_core::runtime_model::struct_snapshot(&self.model_program, &ty).ok()?;
+            proverb_core::runtime_model::struct_snapshot_in(&self.model_program, &carriers, &ty)
+                .ok()?;
         let index = shape.fields.iter().position(|(name, _)| name == field)?;
         let (tail, _) = proverb_core::runtime_model::marker(&shape.origin).ok()?;
         proverb_core::runtime_model::project(&types, &tail, value, index).ok()
@@ -397,9 +427,10 @@ impl Traits {
     pub(super) fn enum_snapshot(
         &self,
         receiver: &Receiver,
+        available: &[(Receiver, Term)],
     ) -> Option<(proverb_core::runtime_model::EnumShape, Vec<Vec<Term>>)> {
-        let ty = self.snapshot_receiver_type(receiver)?;
-        proverb_core::runtime_model::enum_snapshot(&self.model_program, &ty).ok()
+        let (ty, carriers) = self.snapshot_inputs(receiver, available)?;
+        proverb_core::runtime_model::enum_snapshot_in(&self.model_program, &carriers, &ty).ok()
     }
 
     fn scoped_inputs(

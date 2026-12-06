@@ -1433,3 +1433,14 @@ final and return captures, including a signed integer inside a record
 carried by a concrete generic enum. The tests reject a changed final tag
 and a caller that supplies a different payload. Abstract payloads and
 enums nested inside payloads remain open.
+
+Standalone logical functions can now accept and return Snap<T> using an
+abstract snapshot carrier, including fields of records and payloads of
+enums that contain T. A helper forwards that carrier through another
+logical call. Its callers select the structural snapshot type when they
+instantiate T. The source example uses byte and Boolean snapshots and
+checks the returned payload and fallback through unfold. A proof cannot
+substitute ModelOf<T> or the snapshot of another type parameter for Snap<T>.
+Capturing a live abstract value requires checked snapshot evidence at
+its actual program point. Logical member telescopes and runtime contracts
+do not yet carry that evidence.

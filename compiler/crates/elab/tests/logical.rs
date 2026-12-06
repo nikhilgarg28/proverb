@@ -3056,6 +3056,23 @@ fn snapshots_retain_their_source_type_and_range_in_logical_signatures() {
 }
 
 #[test]
+fn generic_snapshot_observers_use_a_distinct_carrier() {
+    let source = include_str!("generic-snapshot-observer.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    for invalid in [
+        "use std::logical::ModelOf; logic fn bad<T>(value: ModelOf<T>) -> Snap<T> { value }",
+        "logic fn bad<T, U>(value: Snap<T>) -> Snap<U> { value }",
+    ] {
+        let (core, diagnostics) = elaborate(invalid);
+        assert_eq!(core.diags.len(), 1, "{invalid}: {diagnostics}");
+        assert_eq!(core.diags[0].1.code, proverb_types::codes::MISMATCH);
+    }
+}
+
+#[test]
 fn explicit_snapshot_reads_check_the_range_of_the_current_place() {
     let (core, diagnostics) = elaborate(include_str!("snapshot-reads.prvb"));
     assert!(diagnostics.is_empty(), "{diagnostics}");

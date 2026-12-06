@@ -163,7 +163,21 @@ impl Context<'_> {
                 index: (self.parameters.len() - 1 - position) as u32,
             });
         }
-        self.traits.snapshot(receiver)
+        self.traits.snapshot_in(receiver, &self.snapshot_carriers())
+    }
+
+    pub(super) fn snapshot_carriers(&self) -> Vec<(Receiver, Term)> {
+        self.snapshot_parameters
+            .iter()
+            .map(|(receiver, position)| {
+                (
+                    receiver.clone(),
+                    Term::Bound {
+                        index: (self.parameters.len() - 1 - position) as u32,
+                    },
+                )
+            })
+            .collect()
     }
     // Use the declared source type. A runtime u32 also has Nat as its model,
     // but its snapshot requires a range proof.
@@ -680,7 +694,7 @@ impl Context<'_> {
             Some(Def::Local(_)) if self.identity_snapshot_type(*arg) => {
                 return self.ty(*arg);
             }
-            Some(Def::SelfType | Def::Item(_)) => {
+            Some(Def::SelfType | Def::Item(_) | Def::Local(_)) => {
                 let receiver = self.traits.receiver(self, *arg)?;
                 self.model_requirements(&receiver, *arg)?;
                 return self

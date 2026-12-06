@@ -386,7 +386,12 @@ impl Context<'_> {
         if snapshot.is_some() {
             return self
                 .traits
-                .snapshot_field(&receiver, value, name.text(self.text))
+                .snapshot_field(
+                    &receiver,
+                    &self.snapshot_carriers(),
+                    value,
+                    name.text(self.text),
+                )
                 .ok_or_else(|| unsupported(expression, "this snapshot field"));
         }
         let available = self

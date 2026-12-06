@@ -314,15 +314,21 @@ fn logical_carrier(resolved: &Resolved, file: FileId, parameter: &proverb_types:
     })
 }
 
-/// Runtime type parameters enter pure logic through their declared model
-/// uses. The type itself does not become a Copy logical value.
-fn parameter_model(
+#[derive(Default)]
+struct LogicalCarriers {
+    model: bool,
+    snapshot: bool,
+}
+
+/// Runtime type parameters enter pure logic through the carriers used by
+/// the declaration and its logical callees.
+fn parameter_carriers(
     resolved: &Resolved,
     checked: &Checked,
     file: FileId,
     decl: Node<'_>,
     parameter: u32,
-) -> bool {
+) -> LogicalCarriers {
     fn mentions(resolved: &Resolved, file: FileId, node: Node<'_>, parameter: u32) -> bool {
         if node.is_token() {
             return matches!(resolved_at(resolved,file,node.index()),Some(Def::Local(local)) if local.decl == parameter);
@@ -337,17 +343,31 @@ fn parameter_model(
         node: Node<'_>,
         parameter: u32,
         seen: &mut std::collections::BTreeSet<(u32, u32, u32)>,
-    ) -> bool {
+        carriers: &mut LogicalCarriers,
+    ) {
+        if carriers.model && carriers.snapshot {
+            return;
+        }
         if matches!(node.kind(), K::PathType | K::PathExpr)
             && let Some(segment) = node.children().filter(|n| n.kind() == K::PathSeg).last()
             && let Some(token) = segment.child(K::Ident)
             && let Some(arguments) = segment.child(K::GenericArgs)
         {
             let def = resolved_at(resolved, file, token.index());
-            if matches!(def,Some(Def::Planned(i)) if proverb_resolve::names::PLANNED[i as usize].0 == "ModelOf")
-                && mentions(resolved, file, arguments, parameter)
-            {
-                return true;
+            match def {
+                Some(Def::Planned(i))
+                    if !carriers.model
+                        && proverb_resolve::names::PLANNED[i as usize].0 == "ModelOf" =>
+                {
+                    carriers.model = mentions(resolved, file, arguments, parameter);
+                }
+                Some(Def::Builtin(i))
+                    if !carriers.snapshot
+                        && proverb_resolve::names::BUILTIN[i as usize].0 == "Snap" =>
+                {
+                    carriers.snapshot = mentions(resolved, file, arguments, parameter);
+                }
+                _ => {}
             }
             if let Some(Def::Item(item)) = def
                 && let Some(id) = checked.sigs.fn_of_item.get(&item)
@@ -357,7 +377,8 @@ fn parameter_model(
                     if callee.logic
                         && mentions(resolved, file, actual, parameter)
                         && seen.insert((callee.file.0, callee.node, formal.decl))
-                        && scan(
+                    {
+                        scan(
                             resolved,
                             checked,
                             callee.file,
@@ -369,17 +390,17 @@ fn parameter_model(
                                 .node(callee.node),
                             formal.decl,
                             seen,
-                        )
-                    {
-                        return true;
+                            carriers,
+                        );
                     }
                 }
             }
         }
-        node.children()
-            .filter(|n| !n.is_token())
-            .any(|n| scan(resolved, checked, file, n, parameter, seen))
+        for child in node.children().filter(|n| !n.is_token()) {
+            scan(resolved, checked, file, child, parameter, seen, carriers);
+        }
     }
+    let mut carriers = LogicalCarriers::default();
     scan(
         resolved,
         checked,
@@ -387,7 +408,9 @@ fn parameter_model(
         decl,
         parameter,
         &mut std::collections::BTreeSet::from([(file.0, decl.index(), parameter)]),
-    )
+        &mut carriers,
+    );
+    carriers
 }
 
 /// Source statements that may belong to an erased entry proof prefix. Every
@@ -529,6 +552,7 @@ struct Context<'a> {
     witness_parameters: Vec<(Receiver, proverb_resolve::ItemId, usize)>,
     member_parameters: Vec<(proverb_resolve::ItemId, usize, usize)>,
     self_snapshot_parameter: Option<usize>,
+    snapshot_parameters: Vec<(Receiver, usize)>,
     runtime_models: Vec<(Receiver, usize)>,
     resolved: &'a Resolved,
     checked: &'a Checked,
@@ -596,6 +620,7 @@ impl<'a> Context<'a> {
             witness_parameters: vec![],
             member_parameters: vec![],
             self_snapshot_parameter: None,
+            snapshot_parameters: vec![],
             runtime_models: vec![],
             environment,
             rewrites: vec![],
@@ -947,18 +972,26 @@ impl<'a> Context<'a> {
                     if !logical_carrier(self.resolved, f.file, parameter) {
                         let receiver = self.traits.receiver(self, a)?;
                         self.traits.classes(self, &receiver, parameter, a)?;
-                        if parameter_model(
+                        let declaration = self.resolved.world.file(f.file).parsed.tree.node(f.node);
+                        let carriers = parameter_carriers(
                             self.resolved,
                             self.checked,
                             f.file,
-                            self.resolved.world.file(f.file).parsed.tree.node(f.node),
+                            declaration,
                             parameter.decl,
-                        ) || required
-                            .iter()
-                            .any(|tr| self.traits.interfaces[tr].self_model)
+                        );
+                        if carriers.model
+                            || required
+                                .iter()
+                                .any(|tr| self.traits.interfaces[tr].self_model)
                         {
                             actual.push(self.model(&receiver).ok_or_else(|| {
                                 unsupported(a, "this logical type argument's model")
+                            })?);
+                        }
+                        if carriers.snapshot {
+                            actual.push(self.snapshot(&receiver).ok_or_else(|| {
+                                unsupported(a, "this logical type argument's snapshot")
                             })?);
                         }
                         for tr in required {
@@ -2546,12 +2579,25 @@ fn signature<'s>(
             }
         }
         if !logical && generic.kind() == K::GenericParam {
-            if parameter_model(cx.resolved, cx.checked, cx.file, decl, token.index())
+            let carriers =
+                parameter_carriers(cx.resolved, cx.checked, cx.file, decl, token.index());
+            if carriers.model
                 || trait_bounds
                     .iter()
                     .any(|tr| cx.traits.interfaces[tr].self_model)
             {
                 cx.bind_model(Receiver::Local(token.index()));
+            }
+            if carriers.snapshot {
+                if f.owner.is_some() || f.trait_owner.is_some() {
+                    return Err(unsupported(
+                        generic,
+                        "a snapshot parameter on a logical member",
+                    ));
+                }
+                cx.snapshot_parameters
+                    .push((Receiver::Local(token.index()), cx.parameters.len()));
+                cx.parameters.push((u32::MAX, Term::Sort { level: 1 }));
             }
             for tr in trait_bounds {
                 cx.bind_witness(Receiver::Local(token.index()), tr, generic)?;

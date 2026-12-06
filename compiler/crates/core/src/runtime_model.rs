@@ -485,7 +485,13 @@ pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
 }
 
 pub fn snapshot_type(program: Option<&Program>, ty: &Ty) -> Result<Term> {
-    derive::<true>(program, &Models::new(), ty, &[], &[])
+    snapshot_type_in(program, &Models::new(), ty)
+}
+
+/// The supplied carriers belong to snapshot parameters of a pure logical
+/// telescope. They are independent of the runtime model parameters.
+pub fn snapshot_type_in(program: Option<&Program>, snapshots: &Models, ty: &Ty) -> Result<Term> {
+    derive::<true>(program, snapshots, ty, &[], &[])
 }
 
 fn scalar_snapshot(ty: &Ty) -> Result<Term> {
@@ -576,11 +582,14 @@ fn derive<const SNAPSHOT: bool>(
                 .collect::<Result<Vec<_>>>()?;
             product_type(&fields, marker(&shape.origin)?.0)
         }
+        Ty::Param(name) => models.get(name).cloned().ok_or_else(|| {
+            if SNAPSHOT {
+                "runtime model: missing abstract snapshot".into()
+            } else {
+                "runtime model: missing abstract model".into()
+            }
+        }),
         ty if SNAPSHOT => scalar_snapshot(ty),
-        Ty::Param(name) => models
-            .get(name)
-            .cloned()
-            .ok_or_else(|| "runtime model: missing abstract model".into()),
         Ty::Int(_) | Ty::TargetInt(_, false) | Ty::Char => Ok(c("Nat", &[])),
         Ty::SInt(_) | Ty::TargetInt(_, true) => Ok(c("Int", &[])),
         Ty::Bool => Ok(c("Bool", &[])),
@@ -597,7 +606,15 @@ pub fn struct_model(
 }
 
 pub fn struct_snapshot(program: &Program, ty: &Ty) -> Result<(StructShape, Vec<Term>)> {
-    struct_representation::<true>(program, &Models::new(), ty)
+    struct_snapshot_in(program, &Models::new(), ty)
+}
+
+pub fn struct_snapshot_in(
+    program: &Program,
+    snapshots: &Models,
+    ty: &Ty,
+) -> Result<(StructShape, Vec<Term>)> {
+    struct_representation::<true>(program, snapshots, ty)
 }
 
 fn struct_representation<const SNAPSHOT: bool>(
@@ -634,7 +651,15 @@ pub fn enum_model(
 }
 
 pub fn enum_snapshot(program: &Program, ty: &Ty) -> Result<(EnumShape, Vec<Vec<Term>>)> {
-    enum_representation::<true>(program, &Models::new(), ty)
+    enum_snapshot_in(program, &Models::new(), ty)
+}
+
+pub fn enum_snapshot_in(
+    program: &Program,
+    snapshots: &Models,
+    ty: &Ty,
+) -> Result<(EnumShape, Vec<Vec<Term>>)> {
+    enum_representation::<true>(program, snapshots, ty)
 }
 
 /// Collect integer paths in each variant, in declaration order. Specialization
