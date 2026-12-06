@@ -1196,6 +1196,8 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
     let call_snapshots = diff_evidence(root, &exporter, fuzz.min(1000), "call-snapshot");
     let call_field_snapshots =
         diff_evidence(root, &exporter, fuzz.min(1000), "call-field-snapshot");
+    let call_variant_snapshots =
+        diff_evidence(root, &exporter, fuzz.min(1000), "call-variant-snapshot");
     let evidence = diff_evidence(root, &exporter, fuzz.min(1000), "evidence");
     let members = diff_evidence(root, &exporter, fuzz.min(1000), "member-certificate");
     let comparisons = diff_evidence(root, &exporter, fuzz.min(1000), "comparison-certificate");
@@ -1256,6 +1258,7 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         && matched_entry_snapshots
         && call_snapshots
         && call_field_snapshots
+        && call_variant_snapshots
         && comparisons
         && signed_models
         && aggregate_models

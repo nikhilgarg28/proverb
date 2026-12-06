@@ -1016,6 +1016,87 @@ private def callFieldSnapshotTests : List Test :=
     let accept := fault == 0
     {name,rule := "logic.capture",accept,prog := program,run := if accept then some (.returned "42") else none}
 
+private def callVariantSnapshot (fault selected : Nat) : Except String Program := do
+  let parameter := Ty.param "T"
+  let packet (ty : Ty) := Ty.apply "ReturnedSum" [ty] []
+  let parameters : List TypeParameter := [{name := "T"}]
+  let program : Program := {genericEnums := [{parameters,definition := {
+    name := "ReturnedSum",variants := [("First",[parameter]),("Second",[parameter])]}}]}
+  let params : List Param := [{name := "x",mode := .val,ty := parameter}]
+  let produce : GenericFnDecl := {parameters,definition := {
+    name := "produceSum",params,ret := packet parameter,
+    body := some (blk [
+      letv "packet" (packet parameter) (.variant (packet parameter) (if selected == 0 then "First" else "Second") [mv "x"]),
+      .ret (mv "packet") []])}}
+  let arm := Stmt.ret (mv "item") []
+  let arms := Arms.cons "First" ["item"] arm (.cons "Second" ["item"] arm .nil)
+  let branches ← EnumBranch.derive program [("T",.bound 4)] (packet parameter) (.bound 1) arms
+  let eq (ty a b : LTerm) := apps (.constant "Eq" [1]) [ty,a,b]
+  let refl (ty a : LTerm) := apps (.constant "Eq.refl" [1]) [ty,a]
+  let reconstruct (model : LTerm) (variant : Nat) (item : LTerm) (root : LTerm) (depth : Nat) :
+      Except String LTerm := do
+    let rawType := EnumModel.payloadType [[model],[model]]
+    let tailType := (RuntimeModel.marker {name := "ReturnedSum",arguments := [model]}).1
+    let raw := RuntimeModel.shift depth rawType
+    let tail := RuntimeModel.shift depth tailType
+    let marker ← RuntimeModel.suffix [raw] tail root 1
+    let payload ← EnumModel.payloadValue [[model],[model]] variant [item]
+    RuntimeModel.productValue [raw] tail [RuntimeModel.shift depth payload] marker
+  let proofs ← branches.zipIdx.mapM fun (branch,variant) => do
+    let assertion ← if variant == (if fault == 1 then 1-selected else selected) then do
+      let .app (.app (.app _ model) root) canonical := RuntimeModel.shift 1 branch.equation
+        | throw "missing call constructor equation"
+      let rebuilt ← reconstruct (.bound 6) variant (.bound 1) root 0
+      let original := eq model root rebuilt
+      let candidate ← reconstruct (.bound 6) variant (.bound 1) (.bound 1) 2
+      let motive := ProofKernel.Term.lam model
+        (.lam (eq (RuntimeModel.shift 1 model) (RuntimeModel.shift 1 root) (.bound 0))
+          (.pi (eq (RuntimeModel.shift 2 model) (.bound 1) candidate) (RuntimeModel.shift 3 original)))
+      let transport := apps (.constant "Eq.rec" [0,1])
+        [model,root,motive,.lam original (.bound 0),canonical,.bound 0,refl model canonical]
+      let image := apps (.bound 2) [.bound 1,transport]
+      pure (ProofKernel.Term.letE (.bound 4) image (c "True.intro"))
+    else pure (c "True.intro")
+    return (branch.domains.foldr ProofKernel.Term.pi (.pi branch.equation (c "True")),
+      branch.domains.foldr ProofKernel.Term.lam (.lam branch.equation assertion))
+  let (_,proof) := proofs.foldr (fun (goal,proof) rest => match rest with
+    | none => some (goal,proof)
+    | some (other,next) => some (apps (c "And") [goal,other],apps (c "And.intro") [goal,other,proof,next]))
+    none |>.getD (c "True",c "True.intro")
+  let resultModel ← RuntimeModel.type program [("T",.bound 2)] (packet parameter)
+  let witnessModel ← RuntimeModel.type program [("T",.bound 4)] (packet parameter)
+  let constructor ← reconstruct (.bound 4) selected (.bound 0) (.bound 1) 0
+  let witness := ProofKernel.Term.pi (.bound 3) (.pi (eq witnessModel (.bound 1) constructor) (.bound 3))
+  let inspect : GenericFnDecl := {parameters,definition := {
+    name := "inspectSum",params,ret := parameter,
+    body := some (blk [
+      letv "packet" (packet parameter) (.instance (.function "produceSum" [parameter] []) [.val (mv "x")] [] []),
+      .caseE (mv "packet") arms]),
+    typedPostcondition := some {
+      models := [parameter],callResultSnapshotTypes := [parameter]
+      callResultSnapshotVariants := [("packet",[(if fault == 2 then 2 else selected,[([if fault == 3 then 1 else 0],0)])])]
+      condition := .lam (.sort 1) (.lam (.bound 0) (.lam (.bound 1) (c "True")))
+      proof := ([.sort 1,.bound 0,.sort 1,resultModel,witness] : List LTerm).foldr ProofKernel.Term.lam proof}}}
+  let main := mainFn u32 [
+    letv "value" u32 (.instance (.function "inspectSum" [u32] []) [.val (.nat 42)] [] []),
+    .ret (mv "value") []]
+  return {program with genericFns := [produce,inspect],fns := if fault == 0 then [main] else []}
+
+def generatedCallVariantSnapshot (seed : Nat) : Program × Bool :=
+  let fault := seed % 4
+  let program := match callVariantSnapshot fault (seed / 4 % 2) with
+    | .ok program => program
+    | .error reason => panic! reason
+  (program,fault == 0)
+
+private def callVariantSnapshotTests : List Test :=
+  ["a call snapshots an enum payload under the actual result constructor",
+   "a call payload snapshot rejects another variant's constructor equation",
+   "a call payload snapshot rejects an unknown result variant",
+   "a call payload snapshot rejects a nonexistent payload"].zipIdx |>.map fun (name,fault) =>
+    let (prog,accept) := generatedCallVariantSnapshot fault
+    {name,rule := "logic.capture",accept,prog,run := if accept then some (.returned "42") else none}
+
 private def constructedAbstractSnapshotTests : List Test :=
   let parameter := Ty.param "T"
   let row := Ty.apply "SnapshotRow" [parameter] []
@@ -1081,7 +1162,7 @@ private def constructedAbstractSnapshotTests : List Test :=
         accept := false,prog := {declarations with genericFns := [inspect wrongTag]}}
     ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ entryRecordSnapshotTests ++ entryEnumSnapshotTests ++ matchedEntrySnapshotTests ++ callSnapshotTests ++ callFieldSnapshotTests ++ constructedAbstractSnapshotTests ++ [
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ entryRecordSnapshotTests ++ entryEnumSnapshotTests ++ matchedEntrySnapshotTests ++ callSnapshotTests ++ callFieldSnapshotTests ++ callVariantSnapshotTests ++ constructedAbstractSnapshotTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

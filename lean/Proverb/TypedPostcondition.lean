@@ -423,6 +423,7 @@ structure CallRanges where
   deriving BEq, Inhabited
 
 structure CallSnapshot where
+  variant : Option Nat := none
   fields : List Nat
   ty : Ty
   carrier : LTerm
@@ -433,16 +434,50 @@ abbrev CallSnapshots := List (String × CallSnapshot)
 def shiftCallSnapshots (n : Nat) (snapshots : CallSnapshots) : CallSnapshots :=
   snapshots.map fun (name,snapshot) => (name,{snapshot with carrier := shift n snapshot.carrier})
 
+/-- A payload snapshot is available only under an equation for the constructor
+    of the actual subject and the supplied field models. -/
+private def enumSnapshotDomain (p : Program) (models : Models) (ty : Ty)
+    (variant : Nat) (root carrier : LTerm) : Except String LTerm := do
+  let (shape,variants) ← RuntimeModel.enumModel p models ty
+  let some fields := variants[variant]? | throw "unknown snapshot variant"
+  let count := fields.length
+  let expanded := variants.map (·.map (shift count))
+  let rawType := EnumModel.payloadType expanded
+  let raw := shift count root
+  let tailType := shift count (RuntimeModel.marker shape.origin).1
+  let tail ← RuntimeModel.suffix [rawType] tailType raw 1
+  let values := (List.range count).map fun index => ProofKernel.Term.bound (count-1-index)
+  let payload ← EnumModel.payloadValue expanded variant values
+  let constructor ← RuntimeModel.productValue [rawType] tailType [payload] tail
+  let equation := [RuntimeModel.productType [rawType] tailType,raw,constructor].foldl
+    ProofKernel.Term.app (.constant "Eq" [1])
+  let arguments := fields.zipIdx |>.map fun (field,index) => shift index field
+  return arguments.foldr ProofKernel.Term.pi (.pi equation (shift (count+1) carrier))
+
+private def snapshotPlaceType (p : Program) (root : Ty) (variant : Option Nat) (fields : List Nat) :
+    Except String Ty := do
+  if let some variant := variant then
+    let field :: rest := fields | throw "a snapshot payload needs a path"
+    let ty ← RuntimeModel.snapshotPayloadType p root variant field
+    rest.foldlM (RuntimeModel.snapshotFieldType p) ty
+  else fields.foldlM (RuntimeModel.snapshotFieldType p) root
+
 /-- The independent result snapshots follow the ordinary outputs and facts.
     Each path must select the carrier type in the callee's physical result. -/
-def callSnapshotDomains (program : Program) (snapshots : CallSnapshots) (destination : String)
-    (callee : FnDecl) (bound : Nat) : Except String (List (List Nat × LTerm)) := do
+def callSnapshotDomains (program : Program) (models : Models) (snapshots : CallSnapshots)
+    (destination : String) (callee : FnDecl) (outputs facts : Nat) :
+    Except String (List (Option Nat × List Nat × LTerm)) := do
   let selected := snapshots.filterMap fun (name,snapshot) => if name == destination then some snapshot else none
   selected.zipIdx.mapM fun (snapshot,index) => do
-    let ty ← snapshot.fields.foldlM (RuntimeModel.snapshotFieldType program) callee.ret
+    let ty ← snapshotPlaceType program callee.ret snapshot.variant snapshot.fields
     unless callee.retMode == .val && ty == snapshot.ty do
       throw "typed postcondition: call snapshot has the wrong result type or mode"
-    return (snapshot.fields,shift (bound+index) snapshot.carrier)
+    let bound := outputs + facts + index
+    let carrier := shift bound snapshot.carrier
+    let domain ← match snapshot.variant with
+      | none => pure carrier
+      | some tag => enumSnapshotDomain program (shiftModels bound models) callee.ret tag (.bound (facts+index)) carrier
+    return (snapshot.variant,snapshot.fields,domain)
 
 private structure BodyContract where
   finalNames : List String
@@ -591,8 +626,8 @@ private partial def body (holds : HoldModels) (contract : BodyContract) (p : Pro
       (out.place,some (ProofKernel.Term.bound 0))::(shiftLocals ls).filter (fun q => q.1 != out.place)) locals
     let bind (goal : LTerm) := outputs.foldr (fun out g => ProofKernel.Term.pi out.domain g) goal
     let fact ← callFacts p context models evidence contract.ranges callee arguments outputs
-    let snapshots ← callSnapshotDomains p holds.snapshots x callee (n + fact.toList.length)
-    let extra := fact.toList ++ snapshots.map Prod.snd
+    let snapshots ← callSnapshotDomains p models holds.snapshots x callee n fact.toList.length
+    let extra := fact.toList ++ snapshots.map (·.2.2)
     let count := n + extra.length
     let goal ← body (holds.lift count) contract p context (shiftModels count models) (shiftEvidence count evidence)
       types (next.map fun (name,v) => (name,v.map (shift extra.length)))
@@ -747,11 +782,7 @@ def entrySnapshots (p : Program) (models : Models) (f : FnDecl)
     throw "typed postcondition: invalid entry snapshot grouping"
   let placeType (place : EntrySnapshotPlace) := do
     let some parameter := f.params[place.parameter]? | throw "typed postcondition: unknown entry snapshot parameter"
-    if let some variant := place.variant then
-      let field :: rest := place.path | throw "an entry snapshot payload needs a path"
-      let ty ← RuntimeModel.snapshotPayloadType p parameter.ty variant field
-      rest.foldlM (RuntimeModel.snapshotFieldType p) ty
-    else place.path.foldlM (RuntimeModel.snapshotFieldType p) parameter.ty
+    snapshotPlaceType p parameter.ty place.variant place.path
   let mut domains := []
   let mut carriers := []
   for group in groups do
@@ -766,21 +797,8 @@ def entrySnapshots (p : Program) (models : Models) (f : FnDecl)
       if let some variant := place.variant then
         let parameter := f.params[place.parameter]!
         let offset := domains.length + (if afterRange then 1 else 0)
-        let (shape,variants) ← RuntimeModel.enumModel p (shiftModels offset models) parameter.ty
-        let some fields := variants[variant]? | throw "unknown entry snapshot variant"
-        let count := fields.length
-        let expanded := variants.map (·.map (shift count))
-        let rawType := EnumModel.payloadType expanded
-        let raw : LTerm := .bound (f.params.length - 1 - place.parameter + offset + count)
-        let tailType := shift count (RuntimeModel.marker shape.origin).1
-        let tail ← RuntimeModel.suffix [rawType] tailType raw 1
-        let values := (List.range count).map fun index => ProofKernel.Term.bound (count-1-index)
-        let payload ← EnumModel.payloadValue expanded variant values
-        let constructor ← RuntimeModel.productValue [rawType] tailType [payload] tail
-        let equation := [RuntimeModel.productType [rawType] tailType,raw,constructor].foldl
-          ProofKernel.Term.app (.constant "Eq" [1])
-        let arguments := fields.zipIdx |>.map fun (ty,index) => shift index ty
-        let domain := arguments.foldr ProofKernel.Term.pi (.pi equation (.bound (index+count+1)))
+        let raw : LTerm := .bound (f.params.length - 1 - place.parameter + offset)
+        let domain ← enumSnapshotDomain p (shiftModels offset models) parameter.ty variant raw (.bound index)
         domains := domains ++ [domain]
       else domains := domains ++ [.bound index]
   for ty in post.callResultSnapshotTypes do
@@ -793,16 +811,28 @@ def entrySnapshots (p : Program) (models : Models) (f : FnDecl)
   let fieldDestinations := post.callResultSnapshotFields.map Prod.fst
   unless fieldDestinations == fieldDestinations.mergeSort && fieldDestinations == fieldDestinations.eraseDups do
     throw "typed postcondition: call field snapshot destinations must be strictly increasing"
-  for (_,entries) in post.callResultSnapshotFields do
+  let validatePaths (entries : List (List Nat × Nat)) : Except String Unit := do
     let paths := entries.map Prod.fst
     unless !paths.isEmpty && paths.all (fun path => !path.isEmpty) &&
         paths == paths.mergeSort (fun a b => a == b || a.lex b) && paths == paths.eraseDups do
       throw "typed postcondition: call field snapshots require increasing nonempty paths"
-  let selections := (post.callResultSnapshots.map fun (name,group) => (name,[],group)) ++
-    (post.callResultSnapshotFields.flatMap fun (name,fields) => fields.map fun (path,group) => (name,path,group))
-  let results ← selections.mapM fun (destination,fields,group) => do
+  for (_,entries) in post.callResultSnapshotFields do validatePaths entries
+  let variantDestinations := post.callResultSnapshotVariants.map Prod.fst
+  unless variantDestinations == variantDestinations.mergeSort && variantDestinations == variantDestinations.eraseDups do
+    throw "typed postcondition: call variant snapshot destinations must be strictly increasing"
+  for (_,variants) in post.callResultSnapshotVariants do
+    let positions := variants.map Prod.fst
+    unless !positions.isEmpty && positions == positions.mergeSort && positions == positions.eraseDups do
+      throw "typed postcondition: call snapshot variants must be strictly increasing"
+    for (_,paths) in variants do validatePaths paths
+  let selections : List (String × Option Nat × List Nat × Nat) :=
+    (post.callResultSnapshots.map fun (name,group) => (name,none,[],group)) ++
+    (post.callResultSnapshotFields.flatMap fun (name,fields) => fields.map fun (path,group) => (name,none,path,group)) ++
+    (post.callResultSnapshotVariants.flatMap fun (name,variants) =>
+      variants.flatMap fun (variant,fields) => fields.map fun (path,group) => (name,some variant,path,group))
+  let results ← selections.mapM fun (destination,variant,fields,group) => do
     let some (ty,position) := carriers[group]? | throw "typed postcondition: unknown call snapshot group"
-    return (destination,{fields,ty,carrier := .bound (domains.length - 1 - position)})
+    return (destination,{variant,fields,ty,carrier := .bound (domains.length - 1 - position)})
   return ⟨domains,results⟩
 
 def entrySnapshotDomains (p : Program) (models : Models) (f : FnDecl)
@@ -907,6 +937,7 @@ inductive BinderOrigin where
   | callResult (site : StatementPath) (name : String) (ty : Ty)
   | callSnapshot (site : StatementPath) (name : String)
   | callFieldSnapshot (site : StatementPath) (name : String) (fields : List Nat)
+  | callVariantSnapshot (site : StatementPath) (name : String) (variant : Nat) (fields : List Nat)
   | entryRequirement
   | entryRanges
   | callGuarantee (site : StatementPath)
@@ -919,6 +950,12 @@ inductive BinderOrigin where
   | sourceJoinChoice (site : Nat) (name : String) (arm : Bool)
   | sourceJoinValue (site : Nat) (name : String)
   deriving BEq, Repr, Inhabited
+
+def callSnapshotOrigin (site : StatementPath) (name : String) (variant : Option Nat)
+    (fields : List Nat) : BinderOrigin :=
+  match variant with
+  | some tag => .callVariantSnapshot site name tag fields
+  | none => if fields.isEmpty then .callSnapshot site name else .callFieldSnapshot site name fields
 structure PlanBinder where
   origin : BinderOrigin
   /-- This type is scoped over the preceding telescope prefix. -/
@@ -1123,10 +1160,9 @@ private partial def planBody (contract : BodyContract) (control : Bool) (p : Pro
         let next := (outputs.zip binders).foldl (fun state (out,binder) =>
           (state.enter binder).assign out.place (some (.bound 0))) consumed
         let fact ← callFacts p context s.models s.evidence contract.ranges callee arguments outputs
-        let snapshots ← callSnapshotDomains p s.snapshots x callee (outputs.length + fact.toList.length)
+        let snapshots ← callSnapshotDomains p s.models s.snapshots x callee outputs.length fact.toList.length
         let extra : List PlanBinder := (fact.toList.map fun domain => ⟨.callGuarantee path,domain⟩) ++
-          (snapshots.map fun (fields,domain) =>
-            ⟨if fields.isEmpty then .callSnapshot path x else .callFieldSnapshot path x fields,domain⟩)
+          (snapshots.map fun (variant,fields,domain) => ⟨callSnapshotOrigin path x variant fields,domain⟩)
         let tail ← after (extra.foldl PointState.enter next) (shift (outputs.length + extra.length) post)
         let continuation := (binders ++ extra).foldr Plan.intro tail
         let required ← if fact.isSome then callRequirement p context s.models s.evidence callee arguments else pure none

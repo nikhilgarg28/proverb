@@ -1535,3 +1535,12 @@ for the field. Source capture follows the actual result through moves.
 A same-type sibling or a field from another call has separate evidence.
 Opaque enum results and abstract mutable call finals still need capture
 support.
+
+An owned call result of generic enum type now supplies guarded snapshots
+of its abstract payloads. Both Core checkers select the paths from the
+physical result type and require the equation for its actual constructor.
+The source checker uses those witnesses for whole-value capture and for
+payloads bound by a match, including after moving the result. Tests
+exercise both variants, a fieldless variant, a linear payload and a stale
+snapshot from an earlier call. Nested enum payloads, abstract mutable
+call finals and public snapshot contracts remain open.

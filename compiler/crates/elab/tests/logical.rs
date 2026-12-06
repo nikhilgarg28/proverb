@@ -467,6 +467,18 @@ fn generic_record_call_snapshots_use_exact_field_provenance() {
 }
 
 #[test]
+fn generic_enum_call_snapshots_follow_actual_constructor_payloads() {
+    let source = include_str!("generic-enum-call-snapshots.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let another_call = source.replace("let carried = packet;", "let carried = relay(packet);");
+    let (_, diagnostics) = elaborate(&another_call);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
 fn typed_trait_body_proofs_leave_an_absent_contract_absent() {
     let source = include_str!("private-trait-body-snapshot.prvb");
     let (checked, diagnostics) = elaborate(source);
@@ -479,19 +491,18 @@ fn typed_trait_body_proofs_leave_an_absent_contract_absent() {
 }
 
 #[test]
-fn opaque_enum_call_results_require_constructor_snapshot_evidence() {
+fn opaque_enum_call_results_can_have_fieldless_variants() {
     let (_, diagnostics) = elaborate(
         "enum Packet<T> { Read(T), Empty }
          fn relay<T>(p: Packet<T>) -> Packet<T> { p }
-         fn capture<T>(x: T) {
+         fn capture<T>(x: T) -> Packet<T> {
              let opaque = relay(Packet::Read(x));
              let image = snap!(opaque);
+             prove(snap!(opaque) === image);
+             opaque
          }",
     );
-    assert!(
-        diagnostics.contains("an abstract enum snapshot without a known constructor"),
-        "{diagnostics}"
-    );
+    assert!(diagnostics.is_empty(), "{diagnostics}");
 }
 
 #[test]

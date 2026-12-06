@@ -34,6 +34,7 @@ pub enum Origin {
     CallResult(String),
     CallSnapshot(String),
     CallFieldSnapshot(String, Ty, Vec<u32>),
+    CallVariantSnapshot(String, Ty, u32, Vec<u32>),
     EntryRequirement,
     CallGuarantee,
     ComparisonResult(String),

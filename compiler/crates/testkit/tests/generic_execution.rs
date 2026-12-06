@@ -2291,6 +2291,13 @@ fn generic_record_call_snapshots_erase_in_each_profile() {
 }
 
 #[test]
+fn generic_enum_call_snapshots_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-enum-call-snapshots.prvb"
+    ));
+}
+
+#[test]
 fn typed_proofs_in_a_trait_body_need_no_written_contract() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/private-trait-body-snapshot.prvb"

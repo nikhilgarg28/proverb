@@ -891,6 +891,8 @@ structure TypedPostcondition where
   callResultSnapshots : List (String × Nat) := []
   /-- Nonempty physical record field paths and their private snapshot carriers. -/
   callResultSnapshotFields : List (String × List (List Nat × Nat)) := []
+  /-- Selected variants and payload paths at owned call destinations. -/
+  callResultSnapshotVariants : List (String × List (Nat × List (List Nat × Nat))) := []
   /-- A call destination and its selected integer paths. The empty path selects the whole result. -/
   callResultRangeFields : List (String × List (List Nat)) := []
   /-- A call destination and the selected integer field paths for each returned variant. -/

@@ -190,6 +190,62 @@ impl Derivation<'_> {
                 ));
             }
         }
+        if let Some(variants) = CallOutputRanges::select(self.call_snapshots.variants, destination)
+        {
+            let program = self
+                .declarations
+                .program
+                .ok_or("a call payload snapshot needs an enum declaration")?;
+            for (variant, paths) in variants {
+                for (fields, group) in paths {
+                    let (field, rest) = fields
+                        .split_first()
+                        .ok_or("empty call payload snapshot path")?;
+                    let payload = runtime_model::snapshot_payload_type(
+                        program,
+                        &callee.ret,
+                        *variant,
+                        *field,
+                    )?;
+                    let ty = rest.iter().try_fold(payload, |ty, field| {
+                        snapshot_field_type(program, &ty, *field)
+                    })?;
+                    let bound = binders.len();
+                    let carrier =
+                        self.call_snapshots
+                            .domain(*group, &ty, callee.ret_mode, bound)?;
+                    let depth =
+                        u32::try_from(bound).map_err(|_| "too many call snapshot binders")?;
+                    let models = self
+                        .models
+                        .iter()
+                        .map(|(name, model)| {
+                            Ok((name.clone(), runtime_model::shift(model, depth, 0)?))
+                        })
+                        .collect::<Result<Models>>()?;
+                    let root = Term::Bound {
+                        index: depth - outputs.len() as u32,
+                    };
+                    let domain = enum_snapshot_domain(
+                        program,
+                        &models,
+                        &callee.ret,
+                        *variant,
+                        root,
+                        carrier,
+                    )?;
+                    binders.push((
+                        control::Origin::CallVariantSnapshot(
+                            destination.to_owned(),
+                            callee.ret.clone(),
+                            *variant,
+                            fields.clone(),
+                        ),
+                        domain,
+                    ));
+                }
+            }
+        }
         Ok(Transition {
             requirement: required,
             binders,

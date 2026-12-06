@@ -1547,6 +1547,39 @@ pub fn entry_snapshot_domains(
 
 type SnapshotCarrier = (Ty, usize);
 
+fn enum_snapshot_domain(
+    program: &crate::Program,
+    models: &Models,
+    ty: &Ty,
+    variant: u32,
+    root: Term,
+    carrier: Term,
+) -> Result<Term> {
+    let (shape, variants) = runtime_model::enum_model(program, models, ty)?;
+    let field_types = variants
+        .get(variant as usize)
+        .ok_or("typed postcondition: unknown snapshot variant")?;
+    let count = field_types.len() as u32;
+    let observed = runtime_model::enum_elimination::Observed::new(&variants, &shape.origin, root)?;
+    let fields = (0..count)
+        .rev()
+        .map(|index| Term::Bound { index })
+        .collect::<Vec<_>>();
+    let (guard, _) = observed.branch(variant as usize, &fields)?;
+    field_types.iter().enumerate().rev().try_fold(
+        pi(guard, runtime_model::shift(&carrier, count + 1, 0)?),
+        |body, (index, field)| {
+            Ok::<_, String>(pi(runtime_model::shift(field, index as u32, 0)?, body))
+        },
+    )
+}
+
+fn valid_snapshot_paths(paths: &crate::CallSnapshotPaths) -> bool {
+    !paths.is_empty()
+        && paths.iter().all(|(path, _)| !path.is_empty())
+        && paths.windows(2).all(|pair| pair[0].0 < pair[1].0)
+}
+
 fn entry_snapshots(
     program: Option<&crate::Program>,
     models: &Models,
@@ -1556,25 +1589,39 @@ fn entry_snapshots(
 ) -> Result<(Vec<Term>, Vec<SnapshotCarrier>)> {
     let selections = &post.call_result_snapshots;
     let fields = &post.call_result_snapshot_fields;
+    let variants = &post.call_result_snapshot_variants;
     if selections.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
         return Err(
             "typed postcondition: call snapshot destinations must be strictly increasing".into(),
         );
     }
     if fields.windows(2).any(|pair| pair[0].0 >= pair[1].0)
-        || fields.iter().any(|(_, paths)| {
-            paths.is_empty()
-                || paths.iter().any(|(path, _)| path.is_empty())
-                || paths.windows(2).any(|pair| pair[0].0 >= pair[1].0)
-        })
+        || fields.iter().any(|(_, paths)| !valid_snapshot_paths(paths))
     {
         return Err("typed postcondition: call field snapshots require increasing destinations and nonempty paths".into());
     }
-    let groups = selections.iter().map(|(_, group)| group).chain(
-        fields
-            .iter()
-            .flat_map(|(_, paths)| paths.iter().map(|(_, group)| group)),
-    );
+    if variants.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+        || variants.iter().any(|(_, tags)| {
+            tags.is_empty()
+                || tags.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+                || tags.iter().any(|(_, paths)| !valid_snapshot_paths(paths))
+        })
+    {
+        return Err("typed postcondition: call payload snapshots require increasing variants and nonempty paths".into());
+    }
+    let groups = selections
+        .iter()
+        .map(|(_, group)| group)
+        .chain(
+            fields
+                .iter()
+                .flat_map(|(_, paths)| paths.iter().map(|(_, group)| group)),
+        )
+        .chain(variants.iter().flat_map(|(_, cases)| {
+            cases
+                .iter()
+                .flat_map(|(_, paths)| paths.iter().map(|(_, group)| group))
+        }));
     if groups.into_iter().any(|group| {
         *group as usize >= post.entry_snapshot_groups.len() + post.call_result_snapshot_types.len()
     }) {
@@ -1648,31 +1695,16 @@ fn entry_snapshots(
                     .iter()
                     .map(|(name, term)| Ok((name.clone(), runtime_model::shift(term, depth, 0)?)))
                     .collect::<Result<Models>>()?;
-                let (shape, variants) = runtime_model::enum_model(program, &models, &parameter.ty)?;
-                let field_types = &variants[variant as usize];
-                let count = field_types.len() as u32;
                 let root = Term::Bound {
                     index: params.len() as u32 - 1 - position + depth,
                 };
-                let observed =
-                    runtime_model::enum_elimination::Observed::new(&variants, &shape.origin, root)?;
-                let fields = (0..count)
-                    .rev()
-                    .map(|index| Term::Bound { index })
-                    .collect::<Vec<_>>();
-                let (guard, _) = observed.branch(variant as usize, &fields)?;
-                field_types.iter().enumerate().rev().try_fold(
-                    pi(guard, runtime_model::shift(&carrier, count + 1, 0)?),
-                    |body, (index, field)| {
-                        Ok::<_, String>(pi(runtime_model::shift(field, index as u32, 0)?, body))
-                    },
-                )?
+                enum_snapshot_domain(program, &models, &parameter.ty, variant, root, carrier)?
             } else {
                 carrier
             };
             domains.push(domain);
         }
-        if !selections.is_empty() || !fields.is_empty() {
+        if !selections.is_empty() || !fields.is_empty() || !variants.is_empty() {
             carriers.push((group_type.expect("nonempty group"), position));
         }
     }
@@ -1691,6 +1723,7 @@ fn entry_snapshots(
 struct CallSnapshots<'a> {
     selections: &'a [(String, u32)],
     fields: &'a [(String, crate::CallSnapshotPaths)],
+    variants: &'a [(String, crate::CallVariantSnapshotPaths)],
     carriers: &'a [SnapshotCarrier],
     depth: usize,
 }
@@ -1855,6 +1888,7 @@ fn obligation_scoped(
     derivation.call_snapshots = CallSnapshots {
         selections: &post.call_result_snapshots,
         fields: &post.call_result_snapshot_fields,
+        variants: &post.call_result_snapshot_variants,
         carriers: &carriers,
         depth: 0,
     };
@@ -2019,6 +2053,7 @@ pub(crate) fn discharge_evidence(
         call_result_snapshot_types: post.call_result_snapshot_types.clone(),
         call_result_snapshots: post.call_result_snapshots.clone(),
         call_result_snapshot_fields: post.call_result_snapshot_fields.clone(),
+        call_result_snapshot_variants: post.call_result_snapshot_variants.clone(),
         call_result_range_fields: post.call_result_range_fields.clone(),
         call_result_range_variants: post.call_result_range_variants.clone(),
         call_final_range_fields: post.call_final_range_fields.clone(),

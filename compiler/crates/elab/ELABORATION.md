@@ -563,8 +563,12 @@ constructed aggregates. Opaque record results get a snapshot for each
 selected abstract field. The proof follows the actual call result and
 the physical field path, including through nested records. A contract
 that relates two models supplies no equality between their snapshots.
-Opaque enum results, abstract mutable finals, public runtime contracts
-and logical member telescopes still need capture evidence.
+An opaque enum result supplies its payload snapshots under the equation
+for the returned value's actual constructor. The same witnesses support
+capturing the whole enum before matching and its payload after matching.
+This covers nested record fields in a root enum payload. Nested enum
+payloads, abstract mutable finals, public runtime contracts and logical
+member telescopes still need capture evidence.
 
 ### Declared proposition proofs
 

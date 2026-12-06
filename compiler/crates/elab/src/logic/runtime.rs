@@ -579,6 +579,7 @@ pub(super) fn canonicalize(
     expected.call_result_snapshot_types = actual.call_result_snapshot_types.clone();
     expected.call_result_snapshots = actual.call_result_snapshots.clone();
     expected.call_result_snapshot_fields = actual.call_result_snapshot_fields.clone();
+    expected.call_result_snapshot_variants = actual.call_result_snapshot_variants.clone();
     expected.call_result_range_fields = actual.call_result_range_fields.clone();
     expected.call_result_range_variants = actual.call_result_range_variants.clone();
     expected.call_final_range_fields = actual.call_final_range_fields.clone();

@@ -388,7 +388,7 @@ structure CallTransition where
   state : State
   outputs : List TypedPostcondition.CallOutput
   guarantee : Option Term
-  snapshots : List (List Nat × Term)
+  snapshots : List (Option Nat × List Nat × Term)
   requirement : Option Term
 
 def callTransition (p : Program) (context : Generics.Scope) (state : State) (dst : String)
@@ -409,8 +409,8 @@ def callTransition (p : Program) (context : Generics.Scope) (state : State) (dst
   let guarantee ← TypedPostcondition.callFacts p context state.models state.evidence
     state.callRanges callee arguments outputs
   let requirement ← TypedPostcondition.callRequirement p context state.models state.evidence callee arguments
-  let snapshots ← TypedPostcondition.callSnapshotDomains p state.callSnapshots dst callee
-    (outputs.length + guarantee.toList.length)
+  let snapshots ← TypedPostcondition.callSnapshotDomains p state.models state.callSnapshots dst callee
+    outputs.length guarantee.toList.length
   next := next.shift (guarantee.toList.length + snapshots.length)
   return ⟨next,outputs,guarantee,snapshots,requirement⟩
 
@@ -455,7 +455,7 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
     return .pi (c "Bool") (.pi fact goal)
   | .assign (.loc name) call :: rest => do
     let step ← callTransition program context state name call
-    let domains := step.outputs.map (·.domain) ++ step.guarantee.toList ++ step.snapshots.map Prod.snd
+    let domains := step.outputs.map (·.domain) ++ step.guarantee.toList ++ step.snapshots.map (·.2.2)
     let n := domains.length
     let tail ← body program context step.state (inputs.map (shift n)) (shift n post) (shiftFrames n frames) rest
     let goal := domains.foldr ProofKernel.Term.pi tail

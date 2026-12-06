@@ -50,27 +50,42 @@ struct CallField {
     fields: Vec<u32>,
 }
 
-pub(super) struct ObservedCallFields {
+pub(super) struct ObservedCallOutputs {
     fields: Vec<CallField>,
+    variants: crate::HashMap<usize, EnumSnapshots>,
     models: runtime_model::Models,
     depth: usize,
 }
 
+fn guarded_snapshot_carrier(mut domain: &Term, position: usize) -> Option<usize> {
+    // The checked witness domain names its carrier below the payload and
+    // constructor equation binders, even when other types share a layout.
+    let mut parameters = 0;
+    while let Term::Pi { body, .. } = domain {
+        parameters += 1;
+        domain = body;
+    }
+    let Term::Bound { index } = domain else {
+        return None;
+    };
+    position.checked_sub((*index as usize).checked_sub(parameters)? + 1)
+}
+
 #[derive(Clone)]
-struct EntryEnumSnapshot {
+struct EnumSnapshotWitness {
     variant: usize,
     path: Vec<u32>,
     receiver: Receiver,
     binder: usize,
 }
 
-pub(super) struct EntryEnumSnapshots {
+pub(super) struct EnumSnapshots {
     ty: Ty,
-    witnesses: Vec<EntryEnumSnapshot>,
+    witnesses: Vec<EnumSnapshotWitness>,
 }
 
 #[derive(Clone)]
-pub(super) struct MatchedEntryEnum {
+pub(super) struct MatchedEnumSnapshot {
     entry: usize,
     first_payload: usize,
     guard: usize,
@@ -128,6 +143,7 @@ fn select_call_snapshots(
     result_types.clear();
     post.call_result_snapshots.clear();
     post.call_result_snapshot_fields.clear();
+    post.call_result_snapshot_variants.clear();
     let mut group_for = |parameter: &str| {
         let receiver @ Receiver::Local(declaration) = receivers.get(parameter)? else {
             return None;
@@ -166,6 +182,17 @@ fn select_call_snapshots(
             if !fields.is_empty() {
                 post.call_result_snapshot_fields
                     .push((name.to_owned(), fields));
+            }
+            let mut variants =
+                std::collections::BTreeMap::<u32, proverb_core::CallSnapshotPaths>::new();
+            for (variant, fields, parameter) in runtime_model::enum_parameter_fields(program, ty) {
+                if let Some(group) = group_for(&parameter) {
+                    variants.entry(variant).or_default().push((fields, group));
+                }
+            }
+            if !variants.is_empty() {
+                post.call_result_snapshot_variants
+                    .push((name.to_owned(), variants.into_iter().collect()));
             }
         }
     }
@@ -505,7 +532,7 @@ impl Context<'_> {
         };
         if matches!(receiver, Receiver::Local(_)) {
             let value = self.expr(place)?;
-            return self.entry_snapshot(place, &receiver, value);
+            return self.abstract_snapshot(place, &receiver, value);
         }
         if let Some(ty) = self.traits.snapshot_receiver_type(&receiver) {
             let value = self.expr(place)?;
@@ -540,7 +567,7 @@ impl Context<'_> {
         ))
     }
 
-    fn entry_snapshot(
+    fn abstract_snapshot(
         &mut self,
         place: Node<'_>,
         receiver: &Receiver,
@@ -590,7 +617,7 @@ impl Context<'_> {
         }
         for i in (0..self.matched_entry_enums.len()).rev() {
             let matched = self.matched_entry_enums[i].clone();
-            if let Some(image) = self.matched_entry_snapshot(&matched, receiver, &value) {
+            if let Some(image) = self.matched_enum_snapshot(&matched, receiver, &value) {
                 return Ok(image);
             }
         }
@@ -602,14 +629,17 @@ impl Context<'_> {
 
     pub(super) fn bind_call_snapshots(&mut self, state: &PointState) {
         self.call_snapshot_values.clear();
-        self.call_snapshot_fields = None;
+        self.call_snapshot_outputs = None;
         if self.snapshot_parameters.is_empty() {
             return;
         }
         let mut fields = Vec::new();
+        let mut variants = crate::HashMap::<usize, EnumSnapshots>::default();
         for (snapshot, binder) in state.binders.iter().enumerate() {
             let destination = match &binder.origin {
-                Origin::CallSnapshot(name) | Origin::CallFieldSnapshot(name, ..) => name,
+                Origin::CallSnapshot(name)
+                | Origin::CallFieldSnapshot(name, ..)
+                | Origin::CallVariantSnapshot(name, ..) => name,
                 _ => continue,
             };
             // The result and snapshot belong to one actual call transition.
@@ -624,27 +654,56 @@ impl Context<'_> {
                         Origin::CallGuarantee
                             | Origin::CallSnapshot(_)
                             | Origin::CallFieldSnapshot(..)
+                            | Origin::CallVariantSnapshot(..)
                     )
                 });
             if let Some((result, prior)) = previous
                 && prior.path == binder.path
                 && matches!(&prior.origin, Origin::CallResult(name) if name == destination)
             {
-                if let Origin::CallFieldSnapshot(_, ty, path) = &binder.origin {
-                    fields.push(CallField {
+                match &binder.origin {
+                    Origin::CallVariantSnapshot(_, ty, variant, path) => {
+                        let Some(carrier) = guarded_snapshot_carrier(&binder.domain, snapshot)
+                        else {
+                            continue;
+                        };
+                        let Some((receiver, _)) = self
+                            .snapshot_parameters
+                            .iter()
+                            .find(|(_, position)| *position == carrier)
+                        else {
+                            continue;
+                        };
+                        variants
+                            .entry(result)
+                            .or_insert_with(|| EnumSnapshots {
+                                ty: ty.clone(),
+                                witnesses: Vec::new(),
+                            })
+                            .witnesses
+                            .push(EnumSnapshotWitness {
+                                variant: *variant as usize,
+                                path: path.clone(),
+                                receiver: receiver.clone(),
+                                binder: snapshot,
+                            });
+                    }
+                    Origin::CallFieldSnapshot(_, ty, path) => fields.push(CallField {
                         result,
                         snapshot,
                         ty: ty.clone(),
                         fields: path.clone(),
-                    });
-                } else {
-                    self.call_snapshot_values.insert(result, snapshot);
+                    }),
+                    _ => {
+                        self.call_snapshot_values.insert(result, snapshot);
+                    }
                 }
             }
         }
-        if !fields.is_empty() {
-            self.call_snapshot_fields = Some(std::sync::Arc::new(ObservedCallFields {
+        if !fields.is_empty() || !variants.is_empty() {
+            self.call_snapshot_outputs = Some(std::sync::Arc::new(ObservedCallOutputs {
                 fields,
+                variants,
                 models: state
                     .models
                     .iter()
@@ -656,7 +715,10 @@ impl Context<'_> {
     }
 
     fn call_field_snapshot(&mut self, value: &Term) -> Option<Term> {
-        let observed = self.call_snapshot_fields.clone()?;
+        let observed = self.call_snapshot_outputs.clone()?;
+        if observed.fields.is_empty() {
+            return None;
+        }
         let depth = self.parameters.len();
         let extra = u32::try_from(depth.checked_sub(observed.depth)?).ok()?;
         let models = observed
@@ -686,9 +748,14 @@ impl Context<'_> {
         None
     }
 
-    pub(super) fn bind_matched_entry_enums(&mut self, state: &PointState) {
+    pub(super) fn bind_matched_enums(&mut self, state: &PointState) {
         self.matched_entry_enums.clear();
-        if self.entry_enum_snapshots.is_empty() {
+        if self.entry_enum_snapshots.is_empty()
+            && self
+                .call_snapshot_outputs
+                .as_ref()
+                .is_none_or(|output| output.variants.is_empty())
+        {
             return;
         }
         for (guard, binder) in state.binders.iter().enumerate() {
@@ -702,7 +769,7 @@ impl Context<'_> {
             let Some(entry) = guard.checked_sub(*index as usize + 1) else {
                 continue;
             };
-            if *head != cu("Eq", vec![1]) || !self.entry_enum_snapshots.contains_key(&entry) {
+            if *head != cu("Eq", vec![1]) || self.enum_witnesses(entry).is_none() {
                 continue;
             }
             // The payloads are the actual binders introduced at this split.
@@ -711,7 +778,7 @@ impl Context<'_> {
                 field.path == binder.path && matches!(&field.origin, Origin::EnumPayload { variant, .. } if variant == tag)
             }).count();
             if count > 0 {
-                self.matched_entry_enums.push(MatchedEntryEnum {
+                self.matched_entry_enums.push(MatchedEnumSnapshot {
                     entry,
                     first_payload: guard - count,
                     guard,
@@ -721,9 +788,23 @@ impl Context<'_> {
         }
     }
 
-    fn matched_entry_snapshot(
+    fn enum_witnesses(
+        &self,
+        subject: usize,
+    ) -> Option<(&EnumSnapshots, usize, &runtime_model::Models)> {
+        if let (Some(entry), Some((depth, models))) = (
+            self.entry_enum_snapshots.get(&subject),
+            self.entry_enum_models.as_ref(),
+        ) {
+            return Some((entry, *depth, models));
+        }
+        let output = self.call_snapshot_outputs.as_ref()?;
+        Some((output.variants.get(&subject)?, output.depth, &output.models))
+    }
+
+    fn matched_enum_snapshot(
         &mut self,
-        matched: &MatchedEntryEnum,
+        matched: &MatchedEnumSnapshot,
         receiver: &Receiver,
         value: &Term,
     ) -> Option<Term> {
@@ -734,9 +815,8 @@ impl Context<'_> {
         let bound = |position: usize| Term::Bound {
             index: (depth - 1 - position) as u32,
         };
-        let entry = self.entry_enum_snapshots.get(&matched.entry)?;
-        let (model_depth, raw_models) = self.entry_enum_models.as_ref()?;
-        let model_shift = depth.checked_sub(*model_depth)? as u32;
+        let (entry, model_depth, raw_models) = self.enum_witnesses(matched.entry)?;
+        let model_shift = depth.checked_sub(model_depth)? as u32;
         let models = raw_models
             .iter()
             .map(|(name, ty)| (name.clone(), traits::shifted(ty, model_shift, 0)))
@@ -915,12 +995,12 @@ impl Context<'_> {
                 if let Some(variant) = variant {
                     self.entry_enum_snapshots
                         .entry(entry)
-                        .or_insert_with(|| EntryEnumSnapshots {
+                        .or_insert_with(|| EnumSnapshots {
                             ty: function.params[index as usize].ty.clone(),
                             witnesses: Vec::new(),
                         })
                         .witnesses
-                        .push(EntryEnumSnapshot {
+                        .push(EnumSnapshotWitness {
                             variant: variant as usize,
                             path: path.to_vec(),
                             receiver: receiver.clone(),
@@ -1021,7 +1101,7 @@ impl Context<'_> {
                 let receiver = scope
                     .and_then(|scope| scope.receivers.get(name))
                     .ok_or_else(|| unsupported(place, "this abstract snapshot type"))?;
-                return self.entry_snapshot(place, receiver, value);
+                return self.abstract_snapshot(place, receiver, value);
             }
             Ty::Named(_) | Ty::Apply(_, _, _) => {
                 let scope = scope.filter(|_| has_abstract_payload(ty));
@@ -1111,8 +1191,8 @@ impl Context<'_> {
                 .parameters
                 .len()
                 .checked_sub(*index as usize + 1)
-                .and_then(|entry| self.entry_enum_snapshots.get(&entry))
-                .map(|entry| entry.witnesses.clone()),
+                .and_then(|entry| self.enum_witnesses(entry))
+                .map(|(entry, _, _)| entry.witnesses.clone()),
             _ => None,
         };
         let captured = if let Some((variant, fields)) =

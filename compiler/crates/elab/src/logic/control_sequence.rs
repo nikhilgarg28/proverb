@@ -24,9 +24,9 @@ struct Saved {
     visible: Option<(usize, Vec<Term>)>,
     conditions: Option<(usize, Vec<Term>)>,
     equations: Vec<opening::Rewrite>,
-    matched_entry_enums: Vec<snapshots::MatchedEntryEnum>,
+    matched_entry_enums: Vec<snapshots::MatchedEnumSnapshot>,
     call_snapshot_values: crate::HashMap<usize, usize>,
-    call_snapshot_fields: Option<std::sync::Arc<snapshots::ObservedCallFields>>,
+    call_snapshot_outputs: Option<std::sync::Arc<snapshots::ObservedCallOutputs>>,
 }
 impl Saved {
     fn new(cx: &Context<'_>) -> Self {
@@ -40,7 +40,7 @@ impl Saved {
             equations: cx.join_rewrites.clone(),
             matched_entry_enums: cx.matched_entry_enums.clone(),
             call_snapshot_values: cx.call_snapshot_values.clone(),
-            call_snapshot_fields: cx.call_snapshot_fields.clone(),
+            call_snapshot_outputs: cx.call_snapshot_outputs.clone(),
         }
     }
     fn restore(&self, cx: &mut Context<'_>) {
@@ -53,7 +53,7 @@ impl Saved {
         cx.join_rewrites = self.equations.clone();
         cx.matched_entry_enums = self.matched_entry_enums.clone();
         cx.call_snapshot_values = self.call_snapshot_values.clone();
-        cx.call_snapshot_fields = self.call_snapshot_fields.clone();
+        cx.call_snapshot_outputs = self.call_snapshot_outputs.clone();
     }
 }
 enum Recipe {
@@ -352,8 +352,8 @@ impl Replay<'_, '_> {
     }
     fn runtime(&self, cx: &mut Context<'_>, state: &PointState) {
         cx.runtime_values.clear();
-        cx.bind_matched_entry_enums(state);
         cx.bind_call_snapshots(state);
+        cx.bind_matched_enums(state);
         self.bind_proof_inputs(cx, state);
         // Several source patterns can test the same tag and bind different
         // proof names. Resolution keeps their scopes distinct. At this point
