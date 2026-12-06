@@ -10,7 +10,8 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [ ] W3: implement item-level verification mode, randomized sequences including rejected programs, and compare diagnostics, checked core and objects in CI before narrowing keys.
 - [x] W5: link checked native module objects directly from content-addressed cache paths.
 - [x] W5: use the executing Linux inode and boot identity in local cache keys, retaining the content hash fallback.
-- [ ] W5/W9: receipt for unchanged executable, one codegen pool across modules, depfile and tool-environment keys on Linux and macOS.
+- [ ] W5: receipt for unchanged executable and one codegen pool across modules.
+- [x] W9: isolate the standard host tool environment, preserve custom CC wrapper environments, and track GNU and Apple linker dependency records including ld64 negative lookups. Native macOS cache performance qualification remains in the target milestone.
 - [ ] W1: share stable crate/module/item identities across types, elaboration, core and native caches, with insertion and anonymous-item tests.
 - [ ] W2: record positive and negative queries, trait/impl selection, embedded lowerings, opened proof definitions, referenced core declarations and external ABI dependencies.
 - [ ] W4/W5: derive downstream revisions without rebuilding, decode on demand, use per-module binary archives, and erase and prepare per item. Measure the 1.25× single-body/no-edit target.
@@ -21,5 +22,6 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] W8 stage A on Linux x86-64: supply a native launcher and emit its relative dispatch table. Validate the nonce and numeric report through the existing process harness.
 - [ ] W8: emit native child launcher and selection table, qualify hosted filtered tests and standalone report-channel behavior. Move the launcher to std::test after the entry/report protocol and I/O trust boundary are settled.
 - [ ] W7: item-relative line positions, line tables by default, opt-in variable locations, split DWARF, Mach-O debug map and Windows PDB policy. Exercise backtraces and debugger launch.
-- [ ] Target qualification: early Apple Silicon clone/patch/sign/execute spike, Mach-O arm64 unwind/fixups/veneers and PE/COFF relocations, unwind and executable sharing. Test overlapping generations on each OS.
+- [x] Run the Apple Silicon clone/patch/sign/execute spike in native CI with overlapping generations.
+- [ ] Target qualification: Mach-O arm64 unwind/fixups/veneers and PE/COFF relocations, unwind and executable sharing. Test overlapping generations on each OS.
 - [ ] Driver policy and qualification: time clean/incremental/platform paths, copy vs clone, startup, teardown, bytes and disk usage on growing applications, branch switches, proof-only edits and filtered tests. Log fallback rate and reasons. Tune selection with hysteresis and promote defaults only on qualifying targets.

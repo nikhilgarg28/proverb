@@ -20,12 +20,13 @@ pub struct TestArtifacts<'a> {
     cache: Option<&'a TargetCache>,
     context: Option<blake3::Hash>,
     optimize: bool,
+    environment: Vec<(OsString, OsString)>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Dependency {
     path: PathBuf,
-    content: [u8; 32],
+    content: Option<[u8; 32]>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -38,12 +39,14 @@ struct Runner {
 impl TestArtifacts<'_> {
     pub fn new(cache: Option<&TargetCache>, optimize: bool) -> TestArtifacts<'_> {
         let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
-        let context = cache.and_then(|_| compiler_context(&cc));
+        let environment = tool_environment(&cc);
+        let context = cache.and_then(|_| compiler_context(&cc, &environment));
         TestArtifacts {
             cc,
             cache,
             context,
             optimize,
+            environment,
         }
     }
 
@@ -100,9 +103,15 @@ impl TestArtifacts<'_> {
             timings,
             |command, path, deps| {
                 if let Some(deps) = deps {
-                    let mut flag = OsString::from("--dependency-file=");
-                    flag.push(deps);
-                    command.arg("-Xlinker").arg(flag);
+                    if cfg!(target_os = "macos") {
+                        command
+                            .args(["-Xlinker", "-dependency_info", "-Xlinker"])
+                            .arg(deps);
+                    } else {
+                        let mut flag = OsString::from("--dependency-file=");
+                        flag.push(deps);
+                        command.arg("-Xlinker").arg(flag);
+                    }
                 }
                 command.args(objects).arg("-o").arg(path);
             },
@@ -199,6 +208,9 @@ impl TestArtifacts<'_> {
         let deps = scratch.path.join(format!("{name}.d"));
         let run = |deps| {
             let mut command = Command::new(&self.cc);
+            command
+                .env_clear()
+                .envs(self.environment.iter().map(|(k, v)| (k, v)));
             args(&mut command, &output, deps);
             tool(&mut command, stage)
         };
@@ -245,8 +257,56 @@ fn hash_file(path: &Path) -> Option<blake3::Hash> {
     Some(hash.finalize())
 }
 
-fn compiler_context(cc: &OsStr) -> Option<blake3::Hash> {
-    if !cfg!(target_os = "linux") {
+// User-supplied wrappers can read arbitrary variables. Only give the
+// system tools a bounded environment when all three commands resolve there.
+fn tool_environment(cc: &OsStr) -> Vec<(OsString, OsString)> {
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    let system = cfg!(any(target_os = "linux", target_os = "macos"))
+        && std::env::var_os("CC").is_none()
+        && [cc, OsStr::new("as"), OsStr::new("ld")].iter().all(|name| {
+            std::env::split_paths(&paths)
+                .map(|p| p.join(name))
+                .find(|p| p.is_file())
+                .and_then(|p| p.canonicalize().ok())
+                .is_some_and(|p| p.starts_with("/usr/bin"))
+        });
+    let relevant = |key: &OsStr| {
+        let s = key.to_string_lossy();
+        matches!(
+            s.as_ref(),
+            "PATH"
+                | "HOME"
+                | "TMPDIR"
+                | "TMP"
+                | "TEMP"
+                | "LANG"
+                | "LANGUAGE"
+                | "CPATH"
+                | "C_INCLUDE_PATH"
+                | "COMPILER_PATH"
+                | "LIBRARY_PATH"
+                | "SOURCE_DATE_EPOCH"
+                | "SDKROOT"
+                | "DEVELOPER_DIR"
+                | "MACOSX_DEPLOYMENT_TARGET"
+                | "ARCHFLAGS"
+                | "DEPENDENCIES_OUTPUT"
+                | "SUNPRO_DEPENDENCIES"
+        ) || [
+            "LC_", "LD_", "DYLD_", "GCC_", "CLANG_", "CCC_", "RC_", "ASAN_", "UBSAN_",
+        ]
+        .iter()
+        .any(|p| s.starts_with(p))
+    };
+    std::env::vars_os()
+        .filter(|(key, _)| !system || relevant(key))
+        .collect::<std::collections::BTreeMap<_, _>>()
+        .into_iter()
+        .collect()
+}
+
+fn compiler_context(cc: &OsStr, environment: &[(OsString, OsString)]) -> Option<blake3::Hash> {
+    if !cfg!(any(target_os = "linux", target_os = "macos")) {
         return None;
     }
     let paths = std::env::var_os("PATH")?;
@@ -271,7 +331,21 @@ fn compiler_context(cc: &OsStr) -> Option<blake3::Hash> {
         encode(&mut hash, &path.as_os_str().as_encoded_bytes());
         hash.update(hash_file(&path)?.as_bytes());
     }
-    for (key, value) in std::env::vars_os().collect::<std::collections::BTreeMap<_, _>>() {
+    #[cfg(target_os = "macos")]
+    for tool in [cc, OsStr::new("as"), OsStr::new("ld")] {
+        let selected = Command::new("/usr/bin/xcrun")
+            .arg("--find")
+            .arg(tool)
+            .output()
+            .ok()?;
+        if !selected.status.success() {
+            return None;
+        }
+        let path = Path::new(std::str::from_utf8(&selected.stdout).ok()?.trim_end());
+        encode(&mut hash, &path.as_os_str().as_encoded_bytes());
+        hash.update(hash_file(path)?.as_bytes());
+    }
+    for (key, value) in environment {
         encode(
             &mut hash,
             &(key.as_encoded_bytes(), value.as_encoded_bytes()),
@@ -285,22 +359,38 @@ fn read(path: &Path) -> Option<Vec<u8>> {
     let header_end = wire.iter().position(|&b| b == b'\n')?;
     let deps: Vec<Dependency> = serde_json::from_slice(&wire[..header_end]).ok()?;
     for dep in deps {
-        if hash_file(&dep.path)?.as_bytes() != &dep.content {
-            return None;
+        match dep.content {
+            Some(expected) if hash_file(&dep.path)?.as_bytes() == &expected => {}
+            None if fs::metadata(&dep.path)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
+            _ => return None,
         }
     }
     Some(wire[header_end + 1..].to_vec())
 }
 
 fn publish(path: &Path, output: &Path, depfile: &Path, scratch: &Path) -> Option<()> {
-    let deps = dependency_paths(&fs::read_to_string(depfile).ok()?)?;
+    let report = fs::read(depfile).ok()?;
+    let deps = if report.first() == Some(&0) {
+        apple_dependencies(&report)?
+    } else {
+        dependency_paths(std::str::from_utf8(&report).ok()?)?
+            .into_iter()
+            .map(|path| (path, true))
+            .collect()
+    };
     let mut stamp = Vec::new();
-    for path in deps {
+    for (path, present) in deps {
         if !path.starts_with(scratch) {
-            stamp.push(Dependency {
-                content: *hash_file(&path)?.as_bytes(),
-                path,
-            });
+            let content = if present {
+                Some(*hash_file(&path)?.as_bytes())
+            } else {
+                if !fs::metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                    return None;
+                }
+                None
+            };
+            stamp.push(Dependency { path, content });
         }
     }
     if stamp.is_empty() {
@@ -342,4 +432,41 @@ fn dependency_paths(text: &str) -> Option<BTreeSet<PathBuf>> {
         paths.insert(PathBuf::from(word));
     }
     Some(paths)
+}
+
+// ld64 emits an opcode followed by a NUL-terminated string. A file it
+// searched for and did not find must still be absent when reusing the link.
+fn apple_dependencies(mut bytes: &[u8]) -> Option<Vec<(PathBuf, bool)>> {
+    let mut deps = Vec::new();
+    let mut version = false;
+    while let Some((&kind, rest)) = bytes.split_first() {
+        let end = rest.iter().position(|&b| b == 0)?;
+        let field = std::str::from_utf8(&rest[..end]).ok()?;
+        if field.is_empty() {
+            return None;
+        }
+        match kind {
+            0 if !version && deps.is_empty() => version = true,
+            0x10 | 0x11 if version => deps.push((PathBuf::from(field), kind == 0x10)),
+            0x40 if version => {}
+            _ => return None,
+        }
+        bytes = &rest[end + 1..];
+    }
+    version.then_some(deps)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn apple_inputs_include_negative_lookups() {
+        let deps = apple_dependencies(b"\0ld64\0\x10/a b.o\0\x11/missing\0\x40/out\0").unwrap();
+        assert_eq!(
+            deps,
+            vec![("/a b.o".into(), true), ("/missing".into(), false)]
+        );
+        assert!(apple_dependencies(b"\0ld64\0\x10bad").is_none());
+        assert!(apple_dependencies(b"\0ld64\0\x20unknown\0").is_none());
+    }
 }
