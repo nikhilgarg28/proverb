@@ -20,7 +20,7 @@ fn exchange_checked<T: ?Discard>(slot: &mut T, incoming: T) -> (old: T)
     exchange(&mut slot, incoming)
 }
 
-fn redeem(t: Ticket) -> u32 {
+fn redeem(t: Ticket) -> (r: u32) gives(@(r === t.seat)) {
     let Ticket { seat } = t;
     seat
 }

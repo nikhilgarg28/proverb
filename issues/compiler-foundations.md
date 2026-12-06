@@ -981,3 +981,10 @@ and receives P0300. Another asks proof inference to combine the final-value
 equalities of two successive mutable calls into one generic wrapper
 contract and receives P0312. The individually checked operations and
 single-call forwarding above work.
+
+Straight-line consuming record patterns now retain the individual field
+values for typed proofs during extraction. A generic client consumes a
+non-discardable ticket, proves the copied row equals its earlier value and
+returns the seat under its declared guarantee. Rust and Lean Core reject
+a sibling-field substitution. The original record remains moved. Loop
+proofs and automatic composition across successive mutable calls remain open.

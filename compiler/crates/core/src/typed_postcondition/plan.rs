@@ -257,7 +257,7 @@ impl Trace {
     }
     fn consume(&mut self, statement: &Stmt, open: Option<&str>, locals: &Locals) -> Result<()> {
         match statement {
-            Stmt::Unpack(name) => {
+            Stmt::Unpack(name) | Stmt::Destruct(name) => {
                 self.read(name)?;
                 self.remove(name);
             }
@@ -304,9 +304,9 @@ impl Trace {
                 }
                 self.remove(name);
             }
-            Stmt::Var(name, _) | Stmt::End(name) | Stmt::Drop(Place::Loc(name)) => {
-                self.remove(name)
-            }
+            Stmt::Var(name, _)
+            | Stmt::End(name)
+            | Stmt::Drop(Place::Loc(name) | Place::Field(name, _)) => self.remove(name),
             Stmt::Assign(Place::Loc(name), value) => {
                 match value {
                     crate::RVal::Use(o) => self.operand(o)?,

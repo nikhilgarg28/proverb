@@ -6200,3 +6200,15 @@ fn exchanging_linear_values_distinguishes_entry_and_final_contents() {
         );
     }
 }
+
+#[test]
+fn record_pattern_proofs_distinguish_an_entry_value_from_a_moved_parent() {
+    let source = include_str!("typed-linear-destruct.prvb");
+    for wrong in [
+        source.replace("prove!(row === original_row)", "prove!(row === 42)"),
+        source.replace("prove!(row === original_row)", "prove!(row === t.row)"),
+    ] {
+        let (elab, diagnostics) = elaborate(&wrong);
+        assert!(!elab.diags.is_empty(), "{diagnostics}");
+    }
+}

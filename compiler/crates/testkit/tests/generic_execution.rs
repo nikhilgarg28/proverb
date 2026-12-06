@@ -2025,3 +2025,8 @@ fn generic_exchange_and_swap_restore_linear_places() {
         "../../elab/tests/generic-linear-exchange.prvb"
     ));
 }
+
+#[test]
+fn consuming_a_generic_record_proves_the_extracted_field() {
+    assert_source_returns_42(include_str!("../../elab/tests/typed-linear-destruct.prvb"));
+}

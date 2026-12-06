@@ -562,6 +562,7 @@ impl Derivation<'_> {
         let Some((statement, rest)) = code.split_first() else {
             return Err("typed postcondition: the body does not return a value".into());
         };
+        edit = edit.filter(|record| record.continues(statement));
         if TRACE {
             trace.as_mut().expect("trace enabled").point(
                 locals,
@@ -583,8 +584,13 @@ impl Derivation<'_> {
                 let next = record.step(self, locals, statement)?;
                 return self.body_with_edit::<TRACE>(locals, inputs, rest, trace, next);
             }
-            if let Stmt::Unpack(name) = statement {
-                let record = record_edit::OpenRecord::begin(self, locals, name)?;
+            if let Stmt::Unpack(name) | Stmt::Destruct(name) = statement {
+                let record = record_edit::OpenRecord::begin(
+                    self,
+                    locals,
+                    name,
+                    matches!(statement, Stmt::Destruct(_)),
+                )?;
                 return self.body_with_edit::<TRACE>(locals, inputs, rest, trace, Some(record));
             }
         }
@@ -713,7 +719,7 @@ impl Derivation<'_> {
                 );
                 return self.check_call::<TRACE>(locals, inputs, name, &call, rest, trace);
             }
-            Stmt::Drop(Place::Loc(name)) => {
+            Stmt::Drop(Place::Loc(name) | Place::Field(name, _)) => {
                 locals
                     .get_mut(name)
                     .ok_or("typed postcondition: undeclared disposed local")?

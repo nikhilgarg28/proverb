@@ -267,6 +267,7 @@ private structure HoldModels where
 statements into each side. The only new premise is the branch's actual test. -/
 private partial def body (holds : HoldModels) (finalNames : List String) (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence) (types : Types) (locals : Locals) (inputs : List LTerm) (post : LTerm)
     (code : List Stmt) (edit : Option RecordEdit.OpenRecord := none) : Except String LTerm := do
+  let edit := code.head?.bind (RecordEdit.extractionState edit)
   if let stmt :: rest := code then
     unless stmt matches .seq .. do
       if let some action := RecordEdit.transition p models types edit stmt (fun o => operandType types o p models) (fun o => value locals o p models types) then
@@ -345,7 +346,7 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
     let required ← requirementAt p context models evidence contract arguments
     let continuation := bind (.pi guarantee goal)
     return required.elim continuation (andP · continuation)
-  | .drop (.loc x) :: rest => do
+  | .drop (.loc x) :: rest | .drop (.field x _) :: rest => do
     if (locals.lookup x).isNone then throw "typed postcondition: undeclared disposed local"
     body holds finalNames p context models evidence types ((x,none)::locals.filter (fun p => p.1 != x)) inputs post rest
   | .hold alias mode place :: rest => do
@@ -622,6 +623,7 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
       ((path ++ [.seqLeft],some a)::(path ++ [.seqRight],some b)::tail) edit
     return if control then .point {path,phase := .before} s next else next
   | (path,some code) :: rest => do
+    let edit := RecordEdit.extractionState edit code
     let before := Plan.point {path,phase := .before} s
     let after (state : PointState) (condition : LTerm) (nextEdit : Option RecordEdit.OpenRecord := none) : Except String Plan := do
       return .point {path,phase := .after} state (← planBody finalNames control p context state condition rest nextEdit)
@@ -707,7 +709,7 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
             unless control do throw "typed call requirements need a conjunction in the proof plan"
             pure (.split (.goal required) continuation)
           | none => pure continuation
-      | .drop (.loc x) => do
+      | .drop (.loc x) | .drop (.field x _) => do
         if (s.locals.find? (·.name == x)).isNone then throw "proof-site plan: undeclared disposed local"
         after (s.assign x none) post
       | .hold alias mode place => do
