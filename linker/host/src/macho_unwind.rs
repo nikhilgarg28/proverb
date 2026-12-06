@@ -6,7 +6,7 @@ use object::{
 };
 
 pub struct Row {
-    start: u32,
+    pub(crate) start: u32,
     length: u32,
     encoding: u32,
 }

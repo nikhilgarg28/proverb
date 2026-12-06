@@ -476,3 +476,9 @@ The native test checks explicit abort and a failed assertion through manifest an
 In eleven paired Linux builds of a program importing the repository's linker library, every old build fell back on `abort` and every new build used the standalone linker. Cold, unchanged, first body edit and undo took 45.07, 12.02, 36.13 and 12.11 ms before and 27.07, 9.36, 18.07 and 9.79 ms after. The 52-case warm-versus-clean sequence passed with zero fallbacks across 42 binary links and two native test links.
 
 Windows also ran the cross-linked PE executable and unwound both frames successfully. Apple Silicon verified the cross-linked Mach-O signature and ran its rebase fixture. LLDB skipped the frameless leaf's caller. The target milestone remains open for the Apple unwind issue. [CI run](https://github.com/nikhilgarg28/proverb/actions/runs/47606843721)
+
+## Mach-O debugger function boundaries
+
+The compact-unwind fixture on Apple Silicon exposed a second debugger input. LLDB's Mach-O reader needs a symbol table before it reads function starts and establishes frame ranges. The writer now records selected text, constant and data symbols at their final virtual addresses. It emits sorted function starts from the selected text definitions and compact-unwind rows after veneer placement. The tables live in the signed `__LINKEDIT` region and participate in the image UUID.
+
+The Linux linker tests read the emitted symbols and function-start bytes back independently. They also change a signed function-start delta and check that verification rejects it. The prior Apple Silicon run tested the image before these debugger records were added. The same native LLDB fixture still needs a successful run with the new records.

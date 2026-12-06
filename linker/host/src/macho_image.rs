@@ -31,7 +31,7 @@ pub fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
         super::macho_unwind::encode(&mut text.unwind_rows, (TEXT_OFFSET + prefix).try_into()?)?;
     text.resolve_page_refs(prefix)?;
     let rebases = text.resolve_pointers(prefix)?;
-    let image = executable(&text, &rebases, (start + prefix) as u64)?;
+    let image = executable(&text, &rebases, start + prefix, prefix)?;
     text.audit_rebases(&image, prefix)?;
     Ok(image)
 }
@@ -500,15 +500,15 @@ impl Text {
     }
 }
 
-fn write_rebase_run(program: &mut Vec<u8>, start: usize, count: usize) {
-    fn uleb(program: &mut Vec<u8>, mut value: usize) {
-        while value >= 128 {
-            program.push((value as u8 & 127) | 128);
-            value >>= 7;
-        }
-        program.push(value as u8);
+fn uleb(program: &mut Vec<u8>, mut value: usize) {
+    while value >= 128 {
+        program.push((value as u8 & 127) | 128);
+        value >>= 7;
     }
+    program.push(value as u8);
+}
 
+fn write_rebase_run(program: &mut Vec<u8>, start: usize, count: usize) {
     // __PAGEZERO and __TEXT occupy the first two segment indices.
     program.push(m::REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB.0 | 2);
     uleb(program, start);
@@ -526,17 +526,68 @@ fn name(bytes: &[u8]) -> [u8; 16] {
     field
 }
 
-fn executable(text: &Text, rebases: &[u8], entry: u64) -> Result<Vec<u8>> {
+fn executable(text: &Text, rebases: &[u8], entry: usize, prefix: usize) -> Result<Vec<u8>> {
     let code = &text.code;
     let constants = &text.constants;
     let const_start = (TEXT_OFFSET + code.len()).next_multiple_of(16);
     let text_end = text.data_start();
     let data_end = text_end + text.data.len().next_multiple_of(PAGE);
-    let signed_len = data_end + rebases.len().next_multiple_of(16);
+    let enc = w::Encoder::new(LittleEndian, true);
+    let mut starts: Vec<_> = text
+        .definitions
+        .values()
+        .copied()
+        .chain(text.unwind_rows.iter().map(|row| row.start as usize))
+        .collect();
+    starts.sort_unstable();
+    starts.dedup();
+    let mut functions = Vec::new();
+    let mut previous = 0;
+    for start in starts {
+        let offset = TEXT_OFFSET + prefix + start;
+        uleb(&mut functions, offset - previous);
+        previous = offset;
+    }
+    functions.push(0);
+    functions.resize(functions.len().next_multiple_of(8), 0);
+    let mut symbols = Vec::new();
+    let mut strings = vec![0];
+    let data_section = 2 + u8::from(!constants.is_empty()) + u8::from(!text.unwind.is_empty());
+    let mut definitions: Vec<_> = [
+        (&text.definitions, 1, TEXT_OFFSET + prefix),
+        (&text.constant_symbols, 2, const_start),
+        (&text.data_symbols, data_section, text_end),
+    ]
+    .into_iter()
+    .flat_map(|(definitions, section, base)| {
+        definitions
+            .iter()
+            .map(move |(name, offset)| (name, section, base + offset))
+    })
+    .collect();
+    definitions.sort_unstable_by_key(|&(name, _, _)| name);
+    for (name, section, offset) in definitions {
+        enc.nlist(
+            &mut symbols,
+            &w::Nlist {
+                n_strx: strings.len().try_into()?,
+                n_type: m::N_EXT | m::N_SECT.into(),
+                n_sect: section,
+                n_desc: m::SymbolDesc(0),
+                n_value: BASE + offset as u64,
+            },
+        );
+        strings.extend(name.as_bytes());
+        strings.push(0);
+    }
+    let functions_off = data_end + rebases.len().next_multiple_of(8);
+    let symoff = functions_off + functions.len();
+    let stroff = symoff + symbols.len();
+    let signed_len = (stroff + strings.len()).next_multiple_of(16);
+    let signed_size = u32::try_from(signed_len)?;
     let pages = signed_len.div_ceil(SIGN_PAGE);
     let directory_len = 88 + SIGN_IDENTIFIER.len() + pages * 32;
     let signature_len = 24 + directory_len;
-    let enc = w::Encoder::new(LittleEndian, true);
     let mut commands = Vec::new();
     let rx = m::VM_PROT_READ | m::VM_PROT_EXECUTE;
     let segment = |cmds: &mut Vec<u8>, segment, vmaddr, vmsize, fileoff, filesize, prot, nsects| {
@@ -683,6 +734,30 @@ fn executable(text: &Text, rebases: &[u8], entry: u64) -> Result<Vec<u8>> {
             export_size: 0,
         },
     );
+    let count = u32::try_from(symbols.len() as u64 / enc.nlist_size())?;
+    enc.symtab_command(
+        &mut commands,
+        &w::SymtabCommand {
+            symoff: symoff.try_into()?,
+            nsyms: count,
+            stroff: stroff.try_into()?,
+            strsize: (signed_len - stroff).try_into()?,
+        },
+    );
+    enc.dysymtab_command(
+        &mut commands,
+        &w::DysymtabCommand {
+            nextdefsym: count,
+            iundefsym: count,
+            ..Default::default()
+        },
+    );
+    enc.linkedit_data_command(
+        &mut commands,
+        m::LC_FUNCTION_STARTS,
+        functions_off.try_into()?,
+        functions.len().try_into()?,
+    );
     let mut loader = 12u32.to_le_bytes().to_vec();
     loader.extend_from_slice(b"/usr/lib/dyld\0");
     loader.resize(loader.len().next_multiple_of(8), 0);
@@ -696,6 +771,9 @@ fn executable(text: &Text, rebases: &[u8], entry: u64) -> Result<Vec<u8>> {
     identity.update(&text.unwind);
     identity.update(&text.data);
     identity.update(rebases);
+    identity.update(&functions);
+    identity.update(&symbols);
+    identity.update(&strings);
     enc.load_command(
         &mut commands,
         m::LC_UUID,
@@ -711,7 +789,7 @@ fn executable(text: &Text, rebases: &[u8], entry: u64) -> Result<Vec<u8>> {
         },
     );
     let mut main = [0; 16];
-    main[..8].copy_from_slice(&(TEXT_OFFSET as u64 + entry).to_le_bytes());
+    main[..8].copy_from_slice(&((TEXT_OFFSET + entry) as u64).to_le_bytes());
     enc.load_command(&mut commands, m::LC_MAIN, &main);
     enc.dylib_command(
         &mut commands,
@@ -726,7 +804,7 @@ fn executable(text: &Text, rebases: &[u8], entry: u64) -> Result<Vec<u8>> {
     enc.linkedit_data_command(
         &mut commands,
         m::LC_CODE_SIGNATURE,
-        signed_len as u32,
+        signed_size,
         signature_len as u32,
     );
     let mut image = Vec::with_capacity(signed_len + signature_len);
@@ -736,7 +814,7 @@ fn executable(text: &Text, rebases: &[u8], entry: u64) -> Result<Vec<u8>> {
             cputype: m::CPU_TYPE_ARM64,
             cpusubtype: m::CPU_SUBTYPE_ARM64_ALL.into(),
             filetype: m::MH_EXECUTE,
-            ncmds: 10 + u32::from(!text.data.is_empty()),
+            ncmds: 13 + u32::from(!text.data.is_empty()),
             sizeofcmds: commands.len() as u32,
             flags: m::MH_NOUNDEFS | m::MH_DYLDLINK | m::MH_TWOLEVEL | m::MH_PIE,
         },
@@ -755,6 +833,10 @@ fn executable(text: &Text, rebases: &[u8], entry: u64) -> Result<Vec<u8>> {
     image.extend_from_slice(&text.data);
     image.resize(data_end, 0);
     image.extend_from_slice(rebases);
+    image.resize(functions_off, 0);
+    image.extend_from_slice(&functions);
+    image.extend_from_slice(&symbols);
+    image.extend_from_slice(&strings);
     image.resize(signed_len, 0);
     // Embedded signature with one ad hoc CodeDirectory v0x20400.
     for word in [
@@ -772,7 +854,7 @@ fn executable(text: &Text, rebases: &[u8], entry: u64) -> Result<Vec<u8>> {
         88,
         0,
         pages as u32,
-        signed_len as u32,
+        signed_size,
     ] {
         image.extend(word.to_be_bytes());
     }
@@ -843,6 +925,50 @@ mod tests {
             }
         }
         obj.write().unwrap()
+    }
+
+    #[test]
+    fn signs_symbol_names_and_function_starts_at_their_final_addresses() {
+        let inputs = [
+            module("main", &[0x94000000, 0xd65f03c0], Some("leaf")),
+            module("leaf", &[0xd65f03c0], None),
+        ];
+        let image = link(&inputs, "_main").unwrap();
+        let parsed = MachOFile64::<LittleEndian>::parse(&*image).unwrap();
+        let text = parsed.section_by_name("__text").unwrap();
+        let symbols: Vec<_> = parsed
+            .symbols()
+            .map(|symbol| {
+                (
+                    symbol.name().unwrap(),
+                    symbol.address(),
+                    symbol.section_index(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            symbols,
+            [
+                ("_leaf", text.address() + 8, Some(text.index())),
+                ("_main", text.address(), Some(text.index())),
+            ]
+        );
+        let mut commands = parsed.macho_load_commands().unwrap();
+        let starts = loop {
+            let command = commands.next().unwrap().unwrap();
+            if command.cmd() == m::LC_FUNCTION_STARTS {
+                break command
+                    .data::<m::LinkeditDataCommand<LittleEndian>>()
+                    .unwrap();
+            }
+        };
+        let offset = starts.dataoff.get(LittleEndian) as usize;
+        let size = starts.datasize.get(LittleEndian) as usize;
+        // 0x400 bytes from __TEXT for _main, then 8 for _leaf, then the terminator.
+        assert_eq!(&image[offset..offset + size], &[0x80, 8, 8, 0, 0, 0, 0, 0]);
+        let mut changed = image;
+        changed[offset + 2] = 4;
+        assert!(super::super::macho_pages::verify(&changed).is_err());
     }
 
     #[test]
