@@ -22,6 +22,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [ ] W1: share stable crate/module/item identities across types, elaboration, core and native caches, with insertion and anonymous-item tests.
 - [x] Key native objects on their actual imported function signatures, include function-address uses and verify private and cross-module ABI edits against fresh code generation.
 - [x] Reuse native objects across unused aggregate additions. Invalidate nested layout users across module boundaries and share validated layouts across native partitions.
+- [x] Invalidate a checked caller when its callee gains a typed proof requirement. Compare the warm error with the independent clean checker.
 - [ ] W2: record positive and negative queries, trait/impl selection, embedded lowerings, opened proof definitions, referenced core declarations and external ABI dependencies.
 - [x] Version clean parse trees by parser and codec sources, toolchain and Cargo configuration. Replacing the driver keeps parsed artifacts; changing parser code changes its revision. Unqualified compiler flags and wrappers use the whole-tool identity.
 - [x] Version local core-check receipts independently of the driver executable. Verify that parser changes preserve the checker revision, core and target changes invalidate it, and a replaced driver can reuse checked bodies.
@@ -42,6 +43,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [ ] W11: benchmark small-entry backends, move stage artifacts and linker generations into an immutable store, and retain multiple input-key revisions. Exercise edit/undo and branch switches, namespace deletion, pinned generations, off-path size-budget trimming and local-only proof receipts.
 - [ ] W12: canonicalize resolved binders and references, retain semantically relevant names, transfer identities for unambiguous exact-content renames/moves, and expose hidden identity symbols alongside readable names. Test ambiguity, changed bodies, private and external names and module moves.
 - [x] W10 extension: measure undo, branches, renames and moves alongside store size and recomputation counts in the benchmark history.
+- [x] Measure a proof-only rewrite under both link policies and require identical executable bytes before and after the rewrite. Reuse runtime Core receipts while checking the new logical environment.
 - [x] Store lowered bodies and structural match-proof paths in a binary module archive, compare decoded lowerings structurally in the warm oracle, and open independent module archives concurrently.
 - [x] Store whole frontend snapshots in a versioned binary format. Verify clean equivalence and corrupted-cache recovery, and measure encoding size and warm decode time against JSON.
 - [x] Restore the checked Cranelift module object list for an exact development executable input. Skip erasure and backend preparation, repair damaged module objects, and reject a reordered receipt in verification mode.

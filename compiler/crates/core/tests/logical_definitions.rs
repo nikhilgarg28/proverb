@@ -1,5 +1,8 @@
 use proverb_core::{
-    Program, check_program,
+    Fixture,
+    check::check_program_with_memo,
+    check_memo::CheckMemo,
+    check_program,
     proof_kernel::{CheckedLogicEnv, Definition, Term},
 };
 
@@ -67,17 +70,30 @@ fn extending_cannot_replace_a_definition_or_assume_the_new_one() {
 
 #[test]
 fn unused_declarations_must_be_checked_before_core_admission() {
-    let mut program: Program =
-        serde_json::from_str(r#"{"structs":[],"enums":[],"perms":[],"fns":[]}"#).unwrap();
+    let mut program = Fixture::from_json(include_str!(
+        "../../../../litmus-core/typed-postcondition-follows-the-actual-scalar-body.accept.json"
+    ))
+    .unwrap()
+    .program;
+    let mut cold = CheckMemo::new([0; 32], vec![]);
+    check_program_with_memo(&program, 1, &mut cold).unwrap();
     program.logical_definitions.push(Definition {
         name: "law".into(),
         r#type: c("True"),
         value: c("True.intro"),
         opaque_body: true,
     });
-    check_program(&program).unwrap();
-    program.logical_definitions[0].r#type = c("False");
-    assert!(check_program(&program).is_err());
+    let mut warm = CheckMemo::new([0; 32], cold.receipts());
+    check_program_with_memo(&program, 1, &mut warm).unwrap();
+    assert_eq!(warm.reused, program.fns.len());
+
+    program.logical_definitions.last_mut().unwrap().r#type = c("False");
+    let mut changed = CheckMemo::new([0; 32], warm.receipts());
+    assert_eq!(
+        check_program_with_memo(&program, 1, &mut changed),
+        Err(check_program(&program).unwrap_err())
+    );
+    assert_eq!(changed.reused, 0);
 }
 
 #[test]

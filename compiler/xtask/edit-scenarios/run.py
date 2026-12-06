@@ -75,8 +75,9 @@ def run(args, directory):
     original = {p.name: p.read_text() for p in (warm / "src").glob("*.prvb")}
     rng = random.Random(args.seed)
     scenarios = ["body", "helper", "struct", "signature", "shift", "reset"]
+    proof_edits = ["proof-base", "proof-only"]
     history_edits = ["rename", "move", "branch-switch", "undo"]
-    sequence = ["cold", "noop", *scenarios, *history_edits, "cfg", "environment"]
+    sequence = ["cold", "noop", *proof_edits, "reset", *scenarios, *history_edits, "cfg", "environment"]
     for invalid in REJECTIONS:
         sequence.extend([invalid, "reset"])
     sequence.extend(rng.choices([*scenarios, *history_edits, *REJECTIONS], k=args.random_edits))
@@ -107,7 +108,7 @@ def run(args, directory):
                 # Restore a different multi-file tree sharing the same output.
                 edit(warm, "body")
                 (warm / "src/m0.prvb").write_text(original["m0.prvb"].replace("1u32 } else", "2u32 } else"))
-        if scenario in scenarios:
+        if scenario in scenarios or scenario in proof_edits:
             edit(warm, scenario)
         features = ["--features", "alternate"] if scenario == "cfg" else []
         if scenario in REJECTIONS:
@@ -126,7 +127,10 @@ def run(args, directory):
                     raise RuntimeError(f"diagnostics differ after {scenario}: {warm_errors} vs {cold_errors}")
                 results.append({"edit": scenario, "diagnostics": warm_errors, "store_bytes": store_bytes(warm)})
                 continue
+            prior = (warm / "image").read_bytes() if scenario == "proof-only" else None
             report, image = build(args.proverb, warm, env, features, args.verify_incremental, args.dev_linker)
+            if prior is not None and image.read_bytes() != prior:
+                raise RuntimeError("proof-only edit changed the executable")
             selection = next((s for s in report["stages"] if s["stage"] == "dev-link"), {})
             if selection.get("fallback_reason") is not None:
                 # Exercise the same object ABI with a forced system fallback.
@@ -153,15 +157,19 @@ def run(args, directory):
         if label == "test-environment":
             env["PROVERB_UNUSED_BENCHMARK_INPUT"] = "changed"
         start = time.perf_counter()
-        proc = subprocess.run([args.proverb, "test", "--lib", "--timings", "--dev-linker", args.dev_linker], cwd=warm, env=env,
-                              check=True, text=True, capture_output=True)
+        proc = subprocess.run([args.proverb, "test", "--lib", "--timings", "--dev-linker", args.dev_linker],
+                              cwd=warm, env=env, check=True, text=True, capture_output=True)
+        elapsed = 1000 * (time.perf_counter() - start)
         counters = re.findall(r"^\s*([\w-]+)\s+(\d+) reused, (\d+) recomputed", proc.stderr, re.M)
-        attempted = bool(re.search(r"^\s*test-native-link\s+", proc.stderr, re.M))
+        durations = re.findall(r"^\s*([\w-]+)\s+([\d.]+) ms( worker time)?$", proc.stderr, re.M)
+        stages = [{"stage": name, "work_ms" if worker else "ms": float(ms)}
+                  for name, ms, worker in durations if name != "total"]
         reason = re.search(r"^dev linker fallback: (.*)$", proc.stderr, re.M)
-        results.append({"edit": label, "native_test_link_attempted": attempted,
-                        "fallback_reason": reason.group(1) if reason else None, "total_ms": 1000 * (time.perf_counter() - start),
+        results.append({"edit": label, "native_test_link_attempted": any(s["stage"] == "test-native-link" for s in stages),
+                        "fallback_reason": reason.group(1) if reason else None,
+                        "total_ms": elapsed, "stages": stages,
                         "store_bytes": store_bytes(warm), "reuse": {s: [int(h), int(m)] for s, h, m in counters}})
-    attempts = [r for r in results if any("linker" in s for s in r.get("stages", []))]
+    attempts = [r for r in results if any(s["stage"] == "dev-link" for s in r.get("stages", []))]
     fallbacks = sum(r["fallback_reason"] is not None for r in attempts)
     test_attempts = [r for r in results if r.get("native_test_link_attempted")]
     test_fallbacks = sum(r["fallback_reason"] is not None for r in test_attempts)
@@ -171,8 +179,14 @@ def run(args, directory):
             row = {k: v for k, v in result.items() if k not in ("stages", "diagnostics")}
             row["recomputed"] = {}
             row["hit_work_ms"] = {}
+            row["stage_ms"] = {}
+            row["worker_ms"] = {}
             for stage in result.get("stages", []):
                 name = stage["stage"]
+                if "ms" in stage:
+                    row["stage_ms"][name] = row["stage_ms"].get(name, 0) + stage["ms"]
+                if "work_ms" in stage:
+                    row["worker_ms"][name] = row["worker_ms"].get(name, 0) + stage["work_ms"]
                 if "recomputed" in stage:
                     row["recomputed"][name] = row["recomputed"].get(name, 0) + stage["recomputed"]
                 if "hit_work_ms" in stage:
@@ -185,7 +199,7 @@ def run(args, directory):
         tool = shutil.which(args.proverb)
         with open(tool, "rb") as binary:
             compiler_hash = hashlib.file_digest(binary, "sha256").hexdigest()
-        record = {"version": 3, "dev_linker": args.dev_linker, "binary_link_attempts": len(attempts),
+        record = {"version": 4, "dev_linker": args.dev_linker, "binary_link_attempts": len(attempts),
                   "test_link_attempts": len(test_attempts), "test_link_fallbacks": test_fallbacks,
                   "test_link_fallback_rate": test_fallbacks / len(test_attempts) if test_attempts else None,
                   "binary_link_fallbacks": fallbacks, "binary_link_fallback_rate": fallbacks / len(attempts) if attempts else None, "compiler_sha256": compiler_hash, "revision": revision, "platform": platform.platform(),

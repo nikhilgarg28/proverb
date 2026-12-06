@@ -55,6 +55,16 @@ def edit(root: Path, scenario: str) -> None:
     elif scenario == "shift":
         # Insert a comment line above every declaration in the module.
         text = "// moved\n" + module_text(EDIT_MODULE, fns)
+    elif scenario in {"proof-base", "proof-only"}:
+        evidence = "unfold!(same(n))"
+        if scenario == "proof-only":
+            evidence = "{ let evidence = unfold!(same(n)); evidence }"
+        text = module_text(EDIT_MODULE, fns, extra=f"""
+logic fn same(n: Nat) -> Nat {{ n }}
+fn proven(n: u32) -> (r: u32) gives(@(r === same(n))) {{
+    rewrite same(n) => (n) using {evidence}; n
+}}
+""")
     elif scenario == "reset":
         text = module_text(EDIT_MODULE, fns)
     else:

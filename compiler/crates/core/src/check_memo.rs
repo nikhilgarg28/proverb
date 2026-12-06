@@ -52,7 +52,9 @@ impl CheckMemo {
         let mut environment = blake3::Hasher::new();
         environment.update(&self.context);
         let Program {
-            logical_definitions,
+            // Admission checks the logical environment and all typed
+            // certificates before consulting runtime body receipts.
+            logical_definitions: _,
             generics,
             target,
             type_exports,
@@ -68,7 +70,6 @@ impl CheckMemo {
             &mut encoded,
             &mut environment,
             &(
-                logical_definitions,
                 generics,
                 target,
                 type_exports,
