@@ -1,7 +1,7 @@
 //! Finite size-change closure. This implementation uses indexed matrix buckets
 //! and a work queue; the independent Lean reference uses lists of graphs.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Relation {
@@ -143,43 +143,33 @@ pub fn terminates(arities: &[usize], edges: &[Edge]) -> bool {
         .all(|seed| component_terminates(arities, seed))
 }
 
-fn component_terminates(arities: &[usize], mut known: BTreeSet<Edge>) -> bool {
-    let mut pending: VecDeque<Edge> = known.iter().cloned().collect();
-    while let Some(edge) = pending.pop_front() {
-        let mut new = Vec::new();
-        for other in &known {
-            for combined in [
-                compose(arities, &edge, other),
-                compose(arities, other, &edge),
-            ]
-            .into_iter()
-            .flatten()
+fn component_terminates(arities: &[usize], seeds: BTreeSet<Edge>) -> bool {
+    let mut outgoing = BTreeMap::<usize, Vec<&Edge>>::new();
+    for edge in &seeds {
+        outgoing.entry(edge.from).or_default().push(edge);
+    }
+    let mut known = seeds.clone();
+    let mut pending: VecDeque<_> = seeds.iter().cloned().collect();
+    while let Some(path) = pending.pop_front() {
+        if path.from == path.to {
+            let n = arities[path.from];
+            if !(0..n).any(|i| path.matrix[i * n + i] == Relation::Strict)
+                && compose(arities, &path, &path).as_ref() == Some(&path)
             {
-                if combined.from == combined.to
-                    && compose(arities, &combined, &combined).as_ref() == Some(&combined)
-                {
-                    let n = arities[combined.from];
-                    if !(0..n).any(|i| combined.matrix[i * n + i] == Relation::Strict) {
-                        return false;
-                    }
-                }
-                if !known.contains(&combined) {
-                    new.push(combined);
-                }
+                return false;
             }
         }
-        for edge in new {
-            if known.insert(edge.clone()) {
-                pending.push_back(edge);
+        // Every nonempty path is either a seed or a shorter path followed
+        // by one seed. Composition is associative, so extending only by
+        // original edges computes the same closure without pairing all paths.
+        for next in outgoing.get(&path.to).into_iter().flatten() {
+            let extended = compose(arities, &path, next).expect("matching endpoints");
+            if known.insert(extended.clone()) {
+                pending.push_back(extended);
             }
         }
     }
-    known.iter().all(|edge| {
-        edge.from != edge.to || compose(arities, edge, edge).as_ref() != Some(edge) || {
-            let n = arities[edge.from];
-            (0..n).any(|i| edge.matrix[i * n + i] == Relation::Strict)
-        }
-    })
+    true
 }
 
 #[cfg(test)]
@@ -193,6 +183,51 @@ mod tests {
             matrix: matrix.to_vec(),
         }
     }
+    // Independent fixed point over arbitrary pairs, including non-seed paths.
+    fn all_pairs_terminate(arities: &[usize], edges: &[Edge]) -> bool {
+        let mut paths: BTreeSet<_> = edges.iter().cloned().collect();
+        loop {
+            let mut closure = paths.clone();
+            for left in &paths {
+                for right in &paths {
+                    closure.extend(compose(arities, left, right));
+                }
+            }
+            if closure.len() == paths.len() {
+                break;
+            }
+            paths = closure;
+        }
+        paths.iter().all(|path| {
+            path.from != path.to || compose(arities, path, path).as_ref() != Some(path) || {
+                let n = arities[path.from];
+                (0..n).any(|i| path.matrix[i * n + i] == S)
+            }
+        })
+    }
+
+    #[test]
+    fn right_extensions_preserve_multidimensional_descent() {
+        let matrices: Vec<_> = (0..81)
+            .map(|mut n| {
+                std::array::from_fn::<_, 4, _>(|_| {
+                    let relation = [U, W, S][n % 3];
+                    n /= 3;
+                    relation
+                })
+            })
+            .collect();
+        for m in &matrices {
+            for n in &matrices {
+                let edges = [e(0, 1, m), e(1, 0, n)];
+                assert_eq!(
+                    terminates(&[2, 2], &edges),
+                    all_pairs_terminate(&[2, 2], &edges)
+                );
+            }
+        }
+    }
+
     #[test]
     fn splitting_components_preserves_the_full_closure_verdict() {
         // All digraphs on three vertices, with several assignments of
@@ -203,7 +238,7 @@ mod tests {
                     .filter(|bit| mask & (1 << bit) != 0)
                     .map(|bit| e(bit / 3, bit % 3, &[[U, W, S][(bit + offset) % 3]]))
                     .collect();
-                let full = component_terminates(&[1; 3], edges.iter().cloned().collect());
+                let full = all_pairs_terminate(&[1; 3], &edges);
                 assert_eq!(
                     terminates(&[1; 3], &edges),
                     full,

@@ -841,3 +841,11 @@ and partial versus total comparison on floats nested inside aggregates.
 Explicit where clauses and logical-index obligations in comparison selection
 still need representation. These source checks do not yet dispatch the
 selected comparison or establish the implementation's model laws in Core.
+
+An unrelated caller bound no longer prevents a comparison from using
+independent evidence. For example, a function bounded by PartialEq on T
+can compare two wrappers of u32 even if other PartialEq implementations
+are outside the source query fragment. An unsuccessful search without the
+caller's assumptions cannot establish a missing requirement. The Rust
+size-change checker builds its closure by extending paths with original
+edges. Its acceptance criterion and the independent Lean model are unchanged.
