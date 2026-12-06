@@ -4,11 +4,12 @@ fn payload<T: ?Discard>(p: &mut Slot<T>) -> (out: &mut T)
           @(final(p) === Slot<T>::Full(final(out)))) {
     match &mut p { Slot::Full(v) => v }
 }
-fn replace<T: ?Discard>(p: &mut Slot<T>, next: T) -> T {
+fn replace<T: ?Discard>(p: &mut Slot<T>, next: T) -> (old: T)
+    gives(@(p === Slot<T>::Full(old)), @(final(p) === Slot<T>::Full(next))) {
     let view = &mut payload(&mut p);
-    let old = view;
+    let saved = view;
     view = next;
-    old
+    saved
 }
 #[derive(!Discard)] struct Ticket { code: u32 }
 fn main() -> u32 {

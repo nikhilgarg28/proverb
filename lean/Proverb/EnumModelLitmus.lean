@@ -89,7 +89,31 @@ private def exclusiveContract (stale : Bool) : Program := Id.run do
     .drop (.loc "view"), .assign (.loc "view") (.use (.nat 42)), .release "view",
     .caseE (mv "p") (.cons "Full" ["v"] (.ret (mv "v") []) .nil)]]}
 
+private def callerRestoration (written : Nat) : Program := Id.run do
+  let p := exclusiveContract false
+  let ty := Ty.named "Envelope"
+  let .ok model := RuntimeModel.type p [] ty | return p
+  let .ok expected := RuntimeModel.variantValue p [] ty "Full" [.nat "42"] | return p
+  let nat := c "Nat"
+  let restored := eq model (.bound 0) expected
+  let overwrite : FnDecl := {
+    name := "overwrite", params := [⟨"p", .mut, ty⟩], ret := u32
+    body := some (blk [
+      .holdCall "v" "select" [.mut (.loc "p")] [] [], .drop (.loc "v"),
+      .assign (.loc "v") (.use (.nat written)), .release "v", .ret (.nat 0) []])
+    typedPostcondition := some {
+      condition := .lam model (.lam model (.lam nat (eq model (.bound 1) expected)))
+      proof := .lam model (.lam nat (.lam model (.lam restored (.bound 0))))}}
+  return {p with fns := [p.fns.head!,overwrite,mainFn u32 [
+    letv "p" ty (.enum "Envelope" "Full" [.nat 7]),
+    letv "ignored" u32 (.call "overwrite" [.mut (.loc "p")] [] []),
+    .caseE (mv "p") (.cons "Full" ["v"] (.ret (mv "v") []) .nil)]]}
+
 def tests : List Test := [
+  {name := "the caller proves an exclusive accessor guarantee after release", rule := "fn.accessor.final",
+   accept := true, prog := callerRestoration 42, run := some (.returned "42")},
+  {name := "a caller restoration certificate rejects a changed write through the view", rule := "fn.accessor.final",
+   accept := false, prog := callerRestoration 7},
   {name := "a mutable accessor proves restoration for any final payload", rule := "fn.accessor.final",
    accept := true, prog := exclusiveContract false, run := some (.returned "42")},
   {name := "a mutable accessor cannot restore its entry payload after arbitrary caller writes", rule := "fn.accessor.final",

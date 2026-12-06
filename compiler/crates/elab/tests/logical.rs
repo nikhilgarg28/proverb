@@ -6266,10 +6266,22 @@ fn mutable_payload_accessor_keeps_the_owner_exclusive_until_restored() {
     let source = include_str!("mutable-accessor-payload.prvb");
     for (change, code) in [
         (
-            source.replace("let old = view;", "let duplicate = p; let old = view;"),
+            source.replace("let saved = view;", "let duplicate = p; let saved = view;"),
             "P0307",
         ),
         (source.replace("Full(final(out))", "Full(out)"), "P0312"),
+        (source.replace("Full(next)))", "Full(old)))"), "P0312"),
+        (
+            source.replace("p === Slot<T>::Full(old)", "p === Slot<T>::Full(next)"),
+            "P0312",
+        ),
+        (
+            source.replace(
+                "final(p) === Slot<T>::Full(final(out))",
+                "final(out) === final(out)",
+            ),
+            "P0312",
+        ),
         (
             source.replace(
                 "p === Slot<T>::Full(out)",

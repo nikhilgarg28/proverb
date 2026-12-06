@@ -212,13 +212,6 @@ structure JoinedPoint where
   edges : List Edge
   deriving Inhabited
 
-private def shiftPoint (state : TypedPostcondition.PointState) (binder : TypedPostcondition.PlanBinder) : TypedPostcondition.PointState :=
-  {state with
-    telescope := state.telescope ++ [binder]
-    models := state.models.map fun (n,t) => (n,shift 1 t)
-    evidence := state.evidence.map fun (a,t) => (a,shift 1 t)
-    entryInputs := state.entryInputs.map fun (n,t) => (n,shift 1 t)
-    locals := state.locals.map fun l => {l with value := l.value.map (shift 1)}}
 private def shiftFact (fact : ProofControl.VisibleFact) : ProofControl.VisibleFact :=
   {fact with type := shift 1 fact.type,proof := shift 1 fact.proof}
 private def shiftRewrite (r : ProofControl.ActiveRewrite) : ProofControl.ActiveRewrite :=
@@ -239,7 +232,7 @@ def JoinedPoint.extend (joined : JoinedPoint) (env : Lean.Environment)
     checkAt env definitions edge.domains argument (← substitute edge.arguments binder.domain)
   return {
     point := {joined.point with
-      kernel := shiftPoint joined.point.kernel binder
+      kernel := joined.point.kernel.enter binder
       source := {joined.point.source with
         facts := joined.point.source.facts.map shiftFact
         rewrites := joined.point.source.rewrites.map shiftRewrite}}
@@ -324,7 +317,7 @@ def mergeCommon (env : Lean.Environment) (definitions : List ProofKernel.Definit
       let expected ← substitute edge.arguments domain
       checkAt env definitions edge.domains witness expected
     let binder : TypedPostcondition.PlanBinder := {origin := .sourceJoinFact first.id count,domain}
-    state := shiftPoint state binder
+    state := state.enter binder
     view := {view with
       facts := view.facts.map shiftFact ++ [{candidate with type := shift 1 domain,proof := .bound 0}]
       rewrites := view.rewrites.map shiftRewrite}

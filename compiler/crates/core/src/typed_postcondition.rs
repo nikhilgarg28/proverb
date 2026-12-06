@@ -20,6 +20,7 @@ type Models = HashMap<String, Term>;
 enum LocalOrigin {
     Binding,
     SharedHold,
+    Accessor(Box<calls::PendingRelease>),
     Exclusive(std::sync::Arc<str>),
     EnumPayload {
         parent: std::sync::Arc<str>,
@@ -261,7 +262,10 @@ fn shifted(locals: &Locals) -> Result<Locals> {
             Ok((
                 n.clone(),
                 Local {
-                    origin: local.origin.clone(),
+                    origin: match &local.origin {
+                        LocalOrigin::Accessor(r) => LocalOrigin::Accessor(Box::new(r.shifted()?)),
+                        other => other.clone(),
+                    },
                     ty: local.ty.clone(),
                     value: local.value.as_ref().map(|t| shift(t, 0)).transpose()?,
                 },
@@ -588,7 +592,7 @@ impl Derivation<'_> {
             .remove(name)
             .ok_or("typed release requires an active hold")?;
         match alias.origin {
-            LocalOrigin::Binding => {
+            LocalOrigin::Binding | LocalOrigin::Accessor(_) => {
                 return Err("typed release requires an active hold".into());
             }
             LocalOrigin::SharedHold => {}
@@ -776,7 +780,12 @@ impl Derivation<'_> {
             }
             Stmt::HoldCall(..) | Stmt::HoldCallInstance(..) => {
                 let (name, call) = statement.held_call().expect("hold call");
-                let (callee, _) = self.callee(&call)?;
+                let (callee, args) = self.callee(&call)?;
+                if callee.ret_mode == Mode::Mut {
+                    let transition =
+                        self.begin_accessor(locals, name, &callee, args, trace.as_deref_mut())?;
+                    return self.continue_call::<TRACE>(locals, inputs, transition, rest, trace);
+                }
                 if callee.ret_mode != Mode::Shr
                     || callee.typed_postcondition.is_none()
                     || callee.params.iter().any(|p| p.mode == Mode::Mut)
@@ -833,7 +842,16 @@ impl Derivation<'_> {
                 };
                 locals.insert(alias.clone(), held);
             }
-            Stmt::Release(name) => self.release(locals, name)?,
+            Stmt::Release(name) => {
+                if matches!(
+                    locals.get(name).map(|l| &l.origin),
+                    Some(LocalOrigin::Accessor(_))
+                ) {
+                    let transition = self.end_accessor(locals, name, trace.as_deref_mut())?;
+                    return self.continue_call::<TRACE>(locals, inputs, transition, rest, trace);
+                }
+                self.release(locals, name)?;
+            }
             Stmt::End(name) => {
                 locals.remove(name);
             }

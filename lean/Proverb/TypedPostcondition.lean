@@ -184,7 +184,7 @@ private def callee (p : Program) : RVal → Except String (FnDecl × List Arg)
     return (Generics.substFn ((member.parameters.map (·.name)).zip types) [] {member.definition with body := none},args)
   | _ => .error "typed postcondition: this call is not represented"
 
-private def sharedCall? : Stmt → Option (String × RVal)
+private def heldCall? : Stmt → Option (String × RVal)
   | .holdCall x f args loans binds => some (x,.call f args loans binds)
   | .holdCallInstance x f args loans binds => some (x,.instance f args loans binds)
   | _ => none
@@ -286,11 +286,43 @@ private def unaryPayloadParent (subject : Stmt) (names : List String) : Except S
       return some (alias, parent)
   return none
 
+/-- A delayed accessor predicate is closed over the parent's entry value.
+    The captured yield value survives subsequent assignments to the view. -/
+structure PendingRelease where
+  parent : String
+  predicate : LTerm
+  yielded : LTerm
+  deriving BEq, Repr, Inhabited
+
+private def PendingRelease.lift (r : PendingRelease) (n : Nat) : PendingRelease :=
+  {r with predicate := shift n r.predicate, yielded := shift n r.yielded}
+
+private def PendingRelease.fact (r : PendingRelease) (latest : LTerm) : LTerm :=
+  ([.bound 0, shift 1 r.yielded, shift 1 latest] : List LTerm).foldl .app (shift 1 r.predicate)
+
+private def exclusiveCall (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence)
+    (types : Types) (locals : Locals) (alias : String) (f : FnDecl) (args : List Arg) :
+    Except String (PendingRelease × LTerm × Option LTerm) := do
+  let [formal] := f.params | throw "typed exclusive accessor requires one parent"
+  let [.mut (.loc parent)] := args | throw "typed exclusive accessor requires a mutable local"
+  let some contract := f.typedPostcondition | throw "typed exclusive accessor requires a contract"
+  unless representedContract f && f.retMode == .mut && formal.mode == .mut &&
+      types.lookup parent == some formal.ty && (types.lookup alias).isNone do
+    throw "invalid exclusive accessor signature or parent"
+  let entry ← value locals (.copy (.loc parent)) p models types
+  let predicate ← applyEvidence p context models evidence contract contract.condition
+  let required ← requirementAt p context models evidence contract [entry]
+  return (⟨parent, shift 1 (.app predicate entry), .bound 0⟩, ← modelType p models f.ret, required)
+
 private structure HoldModels where
+  pending : List (String × PendingRelease) := []
   payloads : List (String × (String × Ty × String)) := []
   shared : List String := []
   /-- Each exclusive whole-place alias restores its immediate parent. -/
   parents : List (String × String) := []
+
+private def HoldModels.lift (h : HoldModels) (n : Nat) : HoldModels :=
+  {h with pending := h.pending.map fun (x,r) => (x,r.lift n)}
 
 /-- Symbolically follow both sides of a boolean branch, carrying the remaining
 statements into each side. The only new premise is the branch's actual test. -/
@@ -314,7 +346,17 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
             ls := ls.filter (fun b => b.1 != x)
           | .set x v => ls := (x,v)::ls.filter (fun binding => binding.1 != x)
         return ← body holds finalNames p context models evidence ts ls inputs post rest next
-    if let some (name,call) := sharedCall? stmt then
+    if let some (name,call) := heldCall? stmt then
+      let (f,args) ← callee p call
+      if f.retMode == .mut then
+        let (release, domain, required) ← exclusiveCall p context models evidence types locals name f args
+        let held := holds.lift 1
+        let next := (name,some (.bound 0 : LTerm)) :: (release.parent,none) :: shiftLocals (locals.filter (·.1 != release.parent))
+        let goal ← body {held with pending := (name,release)::held.pending} finalNames p context
+          (shiftModels 1 models) (shiftEvidence 1 evidence) ((name,f.ret)::types) next
+          (inputs.map (shift 1)) (shift 1 post) rest
+        let cont := ProofKernel.Term.pi domain goal
+        return required.elim cont (andP · cont)
       let ty ← sharedResultType p types name call
       return ← body {holds with shared := name::holds.shared} finalNames p context models evidence
         ((name,ty)::types) ((name,none)::locals) inputs post (.assign (.loc name) call :: rest)
@@ -352,7 +394,7 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
     let result := ProofKernel.Term.bound 0
     let facts ← comparisonFacts op ty (shift 1 left) (shift 1 right) result
     let next := (x,some result)::(shiftLocals locals).filter (fun p => p.1 != x)
-    let goal ← body holds finalNames p context (shiftModels 2 models) (shiftEvidence 2 evidence) types (shiftLocals next)
+    let goal ← body (holds.lift 2) finalNames p context (shiftModels 2 models) (shiftEvidence 2 evidence) types (shiftLocals next)
       (inputs.map (shift 2)) (shift 2 post) rest (edit.map (RecordEdit.OpenRecord.underBinders 2))
     return .pi (c "Bool") (.pi facts goal)
   | .assign (.loc x) call :: rest => do
@@ -367,10 +409,10 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
       (out.place,some (ProofKernel.Term.bound 0))::(shiftLocals ls).filter (fun q => q.1 != out.place)) locals
     let bind (goal : LTerm) := outputs.foldr (fun out g => ProofKernel.Term.pi out.domain g) goal
     let some contract := callee.typedPostcondition | do
-      return bind (← body holds finalNames p context (shiftModels n models) (shiftEvidence n evidence) types next
+      return bind (← body (holds.lift n) finalNames p context (shiftModels n models) (shiftEvidence n evidence) types next
         (inputs.map (shift n)) (shift n post) rest)
     let guarantee ← callGuarantee p context models evidence contract arguments n
-    let goal ← body holds finalNames p context (shiftModels (n+1) models) (shiftEvidence (n+1) evidence)
+    let goal ← body (holds.lift (n+1)) finalNames p context (shiftModels (n+1) models) (shiftEvidence (n+1) evidence)
       types (shiftLocals next) (inputs.map (shift (n+1))) (shift (n+1) post) rest
     let required ← requirementAt p context models evidence contract arguments
     let continuation := bind (.pi guarantee goal)
@@ -389,6 +431,14 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
     body active finalNames p context models evidence ((alias,ty)::types)
       ((alias,some current)::remaining) inputs post rest
   | .release x :: rest => do
+    if let some r := holds.pending.lookup x then
+      let some ty := types.lookup r.parent | throw "typed release: missing parent"
+      let latest ← value locals (.copy (.loc x)) p models types
+      let next := (r.parent,some (.bound 1 : LTerm)) :: shiftLocals (shiftLocals (locals.filter (·.1 != x)))
+      let held := {holds with pending := holds.pending.filter (·.1 != x)}
+      let goal ← body (held.lift 2) finalNames p context (shiftModels 2 models) (shiftEvidence 2 evidence)
+        (types.filter (·.1 != x)) next (inputs.map (shift 2)) (shift 2 post) rest
+      return .pi (← modelType p models ty) (.pi (r.fact latest) goal)
     if let some (parent, ty, tag) := holds.payloads.lookup x then
       let field ← value locals (.copy (.loc x)) p models types
       let restored ← RuntimeModel.variantValue p models ty tag [field]
@@ -424,7 +474,7 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
           | some (alias,parent) => pure ({held with payloads := (alias,(parent,ty,branch.tag))::held.payloads},
               (parent,none)::nextLocals.filter (·.1 != parent))
           | none => pure (held,nextLocals)
-        let goal ← body held finalNames p context (shiftModels count models) (shiftEvidence count evidence)
+        let goal ← body (held.lift count) finalNames p context (shiftModels count models) (shiftEvidence count evidence)
           nextTypes nextLocals (inputs.map (shift count)) (shift count post)
           (branch.body :: rest)
         pure (branch.domains.foldr ProofKernel.Term.pi (.pi branch.equation goal))
@@ -437,7 +487,7 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
     let (test,edit) ← RecordEdit.observeOperand edit o (fun op => value locals op p models types)
     let branch (b : Bool) (code : Stmt) := do
       let premise := eqBool test (c (if b then "Bool.true" else "Bool.false"))
-      let goal ← body holds finalNames p context (shiftModels 1 models) (shiftEvidence 1 evidence) types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) (code::rest) (edit.map (RecordEdit.OpenRecord.underBinders 1))
+      let goal ← body (holds.lift 1) finalNames p context (shiftModels 1 models) (shiftEvidence 1 evidence) types (shiftLocals locals) (inputs.map (shift 1)) (shift 1 post) (code::rest) (edit.map (RecordEdit.OpenRecord.underBinders 1))
       pure (ProofKernel.Term.pi premise goal)
     return .app (.app (c "And") (← branch true yes)) (← branch false no)
   | _ => .error "typed postcondition: this runtime statement is not represented"
@@ -572,6 +622,7 @@ structure LocalModel where
   value : Option LTerm
   deriving BEq, Repr, Inhabited
 structure PointState where
+  pending : List (String × PendingRelease) := []
   exclusivePayloads : List (String × (String × Ty × String)) := []
   exclusiveParents : List (String × String) := []
   sharedHolds : List String := []
@@ -617,8 +668,9 @@ structure ObligationPlan where
 
 private def PointState.symbols (s : PointState) : Locals := s.locals.map fun l => (l.name,l.value)
 private def PointState.types (s : PointState) : Types := s.locals.map fun l => (l.name,l.ty)
-private def PointState.enter (s : PointState) (binder : PlanBinder) : PointState :=
+def PointState.enter (s : PointState) (binder : PlanBinder) : PointState :=
   {s with
+    pending := s.pending.map fun (x,r) => (x,r.lift 1)
     telescope := s.telescope ++ [binder]
     models := shiftModels 1 s.models
     evidence := shiftEvidence 1 s.evidence
@@ -683,7 +735,23 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
         | .forget x => state := {state with locals := state.locals.filter (·.name != x), readable := state.readable.erase x}
         | .set x v => state := state.assign x v
       return before (← after state post next)
-    let (code,s) ← match sharedCall? code with
+    if let some (alias,call) := heldCall? code then
+      let (f,args) ← callee p call
+      if f.retMode == .mut then
+        let (r,domain,required) ← exclusiveCall p context s.models s.evidence s.types s.symbols alias f args
+        discard <| s.capture r.parent
+        let binder : PlanBinder := ⟨.callResult path alias f.ret,domain⟩
+        let state := (s.enter binder).assign r.parent none
+        let state := {state with
+          pending := (alias,r)::state.pending
+          readable := alias::state.readable
+          locals := {name := alias,ty := f.ret,value := some (.bound 0)}::state.locals}
+        let cont := Plan.intro binder (← after state (shift 1 post))
+        if let some premise := required then
+          unless control do throw "typed call requirements need a control proof plan"
+          return before (.split (.goal premise) cont)
+        return before cont
+    let (code,s) ← match heldCall? code with
       | none => pure (code,s)
       | some (name,call) => do
         let ty ← sharedResultType p s.types name call
@@ -767,6 +835,15 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
           locals := {name := alias, ty, value := some current}::next.locals
           readable := alias::next.readable} post
       | .release x => do
+        if let some r := s.pending.lookup x then
+          let some ty := s.types.lookup r.parent | throw "typed release: missing parent"
+          let fresh : PlanBinder := ⟨.callFinal path r.parent ty, ← modelType p s.models ty⟩
+          let fact : PlanBinder := ⟨.callGuarantee path, r.fact (← s.capture x)⟩
+          let state := ((s.enter fresh).assign r.parent (some (.bound 0))).enter fact
+          let state := {state with
+            pending := state.pending.filter (·.1 != x)
+            readable := state.readable.erase x, locals := state.locals.filter (·.name != x)}
+          return before (.intro fresh (.intro fact (← after state (shift 2 post))))
         if let some (parent,ty,tag) := s.exclusivePayloads.lookup x then
           let restored ← RuntimeModel.variantValue p s.models ty tag [← s.capture x]
           let next := s.assign parent (some restored)

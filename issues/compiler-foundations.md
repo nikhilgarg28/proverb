@@ -1066,3 +1066,11 @@ payload. The source ticket accessor proves both equations. Substituting the
 old field for the final one fails. An ordinary caller can execute it. Using
 its two guarantees in a caller's typed proof at their respective boundaries
 is still open.
+
+The generic exchange caller now proves both its old ticket and the restored
+parent from the public accessor contract. The checkers capture the parent's
+entry model and the yielded model when the hold begins. At release they
+instantiate the guarantee with the latest field and a fresh restored parent.
+Weakening the accessor's guarantee or promising the wrong ticket in the
+caller invalidates the proof. Exposing yield-only conjuncts while the view
+remains live is the next timing case.

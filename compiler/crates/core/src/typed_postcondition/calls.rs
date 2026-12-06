@@ -1,5 +1,22 @@
 //! A direct call captures input models before introducing any returned values.
 use super::*;
+#[derive(Clone)]
+pub(super) struct PendingRelease {
+    parent: String,
+    predicate: Term,
+    yielded: Term,
+}
+
+impl PendingRelease {
+    pub(super) fn shifted(&self) -> Result<Self> {
+        Ok(Self {
+            parent: self.parent.clone(),
+            predicate: shift(&self.predicate, 0)?,
+            yielded: shift(&self.yielded, 0)?,
+        })
+    }
+}
+
 pub(super) struct Transition {
     pub(super) requirement: Option<Term>,
     pub(super) binders: Vec<(control::Origin, Term)>,
@@ -100,6 +117,105 @@ impl Derivation<'_> {
         })
     }
 
+    pub(super) fn begin_accessor(
+        &self,
+        locals: &mut Locals,
+        alias: &str,
+        callee: &FnDecl,
+        args: &[crate::Arg],
+        trace: Option<&mut plan::Trace>,
+    ) -> Result<Transition> {
+        contract_shape(callee)?;
+        let ([formal], [crate::Arg::Mut(Place::Loc(parent))]) = (callee.params.as_slice(), args)
+        else {
+            return Err("typed exclusive accessor requires one mutable parent".into());
+        };
+        let entry = locals
+            .get(parent)
+            .ok_or("typed exclusive accessor: missing parent")?;
+        if formal.mode != Mode::Mut || formal.ty != entry.ty || locals.contains_key(alias) {
+            return Err("typed exclusive accessor: invalid parent or alias".into());
+        }
+        let entry = entry
+            .value
+            .clone()
+            .ok_or("typed exclusive accessor: unavailable parent")?;
+        let contract = callee
+            .typed_postcondition
+            .as_ref()
+            .ok_or("typed exclusive accessor requires a contract")?;
+        let requirement = self.declarations.requirement(
+            &self.models,
+            &self.evidence,
+            contract,
+            std::slice::from_ref(&entry),
+        )?;
+        let predicate =
+            self.declarations
+                .apply(&self.models, &self.evidence, contract, &contract.condition)?;
+        let domain = self.declarations.model(&self.models, &callee.ret)?;
+        *locals = shifted(locals)?;
+        locals.get_mut(parent).expect("checked parent").value = None;
+        if let Some(trace) = trace {
+            trace.remove(parent);
+        }
+        let yielded = Term::Bound { index: 0 };
+        locals.insert(
+            alias.to_owned(),
+            Local {
+                origin: LocalOrigin::Accessor(Box::new(PendingRelease {
+                    parent: parent.clone(),
+                    predicate: shift(&app(predicate, entry), 0)?,
+                    yielded: yielded.clone(),
+                })),
+                ty: callee.ret.clone(),
+                value: Some(yielded),
+            },
+        );
+        Ok(Transition {
+            requirement,
+            binders: vec![(control::Origin::CallResult(alias.to_owned()), domain)],
+        })
+    }
+
+    pub(super) fn end_accessor(
+        &self,
+        locals: &mut Locals,
+        alias: &str,
+        trace: Option<&mut plan::Trace>,
+    ) -> Result<Transition> {
+        let held = locals
+            .remove(alias)
+            .ok_or("typed release: missing accessor")?;
+        let LocalOrigin::Accessor(r) = held.origin else {
+            return Err("typed release requires an accessor".into());
+        };
+        let latest = held.value.ok_or("typed release: uninitialized accessor")?;
+        let parent = locals
+            .get(&r.parent)
+            .ok_or("typed release: missing parent")?;
+        let domain = self.declarations.model(&self.models, &parent.ty)?;
+        let fact = [
+            Term::Bound { index: 0 },
+            shift(&r.yielded, 0)?,
+            shift(&latest, 0)?,
+        ]
+        .into_iter()
+        .fold(shift(&r.predicate, 0)?, app);
+        let transition = Transition {
+            requirement: None,
+            binders: vec![
+                (control::Origin::CallFinal(r.parent.clone()), domain),
+                (control::Origin::CallGuarantee, fact),
+            ],
+        };
+        transition.update_places(locals)?;
+        if let Some(trace) = trace {
+            trace.bind(&r.parent);
+        }
+        Ok(transition)
+    }
+
     pub(super) fn check_call<const TRACE: bool>(
         &self,
         locals: &mut Locals,
@@ -107,7 +223,7 @@ impl Derivation<'_> {
         destination: &str,
         call: &crate::RVal,
         rest: &[&Stmt],
-        mut trace: Option<&mut plan::Trace>,
+        trace: Option<&mut plan::Trace>,
     ) -> Result<Term> {
         let ty = &locals
             .get(destination)
@@ -115,6 +231,18 @@ impl Derivation<'_> {
             .ty;
         let transition =
             self.call_transition(destination, ty, call, |o, _| self.value(locals, o))?;
+        transition.update_places(locals)?;
+        self.continue_call::<TRACE>(locals, inputs, transition, rest, trace)
+    }
+
+    pub(super) fn continue_call<const TRACE: bool>(
+        &self,
+        locals: &mut Locals,
+        inputs: &[Term],
+        transition: Transition,
+        rest: &[&Stmt],
+        mut trace: Option<&mut plan::Trace>,
+    ) -> Result<Term> {
         let call_start = if TRACE && transition.requirement.is_some() {
             let control = trace
                 .as_ref()
@@ -125,7 +253,6 @@ impl Derivation<'_> {
             None
         };
 
-        transition.update_places(locals)?;
         for (origin, domain) in &transition.binders {
             if let Some(trace) = trace.as_mut() {
                 trace.intro(domain.clone(), origin.clone());
