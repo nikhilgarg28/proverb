@@ -113,6 +113,17 @@ theorem validate_two {led : Ledger R} (h : Inv led) {l : Nat} {a b : R} {rest : 
   have : valid (join (join a b) (sum rest)) := by rw [assoc]; exact hv
   exact valid_part _ _ this
 
+/-- Two borrowed contributions can use the owned-pair validity lemma when
+their values differ. Erasing the first occurrence leaves the second. -/
+theorem validate_two_borrowed {led : Ledger R} (h : Inv led) {l : Nat} {a b : R}
+    (first : a ∈ led l) (second : b ∈ led l) (different : a ≠ b) :
+    valid (join a b) := by
+  classical
+  have second_after_first : b ∈ (led l).erase a :=
+    (List.mem_erase_of_ne different.symm).mpr second
+  have pair := (List.perm_cons_erase first).trans ((List.perm_cons_erase second_after_first).cons a)
+  exact validate_two h pair
+
 /-- A wrapper proves agreement when equal contributions imply equal
 snapshots and a valid join of the two contributions also implies agreement.
 Only unequal contributions require evidence of two separate tokens. -/

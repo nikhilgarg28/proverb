@@ -314,3 +314,13 @@ unavailable while later arguments are evaluated. The source execution
 test passes data and an owned permission together to the struct
 constructor helper. A source test also checks that reversing the order
 rejects reuse of the permission by a later argument.
+
+### 2026-12-06, generic borrowed validation model
+
+Lean now derives a valid join from two borrowed contributions of the
+same resource location when their values differ. The proof removes one
+occurrence from the ledger permutation and shows that the other remains.
+A singleton lifetime ledger demonstrates why the inequality premise
+matters: two shared aliases of its one live contribution cannot prove
+that joining the contribution with itself is valid. The source and Core
+compiler path for the generic primitive remains open.

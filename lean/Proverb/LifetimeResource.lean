@@ -43,6 +43,20 @@ theorem no_live_ended
     (pair : (ledger key).Perm (.live :: .ended :: rest)) : False :=
   Resource.validate_two valid pair rfl
 
+/-- One exclusive contribution supports two shared aliases. Its repeated
+value still cannot be validated as two contributions. -/
+theorem aliased_live_cannot_be_validated_twice :
+    ∃ ledger : Resource.Ledger Piece, Resource.Inv ledger ∧
+      Piece.live ∈ ledger 0 ∧
+      ¬ Resource.valid (combine .live .live) := by
+  let empty : Resource.Ledger Piece := fun _ => []
+  refine ⟨empty.set 0 [.live], ?_, ?_, ?_⟩
+  · apply Resource.inv_set (led := empty) Resource.inv_initial 0 [Piece.live]
+    change Piece.live ≠ .conflict
+    decide
+  · simp [empty, Resource.Ledger.set]
+  · exact fun invalid => invalid rfl
+
 /-- The token update rule cannot undo End while respecting every frame. -/
 theorem cannot_revive :
     ¬ ∀ frame, Resource.valid (combine .ended frame) →
