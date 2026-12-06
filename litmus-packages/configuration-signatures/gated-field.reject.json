@@ -1,0 +1,16 @@
+{
+  "question": "May configuration remove one field of a struct?",
+  "spec": [
+    "cfg.placement"
+  ],
+  "rfc": "0014",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "pub struct Stats {\n    count: u32,\n    #[cfg(debug_assertions)]\n    calls: u32,\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "configuration"
+  }
+}

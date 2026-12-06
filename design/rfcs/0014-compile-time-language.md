@@ -441,6 +441,56 @@ Three costs are in the implementation, not the language:
 - The import index is built in rounds on one thread; without globs it can
   be resolved per module (`issues/import-index-without-rounds.md`).
 
+### 3. Configuration
+
+`#[cfg]` may remove almost any form, and inactive code is never checked
+(`cfg.selection`). Today a change of configuration is a cold build: on a
+4,000-function package with no `cfg` at all, switching from dev to release
+recomputes every typed body and core check, because the configuration is in
+every key. The common case is the edit loop of build and test: test code is
+gated item by item and is a small part of the package, yet a test build
+shares nothing with the build before it.
+
+#### C0: key items by their selected text (implementation)
+
+An item's key is the hash of its text after selection, with the lookups it
+consulted and the target facts it reads (RFC 0013, W2), not the whole
+configuration. Two configurations that leave an item unchanged then share
+its typed body, core check and proofs. This needs no language change and
+gives most of the reuse between build and test
+(`issues/configuration-in-every-key.md`).
+
+#### C1′: nothing in a signature is gated
+
+`cfg` may gate modules, items, impl members, statements and expressions,
+but nothing inside a declaration's signature: not a parameter, generic
+parameter, bound, contract clause, field, variant or trait member. An item
+that exists has the signature written; configuration only decides whether
+it exists.
+
+```
+#[cfg(unix)]    pub fn page() -> usize { 4096 }      // accepted: two items
+#[cfg(not(unix))] pub fn page() -> u32 { 4096 }
+
+pub fn f(x: u32, #[cfg(debug_assertions)] trace: bool) -> u32 { x } // rejected
+```
+
+Under C0 alone, a gated field or parameter makes the signature differ
+between configurations, and every item that depends on it differs with it.
+C1′ confines what configuration can change to whether items exist, which
+the lookup keys already record. A per-configuration field becomes a field
+of a gated type alias or two gated structs; a per-configuration parameter,
+two gated functions.
+
+#### C2: one public surface (deferred)
+
+A stronger rule would make a module's public items and their signatures the
+same in every configuration, with a body per target, as
+`design/compile-time.md` sketches. It would share signatures and every
+dependent's checks across targets and features, but it forbids
+feature-gated public API and needs a mechanism for per-target bodies. For
+build and test it adds nothing over C1′. Deferred, possibly for good.
+
 ## Rules
 
 | Rule | Examples |
@@ -448,6 +498,7 @@ Three costs are in the implementation, not the language:
 | `logic.hole` | `litmus-packages/proof-search/relevant-chain.accept.json`, `litmus-packages/proof-search/unreachable-sees-every-fact.accept.json`, `litmus-packages/proof-search/unrelated-contradiction.reject.json` |
 | `logic.hole.linear` | `litmus-packages/proof-search/relevant-chain.accept.json`, `litmus-packages/proof-search/unreachable-sees-every-fact.accept.json`, `litmus-packages/proof-search/three-distinct-bits.accept.json`, `litmus-packages/proof-search/large-constants.accept.json`, `litmus-packages/proof-search/unrelated-contradiction.reject.json`, `litmus-packages/proof-search/two-distinct-bits.reject.json` |
 | `logic.hole.narrow` | `litmus-packages/proof-search/law-by-name.accept.json`, `litmus-packages/proof-search/law-by-hole.reject.json` |
+| `cfg.placement` | `litmus-packages/configuration-signatures/whole-items.accept.json`, `litmus-packages/configuration-signatures/gated-parameter.reject.json`, `litmus-packages/configuration-signatures/gated-field.reject.json` |
 
 With the compiler at `1bbdbd7`, `relevant-chain` and `law-by-name` are
 accepted as expected; `unrelated-contradiction` and `law-by-hole` are
@@ -516,7 +567,7 @@ is rejected as expected. `unreachable(_)` is not yet translated.
 ## Unresolved questions
 
 The decisions are in `issues/compile-time-language.md`. In discussion the
-owner agreed with H1 to H9 and G1 as written, and dropped cited facts. What
+owner agreed with H1 to H9, G1 and C1′ as written, deferred C2, and dropped cited facts. What
 remains open:
 
 - **H5:** the budget's number, set by measurement.

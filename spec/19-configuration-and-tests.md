@@ -38,13 +38,15 @@ its permitted values come from that package's feature declarations, not cfg.valu
 
 r[cfg.placement]
 Cfg gates a complete syntactic form at a supported attribute position: modules
-and items, parameters, fields and variants, trait and impl members, statements,
-and expression positions including list elements and the corresponding struct
-field, pattern field and match-arm positions. Removing a list element removes
-its separator. The selected source must form a valid program in that position.
-There is no arbitrary token substitution and no cfg on an individual needs/gives
-clause. A function's complete selected signature and contract are checked
-together. A gated module gates its descendants.
+and items, impl members, statements, and expression positions including list
+elements and the corresponding pattern field and match-arm positions. Removing
+a list element removes its separator. The selected source must form a valid
+program in that position. There is no arbitrary token substitution. Nothing
+inside a declaration's signature is gated: not a parameter, generic parameter,
+bound, needs/gives clause, field, variant or trait member. An item that is
+present has the signature written; configuration only decides whether it is
+present. A gated module gates its descendants. This is a proposed revision
+under RFC 0014.
 
 r[cfg.helpers]
 The fixed built-in cfg!(predicate) produces the Boolean literal selected by

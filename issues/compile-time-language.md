@@ -33,6 +33,13 @@ are added as each idea is discussed.
 |---|---|---|
 | G1: glob imports | Remove `use path::*`, for modules and enum variants; imports and re-exports are named | Keep: resolution 4 to 20 times named imports on the spike, rounds over the whole package, and each unqualified use depending on its absence from every globbed module |
 
+### Configuration
+
+| Decision | Recommendation | Alternative / consequence |
+|---|---|---|
+| C1′: gating in signatures | Nothing inside a signature is gated; configuration decides only whether an item exists | Keep: a signature differs per configuration and so does everything that depends on it |
+| C2: one public surface | Deferred | Shares signatures across targets and features; forbids feature-gated public API |
+
 Cited facts (`prove!(goal) by linear(h1, h2)`) and names for anonymous
 facts are not part of this RFC.
 
@@ -65,3 +72,9 @@ The owner asked for the implementation findings to be filed and chose not
 to take up always-binding pattern names now
 ([pattern-names-always-bind](pattern-names-always-bind.md)). The owner
 chose G1: glob imports are removed, enum-variant globs included.
+
+### 2026-12-06, configuration
+
+Section 3 added. The owner chose C1′ and deferred C2, possibly for good.
+Keying items by their selected text (C0) is filed as
+[configuration-in-every-key](configuration-in-every-key.md).

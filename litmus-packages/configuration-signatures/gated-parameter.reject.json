@@ -1,0 +1,16 @@
+{
+  "question": "May configuration remove one parameter of a function?",
+  "spec": [
+    "cfg.placement"
+  ],
+  "rfc": "0014",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "pub fn f(x: u32, #[cfg(debug_assertions)] trace: bool) -> u32 { x }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "configuration"
+  }
+}

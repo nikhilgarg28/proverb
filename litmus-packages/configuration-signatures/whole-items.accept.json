@@ -1,0 +1,12 @@
+{
+  "question": "May configuration choose between two whole items with different signatures, and gate a statement?",
+  "spec": [
+    "cfg.placement"
+  ],
+  "rfc": "0014",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "#[cfg(unix)]\npub fn page() -> usize { 4096 }\n\n#[cfg(not(unix))]\npub fn page() -> u32 { 4096 }\n\npub fn f(x: u32) -> u32 {\n    #[cfg(debug_assertions)]\n    let x = x + 1;\n    x\n}\n"
+  }
+}
