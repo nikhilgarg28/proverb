@@ -37,6 +37,7 @@ pub struct TargetCache {
     lowered_directory: PathBuf,
     native_directory: PathBuf,
     native_context: Digest,
+    linker_directory: PathBuf,
     module_ids: Vec<Digest>,
     source: Mutex<BTreeMap<ArchiveKey, ArchiveCell>>,
 }
@@ -104,8 +105,8 @@ pub fn parse(root: &Path, source: &str) -> (Parsed, bool) {
 }
 
 impl TargetCache {
-    pub fn linked_modules(&self) -> PathBuf {
-        self.directory.join("linked-modules")
+    pub fn linked_modules(&self) -> &Path {
+        &self.linker_directory
     }
 
     /// The standalone linker publishes the audited generation before returning.
@@ -194,6 +195,12 @@ impl TargetCache {
         );
         let (native_directory, native_context) =
             namespace("native-v1", option_env!("PROVERB_NATIVE_REVISION"), &hash);
+        // The linker validates the object digests and its own revision. Keep
+        // predecessor images available across driver and dependency changes.
+        let linker_directory = resolution
+            .cache_root
+            .join("linked-v1")
+            .join(archives.finalize().to_hex().as_str());
         hash.update(&tool);
         if let Some(revision) = proverb_core::check_memo::CACHE_REVISION {
             checker.update(revision.as_bytes());
@@ -223,6 +230,7 @@ impl TargetCache {
             lowered_directory,
             native_directory,
             native_context,
+            linker_directory,
             frontend_context,
             module_ids: Vec::new(),
             source: Mutex::default(),
@@ -855,6 +863,7 @@ mod source_archive_tests {
             lowered_directory: root.join(lowered),
             native_directory: root.join("native"),
             native_context: [4; 32],
+            linker_directory: root.join("linked"),
             module_ids: Vec::new(),
             source: Mutex::default(),
         }

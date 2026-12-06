@@ -3,6 +3,7 @@ import json
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import struct
 import signal
@@ -90,6 +91,14 @@ _start:
     assert b"reused 2 of 2" in run(*warm, capture_output=True).stderr
     exact = [arg for arg in warm if arg != "--audit"]
     assert b"reused audited executable" in run(*exact, capture_output=True).stderr
+    other_linker = work / "other-linker"
+    shutil.copy2(linker, other_linker)
+    with other_linker.open("ab") as file:
+        file.write(b"\nlinker revision fixture\n")
+    replaced = run(other_linker, *exact[1:], capture_output=True)
+    assert b"reused audited executable" not in replaced.stderr, replaced.stderr
+    assert b"reused 0 of 2 objects" in replaced.stderr, replaced.stderr
+    assert image.read_bytes() == expected
     damaged = bytearray(expected)
     damaged[-1] ^= 1
     image.write_bytes(damaged)
@@ -319,6 +328,8 @@ def insert_dependency(compiler, linker, work):
     # Retained cache namespaces also contain earlier objects. Requiring exactly
     # the prior set detects any renamed copy in the newly generated objects.
     assert build(True) == prior
+    cache, = root.glob("target/proverb-cache/linked-v1/*")
+    assert len(list(cache.glob("generation-*"))) == 2
 
 
 def compiler_import_index(compiler, linker, work):
@@ -411,6 +422,13 @@ def compiler_import_index(compiler, linker, work):
     driver_base = root / "driver-base"
     driver_base.write_bytes(destination.read_bytes())
     (root / "src/sibling.prvb").write_text(stable + "pub fn value() -> u32 { 29u32 }")
+    # A second driver inode has a different local tool identity. It still
+    # finds the predecessor's section index for the same target graph.
+    copied_driver = root / "other-proverb"
+    shutil.copy2(compiler, copied_driver)
+    with copied_driver.open("ab") as file:
+        file.write(b"\ndriver revision fixture\n")
+    driver[0] = copied_driver
     run(*driver, env=env)
     event = next(s for s in json.loads(metrics.read_text())["stages"] if s["stage"] == "dev-link")
     assert event["linker"] == "proverb" and event["delta_objects_sent"] == 1, event
@@ -418,7 +436,7 @@ def compiler_import_index(compiler, linker, work):
     assert subprocess.run([destination]).returncode == 29
     new_objects = set(root.glob("target/proverb-cache/native-v1/*/module-objects/*.o")) - set(objects)
     changed, = new_objects
-    driver_cache, = root.glob("target/proverb-cache/v1/*/linked-modules")
+    driver_cache, = root.glob("target/proverb-cache/linked-v1/*")
     direct = root / "driver-direct"
     run(linker, "--proverb-main", "--audit", "--cache-dir", driver_cache, "--previous", driver_base,
         "-o", direct, importer, changed)
@@ -828,9 +846,9 @@ def compiler_test_abort(compiler, linker, work):
             finished = [row for line in focused.stdout.splitlines()
                         if (row := json.loads(line))["event"] == "finished"]
             assert [row["name"] for row in finished] == ["b_runs_after_failure"]
-            cache, = root.glob("target/proverb-cache/v1/*/linked-modules")
+            cache, = root.glob("target/proverb-cache/linked-v1/*")
             executable, = cache.glob("generation-*")
-            assert not list(cache.parent.glob("test-artifacts/*"))
+            assert not list(root.glob("target/proverb-cache/v1/*/test-artifacts/*"))
             executable.write_bytes(b"damaged native runner")
             rebuilt = run_tests()
             assert rebuilt.returncode == 1, (rebuilt.stdout, rebuilt.stderr)

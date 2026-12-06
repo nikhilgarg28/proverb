@@ -35,6 +35,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Retain versioned local runtime and source-overlay core-check receipts. Reuse historical receipts on undo, and validate them against current definitions through the ordinary checker.
 - [x] Capture real compiler archive snapshots and compare five small-entry storage candidates on Linux. Add a three-OS CI replay of identical trace bytes. The five-backend replay passed on Linux, macOS and Windows.
 - [x] Retain audited executable generations by content and restore exact past requests across distinct placement histories. Test cache damage and public-output mutation.
+- [x] Keep link generations across driver replacement and dependency insertion. Verify section deltas still reference the previous executable and that replacing the linker misses its audited receipts.
 - [x] Trim private ELF generation images off the build path against a logical byte budget, preserve explicit pins and verify evicted requests rebuild exactly.
 - [x] Keep four published revisions per module item in the packed source and native-function caches. Merge concurrent publishers and test separate edits, eviction and same-revision replacement.
 - [x] Store native test runners in the linker generation cache and trim their historical images through the same byte budget. Exercise corrupt images, eviction, rebuild and stale link-receipt collection.

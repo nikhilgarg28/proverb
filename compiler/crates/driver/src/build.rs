@@ -138,7 +138,7 @@ pub(crate) fn try_dev_link(
     };
     let sections = generation
         .zip(cache)
-        .and_then(|(base, c)| crate::link_delta::SectionIndex::load(&c.linked_modules(), &base));
+        .and_then(|(base, c)| crate::link_delta::SectionIndex::load(c.linked_modules(), &base));
     let result = inputs.execute(&mut command, generation, sections.as_ref());
     let reused_bytes = result.as_ref().map_or(0, |(_, n)| *n);
     let result = result.map(|(output, _)| output);

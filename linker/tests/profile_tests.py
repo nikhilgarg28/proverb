@@ -33,10 +33,10 @@ def sample(proverb, manifest, selection=()):
         outcome = "native"
     else:
         outcome = "system path"
-    cache = manifest.parent / "target/proverb-cache/v1"
+    cache = manifest.parent / "target/proverb-cache"
     storage = {
-        "linker_images": sum(path.stat().st_size for path in cache.glob("*/linked-modules/generation-*")),
-        "driver_test_artifacts": sum(path.stat().st_size for path in cache.glob("*/test-artifacts/*")),
+        "linker_images": sum(path.stat().st_size for path in cache.glob("linked-v1/*/generation-*")),
+        "driver_test_artifacts": sum(path.stat().st_size for path in cache.glob("v1/*/test-artifacts/*")),
     }
     return stages, outcome, storage
 
