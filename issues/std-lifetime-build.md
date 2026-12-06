@@ -341,3 +341,14 @@ Explicit and implicit backedges preserve the live permission bindings at
 loop entry. Breaks agree with one another and, in a `while`, with the
 exit from a false condition. A return checks the function contract inside
 the loop without changing the permissions on its surviving paths.
+
+### 2026-12-06, owned permissions through matches
+
+Enum, Boolean and scalar matches keep the entry ownership separate from
+each arm. Guard evaluation precedes the split between an arm and the
+next candidate, so its effects are visible on both paths. Only
+continuing arms agree at the join. The existing guarded-place path also
+requires agreement between the paths of its separate inspection
+dispatch. This work still transfers the existing sealed `Alive`
+permission. The generic token primitives and permission-bearing
+logical aggregates still need compiler support.

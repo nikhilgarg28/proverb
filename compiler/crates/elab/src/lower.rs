@@ -4212,6 +4212,7 @@ impl<'a> Lw<'a> {
                 if (self.proof_root.is_some() || self.tracks_permissions)
                     && first_expr(e).is_some_and(|n| {
                         matches!(n.kind(), K::Block | K::IfExpr | K::ParenExpr)
+                            || (self.tracks_permissions && n.kind() == K::MatchExpr)
                     }) =>
             {
                 self.return_expr(first_expr(e).unwrap())
@@ -5316,6 +5317,7 @@ impl<'a> Lw<'a> {
         self.settle();
         let opened = self.opened.clone();
         let mut open_after: Vec<Opened> = Vec::new();
+        let mut permissions = self.permission_arms();
         for arm in e.children().filter(|c| c.kind() == K::MatchArm) {
             // An earlier unguarded wildcard wins for every remaining variant.
             if rest.is_some() {
@@ -5407,6 +5409,9 @@ impl<'a> Lw<'a> {
             let stmt = self.end_branch(ended);
             let state = std::mem::replace(&mut self.deferred, before.clone());
             let open = std::mem::replace(&mut self.opened, opened.clone());
+            if let Some(permissions) = &mut permissions {
+                permissions.record(self, ended, body.span())?;
+            }
             if !ended {
                 after.push(state);
                 open_after.push(open);
@@ -5439,6 +5444,9 @@ impl<'a> Lw<'a> {
                 let stmt = self.end_branch(ended);
                 let state = std::mem::replace(&mut self.deferred, before.clone());
                 let open = std::mem::replace(&mut self.opened, opened.clone());
+                if let Some(permissions) = &mut permissions {
+                    permissions.record(self, ended, body.span())?;
+                }
                 if !ended {
                     after.push(state);
                     open_after.push(open);
@@ -5453,6 +5461,9 @@ impl<'a> Lw<'a> {
         let continuing = !after.is_empty();
         self.deferred = meet(after).unwrap_or(before);
         self.opened = self.agree(last_token(e), open_after)?.unwrap_or(opened);
+        if let Some(permissions) = permissions {
+            permissions.finish(self);
+        }
         // in the order the enum declares its variants
         arms.sort_by_key(|a| adt.variants.iter().position(|v| v.name == a.variant));
         self.emit_enum_match(

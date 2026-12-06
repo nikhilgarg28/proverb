@@ -198,12 +198,16 @@ impl<'a> Lw<'a> {
         }
         let body =
             first_expr(arm).ok_or_else(|| ny(arm.span(), "expected a body", "this match arm"))?;
+        let permissions = self.permission_context();
         self.open();
         self.bind_alias(pattern, scrutinee)?;
         let (result, ended) = self.match_result(body, dst, returning)?;
         self.emit(result);
         if !ended {
             self.release(self.scopes.len(), last_token(arm), true)?;
+            if let Some(permissions) = &permissions {
+                self.check_scope_permissions(permissions, body.span())?;
+            }
         }
         let block = self.end_branch(ended);
         self.emit(block);
@@ -367,11 +371,20 @@ impl<'a> Lw<'a> {
         };
         let before = self.deferred.clone();
         let opened = self.opened.clone();
+        let permissions = self.permission_context();
         let (yes, yes_ended) = self.candidates_with_exit(yes, dst.clone(), exit, expr.span())?;
         let yes_state = std::mem::replace(&mut self.deferred, before);
         let yes_open = std::mem::replace(&mut self.opened, opened);
+        let yes_permissions = self.replace_permission_context(permissions);
         let (no, no_ended) = self.candidates_with_exit(no, dst, exit, expr.span())?;
-        self.join_match_paths(yes_state, yes_open, yes_ended, no_ended, expr.span())?;
+        self.join_match_paths(
+            yes_state,
+            yes_open,
+            yes_permissions,
+            yes_ended,
+            no_ended,
+            expr.span(),
+        )?;
         if !names.is_empty() {
             self.proof_event(
                 ProofEvent::MatchNames(PatternNames::Cases(names)),
@@ -520,11 +533,20 @@ impl<'a> Lw<'a> {
         ));
         let before = self.deferred.clone();
         let opened = self.opened.clone();
+        let permissions = self.permission_context();
         let (yes, yes_ended) = self.candidates_with_exit(&case.branch, dst.clone(), exit, at)?;
         let yes_state = std::mem::replace(&mut self.deferred, before);
         let yes_open = std::mem::replace(&mut self.opened, opened);
+        let yes_permissions = self.replace_permission_context(permissions);
         let (no, no_ended) = self.scalar_cases(saved, rest, fallback, dst, exit, at)?;
-        self.join_match_paths(yes_state, yes_open, yes_ended, no_ended, at)?;
+        self.join_match_paths(
+            yes_state,
+            yes_open,
+            yes_permissions,
+            yes_ended,
+            no_ended,
+            at,
+        )?;
         let ended = yes_ended && no_ended;
         if !case.proof_names.is_empty() {
             self.proof_event(
@@ -567,6 +589,7 @@ impl<'a> Lw<'a> {
             }
             return Err(ny(at, "no fallback arm", "a non-exhaustive match"));
         };
+        let entry_permissions = self.permission_context();
         self.open();
         self.restore_guard_copies(arm.body)?;
         let borrowed = if let Some(binding) = self.borrowed_arms.get(&arm.body.index()).cloned() {
@@ -634,6 +657,7 @@ impl<'a> Lw<'a> {
             self.settle();
             let before = self.deferred.clone();
             let opened = self.opened.clone();
+            let permissions = self.permission_context();
             let (mut yes, yes_ended) = self.match_result(arm.body, dst.clone(), returning)?;
             if let Some(index) = borrowed
                 && !yes_ended
@@ -645,6 +669,7 @@ impl<'a> Lw<'a> {
             }
             let yes_state = std::mem::replace(&mut self.deferred, before);
             let yes_open = std::mem::replace(&mut self.opened, opened);
+            let yes_permissions = self.replace_permission_context(permissions);
             let (no, no_ended) = if let Some(index) = borrowed {
                 self.open();
                 self.release_arm_borrow(index, guard.span())?;
@@ -655,7 +680,14 @@ impl<'a> Lw<'a> {
             } else {
                 self.candidates_with_exit(rest, dst, exit, at)?
             };
-            self.join_match_paths(yes_state, yes_open, yes_ended, no_ended, at)?;
+            self.join_match_paths(
+                yes_state,
+                yes_open,
+                yes_permissions,
+                yes_ended,
+                no_ended,
+                at,
+            )?;
             self.emit_conditional(test, yes, no, !yes_ended || !no_ended, guard.span())?;
             yes_ended && no_ended
         } else {
@@ -668,6 +700,9 @@ impl<'a> Lw<'a> {
             }
             ended
         };
+        if !ended && let Some(permissions) = &entry_permissions {
+            self.check_scope_permissions(permissions, arm.body.span())?;
+        }
         Ok((self.end_branch(ended), ended))
     }
 
@@ -699,10 +734,14 @@ impl<'a> Lw<'a> {
         &mut self,
         yes_state: HashMap<u32, Given>,
         yes_open: Opened,
+        yes_permissions: Option<Vec<Param>>,
         yes_ended: bool,
         no_ended: bool,
         at: Span,
     ) -> R<()> {
+        if let Some(permissions) = yes_permissions {
+            self.join_permissions(permissions, yes_ended, no_ended, at)?;
+        }
         if !yes_ended {
             if no_ended {
                 self.deferred = yes_state;
