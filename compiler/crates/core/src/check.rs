@@ -2195,7 +2195,12 @@ impl<'a, 'p> Cx<'a, 'p> {
         if self.sig.ret_mode != Mode::Shr {
             return Err("a shared accessor result is required".into());
         }
-        if !matches!(place, IPlace::Loc(x) | IPlace::Field(x, _) if self.param_mode(x) == Some(Mode::Shr))
+        if self
+            .lists
+            .local_root(place)
+            .and_then(|name| self.param_mode(name))
+            != Some(Mode::Shr)
+            || matches!(place, IPlace::Part(id) if self.lists.part(id).hi.is_some())
         {
             return Err("the returned place must be rooted in a shared parameter".into());
         }

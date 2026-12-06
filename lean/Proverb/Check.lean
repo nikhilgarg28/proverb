@@ -1000,7 +1000,7 @@ def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk 
 private def checkReturnedPlace (env : Env) (s : Sym) (p : Place) (gives : List String) :
     Chk Unit := do
   unless env.fn.retMode == .shr do err "a shared accessor result is required"
-  unless (match p with | .loc _ | .field .. => true | _ => false) && env.paramMode p.root == some .shr do
+  unless (match p with | .loc _ | .field .. | .elem (.loc _) _ => true | _ => false) && env.paramMode p.root == some .shr do
     err "the returned place must be rooted in a shared parameter"
   unless s.holds.isEmpty do err "passing an outstanding hold is not yet supported"
   let ty ← placeTy env.prog s p

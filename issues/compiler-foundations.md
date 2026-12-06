@@ -758,3 +758,24 @@ backends return the selected address. The source fixture reads non-Copy
 fields without moving them. First-class same-key Ref projection, generic
 and exclusive accessor bodies, typed accessor contracts, and returning
 through arbitrary nested paths remain open.
+
+A concrete shared accessor can return an element of an array or slice
+parameter. The selector can use a literal index or a usize parameter.
+Core checks the bound at the return against the actual extent, and checks
+the accessor's requirement at the call. A later assignment to the caller's
+index leaves the returned address unchanged. A slice with a nonzero
+offset yields the element of that slice. A shorter slice rejects a call
+whose index would still fit the backing array.
+
+In the Lean Project model, a selector's actual return address now determines
+the path relative to the input Ref. Both branches of a checked accessor
+are exercised after its frame has returned. The input can itself designate
+a subplace. Another subplace of the same allocation with identical contents
+cannot substitute for it. Lean proves that an address from any witnessed
+selection recovers the same path and capture, and that a successful result
+preserves readability under the input key. The interpreter retains each
+slice extent on a returned address. A write through a nested slice applies
+its offsets to the backing array. For an in-bounds element return, Lean proves
+that the interpreter address recovers the exact parameter and relative index.
+Source admission and erasure of a first-class same-key Ref projection remain
+open.

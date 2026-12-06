@@ -1,0 +1,9 @@
+fn at(values: &[u32], index: usize) -> &u32
+    needs(@(index < values.len()))
+{ values[index] }
+
+fn main() -> u32 {
+    let values = [99u32, 7u32, 42u32];
+    let element = &at(&values[1usize..3usize], 1usize);
+    element
+}

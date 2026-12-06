@@ -161,6 +161,7 @@ def readCell (st : MState) (addr : StorageAddress) : Run Val := do
   let v ← readAddress st addr
   if v.isEmpty then stuck s!"read of an empty cell at {repr addr}" else pure v
 
+mutual
 /-- Change just the addressed cell, rebuilding its enclosing structured values. -/
 def modifyAddress (st : MState) : StorageAddress → (Val → Run Val) → Run MState
   | .root _ (.stat _), _ => stuck "a write to a static"
@@ -177,11 +178,22 @@ def modifyAddress (st : MState) : StorageAddress → (Val → Run Val) → Run M
         pure (.struct (fs.map fun (g,w) => if g == f then (g,v) else (g,w)))
       else pure (.struct (fs ++ [(f,v)]))
     | _ => stuck "field of a value that is not a struct"
-  | .elem parent i, edit => modifyAddress st parent fun old => do
+  | .elem parent i, edit => modifyElement st parent i edit
+  | .range .., _ => stuck "a write to a range as a whole"
+termination_by address _ => (sizeOf address, 0)
+
+/-- Keep slice ancestry on an address. Translate a slice-relative index
+only when applying the write to the backing array. -/
+private def modifyElement (st : MState) (parent : StorageAddress) (i : Nat)
+    (edit : Val → Run Val) : Run MState := match parent with
+  | .range base lo hi =>
+    if i < hi - lo then modifyElement st base (lo + i) edit else stuck "an index outside the slice"
+  | p => modifyAddress st p fun old => do
     let .arr vs := old | stuck "an element of a value that is not an array"
     let some current := vs[i]? | stuck s!"an index outside the array: {i} of {vs.length}"
     pure (.arr (vs.set i (← edit current)))
-  | .range .., _ => stuck "a write to a range as a whole"
+termination_by (sizeOf parent, 1)
+end
 
 def ixNat (st : MState) (fi : Nat) : Ix → Run Nat
   | .lit n => pure n
@@ -196,15 +208,15 @@ def addressOf (st : MState) (fi : Nat) : Place → Run StorageAddress
   | .elem r idx => do
     let i ← ixNat st fi idx
     match ← rootAddress st fi r with
-    | .range base lo hi =>
-      if i < hi-lo then pure (.elem base (lo+i)) else stuck "an index outside the slice"
+    | parent@(.range _ lo hi) =>
+      if i < hi-lo then pure (.elem parent i) else stuck "an index outside the slice"
     | base => pure (.elem base i)
   | .range r low high => do
     let lo ← ixNat st fi low
     let hi ← ixNat st fi high
     match ← rootAddress st fi r with
-    | .range base start stop =>
-      if lo ≤ hi && hi ≤ stop-start then pure (.range base (start+lo) (start+hi))
+    | parent@(.range _ start stop) =>
+      if lo ≤ hi && hi ≤ stop-start then pure (.range parent lo hi)
       else stuck "a range outside the slice"
     | base =>
       let .arr vs ← readAddress st base | stuck "a range of a value that is not an array"

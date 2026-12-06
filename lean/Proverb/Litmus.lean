@@ -557,7 +557,24 @@ private def selectorProgram (selector : FnDecl) : Program := {
     .holdCall "held" "select" [.shr (.loc "p"), .val (.bool false)] [] [],
     letv "value" u32 (.use (cp "held")), .release "held", .ret (mv "value") [] ]] }
 
+private def elementSelector (bound : Nat) : FnDecl := {
+  name := "select", params := [⟨"values", .shr, .array u32 2⟩, ⟨"i", .val, u32⟩],
+  retMode := .shr, ret := u32, needsP := [Term.mk2 "lt" (.var "i") (.nat bound)],
+  body := some (.returnPlace (.elem (.loc "values") (.loc "i")) []) }
+
+private def elementSelectorProgram (index bound : Nat) : Program := {
+  fns := [elementSelector bound, mainFn u32 [
+    letv "values" (.array u32 2) (.array [.nat 7, .nat 42]),
+    .holdCall "element" "select" [.shr (.loc "values"), .val (.nat index)] [] [],
+    letv "read" u32 (.use (cp "element")), .release "element", .ret (mv "read") [] ]] }
+
 private def selectorTests : List Test := [
+  {name := "a shared accessor returns a bounded element", rule := "core.check.accessor-def",
+   accept := true, run := some (.returned "42"), prog := elementSelectorProgram 1 2},
+  {name := "an accessor element requires its own upper bound", rule := "core.check.accessor-def",
+   accept := false, prog := elementSelectorProgram 1 3},
+  {name := "the caller must establish the element accessor bound", rule := "core.check.call",
+   accept := false, prog := elementSelectorProgram 2 2},
   {name := "a shared accessor returns the selected field address", rule := "core.check.accessor-def",
    accept := true, run := some (.returned "42"), prog := selectorProgram sharedSelector},
   {name := "a shared accessor cannot return its by-value argument", rule := "core.check.accessor-def",
