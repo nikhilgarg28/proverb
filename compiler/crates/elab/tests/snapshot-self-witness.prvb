@@ -22,7 +22,7 @@ impl View for usize {
     logic fn image(s: Snap<Self>) -> Out { s }
 }
 
-fn main() -> u32 {
+fn main() -> (r: u32) gives(@(r === 42)) {
     let byte = 255u8;
     let signed = -128i8;
     let word = 42usize;
