@@ -135,6 +135,7 @@ jobs:
     needs: reproducible-linux-c
     runs-on: macos-15
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: proverb-macho-image
@@ -146,6 +147,8 @@ jobs:
           status=0
           image/proverb-macho || status=$?
           test "$status" = 42
+      - name: Unwind the running Mach-O fixture through LLDB
+        run: xcrun lldb --batch -o 'command script import linker/tests/macho_backtrace.py' -o check_proverb_frames image/proverb-macho
 
   execute-pe-image:
     needs: reproducible-linux-c
