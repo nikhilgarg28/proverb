@@ -9,7 +9,6 @@ use proverb_syntax::{Parsed, parse_module};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -155,24 +154,51 @@ impl TargetCache {
         }
     }
 
-    pub fn read_keyed<T: DeserializeOwned>(&self, name: &str, key: Digest) -> Option<T> {
-        let mut file = File::open(self.directory.join(name)).ok()?;
-        let mut stored = [0; 32];
-        file.read_exact(&mut stored).ok()?;
-        if stored != key {
-            return None;
-        }
-        let mut wire = Vec::with_capacity(usize::try_from(file.metadata().ok()?.len()).ok()?);
-        wire.extend_from_slice(&stored);
-        file.read_to_end(&mut wire).ok()?;
-        let verified = verify(wire)?;
-        serde_json::from_slice(verified.get(key.len()..)?).ok()
+    fn state_key(&self, stage: &str, input: Digest) -> Digest {
+        let mut hash = blake3::Hasher::new_keyed(&self.context);
+        hash.update(&input);
+        hash.update(stage.as_bytes());
+        *hash.finalize().as_bytes()
     }
 
-    pub fn write_keyed(&self, name: &str, key: Digest, value: &impl Serialize) {
-        let mut wire = key.to_vec();
-        if serde_json::to_writer(&mut wire, value).is_ok() {
-            write(&self.directory.join(name), &wire);
+    fn input_record(&self, stage: &str, key: Digest) -> PathBuf {
+        self.directory
+            .join("states")
+            .join(stage)
+            .join(blake3::Hash::from(key).to_hex().as_str())
+    }
+
+    fn blob(&self, digest: &blake3::Hash) -> PathBuf {
+        self.directory.join("blobs").join(digest.to_hex().as_str())
+    }
+
+    pub fn read_keyed<T: DeserializeOwned>(&self, stage: &str, key: Digest) -> Option<T> {
+        let key = self.state_key(stage, key);
+        let record = read(&self.input_record(stage, key))?;
+        let (input, content) = record.split_at_checked(32)?;
+        if input != key {
+            return None;
+        }
+        let digest = blake3::Hash::from_bytes(content.try_into().ok()?);
+        let bytes = fs::read(self.blob(&digest)).ok()?;
+        if blake3::hash(&bytes) != digest {
+            return None;
+        }
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    pub fn write_keyed(&self, stage: &str, key: Digest, value: &impl Serialize) {
+        let Ok(bytes) = serde_json::to_vec(value) else {
+            return;
+        };
+        let digest = blake3::hash(&bytes);
+        let path = self.blob(&digest);
+        if publish_blob(&path, &bytes) {
+            let key = self.state_key(stage, key);
+            let mut record = [0; 64];
+            record[..32].copy_from_slice(&key);
+            record[32..].copy_from_slice(digest.as_bytes());
+            write(&self.input_record(stage, key), &record);
         }
     }
 
@@ -205,13 +231,9 @@ impl TargetCache {
     pub fn store_module(&self, key: blake3::Hash, bytes: &[u8]) -> Option<PathBuf> {
         let digest = blake3::hash(bytes);
         let path = self.raw_module(&digest);
-        let scratch = Scratch::new(&path).ok()?;
-        let published = scratch
-            .write("object", bytes)
-            .ok()
-            .and_then(|tmp| fs::rename(tmp, &path).ok());
-        let _ = fs::remove_dir_all(scratch.path);
-        published?;
+        if !publish_blob(&path, bytes) {
+            return None;
+        }
         write(
             &self
                 .directory
@@ -423,6 +445,24 @@ impl SourceArchive {
             pending: BTreeMap::new(),
         })
     }
+}
+
+// Publish complete bytes before their input receipt. Concurrent publishers of
+// the same content may race; every successful rename installs identical bytes.
+fn publish_blob(path: &Path, bytes: &[u8]) -> bool {
+    if fs::read(path).is_ok_and(|old| old == bytes) {
+        return true;
+    }
+    let Ok(scratch) = Scratch::new(path) else {
+        return false;
+    };
+    let published = scratch
+        .write("blob", bytes)
+        .ok()
+        .and_then(|tmp| fs::rename(tmp, path).ok())
+        .is_some();
+    let _ = fs::remove_dir_all(scratch.path);
+    published
 }
 
 /// The checksum also rejects partial writes and corrupt artifacts on disk.

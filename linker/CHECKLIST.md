@@ -16,9 +16,10 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [ ] W1: share stable crate/module/item identities across types, elaboration, core and native caches, with insertion and anonymous-item tests.
 - [ ] W2: record positive and negative queries, trait/impl selection, embedded lowerings, opened proof definitions, referenced core declarations and external ABI dependencies.
 - [ ] W11a: version each stage by its implementing crates, schema, toolchain and dependencies. Change one implementing crate and verify only that stage and affected consumers miss.
+- [x] Retain whole-frontend outputs across input revisions in a local hash-addressed blob store. Verify A → B → A → B frontend hits and recovery from a damaged blob.
 - [ ] W11: benchmark small-entry backends, move stage artifacts and linker generations into an immutable store, and retain multiple input-key revisions. Exercise edit/undo and branch switches, namespace deletion, pinned generations, off-path size-budget trimming and local-only proof receipts.
 - [ ] W12: canonicalize resolved binders and references, retain semantically relevant names, transfer identities for unambiguous exact-content renames/moves, and expose hidden identity symbols alongside readable names. Test ambiguity, changed bodies, private and external names and module moves.
-- [ ] W10 extension: measure undo, branches, renames and moves alongside store size and recomputation counts in the benchmark history.
+- [x] W10 extension: measure undo, branches, renames and moves alongside store size and recomputation counts in the benchmark history.
 - [ ] W4/W5: derive downstream revisions without rebuilding, decode on demand, use per-module binary archives, and erase and prepare per item. Measure the 1.25× single-body/no-edit target.
 - [x] W6: expose codegen verification, retain it in CI, differential tests and release, and qualify the development default. Retain runtime IR verification until per-item erasure has qualified.
 - [ ] ELF storage: prove disjoint ownership, reclassification, alignment, bounded plan framing and safe reconstruction of permissions from serialized state. Mutate stale slots and overlapping placements.

@@ -1915,9 +1915,17 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     let restored = w.run(&args);
     assert_eq!(restored.status.code(), Some(7), "{}", text(&restored));
 
+    // A → B → A → B uses the original verified frontend outputs after undo.
+    for value in [3, 7] {
+        w.write("src/support.prvb", support(value));
+        let reverted = w.run(&args);
+        assert_eq!(reverted.status.code(), Some(value), "{}", text(&reverted));
+        assert_reuse(&reverted, "frontend", 1, 0);
+    }
     for context in fs::read_dir(w.0.join("target/proverb-cache/v1")).unwrap() {
-        let frontend = context.unwrap().path().join("frontend.json");
-        fs::write(frontend, "corrupt").unwrap();
+        for blob in fs::read_dir(context.unwrap().path().join("blobs")).unwrap() {
+            fs::write(blob.unwrap().path(), "corrupt").unwrap();
+        }
     }
     let rebuilt = w.run(&args);
     assert_eq!(rebuilt.status.code(), Some(7), "{}", text(&rebuilt));

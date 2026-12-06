@@ -46,6 +46,12 @@ def build(tool, root, env, features, verify=False):
     return json.loads(timings.read_text()), image
 
 
+def store_bytes(package):
+    # Outside the measured interval. Include indices and linker state as well
+    # as payloads so a new storage backend cannot hide its overhead.
+    return sum(path.stat().st_size for path in (package / "target/proverb-cache").rglob("*") if path.is_file())
+
+
 def run(args, directory):
     warm = directory / "warm"
     generate(warm, args.modules, args.functions)
@@ -54,18 +60,40 @@ def run(args, directory):
     entry = warm / "src/main.prvb"
     source = entry.read_text().replace("fn main()", '#[cfg(not(feature = "alternate"))]\nfn main()')
     entry.write_text(source + '#[cfg(feature = "alternate")]\nfn main() -> u32 { 8u32 }\n')
+    # Keep the original source tree so each edit, including a physical module
+    # move, can be undone exactly without disturbing cached artifacts.
+    original = {p.name: p.read_text() for p in (warm / "src").glob("*.prvb")}
     rng = random.Random(args.seed)
     scenarios = ["body", "helper", "struct", "signature", "shift", "reset"]
-    sequence = ["cold", "noop", *scenarios, "cfg", "environment"]
+    history_edits = ["rename", "move", "branch-switch", "undo"]
+    sequence = ["cold", "noop", *scenarios, *history_edits, "cfg", "environment"]
     for invalid in REJECTIONS:
         sequence.extend([invalid, "reset"])
-    sequence.extend(rng.choices([*scenarios, *REJECTIONS], k=args.random_edits))
+    sequence.extend(rng.choices([*scenarios, *history_edits, *REJECTIONS], k=args.random_edits))
     sequence.append("reset")
     results = []
     for scenario in sequence:
         env = os.environ.copy()
         if scenario == "environment":
             env["PROVERB_UNUSED_BENCHMARK_INPUT"] = "changed"
+        for name in ("main.prvb", "m0.prvb", "m1.prvb"):
+            path = warm / "src" / name
+            if not path.exists() or path.read_text() != original[name]:
+                path.write_text(original[name])
+        (warm / "src/relocated.prvb").unlink(missing_ok=True)
+        if scenario in history_edits:
+            edit(warm, "reset")
+            if scenario == "rename":
+                (warm / "src/m0.prvb").write_text(original["m0.prvb"].replace("fn f0(", "fn renamed("))
+                (warm / "src/m1.prvb").write_text(original["m1.prvb"].replace("m0::f0(", "m0::renamed("))
+            elif scenario == "move":
+                (warm / "src/m0.prvb").rename(warm / "src/relocated.prvb")
+                entry.write_text(original["main.prvb"].replace("mod m0;", "mod relocated;"))
+                (warm / "src/m1.prvb").write_text(original["m1.prvb"].replace("super::m0::", "super::relocated::"))
+            elif scenario == "branch-switch":
+                # Restore a different multi-file tree sharing the same output.
+                edit(warm, "body")
+                (warm / "src/m0.prvb").write_text(original["m0.prvb"].replace("1u32 } else", "2u32 } else"))
         if scenario in scenarios:
             edit(warm, scenario)
         features = ["--features", "alternate"] if scenario == "cfg" else []
@@ -83,7 +111,7 @@ def run(args, directory):
                 cold_errors = rejection(args.proverb, clean, code, False)
                 if warm_errors != cold_errors:
                     raise RuntimeError(f"diagnostics differ after {scenario}: {warm_errors} vs {cold_errors}")
-                results.append({"edit": scenario, "diagnostics": warm_errors})
+                results.append({"edit": scenario, "diagnostics": warm_errors, "store_bytes": store_bytes(warm)})
                 continue
             report, image = build(args.proverb, warm, env, features, args.verify_incremental)
             _, reference = build(args.proverb, clean, env, features)
@@ -94,7 +122,7 @@ def run(args, directory):
             if (actual.returncode, actual.stdout, actual.stderr) != (
                     expected.returncode, expected.stdout, expected.stderr):
                 raise RuntimeError(f"warm/cold execution disagreement after {scenario}")
-        results.append({"edit": scenario, "total_ms": report["total_ms"], "stages": report["stages"]})
+        results.append({"edit": scenario, "total_ms": report["total_ms"], "stages": report["stages"], "store_bytes": store_bytes(warm)})
     tests = warm / "src/lib.prvb"
     tests.write_text("#[test] fn check_value() { assert(3u32 == 3u32); }\n")
     for label in ("test-cold", "test-noop", "test-environment"):
@@ -106,7 +134,7 @@ def run(args, directory):
                               check=True, text=True, capture_output=True)
         counters = re.findall(r"^\s*([\w-]+)\s+(\d+) reused, (\d+) recomputed", proc.stderr, re.M)
         results.append({"edit": label, "total_ms": 1000 * (time.perf_counter() - start),
-                        "reuse": {s: [int(h), int(m)] for s, h, m in counters}})
+                        "store_bytes": store_bytes(warm), "reuse": {s: [int(h), int(m)] for s, h, m in counters}})
     if args.record:
         history = []
         for result in results:
@@ -127,7 +155,7 @@ def run(args, directory):
         tool = shutil.which(args.proverb)
         with open(tool, "rb") as binary:
             compiler_hash = hashlib.file_digest(binary, "sha256").hexdigest()
-        record = {"version": 1, "compiler_sha256": compiler_hash, "revision": revision, "platform": platform.platform(),
+        record = {"version": 2, "compiler_sha256": compiler_hash, "revision": revision, "platform": platform.platform(),
                   "modules": args.modules, "functions": args.functions, "seed": args.seed,
                   "verify_incremental": args.verify_incremental, "scenarios": history}
         with args.record.open("a") as output:
