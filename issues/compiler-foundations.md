@@ -1138,3 +1138,10 @@ arm. Core in Rust and Lean rejects a return that abandons the ticket.
 The checked source client also proves the returned seat for both variants.
 Multiple binding guards, mutable provisional bindings, named arm proofs
 on this path, and nested deferred moves remain open.
+
+Several leading binding guards may select different variants of the same
+generic enum place. Inspection dispatches once on its tag and borrows
+only that variant's payload. The guards can pass a linear field by shared
+borrow. Moving it inside the guard rejects. A successful arm may consume
+the field, and a failed guard leaves the whole generic enum for the suffix.
+Repeated guards for one tag still need ordered selection.

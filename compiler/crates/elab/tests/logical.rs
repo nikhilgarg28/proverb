@@ -6396,3 +6396,13 @@ fn failed_guard_keeps_the_non_discardable_parent_live() {
         "{message}"
     );
 }
+
+#[test]
+fn provisional_generic_payload_cannot_be_consumed_by_its_guard() {
+    let source = include_str!("guarded-generic-transfer.prvb");
+    let changed = source
+        .replace("inspect<T: ?Discard>(t: &T", "inspect<T: ?Discard>(t: T")
+        .replace("inspect(&t", "inspect(t");
+    let (_, diagnostics) = elaborate(&changed);
+    assert!(diagnostics.contains("P0308"), "{diagnostics}");
+}

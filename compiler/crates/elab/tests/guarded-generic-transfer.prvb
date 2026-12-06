@@ -1,0 +1,26 @@
+#[derive(!Discard)]
+struct Ticket { seat: u32 }
+enum Delivery<T: ?Discard> { Mail(T), Desk(T), Other(T) }
+
+fn unpack<T: ?Discard>(d: Delivery<T>) -> T {
+    match d { Delivery::Mail(t) => t, Delivery::Desk(t) => t, Delivery::Other(t) => t }
+}
+fn inspect<T: ?Discard>(t: &T, take: bool) -> bool { take }
+
+fn collect<T: ?Discard>(d: Delivery<T>, take: bool, seen: &mut u32) -> T {
+    match d {
+        Delivery::Mail(t) if { seen = 1; inspect(&t, take) } => t,
+        Delivery::Desk(t) if { seen = 2; inspect(&t, take) } => t,
+        _ => unpack(d),
+    }
+}
+
+fn main() -> u32 {
+    let mut mail = 0u32;
+    let mut desk = 0u32;
+    let mut other = 0u32;
+    let Ticket { seat: a } = collect(Delivery::Mail(Ticket { seat: 42 }), true, &mut mail);
+    let Ticket { seat: b } = collect(Delivery::Desk(Ticket { seat: 7 }), false, &mut desk);
+    let Ticket { seat: c } = collect(Delivery::Other(Ticket { seat: 9 }), true, &mut other);
+    if mail == 1 && desk == 2 && other == 0 && b == 7 && c == 9 { a } else { 0 }
+}

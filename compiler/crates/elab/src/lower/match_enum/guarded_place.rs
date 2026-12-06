@@ -1,6 +1,13 @@
 //! Test the payload by shared borrow. Only the selected binding arm may move its parent.
 use super::*;
 
+#[derive(Clone)]
+struct GuardedVariant<'a> {
+    fields: Vec<Node<'a>>,
+    guard: Node<'a>,
+    body: Node<'a>,
+}
+
 impl<'a> Lw<'a> {
     pub(in crate::lower) fn guarded_place_match(
         &mut self,
@@ -12,79 +19,70 @@ impl<'a> Lw<'a> {
         returning: bool,
     ) -> R<()> {
         let unsupported = || ny(expr.span(), "here", "this guarded move from an enum place");
+        let variants = &self.checked.sigs.adts[&owner].variants;
+        let mut guarded = vec![None; variants.len()];
         let arms = || expr.children().filter(|n| n.kind() == K::MatchArm);
-        let first = arms().next().ok_or_else(unsupported)?;
-
-        let pattern = arm_pattern(first).ok_or_else(unsupported)?;
-        let (_, tag) = self.payload_tag(pattern).ok_or_else(unsupported)?;
-        let [guard, body] = exprs(first)[..] else {
-            return Err(unsupported());
-        };
-        let fields: Vec<_> = pattern.children().filter(|n| !n.is_token()).collect();
-        if arms().skip(1).any(|arm| {
-            arm.child(K::If).is_some()
-                || names_fieldless_variant(arm)
-                || arm.child(K::Ident).is_some()
-        }) || first.child(K::Ident).is_some()
-            || !fields.iter().any(|p| p.kind() == K::IdentPat)
-            || fields.iter().any(|p| {
-                p.kind() != K::WildPat
-                    && (crate::pattern_binding(self.resolved, self.file, *p).is_none()
-                        || p.child(K::Mut).is_some())
+        let mut prefix = 0;
+        for arm in arms().take_while(|arm| arm.child(K::If).is_some()) {
+            let pattern = arm_pattern(arm).ok_or_else(unsupported)?;
+            let (_, tag) = self.payload_tag(pattern).ok_or_else(unsupported)?;
+            let [guard, body] = exprs(arm)[..] else {
+                return Err(unsupported());
+            };
+            let fields: Vec<_> = pattern.children().filter(|n| !n.is_token()).collect();
+            if arm.child(K::Ident).is_some()
+                || guarded[tag].is_some()
+                || !fields.iter().any(|p| p.kind() == K::IdentPat)
+                || fields.iter().any(|p| {
+                    p.kind() != K::WildPat
+                        && (crate::pattern_binding(self.resolved, self.file, *p).is_none()
+                            || p.child(K::Mut).is_some())
+                })
+            {
+                return Err(unsupported());
+            }
+            guarded[tag] = Some(GuardedVariant {
+                fields,
+                guard,
+                body,
+            });
+            prefix += 1;
+        }
+        let suffix_arms = || arms().skip(prefix);
+        if prefix == 0
+            || suffix_arms().any(|arm| {
+                arm.child(K::If).is_some()
+                    || names_fieldless_variant(arm)
+                    || arm.child(K::Ident).is_some()
             })
         {
             return Err(unsupported());
         }
-        let variants = &self.checked.sigs.adts[&owner].variants;
         let selected = Place::Loc(self.temp(CTy::Bool));
-        let views = self.payload_slots(fields.len());
         let before = self.deferred.clone();
         let opened = self.opened.clone();
-        self.open();
-        for (field, name) in fields.iter().zip(&views) {
-            if field.kind() != K::WildPat {
-                self.name_match_binding(*field, name, None)?;
-            }
-            self.aliases.push(Alias {
-                core: name.clone(),
-                place: parent.clone(),
-                mode: Mode::Shr,
-                depth: self.scopes.len(),
-                name: self.source_name(name),
-                shown: self.source_name(parent.root()),
-                at: field.span(),
-                lifetime: None,
-                temporary: false,
-                guard_binding: true,
+        let mut states = vec![];
+        let mut openings = vec![];
+        let mut inspect = vec![];
+        for (variant, candidate) in variants.iter().zip(&guarded) {
+            let (binds, body) = if let Some(candidate) = candidate {
+                self.test_payload_guard(candidate, &parent, &selected)?
+            } else {
+                (
+                    vec![],
+                    Stmt::Assign(selected.clone(), RVal::Use(Operand::Bool(false))),
+                )
+            };
+            states.push(std::mem::replace(&mut self.deferred, before.clone()));
+            openings.push(std::mem::replace(&mut self.opened, opened.clone()));
+            inspect.push(Arm {
+                variant: variant.name.clone(),
+                binds,
+                body,
             });
         }
-        self.compute_into(guard, selected.clone())?;
-        self.release(self.scopes.len(), guard.span(), true)?;
-        let mut tested = Some(self.end_branch(false));
-        if variants.len() > 1 {
-            let guard_state = std::mem::replace(&mut self.deferred, before);
-            let guard_open = std::mem::replace(&mut self.opened, opened);
-            self.join_match_paths(guard_state, guard_open, false, false, guard.span())?;
-        }
-        let inspect = variants
-            .iter()
-            .enumerate()
-            .map(|(i, v)| {
-                let (binds, body) = if i == tag {
-                    (views.clone(), tested.take().expect("one selected variant"))
-                } else {
-                    (
-                        vec![],
-                        Stmt::Assign(selected.clone(), RVal::Use(Operand::Bool(false))),
-                    )
-                };
-                Arm {
-                    variant: v.name.clone(),
-                    binds,
-                    body,
-                }
-            })
-            .collect();
+        self.deferred = meet(states).unwrap_or(before);
+        self.opened = self.agree(last_token(expr), openings)?.unwrap_or(opened);
         self.emit_enum_match(
             expr,
             |arms| Stmt::CasePlace(proverb_core::CaseAccess::ShareBound, parent.clone(), arms),
@@ -95,20 +93,26 @@ impl<'a> Lw<'a> {
 
         let before = self.deferred.clone();
         let opened = self.opened.clone();
-        let slots = self.payload_slots(fields.len());
-        for (field, slot) in fields.iter().zip(&slots) {
-            if field.kind() != K::WildPat {
-                self.name_match_binding(*field, slot, None)?;
-            }
-        }
-        let subject = || Subject::MoveBound(parent.clone(), Some((ty, pattern.span())));
-        let suffix = self.plan_enum_arms(expr, subject(), owner, arguments, arms().skip(1))?;
+        let subject = || Subject::MoveBound(parent.clone(), Some((ty, expr.span())));
+        let suffix = self.plan_enum_arms(expr, subject(), owner, arguments, suffix_arms())?;
         let mut paths = suffix.paths.clone();
-        paths[tag] = VariantPath {
-            binds: slots,
-            candidates: vec![Candidate { guard: None, body }],
-            ..Default::default()
-        };
+        for (path, candidate) in paths.iter_mut().zip(guarded) {
+            let Some(candidate) = candidate else { continue };
+            let slots = self.payload_slots(candidate.fields.len());
+            for (field, slot) in candidate.fields.iter().zip(&slots) {
+                if field.kind() != K::WildPat {
+                    self.name_match_binding(*field, slot, None)?;
+                }
+            }
+            *path = VariantPath {
+                binds: slots,
+                candidates: vec![Candidate {
+                    guard: None,
+                    body: candidate.body,
+                }],
+                ..Default::default()
+            };
+        }
         self.open();
         let continues = self.emit_dispatch(
             expr,
@@ -124,8 +128,8 @@ impl<'a> Lw<'a> {
         let yes = self.end_branch(!continues);
         let yes_state = std::mem::replace(&mut self.deferred, before);
         let yes_open = std::mem::replace(&mut self.opened, opened);
-        let (no, ended) = if let Some(last) = arms().nth(1)
-            && arms().nth(2).is_none()
+        let (no, ended) = if let Some(last) = suffix_arms().next()
+            && suffix_arms().nth(1).is_none()
             && arm_pattern(last).is_some_and(|p| p.kind() == K::WildPat)
         {
             let body = first_expr(last).ok_or_else(unsupported)?;
@@ -148,5 +152,35 @@ impl<'a> Lw<'a> {
             continues || !ended,
             expr.span(),
         )
+    }
+
+    fn test_payload_guard(
+        &mut self,
+        candidate: &GuardedVariant<'a>,
+        parent: &Place,
+        selected: &Place,
+    ) -> R<(Vec<String>, Stmt)> {
+        self.open();
+        let views = self.payload_slots(candidate.fields.len());
+        for (field, name) in candidate.fields.iter().zip(&views) {
+            if field.kind() != K::WildPat {
+                self.name_match_binding(*field, name, None)?;
+            }
+            self.aliases.push(Alias {
+                core: name.clone(),
+                place: parent.clone(),
+                mode: Mode::Shr,
+                depth: self.scopes.len(),
+                name: self.source_name(name),
+                shown: self.source_name(parent.root()),
+                at: field.span(),
+                lifetime: None,
+                temporary: false,
+                guard_binding: true,
+            });
+        }
+        self.compute_into(candidate.guard, selected.clone())?;
+        self.release(self.scopes.len(), candidate.guard.span(), true)?;
+        Ok((views, self.end_branch(false)))
     }
 }

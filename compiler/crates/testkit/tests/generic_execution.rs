@@ -2081,3 +2081,10 @@ fn boolean_payload_patterns_capture_both_fields_before_a_guard_changes_the_paren
 fn guarded_ticket_moves_only_on_success() {
     assert_source_returns_42(include_str!("../../elab/tests/guarded-place-transfer.prvb"));
 }
+
+#[test]
+fn generic_delivery_runs_only_its_own_guard_before_transfer() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/guarded-generic-transfer.prvb"
+    ));
+}
