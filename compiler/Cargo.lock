@@ -634,6 +634,7 @@ dependencies = [
  "cc",
  "getrandom",
  "glob",
+ "object",
  "proverb-backend-c",
  "proverb-backend-cranelift",
  "proverb-backend-llvm",

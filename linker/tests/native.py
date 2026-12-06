@@ -58,6 +58,8 @@ _start:
     # A second mapping can bypass the intended permissions even when all
     # relocated fields still have the expected bytes.
     for name, change, message in [
+        ("entry", lambda b: struct.pack_into("<Q", b, 24, entry_va + 1), b"entry address mismatch"),
+        ("executable-stack", lambda b: struct.pack_into("<I", b, 64 + 56 * (struct.unpack_from("<H", b, 56)[0] - 1) + 4, 7), b"stack permissions"),
         ("header-padding", lambda b: b.__setitem__(4095, 1), b"padding"),
         ("section-header", lambda b: b.__setitem__(50, 1), b"header fields"),
         ("writable-text", lambda b: struct.pack_into("<I", b, ph + 4, 7), b"permissions"),
@@ -353,17 +355,27 @@ def compiler_import_index(compiler, linker, work):
     assert base.read_bytes() == images[0]
 
     generation = next((root / "cache").glob("placement-v4-*")).name.removeprefix("placement-v4-")
-    (root / "src/sibling.prvb").write_text("pub fn value() -> u32 { 29u32 }")
     metrics = root / "timings"
     destination = root / "driver-image"
-    destination.write_bytes(base.read_bytes())
-    run(compiler, "build", "--dev-linker", "auto", "--verify-incremental", "--manifest-path", manifest,
-        "--timings-json", metrics, "-o", destination, env=dict(os.environ, PROVERB_LINK=linker))
+    driver = [compiler, "build", "--dev-linker", "auto", "--verify-incremental", "--manifest-path",
+              manifest, "--timings-json", metrics, "-o", destination]
+    env = dict(os.environ, PROVERB_LINK=linker)
+    run(*driver, env=env)
+    driver_base = root / "driver-base"
+    driver_base.write_bytes(destination.read_bytes())
+    (root / "src/sibling.prvb").write_text("pub fn value() -> u32 { 29u32 }")
+    run(*driver, env=env)
     event = next(s for s in json.loads(metrics.read_text())["stages"] if s["stage"] == "dev-link")
     assert event["linker"] == "proverb" and event["delta_objects_sent"] == 1, event
+    assert event["delta_section_bytes_referenced"] > 0, event
     assert subprocess.run([destination]).returncode == 29
     new_objects = set(root.glob("target/proverb-cache/v1/*/module-objects/*.o")) - set(objects)
     changed, = new_objects
+    driver_cache, = root.glob("target/proverb-cache/v1/*/linked-modules")
+    direct = root / "driver-direct"
+    run(linker, "--proverb-main", "--audit", "--cache-dir", driver_cache, "--previous", driver_base,
+        "-o", direct, importer, changed)
+    assert destination.read_bytes() == direct.read_bytes()
     current = [changed if obj == provider else obj for obj in objects]
     reference = root / "from-objects"
     run(*common, "--previous", base, "-o", reference, *current)
@@ -516,12 +528,18 @@ def audit_stub_generations(linker, work):
     # A changed byte beyond the five-byte jump must fail the independent
     # verifier even though execution of the stub never reaches it.
     exe, obj = generations[0]
-    damaged = bytearray(exe.read_bytes())
-    damaged[-1] ^= 1
-    candidate = directory / "stub-tail"
-    candidate.write_bytes(damaged)
-    result = subprocess.run([linker, "--check-image", candidate, obj, provider], capture_output=True)
-    assert result.returncode and b"padding" in result.stderr, result.stderr
+    original = exe.read_bytes()
+    # The selected generation has exactly one 16-byte slot at the end.
+    assert original[-16] == 0xe9
+    for label, offset, reason in [("opcode", -16, b"stub does not jump"),
+                                  ("displacement", -15, b"stub does not jump"),
+                                  ("tail", -1, b"padding")]:
+        damaged = bytearray(original)
+        damaged[offset] ^= 1
+        candidate = directory / f"stub-{label}"
+        candidate.write_bytes(damaged)
+        result = subprocess.run([linker, "--check-image", candidate, obj, provider], capture_output=True)
+        assert result.returncode and reason in result.stderr, result.stderr
 
 
 def competing_generations(linker, work):

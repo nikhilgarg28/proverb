@@ -40,13 +40,18 @@ impl LinkInputs<'_> {
         &self,
         command: &mut Command,
         generation: Option<blake3::Hash>,
-    ) -> std::io::Result<std::process::Output> {
+        sections: Option<&crate::link_delta::SectionIndex>,
+    ) -> std::io::Result<(std::process::Output, u64)> {
         use std::{io::Write, process::Stdio};
         let Some((base, emitted)) = generation.zip(self.emitted) else {
-            return command.args(self.paths).output();
+            return command.args(self.paths).output().map(|run| (run, 0));
         };
         let mut child = command
-            .arg("--object-delta-v1")
+            .arg(if sections.is_some() {
+                "--section-delta-v1"
+            } else {
+                "--object-delta-v1"
+            })
             .args(self.paths)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -54,26 +59,31 @@ impl LinkInputs<'_> {
             .spawn()?;
         let mut input = child.stdin.take().expect("piped linker input");
         std::thread::scope(|scope| {
-            let writer = scope.spawn(move || -> std::io::Result<()> {
+            let writer = scope.spawn(move || -> std::io::Result<u64> {
+                let mut reused = 0;
                 input.write_all(base.as_bytes())?;
                 for (i, path) in self.paths.iter().enumerate() {
                     if let Some(bytes) = emitted.get(path) {
                         input.write_all(&(i as u64).to_le_bytes())?;
                         input.write_all(&(bytes.len() as u64).to_le_bytes())?;
-                        input.write_all(bytes)?;
+                        if let Some(index) = sections {
+                            reused += index.write_object(&mut input, bytes)?;
+                        } else {
+                            input.write_all(bytes)?;
+                        }
                     }
                 }
-                Ok(())
+                Ok(reused)
             });
             let run = child.wait_with_output();
             // A linker that rejected the optional stream can finish using
             // the original objects or report its own unsupported-input error.
-            if let Err(e) = writer.join().expect("linker input writer")
-                && e.kind() != std::io::ErrorKind::BrokenPipe
-            {
-                return Err(e);
-            }
-            run
+            let reused = match writer.join().expect("linker input writer") {
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => 0,
+                Err(e) => return Err(e),
+            };
+            run.map(|output| (output, reused))
         })
     }
 }
@@ -122,7 +132,12 @@ pub(crate) fn try_dev_link(
     } else {
         None
     };
-    let result = inputs.execute(&mut command, generation);
+    let sections = generation
+        .zip(cache)
+        .and_then(|(base, c)| crate::link_delta::SectionIndex::load(&c.linked_modules(), &base));
+    let result = inputs.execute(&mut command, generation, sections.as_ref());
+    let reused_bytes = result.as_ref().map_or(0, |(_, n)| *n);
+    let result = result.map(|(output, _)| output);
     let elapsed = started.elapsed().as_secs_f64() * 1000.0;
     let fallback = match result {
         Ok(run) if run.status.success() => None,
@@ -153,6 +168,7 @@ pub(crate) fn try_dev_link(
         .stages
         .push(serde_json::json!({"stage": stage, "ms": elapsed,
         "linker": if fallback.is_some() { "system" } else { "proverb" },
+        "delta_section_bytes_referenced": reused_bytes,
         "delta_objects_sent": generation.and_then(|_| inputs.emitted.map(|e| e.len())).unwrap_or(0),
         "fallback_reason": fallback}));
     Ok(fallback.is_none())

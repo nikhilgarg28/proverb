@@ -98,6 +98,7 @@ fn header(image: &mut [u8], entry: u64, segments: &[Segment]) {
 struct Generation {
     layout: placement::Plan,
     stubs: Vec<String>,
+    section_bytes: std::collections::BTreeMap<[u8; 32], u64>,
 }
 
 impl Generation {
@@ -106,13 +107,15 @@ impl Generation {
         Self {
             layout: placement::load(dir, &key).unwrap_or_default(),
             stubs: stubs::previous(dir, &key),
+            section_bytes: Default::default(),
         }
     }
 
     fn save(&self, dir: &Path, image: &[u8]) -> Result<()> {
         let key = blake3::hash(image);
         placement::save(dir, &key, &self.layout)?;
-        stubs::save(dir, &key, &self.stubs)
+        stubs::save(dir, &key, &self.stubs)?;
+        delta::save_sections(dir, &key, &self.section_bytes)
     }
 }
 
@@ -534,12 +537,24 @@ fn link(
             std::io::Error::other("image differs from reconstructed layout or bytes").into(),
         );
     }
+    let mut section_bytes = std::collections::BTreeMap::new();
+    if cache.is_some() && previous_image_to_verify.is_none() {
+        for section in sections.values().filter(|s| s.size >= 32) {
+            let digest = blake3::hash(&image[section.offset..section.offset + section.size]);
+            let pos = section.offset as u64;
+            section_bytes
+                .entry(*digest.as_bytes())
+                .and_modify(|offset: &mut u64| *offset = (*offset).min(pos))
+                .or_insert(pos);
+        }
+    }
     Ok((
         image,
         reused,
         Generation {
             layout: plan,
             stubs: names,
+            section_bytes,
         },
     ))
 }
@@ -559,6 +574,7 @@ fn run() -> Result<()> {
     let mut compiler_main = false;
     let mut content_addressed = false;
     let mut delta_input = false;
+    let mut section_delta = false;
     let mut cache_dir = None;
     let mut previous = None;
     let mut stats = false;
@@ -584,6 +600,10 @@ fn run() -> Result<()> {
             Some("--audit") => audit_image = true,
             Some("--stats") => stats = true,
             Some("--object-delta-v1") => delta_input = true,
+            Some("--section-delta-v1") => {
+                delta_input = true;
+                section_delta = true;
+            }
             Some("--content-addressed") => content_addressed = true,
             Some("--proverb-main") => compiler_main = true,
             Some("-o") => output = Some(PathBuf::from(args.next().ok_or("missing output path")?)),
@@ -631,7 +651,7 @@ fn run() -> Result<()> {
             return Err("object deltas require content-addressed build inputs".into());
         }
         let ids = &expected.as_ref().unwrap()[usize::from(compiler_main)..];
-        let delta = delta::read(base.as_deref(), ids);
+        let delta = delta::read(base.as_deref(), ids, section_delta);
         if stats {
             match &delta {
                 Some(objects) => eprintln!("accepted object delta: {} supplied", objects.len()),
