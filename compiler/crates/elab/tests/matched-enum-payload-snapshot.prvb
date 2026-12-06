@@ -1,0 +1,55 @@
+struct Row<T: ?Discard> { left: T, right: T }
+enum Packet<T: ?Discard> { Read(Row<T>), Write(T), Empty }
+
+fn take<T: ?Discard>(input: Packet<T>) -> Packet<T> {
+    match input {
+        Packet::Read(row) => {
+            let before = snap!(row.left);
+            let carried = row;
+            prove(snap!(carried.left) === before);
+            Packet::Read(carried)
+        },
+        Packet::Write(value) => {
+            let before = snap!(value);
+            let moved = value;
+            prove(snap!(moved) === before);
+            Packet::Write(moved)
+        },
+        Packet::Empty => Packet::Empty,
+    }
+}
+
+fn borrow_tag<T: ?Discard>(input: &Packet<T>) -> bool {
+    match &input {
+        Packet::Read(row) => {
+            let first = snap!(row.left);
+            prove(first === snap!(row.left));
+            true
+        },
+        Packet::Write(value) => {
+            let first = snap!(value);
+            prove(first === snap!(value));
+            false
+        },
+        Packet::Empty => false,
+    }
+}
+
+#[derive(!Discard)]
+struct Ticket { seat: u32 }
+
+fn main() -> u32 {
+    let packet = Packet::Read(Row { left: Ticket { seat: 40 }, right: Ticket { seat: 2 } });
+    let read = borrow_tag(&packet);
+    let sum = match take(packet) {
+        Packet::Read(row) => {
+            let Row { left, right } = row;
+            let Ticket { seat: a } = left;
+            let Ticket { seat: b } = right;
+            if a == 40 && b == 2 { 42 } else { 0 }
+        },
+        Packet::Write(value) => { let Ticket { seat } = value; seat },
+        Packet::Empty => 0,
+    };
+    if read { sum } else { 0 }
+}

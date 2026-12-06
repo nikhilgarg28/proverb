@@ -519,6 +519,8 @@ def main (args : List String) : IO UInt32 := do
       exportEntrySnapshots "entry-record-snapshot" n file TypedPostconditionLitmus.generatedEntryRecordSnapshot
   | ["entry-enum-snapshot", n, file] =>
       exportEntrySnapshots "entry-enum-snapshot" n file TypedPostconditionLitmus.generatedEntryEnumSnapshot
+  | ["matched-entry-snapshot", n, file] =>
+      exportEntrySnapshots "matched-entry-snapshot" n file TypedPostconditionLitmus.generatedMatchedEntrySnapshot
   | ["comparison-certificate", n, file] =>
       let some count := n.toNat? | do IO.eprintln "comparison-certificate: the count is not a number"; pure 1
       Lean.initSearchPath (← Lean.findSysroot)

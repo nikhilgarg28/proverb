@@ -1484,3 +1484,14 @@ and applies the witnesses only in the corresponding constructor. The source
 case follows the entry value through a move, checks all three variants and
 rejects substitution of a different formal. Payloads captured independently
 after runtime matching and snapshots across public calls remain open.
+
+A runtime match on an entry enum can now capture its abstract payloads and
+represented nested fields. The elaborator uses the actual branch binders and
+transports the selected constructor equation to the entry witness. Captures
+follow the payload when it moves. Borrowed matches, sibling fields and
+overlapping matches on different arguments are covered. Matches on newly
+produced enum values and snapshots across public calls still need evidence.
+An exclusive match that takes out a payload and writes its replacement also
+checks both snapshots. A direct overwrite with implicit discard in a
+conditional mutable arm still reaches the typed Core diagnostic
+`undeclared disposed local`. That cleanup remains part of mutable restoration.

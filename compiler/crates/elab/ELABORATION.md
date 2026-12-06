@@ -545,9 +545,13 @@ snapshots. Their field types, nominal declaration and variant come from the
 structural representation. An incoming generic enum can be captured before
 its tag is known. The proof eliminates the actual entry model and calls
 payload witnesses under the selected constructor's equation. The witnesses
-are bound to the original parameter, variant and field path. Fresh abstract
-results, payloads extracted in a separate runtime match, public runtime
-contracts and logical member telescopes still need capture evidence.
+are bound to the original parameter, variant and field path. A runtime match
+on that entry value also exposes those witnesses to captures of its bound
+payload fields. The proof transports the actual constructor equation to the
+witness and follows the payload's current symbolic value through a move. A
+sibling or another match's payload has its own witness. Fresh abstract
+results, matches on newly produced enum values, public runtime contracts and
+logical member telescopes still need capture evidence.
 
 ### Declared proposition proofs
 

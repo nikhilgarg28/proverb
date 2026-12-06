@@ -2272,6 +2272,13 @@ fn abstract_enum_entry_snapshots_erase_in_each_profile() {
 }
 
 #[test]
+fn matched_enum_payload_snapshots_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/matched-enum-payload-snapshot.prvb"
+    ));
+}
+
+#[test]
 fn integer_snapshot_contracts_erase_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/scalar-snapshot-contract.prvb"

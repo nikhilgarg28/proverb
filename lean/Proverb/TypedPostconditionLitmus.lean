@@ -811,6 +811,77 @@ private def entryEnumSnapshotTests : List Test :=
     let prog := if accept then {prog with fns := [mainFn u32 [.ret (.nat 42) []]]} else prog
     {name,rule := "logic.capture",prog,accept,run := if accept then some (.returned "42") else none}
 
+private def matchedEntrySnapshot (fault position selected : Nat) : Except String Program := do
+  let (program, _) := generatedEntryEnumSnapshot (position*5+selected*10)
+  let some fn := program.genericFns.head? | throw "missing generic enum inspection"
+  let some post := fn.definition.typedPostcondition | throw "missing entry witness"
+  let packet := Ty.apply "EntryPacket" [.param "T"] []
+  let release := blk [.release "item",retU]
+  let arms := Arms.cons "Read" ["item"] release (.cons "Write" ["item"] release (.cons "Empty" [] retU .nil))
+  -- Model, two parameters, snapshot type, then the selected entry witness.
+  let matched := if fault == 1 then 1-position else position
+  let actual : LTerm := .bound (3-matched)
+  let branches ← EnumBranch.derive program [("T",.bound 4)] packet actual arms (some .shareBound)
+  let eqConstant := ProofKernel.Term.constant "Eq" [1]
+  let eq := fun ty a b => apps eqConstant [ty,a,b]
+  let refl := fun ty a => apps (.constant "Eq.refl" [1]) [ty,a]
+  let certificates ← branches.zipIdx.mapM fun (branch,variant) => do
+    let assertion ← if variant == (if fault == 2 then 1-selected else selected) then do
+      let .app (.app (.app _ model) root) canonical := RuntimeModel.shift 1 branch.equation
+        | throw "missing selected constructor equation"
+      let variants : List (List LTerm) := [[.bound 6],[.bound 6],[]]
+      let rawType := EnumModel.payloadType variants
+      let tailType := (RuntimeModel.marker {name := "EntryPacket",arguments := [.bound 6]}).1
+      let payload ← EnumModel.payloadValue variants variant [.bound 1]
+      let observed (value : LTerm) (depth : Nat) : Except String LTerm := do
+        let raw := RuntimeModel.shift depth rawType
+        let tail := RuntimeModel.shift depth tailType
+        let marker ← RuntimeModel.suffix [raw] tail value 1
+        RuntimeModel.productValue [raw] tail [RuntimeModel.shift depth payload] marker
+      let rawConstructor ← observed root 0
+      let original := eq model root rawConstructor
+      let atCandidate ← observed (.bound 1) 2
+      let motive := ProofKernel.Term.lam model
+        (.lam (eq (RuntimeModel.shift 1 model) (RuntimeModel.shift 1 root) (.bound 0))
+          (.pi (eq (RuntimeModel.shift 2 model) (.bound 1) atCandidate) (RuntimeModel.shift 3 original)))
+      let transport := apps (.constant "Eq.rec" [0,1])
+        [model,root,motive,.lam original (.bound 0),canonical,.bound 0,refl model canonical]
+      let image := apps (.bound 2) [.bound 1,transport]
+      pure (ProofKernel.Term.letE (.bound 3) image (c "True.intro"))
+    else pure (c "True.intro")
+    return (branch.domains.foldr ProofKernel.Term.pi (.pi branch.equation (c "True")),
+      branch.domains.foldr ProofKernel.Term.lam (.lam branch.equation assertion))
+  let (_,certificate) := certificates.foldr (fun (goal,proof) rest => match rest with
+    | none => some (goal,proof)
+    | some (other,proofOther) => some (apps (c "And") [goal,other],
+        apps (c "And.intro") [goal,other,proof,proofOther])) none |>.getD (c "True",c "True.intro")
+  let rec replaceBody : LTerm → LTerm
+    | .lam domain body => .lam domain (replaceBody body)
+    | _ => certificate
+  return {program with genericFns := [{fn with definition := {fn.definition with
+    body := some (.casePlace .shareBound (.loc (if matched == 0 then "x" else "y")) arms),
+    typedPostcondition := some {post with proof := replaceBody post.proof}}}]}
+
+def generatedMatchedEntrySnapshot (seed : Nat) : Program × Bool :=
+  let fault := seed % 3
+  let program := match matchedEntrySnapshot fault (seed / 3 % 2) (seed / 6 % 2) with
+    | .ok program => program
+    | .error reason => panic! reason
+  (program,fault == 0)
+
+def generatedMatchedEntrySnapshotChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let (program,expected) := generatedMatchedEntrySnapshot seed
+    (checkProgram program (some env)).isOk == expected
+
+private def matchedEntrySnapshotTests : List Test :=
+  ["a matched snapshot witness accepts its actual constructor equation",
+   "a matched snapshot witness rejects another argument's constructor equation",
+   "a matched snapshot witness rejects another variant's constructor equation"].zipIdx |>.map fun (name,fault) =>
+    let (program,accept) := generatedMatchedEntrySnapshot fault
+    let program := if accept then {program with fns := [mainFn u32 [.ret (.nat 42) []]]} else program
+    {name,rule := "logic.capture",prog := program,accept,run := if accept then some (.returned "42") else none}
+
 private def constructedAbstractSnapshotTests : List Test :=
   let parameter := Ty.param "T"
   let row := Ty.apply "SnapshotRow" [parameter] []
@@ -876,7 +947,7 @@ private def constructedAbstractSnapshotTests : List Test :=
         accept := false,prog := {declarations with genericFns := [inspect wrongTag]}}
     ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ entryRecordSnapshotTests ++ entryEnumSnapshotTests ++ constructedAbstractSnapshotTests ++ [
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ entryRecordSnapshotTests ++ entryEnumSnapshotTests ++ matchedEntrySnapshotTests ++ constructedAbstractSnapshotTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

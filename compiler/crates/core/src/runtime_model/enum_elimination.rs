@@ -66,6 +66,13 @@ impl<'a> Observed<'a> {
         Ok((self.equation(constructor.clone(), depth)?, constructor))
     }
 
+    /// The same constructor equation with the observed value, its model and
+    /// the selected fields already in one telescope.
+    pub fn guard_for(&self, variant: usize, fields: &[Term]) -> Result<Term> {
+        let payload = enum_payload_value(self.variants, variant, fields)?;
+        self.equation(self.with_payload(payload, 0)?, 0)
+    }
+
     pub fn finish(&self, level: u32, result: &Term, handlers: &[Term]) -> Result<Term> {
         let payload = project(
             std::slice::from_ref(&self.payload_type),

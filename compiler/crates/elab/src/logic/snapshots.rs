@@ -1,5 +1,6 @@
 //! Snapshot annotations and checked reads of runtime places.
 use super::*;
+use proverb_core::typed_postcondition::control::{Origin, PointState};
 use proverb_core::{EntrySnapshotPlace, Ty, runtime_model};
 
 /// The finite certificate holds the model value and a proof of its range.
@@ -43,11 +44,24 @@ pub(super) struct EntrySnapshotField {
 }
 
 #[derive(Clone)]
-pub(super) struct EntryEnumSnapshot {
+struct EntryEnumSnapshot {
     variant: usize,
     path: Vec<u32>,
     receiver: Receiver,
     binder: usize,
+}
+
+pub(super) struct EntryEnumSnapshots {
+    ty: Ty,
+    witnesses: Vec<EntryEnumSnapshot>,
+}
+
+#[derive(Clone)]
+pub(super) struct MatchedEntryEnum {
+    entry: usize,
+    first_payload: usize,
+    guard: usize,
+    tag: String,
 }
 
 fn has_abstract_payload(ty: &Ty) -> bool {
@@ -481,9 +495,142 @@ impl Context<'_> {
                 0,
             ));
         }
+        for i in (0..self.matched_entry_enums.len()).rev() {
+            let matched = self.matched_entry_enums[i].clone();
+            if let Some(image) = self.matched_entry_snapshot(&matched, receiver, &value) {
+                return Ok(image);
+            }
+        }
         Err(unsupported(
             place,
             "a snapshot of an abstract value without entry evidence",
+        ))
+    }
+
+    pub(super) fn bind_matched_entry_enums(&mut self, state: &PointState) {
+        self.matched_entry_enums.clear();
+        if self.entry_enum_snapshots.is_empty() {
+            return;
+        }
+        for (guard, binder) in state.binders.iter().enumerate() {
+            let Origin::EnumGuard(tag) = &binder.origin else {
+                continue;
+            };
+            let (head, args) = search::spine(&binder.domain);
+            let [_, Term::Bound { index }, _] = args.as_slice() else {
+                continue;
+            };
+            let Some(entry) = guard.checked_sub(*index as usize + 1) else {
+                continue;
+            };
+            if *head != cu("Eq", vec![1]) || !self.entry_enum_snapshots.contains_key(&entry) {
+                continue;
+            }
+            // The payloads are the actual binders introduced at this split.
+            // An equality proved by source code supplies no capture origin.
+            let count = state.binders[..guard].iter().rev().take_while(|field| {
+                field.path == binder.path && matches!(&field.origin, Origin::EnumPayload { variant, .. } if variant == tag)
+            }).count();
+            if count > 0 {
+                self.matched_entry_enums.push(MatchedEntryEnum {
+                    entry,
+                    first_payload: guard - count,
+                    guard,
+                    tag: tag.clone(),
+                });
+            }
+        }
+    }
+
+    fn matched_entry_snapshot(
+        &mut self,
+        matched: &MatchedEntryEnum,
+        receiver: &Receiver,
+        value: &Term,
+    ) -> Option<Term> {
+        let depth = self.parameters.len();
+        if matched.guard >= depth {
+            return None;
+        }
+        let bound = |position: usize| Term::Bound {
+            index: (depth - 1 - position) as u32,
+        };
+        let entry = self.entry_enum_snapshots.get(&matched.entry)?;
+        let (model_depth, raw_models) = self.entry_enum_models.as_ref()?;
+        let model_shift = depth.checked_sub(*model_depth)? as u32;
+        let models = raw_models
+            .iter()
+            .map(|(name, ty)| (name.clone(), traits::shifted(ty, model_shift, 0)))
+            .collect();
+        let program = &self.traits.model_program;
+        let (shape, variants) = runtime_model::enum_model(program, &models, &entry.ty).ok()?;
+        let variant = shape
+            .variants
+            .iter()
+            .position(|(tag, _)| tag == &matched.tag)?;
+        let fields = &shape.variants[variant].1;
+        let arguments = (matched.first_payload..matched.guard)
+            .map(bound)
+            .collect::<Vec<_>>();
+        if arguments.len() != fields.len() {
+            return None;
+        }
+        let candidates = entry
+            .witnesses
+            .iter()
+            .filter(|witness| witness.variant == variant && &witness.receiver == receiver)
+            .cloned()
+            .collect::<Vec<_>>();
+        let selected = candidates.iter().find(|witness| {
+            let Some((&field, path)) = witness.path.split_first() else {
+                return false;
+            };
+            let field = field as usize;
+            let Some(projection) = Self::record_projection(
+                &self.traits.model_program,
+                &models,
+                &fields[field],
+                arguments[field].clone(),
+                path,
+            ) else {
+                return false;
+            };
+            projection == *value || self.comparison_form(&projection).as_ref() == Some(value)
+        })?;
+        let root = bound(matched.entry);
+        let observed =
+            runtime_model::enum_elimination::Observed::new(&variants, &shape.origin, root.clone())
+                .ok()?;
+        let guard = observed.guard_for(variant, &arguments).ok()?;
+        let equation = traits::shifted(
+            &self.parameters.get(matched.guard)?.1,
+            (depth - matched.guard) as u32,
+            0,
+        );
+        let (_, parts) = search::spine(&equation);
+        let [model, left, right] = parts.as_slice() else {
+            return None;
+        };
+        if **left != root {
+            return None;
+        }
+        // A runtime match describes the canonical constructor. The witness
+        // keeps the nominal marker of the original value in its equation.
+        // After substitution of the canonical constructor its marker reduces,
+        // so reflexivity gives the base case of this transport.
+        let rewrite = opening::Rewrite {
+            left: (*left).clone(),
+            right: (*right).clone(),
+            ty: (*model).clone(),
+            equation: bound(matched.guard),
+            level: 1,
+            parameters: depth,
+        };
+        let refl = apps(cu("Eq.refl", vec![1]), [(*model).clone(), (*right).clone()]);
+        let observed_guard = rewrite.fold(&guard, refl, 0);
+        Some(apps(
+            bound(selected.binder),
+            arguments.into_iter().chain([observed_guard]),
         ))
     }
 
@@ -588,7 +735,11 @@ impl Context<'_> {
                 if let Some(variant) = variant {
                     self.entry_enum_snapshots
                         .entry(entry)
-                        .or_default()
+                        .or_insert_with(|| EntryEnumSnapshots {
+                            ty: function.params[index as usize].ty.clone(),
+                            witnesses: Vec::new(),
+                        })
+                        .witnesses
                         .push(EntryEnumSnapshot {
                             variant: variant as usize,
                             path: path.to_vec(),
@@ -619,6 +770,9 @@ impl Context<'_> {
                 self.parameters
                     .push((u32::MAX, domains.next().expect("entry snapshot value")));
             }
+        }
+        if !self.entry_enum_snapshots.is_empty() {
+            self.entry_enum_models = Some((model_depth, models));
         }
         Ok(())
     }
@@ -769,7 +923,7 @@ impl Context<'_> {
                 .len()
                 .checked_sub(*index as usize + 1)
                 .and_then(|entry| self.entry_enum_snapshots.get(&entry))
-                .cloned(),
+                .map(|entry| entry.witnesses.clone()),
             _ => None,
         };
         let captured = if let Some((variant, fields)) =

@@ -394,6 +394,40 @@ fn abstract_enum_entry_snapshots_require_the_actual_entry_value() {
 }
 
 #[test]
+fn matched_enum_snapshots_follow_the_selected_payload() {
+    let source = include_str!("matched-enum-payload-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let sibling = source.replace(
+        "snap!(carried.left) === before",
+        "snap!(carried.right) === before",
+    );
+    let (_, diagnostics) = elaborate(&sibling);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let nested = "enum Packet<T> { Read(T), Empty }
+        fn compare<T>(first: &Packet<T>, second: &Packet<T>) {
+            match &first {
+                Packet::Read(outer) => {
+                    let saved = snap!(outer);
+                    match &second {
+                        Packet::Read(inner) => { prove(snap!(outer) === saved); },
+                        Packet::Empty => {},
+                    };
+                },
+                Packet::Empty => {},
+            };
+        }";
+    let (_, diagnostics) = elaborate(nested);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let wrong_argument = nested.replace("snap!(outer) === saved", "snap!(inner) === saved");
+    let (_, diagnostics) = elaborate(&wrong_argument);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
 fn constructed_generic_snapshots_require_evidence_for_the_current_payload() {
     let (_, diagnostics) = elaborate(
         "struct Row<T> { item: T }
