@@ -1072,53 +1072,66 @@ pub(crate) fn parameter_requirements(
     if actual.is_empty() && generics.is_empty() && required.is_empty() {
         return Ok(CallEvidence::Satisfied(Vec::new()));
     }
-    let mut b = Builder::new(reader, sigs, store);
-    b.generic_bounds(file, generics)?;
-    let trait_scope = scope.trait_owner.is_some();
-    // Well-formedness and classes of a bare parameter depend only on the
-    // parameter declaration. A class-only call needs no implementation graph.
-    let parameter_classes_only = required.is_empty()
+    // Scalars have intrinsic classes and bare parameters carry their own.
+    // Neither needs nominal trait implementations to establish these facts.
+    let intrinsic_classes_only = required.is_empty()
         && !actual.is_empty()
         && generics.iter().all(|p| p.kind == GenericKind::Type)
-        && actual
+        && actual.iter().all(|t| {
+            matches!(
+                store.kind(*t),
+                Kind::Param(_) | Kind::Bool | Kind::Int(_) | Kind::Float(_) | Kind::Char
+            )
+        });
+    let check = |bounds: &[TraitApplication]| -> Result<CallEvidence> {
+        let mut b = Builder::new(reader, sigs, store);
+        b.generic_bounds(file, generics)?;
+        let trait_scope = scope.trait_owner.is_some();
+        let context = b.function_scope(scope, bounds)?;
+        let args = actual
             .iter()
-            .all(|t| matches!(store.kind(*t), Kind::Param(_)));
-    let bounds = if parameter_classes_only {
-        &[][..]
-    } else {
-        &scope.bounds
+            .zip(generics)
+            .enumerate()
+            .filter(|(_, (_, p))| p.kind == GenericKind::Type)
+            .map(|(i, (t, p))| Ok((i, b.encode(*t, trait_scope)?, p)))
+            .collect::<Result<Vec<_>>>()?;
+        let goals = b.bounds(required, trait_scope)?;
+        b.finish()?;
+        let mut env = Environment::new(&b.program);
+        for (i, t, p) in &args {
+            if env.well_formed(&context, t).is_err() {
+                return Ok(CallEvidence::Missing(RequirementFailure::TypeArgument(*i)));
+            }
+            if p.copy || !p.maybe_linear {
+                let c = env.classes(&context, t)?;
+                if p.copy && !c.copy {
+                    return Ok(CallEvidence::Missing(RequirementFailure::Copy(*i)));
+                }
+                if !p.maybe_linear && !c.discard {
+                    return Ok(CallEvidence::Missing(RequirementFailure::Discard(*i)));
+                }
+            }
+        }
+        for (i, goal) in goals.iter().enumerate() {
+            if env.evidence(&context, goal).is_err() {
+                return Ok(CallEvidence::Missing(RequirementFailure::Bound(i)));
+            }
+        }
+        Ok(CallEvidence::Satisfied(source_implementations(&b, &env)))
     };
-    let context = b.function_scope(scope, bounds)?;
-    let args = actual
-        .iter()
-        .zip(generics)
-        .enumerate()
-        .filter(|(_, (_, p))| p.kind == GenericKind::Type)
-        .map(|(i, (t, p))| Ok((i, b.encode(*t, trait_scope)?, p)))
-        .collect::<Result<Vec<_>>>()?;
-    let goals = b.bounds(required, trait_scope)?;
-    b.finish()?;
-    let mut env = Environment::new(&b.program);
-    for (i, t, p) in &args {
-        if env.well_formed(&context, t).is_err() {
-            return Ok(CallEvidence::Missing(RequirementFailure::TypeArgument(*i)));
-        }
-        if p.copy || !p.maybe_linear {
-            let c = env.classes(&context, t)?;
-            if p.copy && !c.copy {
-                return Ok(CallEvidence::Missing(RequirementFailure::Copy(*i)));
-            }
-            if !p.maybe_linear && !c.discard {
-                return Ok(CallEvidence::Missing(RequirementFailure::Discard(*i)));
-            }
+    if intrinsic_classes_only || scope.bounds.is_empty() {
+        return check(&[]);
+    }
+    let verdict = check(&scope.bounds);
+    if verdict.is_err() {
+        // An unrelated assumed trait can have implementations outside the
+        // source query fragment. An independent proof still holds in the
+        // caller's stronger scope. Failure in a weaker scope proves nothing.
+        if let Ok(evidence @ CallEvidence::Satisfied(_)) = check(&[]) {
+            return Ok(evidence);
         }
     }
-    for (i, goal) in goals.iter().enumerate() {
-        if env.evidence(&context, goal).is_err() {
-            return Ok(CallEvidence::Missing(RequirementFailure::Bound(i)));
-        }
-    }
-    Ok(CallEvidence::Satisfied(source_implementations(&b, &env)))
+    verdict
 }
 
 fn source_implementations<S>(builder: &Builder<'_, '_, S>, env: &Environment<'_>) -> Vec<ImplId> {

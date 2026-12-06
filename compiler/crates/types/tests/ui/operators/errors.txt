@@ -251,3 +251,12 @@ error[P0206]: `==` is not defined for `Phantom<Linear>`
     = equality is defined on primitive types, and on types that implement `PartialEq`
 help: implement `PartialEq` for `Phantom`
 
+error[P0206]: `==` is not defined for `Conditional<Missing>`
+   --> app/main.prvb:116:101
+    |
+116 | fn other_bound_missing<T: CanCompare>(a: Conditional<Missing>, b: Conditional<Missing>) -> bool { a == b }
+    |                                                                                                     ^^ `==` on `Conditional<Missing>`
+    |
+    = equality is defined on primitive types, and on types that implement `PartialEq`
+help: implement `PartialEq` for `Conditional`
+

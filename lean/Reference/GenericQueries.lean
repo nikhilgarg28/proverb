@@ -447,16 +447,16 @@ def declarationCycles (w : World) : DeclarationCycles := Id.run do
 
 /-- Validate the complete reachable query component before any recursive query. -/
 def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array TraitApplication)
-    (required : Array TraitApplication := #[]) (parameterClassesOnly := false) :
+    (required : Array TraitApplication := #[]) (omitDeclared := false) :
     Except String (Proverb.Program × Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication) := do
   let traitScope := scope.traitContext.any (fun a => a.receiver == .param 0 &&
     scope.generics[0]?.any (·.name == "Self"))
-  if parameterClassesOnly then discard <| (genericBounds w scope traitScope).run {}
+  if omitDeclared then discard <| (genericBounds w scope traitScope).run {}
   let run : Build (Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication) := do
     let args ← types.mapM (encode traitScope)
-    let requirements ← if parameterClassesOnly then pure [] else declared.toList.mapM (application traitScope)
+    let requirements ← if omitDeclared then pure [] else declared.toList.mapM (application traitScope)
     let goals ← required.toList.mapM (application traitScope)
-    unless parameterClassesOnly do discard <| genericBounds w scope traitScope
+    unless omitDeclared do discard <| genericBounds w scope traitScope
     let ps ← parameters w scope.file scope.generics
     let ps := ps.zipIdx.map fun (p,i) => {p with name := parameter traitScope i,discard := if traitScope && i == 0 then false else p.discard}
     finish w
@@ -606,19 +606,28 @@ def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitAppli
     Except String (Option RequirementFailure) := do
   if arguments.isEmpty && required.isEmpty then return none
   let inputs := arguments.map (·.1)
-  -- A bare parameter's Copy and Discard evidence resides in its declaration.
-  -- No concrete instance is consulted by wellFormed or classes for this query.
-  let parameterClassesOnly := required.isEmpty && !inputs.isEmpty && inputs.all (fun | .param _ => true | _ => false)
-  let (program,s,types,goals) ← build w inputs scope declared required parameterClassesOnly
-  for ((t,(_,copy,discard)),i) in (types.zip arguments).zipIdx do
-    if !(Proverb.Generics.wellFormed program s t).isOk then return some (.typeArgument i)
-    if copy || discard then
-      let c ← Proverb.Generics.classes program s [] t
-      if copy && !c.copy then return some (.copy i)
-      if discard && !c.discard then return some (.discard i)
-  for (goal,i) in goals.zipIdx do
-    if !(Proverb.Generics.evidence program s goal).isOk then return some (.bound i)
-  return none
+  -- Primitive class evidence and the classes of a bare parameter are
+  -- independent of the caller's named trait assumptions.
+  let intrinsicClassesOnly := required.isEmpty && !inputs.isEmpty && inputs.all fun
+    | .param _ | .int _ | .float _ | .char | .bool => true
+    | _ => false
+  let check (omitDeclared : Bool) : Except String (Option RequirementFailure) := do
+    let (program,s,types,goals) ← build w inputs scope declared required omitDeclared
+    for ((t,(_,copy,discard)),i) in (types.zip arguments).zipIdx do
+      if !(Proverb.Generics.wellFormed program s t).isOk then return some (.typeArgument i)
+      if copy || discard then
+        let c ← Proverb.Generics.classes program s [] t
+        if copy && !c.copy then return some (.copy i)
+        if discard && !c.discard then return some (.discard i)
+    for (goal,i) in goals.zipIdx do
+      if !(Proverb.Generics.evidence program s goal).isOk then return some (.bound i)
+    return none
+  let result := check intrinsicClassesOnly
+  if result.isOk || intrinsicClassesOnly || declared.isEmpty then return ← result
+  -- Weakening preserves a successful derivation. A missing proof in the
+  -- smaller scope cannot establish failure in the original scope.
+  if let .ok none := check true then return none
+  result
 
 /-- Instantiate this implementation's prerequisites in the caller's scope.
 The receiver match alone is insufficient evidence for any bound. -/
