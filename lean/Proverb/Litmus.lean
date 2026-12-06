@@ -581,7 +581,24 @@ private def payloadSelectorProgram (mode : Mode) : Program :=
       .holdCall "held" "select" [arg] [] [], letv "answer" u32 (.use (cp "held")),
       .release "held", .ret (mv "answer") [] ]] }
 
+private def editPair (body : List Stmt) : Program :=
+  let ty := Ty.named "Envelope"
+  { enums := [{name := "Envelope", plain := true, variants := [("Pair",[u32,u32])]}],
+    fns := [mainFn u32 [
+      letv "p" ty (.enum "Envelope" "Pair" [.nat 3,.nat 7]),
+      .casePlace .mut (.loc "p") (.cons "Pair" ["a","b"] (blk body) .nil),
+      .caseE (mv "p") (.cons "Pair" ["x","y"] (.ret (mv "y") []) .nil) ]] }
+
 private def selectorTests : List Test := [
+  {name := "exclusive enum bindings restore the latest payload", rule := "core.check.case",
+   accept := true, run := some (.returned "42"), prog := editPair [
+     .drop (.loc "b"), .assign (.loc "b") (.use (.nat 42)), .release "b", .release "a"]},
+  {name := "a remaining exclusive sibling keeps the enum inaccessible", rule := "core.check.hold",
+   accept := false, prog := editPair [.release "b", .drop (.loc "p"), .release "a"]},
+  {name := "an exclusive enum field must be restored before release", rule := "core.check.release",
+   accept := false, prog := editPair [.drop (.loc "b"), .release "b", .release "a"]},
+  {name := "an exclusive enum field outlives its reborrow", rule := "core.check.release",
+   accept := false, prog := editPair [.hold "inner" .shr (.loc "a"), .release "a", .release "inner", .release "b"]},
   {name := "a shared accessor returns the selected enum payload address", rule := "core.check.accessor-def",
    accept := true, run := some (.returned "42"), prog := payloadSelectorProgram .shr},
   {name := "a shared accessor cannot escape a payload of an owned parameter", rule := "core.check.accessor-def",

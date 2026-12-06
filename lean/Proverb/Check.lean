@@ -1036,19 +1036,20 @@ were already evaluated. A place case may move the original only here. -/
 def enumArmState (env : Env) (s : Sym) (subject : Option (CaseAccess × Place))
     (tag : String) (binds : List String) (fields : List Ty) : Chk Sym := do
   match subject with
-  | some (.borrow _, _) =>
+  | some (.borrow .shr, _) | some (.borrow .val, _) =>
       unless binds.isEmpty do err s!"borrowed case arm {tag}: payload aliases are not represented"
       return s
-  | some (.shareBound, place) =>
+  | some (.shareBound, place) | some (.borrow .mut, place) =>
       if binds.isEmpty then return s
       unless binds.length == fields.length do err s!"arm {tag}: wrong number of names"
-      let keeps := [(place, Mode.shr)]
+      let mode := if subject.any (fun s => s.1 == .mut) then Mode.mut else Mode.shr
+      let keeps := [(place, mode)]
       let indices ← captureIndices s keeps
       let mut holds := s.holds
       for (name, field) in binds.zipIdx do
         if (s.G.lookup name).isSome || holds.any (·.name == name) then
           err s!"arm {tag}: payload hold {name} is already declared"
-        holds := holds ++ [{ name, mode := .shr, keeps, indices, payload := some (tag, field) }]
+        holds := holds ++ [{ name, mode, keeps, indices, payload := some (tag, field) }]
       return { s with holds }
   | some (.moveBound, place) =>
       if binds.isEmpty then return s
@@ -1379,7 +1380,14 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
         | _ => if h.mode == .mut then err s!"release {x}: the place is not whole" else pure none
       let s1 := { s with G := s.G.filter (·.1 != x), holds := s.holds.filter (·.name != x) }
       let some t := (if h.mode == .mut then content else none) | pure (some s1, a)
-      if let some p := h.path then
+      if h.payload.isSome then
+        let [(p, .mut)] := h.keeps | err "invalid exclusive payload origin"
+        -- The arm may have changed any of its bound fields. A fresh parent
+        -- version prevents entry-value facts from proving claims after release.
+        let (latest, a1) := freshT a
+        let s2 ← updatePart env.prog s1 p latest (heldIndex h.indices)
+        pure (some s2, a1)
+      else if let some p := h.path then
         let s2 ← updatePart env.prog s1 p t (heldIndex h.indices)
         pure (some s2, a)
       else

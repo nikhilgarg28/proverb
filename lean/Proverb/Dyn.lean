@@ -17,6 +17,7 @@ projection or a call. Indices and slice bounds are captured values. -/
 inductive StorageAddress where
   | root (frame : Nat) (place : Root)
   | payload (parent : StorageAddress) (tag : String) (index : Nat)
+  | mutablePayload (parent : StorageAddress) (tag : String) (index : Nat)
   | field (parent : StorageAddress) (name : String)
   | elem (parent : StorageAddress) (index : Nat)
   | range (parent : StorageAddress) (lo hi : Nat)
@@ -24,7 +25,7 @@ inductive StorageAddress where
 
 def StorageAddress.origin : StorageAddress → Nat × Root
   | .root fi r => (fi, r)
-  | .field base _ | .elem base _ | .range base _ _ | .payload base _ _ => base.origin
+  | .field base _ | .elem base _ | .range base _ _ | .payload base _ _ | .mutablePayload base _ _ => base.origin
 
 inductive Val where
   | int (n : Int)
@@ -142,7 +143,7 @@ def readAddress (st : MState) : StorageAddress → Run Val
   | .root fi (.loc x) => do
     let .own v ← st.slot fi x | stuck "unresolved reference"
     pure v
-  | .payload parent tag i => do
+  | .payload parent tag i | .mutablePayload parent tag i => do
     let .enum active fields ← readAddress st parent | stuck "payload of a non-enum"
     unless active == tag do stuck "payload of an inactive variant"
     let some value := fields[i]? | stuck "payload field outside its variant"
@@ -161,6 +162,14 @@ def readCell (st : MState) (addr : StorageAddress) : Run Val := do
   let v ← readAddress st addr
   if v.isEmpty then stuck s!"read of an empty cell at {repr addr}" else pure v
 
+/-- Use the current parent on every write. Two disjoint bindings of one
+variant can therefore be updated in either order without restoring an old sibling. -/
+def MutablePayload.edit (tag : String) (index : Nat) (change : Val → Run Val) (parent : Val) : Run Val := do
+  let .enum active fields := parent | stuck "payload of a non-enum"
+  unless active == tag do stuck "payload of an inactive variant"
+  let some old := fields[index]? | stuck "payload field outside its variant"
+  return .enum active (fields.set index (← change old))
+
 mutual
 /-- Change just the addressed cell, rebuilding its enclosing structured values. -/
 def modifyAddress (st : MState) : StorageAddress → (Val → Run Val) → Run MState
@@ -168,6 +177,7 @@ def modifyAddress (st : MState) : StorageAddress → (Val → Run Val) → Run M
   | .root fi (.loc x), edit => do
     let .own old ← st.slot fi x | stuck "unresolved reference"
     pure (st.setSlot fi x (.own (← edit old)))
+  | .mutablePayload parent tag i, edit => modifyAddress st parent (MutablePayload.edit tag i edit)
   | .payload .., _ => stuck "a write through a shared payload hold"
   | .field parent f, edit => modifyAddress st parent fun old => do
     let v ← edit (← old.fieldValue f)
@@ -412,6 +422,10 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
         if names.isEmpty then exec prog n body st else
           unless names.length == fields.length do stuck "invalid payload bindings for place case"
           match access with
+          | .borrow .mut =>
+            let address ← argPlace st p
+            let slots := names.zipIdx.map fun (name, i) => (name, Slot.ref (.mutablePayload address variant i))
+            exec prog n body {st with stack := st.stack.modify st.cur fun frame => slots ++ frame}
           | .borrow _ => stuck "invalid payload bindings for place case"
           | .moveBound =>
             let st ← writePlace st p .empty

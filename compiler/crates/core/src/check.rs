@@ -2893,8 +2893,10 @@ impl<'a, 'p> Cx<'a, 'p> {
                         ));
                     }
                     let binds = lists.names(*binds);
-                    if matches!(input, ICaseInput::Place(CaseAccess::Borrow(_), _))
-                        && !binds.is_empty()
+                    if matches!(
+                        input,
+                        ICaseInput::Place(CaseAccess::Borrow(Mode::Val | Mode::Shr), _)
+                    ) && !binds.is_empty()
                     {
                         return Err(format!(
                             "borrowed case arm {}: payload aliases are not represented",
@@ -2912,7 +2914,11 @@ impl<'a, 'p> Cx<'a, 'p> {
                     }
                     for (field, (x, t)) in binds.iter().zip(tys).enumerate() {
                         let v = self.fresh()?;
-                        if let ICaseInput::Place(CaseAccess::ShareBound, p) = input {
+                        if let ICaseInput::Place(
+                            access @ (CaseAccess::ShareBound | CaseAccess::Borrow(Mode::Mut)),
+                            p,
+                        ) = input
+                        {
                             if arm.has_local(*x) {
                                 return Err(format!(
                                     "arm {}: payload hold {} is already declared",
@@ -2920,7 +2926,12 @@ impl<'a, 'p> Cx<'a, 'p> {
                                     self.n(*x)
                                 ));
                             }
-                            self.hold_place(&mut arm, *x, Mode::Shr, *p, Some((*variant, field)))?;
+                            let mode = if *access == CaseAccess::ShareBound {
+                                Mode::Shr
+                            } else {
+                                Mode::Mut
+                            };
+                            self.hold_place(&mut arm, *x, mode, *p, Some((*variant, field)))?;
                         } else if arm.has_local(*x) {
                             arm.shadowed = true;
                         }
@@ -3254,6 +3265,13 @@ impl<'a, 'p> Cx<'a, 'p> {
                 {
                     match h.path {
                         Some(p) => self.update_part(s, p, t, Some(&h.indices))?,
+                        None if h.payload.is_some() => {
+                            let [(parent, Mode::Mut)] = h.keeps.as_slice() else {
+                                return Err("invalid exclusive payload origin".into());
+                            };
+                            let latest = self.fresh()?;
+                            self.update_part(s, *parent, latest, Some(&h.indices))?;
+                        }
                         None => {
                             for f in h.finals {
                                 let fact =

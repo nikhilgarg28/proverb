@@ -783,14 +783,16 @@ impl Plan {
                     }
                     p.slots.push((capture, captured));
                 }
-                c::Stmt::CasePlace(c::CaseAccess::Borrow(_), _, arms) => {
+                c::Stmt::CasePlace(c::CaseAccess::Borrow(c::Mode::Shr | c::Mode::Val), _, arms) => {
                     for arm in arms {
                         slots(program, p, &arm.body)?;
                     }
                 }
                 c::Stmt::CaseE(_, arms)
                 | c::Stmt::CasePlace(
-                    c::CaseAccess::MoveBound | c::CaseAccess::ShareBound,
+                    c::CaseAccess::MoveBound
+                    | c::CaseAccess::ShareBound
+                    | c::CaseAccess::Borrow(c::Mode::Mut),
                     _,
                     arms,
                 ) => {
@@ -814,7 +816,13 @@ impl Plan {
                         }
                         for (n, t) in a.binds.iter().zip(&payload.1) {
                             slots(program, p, &c::Stmt::Var(n.clone(), t.clone()))?;
-                            if matches!(s, c::Stmt::CasePlace(c::CaseAccess::ShareBound, ..)) {
+                            if matches!(
+                                s,
+                                c::Stmt::CasePlace(
+                                    c::CaseAccess::ShareBound | c::CaseAccess::Borrow(c::Mode::Mut),
+                                    ..
+                                )
+                            ) {
                                 p.mark_projection(n);
                             }
                         }
@@ -1223,9 +1231,14 @@ impl Plan {
                     let mut modes = vec![c::Mode::Shr; roots.len()];
                     modes[0] = c::Mode::Mut;
                     let mut recipes = vec![];
-                    let mut projected_outputs =
-                        matches!(s, c::Stmt::CasePlace(c::CaseAccess::ShareBound, ..))
-                            .then(Vec::new);
+                    let mut projected_outputs = matches!(
+                        s,
+                        c::Stmt::CasePlace(
+                            c::CaseAccess::ShareBound | c::CaseAccess::Borrow(c::Mode::Mut),
+                            ..
+                        )
+                    )
+                    .then(Vec::new);
                     for (i, a) in arms.iter().enumerate() {
                         let mut body = vec![c::Stmt::Assign(
                             c::Place::Loc("r0".into()),

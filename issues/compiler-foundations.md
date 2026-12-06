@@ -1017,3 +1017,17 @@ edit two siblings in either order inside a struct. A wrong tag, bad index,
 failed edit or write through the existing shared payload address rejects.
 This step covers storage updates. Source pattern binding, exclusive hold
 admission and typed proof restoration remain open.
+
+An unguarded flat mutable enum pattern now binds its fields as exclusive
+places from source through Rust and Lean Core, dictionaries, erasure and all
+three backends. A generic exchange moves a non-discardable ticket from
+its variant, replaces it and returns the old ticket. Reading the owner
+after release observes the replacement. Ordinary ownership rejects using
+the borrowed parent, releasing an uninitialized field and releasing a field
+with a live reborrow. Typed certificates for mutable payload finals,
+returning a mutable payload accessor, and nested mutable bindings remain open.
+
+The next typed acceptance case adds both guarantees to the exchange:
+the entry wrapper equals Full(old), and its final value equals Full(incoming).
+The current source checker reports P0300 on this body. Its runtime success
+and the storage theorem above cover different parts of that contract.

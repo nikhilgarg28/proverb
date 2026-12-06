@@ -53,7 +53,8 @@ inductive Mode where
   deriving Repr, BEq, DecidableEq, Inhabited
 
 /-- A place case observes its discriminator first. A move is performed only
-in a selected arm that binds fields. Borrow modes never transfer a field. -/
+in a selected arm that binds fields. Exclusive borrow arms may bind fields
+as mutable places. Borrow modes never transfer ownership of a field. -/
 inductive CaseAccess where
   | borrow (mode : Mode)
   | moveBound

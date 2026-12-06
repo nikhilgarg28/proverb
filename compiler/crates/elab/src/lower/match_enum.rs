@@ -378,7 +378,8 @@ impl<'a> Lw<'a> {
                 let extract = match subject {
                     Subject::Value(_) => true,
                     Subject::Borrow(..) | Subject::InspectTags { .. } => {
-                        shared && !tag_pattern(pattern)
+                        (shared || matches!(subject, Subject::Borrow(Mode::Mut, _)))
+                            && !tag_pattern(pattern)
                     }
                     Subject::MoveBound(..) => !tag_pattern(pattern),
                 };
@@ -394,7 +395,11 @@ impl<'a> Lw<'a> {
                         return Err(ny(pattern.span(), "here", "this variant payload pattern"));
                     }
                     if matches!(subject, Subject::Borrow(Mode::Mut, _))
-                        && fields.iter().any(|p| p.kind() != K::WildPat)
+                        && fields.iter().any(|p| {
+                            !matches!(p.kind(), K::WildPat | K::IdentPat)
+                                || self.payload_tag(*p).is_some()
+                                || (guard.is_some() && p.kind() != K::WildPat)
+                        })
                     {
                         return Err(ny(
                             pattern.span(),
@@ -527,12 +532,12 @@ impl<'a> Lw<'a> {
             {
                 self.place_operand(place.clone(), *ty, *at)?;
             }
-            if let Subject::Borrow(Mode::Shr, parent) = &subject {
+            if let Subject::Borrow(mode, parent) = &subject {
                 for name in &path.binds {
                     self.aliases.push(Alias {
                         core: name.clone(),
                         place: parent.clone(),
-                        mode: Mode::Shr,
+                        mode: *mode,
                         depth: self.scopes.len(),
                         name: self.source_name(name),
                         shown: self.source_name(parent.root()),
@@ -631,7 +636,7 @@ impl<'a> Lw<'a> {
                 self.emit(body);
                 ended
             };
-            if share_fields && !ended && matches!(subject, Subject::Borrow(..)) {
+            if !path.binds.is_empty() && !ended && matches!(subject, Subject::Borrow(..)) {
                 self.release(self.scopes.len(), expr.span(), true)?;
             }
             let body = self.end_branch(ended);

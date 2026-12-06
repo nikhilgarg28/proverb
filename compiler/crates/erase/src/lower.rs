@@ -692,7 +692,14 @@ impl<'a, 'p> Lower<'a, 'p> {
                 let mut out = Vec::new();
                 let mut exit = None;
                 let mut seen = vec![false; decl.variants.len()];
-                let outputs = if matches!(tag_place, Some((c::CaseAccess::ShareBound, _))) {
+                let binds_addresses = matches!(
+                    tag_place,
+                    Some((
+                        c::CaseAccess::ShareBound | c::CaseAccess::Borrow(c::Mode::Mut),
+                        _
+                    ))
+                );
+                let outputs = if binds_addresses {
                     match self.projection_outputs.take() {
                         Some(dictionary::ProjectionOutputs::Case(arms)) => Some(arms),
                         Some(_) => return Err(Error::new("expected case projection outputs")),
@@ -720,7 +727,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                     let mut binds = Vec::new();
                     for (name, ty) in arm.binds.iter().zip(&decl.variants[v].1) {
                         if let Some(t) = self.checked.ty(ty)? {
-                            if matches!(tag_place, Some((c::CaseAccess::ShareBound, _))) {
+                            if binds_addresses {
                                 let ptr = self.pointer_type(t);
                                 let local = self.slot(name, ptr);
                                 self.bind(name, Some(Binding::Alias(Place::Deref(local))));
@@ -766,7 +773,10 @@ impl<'a, 'p> Lower<'a, 'p> {
                 }
                 let case = match tag_place {
                     Some((c::CaseAccess::MoveBound, place)) => Stmt::CaseMove(place, out),
-                    Some((c::CaseAccess::ShareBound, place)) => Stmt::CaseShared(place, out),
+                    Some((
+                        c::CaseAccess::ShareBound | c::CaseAccess::Borrow(c::Mode::Mut),
+                        place,
+                    )) => Stmt::CaseShared(place, out),
                     Some((c::CaseAccess::Borrow(_), place)) => Stmt::CasePlace(place, out),
                     None => Stmt::Case(o, out),
                 };

@@ -4,17 +4,9 @@ import Proverb.Dyn
 The ownership checker must authorize the parent before exposing this edit. -/
 namespace Proverb.MutablePayload
 
-/-- Use the current parent on every write. Two disjoint bindings of one
-variant can therefore be updated in either order without restoring an old sibling. -/
-def edit (tag : String) (index : Nat) (change : Val → Run Val) (parent : Val) : Run Val := do
-  let .enum active fields := parent | stuck "payload of a non-enum"
-  unless active == tag do stuck "payload of an inactive variant"
-  let some old := fields[index]? | stuck "payload field outside its variant"
-  return .enum active (fields.set index (← change old))
-
 def editAt (st : MState) (parent : StorageAddress) (tag : String) (index : Nat)
     (change : Val → Run Val) : Run MState :=
-  modifyAddress st parent (edit tag index change)
+  modifyAddress st (.mutablePayload parent tag index) change
 
 theorem edit_selected (present : fields[i]? = some old)
     (updated : change old = .ok fresh) :

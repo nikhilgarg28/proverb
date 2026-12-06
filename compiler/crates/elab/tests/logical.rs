@@ -5211,11 +5211,9 @@ fn borrowed_enum_guards_dispatch_on_the_original_tag_and_preserve_ownership() {
         .replace("r: &Reading", "r: &mut Reading")
         .replace("match &r", "match &mut r")
         .replace("observe(&r)", "observe(&mut r)");
-    let (_, diagnostics) = elaborate(&mutable_alias);
-    assert!(
-        diagnostics.contains("borrowed enum payload alias"),
-        "{diagnostics}"
-    );
+    let (core, diagnostics) = elaborate(&mutable_alias);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
 
     let conflict =
         "enum E { V(u32), Z } fn bad(n: &E) -> u32 { match &mut n { E::V(_) => 1, _ => 0 } }";
@@ -6232,4 +6230,19 @@ fn sibling_tag_decisions_keep_the_missing_combination_and_shadowed_proof_checks(
         diagnostics.contains("a proof statement in unreachable source"),
         "{diagnostics}"
     );
+}
+
+#[test]
+fn mutable_enum_bindings_exclude_the_parent_and_require_replacement() {
+    let source = include_str!("mutable-enum-binding.prvb");
+    for (change, code) in [
+        (
+            source.replace("b = a;", "owner = Pair::Empty; b = a;"),
+            "P0307",
+        ),
+        (source.replace("value = incoming; old", "old"), "P0309"),
+    ] {
+        let (_, diagnostics) = elaborate(&change);
+        assert!(diagnostics.contains(code), "{diagnostics}");
+    }
 }

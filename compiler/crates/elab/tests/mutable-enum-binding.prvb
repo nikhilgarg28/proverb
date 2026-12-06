@@ -1,0 +1,23 @@
+enum Pair { Both(u32, u32), Empty }
+
+fn edit(owner: &mut Pair) {
+    match &mut owner {
+        Pair::Both(a, b) => { b = a; a = 42u32; },
+        Pair::Empty => {},
+    }
+}
+#[derive(!Discard)] struct Ticket { seat: u32 }
+enum Wrapped<T: ?Discard> { Full(T) }
+fn exchange<T: ?Discard>(p: &mut Wrapped<T>, incoming: T) -> T {
+    match &mut p { Wrapped::Full(value) => { let old = value; value = incoming; old } }
+}
+fn main() -> u32 {
+    let mut p = Pair::Both(7u32, 1u32);
+    edit(&mut p);
+    let mut wrapped = Wrapped::Full(Ticket { seat: 9u32 });
+    let Ticket { seat: prior } = exchange(&mut wrapped, Ticket { seat: 13u32 });
+    let latest = match { wrapped } { Wrapped::Full(t) => { let Ticket { seat } = t; seat } };
+    if prior == 9u32 && latest == 13u32 {
+        match p { Pair::Both(a, b) if b == 7u32 => a, _ => 0 }
+    } else { 0 }
+}

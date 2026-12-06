@@ -2035,3 +2035,8 @@ fn consuming_a_generic_record_proves_the_extracted_field() {
 fn sibling_tag_matches_keep_guard_order_across_payloads() {
     assert_source_returns_42(include_str!("../../elab/tests/sibling-tag-match.prvb"));
 }
+
+#[test]
+fn mutable_payload_bindings_edit_the_original_enum() {
+    assert_source_returns_42(include_str!("../../elab/tests/mutable-enum-binding.prvb"));
+}
