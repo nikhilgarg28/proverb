@@ -40,6 +40,8 @@ relocation audit stops publication. Hosted test runners still require the
 system linker. The default is `--dev-linker system`. See [the linker
 crate](../../../linker/README.md) for the supported input subset and tests.
 
+For package builds, `--verify-incremental` recomputes source artifacts, core checking and partitioned Cranelift objects. It fails on a disagreement and preserves the published executable. For Linux development tests the driver supplies the native launcher and falls back to hosted linking when a runtime dependency requires it.
+
 ## Artifacts and profiles
 
 `build` defaults to `--emit exe`. Other artifacts (`obj`, `c`, `header`,

@@ -377,6 +377,54 @@ impl proverb_types::replay::SourceCache for TargetCache {
     }
 }
 
+/// Recompute every requested source item. Compare new encodings against
+/// matching receipts without publishing over evidence of a disagreement.
+pub struct VerifySource<'a> {
+    cache: &'a TargetCache,
+    mismatch: Mutex<Option<(&'static str, usize, usize)>>,
+}
+
+impl<'a> VerifySource<'a> {
+    pub fn new(cache: &'a TargetCache) -> Self {
+        Self {
+            cache,
+            mismatch: Mutex::default(),
+        }
+    }
+
+    pub fn mismatch(&self) -> Option<(&'static str, usize, usize)> {
+        *self.mismatch.lock().unwrap()
+    }
+}
+
+impl proverb_types::replay::SourceCache for VerifySource<'_> {
+    fn read(&self, _: &'static str, _: usize, _: usize, _: Digest) -> Option<Vec<u8>> {
+        None
+    }
+    fn write(
+        &self,
+        stage: &'static str,
+        module: usize,
+        slot: usize,
+        revision: Digest,
+        bytes: Vec<u8>,
+    ) {
+        if proverb_types::replay::SourceCache::read(self.cache, stage, module, slot, revision)
+            .is_some_and(|stored| {
+                stored != bytes
+                    && (stage != "lowered-body"
+                        || !proverb_elab::lowered_replay_agrees(&stored, &bytes))
+            })
+        {
+            let mut first = self.mismatch.lock().unwrap();
+            let item = (stage, module, slot);
+            if first.is_none_or(|old| item < old) {
+                *first = Some(item);
+            }
+        }
+    }
+}
+
 /// One atomic archive per module and stage. Payloads are decoded by their
 /// owning stage, and unrelated entries stay in their original wire form.
 #[derive(Default)]

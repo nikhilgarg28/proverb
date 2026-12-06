@@ -34,11 +34,14 @@ pub trait SourceCache: Sync {
 #[derive(Default)]
 pub struct Reuse {
     pub reused: usize,
+    pub hit_work: std::time::Duration,
     pub recomputed: usize,
 }
 
 impl Reuse {
-    pub(crate) fn record(&mut self, hit: bool) {
+    pub fn record(&mut self, elapsed: Option<std::time::Duration>) {
+        let hit = elapsed.is_some();
+        self.hit_work += elapsed.unwrap_or_default();
         self.reused += usize::from(hit);
         self.recomputed += usize::from(!hit);
     }
@@ -364,6 +367,14 @@ struct CheckedBody {
     summaries: Vec<(Span, String, String)>,
 }
 
+// A source shift changes absolute node keys and their hash-bucket order.
+// Visit nodes in source order before assigning wire-local type indices.
+fn ordered_nodes<V>(nodes: &FastMap<u32, V>) -> Vec<(&u32, &V)> {
+    let mut ordered: Vec<_> = nodes.iter().collect();
+    ordered.sort_unstable_by_key(|(index, _)| **index);
+    ordered
+}
+
 pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Option<Vec<u8>> {
     if !checked.diags.is_empty() {
         return None;
@@ -381,14 +392,12 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
             .then(|| index - decl.index())
     };
     let mut ty = |ty| import_type(&mut arena, from, ty, &mut memo);
-    let exprs = body
-        .exprs
-        .iter()
+    let exprs = ordered_nodes(&body.exprs)
+        .into_iter()
         .map(|(&index, &value)| Some((node(index)?, ty(value))))
         .collect::<Option<_>>()?;
-    let locals = body
-        .locals
-        .iter()
+    let locals = ordered_nodes(&body.locals)
+        .into_iter()
         .map(|(&index, value)| {
             Some((
                 node(index)?,
@@ -399,9 +408,8 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
             ))
         })
         .collect::<Option<_>>()?;
-    let calls = body
-        .calls
-        .iter()
+    let calls = ordered_nodes(&body.calls)
+        .into_iter()
         .map(|(&index, call)| {
             Some((
                 node(index)?,
@@ -411,14 +419,12 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
         })
         .collect::<Option<_>>()?;
     let start = decl.span().start;
-    let call_input_indices = body
-        .call_input_indices
-        .iter()
+    let call_input_indices = ordered_nodes(&body.call_input_indices)
+        .into_iter()
         .map(|(&index, inputs)| Some((node(index)?, inputs.clone())))
         .collect::<Option<_>>()?;
-    let lends = body
-        .lends
-        .iter()
+    let lends = ordered_nodes(&body.lends)
+        .into_iter()
         .map(|(&index, lending)| Some((node(index)?, node(lending.place)?, lending.mode)))
         .collect::<Option<_>>()?;
     let summaries = checked

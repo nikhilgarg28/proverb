@@ -205,7 +205,7 @@ fn build(
     let runtime_source = specialized
         .as_ref()
         .map_or(&loaded.program, |p| p.program());
-    let checked = loaded.checked(runtime_source, options.threads, timings).map_err(|e| {
+    let checked = loaded.checked(runtime_source, options.threads, options.verify_incremental, timings).map_err(|e| {
         if e.kind==proverb_erase::ErrorKind::Rejected {
             if let Some(failure) = loaded.report_index_obligation(&e.message, options.json)
                 .or_else(|| loaded.report_missing_scalar(&e.message, options.json)) {
@@ -420,7 +420,13 @@ fn build(
                     };
                     if options.emit == Emit::Exe && loaded.cache.is_some() {
                         let objects = cranelift_objects(
-                            &prepared, &native, entry, loaded, &scratch, timings,
+                            &prepared,
+                            &native,
+                            entry,
+                            loaded,
+                            &scratch,
+                            options.verify_incremental,
+                            timings,
                         )?;
                         let mut objects = objects.into_iter();
                         let first = objects.next().expect("executable has an entry object");
@@ -440,36 +446,42 @@ fn build(
             };
             if options.emit == Emit::Exe && !pinned_exe {
                 let exe = scratch.path.join("program");
-                timings.measure("link", || {
-                    if cfg!(all(target_os = "linux", target_arch = "x86_64"))
-                        && options.auto_dev_linker
-                        && options.backend == Backend::Cranelift
-                        && !options.release
-                        && try_dev_link(
+                let objects: Vec<_> = std::iter::once(object).chain(extra_objects).collect();
+                let custom = cfg!(all(target_os = "linux", target_arch = "x86_64"))
+                    && options.auto_dev_linker
+                    && options.backend == Backend::Cranelift
+                    && !options.release
+                    && timings.measure("dev-link", || {
+                        try_dev_link(
                             None,
-                            std::iter::once(object.clone()).chain(extra_objects.iter().cloned()),
+                            objects.iter().cloned(),
                             &exe,
                             &output,
                             loaded.cache.as_ref(),
-                        )?
-                    {
-                        return Ok(());
-                    }
-                    if extra_objects.is_empty() {
-                        gcc(&[], &object, &exe, "linking")
-                    } else {
-                        let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
-                        tool(
-                            Command::new(cc)
-                                .arg(&object)
-                                .args(&extra_objects)
-                                .arg("-o")
-                                .arg(&exe),
-                            "linking",
                         )
-                    }
-                })?;
-                exe
+                    })?;
+                if custom {
+                    exe
+                } else if !options.release
+                    && options.backend == Backend::Cranelift
+                    && loaded.cache.is_some()
+                {
+                    crate::testing::artifacts::TestArtifacts::new(loaded.cache.as_ref(), false)
+                        .program(&objects, &scratch, timings)?
+                } else {
+                    timings.measure("link", || {
+                        if objects.len() == 1 {
+                            gcc(&[], &objects[0], &exe, "linking")
+                        } else {
+                            let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+                            tool(
+                                Command::new(cc).args(&objects).arg("-o").arg(&exe),
+                                "linking",
+                            )
+                        }
+                    })?;
+                    exe
+                }
             } else {
                 object
             }
@@ -509,7 +521,7 @@ pub(crate) fn cranelift(
     });
     let previous = cached_object
         .as_ref()
-        .and_then(|path| timings.measure("native-object-cache-read", || crate::cache::read(path)));
+        .and_then(|path| timings.lookup("native-object-cache-read", || crate::cache::read(path)));
     if let Some(bytes) = previous {
         timings.reuse("native-object", 1, 0);
         return Ok(bytes);
@@ -567,6 +579,7 @@ pub(crate) fn cranelift_objects(
     entry: Option<proverb_codegen::Entry<'_>>,
     loaded: &Loaded,
     scratch: &Scratch,
+    verify: bool,
     timings: &mut Timings,
 ) -> Result<Vec<PathBuf>> {
     use crate::cache::{NativeStencils, encode};
@@ -625,10 +638,21 @@ pub(crate) fn cranelift_objects(
         );
     }
     encode(&mut context, &format!("{:?}", prepared.options().bindings));
-    let (mut reused, mut recomputed) = (0, 0);
-    let (mut reused_functions, mut compiled_functions) = (0, 0);
-    let mut files = Vec::new();
-    for (module, functions) in groups {
+    use rayon::prelude::*;
+    let cache = loaded.cache.as_ref();
+    let groups: Vec<_> = groups.into_iter().collect();
+    let workers = match prepared.options().threads {
+        0 => std::thread::available_parallelism().map_or(1, usize::from),
+        n => n,
+    }
+    .min(program.functions.len().saturating_add(1))
+    .max(1);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(workers)
+        .build()
+        .map_err(|e| backend_error(format!("creating native code generation workers: {e}")))?;
+    let emit = |(module, functions): (usize, BTreeSet<usize>)| -> Result<_> {
+        let mut timings = Timings::new();
         let part = proverb_backend_cranelift::ObjectPart {
             functions: &functions,
             defines_statics: module == GENERATED,
@@ -643,18 +667,27 @@ pub(crate) fn cranelift_objects(
             encode(&mut key, &statics);
         }
         let key = key.finalize();
-        if let Some(path) = loaded.cache.as_ref().and_then(|cache| {
-            timings.measure("native-object-cache-read", || cache.read_module(key))
-        }) {
-            reused += 1;
-            files.push(path);
-            continue;
+        let check_object = |bytes: &[u8]| -> Result<()> {
+            let fresh = proverb_backend_cranelift::emit_part(prepared, native, entry, part, None)
+                .map_err(backend_error)?;
+            if fresh.object != bytes {
+                return Err(backend_error(format!(
+                    "incremental and fresh native object disagree for module {module}"
+                )));
+            }
+            Ok(())
+        };
+        if let Some(path) = cache
+            .and_then(|cache| timings.lookup("native-object-cache-read", || cache.read_module(key)))
+        {
+            if verify {
+                timings.measure("verify-incremental-object", || {
+                    check_object(&fs::read(&path).map_err(|e| Failure::io(&path, e))?)
+                })?;
+            }
+            return Ok((path, true, 0, 0, timings));
         }
-        recomputed += 1;
-        let stencils = loaded
-            .cache
-            .as_ref()
-            .map(|cache| NativeStencils { cache, module });
+        let stencils = cache.map(|cache| NativeStencils { cache, module });
         let output = proverb_backend_cranelift::emit_part(
             prepared,
             native,
@@ -669,18 +702,49 @@ pub(crate) fn cranelift_objects(
         timings.work("native-lower-work", output.lower_work_ms);
         timings.work("native-compile-work", output.compile_work_ms);
         timings.add("native-object", output.object_ms);
-        reused_functions += output.reused_functions;
-        compiled_functions += output.compiled_functions;
-        let cached = loaded.cache.as_ref().and_then(|cache| {
+        if verify && output.reused_functions != 0 {
+            timings.measure("verify-incremental-object", || check_object(&output.object))?;
+        }
+        let cached = cache.and_then(|cache| {
             timings.measure("native-object-cache-write", || {
                 cache.store_module(key, &output.object)
             })
         });
-        files.push(match cached {
+        let path = match cached {
             Some(path) => path,
             None => scratch.write(&format!("module-{module}.o"), output.object)?,
-        });
+        };
+        Ok((
+            path,
+            false,
+            output.reused_functions,
+            output.compiled_functions,
+            timings,
+        ))
+    };
+    let results: Vec<_> = timings.measure("native-modules", || {
+        pool.install(|| groups.into_par_iter().map(emit).collect())
+    });
+    let mut files = Vec::with_capacity(results.len());
+    let mut reused = 0;
+    let mut reused_functions = 0;
+    let mut compiled_functions = 0;
+    for result in results {
+        let (path, hit, functions_hit, functions_built, module) = result?;
+        files.push(path);
+        reused += usize::from(hit);
+        reused_functions += functions_hit;
+        compiled_functions += functions_built;
+        for mut stage in module.stages {
+            // Wall time is reported by native-modules; module workers overlap.
+            if stage["work_ms"].is_null() {
+                stage["work_ms"] = stage["ms"].clone();
+                stage["ms"] = 0.0.into();
+            }
+            timings.stages.push(stage);
+        }
     }
+    let recomputed = files.len() - reused;
     timings.reuse("native-object", reused, recomputed);
     timings.reuse("native-functions", reused_functions, compiled_functions);
     if let Some(cache) = &loaded.cache {

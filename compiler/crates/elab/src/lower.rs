@@ -3418,10 +3418,19 @@ impl<'a> Lw<'a> {
         Ok(())
     }
     fn proof_enter(&mut self, block: Node<'a>) -> R<bool> {
-        if self.proof_root.is_none() || self.proof_root == Some(block.index()) {
+        let Some(root) = self.proof_root else {
+            return Ok(false);
+        };
+        if root == block.index() {
             return Ok(false);
         }
-        let scope = block.index() + 1;
+        // Untyped markers are private to this body and survive source shifts.
+        // Typed witnesses keep the absolute identities used by the proof planner.
+        let scope = if self.typed_proofs {
+            block.index() + 1
+        } else {
+            block.index() - root
+        };
         self.proof_event(
             ProofEvent::Enter {
                 parent: *self.proof_scopes.last().unwrap(),

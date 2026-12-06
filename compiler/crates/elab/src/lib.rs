@@ -21,6 +21,7 @@ pub mod logical_access;
 mod lower;
 mod permissions;
 mod replay;
+pub use replay::lowered_replay_agrees;
 mod source_std;
 
 use proverb_core::{EnumDecl, Linkage, Program, StructDecl};
@@ -852,6 +853,7 @@ fn run(
                 None,
             );
         };
+        let started = cache.map(|_| std::time::Instant::now());
         let cached = cache.zip(local_names).and_then(|(cache, local_names)| {
             let revision = checked.revisions.get(i).copied().flatten()?;
             Some((
@@ -865,7 +867,7 @@ fn run(
             && let Some((previous_typed, lowered)) = replay::decode_lowered(&wire, decl)
             && previous_typed == typed
         {
-            return (Some(Ok(lowered)), Some(true));
+            return (Some(Ok(lowered)), Some(started.map(|t| t.elapsed())));
         }
         let lowered = lower::function(resolved, checked, &names, id, f, body, typed);
         if let Some((cache, key)) = cached
@@ -874,7 +876,7 @@ fn run(
         {
             cache.write("lowered-body", f.file.0 as usize, i, key, wire);
         }
-        (Some(lowered), cached.map(|_| false))
+        (Some(lowered), cached.map(|_| None))
     });
     let mut trait_members: HashMap<ItemId, Vec<proverb_core::GenericFnDecl>> = HashMap::default();
     let mut impl_members: HashMap<proverb_types::ImplId, Vec<proverb_core::GenericFnDecl>> =
@@ -884,8 +886,7 @@ fn run(
     let mut reuse = Reuse::default();
     for (i, (f, (r, status))) in sigs.fns.iter().zip(lowered).enumerate() {
         if let Some(hit) = status {
-            reuse.reused += usize::from(hit);
-            reuse.recomputed += usize::from(!hit);
+            reuse.record(hit);
         }
         match r {
             Some(Ok(lowered)) => {

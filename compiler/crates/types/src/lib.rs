@@ -154,6 +154,7 @@ fn run(
         if decl.child(proverb_syntax::Kind::Block).is_none() {
             return (check::check_fn(&cx, id), None);
         }
+        let started = std::time::Instant::now();
         let key = revisions.body(resolved, signature, id);
         if signature.logic {
             return (check::check_fn(&cx, id), Some((key, None)));
@@ -161,14 +162,14 @@ fn run(
         if let Some(wire) = cache.read("typed-body", signature.file.0 as usize, i, key)
             && let Some(body) = replay::decode_body(&sigs, decl, &wire)
         {
-            return (body, Some((key, Some(true))));
+            return (body, Some((key, Some(Some(started.elapsed())))));
         }
         let body = check::check_fn(&cx, id);
         let counted = body.body.is_some() || !body.diags.is_empty();
         if let Some(wire) = replay::encode_body(&sigs, decl, &body) {
             cache.write("typed-body", signature.file.0 as usize, i, key, wire);
         }
-        (body, counted.then_some((key, Some(false))))
+        (body, counted.then_some((key, Some(None))))
     });
     let mut files: Vec<FileTypes> = resolved
         .world

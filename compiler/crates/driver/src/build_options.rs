@@ -10,7 +10,7 @@ Aliases: b = build, c = check, r = run.
   --profile dev|release       optimization profile (default: dev)
   --backend cranelift|llvm|c   Linux x86-64: dev uses Cranelift, release LLVM O3;
                               other hosts default to C
-  --verify-incremental        compare cached frontend core with a fresh compilation
+  --verify-incremental        recheck source artifacts, core and partitioned native objects
   --verify-codegen            verify development Cranelift IR (always on in release and CI)
   --dev-linker system|auto    select development native linking (default: system)
   --emit <kind>               exe (default), obj, c, header, clif, or llvm-ir;

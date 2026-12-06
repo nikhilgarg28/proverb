@@ -321,16 +321,27 @@ pub fn load(
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
 ) -> Result<Loaded> {
-    let warm = load_impl(options, timings, protected, package, true)?;
+    let warm = load_impl(options, timings, protected, package, true, None)?;
     if options.verify_incremental && package.is_some() {
         timings.measure("verify-incremental-frontend", || -> Result<()> {
+            let oracle = warm.cache.as_ref().map(crate::cache::VerifySource::new);
             let cold = load_impl(
                 options,
                 &mut Timings::new(),
                 &mut Vec::new(),
                 package,
                 false,
+                oracle
+                    .as_ref()
+                    .map(|c| c as &dyn proverb_types::replay::SourceCache),
             )?;
+            if let Some((stage, module, slot)) = oracle.and_then(|c| c.mismatch()) {
+                return Err(Failure::new(
+                    903,
+                    format!("fresh {stage} disagrees with cached module {module}, item {slot}"),
+                    "Preserve the cache and report the edit sequence.",
+                ));
+            }
             if serde_json::to_vec(&warm.program).expect("serialize warm core")
                 != serde_json::to_vec(&cold.program).expect("serialize cold core")
             {
@@ -352,6 +363,7 @@ fn load_impl(
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
     use_cache: bool,
+    oracle: Option<&dyn proverb_types::replay::SourceCache>,
 ) -> Result<Loaded> {
     if options.core {
         let path = &options.paths[0];
@@ -417,7 +429,7 @@ fn load_impl(
         }
         add_manifest_std(options, &mut sources, &mut parsed, &mut organization);
         if let (Some(key), Some(target_cache)) = (frontend_key, &cache) {
-            let remembered: Option<Frontend> = timings.measure("frontend-cache-read", || {
+            let remembered: Option<Frontend> = timings.lookup("frontend-cache-read", || {
                 target_cache.read_keyed("frontend.json", key)
             });
             if let Some((program, locations, tests)) = remembered
@@ -518,16 +530,18 @@ fn load_impl(
     if resolved.errors() > 0 {
         return Err(Failure::reported());
     }
-    let checked = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
+    let source_cache = oracle.or_else(|| {
+        cache
+            .as_ref()
+            .filter(|_| frontend_key.is_some())
+            .map(|c| c as &dyn proverb_types::replay::SourceCache)
+    });
+    let checked = if let Some(cache) = source_cache {
         let (checked, reuse) = timings.measure("typecheck", || {
             proverb_types::check_with_cache(&resolved, options.threads, options.target, cache)
         });
-        timings.reuse(
-            "module-signatures",
-            reuse.signatures.reused,
-            reuse.signatures.recomputed,
-        );
-        timings.reuse("typed-body", reuse.bodies.reused, reuse.bodies.recomputed);
+        timings.source_reuse("module-signatures", &reuse.signatures);
+        timings.source_reuse("typed-body", &reuse.bodies);
         checked
     } else {
         timings.measure("typecheck", || {
@@ -562,16 +576,12 @@ fn load_impl(
     } else {
         vec![]
     };
-    let elaborated = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
+    let elaborated = if let Some(cache) = source_cache {
         let (elaborated, reuse) = timings.measure("elaborate", || {
             proverb_elab::elaborate_with_cache(&resolved, &checked, options.threads, cache)
         });
-        timings.reuse("lowered-body", reuse.bodies.reused, reuse.bodies.recomputed);
-        timings.reuse(
-            "source-proofs",
-            reuse.proofs.reused,
-            reuse.proofs.recomputed,
-        );
+        timings.source_reuse("lowered-body", &reuse.bodies);
+        timings.source_reuse("source-proofs", &reuse.proofs);
         elaborated
     } else {
         timings.measure("elaborate", || {
@@ -766,10 +776,24 @@ impl Loaded {
         &self,
         program: &'a proverb_core::Program,
         threads: usize,
+        verify: bool,
         timings: &mut Timings,
     ) -> std::result::Result<proverb_erase::Checked<'a>, proverb_erase::Error> {
         if let Some(cache) = &self.cache {
-            cache.checked(program, threads, timings)
+            let cached = cache.checked(program, threads, timings);
+            if verify {
+                let fresh = timings.measure("verify-incremental-core", || {
+                    proverb_erase::Checked::new(program)
+                });
+                if cached.as_ref().err() != fresh.as_ref().err() {
+                    return Err(proverb_erase::Error {
+                        function: None,
+                        kind: proverb_erase::ErrorKind::Rejected,
+                        message: "incremental and fresh core check disagree".into(),
+                    });
+                }
+            }
+            cached
         } else {
             timings.measure("core-check+erase-prepare", || {
                 proverb_erase::Checked::new(program)

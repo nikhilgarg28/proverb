@@ -45,6 +45,7 @@ pub(crate) fn lowered_key(
 struct WriteLowered<'a> {
     node: u32,
     start: u32,
+    end: u32,
     typed: bool,
     function: &'a LoweredFunction,
 }
@@ -53,6 +54,7 @@ struct WriteLowered<'a> {
 struct ReadLowered {
     node: u32,
     start: u32,
+    end: u32,
     typed: bool,
     function: LoweredFunction,
 }
@@ -65,6 +67,7 @@ pub(crate) fn encode_lowered(
     serde_json::to_vec(&WriteLowered {
         node: decl.index(),
         start: decl.span().start,
+        end: decl.end_index(),
         typed,
         function,
     })
@@ -72,7 +75,17 @@ pub(crate) fn encode_lowered(
 }
 
 pub(crate) fn decode_lowered(bytes: &[u8], decl: Node<'_>) -> Option<(bool, LoweredFunction)> {
+    read_at(bytes, decl.index(), decl.span().start, decl.end_index())
+}
+
+fn read_at(
+    bytes: &[u8],
+    current_node: u32,
+    current_start: u32,
+    current_end: u32,
+) -> Option<(bool, LoweredFunction)> {
     let ReadLowered {
+        end: _,
         node,
         start,
         typed,
@@ -81,16 +94,29 @@ pub(crate) fn decode_lowered(bytes: &[u8], decl: Node<'_>) -> Option<(bool, Lowe
     // Literal symbols use file token indices, and typed proof metadata
     // contains both source nodes and byte spans. Recompute when these
     // position-dependent artifacts move.
-    if !function.literals.is_empty() && decl.index() != node
-        || !function.proofs.events.is_empty()
-            && (decl.index() != node || decl.span().start != start)
+    if !function.literals.is_empty() && current_node != node
+        || !function.proofs.events.is_empty() && (current_node != node || current_start != start)
     {
         return None;
     }
     if let Some(markers) = &mut function.source_scopes {
-        markers.relocate_locations(node, decl.index(), decl.end_index())?;
+        markers.relocate_locations(node, current_node, current_end)?;
     }
     Some((typed, function))
+}
+
+/// Compare the artifact that normal replay would return at the current source
+/// position with a fresh lowering. An inapplicable old encoding is a cache miss.
+pub fn lowered_replay_agrees(stored: &[u8], fresh: &[u8]) -> bool {
+    let Ok(current) = serde_json::from_slice::<ReadLowered>(fresh) else {
+        return false;
+    };
+    let Some((typed, function)) = read_at(stored, current.node, current.start, current.end) else {
+        return true;
+    };
+    typed == current.typed
+        && matches!((serde_json::to_value(&function), serde_json::to_value(&current.function)),
+            (Ok(actual), Ok(expected)) if actual == expected)
 }
 
 /// Proof recipes are replayed against the current admitted environment,
@@ -138,12 +164,12 @@ impl<'a> ProofCache<'a> {
         slot: usize,
         revision: Revision,
     ) -> Option<ProofSnapshot> {
+        let started = std::time::Instant::now();
         let hit = self
             .store
             .read(stage, module, slot, revision)
             .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        self.reuse.reused += usize::from(hit.is_some());
-        self.reuse.recomputed += usize::from(hit.is_none());
+        self.reuse.record(hit.as_ref().map(|_| started.elapsed()));
         hit
     }
 

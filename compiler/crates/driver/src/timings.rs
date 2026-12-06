@@ -18,6 +18,15 @@ impl Timings {
         self.add(stage, started.elapsed().as_secs_f64() * 1000.0);
         value
     }
+    pub fn lookup<T>(&mut self, stage: &str, f: impl FnOnce() -> Option<T>) -> Option<T> {
+        let started = Instant::now();
+        let result = f();
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        self.stages.push(
+            json!({"stage":stage, "ms":ms, "hit_work_ms":if result.is_some() {ms} else {0.0}}),
+        );
+        result
+    }
     pub fn add(&mut self, stage: &str, ms: f64) {
         self.stages.push(json!({"stage":stage, "ms":ms}));
     }
@@ -28,6 +37,9 @@ impl Timings {
     pub fn reuse(&mut self, stage: &str, reused: usize, recomputed: usize) {
         self.stages
             .push(json!({"stage":stage, "ms":0.0, "reused":reused, "recomputed":recomputed}));
+    }
+    pub fn source_reuse(&mut self, stage: &str, reuse: &proverb_types::replay::Reuse) {
+        self.stages.push(json!({"stage":stage, "ms":0.0, "reused":reuse.reused, "recomputed":reuse.recomputed, "hit_work_ms":reuse.hit_work.as_secs_f64()*1000.0}));
     }
     pub fn report(
         &self,

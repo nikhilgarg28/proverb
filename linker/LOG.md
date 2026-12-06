@@ -49,3 +49,13 @@ On Linux x86-64 the driver now supplies a preassembled SysV test launcher and em
 The Apple Silicon generation publication spike passed on GitHub's macos-15 runner, including ad hoc signing, launch, and continued execution of the old inode. Linux driver integration passed all 67 build-command tests after bringing the implementation branch up to main. The host tool cache now supplies the same bounded environment it hashes for standard system tools and preserves the complete environment for custom CC wrappers. An unrelated environment change reused the test executable.
 
 A single eight-module, 12-functions-per-module run measured 25.7 ms unchanged, 35.4 ms after a body edit, and 48.9 ms after adding a private function. The body edit was 1.38 times unchanged in this sample. The test package took 12.9 ms unchanged and 12.2 ms with the unrelated environment variable. Both recorded one executable hit and zero relinks. These measurements use the default system linker; use the separate verifier run to check warm/cold equivalence without including verifier overhead in the latency sample.
+
+## Validating per-item reuse
+
+The verification build recomputes source shards, typed and lowered bodies and proof-cache entries. It compares the core-check verdict with an empty memo and regenerates each reused native module without machine-code stencils. The mutation fixture redirects a valid build-key receipt to another valid object. The verifier detects the disagreement before publication.
+
+The first line-shift case exposed two representation differences. Untyped lexical scope identifiers depended on absolute block positions, and serialization assigned local type indices in hash-bucket order. Untyped scope IDs now use the containing function body's root. Typed-body serialization visits nodes in source order. The oracle relocates applicable stored lowerings before comparing their contents.
+
+Native functions and modules now share one bounded work-stealing pool per target. The system-link path for cached Cranelift development executables uses the host dependency receipt, including the ordered object inputs. No-edit builds report a link hit. Source-stage hit measurements sum the elapsed work of individual hits, including decoding. They can exceed wall time when workers overlap.
+
+A forced-move test with 24 referrers retained 25 of 26 object receipts when the callee moved and one of 26 when the static moved. Both new images ran and produced the updated result. The ELF verifier separately checks loader permissions, page alignment, disjoint ranges, and the stack header. The mutation corpus changes a segment to writable/executable and aliases a text mapping onto the file header.

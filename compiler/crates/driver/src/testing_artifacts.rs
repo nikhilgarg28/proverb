@@ -88,7 +88,44 @@ impl TestArtifacts<'_> {
         scratch: &Scratch,
         timings: &mut Timings,
     ) -> Result<PathBuf> {
-        let key = self.key("test-executable", |hash| {
+        let (executable, key) =
+            self.link_output("test-link", runner_name(), objects, scratch, timings)?;
+        let path = self.path(key);
+        if let (Some(cache), Some(revision), Some(key), Some(path)) =
+            (self.cache, self.runner_revision(source), key, path)
+            && path.is_file()
+        {
+            cache.write(
+                "test-runner.json",
+                &Runner {
+                    revision,
+                    artifact: *key.as_bytes(),
+                    tests: tests.to_vec(),
+                },
+            );
+        }
+        Ok(executable)
+    }
+
+    pub fn program(
+        &self,
+        objects: &[PathBuf],
+        scratch: &Scratch,
+        timings: &mut Timings,
+    ) -> Result<PathBuf> {
+        self.link_output("link", "program", objects, scratch, timings)
+            .map(|(file, _)| file)
+    }
+
+    fn link_output(
+        &self,
+        stage: &str,
+        name: &str,
+        objects: &[PathBuf],
+        scratch: &Scratch,
+        timings: &mut Timings,
+    ) -> Result<(PathBuf, Option<blake3::Hash>)> {
+        let key = self.key(stage, |hash| {
             for object in objects {
                 hash.update(hash_file(object)?.as_bytes());
             }
@@ -96,8 +133,8 @@ impl TestArtifacts<'_> {
         });
         let path = self.path(key);
         let executable = self.build(
-            "test-link",
-            runner_name(),
+            stage,
+            name,
             path.clone(),
             scratch,
             timings,
@@ -116,20 +153,7 @@ impl TestArtifacts<'_> {
                 command.args(objects).arg("-o").arg(path);
             },
         )?;
-        if let (Some(cache), Some(revision), Some(key), Some(path)) =
-            (self.cache, self.runner_revision(source), key, path)
-            && path.is_file()
-        {
-            cache.write(
-                "test-runner.json",
-                &Runner {
-                    revision,
-                    artifact: *key.as_bytes(),
-                    tests: tests.to_vec(),
-                },
-            );
-        }
-        Ok(executable)
+        Ok((executable, key))
     }
 
     pub fn reuse_runner(
@@ -153,7 +177,7 @@ impl TestArtifacts<'_> {
                 .all(|id| runner.tests.binary_search(id).is_ok())
         {
             let key = blake3::Hash::from(runner.artifact);
-            let cached = timings.measure("test-artifact-read", || read(&cache.test_artifact(key)));
+            let cached = timings.lookup("test-artifact-read", || read(&cache.test_artifact(key)));
             if let Some(bytes) = cached {
                 let executable = restore(scratch, runner_name(), &bytes, true)?;
                 timings.reuse("test-executable", 1, 0);
@@ -198,9 +222,9 @@ impl TestArtifacts<'_> {
     ) -> Result<PathBuf> {
         let output = scratch.path.join(name);
         if let Some(cache_path) = &cache_path {
-            let cached = timings.measure("test-artifact-read", || read(cache_path));
+            let cached = timings.lookup("test-artifact-read", || read(cache_path));
             if let Some(bytes) = cached {
-                restore(scratch, name, &bytes, stage == "test-link")?;
+                restore(scratch, name, &bytes, matches!(stage, "test-link" | "link"))?;
                 timings.reuse(stage, 1, 0);
                 return Ok(output);
             }

@@ -52,6 +52,18 @@ _start:
     corrupt.write_bytes(damaged)
     rejected = subprocess.run([linker, "--check-image", corrupt, entry, obj], capture_output=True)
     assert rejected.returncode and b"relocation disagrees" in rejected.stderr, rejected.stderr
+    # A second mapping can bypass the intended permissions even when all
+    # relocated fields still have the expected bytes.
+    for name, change, message in [
+        ("writable-text", lambda b: struct.pack_into("<I", b, ph + 4, 7), b"permissions"),
+        ("header-alias", lambda b: struct.pack_into("<Q", b, ph + 16, 0), b"overlapping"),
+    ]:
+        mutated = bytearray(image.read_bytes())
+        change(mutated)
+        candidate = work / name
+        candidate.write_bytes(mutated)
+        result = subprocess.run([linker, "--check-image", candidate, entry, obj], capture_output=True)
+        assert result.returncode and message in result.stderr, result.stderr
     expected = image.read_bytes()
     run(linker, "--audit", "-o", image, entry, obj)
     assert image.read_bytes() == expected
@@ -107,6 +119,31 @@ _start:
     assert subprocess.run([image]).returncode == 42
 
 
+def wrong_module_receipt(compiler, work):
+    package = work / "verify-receipt"
+    src = package / "src"
+    src.mkdir(parents=True)
+    manifest = package / "Proverb.toml"
+    manifest.write_text('[package]\nname = "verify_receipt"\n')
+    (src / "main.prvb").write_text("mod answer; fn main() -> u32 { answer::value() }\n")
+    (src / "answer.prvb").write_text("pub fn value() -> u32 { 7u32 }\n")
+    image = package / "image"
+    build = [compiler, "build", "--manifest-path", manifest, "-o", image, "--verify-incremental"]
+    run(*build)
+    receipts = list((package / "target").glob("proverb-cache/v1/*/module-keys/*"))
+    victim = receipts[0]
+    original = victim.read_bytes()
+    other = next(path for path in receipts if path.read_bytes() != original)
+    # Both checksums remain valid. Only a fresh native compilation can reject
+    # a valid object recorded under the wrong build key.
+    victim.write_bytes(other.read_bytes())
+    bad = subprocess.run(build, capture_output=True)
+    assert bad.returncode and b"fresh native object disagree" in bad.stderr, bad.stderr
+    assert subprocess.run([image]).returncode == 7
+    victim.write_bytes(original)
+    run(*build)
+
+
 def forced_move(linker, work):
     # Block the first generation in read(0) until the second has been published.
     entry = work / "wait.s"
@@ -156,6 +193,38 @@ pv_dev_61:
         assert old.returncode == 41
 
 
+def fanout(linker, work, data, count=24):
+    directory = work / ("data-fanout" if data else "call-fanout")
+    directory.mkdir()
+    def assemble(name, text):
+        source = directory / f"{name}.s"
+        obj = directory / f"{name}.o"
+        source.write_text(text + '\n.section .note.GNU-stack,"",@progbits\n')
+        run("as", "-o", obj, source)
+        return obj
+
+    caller = "mov datum(%rip), %eax" if data else "call pv_dev_6162"
+    refs = [assemble(f"caller{i}", f".text\n.globl c{i}\nc{i}:\n{caller}\nret") for i in range(count)]
+    calls = "".join(f"call c{i}\nadd %eax, %ebx\n" for i in range(count))
+    start = assemble("entry", ".text\n.globl _start\n_start:\nxor %ebx,%ebx\n" +
+                     calls + "mov %ebx,%edi\nmov $60,%eax\nsyscall")
+    image = directory / "image"
+    args = [linker, "--stats", "--audit", "--cache-dir", directory / "cache",
+            "--previous", image, "-o", image, start, *refs]
+    for padding, value in [(0, 1), (8192, 2)]:
+        body = (f".data\n.space {padding}\n.globl datum\ndatum: .long {value}" if data else
+                f".text\n.space {padding}\n.globl pv_dev_6162\n.type pv_dev_6162,@function\n"
+                f"pv_dev_6162: mov ${value},%eax\nret")
+        target = assemble("target", body.replace(".space 0\n", ""))
+        result = run(*args, target, capture_output=True)
+        assert subprocess.run([image]).returncode == count * value
+        if padding:
+            # Stable call stubs isolate the move. A moved data address changes
+            # every PC-relative load; only the process entry remains reusable.
+            hits = 1 if data else count + 1
+            assert f"reused {hits} of {count + 2}".encode() in result.stderr, result.stderr
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler")
@@ -163,4 +232,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         check(args.compiler, str(Path(args.linker).resolve()), Path(directory))
+        fanout(args.linker, Path(directory), data=False)
+        fanout(args.linker, Path(directory), data=True)
+        wrong_module_receipt(args.compiler, Path(directory))
         forced_move(str(Path(args.linker).resolve()), Path(directory))

@@ -155,6 +155,7 @@ pub fn emit_cached(
 
 /// Functions defined in one object. Cross-object calls use hidden symbols.
 /// A single object owns the runtime statics shared by all partitions.
+#[derive(Clone, Copy)]
 pub struct ObjectPart<'a> {
     pub functions: &'a BTreeSet<usize>,
     pub defines_statics: bool,
@@ -617,53 +618,55 @@ fn emit_impl(
         bindings: &prepared.options().bindings,
         target: module.target_config(),
     };
-    let results = map_items(
-        jobs.len(),
-        prepared.options().threads,
-        |index| -> Result<_> {
-            let started = Instant::now();
-            let job = &jobs[index];
-            let mut context = Context::new();
-            context.func = ir::Function::with_name_signature(
-                ir::UserFuncName::user(0, job.decl.id.as_u32()),
-                job.decl.abi.sig.clone(),
-            );
-            lower::function(&mut context.func, &shared, job)?;
-            let text = native.retain_ir.then(|| context.func.display().to_string());
-            let lower_work_ms = started.elapsed().as_secs_f64() * 1000.0;
-            let started = Instant::now();
-            let reused = if let Some(cache) = cache {
-                context
-                    .compile_with_cache(
-                        module.isa(),
-                        &mut Stencils(cache, job.kind.cache_slot()),
-                        &mut Default::default(),
-                    )
-                    .map(|(_, reused)| reused)
-            } else {
-                context
-                    .compile(module.isa(), &mut Default::default())
-                    .map(|_| false)
-            }
-            .map_err(|e| format!("Cranelift compilation failed: {e:?}"))?;
-            let code = context.compiled_code().unwrap();
-            let relocations = code
-                .buffer
-                .relocs()
-                .iter()
-                .map(|r| ModuleReloc::from_mach_reloc(r, &context.func, job.decl.id))
-                .collect::<Vec<_>>();
-            Ok((
-                code.buffer.min_alignment as u64,
-                code.buffer.data().to_vec(),
-                relocations,
-                text,
-                reused,
-                lower_work_ms,
-                started.elapsed().as_secs_f64() * 1000.0,
-            ))
-        },
-    );
+    let compile = |index: usize| -> Result<_> {
+        let started = Instant::now();
+        let job = &jobs[index];
+        let mut context = Context::new();
+        context.func = ir::Function::with_name_signature(
+            ir::UserFuncName::user(0, job.decl.id.as_u32()),
+            job.decl.abi.sig.clone(),
+        );
+        lower::function(&mut context.func, &shared, job)?;
+        let text = native.retain_ir.then(|| context.func.display().to_string());
+        let lower_work_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let started = Instant::now();
+        let reused = if let Some(cache) = cache {
+            context
+                .compile_with_cache(
+                    module.isa(),
+                    &mut Stencils(cache, job.kind.cache_slot()),
+                    &mut Default::default(),
+                )
+                .map(|(_, reused)| reused)
+        } else {
+            context
+                .compile(module.isa(), &mut Default::default())
+                .map(|_| false)
+        }
+        .map_err(|e| format!("Cranelift compilation failed: {e:?}"))?;
+        let code = context.compiled_code().unwrap();
+        let relocations = code
+            .buffer
+            .relocs()
+            .iter()
+            .map(|r| ModuleReloc::from_mach_reloc(r, &context.func, job.decl.id))
+            .collect::<Vec<_>>();
+        Ok((
+            code.buffer.min_alignment as u64,
+            code.buffer.data().to_vec(),
+            relocations,
+            text,
+            reused,
+            lower_work_ms,
+            started.elapsed().as_secs_f64() * 1000.0,
+        ))
+    };
+    let results = if part.is_some() && rayon::current_thread_index().is_some() {
+        use rayon::prelude::*;
+        (0..jobs.len()).into_par_iter().map(compile).collect()
+    } else {
+        map_items(jobs.len(), prepared.options().threads, compile)
+    };
     let lower_compile_ms = started.elapsed().as_secs_f64() * 1000.0;
     let started = Instant::now();
     let mut texts = String::new();

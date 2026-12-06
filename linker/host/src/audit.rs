@@ -11,6 +11,7 @@ pub fn check(
     entry: &str,
     bytes: &[u8],
 ) -> Result<()> {
+    verify_mappings(bytes, placements, slots)?;
     let image = object::File::parse(bytes)?;
     let files: Vec<_> = inputs
         .iter()
@@ -132,6 +133,75 @@ pub fn check(
                 return Err("unexplained bytes after final relocation".into());
             }
         }
+    }
+    Ok(())
+}
+
+fn verify_mappings(
+    bytes: &[u8],
+    placements: &HashMap<Location, Segment>,
+    slots: &HashMap<String, u64>,
+) -> Result<()> {
+    use object::read::elf::{ElfFile64, ProgramHeader};
+    let elf = ElfFile64::<object::LittleEndian>::parse(bytes)?;
+    if elf.architecture() != object::Architecture::X86_64
+        || elf.kind() != object::ObjectKind::Dynamic
+    {
+        return Err("unexpected output architecture or ELF type".into());
+    }
+    let endian = object::LittleEndian;
+    let mut stack = false;
+    let mut ends = (0, 0);
+    for ph in elf.elf_program_headers() {
+        let flags = ph.p_flags(endian).0;
+        if ph.p_type(endian) == object::elf::PT_GNU_STACK {
+            if stack || flags != 6 {
+                return Err("invalid stack permissions".into());
+            }
+            stack = true;
+            continue;
+        }
+        if ph.p_type(endian) != object::elf::PT_LOAD || !matches!(flags, 4..=6) {
+            return Err("unsupported output segment or permissions".into());
+        }
+        let (offset, addr, size) = (ph.p_offset(endian), ph.p_vaddr(endian), ph.p_filesz(endian));
+        let page = super::PAGE as u64;
+        if size == 0
+            || size != ph.p_memsz(endian)
+            || ph.p_align(endian) != page
+            || offset % page != 0
+            || addr % page != 0
+            || offset < ends.0
+            || addr < ends.1
+        {
+            return Err("overlapping or misaligned load segments".into());
+        }
+        if ends == (0, 0) && (offset, addr, size, flags) != (0, 0, page, 4) {
+            return Err("ELF headers lack an isolated read-only mapping".into());
+        }
+        ends = (
+            offset.checked_add(size).ok_or("file range overflow")?,
+            addr.checked_add(size).ok_or("address overflow")?,
+        );
+        if ends.0 > bytes.len() as u64 {
+            return Err("load segment outside file".into());
+        }
+    }
+    if !stack {
+        return Err("missing stack permissions".into());
+    }
+    let mut ranges: Vec<_> = placements
+        .values()
+        .map(|s| (s.address, s.size as u64))
+        .collect();
+    ranges.extend(slots.values().map(|&address| (address, 16)));
+    ranges.sort_unstable();
+    let mut end = super::PAGE as u64;
+    for (start, size) in ranges {
+        if start < end {
+            return Err("overlapping placement or stub".into());
+        }
+        end = start.checked_add(size).ok_or("placement overflow")?;
     }
     Ok(())
 }

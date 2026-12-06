@@ -13,7 +13,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 #[path = "testing_artifacts.rs"]
-mod artifacts;
+pub(crate) mod artifacts;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{fmt::Write, fs, thread};
@@ -629,7 +629,12 @@ fn check<'p>(
     timings: &mut Timings,
 ) -> Result<proverb_erase::Checked<'p>> {
     loaded
-        .checked(&loaded.program, options.threads, timings)
+        .checked(
+            &loaded.program,
+            options.threads,
+            options.verify_incremental,
+            timings,
+        )
         .map_err(|e| {
             loaded
                 .report_index_obligation(&e.message, options.json)
@@ -821,7 +826,9 @@ fn build(
         }
         Some(*hash.finalize().as_bytes())
     });
-    if let Some(cached) = artifacts.reuse_runner(source_key, tests, scratch, timings)? {
+    if !options.verify_incremental
+        && let Some(cached) = artifacts.reuse_runner(source_key, tests, scratch, timings)?
+    {
         return Ok(cached);
     }
     let ir = timings
@@ -873,7 +880,13 @@ fn build(
     }];
     if options.backend == Backend::Cranelift {
         objects.extend(cranelift_objects(
-            &prepared, &native, None, loaded, scratch, timings,
+            &prepared,
+            &native,
+            None,
+            loaded,
+            scratch,
+            options.verify_incremental,
+            timings,
         )?);
         let entries: Vec<_> = tests
             .iter()
