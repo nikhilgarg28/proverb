@@ -379,6 +379,68 @@ implementation rather than the language, and each route is cheap: applying
 an implication is a lookup of its premise among the facts, not a search
 over pairs of facts.
 
+### 2. Name lookup
+
+`spikes/name-lookup-costs/` measures each way a name is found implicitly.
+Most cost little. Lexical scopes, the prelude, impl selection (keyed by the
+type, since there are no blanket implementations) and the first segment of
+a path are lookups in tables. Glob imports are the exception:
+
+| Style, 4,000 functions, 10,000 calls | Resolve |
+|---|---|
+| qualified paths | 8.8 ms |
+| named imports | 26 ms |
+| `use crate::libN::*` for 50 modules | 112 ms |
+| a facade of `pub use crate::libN::*`, imported by `use crate::facade::*` | 510 ms |
+
+#### G1: no glob imports (open)
+
+A glob makes every unqualified name not found locally a search of every
+globbed module, with shadowing and ambiguity rules, and it is why the
+import index is built in rounds until nothing changes. Once RFC 0013's W2
+keys each item by what its lookups consulted, each unqualified use under
+globs also depends on the name's absence from every globbed module.
+
+Proposed: `use path::*` is removed, for modules and for enum variants.
+Code names what it imports, or imports a module and qualifies:
+
+```
+use app::shapes::{Circle, Square};
+use app::color::Color::{Red, Green};
+use app::math as m;              // then m::add(a, b)
+```
+
+A re-export is named. `pub use crate::lib0::{parse, Token};` re-exports two
+items; `pub use crate::lib0;` re-exports the module, and clients write
+`facade::lib0::parse`. A facade that collects a whole module's contents
+lists them. A prelude of the package's own is a module whose clients
+import from it by name.
+
+What is given up: short imports of large modules, enum variants in scope
+all at once, and facades that pick up new items without being edited. A
+facade that lists its names changes when an item is added, as a
+signature does anyway.
+
+Enum-variant globs are removed too: with `use Color::*`, removing `Red`
+turns a match arm `Red => ..` into a binding that matches everything
+(`mod.names.pattern`). A named import of `Red` fails instead. Whether a
+bare name in a pattern should always bind is recorded separately in
+`issues/pattern-names-always-bind.md` and is not part of this RFC.
+
+#### Found on the way
+
+Three costs are in the implementation, not the language:
+
+- Trait method calls make the core check grow with calling functions
+  times trait methods: 728 ms against 22 ms for the same methods inherent,
+  at 50 trait methods and 5,000 calls, and 43.8 s at 2,000 methods
+  (`issues/trait-calls-core-check-cost.md`).
+- Method lookup scans every implementation of the receiver's type: type
+  checking dot calls takes 210 ms against 61 ms inherent
+  (`issues/method-lookup-index.md`).
+- The import index is built in rounds on one thread; without globs it can
+  be resolved per module (`issues/import-index-without-rounds.md`).
+
 ## Rules
 
 | Rule | Examples |
@@ -462,6 +524,7 @@ remains open:
   after H3 and H5 are measured.
 - **H4:** whether the soundness proof can be written when `linear` is
   built, or the interim certificate rule is needed.
+- **G1:** whether to remove glob imports, including enum-variant globs.
 
 Cited facts (`prove!(goal) by linear(h1, h2)`), and names for the facts
 that branches, loop exits, `match` arms and `&&` give, are left to a later

@@ -27,6 +27,12 @@ are added as each idea is discussed.
 | H8: proof store | Store certificates in RFC 0013's build store under a key of the normalized goal and relevant facts; look them up before searching; re-check every hit | Search again whenever an item changes |
 | H9: shorter routes | The search may take shorter routes than the three steps of `logic.hole` (a conjunct of a fact, splitting `&&`, assuming the left of `==>`, a known implication applied to a premise in scope), but finds nothing those steps would not; trait laws and unrelated Boolean contradictions go | List each route in the rule: the rule describes the implementation |
 
+### Name lookup
+
+| Decision | Recommendation | Alternative / consequence |
+|---|---|---|
+| G1: glob imports | Remove `use path::*`, for modules and enum variants; imports and re-exports are named | Keep: resolution 4 to 20 times named imports on the spike, rounds over the whole package, and each unqualified use depending on its absence from every globbed module |
+
 Cited facts (`prove!(goal) by linear(h1, h2)`) and names for anonymous
 facts are not part of this RFC.
 
@@ -51,3 +57,10 @@ cited facts (formerly H10) for now. For H4, the owner accepted an interim
 certificate rule in the core if the soundness proof cannot be written yet,
 with [linear-certificate-trusted-rule](linear-certificate-trusted-rule.md)
 to remove it.
+
+### 2026-12-05, name lookup
+
+Section 2 added after measuring name lookup (`spikes/name-lookup-costs/`).
+The owner asked for the implementation findings to be filed and chose not
+to take up always-binding pattern names now
+([pattern-names-always-bind](pattern-names-always-bind.md)). G1 is open.
