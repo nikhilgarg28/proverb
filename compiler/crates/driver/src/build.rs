@@ -38,9 +38,14 @@ pub(crate) fn try_dev_link(
     output: &Path,
     previous: &Path,
     cache: Option<&crate::cache::TargetCache>,
+    audit: bool,
+    timings: &mut Timings,
 ) -> Result<bool> {
     let program = std::env::var_os("PROVERB_LINK").unwrap_or_else(|| "proverb-link".into());
     let mut command = Command::new(&program);
+    if audit {
+        command.arg("--audit");
+    }
     if let Some(cache) = cache {
         command.arg("--cache-dir").arg(cache.linked_modules());
     }
@@ -49,6 +54,7 @@ pub(crate) fn try_dev_link(
     } else {
         command.arg("--proverb-main");
     }
+    let started = std::time::Instant::now();
     let result = command
         .arg("--previous")
         .arg(previous)
@@ -56,26 +62,38 @@ pub(crate) fn try_dev_link(
         .arg(output)
         .args(objects)
         .output();
-    match result {
-        Ok(run) if run.status.success() => Ok(true),
+    let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+    let fallback = match result {
+        Ok(run) if run.status.success() => None,
         Ok(run) if run.status.code() == Some(2) => {
-            eprintln!(
-                "dev linker fallback: {}",
-                String::from_utf8_lossy(&run.stderr).trim()
-            );
-            Ok(false)
+            Some(String::from_utf8_lossy(&run.stderr).trim().to_owned())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("dev linker fallback: proverb-link is unavailable");
-            Ok(false)
+            Some("proverb-link is unavailable".into())
         }
-        Err(e) => Err(Failure::io(Path::new(&program), e)),
-        Ok(run) => Err(backend_error(format!(
-            "development linker failed ({}): {}",
-            run.status,
-            String::from_utf8_lossy(&run.stderr)
-        ))),
+        Err(e) => return Err(Failure::io(Path::new(&program), e)),
+        Ok(run) => {
+            return Err(backend_error(format!(
+                "development linker failed ({}): {}",
+                run.status,
+                String::from_utf8_lossy(&run.stderr)
+            )));
+        }
+    };
+    if let Some(reason) = &fallback {
+        eprintln!("dev linker fallback: {reason}");
     }
+    let stage = if entry.is_some() {
+        "test-native-link"
+    } else {
+        "dev-link"
+    };
+    timings
+        .stages
+        .push(serde_json::json!({"stage": stage, "ms": elapsed,
+        "linker": if fallback.is_some() { "system" } else { "proverb" },
+        "fallback_reason": fallback}));
+    Ok(fallback.is_none())
 }
 
 fn normalized(path: &Path) -> PathBuf {
@@ -451,15 +469,15 @@ fn build(
                     && options.auto_dev_linker
                     && options.backend == Backend::Cranelift
                     && !options.release
-                    && timings.measure("dev-link", || {
-                        try_dev_link(
-                            None,
-                            objects.iter().cloned(),
-                            &exe,
-                            &output,
-                            loaded.cache.as_ref(),
-                        )
-                    })?;
+                    && try_dev_link(
+                        None,
+                        objects.iter().cloned(),
+                        &exe,
+                        &output,
+                        loaded.cache.as_ref(),
+                        options.verify_incremental,
+                        timings,
+                    )?;
                 if custom {
                     exe
                 } else if !options.release

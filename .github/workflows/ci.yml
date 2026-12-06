@@ -73,6 +73,10 @@ jobs:
           python3 linker/tests/native.py "$PROVERB" linker/host/target/release/proverb-link
       - name: Compare warm and clean edit sequences
         run: python3 compiler/xtask/edit-scenarios/run.py --proverb "$PWD/compiler/target/debug/proverb" --seed 42 --verify-incremental --record "$RUNNER_TEMP/edit-scenarios.jsonl"
+      - name: Audit native edit sequences against clean system-linked executables
+        env:
+          PROVERB_LINK: ${{ github.workspace }}/linker/host/target/release/proverb-link
+        run: python3 compiler/xtask/edit-scenarios/run.py --proverb "$PWD/compiler/target/debug/proverb" --seed 42 --dev-linker auto --verify-incremental --record "$RUNNER_TEMP/edit-scenarios.jsonl"
       - uses: actions/upload-artifact@v4
         with:
           name: edit-scenario-history

@@ -25,6 +25,33 @@ impl Cache {
         })
     }
 
+    pub fn image_key(&self, entry: &str, inputs: &[Vec<u8>]) -> blake3::Hash {
+        let mut hash = blake3::Hasher::new_derive_key("Proverb audited native executable v1");
+        hash.update(self.tool.as_bytes());
+        hash.update(&(entry.len() as u64).to_le_bytes());
+        hash.update(entry.as_bytes());
+        for input in inputs {
+            hash.update(blake3::hash(input).as_bytes());
+        }
+        hash.finalize()
+    }
+
+    fn image_receipt(&self, key: &blake3::Hash) -> PathBuf {
+        self.directory.join(format!("image-v1-{key}"))
+    }
+
+    pub fn matches_image(&self, key: &blake3::Hash, image: &[u8]) -> bool {
+        fs::read(self.image_receipt(key))
+            .is_ok_and(|receipt| receipt == blake3::keyed_hash(key.as_bytes(), image).as_bytes())
+    }
+
+    pub fn remember_image(&self, key: &blake3::Hash, image: &[u8]) -> std::io::Result<()> {
+        let mut tmp = tempfile::NamedTempFile::new_in(&self.directory)?;
+        tmp.write_all(blake3::keyed_hash(key.as_bytes(), image).as_bytes())?;
+        tmp.persist(self.image_receipt(key))?;
+        Ok(())
+    }
+
     pub fn key(
         &self,
         bytes: &[u8],

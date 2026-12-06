@@ -38,10 +38,10 @@ def rejection(tool, root, code, verify):
 
 
 
-def build(tool, root, env, features, verify=False):
+def build(tool, root, env, features, verify=False, linker="system"):
     timings = root / "times.json"
     image = root / "image"
-    subprocess.run([tool, "build", *(["--verify-incremental"] if verify else []), "--backend", "cranelift", *features, "--timings-json", timings,
+    subprocess.run([tool, "build", *(["--verify-incremental"] if verify else []), "--backend", "cranelift", "--dev-linker", linker, *features, "--timings-json", timings,
                     "-o", image], cwd=root, env=env, check=True, stdout=subprocess.DEVNULL)
     return json.loads(timings.read_text()), image
 
@@ -113,16 +113,21 @@ def run(args, directory):
                     raise RuntimeError(f"diagnostics differ after {scenario}: {warm_errors} vs {cold_errors}")
                 results.append({"edit": scenario, "diagnostics": warm_errors, "store_bytes": store_bytes(warm)})
                 continue
-            report, image = build(args.proverb, warm, env, features, args.verify_incremental)
+            report, image = build(args.proverb, warm, env, features, args.verify_incremental, args.dev_linker)
             _, reference = build(args.proverb, clean, env, features)
-            if image.read_bytes() != reference.read_bytes():
+            selection = next((s for s in report["stages"] if s["stage"] == "dev-link"), {})
+            # A native image can have a different layout on each valid history.
+            # Verification mode audits its bytes in the linker. Independently
+            # execute the clean system-linked reference for either policy.
+            if selection.get("linker") != "proverb" and image.read_bytes() != reference.read_bytes():
                 raise RuntimeError(f"warm/cold executable disagreement after {scenario}")
             actual = subprocess.run([image], capture_output=True)
             expected = subprocess.run([reference], capture_output=True)
             if (actual.returncode, actual.stdout, actual.stderr) != (
                     expected.returncode, expected.stdout, expected.stderr):
                 raise RuntimeError(f"warm/cold execution disagreement after {scenario}")
-        results.append({"edit": scenario, "total_ms": report["total_ms"], "stages": report["stages"], "store_bytes": store_bytes(warm)})
+        results.append({"edit": scenario, "linker": selection.get("linker", "system"),
+                        "fallback_reason": selection.get("fallback_reason"), "total_ms": report["total_ms"], "stages": report["stages"], "store_bytes": store_bytes(warm)})
     tests = warm / "src/lib.prvb"
     tests.write_text("#[test] fn check_value() { assert(3u32 == 3u32); }\n")
     for label in ("test-cold", "test-noop", "test-environment"):
@@ -130,11 +135,18 @@ def run(args, directory):
         if label == "test-environment":
             env["PROVERB_UNUSED_BENCHMARK_INPUT"] = "changed"
         start = time.perf_counter()
-        proc = subprocess.run([args.proverb, "test", "--lib", "--timings"], cwd=warm, env=env,
+        proc = subprocess.run([args.proverb, "test", "--lib", "--timings", "--dev-linker", args.dev_linker], cwd=warm, env=env,
                               check=True, text=True, capture_output=True)
         counters = re.findall(r"^\s*([\w-]+)\s+(\d+) reused, (\d+) recomputed", proc.stderr, re.M)
-        results.append({"edit": label, "total_ms": 1000 * (time.perf_counter() - start),
+        attempted = bool(re.search(r"^\s*test-native-link\s+", proc.stderr, re.M))
+        reason = re.search(r"^dev linker fallback: (.*)$", proc.stderr, re.M)
+        results.append({"edit": label, "native_test_link_attempted": attempted,
+                        "fallback_reason": reason.group(1) if reason else None, "total_ms": 1000 * (time.perf_counter() - start),
                         "store_bytes": store_bytes(warm), "reuse": {s: [int(h), int(m)] for s, h, m in counters}})
+    attempts = [r for r in results if any("linker" in s for s in r.get("stages", []))]
+    fallbacks = sum(r["fallback_reason"] is not None for r in attempts)
+    test_attempts = [r for r in results if r.get("native_test_link_attempted")]
+    test_fallbacks = sum(r["fallback_reason"] is not None for r in test_attempts)
     if args.record:
         history = []
         for result in results:
@@ -155,7 +167,10 @@ def run(args, directory):
         tool = shutil.which(args.proverb)
         with open(tool, "rb") as binary:
             compiler_hash = hashlib.file_digest(binary, "sha256").hexdigest()
-        record = {"version": 2, "compiler_sha256": compiler_hash, "revision": revision, "platform": platform.platform(),
+        record = {"version": 3, "dev_linker": args.dev_linker, "binary_link_attempts": len(attempts),
+                  "test_link_attempts": len(test_attempts), "test_link_fallbacks": test_fallbacks,
+                  "test_link_fallback_rate": test_fallbacks / len(test_attempts) if test_attempts else None,
+                  "binary_link_fallbacks": fallbacks, "binary_link_fallback_rate": fallbacks / len(attempts) if attempts else None, "compiler_sha256": compiler_hash, "revision": revision, "platform": platform.platform(),
                   "modules": args.modules, "functions": args.functions, "seed": args.seed,
                   "verify_incremental": args.verify_incremental, "scenarios": history}
         with args.record.open("a") as output:
@@ -165,6 +180,8 @@ def run(args, directory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dev-linker", choices=("system", "auto"), default="system",
+                        help="linker policy for measured binary builds; clean references use the system linker")
     parser.add_argument("--proverb", default="proverb")
     parser.add_argument("--modules", type=int, default=8)
     parser.add_argument("--functions", type=int, default=12)

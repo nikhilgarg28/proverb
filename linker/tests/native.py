@@ -1,4 +1,5 @@
 """Exercise the installed Proverb compiler and both static link paths on Linux x86-64."""
+import json
 import argparse
 import os
 from pathlib import Path
@@ -75,6 +76,17 @@ _start:
     assert b"reused 0 of 2" in run(*warm, capture_output=True).stderr
     assert b"reused 2 of 2" in run(*warm, capture_output=True).stderr
     assert image.read_bytes() == expected
+    exact = [arg for arg in warm if arg != "--audit"]
+    assert b"reused audited executable" in run(*exact, capture_output=True).stderr
+    damaged = bytearray(expected)
+    damaged[-1] ^= 1
+    image.write_bytes(damaged)
+    assert b"reused audited executable" not in run(*exact, capture_output=True).stderr
+    assert image.read_bytes() == expected
+    # A different entry must be resolved, even with identical object bytes.
+    missing_entry = subprocess.run([*exact, "--entry", "absent"], capture_output=True)
+    assert missing_entry.returncode and b"missing entry" in missing_entry.stderr
+    assert image.read_bytes() == expected
     for receipt in cache.iterdir():
         receipt.write_bytes(b"damaged")
     assert b"reused 0 of 2" in run(*warm, capture_output=True).stderr
@@ -112,11 +124,17 @@ _start:
     main.write_text("fn main() -> u32 { 42u32 }\n")
     build = [compiler, "build", "--manifest-path", manifest, "--bin", "demo",
              "--dev-linker", "auto", "-o", image]
+    times = work / "link-times.json"
+    build.extend(["--timings-json", times])
     result = run(*build, env=dict(os.environ, PROVERB_LINK=linker), capture_output=True)
+    stage = next(s for s in json.loads(times.read_text())["stages"] if s["stage"] == "dev-link")
+    assert stage["linker"] == "proverb" and stage["fallback_reason"] is None, stage
     assert b"fallback" not in result.stderr, result.stderr
     assert subprocess.run([image]).returncode == 42
     assert b"INTERP" not in subprocess.check_output(["readelf", "-l", image])
     result = run(*build, env=dict(os.environ, PROVERB_LINK=str(work / "absent")), capture_output=True)
+    stage = next(s for s in json.loads(times.read_text())["stages"] if s["stage"] == "dev-link")
+    assert stage["linker"] == "system" and "unavailable" in stage["fallback_reason"], stage
     assert b"fallback" in result.stderr
     assert subprocess.run([image]).returncode == 42
 

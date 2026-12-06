@@ -935,15 +935,15 @@ fn build(
     }
     if options.auto_dev_linker && !options.release && native_launcher.is_some() {
         let executable = scratch.path.join("test-native");
-        if timings.measure("test-native-link", || {
-            crate::build::try_dev_link(
-                Some("pv_test_start"),
-                objects.iter().cloned(),
-                &executable,
-                &executable,
-                loaded.cache.as_ref(),
-            )
-        })? {
+        if crate::build::try_dev_link(
+            Some("pv_test_start"),
+            objects.iter().cloned(),
+            &executable,
+            &executable,
+            loaded.cache.as_ref(),
+            options.verify_incremental,
+            timings,
+        )? {
             return Ok((executable, tests.to_vec()));
         }
     }

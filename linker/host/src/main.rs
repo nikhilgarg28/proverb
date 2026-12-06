@@ -401,7 +401,16 @@ fn link(
                     }
                 ) || rel.has_implicit_addend()
                 {
-                    return Err("unsupported relocation".into());
+                    let target = match rel.target() {
+                        object::RelocationTarget::Symbol(id) => file.symbol_by_index(id)?.name()?,
+                        _ => "<non-symbol>",
+                    };
+                    return Err(format!(
+                        "unsupported relocation {:?} in {} at {offset:#x} targeting {target}",
+                        rel.flags(),
+                        section.name()?
+                    )
+                    .into());
                 }
                 if offset
                     .checked_add(4)
@@ -582,14 +591,36 @@ fn run() -> Result<()> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    let base = previous.as_ref().and_then(|path| fs::read(path).ok());
+    let receipt = cache
+        .as_ref()
+        .map(|cache| (cache, cache.image_key(&entry, &inputs)));
+    if !audit_image
+        && let Some((cache, key)) = &receipt
+        && let Some(bytes) = &base
+        && cache.matches_image(key, bytes)
+    {
+        let publication = publish::write_image(tmp.as_file_mut(), previous.as_deref(), bytes)?;
+        if stats {
+            eprintln!("reused audited executable");
+            report_publication(&publication, bytes.len());
+        }
+        return commit_output(tmp, &out);
+    }
     let plan = cache
         .as_ref()
-        .and_then(|c| {
-            let base = fs::read(previous.as_ref()?).ok()?;
-            Some(Generation::load(c.directory(), &base))
-        })
+        .zip(base.as_ref())
+        .map(|(c, bytes)| Generation::load(c.directory(), bytes))
         .unwrap_or_default();
-    match link(&inputs, &entry, cache.as_ref(), audit_image, None, &plan) {
+    // Every whole-image receipt attests to an independent audit.
+    match link(
+        &inputs,
+        &entry,
+        cache.as_ref(),
+        audit_image || receipt.is_some(),
+        None,
+        &plan,
+    ) {
         Ok((bytes, reused, plan)) => {
             if let Some(cache) = &cache
                 && let Err(e) = plan.save(cache.directory(), &bytes)
@@ -597,14 +628,14 @@ fn run() -> Result<()> {
                 eprintln!("placement cache write: {e}");
             }
             let publication = publish::write_image(tmp.as_file_mut(), previous.as_deref(), &bytes)?;
+            if let Some((cache, key)) = receipt
+                && let Err(error) = cache.remember_image(&key, &bytes)
+            {
+                eprintln!("executable receipt write: {error}");
+            }
             if stats {
                 eprintln!("reused {reused} of {} objects", inputs.len());
-                eprintln!(
-                    "publication cloned={} written={} image={}",
-                    publication.cloned,
-                    publication.written,
-                    bytes.len()
-                );
+                report_publication(&publication, bytes.len());
             }
         }
         Err(reason) if reason.is::<std::io::Error>() => return Err(reason),
@@ -625,6 +656,17 @@ fn run() -> Result<()> {
             }
         }
     }
+    commit_output(tmp, &out)
+}
+
+fn report_publication(publication: &publish::Publication, size: usize) {
+    eprintln!(
+        "publication cloned={} written={} image={size}",
+        publication.cloned, publication.written
+    );
+}
+
+fn commit_output(tmp: tempfile::NamedTempFile, out: &Path) -> Result<()> {
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700))?;
     tmp.persist(out)?;
     Ok(())
