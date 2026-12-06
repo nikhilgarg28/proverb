@@ -2716,8 +2716,8 @@ fn postcondition(
         cx.bind_witness(receiver, *tr, decl)?;
         evidence.push(bound.clone());
     }
-    let model = |ty: &Ty, count: usize| {
-        let models = generic
+    let models_in_scope = |count: usize| {
+        generic
             .iter()
             .enumerate()
             .map(|(position, p)| {
@@ -2728,8 +2728,15 @@ fn postcondition(
                     },
                 )
             })
-            .collect();
-        proverb_core::runtime_model::model_type(Some(&cx.traits.model_program), &models, ty).ok()
+            .collect()
+    };
+    let model = |ty: &Ty, count: usize| {
+        proverb_core::runtime_model::model_type(
+            Some(&cx.traits.model_program),
+            &models_in_scope(count),
+            ty,
+        )
+        .ok()
     };
     let source_parameters = f.receiver.iter().map(|(_, decl)| *decl).chain(
         f.params
@@ -2820,6 +2827,19 @@ fn postcondition(
                         .then_some(i as u32)
                 })
                 .collect(),
+            entry_range_fields: core
+                .params
+                .iter()
+                .enumerate()
+                .flat_map(|(i, parameter)| {
+                    proverb_core::runtime_model::record_integer_fields(
+                        &cx.traits.model_program,
+                        &parameter.ty,
+                    )
+                    .into_iter()
+                    .map(move |path| (i as u32, path))
+                })
+                .collect(),
             requirement,
             proof_arguments: None,
             evidence,
@@ -2860,8 +2880,10 @@ fn postcondition(
         return Ok((definition, *level));
     }
     if let Some(range) = proverb_core::typed_postcondition::entry_range_premise(
+        Some(program),
+        &models_in_scope(cx.parameters.len()),
         &core.params,
-        &post.entry_range_parameters,
+        &post,
     )
     .map_err(|e| Box::new(codes::core_rejected(decl.span(), &e)))?
     {

@@ -876,7 +876,7 @@ pub fn derive(
         evidence,
         declarations,
     };
-    let range = entry_range_premise(&function.params, &post.entry_range_parameters)?;
+    let range = entry_range_premise(Some(program), &d.models, &function.params, post)?;
     let entry_domains = scope
         .domains
         .iter()

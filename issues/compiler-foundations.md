@@ -1343,3 +1343,11 @@ two generic instantiations. It checks a signed minimum, both pointer
 widths and rejection when a proof narrows the physical range.
 Opaque aggregate payloads, call results and mutable final models still
 need their own range evidence.
+
+A typed body can also capture a shared record parameter whose concrete
+integer fields lie inside nested records. The two Core checkers derive
+the ranges for the selected field paths from the entry model. Another
+field of the same integer type cannot supply the proof. The source
+fixture checks a borrowed generic record and two instantiations of the
+caller without a written range requirement. Abstract fields, opaque enum
+payloads and arbitrary values produced after entry still need evidence.

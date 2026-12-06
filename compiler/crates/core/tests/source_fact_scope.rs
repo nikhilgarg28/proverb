@@ -280,6 +280,7 @@ fn typed_certificates_require_the_typed_source_policy() {
     let mut p = program(&code, vec![], Ty::Unit);
     p.fns[1].typed_postcondition = Some(TypedPostcondition {
         entry_range_parameters: vec![],
+        entry_range_fields: vec![],
         requirement: None,
         models: vec![],
         evidence: vec![],

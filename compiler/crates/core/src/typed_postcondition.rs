@@ -1381,10 +1381,9 @@ pub(crate) fn check_declaration(
     parameters: &[TypeParameter],
     bounds: &[crate::TraitApplication],
 ) -> Result<()> {
-    let Some(post) = &function.typed_postcondition else {
+    if function.typed_postcondition.is_none() {
         return Ok(());
-    };
-    entry_range_premise(&function.params, &post.entry_range_parameters)?;
+    }
     if let Some((term, ty)) = requirement_terms_in(program, function, parameters, bounds)? {
         environment.check(term, ty)?;
     }
@@ -1441,8 +1440,9 @@ pub fn declaration_terms_in(
         bounds,
         ..program.into()
     };
-    let (scope, domains, result_predicate, _) =
+    let (scope, domains, result_predicate, models) =
         contract_scope(declarations, function, parameters, bounds)?;
+    entry_range_premise(Some(program), &models, &function.params, post)?;
     let type_ = scope.close(
         domains
             .iter()
@@ -1456,28 +1456,60 @@ pub fn declaration_terms_in(
 
 /// Derive entry facts from the actual runtime parameter types. A certificate
 /// can select integer positions but cannot specify their ranges.
-pub fn entry_range_premise(params: &[crate::Param], positions: &[u32]) -> Result<Option<Term>> {
-    if positions.windows(2).any(|pair| pair[0] >= pair[1]) {
+pub fn entry_range_premise(
+    program: Option<&crate::Program>,
+    models: &Models,
+    params: &[crate::Param],
+    post: &TypedPostcondition,
+) -> Result<Option<Term>> {
+    use crate::runtime_model::{marker, project, struct_model};
+    let positions = &post.entry_range_parameters;
+    let fields = &post.entry_range_fields;
+    if positions.windows(2).any(|pair| pair[0] >= pair[1])
+        || fields.windows(2).any(|pair| pair[0] >= pair[1])
+    {
         return Err(
             "typed postcondition: entry range positions must be strictly increasing".into(),
         );
     }
-    let mut facts = positions.iter().map(|position| -> Result<Term> {
-        let i = *position as usize;
+    if fields.iter().any(|(_, path)| path.is_empty()) {
+        return Err("typed postcondition: empty entry range field path".into());
+    }
+    let subjects = positions
+        .iter()
+        .map(|i| (*i, [].as_slice()))
+        .chain(fields.iter().map(|(i, path)| (*i, path.as_slice())));
+    let mut facts = subjects.map(|(position, path)| -> Result<Term> {
+        let i = position as usize;
         let parameter = params
             .get(i)
             .ok_or("typed postcondition: unknown entry range parameter")?;
-        let (width, signed) = match parameter.ty {
+        let index =
+            u32::try_from(params.len() - 1 - i).map_err(|_| "too many runtime parameters")?;
+        let mut ty = parameter.ty.clone();
+        let mut value = Term::Bound { index };
+        for field in path {
+            let p =
+                program.ok_or("typed postcondition: an entry range field needs a declaration")?;
+            let (record, types) = struct_model(p, models, &ty)?;
+            let field = *field as usize;
+            ty = record
+                .fields
+                .get(field)
+                .ok_or("typed postcondition: unknown entry range field")?
+                .1
+                .clone();
+            value = project(&types, &marker(&record.origin)?.0, value, field)?;
+        }
+        let (width, signed) = match ty {
             Ty::Int(w) => (w, false),
             Ty::SInt(w) => (w, true),
             Ty::TargetInt(w @ (32 | 64), signed) => (w, signed),
             Ty::TargetInt(..) => return Err("invalid target snapshot width".into()),
             _ => return Err("typed postcondition: entry range requires a concrete integer".into()),
         };
-        let index =
-            u32::try_from(params.len() - 1 - i).map_err(|_| "too many runtime parameters")?;
         let (_, range) = crate::runtime_model::integer_snapshot(width, signed)?;
-        Ok(app(range, Term::Bound { index }))
+        Ok(app(range, value))
     });
     let Some(first) = facts.next().transpose()? else {
         return Ok(None);
@@ -1537,7 +1569,12 @@ fn obligation_scoped(
         evidence,
         declarations,
     };
-    let entry_range = entry_range_premise(&function.params, &post.entry_range_parameters)?;
+    let entry_range = entry_range_premise(
+        declarations.program,
+        &derivation.models,
+        &function.params,
+        post,
+    )?;
     if entry_range.is_some() {
         derivation = derivation.shifted()?;
         locals = shifted(&locals)?;
@@ -1695,6 +1732,7 @@ pub(crate) fn discharge_evidence(
     let (condition, proof) = instantiated_terms_in(program, &[], &[], post)?;
     Ok(TypedPostcondition {
         entry_range_parameters: post.entry_range_parameters.clone(),
+        entry_range_fields: post.entry_range_fields.clone(),
         requirement: Declarations::from(program).requirement(
             &Models::new(),
             &Evidence::new(),

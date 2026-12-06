@@ -473,6 +473,7 @@ pub(super) fn canonicalize(
     // over the independently derived body obligation.
     expected.proof = actual.proof.clone();
     expected.entry_range_parameters = actual.entry_range_parameters.clone();
+    expected.entry_range_fields = actual.entry_range_fields.clone();
     expected.proof_arguments =
         Some(
             actual

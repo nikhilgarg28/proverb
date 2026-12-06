@@ -222,6 +222,7 @@ def fnDecl (f : FnDecl) : String := jobj ([
     ("proof",(Lean.toJson p.proof).compress)] ++
     (p.requirement.toList.map fun r => ("requirement",(Lean.toJson r).compress)) ++
     (if p.entryRangeParameters.isEmpty then [] else [("entry_range_parameters",jarr (p.entryRangeParameters.map toString))]) ++
+    (if p.entryRangeFields.isEmpty then [] else [("entry_range_fields",(Lean.toJson p.entryRangeFields).compress)]) ++
     (if p.models.isEmpty then [] else [("models",jarr (p.models.map ty))]) ++
     (if p.evidence.isEmpty then [] else [("evidence",jarr (p.evidence.map application))]) ++
     (p.proofArguments.toList.map fun a => ("proof_arguments",jobj [

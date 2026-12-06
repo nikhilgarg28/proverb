@@ -572,21 +572,35 @@ def representedContractScope (program : Program) (f : FnDecl) (parameters : List
 
 /-- An entry range follows from the physical parameter type. The certificate
 selects positions, and the checker derives the propositions independently. -/
-def entryRangePremise (f : FnDecl) (post : Proverb.TypedPostcondition) :
+def entryRangePremise (program : Program) (models : RuntimeModel.Models)
+    (f : FnDecl) (post : Proverb.TypedPostcondition) :
     Except String (Option LTerm) := do
-  let positions := post.entryRangeParameters
-  unless positions == positions.mergeSort && positions == positions.eraseDups do
+  let parameters := post.entryRangeParameters
+  let fields := post.entryRangeFields
+  let pathLE (a b : Nat × List Nat) : Bool :=
+    a.1 < b.1 || (a.1 == b.1 && (a.2 == b.2 || a.2.lex b.2))
+  unless parameters == parameters.mergeSort && parameters == parameters.eraseDups &&
+      fields == fields.mergeSort pathLE && fields == fields.eraseDups do
     throw "typed postcondition: entry range positions must be strictly increasing"
-  let facts ← positions.mapM fun i => do
+  unless fields.all (fun (_,path) => !path.isEmpty) do
+    throw "typed postcondition: empty entry range field path"
+  let positions := (parameters.map fun i => (i,[])) ++ fields
+  let facts ← positions.mapM fun (i,path) => do
     let some parameter := f.params[i]? | throw "typed postcondition: unknown entry range parameter"
-    let (width,signed) ← match parameter.ty with
+    let root := ProofKernel.Term.bound (f.params.length - 1 - i)
+    let (physical,value) ← path.foldlM (init := (parameter.ty,root)) fun (ty,value) field => do
+      let (shape,types) ← RuntimeModel.structModel program models ty
+      let some (_,fieldType) := shape.fields[field]? | throw "typed postcondition: unknown entry range field"
+      let fieldValue ← RuntimeModel.project types (RuntimeModel.marker shape.origin).1 value field
+      return (fieldType,fieldValue)
+    let (width,signed) ← match physical with
       | .int w => pure (w,false)
       | .sint w => pure (w,true)
       | .targetInt w s => if w == 32 || w == 64 then pure (w,s) else throw "invalid target snapshot width"
       | _ => throw "typed postcondition: entry range requires a concrete integer"
     unless [8,16,32,64,128].contains width do throw "invalid integer snapshot width"
     let (_,range) := RuntimeModel.integerSnapshot width signed
-    return ProofKernel.Term.app range (.bound (f.params.length - 1 - i))
+    return ProofKernel.Term.app range value
   return facts.head?.map fun head =>
     facts.drop 1 |>.foldl (fun a b => .app (.app (c "And") a) b) head
 
@@ -604,9 +618,9 @@ of an absent body. Implementations and defaults must prove it independently. -/
 def checkDeclaration (env : Lean.Environment) (p : Program) (f : FnDecl)
     (parameters : List TypeParameter) (bounds : List TraitApplication) : Except String Unit := do
   let some post := f.typedPostcondition | return ()
-  let _ ← entryRangePremise f post
   checkRequirement env p.logicalDefinitions p f parameters bounds post
   let (scope,domains,resultType) ← contractScope p f parameters bounds
+  let _ ← entryRangePremise p (shiftModels f.params.length scope.models) f post
   let type := scope.domains.foldr ProofKernel.Term.pi
     (domains.foldr ProofKernel.Term.pi (← resultPredicate p f scope resultType))
   let condition ← applyEvidence p {parameters,bounds} scope.models scope.evidence post post.condition
@@ -629,7 +643,7 @@ def obligation (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostc
   let goal ← body {} ((finalParameters f).map (·.name)) p {parameters,bounds} boundModels boundEvidence (f.params.map fun p => (p.name,p.ty)) values inputs condition [code]
   let required ← requirementAt p {parameters,bounds} boundModels boundEvidence post inputs
   let goal := required.elim goal (implies · goal)
-  let goal := (← entryRangePremise f post).elim goal (implies · goal)
+  let goal := (← entryRangePremise p boundModels f post).elim goal (implies · goal)
   let close (t : LTerm) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi t)
   pure (close (← resultPredicate p f scope resultType),close goal)
 
@@ -1026,7 +1040,7 @@ def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedP
     readable := f.params.map (·.name)}
   let condition ← applyEvidence p {parameters,bounds} s.models s.evidence post post.condition
   let some code := f.body | throw "proof-site plan: a checked body is required"
-  let (s,condition) := match ← entryRangePremise f post with
+  let (s,condition) := match ← entryRangePremise p s.models f post with
     | none => (s,condition)
     | some domain => (s.enter {origin := .entryRanges,domain},shift 1 condition)
   let required ← requirementAt p {parameters,bounds} s.models s.evidence post (s.entryInputs.map Prod.snd)

@@ -856,6 +856,8 @@ structure TypedPostcondition where
   /-- Concrete integer formals whose entry ranges the body certificate uses.
   Keep the positions fixed when instantiating an abstract declaration. -/
   entryRangeParameters : List Nat := []
+  /-- A parameter position and a nonempty path of physical record field positions. -/
+  entryRangeFields : List (Nat × List Nat) := []
   deriving Repr, Inhabited
 
 /-- A function. `needs` and `gives` list permissions; `needsP` and `givesP`

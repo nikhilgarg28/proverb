@@ -375,6 +375,45 @@ fn shape(program: &Program, ty: &Ty) -> Result<(StructShape, Vec<Ty>)> {
 pub fn model_type(program: Option<&Program>, models: &Models, ty: &Ty) -> Result<Term> {
     derive::<false>(program, models, ty, &[], &[])
 }
+
+/// Enumerate concrete integer paths through structurally represented records.
+/// The certificate stores only paths. Its checker resolves them against the
+/// actual declaration again, including after specialization.
+pub fn record_integer_fields(program: &Program, ty: &Ty) -> Vec<Vec<u32>> {
+    fn visit(
+        program: &Program,
+        ty: &Ty,
+        active: &mut Vec<String>,
+        path: &mut Vec<u32>,
+        result: &mut Vec<Vec<u32>>,
+    ) {
+        match ty {
+            Ty::Int(_) | Ty::SInt(_) | Ty::TargetInt(..) if !path.is_empty() => {
+                result.push(path.clone());
+            }
+            Ty::Named(name) | Ty::Apply(name, ..) if !active.contains(name) => {
+                let Ok((record, _)) = shape(program, ty) else {
+                    return;
+                };
+                if !record.snapshot_complete {
+                    return;
+                }
+                active.push(name.clone());
+                for (i, (_, field)) in record.fields.iter().enumerate() {
+                    path.push(i as u32);
+                    visit(program, field, active, path, result);
+                    path.pop();
+                }
+                active.pop();
+            }
+            _ => {}
+        }
+    }
+
+    let mut result = vec![];
+    visit(program, ty, &mut vec![], &mut vec![], &mut result);
+    result
+}
 /// The scalar snapshot preserves the mathematical value and checked range.
 pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
     if !matches!(width, 8 | 16 | 32 | 64 | 128) {

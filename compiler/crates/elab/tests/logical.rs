@@ -138,6 +138,14 @@ fn record_snapshots_keep_field_ranges_and_the_version_captured() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&checked.program).unwrap();
 
+    let looped = source.replace(
+        "    tag;",
+        "    tag;\n    loop { let captured = snap!(row); break; }",
+    );
+    let (checked, diagnostics) = elaborate(&looped);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
     let wider_field = source.replace(
         "Snap<Row<Leaf>>) -> Snap<u8>",
         "Snap<Row<Leaf>>) -> Snap<u16>",
@@ -148,9 +156,10 @@ fn record_snapshots_keep_field_ranges_and_the_version_captured() {
         "{diagnostics}"
     );
 
-    let (_, diagnostics) = elaborate(&source.replace(" needs(@(row.item.code <= 255))", ""));
+    let (_, diagnostics) =
+        elaborate(&source.replace("    tag;", "    tag;\n    prove(row.item.code <= 254);"));
     assert!(
-        diagnostics.contains("without range evidence"),
+        diagnostics.contains("row.item.code <= 254"),
         "{diagnostics}"
     );
 

@@ -261,7 +261,41 @@ private def entryRangeTests : List Test :=
       accept := false,prog := {fns := [checked (.int 8) [0,0]]}}
   ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ [
+private def recordEntryRangeTests : List Test :=
+  let ty := Ty.named "EntryRecord"
+  let byte := Ty.int 8
+  let wide := Ty.int 16
+  let structureOnly : Program := {
+    structs := [{name := "EntryRecord",plain := true,fields := [("wide",wide),("other",byte),("byte",byte)]}]}
+  match do
+    let model ← RuntimeModel.type structureOnly [] ty
+    let (shape,domains) ← RuntimeModel.structModel structureOnly [] ty
+    let projection ← RuntimeModel.project domains (RuntimeModel.marker shape.origin).1 (.bound 0) 2
+    pure (model,projection) with
+  | .error reason => panic! reason
+  | .ok (model,projection) =>
+    let inByte := fun x => apps (c "Nat.le") [x,nat 255]
+    let read (path : List Nat) : FnDecl := {
+      name := "read",params := [{name := "row",mode := .shr,ty}],ret := byte
+      body := some (.ret (.copy (.field "row" "byte")) [])
+      typedPostcondition := some {
+        entryRangeFields := [(0,path)]
+        condition := .lam model (.lam (c "Nat") (inByte (.bound 0)))
+        proof := .lam model (.lam (inByte projection) (.bound 0))}}
+    [
+      {name := "typed entry bounds follow the selected record field",rule := "logic.capture",
+        accept := true,run := some (.returned "42"),
+        prog := {structureOnly with fns := [read [2], mainFn byte [
+          letv "row" ty (.struct "EntryRecord" [
+            ("wide",.integer 16 false 256),("other",.integer 8 false 1),("byte",.integer 8 false 42)]),
+          letv "result" byte (.call "read" [.shr (.loc "row")] [] []),.ret (mv "result") []]]}},
+      {name := "another record field cannot establish an entry bound",rule := "logic.capture",
+        accept := false,prog := {structureOnly with fns := [read [1]]}},
+      {name := "entry range paths cannot select a nonexistent field",rule := "logic.capture",
+        accept := false,prog := {structureOnly with fns := [read [3]]}}
+    ]
+
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

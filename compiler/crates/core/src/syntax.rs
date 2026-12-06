@@ -385,6 +385,9 @@ pub struct TypedPostcondition {
     /// body certificate. Specialization preserves the selected positions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entry_range_parameters: Vec<u32>,
+    /// Entry parameter positions with nonempty paths of physical record fields.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entry_range_fields: Vec<(u32, Vec<u32>)>,
     /// Parameter entry models, mutable parameter finals, then the result model.
     /// An exclusive accessor also binds the final model of its yielded place.
     pub condition: crate::proof_kernel::Term,
