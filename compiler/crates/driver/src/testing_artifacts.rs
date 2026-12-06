@@ -36,6 +36,12 @@ struct Runner {
     tests: Vec<usize>,
 }
 
+fn selection_key(revision: [u8; 32], tests: &[usize]) -> [u8; 32] {
+    let mut hash = blake3::Hasher::new_keyed(&revision);
+    encode(&mut hash, &tests);
+    *hash.finalize().as_bytes()
+}
+
 impl TestArtifacts<'_> {
     pub fn new(cache: Option<&TargetCache>, optimize: bool) -> TestArtifacts<'_> {
         let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
@@ -95,14 +101,17 @@ impl TestArtifacts<'_> {
             (self.cache, self.runner_revision(source), key, path)
             && path.is_file()
         {
-            cache.write(
-                "test-runner.json",
-                &Runner {
-                    revision,
-                    artifact: *key.as_bytes(),
-                    tests: tests.to_vec(),
-                },
+            let runner = Runner {
+                revision,
+                artifact: *key.as_bytes(),
+                tests: tests.to_vec(),
+            };
+            cache.write_keyed(
+                "test-runner-selection",
+                selection_key(revision, tests),
+                &runner,
             );
+            cache.write_keyed("test-runner-latest", revision, &runner);
         }
         Ok(executable)
     }
@@ -169,7 +178,9 @@ impl TestArtifacts<'_> {
         let Some(revision) = self.runner_revision(source) else {
             return Ok(None);
         };
-        let runner: Option<Runner> = cache.read("test-runner.json");
+        let runner: Option<Runner> = cache
+            .read_keyed("test-runner-selection", selection_key(revision, tests))
+            .or_else(|| cache.read_keyed("test-runner-latest", revision));
         if let Some(runner) = runner
             && runner.revision == revision
             && tests

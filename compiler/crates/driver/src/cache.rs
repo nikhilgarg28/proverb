@@ -29,17 +29,16 @@ pub fn encode(hash: &mut blake3::Hasher, data: &impl Serialize) {
     serde_json::to_writer(hash, data).expect("cache input can be serialized");
 }
 
-pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
+pub fn parse(root: &Path, source: &str) -> (Parsed, bool) {
     let Some(compiler) = compiler() else {
         return (parse_module(source), false);
     };
-    let mut key = blake3::Hasher::new();
-    key.update(&compiler);
-    key.update(file.as_os_str().as_encoded_bytes());
-    let path = root
-        .join("parsed-v1")
-        .join(key.finalize().to_hex().as_str());
-    let digest = blake3::hash(source.as_bytes());
+    // Parsing has no path, target or cfg input. The selected configuration
+    // and diagnostic paths are attached after decoding this source tree.
+    let mut hash = blake3::Hasher::new_keyed(&compiler);
+    hash.update(source.as_bytes());
+    let digest = hash.finalize();
+    let path = root.join("parsed-v2").join(digest.to_hex().as_str());
     if let Some(stored) = read(&path)
         && let Some((key, tree)) = stored.split_at_checked(32)
         && key == digest.as_bytes()

@@ -1921,6 +1921,7 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
         let reverted = w.run(&args);
         assert_eq!(reverted.status.code(), Some(value), "{}", text(&reverted));
         assert_reuse(&reverted, "frontend", 1, 0);
+        assert_reuse(&reverted, "parse-files", 2, 0);
     }
     for context in fs::read_dir(w.0.join("target/proverb-cache/v1")).unwrap() {
         for blob in fs::read_dir(context.unwrap().path().join("blobs")).unwrap() {
@@ -2234,6 +2235,9 @@ fn focused_tests_reuse_the_launcher_and_can_run_from_a_cached_suite() {
     assert_eq!(second.stdout, b"test b ... FAILED (error code 22)\n");
     assert_reuse(&second, "test-launcher", 1, 0);
     assert_reuse(&second, "test-link", 0, 1);
+    let first_again = success(w.run(&["test", "--timings", "a", "--", "--exact"]));
+    assert_eq!(first_again.stdout, first.stdout);
+    assert_reuse(&first_again, "test-executable", 1, 0);
     let suite = w.run(&["test", "--timings"]);
     assert!(!suite.status.success());
     assert_eq!(

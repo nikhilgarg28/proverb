@@ -252,12 +252,12 @@ fn read_manifest_sources(
                     &selected.root,
                     &selected.name,
                     &selected.configuration,
-                    |file, text| {
+                    |_, text| {
                         if !use_cache {
                             return proverb_syntax::parse_module(text);
                         }
                         let (parsed, hit) =
-                            crate::cache::parse(&package.resolution.cache_root, file, text);
+                            crate::cache::parse(&package.resolution.cache_root, text);
                         parse_reused += usize::from(hit);
                         parse_recomputed += usize::from(!hit);
                         parsed
@@ -732,17 +732,14 @@ fn discover_tests(
         return crate::testing::discover(resolved, checked, wrappers);
     };
     let key = crate::testing::discovery_key(resolved, wrappers);
-    let previous: Option<([u8; 32], Vec<crate::testing::Test>)> = cache.read("tests.json");
-    if let Some((previous_key, tests)) = previous
-        && previous_key == key
-    {
+    if let Some(tests) = cache.read_keyed("test-discovery", key) {
         timings.reuse("discover-tests", 1, 0);
         return Ok(tests);
     }
     let tests = timings.measure("discover-tests", || {
         crate::testing::discover(resolved, checked, wrappers)
     })?;
-    cache.write("tests.json", &(key, &tests));
+    cache.write_keyed("test-discovery", key, &tests);
     timings.reuse("discover-tests", 0, 1);
     Ok(tests)
 }
