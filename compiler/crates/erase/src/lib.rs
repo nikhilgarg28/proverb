@@ -8,8 +8,8 @@ pub use ir::*;
 use proverb_core::{self as core, intern::FxMap};
 use serde::Serialize;
 use std::fmt;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum ErrorKind {
@@ -44,10 +44,10 @@ impl std::error::Error for Error {}
 type Result<T> = std::result::Result<T, Error>;
 
 /// The constructor is the checking boundary. The immutable source cannot
-/// change while this value exists. Preparation never trusts fixture metadata.
+/// change while this value exists. Erasure prepares layouts only when requested.
 pub struct Checked<'p> {
     source: &'p core::Program,
-    lowering: Option<LoweringInput<'p>>,
+    lowering: OnceLock<Result<LoweringInput<'p>>>,
 }
 
 /// Runtime layout recipes. Unlike `Checked`, these are not independent core
@@ -69,9 +69,20 @@ impl<'p> Checked<'p> {
     }
 
     pub fn new(source: &'p core::Program) -> Result<Self> {
+        let checked = Self::admit(source)?;
+        if source.generics.is_empty() {
+            checked.prepare()?;
+        }
+        Ok(checked)
+    }
+
+    /// Admit core without preparing layouts. A current native artifact can
+    /// satisfy an executable build without running erasure again.
+    pub fn admit(source: &'p core::Program) -> Result<Self> {
         Self::after_check(source, core::check_program(source))
     }
 
+    /// Admit core with previously checked bodies and leave layouts deferred.
     pub fn with_memo(
         source: &'p core::Program,
         threads: usize,
@@ -89,16 +100,17 @@ impl<'p> Checked<'p> {
             function: None,
             message: format!("core rejected the program: {e}"),
         })?;
-        if !source.generics.is_empty() {
-            return Ok(Self {
-                source,
-                lowering: None,
-            });
-        }
         Ok(Self {
             source,
-            lowering: Some(LoweringInput::prepare(source)?),
+            lowering: OnceLock::new(),
         })
+    }
+
+    fn prepare(&self) -> Result<&LoweringInput<'p>> {
+        self.lowering
+            .get_or_init(|| LoweringInput::prepare(self.source))
+            .as_ref()
+            .map_err(Clone::clone)
     }
 }
 
@@ -475,14 +487,24 @@ pub fn erase(checked: &Checked<'_>, threads: usize) -> Result<Program> {
     if !checked.source.generics.is_empty() {
         return dictionary::compile(checked, threads);
     }
-    erase_monomorphic(
-        checked
-            .lowering
-            .as_ref()
-            .expect("monomorphic checked layouts"),
-        threads,
-        &FxMap::default(),
-    )
+    erase_monomorphic(checked.prepare()?, threads, &FxMap::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admission_defers_layouts_until_erasure() {
+        let source =
+            serde_json::from_str(r#"{"structs":[],"enums":[],"perms":[],"fns":[]}"#).unwrap();
+        let checked = Checked::admit(&source).unwrap();
+        assert!(checked.lowering.get().is_none());
+
+        let erased = erase(&checked, 1).unwrap();
+        assert!(checked.lowering.get().unwrap().is_ok());
+        assert_eq!(erased, erase(&Checked::new(&source).unwrap(), 1).unwrap());
+    }
 }
 
 fn erase_monomorphic(

@@ -239,7 +239,7 @@ impl TargetCache {
         let mut memo = timings.measure("core-receipt-read", || {
             self.check_memo("core-check", revision)
         });
-        let result = timings.measure("core-check+erase-prepare", || {
+        let result = timings.measure("core-admission", || {
             proverb_erase::Checked::with_memo(program, threads, &mut memo)
         });
         timings.reuse("core-check", memo.reused, memo.checked);

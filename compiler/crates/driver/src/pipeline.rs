@@ -847,7 +847,7 @@ impl Loaded {
             let cached = cache.checked(program, self.frontend_key, threads, timings);
             if verify {
                 let fresh = timings.measure("verify-incremental-core", || {
-                    proverb_erase::Checked::new(program)
+                    proverb_erase::Checked::admit(program)
                 });
                 if cached.as_ref().err() != fresh.as_ref().err() {
                     return Err(proverb_erase::Error {
@@ -859,9 +859,7 @@ impl Loaded {
             }
             cached
         } else {
-            timings.measure("core-check+erase-prepare", || {
-                proverb_erase::Checked::new(program)
-            })
+            timings.measure("core-admission", || proverb_erase::Checked::admit(program))
         }
     }
     pub fn render(&self, failure: &Failure, options: &Options) {
