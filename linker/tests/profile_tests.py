@@ -1,5 +1,6 @@
 """Measure the repository's Proverb test workloads through the public CLI."""
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 import re
@@ -12,23 +13,35 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def sample(proverb, manifest):
+def sample(proverb, manifest, selection=()):
     start = time.perf_counter_ns()
     run = subprocess.run([proverb, "test", "--lib", "--dev-linker", "auto", "--timings",
-                          "--manifest-path", manifest], check=True, text=True, capture_output=True)
+                          "--manifest-path", manifest, *selection], check=True, text=True, capture_output=True)
+    if selection:
+        assert len(run.stdout.splitlines()) == 1 and run.stdout.rstrip().endswith(" ... ok"), run.stdout
     stages = {"wall_ms": (time.perf_counter_ns() - start) / 1e6}
     for name in ("test-link", "test-children", "test-startup-work"):
         match = re.search(rf"^\s*{name}\s+([\d.]+) ms", run.stderr, re.M)
         if match:
             stages[name] = float(match.group(1))
-    return stages
+    fallback = re.search(r"^dev linker fallback: (.*)$", run.stderr, re.M)
+    if fallback:
+        outcome = "system fallback: " + fallback[1]
+    elif re.search(r"^\s*test-executable\s+1 reused", run.stderr, re.M):
+        outcome = "cached runner"
+    elif re.search(r"^\s*test-native-link\s+[\d.]+ ms", run.stderr, re.M):
+        outcome = "native"
+    else:
+        outcome = "system path"
+    return stages, outcome
 
 
 def run(args):
-    cases = [(ROOT / "linker", "    fn region_edges() {"),
-             (ROOT / "examples/code-organization", "    fn new_is_zero() {")]
-    for package, marker in cases:
-        measurements = {"cold": [], "no_edit": [], "test_edit": []}
+    cases = [(ROOT / "linker", "region_edges"),
+             (ROOT / "examples/code-organization", "new_is_zero")]
+    for package, test_name in cases:
+        marker = f"    fn {test_name}() {{"
+        measurements = {"cold": [], "no_edit": [], "test_edit": [], "focused": []}
         for i in range(args.samples):
             with tempfile.TemporaryDirectory() as d:
                 dest = Path(d)
@@ -42,10 +55,16 @@ def run(args):
                 assert source.count(marker) == 1
                 lib.write_text(source.replace(marker, marker + f"\n        assert({i}u32 == {i}u32);"))
                 measurements["test_edit"].append(sample(args.proverb, manifest))
+                measurements["focused"].append(sample(args.proverb, manifest, [test_name]))
+        medians = {}
+        outcomes = {}
+        for mode, samples in measurements.items():
+            rows = [times for times, _ in samples]
+            medians[mode] = {key: statistics.median(row[key] for row in rows if key in row)
+                             for key in sorted(set().union(*rows))}
+            outcomes[mode] = Counter(outcome for _, outcome in samples)
         print(json.dumps({"package": package.name, "runs": args.samples,
-              "median_ms": {mode: {key: statistics.median(row[key] for row in rows if key in row)
-                                   for key in sorted(set().union(*rows))}
-                            for mode, rows in measurements.items()}}, indent=2))
+                          "link_outcomes": outcomes, "median_ms": medians}, indent=2))
 
 
 if __name__ == "__main__":

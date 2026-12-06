@@ -21,6 +21,17 @@ main:
     push %rbx
     sub $48, %rsp
     mov %rsi, %rbx
+    mov 24(%rbx), %rsi
+    mov %rsp, %rdi
+    mov $32, %ecx
+.Lnonce:
+    lodsb
+    test %al, %al
+    jz .Lfail
+    stosb
+    loop .Lnonce
+    cmpb $0, (%rsi)
+    jne .Lfail
     mov 8(%rbx), %rsi
     xor %eax, %eax
     cmpb $0, (%rsi)
@@ -58,17 +69,6 @@ main:
     movw $0x0a50, 32(%rsp)
     mov $34, %r8d
 .Lframe:
-    mov 24(%rbx), %rsi
-    mov %rsp, %rdi
-    mov $32, %ecx
-.Lnonce:
-    lodsb
-    test %al, %al
-    jz .Lfail
-    stosb
-    loop .Lnonce
-    cmpb $0, (%rsi)
-    jne .Lfail
     mov 16(%rbx), %rdi
     mov $577, %esi  # O_WRONLY | O_CREAT | O_TRUNC
     mov $384, %edx  # 0600
@@ -79,10 +79,16 @@ main:
     mov %eax, %edi
     mov %rsp, %rsi
     mov %r8d, %edx
+.Lwrite:
     mov $1, %eax
     syscall
-    cmp %r8, %rax
-    jne .Lfail
+    cmp $-4, %rax  # EINTR
+    je .Lwrite
+    test %rax, %rax
+    jle .Lfail
+    add %rax, %rsi
+    sub %eax, %edx
+    jne .Lwrite
     mov $3, %eax
     syscall
     test %rax, %rax

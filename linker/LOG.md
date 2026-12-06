@@ -189,3 +189,16 @@ Development object keys now number the defined and referenced functions in the s
 Adding an unused private struct to the 32-module, 16-functions-per-module workload now reuses all 33 native objects. It previously regenerated all 33. A body edit still rebuilds one. The verified edit harness regenerates the cached objects independently and compares their bytes. A separate regression changes the field type inside a nested return type and checks that the defining module and an importing caller both change keys. Unrelated partitions retain their key.
 
 All partitions share one validated layout table, type lookup and target ISA per code-generation request. Object keys follow the aggregate types reached from definitions, imported signatures, explicit constructors and casts. The common context still covers statics and implicit primitive, pointer and function-type lookups. Numeric type IDs can still cause conservative misses when used types are renumbered.
+
+## Standalone test reports and hosted package qualification
+
+The Linux x86-64 test entry now validates the nonce before dispatch. It retries interrupted and short report writes. The portable C launcher validates the whole decimal selection index including overflow. A fixture links the same native launcher and selection table with both the system and Proverb linkers. It checks all report bytes for pass and error results, invalid result tags, malformed and oversized indices, invalid nonce lengths before dispatch, and an unavailable output path.
+
+Nine repetitions of the public test command on each repository package measured median milliseconds on Linux x86-64. The focused run selects one test from the previously built suite.
+
+| Package | Cold | No edit | Edited test | Focused |
+| --- | ---: | ---: | ---: | ---: |
+| linker | 83.73 | 23.32 | 66.56 | 26.83 |
+| code-organization | 58.09 | 14.22 | 43.94 | 14.11 |
+
+All 36 cold and edited runs fell back on an unresolved libc abort import. All 36 unchanged and filtered runs reused an existing runner. Emitted test objects also contain GOT-relative references to messages, stderr and functions. A working native entry alone does not qualify hosted linking. The profile script now reports selection outcomes alongside wall time.

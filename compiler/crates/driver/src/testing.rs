@@ -975,7 +975,14 @@ const LAUNCHER: &str = concat!(
 extern NumericReport (*const pv_test_entries[])(void);
 int main(int argc, char **argv) {
   if (argc != 4 || strlen(argv[3]) != 32) return 2;
-  unsigned long index = strtoul(argv[1], NULL, 10);
+  const unsigned char *digit = (const unsigned char *)argv[1];
+  if (!*digit) return 2;
+  size_t index = 0;
+  while (*digit) {
+    unsigned int value = *digit++ - '0';
+    if (value > 9 || index > (SIZE_MAX - value) / 10) return 2;
+    index = index * 10 + value;
+  }
   if (index >= pv_test_count) return 2;
   NumericReport outcome = pv_test_entries[index]();
   unsigned char bytes[5];

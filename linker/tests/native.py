@@ -593,6 +593,46 @@ def competing_generations(linker, work):
     assert image.read_bytes() == old
 
 
+def standalone_reports(linker, work):
+    """Both ELF entry paths dispatch the same table and preserve its wire ABI."""
+    asm = Path(__file__).resolve().parents[2] / "compiler/crates/driver/src/test_start_x86_64.S"
+    launcher = work / "launcher.o"
+    run("as", "-o", launcher, asm)
+    table = work / "reports.s"
+    table.write_text("""
+.text
+pass: xor %eax, %eax
+      ret
+fail: movabs $0x89abcdef00000001, %rax
+      ret
+invalid: mov $2, %eax
+         ret
+trap: ud2
+.section .rodata
+.globl pv_test_count, pv_test_entries
+pv_test_count: .quad 4
+pv_test_entries: .long pass - ., fail - ., invalid - ., trap - .
+.section .note.GNU-stack,"",@progbits
+""")
+    obj = work / "reports.o"
+    run("as", "-o", obj, table)
+    nonce = "0123456789abcdef" * 2
+    report = work / "standalone-report"
+    for name, command in [("host", ["cc"]), ("native", [linker, "--audit", "--entry", "pv_test_start"])]:
+        image = work / ("report-" + name)
+        run(*command, "-o", image, obj, launcher)
+        for index, response in [("0", b"P\n"), ("1", b"F" + bytes.fromhex("efcdab89"))]:
+            run(image, index, report, nonce)
+            assert report.read_bytes() == nonce.encode() + response
+        for index, token in [("2", nonce), ("4", nonce), ("", nonce), ("+0", nonce),
+                             ("0xyz", nonce), ("9" * 30, nonce), ("3", nonce[:-1]),
+                             ("3", nonce + "x")]:
+            report.unlink(missing_ok=True)
+            assert subprocess.run([image, index, report, token]).returncode == 2
+            assert not report.exists()
+        assert subprocess.run([image, "0", work / "missing" / "report", nonce]).returncode == 2
+
+
 def fanout(linker, work, data, count=24):
     directory = work / ("data-fanout" if data else "call-fanout")
     directory.mkdir()
@@ -642,6 +682,7 @@ if __name__ == "__main__":
         insert_compiler_module(args.compiler, args.linker, Path(directory))
         grow_earlier_module(args.linker, Path(directory))
         grow_sibling_section(args.linker, Path(directory))
+        standalone_reports(args.linker, Path(directory))
         competing_generations(args.linker, Path(directory))
         fanout(args.linker, Path(directory), data=False)
         fanout(args.linker, Path(directory), data=True)
