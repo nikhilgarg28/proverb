@@ -351,6 +351,134 @@ pub(crate) fn selected(
         }))
 }
 
+/// The exact proposition for Create's typed input. Its predicate comes from
+/// the selected Resource witness for `carrier`. The resulting telescope and
+/// proposition must be checked with the supplied proof before a step is admitted.
+pub fn create_requirement(
+    program: &Program,
+    context: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+    value: &Term,
+) -> Result<(Vec<Term>, Term)> {
+    let mut resources = program.generics.traits.iter().filter(|t| t.resource);
+    let resource = resources
+        .next()
+        .ok_or("Create requires one Resource interface")?;
+    if resources.next().is_some() {
+        return Err("Create requires one Resource interface".into());
+    }
+    let mut binders = Scope::new_in(
+        &program.generics.traits,
+        &context.parameters,
+        &context.bounds,
+        Some(program),
+    )?;
+    for model in binders.models.values_mut() {
+        *model = shifted_by(model, locals.len())?;
+    }
+    for (_, term) in &mut binders.evidence {
+        *term = shifted_by(term, locals.len())?;
+    }
+    let model = crate::runtime_model::model_type(Some(program), &binders.models, carrier)?;
+    let application = TraitApplication {
+        name: resource.name.clone(),
+        receiver: carrier.clone(),
+        types: Vec::new(),
+        indices: Vec::new(),
+    };
+    let witness = selected(
+        program,
+        context,
+        &binders.models,
+        &binders.evidence,
+        &application,
+    )?;
+    let required = [model, witness, value.clone()]
+        .into_iter()
+        .fold(crate::proof_kernel::resource_validity(), app);
+    binders.domains.extend_from_slice(locals);
+    Ok((binders.domains, required))
+}
+
+/// Check only Create's logical operands. Freshness and ownership are
+/// obligations of the step that uses this judgement.
+pub fn check_create_inputs(
+    env: &mut CheckedLogicEnv,
+    program: &Program,
+    context: &GenericScope,
+    locals: &[Term],
+    carrier: &Ty,
+    value: &Term,
+    validity: &Term,
+) -> Result<()> {
+    let (domains, required) = create_requirement(program, context, locals, carrier, value)?;
+    env.check_in_context(&domains, validity, &required)
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+
+    #[test]
+    fn create_checks_the_contribution_in_its_dependent_context() {
+        let mut program: Program = serde_json::from_str(
+            r#"{"structs":[],"enums":[],"perms":[],"fns":[],"generics":{"traits":[
+                  {"name":"Resource","resource":true,"logical_models":["Self"]}
+                ]}}"#,
+        )
+        .unwrap();
+        program.generics.traits[0].logical_interface =
+            Some(crate::proof_kernel::resource_interface());
+        let carrier = Ty::Param("R".into());
+        let mut scope = GenericScope {
+            parameters: vec![TypeParameter {
+                name: "R".into(),
+                discard: false,
+                copy: false,
+            }],
+            bounds: vec![TraitApplication {
+                name: "Resource".into(),
+                receiver: carrier.clone(),
+                types: vec![],
+                indices: vec![],
+            }],
+            ..Default::default()
+        };
+        let bound = |index| Term::Bound { index };
+        // The initial telescope is [R, witness, a, b].
+        let mut locals = vec![bound(1), bound(2)];
+        let (_, valid_a) =
+            create_requirement(&program, &scope, &locals, &carrier, &bound(1)).unwrap();
+        locals.push(valid_a);
+        // Under the new proof binder, a and b are indices 2 and 1.
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        check_create_inputs(
+            &mut env,
+            &program,
+            &scope,
+            &locals,
+            &carrier,
+            &bound(2),
+            &bound(0),
+        )
+        .unwrap();
+        let stale = check_create_inputs(
+            &mut env,
+            &program,
+            &scope,
+            &locals,
+            &carrier,
+            &bound(1),
+            &bound(0),
+        );
+        assert_eq!(stale.unwrap_err(), "inferred and claimed types differ");
+
+        scope.bounds.clear();
+        assert!(create_requirement(&program, &scope, &[], &carrier, &bound(0)).is_err());
+    }
+}
+
 /// The complete unchecked candidate type of an implementation's witness.
 /// Used by independent admission and by actual-kernel comparison requests.
 pub fn implementation_type(p: &Program, d: &crate::ImplDecl) -> Result<Term> {

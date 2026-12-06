@@ -393,3 +393,18 @@ location in such a world. The ghost construction uses the issuance
 history even when an old ledger entry is empty. The typed Core operands
 and results, their binding to the token's carrier and indices, and the
 source operations are the next part of the task.
+
+### 2026-12-06, typed validity for Create
+
+Lean and Rust independently derive Create's `valid(v)` obligation from the
+selected `Resource` witness for its carrier. The dependent projection is
+checked under the actual type models, declared witnesses and local logical
+binders. A proof about an unrelated contribution cannot satisfy the
+obligation. Ill-typed values, unrelated proofs and missing evidence reject.
+An ordinary generic function bounded by the standard `Resource` now retains
+the trait and checked implementation when elaborated, as resource-step
+instances already did.
+
+The check covers operands only. A primitive Core step still needs to bind a
+fresh `Loc<R>` and an owned token indexed by that location and contribution,
+then carry them through source elaboration, transfer and erasure.

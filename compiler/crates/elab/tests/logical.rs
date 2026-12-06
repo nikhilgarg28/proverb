@@ -330,6 +330,59 @@ fn source_resource_laws_are_checked_and_available_to_generic_code() {
 }
 
 #[test]
+fn create_checks_inputs_against_the_selected_source_resource() {
+    use proverb_core::{Ty, generics::environment::Scope, logical_witness::check_create_inputs};
+
+    let source = include_str!("resource-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        r#"
+        logic fn contribution() -> Piece { Piece::empty() }
+        logic fn contribution_is_valid() -> @(Piece::valid(contribution())) {
+            rewrite contribution() => Piece::empty() using unfold!(contribution());
+            concrete()
+        }
+        fn through_resource<R: ?Discard + Resource>() -> u32 { 42 }
+        fn main() -> u32 { through_resource<Piece>() }
+        "#,
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let mut env = CheckedLogicEnv::new(core.program.logical_definitions.clone()).unwrap();
+    let carrier = core
+        .program
+        .generics
+        .impls
+        .iter()
+        .find(|implementation| implementation.application.name == "std::perm::Resource")
+        .unwrap()
+        .application
+        .receiver
+        .clone();
+    let constant = |name: &str| Term::Constant {
+        name: name.into(),
+        levels: vec![],
+    };
+    let contribution = constant("$source logical contribution");
+    let proof = constant("$source logical contribution_is_valid");
+    let check = |env: &mut CheckedLogicEnv, carrier: &Ty, contribution: &Term, proof: &Term| {
+        check_create_inputs(
+            env,
+            &core.program,
+            &Scope::default(),
+            &[],
+            carrier,
+            contribution,
+            proof,
+        )
+    };
+    check(&mut env, &carrier, &contribution, &proof).unwrap();
+    assert!(check(&mut env, &carrier, &constant("Bool.true"), &proof).is_err());
+    assert!(check(&mut env, &carrier, &contribution, &constant("True.intro")).is_err());
+    assert!(check(&mut env, &Ty::Bool, &contribution, &proof).is_err());
+}
+
+#[test]
 fn resource_locations_retain_their_carrier() {
     let source = r#"
         use std::perm::{Loc, Resource};

@@ -8,7 +8,7 @@
 
 pub mod corpus;
 mod prelude;
-pub(crate) use prelude::resource_interface;
+pub(crate) use prelude::{resource_interface, resource_validity};
 pub mod seal;
 pub mod unfold;
 
