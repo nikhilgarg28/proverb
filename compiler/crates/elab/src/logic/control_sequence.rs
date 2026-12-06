@@ -1121,7 +1121,8 @@ impl Replay<'_, '_> {
                 fact.origin,
                 FactOrigin::JoinValue(..)
                     | FactOrigin::Runtime {
-                        origin: proverb_core::typed_postcondition::control::Origin::EnumGuard(_),
+                        origin: proverb_core::typed_postcondition::control::Origin::EnumGuard(_)
+                            | proverb_core::typed_postcondition::control::Origin::BranchGuard(_),
                         ..
                     }
             ) {

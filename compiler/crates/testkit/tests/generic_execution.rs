@@ -2071,3 +2071,8 @@ fn conditional_accessor_retains_or_inserts_the_payload() {
         "../../elab/tests/accessor-conditional-initialization.prvb"
     ));
 }
+
+#[test]
+fn boolean_payload_patterns_capture_both_fields_before_a_guard_changes_the_parent() {
+    assert_source_returns_42(include_str!("../../elab/tests/sibling-bool-match.prvb"));
+}

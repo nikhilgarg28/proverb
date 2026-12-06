@@ -13,7 +13,7 @@ struct VariantPath<'a> {
     keeps_whole_field: bool,
     retains_subject: bool,
     inner: Option<Box<TagBranches<'a>>>,
-    sibling: Option<(String, ItemId, Vec<VariantPath<'a>>)>,
+    sibling: Option<(String, Discriminant, Vec<VariantPath<'a>>)>,
 }
 
 #[derive(Clone)]
@@ -83,9 +83,15 @@ impl<'a> VariantPath<'a> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Discriminant {
+    Enum(ItemId),
+    Bool,
+}
+
 struct EnumDispatch<'a> {
     subject: Subject,
-    owner: ItemId,
+    owner: Discriminant,
     paths: Vec<VariantPath<'a>>,
     names: Option<PatternNames>,
 }
@@ -132,6 +138,19 @@ pub(super) fn names_fieldless_variant(arm: Node<'_>) -> bool {
 }
 
 impl<'a> Lw<'a> {
+    fn pattern_test(&self, pattern: Node<'_>) -> Option<(Discriminant, usize)> {
+        if pattern.kind() == K::LitPat {
+            if pattern.child(K::True).is_some() {
+                return Some((Discriminant::Bool, 0));
+            }
+            if pattern.child(K::False).is_some() {
+                return Some((Discriminant::Bool, 1));
+            }
+        }
+        self.payload_tag(pattern)
+            .map(|(owner, index)| (Discriminant::Enum(owner), index))
+    }
+
     fn payload_tag(&self, pattern: Node<'_>) -> Option<(ItemId, usize)> {
         if !matches!(pattern.kind(), K::IdentPat | K::PathPat | K::TupleStructPat) {
             return None;
@@ -347,7 +366,7 @@ impl<'a> Lw<'a> {
 
     pub(super) fn nested_tag_arm(&self, arm: Node<'_>) -> bool {
         arm_pattern(arm)
-            .is_some_and(|p| p.children().any(|field| self.payload_tag(field).is_some()))
+            .is_some_and(|p| p.children().any(|field| self.pattern_test(field).is_some()))
     }
 
     pub(super) fn ordered_enum_match(
@@ -364,7 +383,7 @@ impl<'a> Lw<'a> {
                 expr,
                 EnumDispatch {
                     subject,
-                    owner: id,
+                    owner: Discriminant::Enum(id),
                     paths,
                     names: None,
                 },
@@ -534,7 +553,7 @@ impl<'a> Lw<'a> {
             expr,
             EnumDispatch {
                 subject,
-                owner: id,
+                owner: Discriminant::Enum(id),
                 paths,
                 names: (!names_by_variant.is_empty())
                     .then_some(PatternNames::Cases(names_by_variant)),
@@ -560,7 +579,6 @@ impl<'a> Lw<'a> {
             paths,
             names,
         } = dispatch;
-        let adt = &self.checked.sigs.adts[&owner];
         let before = self.deferred.clone();
         let opened = self.opened.clone();
         let mut states = Vec::new();
@@ -570,7 +588,7 @@ impl<'a> Lw<'a> {
             subject,
             Subject::Borrow(Mode::Shr, _) | Subject::InspectTags { .. }
         ) && paths.iter().any(|path| !path.binds.is_empty());
-        for (variant, path) in adt.variants.iter().zip(paths) {
+        for (index, path) in paths.into_iter().enumerate() {
             self.open();
             if let Subject::MoveBound(place, Some((ty, at))) = &subject
                 && !path.binds.is_empty()
@@ -662,7 +680,7 @@ impl<'a> Lw<'a> {
                 };
                 let dispatch = EnumDispatch {
                     subject,
-                    owner,
+                    owner: Discriminant::Enum(owner),
                     paths,
                     names: (!names.is_empty()).then(|| PatternNames::NestedCases {
                         payload: slot.clone(),
@@ -692,7 +710,12 @@ impl<'a> Lw<'a> {
                 opens.push(open);
             }
             cases.push(Arm {
-                variant: variant.name.clone(),
+                variant: match owner {
+                    Discriminant::Enum(id) => {
+                        self.checked.sigs.adts[&id].variants[index].name.clone()
+                    }
+                    Discriminant::Bool => String::from(["true", "false"][index]),
+                },
                 binds: path.binds,
                 body,
             });
@@ -700,6 +723,22 @@ impl<'a> Lw<'a> {
         let continuing = !states.is_empty();
         self.deferred = meet(states).unwrap_or(before);
         self.opened = self.agree(last_token(expr), opens)?.unwrap_or(opened);
+        if owner == Discriminant::Bool {
+            let Subject::InspectTags { place, .. } = subject else {
+                unreachable!("Boolean payload inspection")
+            };
+            let [yes, no]: [Arm; 2] = cases
+                .try_into()
+                .map_err(|_| ny(expr.span(), "here", "an incomplete Boolean decision"))?;
+            self.emit_conditional(
+                Operand::Copy(place),
+                yes.body,
+                no.body,
+                continuing,
+                expr.span(),
+            )?;
+            return Ok(continuing);
+        }
         self.emit_enum_match(
             expr,
             |arms| match subject {

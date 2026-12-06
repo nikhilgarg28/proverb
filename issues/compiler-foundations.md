@@ -1119,3 +1119,11 @@ projection comes from the same mutable parent. Claiming the incoming value
 on Full or discarding an unconstrained linear payload rejects. A caller can also reuse a restored parent by
 rewriting its model using the previous function’s public release guarantee.
 Automatic search missed the second yield equation without that rewrite.
+
+Nested Boolean literals now execute in the same pattern matrix as sibling
+enum tags. Each branch reads the captured field before its guard. A failed
+guard can replace the parent, and the next candidate still sees the original
+Boolean fields. A client proves the numeric result for all four combinations
+under one match-shaped guarantee and reads the new parent after dispatch.
+Proof search uses the captured Boolean guard equations in their branch
+scope. Swapping two results or changing the empty-variant result rejects.

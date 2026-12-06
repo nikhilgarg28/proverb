@@ -6367,3 +6367,15 @@ fn conditional_accessor_checks_both_entry_tags_and_discard_evidence() {
         assert!(diagnostics.contains(code), "{diagnostics}");
     }
 }
+
+#[test]
+fn boolean_payload_patterns_check_each_result_against_the_declared_contract() {
+    let source = include_str!("sibling-bool-match.prvb");
+    for wrong in [
+        source.replace("Flags::Empty => 0,", "Flags::Empty => 1,"),
+        source.replace("Both(true, false) => 3,", "Both(true, false) => 2,"),
+    ] {
+        let (_, diagnostics) = elaborate(&wrong);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}

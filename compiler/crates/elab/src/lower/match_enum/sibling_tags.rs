@@ -11,7 +11,7 @@ struct Row<'a> {
 impl<'a> Lw<'a> {
     fn tag_tree(&self, pattern: Node<'a>) -> bool {
         pattern.kind() == K::WildPat
-            || (self.payload_tag(pattern).is_some()
+            || (self.pattern_test(pattern).is_some()
                 && pattern
                     .children()
                     .filter(|n| !n.is_token())
@@ -45,17 +45,21 @@ impl<'a> Lw<'a> {
             };
         };
         let (owner, _) = self
-            .payload_tag(pattern)
+            .pattern_test(pattern)
             .expect("validated constructor pattern");
         let mut paths = Vec::new();
-        for (tag, variant) in self.checked.sigs.adts[&owner].variants.iter().enumerate() {
+        let count = match owner {
+            Discriminant::Enum(id) => self.checked.sigs.adts[&id].variants.len(),
+            Discriminant::Bool => 2,
+        };
+        for tag in 0..count {
             let mut binds = Vec::new();
             let mut selected = Vec::new();
             for row in &rows {
                 let mut row = row.clone();
                 if let Some(test) = row.tests.iter().position(|(name, _)| name == &slot) {
                     let (_, pattern) = row.tests.remove(test);
-                    if self.payload_tag(pattern) != Some((owner, tag)) {
+                    if self.pattern_test(pattern) != Some((owner, tag)) {
                         continue;
                     }
                     for (i, field) in pattern.children().filter(|c| !c.is_token()).enumerate() {
@@ -63,7 +67,12 @@ impl<'a> Lw<'a> {
                             continue;
                         }
                         if binds.is_empty() {
-                            binds = self.payload_slots(variant.payload.len());
+                            let Discriminant::Enum(id) = owner else {
+                                unreachable!("Boolean pattern with fields")
+                            };
+                            binds = self.payload_slots(
+                                self.checked.sigs.adts[&id].variants[tag].payload.len(),
+                            );
                         }
                         row.tests.push((binds[i].clone(), field));
                     }
@@ -119,7 +128,7 @@ impl<'a> Lw<'a> {
                     if !self.tag_tree(field) {
                         return Ok(None);
                     }
-                    several |= !tag_pattern(field);
+                    several |= field.kind() == K::LitPat || !tag_pattern(field);
                     several |= *first.entry(tag).or_insert(column) != column;
                     tests.push((column, field));
                 }
