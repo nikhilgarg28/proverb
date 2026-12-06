@@ -23,12 +23,12 @@ and importance of library APIs unblocked. A lower-ranked prerequisite can
 start earlier. Example method names identify clients of the compiler work.
 The Option, Result and std::mem implementations have separate owners.
 
-- [ ] **1. Verify ordinary generic enum contracts end to end.** Close the gaps exposed by proved extraction and by-value methods. Check match-shaped needs and gives, named and inferred constructor evidence about the entry value after moving a non-Copy payload, explicit proof arguments, and checked divergence on an impossible arm. Compile representative unwrap, unwrap_or, flatten and ok_or bodies with their published contracts intact. An incorrect precondition or returned tag must reject. Direct typed calls and the basic unreachable eliminator already work.
+- [ ] **1. Verify ordinary generic enum contracts end to end.** Close the gaps exposed by proved extraction and by-value methods. Check match-shaped needs and gives, named and inferred constructor evidence about the entry value after moving a non-Copy payload, explicit proof arguments, and checked divergence on an impossible arm. Check is_some, is_none, is_ok, unwrap, get, unwrap_err, unwrap_or, or, and, xor, flatten, ok_or and ok with their published contracts intact. Include exact disequality and constructors with explicit type arguments in cross-type results. An incorrect precondition or returned tag must reject. Direct typed calls and the basic unreachable eliminator already work.
 - [ ] **2. Complete borrowed and move-sensitive matches.** Cover nested borrowed payloads, mutable payload bindings, and guards whose failure must preserve a linear value for a later arm. Keep evidence for the actual earlier pattern and guard failures through joins and loops. Finish exhaustiveness for nested alternatives and resolve the recorded fieldless-constructor consumption question. This supplies the bodies of observers and payload accessors across enum-based libraries.
 - [ ] **3. Finish generic std trait operations and models.** Select and lower equality, ordering, and other applicable ordinary std trait members using the actual implementation and its bounds. Complete the needed Model and Snap cases, including generic receivers, aggregates, signed snapshots and model equivalence. Check library-to-library and client calls in both compilation profiles. Reachable declarations, ordinary dictionaries and named supertraits already work in represented cases.
-- [ ] **4. Type and execute callbacks and closures.** Check callback arguments, results, contracts and captures, including movement, borrowing and scope. Carry invocation through Core, erasure and both compilation profiles. This unblocks map, and_then, filter and the lazy fallback families across Option, Result and iterators.
-- [ ] **5. Finish generic and mutable accessors with restoration proofs.** Return fields, active payloads and indexed places from generic bodies. Check typed final values, parent invariants and outstanding permissions at release through nested calls, branches and loops. Reject stale proofs and overlapping edits. This is the compiler foundation for get_mut, insert and mutable collection indexing.
-- [ ] **6. Return first-class shared references with the input lifetime.** Connect checked selector execution to source and lowering for fields, active payloads and bounded elements. Preserve the precise subplace, capture and key. A client must be able to store the result and use it with the original Alive(k). This enables as_ref and borrowed collection views. Scoped element access already runs, and Lean models first-class projection.
+- [ ] **4. Type and execute callbacks and closures.** Check callback arguments, results, contracts and captures, including movement, borrowing and scope. Carry invocation through Core, erasure and both compilation profiles. This unblocks map, map_err, and_then, filter, or_else and unwrap_or_else across Option, Result and iterators.
+- [ ] **5. Finish generic and mutable accessors with restoration proofs.** Return fields, active payloads and indexed places from generic bodies. Check typed final values, parent invariants and outstanding permissions at release through nested calls, branches and loops. Reject stale proofs and overlapping edits. This is the compiler foundation for get_mut, insert, get_or_insert and mutable collection indexing.
+- [ ] **6. Return first-class references with the input lifetime.** Connect checked selector execution to source and lowering for fields, active payloads and bounded elements. Preserve the precise subplace, capture and key. A client must be able to store the result and use it with the original Alive(k). Check both as_ref and as_mut, including exclusive access and restoration for mutable views. Scoped element access already runs, and Lean models first-class projection.
 - [ ] **7. Generalize permission contracts and resource laws.** Carry user-defined permissions and checked resource laws through needs/gives, ordinary mixed data and permission arguments/results, fields and control-flow joins. Check generic Token operations, associated permission requirements, Fungible evidence and unique determination of implicit needs. This is shared infrastructure for iterator needs, scopes, allocators and lifetime-backed APIs. Coordinate #86 with #46/#50.
 - [ ] **8. Dispatch using through Scope, Lend and LendMut.** Resolve enter/exit as ordinary trait methods, check the yielded pattern and pinned token, and clean up on every applicable exit. Erase ghost types and computations by the general rules. Exercise a user-defined non-lifetime scope with observable cleanup alongside shared and mutable lending.
 - [ ] **9. Execute Iterator and IntoIterator loops.** Lower the loop to the selected conversion and next calls. Cover owned, shared and mutable heads, wrapped receivers, lifetime-indexed associated iterator types, iterator permissions, pattern binding and cleanup on break, continue and return. Owned-head trait selection and item inference already work.
@@ -36,7 +36,22 @@ The Option, Result and std::mem implementations have separate owners.
 - [ ] **11. Admit scoped trusted proof assumptions.** Subject to RFC 0011, elaborate assume!(P) and assume!(_) to a checked, erased proof site owned by the exact trusted body. Replay authority on saved Core and emit the proposition, reason and provenance for the trust report. This unblocks trusted low-level implementations. Package trust authorization belongs to the build driver.
 - [ ] **12. Implement Try once RFC 0002 is settled.** Lower the approved branching and residual conversions and check ownership, facts and cleanup at early exits. This enables ? and try blocks for clients of fallible APIs. Libraries can already express the control flow with explicit matches.
 
-The owner selected the implementation order **3, 1, 2, 5, 7, 9, 4, 6, 8, 10, 11, 12** after #87 landed. The numbers above retain their original meaning.
+After #87 the owner initially selected the implementation order **3, 1, 2, 5, 7, 9, 4, 6, 8, 10, 11, 12**. The numbers above retain their original meaning.
+
+Following the second #78 report, the owner authorized prioritizing the
+complete Option/Result API. The working order is **1, 2, 3, 4, 5, 6, 7, 8,
+9, 10, 11, 12**. Finish the contracts on already-executable observers and
+by-value methods first. Then check move-sensitive and borrowed payload
+matches, followed by comparison dispatch. Callbacks unblock the transform
+and fallback families. Mutable accessors and first-class reference returns
+unblock insertion and borrowed views. Pull forward the permissions and scope
+operations needed to validate those views, including exclusive views under
+the accepted reference rules. Full iterator execution follows. Take/replace
+also depend on the separately owned std::mem::replace in #88. Check its
+mutable entry/final contract with a stand-alone exchange client under items
+1 and 5. RFC 0002 remains proposed; revisit item 12 as soon as its decisions
+land. Library completion requires the relevant APIs to run with contracts
+present and their negative clients to fail.
 
 Each item requires a positive source client and a rejection that exercises
 its guarantee, the applicable independent Lean checks, source-level diagnostics
@@ -855,3 +870,20 @@ accepted operator, including its nested comparison and named prerequisites.
 Repeated uses share entries in the body’s existing dictionary list.
 A failed aggregate comparison contributes no partial evidence. Calling
 the corresponding method from the lowered operator is still pending.
+
+The second #78 library probe was reproduced with a stand-alone generic
+Slot<T> on the foundations branch. Its client of the shared observer returned 42 on
+Cranelift in development. Adding the result/tag biconditional produced
+P0312, as did the payload-or-default postcondition on a by-value fallback.
+A match of Boolean arms in the extractor's needs produced P0200 before
+its impossible branch could be checked. These are separate item 1 cases.
+Check each with its contract intact, including qualified constructors;
+wrong returns and calls without the required proof must reject.
+
+For item 3, a T: PartialEq client using the operator still reaches the
+missing operator lowering, and an explicit eq call independently reaches
+the missing model equivalence and logical associated-type support. The
+compiler now translates exact logical disequality and propositional
+negation into a checked implication to False. A Slot<T> model can use
+evidence excluding the empty variant. Boolean negation computes by case
+analysis. Neither operation supplies evidence of the active tag by itself.

@@ -4011,6 +4011,46 @@ fn logical_equivalence_is_builtin_only_for_its_scalar_carriers() {
 }
 
 #[test]
+fn enum_tag_requirements_check_the_actual_and_forwarded_value() {
+    let source = include_str!("match-tag-requirement.prvb");
+    let (out, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&out.program).unwrap();
+    for bad in [
+        source.replace("Slot::Full(42)", "Slot::Empty"),
+        source.replacen(
+            "Full(_) => true, Slot::Empty => false",
+            "Full(_) => false, Slot::Empty => true",
+            1,
+        ),
+    ] {
+        let (out, diagnostics) = elaborate(&bad);
+        assert!(
+            out.diags
+                .iter()
+                .any(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+            "accepted an unproved tag: {diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn exact_disequality_uses_checked_negation_on_abstract_and_enum_values() {
+    let source = include_str!("exact-disequality.prvb");
+    let (out, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&out.program).unwrap();
+    for bad in [
+        source.replace("h:@(a !== b)", "h:@(a === b)"),
+        source.replace("(!true) === false", "(!true) === true"),
+        "logic fn bad(a:bool,n:Nat)->Prop { a !== n }".into(),
+    ] {
+        let (out, diagnostics) = elaborate(&bad);
+        assert!(!out.diags.is_empty(), "accepted {bad}: {diagnostics}");
+    }
+}
+
+#[test]
 fn primitive_comparison_contracts_preserve_results_and_order() {
     let source = include_str!("primitive-comparison-contracts.prvb");
     let (core, diagnostics) = elaborate(source);

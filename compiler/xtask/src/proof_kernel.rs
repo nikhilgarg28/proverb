@@ -157,6 +157,8 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "generic-implementation-runtime-default.prvb",
         "generic-implementation-defaults.prvb",
         "primitive-comparison-contracts.prvb",
+        "exact-disequality.prvb",
+        "match-tag-requirement.prvb",
         "generic-recursive-contracts.prvb",
         "generic-recursive-member.prvb",
         "generic-mutual-contracts.prvb",

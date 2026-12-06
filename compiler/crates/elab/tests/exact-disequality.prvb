@@ -1,0 +1,12 @@
+use std::logical::{False, ModelOf};
+enum Slot<T> { Empty, Full(T) }
+logic fn apart<T:Logical + Copy>(a:T,b:T,h:@(a !== b))->@(!(a === b)) { h }
+logic fn excludes<T>(a:ModelOf<Slot<T>>, h:@(a !== Slot<T>::Empty))
+    -> @((a === Slot<T>::Empty) ==> False) { h }
+logic fn negate(flag:bool)->bool { !flag }
+logic fn zero() -> @((!true) === false) { _ }
+logic fn one() -> @((!false) === true) { _ }
+logic fn distinct(a:Nat,b:Nat)->Prop { a !== b }
+fn relay(a:u32,b:u32) needs(@(distinct(a,b))) gives(@(!(a === b))) {
+    rewrite distinct(a,b) => (a !== b) using unfold!(distinct(a,b));
+}

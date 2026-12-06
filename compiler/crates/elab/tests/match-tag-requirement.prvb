@@ -1,0 +1,15 @@
+enum Slot<T> { Full(T), Empty }
+
+fn require_full<T>(x: &Slot<T>)
+    needs(@(match x { Slot::Full(_) => true, Slot::Empty => false })) {}
+
+fn forward<T>(x: &Slot<T>)
+    needs(@(match x { Slot::Full(_) => true, Slot::Empty => false })) {
+    require_full(&x);
+}
+
+fn main() -> u32 {
+    let x: Slot<u32> = Slot::Full(42);
+    forward(&x);
+    42
+}

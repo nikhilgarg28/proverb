@@ -1092,7 +1092,7 @@ impl<'a> Context<'a> {
             _ => Err(unsupported(n, "this logical type")),
         }
     }
-    fn biconditional_operand(&mut self, term: Term, at: Node<'_>) -> Result<Term> {
+    fn proposition_operand(&mut self, term: Term, at: Node<'_>) -> Result<Term> {
         if self.check(term.clone(), Term::Sort { level: 0 }) {
             Ok(term)
         } else if self.check(term.clone(), c("Bool")) {
@@ -1154,6 +1154,25 @@ impl<'a> Context<'a> {
             K::ClosureExpr => self.logical_closure(n, None),
             K::QuantExpr => self.logical_forall(n),
             K::ProveExpr => self.prove_expression(n),
+            K::PrefixExpr if n.child(K::Bang).is_some() => {
+                let operand = one(n)?;
+                let value = self.expr(operand)?;
+                if self.check(value.clone(), Term::Sort { level: 0 }) {
+                    return Ok(pi(value, c("False")));
+                }
+                if self.check(value.clone(), c("Bool")) {
+                    return Ok(apps(
+                        cu("Bool.rec", vec![1]),
+                        [
+                            lam(c("Bool"), c("Bool")),
+                            c("Bool.true"),
+                            c("Bool.false"),
+                            value,
+                        ],
+                    ));
+                }
+                Err(unsupported(operand, "logical negation at this type"))
+            }
             K::Lit => {
                 let token = n
                     .children()
@@ -1235,9 +1254,9 @@ impl<'a> Context<'a> {
                     "<" => Ok(apps(c("Nat.le"), [app(c("Nat.succ"), a), b])),
                     ">" => Ok(apps(c("Nat.le"), [app(c("Nat.succ"), b), a])),
                     ">=" => Ok(apps(c("Nat.le"), [b, a])),
-                    "===" | "==" | "!=" => {
+                    "===" | "!==" | "==" | "!=" => {
                         let ty = self.infer(a.clone(), es[0])?;
-                        if op != "==="
+                        if matches!(op.as_str(), "==" | "!=")
                             && !matches!(&ty, Term::Constant {name,levels} if levels.is_empty() && matches!(name.as_str(), "Nat" | "Int" | "Bool"))
                         {
                             return Err(unsupported(
@@ -1250,7 +1269,7 @@ impl<'a> Context<'a> {
                             return Err(self.mismatch(n));
                         };
                         let equality = apps(cu("Eq", vec![level]), [ty, a, b]);
-                        Ok(if op == "!=" {
+                        Ok(if matches!(op.as_str(), "!=" | "!==") {
                             pi(equality, c("False"))
                         } else {
                             equality
@@ -1258,8 +1277,8 @@ impl<'a> Context<'a> {
                     }
                     "&&" | "||" => Ok(apps(c(if op == "&&" { "And" } else { "Or" }), [a, b])),
                     "<==>" => {
-                        let left = self.biconditional_operand(a, es[0])?;
-                        let right = self.biconditional_operand(b, es[1])?;
+                        let left = self.proposition_operand(a, es[0])?;
+                        let right = self.proposition_operand(b, es[1])?;
                         let forward = pi(left.clone(), traits::shifted(&right, 1, 0));
                         let backward = pi(right, traits::shifted(&left, 1, 0));
                         Ok(apps(c("And"), [forward, backward]))
@@ -1817,7 +1836,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
             || requires_model(f.ret)
             || f.self_ty.is_some_and(requires_model);
         any_descendant(clause, &mut |n| {
-            matches!(n.kind(), K::SnapExpr | K::FinalExpr)
+            matches!(n.kind(), K::SnapExpr | K::FinalExpr | K::MatchExpr)
                 || n.kind() == K::BinExpr
                     && has_model
                     && n.child(K::EqEqEq).is_some()
@@ -2531,7 +2550,9 @@ fn contract_proposition(cx: &mut Context<'_>, clause: Node<'_>) -> Result<Term> 
         let proof = item
             .child(K::ProofType)
             .ok_or_else(|| unsupported(item, "a permission in this typed contract"))?;
-        propositions.push(cx.expr(one(proof)?)?);
+        let expression = one(proof)?;
+        let term = cx.expr(expression)?;
+        propositions.push(cx.proposition_operand(term, expression)?);
     }
     let proposition = propositions
         .into_iter()
