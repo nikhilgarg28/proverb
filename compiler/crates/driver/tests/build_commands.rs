@@ -2100,13 +2100,16 @@ fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"replay\"\n");
-    w.write("src/other.prvb", "pub fn value() -> u32 { 17u32 }");
+    w.write(
+        "src/other.prvb",
+        "pub fn value(s: &str) -> u32 { if s.len() == 2usize { 17u32 } else { 0u32 } }",
+    );
     let revision = |body: &str| {
         w.write(
             "src/main.prvb",
             format!(
                 "mod other;\nfn edited() -> u32 {{ {body} }}\n\
-             fn shifted() -> u32 {{ other::value() }}\n\
+             fn shifted() -> u32 {{ other::value(\"ok\") }}\n\
              fn main() -> u32 {{ if shifted() == edited() {{ 0u32 }} else {{ 1u32 }} }}"
             ),
         );
@@ -2135,12 +2138,12 @@ fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
     assert_eq!(fs::read(w.0.join("app")).unwrap(), executable);
 
     let check = || w.run(&["check", "--timings"]);
-    w.write("src/other.prvb", "pub fn value() -> u32 { 170u32 }");
+    w.write("src/other.prvb", "pub fn value(s: &str) -> u32 { 170u32 }");
     let cold = success(check());
     let (modules_already_cached, modules_recomputed) = reuse_counts(&cold, "module-signatures");
     w.write(
         "src/other.prvb",
-        "pub fn value() -> u32 { let value = 170u32; value }",
+        "pub fn value(s: &str) -> u32 { let value = 170u32; value }",
     );
     assert_reuse(
         &success(check()),

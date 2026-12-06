@@ -920,9 +920,9 @@ fn run(
         {
             return (Some(Ok(lowered)), Some(started.map(|t| t.elapsed())));
         }
-        let lowered = lower::function(resolved, checked, &names, id, f, body, typed);
+        let mut lowered = lower::function(resolved, checked, &names, id, f, body, typed);
         if let Some((cache, key)) = cached
-            && let Ok(lowered) = &lowered
+            && let Ok(lowered) = &mut lowered
             && let Some(wire) = replay::encode_lowered(typed, lowered, decl)
         {
             cache.write("lowered-body", f.file.0 as usize, i, key, wire);

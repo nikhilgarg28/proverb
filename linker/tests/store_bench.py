@@ -52,6 +52,8 @@ def capture(compiler, traces):
                             pos = end
                             entries += 1
             assert entries > 500, (phase, entries)
+            # These ordinary runtime bodies have item-relative source positions.
+            assert not changed_encodings, (phase, changed_encodings)
             print(json.dumps({"phase": phase, "changed_encodings": changed_encodings}), file=sys.stderr)
 
 

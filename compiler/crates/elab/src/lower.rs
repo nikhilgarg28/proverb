@@ -2003,7 +2003,12 @@ impl<'a> Lw<'a> {
         }
         let text = proverb_syntax::lex::string_value(token.text(self.text))
             .ok_or_else(|| ny(token.span(), "here", "this text literal"))?;
-        let name = format!("#text:{}:{index}", self.file.0);
+        let owner = &self.tys.names.fns[&self.current];
+        let declaration = self.checked.sigs.fns[self.current.0 as usize].node;
+        let relative = index
+            .checked_sub(declaration)
+            .ok_or_else(|| ny(token.span(), "here", "a literal outside its function"))?;
+        let name = format!("#text:{owner}:{relative}");
         self.text_literals.insert(
             index,
             proverb_core::StaticDecl {

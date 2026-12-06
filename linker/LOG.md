@@ -220,3 +220,9 @@ Five samples on the local Linux overlay filesystem gave these median millisecond
 Database candidates batch each snapshot in a transaction. Files use rename per miss. The packed prototype rebuilds its index on open and has a single writer. Its result excludes the cost of production concurrency and crash recovery. Candidates have different persistence defaults. Compare native filesystem results before choosing a production engine.
 
 On the signature edit, 14 lowered bodies had a changed serialized representation for the same input revision. The current encoding includes source positions and the existing verifier checks decoded functions at the requested location. The experiment keys the exact bytes as well as the input and reports these changes during capture. A production content store needs to preserve the distinction between an input revision and the digest of its stored bytes.
+
+## Item-relative lowering
+
+The storage trace exposed 14 equivalent ordinary functions whose lowered bytes changed after a signature edit shifted their positions. Their cached scope locations now use item-relative token indices. Replay restores the current locations before proof planning. A string literal's core name uses its owning function and item-relative token index, so shifting a string-using function keeps the same static identity. Lowerings with typed proof sites retain their absolute-position guard.
+
+The same eight storage snapshots now contain zero changed encodings under an unchanged input key. Capture checks this property on every run. The shifted-function driver regression also executes code that reads a string and compares the warm executable with a clean build. The 49-scenario, 32-module verification run passed.

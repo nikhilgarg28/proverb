@@ -64,17 +64,32 @@ struct ReadLowered {
 
 pub(crate) fn encode_lowered(
     typed: bool,
-    function: &LoweredFunction,
+    function: &mut LoweredFunction,
     decl: Node<'_>,
 ) -> Option<Vec<u8>> {
-    rmp_serde::to_vec_named(&WriteLowered {
-        node: decl.index(),
-        start: decl.span().start,
-        end: decl.end_index(),
+    let node = decl.index();
+    let end = decl.end_index();
+    // Functions with typed proof sites still carry file
+    // positions. Ordinary runtime bodies can store their locations relative
+    // to the item, so an edit before it does not change the blob.
+    let relative = function.proofs.events.is_empty();
+    let mut markers = None;
+    if relative && let Some(original) = &function.source_scopes {
+        let mut normalized = original.clone();
+        normalized.relocate_locations(node, 0, end.checked_sub(node)?)?;
+        markers = function.source_scopes.replace(normalized);
+    }
+    let bytes = rmp_serde::to_vec_named(&WriteLowered {
+        node: if relative { 0 } else { node },
+        start: if relative { 0 } else { decl.span().start },
+        end: if relative { end - node } else { end },
         typed,
         function,
-    })
-    .ok()
+    });
+    if markers.is_some() {
+        function.source_scopes = markers;
+    }
+    bytes.ok()
 }
 
 pub(crate) fn decode_lowered(bytes: &[u8], decl: Node<'_>) -> Option<(bool, LoweredFunction)> {
@@ -94,12 +109,8 @@ fn read_at(
         typed,
         mut function,
     } = rmp_serde::from_slice(bytes).ok()?;
-    // Literal symbols use file token indices, and typed proof metadata
-    // contains both source nodes and byte spans. Recompute when these
-    // position-dependent artifacts move.
-    if !function.literals.is_empty() && current_node != node
-        || !function.proofs.events.is_empty() && (current_node != node || current_start != start)
-    {
+    // Typed proof metadata contains both source nodes and byte spans.
+    if !function.proofs.events.is_empty() && (current_node != node || current_start != start) {
         return None;
     }
     if let Some(markers) = &mut function.source_scopes {
