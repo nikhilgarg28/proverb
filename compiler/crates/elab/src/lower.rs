@@ -449,7 +449,7 @@ struct Lw<'a> {
     typed_proofs: bool,
     proof_origins: Vec<(std::ops::Range<usize>, Span)>,
     discard_evidence: HashMap<Ty, bool>,
-    /// The logical context for straight-line permission transfers.
+    /// The logical context for source permission transfers.
     resource_permissions: Vec<Param>,
     tracks_permissions: bool,
     /// Permission operands already evaluated for calls with remaining arguments.
@@ -719,7 +719,7 @@ pub(crate) fn function(
                     })
                 }));
     if transfers_permissions && let Some(block) = decl.child(K::Block) {
-        permission_flow::straight_line(block)?;
+        permission_flow::check_control_flow(block, !f.resource_step)?;
     }
     let tracks_permissions = f.resource_step || transfers_permissions;
     if f.generics
@@ -2710,10 +2710,16 @@ impl<'a> Lw<'a> {
             let a = self.operand(l)?;
             let t = self.temp(CTy::Bool);
             let dst = Place::Loc(t.clone());
+            let before_rhs = self
+                .tracks_permissions
+                .then(|| self.resource_permissions.clone());
             self.open();
             let b = self.operand(r)?;
             self.emit(Stmt::Assign(dst.clone(), RVal::Use(b)));
             let rest = self.close(false);
+            if let Some(before_rhs) = before_rhs {
+                self.join_permissions(before_rhs, false, false, e.span())?;
+            }
             let short = Stmt::Assign(dst, RVal::Use(Operand::Bool(op == "||")));
             let (then, els) = if op == "&&" {
                 (rest, short)
@@ -3752,15 +3758,6 @@ impl<'a> Lw<'a> {
         self.proof_leave(block, entered, true)
     }
     fn return_expr(&mut self, value: Node<'a>) -> R<()> {
-        if self
-            .tys
-            .names
-            .ordinary_permissions
-            .get(&self.current)
-            .is_some_and(|p| p.output)
-        {
-            return self.return_permission(value);
-        }
         match value.kind() {
             K::ParenExpr => self.return_expr(
                 first_expr(value)
@@ -3784,11 +3781,17 @@ impl<'a> Lw<'a> {
                 let deferred = self.deferred.clone();
                 self.settle();
                 let opened = self.opened.clone();
+                let permissions = self
+                    .tracks_permissions
+                    .then(|| self.resource_permissions.clone());
                 self.open();
                 self.block_return(yes)?;
                 let yes = self.end_branch(true);
                 self.deferred = deferred.clone();
                 self.opened = opened.clone();
+                if let Some(permissions) = &permissions {
+                    self.resource_permissions.clone_from(permissions);
+                }
                 self.open();
                 if let Some(no) = no {
                     self.return_expr(no)?;
@@ -3801,6 +3804,9 @@ impl<'a> Lw<'a> {
                 let no = self.end_branch(true);
                 self.deferred = deferred;
                 self.opened = opened;
+                if let Some(permissions) = permissions {
+                    self.resource_permissions = permissions;
+                }
                 self.emit_conditional(test, yes, no, false, value.span())?;
                 Ok(())
             }
@@ -3808,6 +3814,14 @@ impl<'a> Lw<'a> {
                 let ty = self.ty_of(value)?;
                 if matches!(self.tys.kind(ty), Kind::Never) {
                     self.effect(value)
+                } else if self
+                    .tys
+                    .names
+                    .ordinary_permissions
+                    .get(&self.current)
+                    .is_some_and(|p| p.output)
+                {
+                    self.return_permission(value)
                 } else {
                     let operand = self.operand(value)?;
                     self.ret(operand, ty, value.span())
@@ -3820,8 +3834,14 @@ impl<'a> Lw<'a> {
     /// retains terminal control flow instead of inserting an extra result
     /// transfer after a join. Alias cleanup still follows value extraction.
     fn block_into(&mut self, block: Node<'a>, dst: Place) -> R<bool> {
+        let permissions = self
+            .tracks_permissions
+            .then(|| self.resource_permissions.clone());
         let entered = self.proof_enter(block)?;
         let result = self.block_into_inner(block, dst)?;
+        if !result && let Some(permissions) = permissions {
+            self.check_scope_permissions(&permissions, block_end(block))?;
+        }
         self.proof_leave(block, entered, result)?;
         Ok(result)
     }
@@ -3877,8 +3897,16 @@ impl<'a> Lw<'a> {
     /// The statements of a block, and its value: `None` when every path
     /// leaves it by `return`, `break` or `continue`.
     fn block_value(&mut self, block: Node<'a>) -> R<Option<Operand>> {
+        let permissions = self
+            .tracks_permissions
+            .then(|| self.resource_permissions.clone());
         let entered = self.proof_enter(block)?;
         let result = self.block_value_inner(block)?;
+        if result.is_some()
+            && let Some(permissions) = permissions
+        {
+            self.check_scope_permissions(&permissions, block_end(block))?;
+        }
         self.proof_leave(block, entered, result.is_none())?;
         Ok(result)
     }
@@ -4176,7 +4204,7 @@ impl<'a> Lw<'a> {
                 Ok(())
             }
             K::ReturnExpr
-                if self.proof_root.is_some()
+                if (self.proof_root.is_some() || self.tracks_permissions)
                     && first_expr(e).is_some_and(|n| {
                         matches!(n.kind(), K::Block | K::IfExpr | K::ParenExpr)
                     }) =>
@@ -5030,13 +5058,33 @@ impl<'a> Lw<'a> {
         let before = self.deferred.clone();
         self.settle();
         let opened = self.opened.clone();
+        let permissions = self
+            .tracks_permissions
+            .then(|| self.resource_permissions.clone());
         let (a, a_ended) = self.branch(then, dst.clone())?;
+        let permissions_a = if let Some(permissions) = &permissions {
+            if !a_ended {
+                self.check_scope_permissions(permissions, then.span())?;
+            }
+            Some(std::mem::replace(
+                &mut self.resource_permissions,
+                permissions.clone(),
+            ))
+        } else {
+            None
+        };
         let after_a = std::mem::replace(&mut self.deferred, before.clone());
         let open_a = std::mem::replace(&mut self.opened, opened.clone());
         let (b, b_ended) = match els {
             Some(b) => self.branch(b, dst)?,
             None => (Stmt::Block(Vec::new()), false),
         };
+        if let (Some(permissions), Some(permissions_a)) = (permissions, permissions_a) {
+            if !b_ended && let Some(els) = els {
+                self.check_scope_permissions(&permissions, els.span())?;
+            }
+            self.join_permissions(permissions_a, a_ended, b_ended, e.span())?;
+        }
         let after_b = std::mem::replace(&mut self.deferred, before.clone());
         let open_b = std::mem::replace(&mut self.opened, opened.clone());
         let reaching: Vec<HashMap<u32, Given>> = [(after_a, a_ended), (after_b, b_ended)]
