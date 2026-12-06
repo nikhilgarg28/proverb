@@ -1,0 +1,13 @@
+{
+  "question": "Does `linear` reach facts connected to the goal only through other facts?",
+  "spec": [
+    "logic.hole",
+    "logic.hole.linear"
+  ],
+  "rfc": "0014",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "fn need(x: u32) needs(@(x + 1 <= 100)) { }\nfn f(i: u32, j: u32, n: u32) needs(@(i < j), @(j < n), @(n <= 100)) {\n    need(i);\n}\n"
+  }
+}

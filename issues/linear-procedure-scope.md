@@ -67,3 +67,13 @@ Recommended: A. What the model and the compiler must agree on is then a short li
 
 ### 2026-12-02, the pull request that adds `linear` to the core search
 Raised with the implementation. All four are implemented as option A.
+
+### 2026-12-05, RFC 0014
+
+[RFC 0014](../design/rfcs/0014-compile-time-language.md) proposes moving the
+search out of the core into the elaborator, where the types of atoms are
+known. With that, it recommends B for choice 1, an exact natural subtraction
+for choice 2, and B for choice 3, and replaces choice 4 with simplex and
+branch-and-bound within a deterministic budget of steps that does not count
+the size of numbers. Its decisions are in
+[compile-time-language](compile-time-language.md).

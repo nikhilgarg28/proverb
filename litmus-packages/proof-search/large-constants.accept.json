@@ -1,0 +1,12 @@
+{
+  "question": "Does `linear` prove a goal whose constants exceed 2^62, up to the largest `u64`?",
+  "spec": [
+    "logic.hole.linear"
+  ],
+  "rfc": "0014",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "fn need(x: u64) needs(@(x + 1 <= 18446744073709551615)) { }\n\nfn f(x: u64) needs(@(x < 18446744073709551615)) {\n    need(x);\n}\n"
+  }
+}

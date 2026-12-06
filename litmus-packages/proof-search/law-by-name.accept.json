@@ -1,0 +1,12 @@
+{
+  "question": "Is a trait law used by calling it?",
+  "spec": [
+    "logic.hole.narrow"
+  ],
+  "rfc": "0014",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "trait Good {\n    logic fn ok(n: Nat) -> Prop;\n    logic fn law(n: Nat) -> @(Self::ok(n));\n}\nlogic fn proved<T: Good>(n: Nat) -> @(T::ok(n)) { T::law(n) }\n"
+  }
+}
