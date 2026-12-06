@@ -6,10 +6,10 @@
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Job { fn run(self) -> u32; }\n\nfn finish(j: dyn<S: Job> Box<S>) -> u32 { j.run() }\n"
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Job { fn run(self) -> u32; }\n\nfn finish<k: Lifetime>(j: dyn<S: Job + Copy> Ref<k, S>) -> u32 needs(&Alive(k)) { j.run() }\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   },
   "error": {
     "path": "app/main.prvb",
