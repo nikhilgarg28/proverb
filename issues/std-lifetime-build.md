@@ -405,6 +405,13 @@ An ordinary generic function bounded by the standard `Resource` now retains
 the trait and checked implementation when elaborated, as resource-step
 instances already did.
 
+The source prerequisite query still defers missing `Resource` implementations
+to Core when it encounters logical data declarations it cannot represent.
+Report the missing implementation at the source call once the query can
+represent those carrier declarations. For example, a call with `R = bool`
+and only an implementation for the logical enum `Piece` currently reports the
+Core failure rather than the generic requirement at the call.
+
 The check covers operands only. A primitive Core step still needs to bind a
 fresh `Loc<R>` and an owned token indexed by that location and contribution,
 then carry them through source elaboration, transfer and erasure.
