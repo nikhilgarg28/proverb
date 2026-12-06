@@ -4,6 +4,18 @@
 - **Status:** open
 - **Rules:** `logic.match.refine`, `logic.version`, `logic.unreachable`, `fn.accessor.restore`, `ops.for.iter`, `gen.std.iter`, `ops.using`, `life.rules`, `mod.std.trusted`
 
+## Current priority
+
+Implement typed logical inputs and results for primitive `Token<R>` steps
+before resuming the remaining permission, scope, Try, capability and
+arithmetic milestones. Continue the existing library ranking afterward.
+The token work uses the checked `Resource` witness from #103. Check the
+capability and its carrier, location and contribution at each step, and
+derive the required proof input or result from that witness. Preserve
+freshness, borrowing and ownership in the independent Lean and Rust
+checkers. Track the individual checkpoints in
+[the lifetime implementation task](std-lifetime-build.md).
+
 ## Work and acceptance
 
 1. Check typed logical requirements and guarantees in Lean and Rust Core. Instantiate requirements at every call and provide them at function entry. Check malformed and unused declarations, permission channels, mutable entry/final models and accessor release timing.
