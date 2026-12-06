@@ -6530,6 +6530,13 @@ fn a_bound_equality_checks_its_contract_and_keeps_the_left_shared() {
     let diagnostics = check(&wrong);
     assert!(diagnostics.contains("P0312"), "{diagnostics}");
 
+    let wrong_field = source.replace(
+        "self.payload == other.payload",
+        "self.payload == self.payload",
+    );
+    let diagnostics = check(&wrong_field);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
     let overlaps = source.replace(
         "fn main() -> u32 {",
         "fn invalid<T: Compare + Copy>(mut a: T, next: T) -> bool { a == { a = next; next } }
@@ -6552,4 +6559,25 @@ fn an_implementation_model_keeps_its_parameters_distinct() {
     let wrong = source.replace("a.second === b.second", "a.first === b.second");
     let (_, diagnostics) = elaborate(&wrong);
     assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+
+#[test]
+fn a_typed_requirement_uses_the_actual_shared_field_argument() {
+    let source = r#"
+        struct Record { important: u32, ignored: u32 }
+        fn demand(n: &u32) needs(@(model!(n) === 42)) {}
+        fn pass(a: &Record) needs(@(model!(a.important) === 42)) { demand(&a.important); }
+        fn main() -> u32 {
+            let a = Record { important: 42, ignored: 0 };
+            pass(&a);
+            42
+        }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong = source.replace("demand(&a.important)", "demand(&a.ignored)");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
 }

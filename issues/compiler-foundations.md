@@ -1235,3 +1235,14 @@ fields. Treating its two generic model parameters as equal rejects.
 This covers structural ModelOf for applied receivers. The standard
 library's Model associated result and contracts on aggregate comparison
 calls remain open.
+
+Typed calls can now capture a shared record field as the checked model
+of that field. The conditional comparison fixture forwards two generic
+payload fields to the selected payload dictionary and proves the
+aggregate's contract. Replacing the right argument with the left field
+in both positions cannot justify that contract. This uses the existing
+field projection in both Core checkers. Mutable and indexed projected
+arguments still need their own update and bounds rules.
+A required proof for a specific borrowed field also checks against that
+field. Passing a different field of the same type rejects even when the
+caller has the proof for the intended field.

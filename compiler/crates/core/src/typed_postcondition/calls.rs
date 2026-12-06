@@ -104,11 +104,11 @@ impl Derivation<'_> {
         for (formal, actual) in callee.params.iter().zip(actuals) {
             let value = match (formal.mode, actual) {
                 (Mode::Val, crate::Arg::Val(o)) => capture(o, &formal.ty)?,
-                (Mode::Shr, crate::Arg::Shr(Place::Loc(x)))
-                | (Mode::Mut, crate::Arg::Mut(Place::Loc(x))) => {
-                    if formal.mode == Mode::Mut {
-                        outputs.push((x.as_str(), &formal.ty));
-                    }
+                (Mode::Shr, crate::Arg::Shr(place @ (Place::Loc(_) | Place::Field(..)))) => {
+                    capture(&Operand::Copy(place.clone()), &formal.ty)?
+                }
+                (Mode::Mut, crate::Arg::Mut(Place::Loc(x))) => {
+                    outputs.push((x.as_str(), &formal.ty));
                     capture(&Operand::Copy(Place::Loc(x.clone())), &formal.ty)?
                 }
                 _ => {

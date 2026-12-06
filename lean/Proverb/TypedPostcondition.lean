@@ -266,7 +266,12 @@ def callOutputs (p : Program) (models : Models) (callee : FnDecl) (args : List A
 def entryOperand : Arg → Except String Operand
   | .val o => pure o
   | .shr (.loc x) | .mut (.loc x) => pure (.copy (.loc x))
+  | .shr (.field parent field) => pure (.copy (.field parent field))
   | _ => throw "typed postcondition: projected argument"
+
+example : entryOperand (.shr (.field "record" "field")) =
+    .ok (.copy (.field "record" "field")) := rfl
+example : (entryOperand (.mut (.field "record" "field"))).isOk = false := rfl
 
 def callGuarantee (p : Program) (context : Generics.Scope) (models : Models)
     (evidence : Evidence) (contract : Proverb.TypedPostcondition) (arguments : List LTerm) (count : Nat) :

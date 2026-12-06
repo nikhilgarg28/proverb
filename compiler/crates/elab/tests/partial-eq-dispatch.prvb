@@ -44,9 +44,26 @@ impl Factory for Supplier { type Item = Badge; }
 
 fn associated<T: Factory>(a: &T::Item, b: &T::Item) -> bool { a == b }
 
+struct Packet<T: ?Discard> { payload: T }
+
+impl<T: Compare + ?Discard> Compare for Packet<T> {
+    logic fn equivalent(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop {
+        T::equivalent(a.payload, b.payload)
+    }
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@((r === true ==> Self::equivalent(self, other))
+             && (r === false ==> (Self::equivalent(self, other) ==> False)))) {
+        rewrite Self::equivalent(self, other) => T::equivalent(self.payload, other.payload) using
+            unfold!(Self::equivalent(self, other));
+        self.payload == other.payload
+    }
+}
+
 fn concrete(a: &Badge, b: &Badge) -> (r: bool)
     gives(@((r === true ==> Badge::equivalent(a, b))
              && (r === false ==> (Badge::equivalent(a, b) ==> False)))) { a == b }
+
+fn checked_packets<T: Compare + ?Discard>(a: &Packet<T>, b: &Packet<T>) -> bool { a == b }
 
 fn serial(value: Badge) -> u32 {
     let Badge { code, serial } = value;
@@ -60,14 +77,19 @@ fn main() -> u32 {
     let accepted = equal<Badge>(&a, &b) && inherited<Badge>(&a, &b) && associated<Supplier>(&a, &b);
     let denied = different<Badge>(&a, &c);
     let other = different<Badge>(&a, &b);
-    let concrete = concrete(&a, &b) && a != c;
+    let direct = concrete(&a, &b) && a != c;
+    let left = Packet { payload: a };
+    let right = Packet { payload: b };
+    let nested = checked_packets<Badge>(&left, &right) && left == right;
+    let Packet { payload: a } = left;
+    let Packet { payload: b } = right;
     let sa = serial(a);
     let sb = serial(b);
     let sc = serial(c);
     let enabled = true;
     let temp = compares_temporary<bool>(&enabled);
     let disjoint = disjoint<bool>(Pair { left: true, right: false }, true);
-    if concrete && disjoint && temp && accepted && denied && !other && sb == 9 && sc == 7 { sa } else { 0 }
+    if direct && nested && disjoint && temp && accepted && denied && !other && sb == 9 && sc == 7 { sa } else { 0 }
 }
 
 // file: std/cmp/lib.prvb
