@@ -48,10 +48,10 @@ Run `proverb-link gc-generations CACHE_DIR MAX_BYTES [IMAGE ...]` outside the bu
 
 ## Measuring changes
 
-`tests/profile.py` takes the linker executable and the directory containing BLAKE3's portable C implementation. It measures identical cached input objects, validates the official digest after each execution, and reports medians for each available system linker. Use `--module-copies` to measure how link time scales with the number of input objects. `tests/profile_tests.py` runs two actual Proverb test packages through the public CLI and records cold, unchanged and one-test-edit times.
+`tests/profile.py` takes the linker executable and the directory containing BLAKE3's portable C implementation. It changes two objects, compares exact-hit, edited and clean links, and validates the official digest after every execution. It finds mold and Wild on `PATH` or accepts explicit `--mold` and `--wild` paths. All clean competitors retain the same input sections. Use `--module-copies` to scale the workload. The phase report separately measures I/O, placement, audit, publication and cache maintenance. `tests/profile_tests.py` runs two actual Proverb test packages through the public CLI and records cold, unchanged and one-test-edit times.
 
 ```sh
-python3 linker/tests/profile.py "$PROVERB_LINK" /path/to/BLAKE3/c
+python3 linker/tests/profile.py "$PROVERB_LINK" /path/to/BLAKE3/c --module-copies 256
 python3 linker/tests/profile_tests.py "$PROVERB"
 ```
 

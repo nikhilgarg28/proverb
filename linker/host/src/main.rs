@@ -19,6 +19,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, ExitCode},
+    time::Instant,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -61,6 +62,77 @@ struct Segment {
     flags: u32,
 }
 type Location = (usize, object::SectionIndex);
+
+struct Profile(Option<Instant>);
+
+impl Profile {
+    fn mark(&mut self, phase: &str) {
+        if let Some(last) = &mut self.0 {
+            let now = Instant::now();
+            eprintln!("phase {phase} {} ns", (now - *last).as_nanos());
+            *last = Instant::now();
+        }
+    }
+}
+
+enum Audit<'a> {
+    Optional,
+    Output,
+    Previous(&'a [u8]),
+}
+
+struct ObjectInput<'a> {
+    path: &'a Path,
+    expected: Option<blake3::Hash>,
+    streamed: Option<Vec<u8>>,
+}
+
+fn read_objects(
+    requests: &mut [ObjectInput<'_>],
+    digest_inputs: bool,
+) -> std::io::Result<Vec<(Vec<u8>, Option<blake3::Hash>)>> {
+    let read = |batch: &mut [ObjectInput<'_>]| -> std::io::Result<Vec<_>> {
+        batch
+            .iter_mut()
+            .map(|input| {
+                if let Some(bytes) = input.streamed.take() {
+                    // The delta reader already checked the requested digest.
+                    return Ok((bytes, input.expected));
+                }
+                let bytes = fs::read(input.path)?;
+                let digest = digest_inputs.then(|| blake3::hash(&bytes));
+                if input.expected.is_some() && digest != input.expected {
+                    return Err(std::io::Error::other(
+                        "object bytes disagree with requested digest",
+                    ));
+                }
+                Ok((bytes, digest))
+            })
+            .collect()
+    };
+    // Parallel file reads help large object lists. Keep the small path
+    // allocation-light and limit worker creation for interactive builds.
+    let workers = if requests.len() < 128 {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
+    };
+    if workers == 1 {
+        return read(requests);
+    }
+    let chunk_size = requests.len().div_ceil(workers);
+    std::thread::scope(|scope| {
+        let mut batches = requests.chunks_mut(chunk_size);
+        let first = batches.next().expect("nonempty object list");
+        let readers: Vec<_> = batches.map(|batch| scope.spawn(|| read(batch))).collect();
+        let mut objects = read(first)?;
+        // Completion order cannot affect placement or which error is reported.
+        for reader in readers {
+            objects.extend(reader.join().expect("object reader panicked")?);
+        }
+        Ok(objects)
+    })
+}
 
 fn put16(bytes: &mut [u8], at: usize, value: u16) {
     bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
@@ -130,10 +202,10 @@ fn link(
     inputs: &[Vec<u8>],
     entry: &str,
     cache: Option<(&cache::Cache, &[blake3::Hash])>,
-    audit_image: bool,
+    audit: Audit<'_>,
     previous_image: Option<&[u8]>,
     previous: &Generation,
-    check_previous: bool,
+    profile: &mut Profile,
 ) -> Result<(Vec<u8>, usize, Generation)> {
     let mut reused = 0;
     let files: Vec<_> = inputs
@@ -342,6 +414,7 @@ fn link(
             flags,
         });
     }
+    profile.mark("placement");
     let mut globals = HashMap::new();
     for (module, file) in files.iter().enumerate() {
         for sym in file.symbols() {
@@ -439,21 +512,26 @@ fn link(
             hash.update(&address.to_le_bytes());
         }
     }
+    profile.mark("symbols");
     let mut module_extents = cache::ModuleIndex::default();
     for (module, file) in files.iter().enumerate() {
         if let Some((cache, digests)) = cache {
             let placements = cache::ordered_sections(module, file, &sections);
             let key = cache.key(&digests[module], &placements, &bindings[module]);
-            module_extents.record(&key, &placements);
-            if !check_previous
+            if !matches!(audit, Audit::Previous(_))
                 && let Some(base) = previous_image
-                && previous
-                    .module_extents
-                    .recover(&key, &placements, base, &mut image)
+                && module_extents.recover(
+                    &previous.module_extents,
+                    &key,
+                    &placements,
+                    base,
+                    &mut image,
+                )
             {
                 reused += 1;
                 continue;
             }
+            module_extents.record(&key, &placements);
         }
         for section in file.sections() {
             let Some(seg) = sections.get(&(module, section.index())) else {
@@ -525,16 +603,24 @@ fn link(
             }
         }
     }
-    let previous_image_to_verify = previous_image.filter(|_| check_previous);
+    profile.mark("relocate_and_copy");
+    let previous_image_to_verify = match audit {
+        Audit::Previous(candidate) => Some(candidate),
+        _ => None,
+    };
     header(&mut image, start, &segments);
-    if audit_image || reused != 0 || import_indexes.iter().any(Option::is_some) {
+    if !matches!(audit, Audit::Optional)
+        || reused != 0
+        || import_indexes.iter().any(Option::is_some)
+    {
         audit::check(
-            inputs,
+            &files,
             &sections,
             &slots,
             &import_indexes,
             entry,
             previous_image_to_verify.unwrap_or(&image),
+            Profile(profile.0.map(|_| Instant::now())),
         )
         .map_err(|e| std::io::Error::other(format!("independent image audit: {e}")))?;
     }
@@ -543,17 +629,13 @@ fn link(
             std::io::Error::other("image differs from reconstructed layout or bytes").into(),
         );
     }
-    let mut section_bytes = std::collections::BTreeMap::new();
-    if cache.is_some() && previous_image_to_verify.is_none() {
-        for section in sections.values().filter(|s| s.size >= 32) {
-            let digest = blake3::hash(&image[section.offset..section.offset + section.size]);
-            let pos = section.offset as u64;
-            section_bytes
-                .entry(*digest.as_bytes())
-                .and_modify(|offset: &mut u64| *offset = (*offset).min(pos))
-                .or_insert(pos);
-        }
-    }
+    profile.mark("audit");
+    let section_bytes = if previous_image_to_verify.is_none() {
+        module_extents.section_bytes(&image)
+    } else {
+        Default::default()
+    };
+    profile.mark("section_index");
     Ok((
         image,
         reused,
@@ -669,6 +751,7 @@ fn run() -> Result<()> {
             content_addressed,
         });
     }
+    let mut profile = Profile(stats.then(Instant::now));
     let startup =
         compiler_main.then_some(include_bytes!(concat!(env!("OUT_DIR"), "/start.o")).as_slice());
     let cache = cache_dir.as_deref().and_then(cache::Cache::open);
@@ -682,6 +765,7 @@ fn run() -> Result<()> {
     };
     let base = previous.as_ref().and_then(|path| fs::read(path).ok());
     let base_digest = base.as_deref().map(blake3::hash);
+    profile.mark("predecessor");
     let mut changed = if delta_input {
         if !content_addressed || check_image.is_some() {
             return Err("object deltas require content-addressed build inputs".into());
@@ -698,6 +782,7 @@ fn run() -> Result<()> {
     } else {
         Default::default()
     };
+    profile.mark("delta");
     let mut load_inputs = || -> Result<_> {
         let mut inputs = Vec::with_capacity(paths.len() + usize::from(compiler_main));
         let mut digests = (cache.is_some() || content_addressed).then(Vec::new);
@@ -707,27 +792,21 @@ fn run() -> Result<()> {
                 ids.push(blake3::hash(bytes));
             }
         }
-        for (index, path) in paths.iter().enumerate() {
-            let wanted = expected
-                .as_ref()
-                .map(|ids| ids[index + usize::from(compiler_main)]);
-            if let Some(bytes) = changed.remove(&index) {
-                // The frame reader checked the digest before returning it.
-                digests
-                    .as_mut()
-                    .expect("delta requires digests")
-                    .push(wanted.unwrap());
-                inputs.push(bytes);
-            } else {
-                let object = fs::read(path)?;
-                if let Some(ids) = &mut digests {
-                    let digest = blake3::hash(&object);
-                    if wanted.is_some_and(|value| value != digest) {
-                        return Err("object bytes disagree with requested digest".into());
-                    }
-                    ids.push(digest);
-                }
-                inputs.push(object);
+        let mut requests: Vec<_> = paths
+            .iter()
+            .enumerate()
+            .map(|(index, path)| ObjectInput {
+                path,
+                expected: expected
+                    .as_ref()
+                    .map(|ids| ids[index + usize::from(compiler_main)]),
+                streamed: changed.remove(&index),
+            })
+            .collect();
+        for (bytes, digest) in read_objects(&mut requests, digests.is_some())? {
+            inputs.push(bytes);
+            if let Some(ids) = &mut digests {
+                ids.push(digest.expect("requested object digest"));
             }
         }
         Ok((inputs, digests))
@@ -737,6 +816,7 @@ fn run() -> Result<()> {
             return Err("--check-image takes no output or fallback".into());
         }
         let (inputs, digests) = load_inputs()?;
+        profile.mark("objects");
         let candidate = fs::read(path)?;
         let plan = cache
             .as_ref()
@@ -746,10 +826,10 @@ fn run() -> Result<()> {
             &inputs,
             &entry,
             cache.as_ref().zip(digests.as_deref()),
-            true,
-            Some(&candidate),
+            Audit::Previous(&candidate),
+            None,
             &plan,
-            true,
+            &mut profile,
         )?;
         return Ok(());
     }
@@ -767,6 +847,7 @@ fn run() -> Result<()> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    profile.mark("prepare_output");
     // Digest-addressed invocation defines the requested object contents. An
     // audited base can satisfy that request before opening any backing files.
     let mut loaded = None;
@@ -775,6 +856,7 @@ fn run() -> Result<()> {
             ids
         } else {
             let (_, digests) = loaded.insert(load_inputs()?);
+            profile.mark("objects");
             digests.as_ref().expect("opened cache has object digests")
         };
         let key = cache.image_key(&entry, ids);
@@ -792,6 +874,7 @@ fn run() -> Result<()> {
         } else {
             None
         };
+        profile.mark("exact_lookup_and_restore");
         if let Some((publication, size)) = restored {
             if stats {
                 eprintln!("reused audited executable");
@@ -800,12 +883,18 @@ fn run() -> Result<()> {
                 }
                 report_publication(&publication, size);
             }
-            return commit_output(tmp, &out);
+            commit_output(tmp, &out)?;
+            profile.mark("rename");
+            return Ok(());
         }
     }
     let (inputs, digests) = match loaded {
         Some(loaded) => loaded,
-        None => load_inputs()?,
+        None => {
+            let loaded = load_inputs()?;
+            profile.mark("objects");
+            loaded
+        }
     };
     let cached = cache.as_ref().zip(digests.as_deref());
     let receipt = cached.map(|(cache, digests)| (cache, cache.image_key(&entry, digests)));
@@ -814,15 +903,20 @@ fn run() -> Result<()> {
         .zip(base_digest.as_ref().zip(base.as_deref()))
         .map(|(c, (digest, bytes))| Generation::load(c.directory(), digest, bytes.len()))
         .unwrap_or_default();
+    profile.mark("sidecar_load");
     // Every whole-image receipt attests to an independent audit.
     match link(
         &inputs,
         &entry,
         cached,
-        audit_image || receipt.is_some(),
+        if audit_image || receipt.is_some() {
+            Audit::Output
+        } else {
+            Audit::Optional
+        },
         base.as_deref(),
         &plan,
-        false,
+        &mut profile,
     ) {
         Ok((bytes, reused, plan)) => {
             let generation = receipt.map(|_| blake3::hash(&bytes));
@@ -831,7 +925,9 @@ fn run() -> Result<()> {
             {
                 eprintln!("placement cache write: {e}");
             }
+            profile.mark("sidecar_write");
             let publication = publish::write_image(tmp.as_file_mut(), previous.as_deref(), &bytes)?;
+            profile.mark("publication");
             if let Some(((cache, key), digest)) = receipt.zip(generation.as_ref())
                 && let Err(error) = cache.remember_image(
                     &key,
@@ -843,6 +939,7 @@ fn run() -> Result<()> {
             {
                 eprintln!("executable receipt write: {error}");
             }
+            profile.mark("history_write");
             if stats {
                 eprintln!("reused {reused} of {} objects", inputs.len());
                 report_publication(&publication, bytes.len());
@@ -866,7 +963,9 @@ fn run() -> Result<()> {
             }
         }
     }
-    commit_output(tmp, &out)
+    commit_output(tmp, &out)?;
+    profile.mark("rename");
+    Ok(())
 }
 
 fn report_publication(publication: &publish::Publication, size: usize) {
@@ -1025,6 +1124,46 @@ fn main() -> ExitCode {
 mod target_cache_tests {
     use super::*;
     use object::write::{Object, StandardSection, Symbol, SymbolSection};
+
+    #[test]
+    fn large_object_reads_keep_order_and_validate_requested_digests() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = (0..=130)
+            .map(|i| dir.path().join(format!("{i}.o")))
+            .collect();
+        let mut requests: Vec<_> = paths
+            .iter()
+            .enumerate()
+            .map(|(i, path)| {
+                let bytes = vec![i as u8; 32];
+                let expected = Some(blake3::hash(&bytes));
+                let streamed = if i == 13 {
+                    Some(bytes)
+                } else {
+                    fs::write(path, bytes).unwrap();
+                    None
+                };
+                ObjectInput {
+                    path,
+                    expected,
+                    streamed,
+                }
+            })
+            .collect();
+        let objects = read_objects(&mut requests, true).unwrap();
+        for (i, (bytes, digest)) in objects.iter().enumerate() {
+            assert_eq!(bytes, &[i as u8; 32]);
+            assert_eq!(*digest, Some(blake3::hash(bytes)));
+        }
+
+        requests[13].streamed = Some(vec![13; 32]);
+        fs::write(&paths[120], b"mismatched object").unwrap();
+        let error = read_objects(&mut requests, true).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "object bytes disagree with requested digest"
+        );
+    }
 
     #[test]
     fn exact_requests_work_offline_and_damaged_generations_rebuild() {

@@ -130,13 +130,19 @@ impl Cache {
 /// Ordered file extents of linked sections, keyed by object and relocation inputs.
 /// The referenced bytes live in the generation's executable image.
 #[derive(Default)]
-pub struct ModuleIndex(BTreeMap<[u8; 32], Vec<(usize, usize)>>);
+pub struct ModuleIndex(BTreeMap<[u8; 32], Vec<LinkedSection>>);
+
+struct LinkedSection {
+    offset: usize,
+    size: usize,
+    digest: Option<[u8; 32]>,
+}
 
 impl ModuleIndex {
     const MAX_BYTES: usize = 64 << 20;
 
     fn path(dir: &Path, generation: &blake3::Hash) -> PathBuf {
-        dir.join(format!("module-extents-v1-{generation}"))
+        dir.join(format!("module-extents-v2-{generation}"))
     }
 
     pub fn load(dir: &Path, generation: &blake3::Hash, image_len: usize) -> Option<Self> {
@@ -154,19 +160,34 @@ impl ModuleIndex {
         }
         let mut modules = BTreeMap::new();
         while !body.is_empty() {
-            let (header, rest) = body.split_at_checked(40)?;
+            let (header, mut rest) = body.split_at_checked(40)?;
             let (key, count) = header.split_at(32);
             let count = usize::try_from(u64::from_le_bytes(count.try_into().ok()?)).ok()?;
-            let (rows, rest) = rest.split_at_checked(count.checked_mul(16)?)?;
+            if count > rest.len() / 16 {
+                return None;
+            }
             let mut extents = Vec::with_capacity(count);
-            for row in rows.as_chunks::<16>().0 {
+            for _ in 0..count {
+                let (row, following) = rest.split_at_checked(16)?;
+                rest = following;
                 let (start, size) = row.split_at(8);
-                let start = usize::try_from(u64::from_le_bytes(start.try_into().ok()?)).ok()?;
+                let offset = usize::try_from(u64::from_le_bytes(start.try_into().ok()?)).ok()?;
                 let size = usize::try_from(u64::from_le_bytes(size.try_into().ok()?)).ok()?;
-                if start.checked_add(size)? > image_len {
+                if offset.checked_add(size)? > image_len {
                     return None;
                 }
-                extents.push((start, size));
+                let digest = if size >= 32 {
+                    let (digest, following) = rest.split_at_checked(32)?;
+                    rest = following;
+                    Some(digest.try_into().ok()?)
+                } else {
+                    None
+                };
+                extents.push(LinkedSection {
+                    offset,
+                    size,
+                    digest,
+                });
             }
             if modules.insert(key.try_into().ok()?, extents).is_some() {
                 return None;
@@ -181,9 +202,12 @@ impl ModuleIndex {
         for (key, extents) in &self.0 {
             bytes.extend_from_slice(key);
             bytes.extend_from_slice(&(extents.len() as u64).to_le_bytes());
-            for &(offset, size) in extents {
-                bytes.extend_from_slice(&(offset as u64).to_le_bytes());
-                bytes.extend_from_slice(&(size as u64).to_le_bytes());
+            for section in extents {
+                bytes.extend_from_slice(&(section.offset as u64).to_le_bytes());
+                bytes.extend_from_slice(&(section.size as u64).to_le_bytes());
+                if let Some(digest) = &section.digest {
+                    bytes.extend_from_slice(digest);
+                }
             }
         }
         if bytes.len() > Self::MAX_BYTES - 32 {
@@ -199,31 +223,72 @@ impl ModuleIndex {
     pub fn record(&mut self, key: &blake3::Hash, sections: &[Segment]) {
         self.0.insert(
             *key.as_bytes(),
-            sections.iter().map(|s| (s.offset, s.size)).collect(),
+            sections
+                .iter()
+                .map(|s| LinkedSection {
+                    offset: s.offset,
+                    size: s.size,
+                    digest: None,
+                })
+                .collect(),
         );
     }
 
     pub fn recover(
-        &self,
+        &mut self,
+        previous: &Self,
         key: &blake3::Hash,
         sections: &[Segment],
         base: &[u8],
         image: &mut [u8],
     ) -> bool {
-        let Some(extents) = self.0.get(key.as_bytes()) else {
+        let Some(extents) = previous.0.get(key.as_bytes()) else {
             return false;
         };
         if extents.len() != sections.len()
-            || extents.iter().zip(sections).any(|(&(start, size), s)| {
-                size != s.size || start.checked_add(size).is_none_or(|end| end > base.len())
+            || extents.iter().zip(sections).any(|(old, s)| {
+                old.size != s.size
+                    || old
+                        .offset
+                        .checked_add(old.size)
+                        .is_none_or(|end| end > base.len())
             })
         {
             return false;
         }
-        for (&(start, size), s) in extents.iter().zip(sections) {
-            image[s.offset..s.offset + size].copy_from_slice(&base[start..start + size]);
-        }
+        let moved = extents
+            .iter()
+            .zip(sections)
+            .map(|(old, s)| {
+                image[s.offset..s.offset + s.size]
+                    .copy_from_slice(&base[old.offset..old.offset + old.size]);
+                LinkedSection {
+                    offset: s.offset,
+                    size: s.size,
+                    digest: old.digest,
+                }
+            })
+            .collect();
+        self.0.insert(*key.as_bytes(), moved);
         true
+    }
+
+    /// The driver can reference unchanged bytes when sending a new object.
+    /// This table only suggests references; the receiver checks the digest of
+    /// the complete reconstructed object before using it.
+    pub fn section_bytes(&mut self, image: &[u8]) -> BTreeMap<[u8; 32], u64> {
+        let mut bytes = BTreeMap::new();
+        for section in self.0.values_mut().flatten().filter(|s| s.size >= 32) {
+            let hash = section.digest.get_or_insert_with(|| {
+                *blake3::hash(&image[section.offset..section.offset + section.size]).as_bytes()
+            });
+            let offset = section.offset as u64;
+            bytes
+                .entry(*hash)
+                .and_modify(|pos: &mut u64| *pos = (*pos).min(offset))
+                .or_insert(offset);
+        }
+        bytes
     }
 }
 
@@ -236,4 +301,40 @@ pub fn ordered_sections(
     file.sections()
         .filter_map(|s| sections.get(&(module, s.index())).copied())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn carry_section_digests_to_new_file_offsets() {
+        let dir = tempfile::tempdir().unwrap();
+        let payload = [7; 48];
+        let key = blake3::hash(b"module inputs");
+        let generation = blake3::hash(&payload);
+        let original = Segment {
+            offset: 0,
+            address: 0x1000,
+            size: payload.len(),
+            flags: 5,
+        };
+        let moved = Segment {
+            offset: 64,
+            ..original
+        };
+        let mut previous = ModuleIndex::default();
+        previous.record(&key, &[original]);
+        previous.section_bytes(&payload);
+        previous.save(dir.path(), &generation).unwrap();
+
+        let previous = ModuleIndex::load(dir.path(), &generation, payload.len()).unwrap();
+        let mut next = ModuleIndex::default();
+        let mut image = vec![0; moved.offset + moved.size];
+        assert!(next.recover(&previous, &key, &[moved], &payload, &mut image));
+        let digest = *blake3::hash(&image[moved.offset..]).as_bytes();
+        assert_eq!(image[moved.offset..], payload);
+        assert_eq!(next.0[key.as_bytes()][0].digest, Some(digest));
+        assert_eq!(next.section_bytes(&image), BTreeMap::from([(digest, 64)]));
+    }
 }

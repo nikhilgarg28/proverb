@@ -1,23 +1,21 @@
-//! Re-read the object definitions and the candidate executable. Only placement
-//! decisions come from the producer. Proverb evaluates the relocation fields.
-use super::{Location, Result, Segment, verify};
+//! Resolve the parsed object definitions independently and read the candidate
+//! executable. The producer supplies only placements. Proverb evaluates fields.
+use super::{Location, Profile, Result, Segment, verify};
 use object::{Object, ObjectSection, ObjectSegment, ObjectSymbol};
 use std::collections::{BTreeMap, HashMap};
 
 pub fn check(
-    inputs: &[Vec<u8>],
+    files: &[object::File<'_>],
     placements: &HashMap<Location, Segment>,
     slots: &HashMap<String, u64>,
     indexes: &[Option<Vec<&str>>],
     entry: &str,
     bytes: &[u8],
+    mut profile: Profile,
 ) -> Result<()> {
     verify_mappings(bytes, placements, slots)?;
+    profile.mark("audit_mappings");
     let image = object::File::parse(bytes)?;
-    let files: Vec<_> = inputs
-        .iter()
-        .map(|b| object::File::parse(b.as_slice()))
-        .collect::<std::result::Result<_, _>>()?;
     let mut definitions = BTreeMap::new();
     for (module, file) in files.iter().enumerate() {
         for symbol in file
@@ -44,6 +42,7 @@ pub fn check(
     if slots.get(entry).or_else(|| definitions.get(entry)) != Some(&image.entry()) {
         return Err("entry address mismatch".into());
     }
+    profile.mark("audit_definitions");
     for (name, addr) in slots {
         let target = *definitions
             .get(name.as_str())
@@ -64,7 +63,9 @@ pub fn check(
             return Err("stub does not jump to its definition".into());
         }
     }
-    for (module, file) in files.iter().enumerate() {
+    profile.mark("audit_stubs");
+    let check_object = |module: usize| -> Result<()> {
+        let file = &files[module];
         let mut observed = std::collections::BTreeSet::new();
         for source in file.sections() {
             let object::SectionFlags::Elf { sh_flags, .. } = source.flags() else {
@@ -158,7 +159,40 @@ pub fn check(
         {
             return Err("compiler import index disagrees with object relocations".into());
         }
+        Ok(())
+    };
+    let workers = if placements.len() < 512 {
+        1
+    } else {
+        std::thread::available_parallelism()
+            .map_or(1, |n| n.get().min(4))
+            .min(files.len())
+    };
+    if workers < 2 {
+        for module in 0..files.len() {
+            check_object(module)?;
+        }
+    } else {
+        let size = files.len().div_ceil(workers);
+        std::thread::scope(|scope| -> Result<()> {
+            let check_range = |start: usize| -> std::result::Result<(), String> {
+                for module in start..(start + size).min(files.len()) {
+                    check_object(module).map_err(|error| error.to_string())?;
+                }
+                Ok(())
+            };
+            let auditors: Vec<_> = (size..files.len())
+                .step_by(size)
+                .map(|start| scope.spawn(move || check_range(start)))
+                .collect();
+            check_range(0)?;
+            for auditor in auditors {
+                auditor.join().expect("object auditor panicked")?;
+            }
+            Ok(())
+        })?;
     }
+    profile.mark("audit_objects");
     Ok(())
 }
 
