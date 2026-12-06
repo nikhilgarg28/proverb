@@ -72,6 +72,11 @@ pub struct ScopedFunction {
     pub diagnostic_name: String,
     pub code: Code,
 }
+/// Ordinary bodies borrow their validated overlay. Generic preparation can
+/// produce a different, owned overlay for each instantiated body.
+pub(crate) type PreparedScopes<'a> =
+    std::collections::BTreeMap<usize, (&'a str, std::borrow::Cow<'a, Code>)>;
+
 /// Ordinary core admission and optional source-scope checking share declaration
 /// preparation. The metadata can only remove source proof availability.
 pub fn check_program(program: &crate::Program, sources: &[ScopedFunction]) -> Result<(), String> {

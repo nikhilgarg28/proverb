@@ -44,7 +44,7 @@ impl CheckMemo {
         abstract_types: &[TypeParameter],
         discard_types: &[(String, bool)],
         shape_slots: &BTreeMap<String, Vec<String>>,
-        sources: &BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
+        sources: &crate::source_fact_scope::PreparedScopes<'_>,
     ) -> CheckPlan<'p> {
         let mut environment = blake3::Hasher::new();
         environment.update(&self.context);
@@ -60,7 +60,9 @@ impl CheckMemo {
             scopes,
             statics,
         } = program;
+        let mut encoded = Vec::new();
         encode(
+            &mut encoded,
             &mut environment,
             &(
                 logical_definitions,
@@ -86,7 +88,7 @@ impl CheckMemo {
         let signatures: Vec<_> = fns
             .iter()
             .map(|f| {
-                let revision = signature(f);
+                let revision = signature(f, &mut encoded);
                 plan.signatures.entry(&f.name).or_insert(revision);
                 revision
             })
@@ -94,11 +96,11 @@ impl CheckMemo {
         for (index, (f, signature)) in fns.iter().zip(signatures).enumerate() {
             let mut item = environment.clone();
             item.update(&signature);
-            encode(&mut item, &f.body);
+            encode(&mut encoded, &mut item, &f.body);
             // Successful checking of the erased body alone says nothing
             // about the additional lexical restrictions of a source overlay.
             if let Some((_, scope)) = sources.get(&index) {
-                encode(&mut item, scope);
+                encode(&mut encoded, &mut item, scope);
             }
             let key = *item.finalize().as_bytes();
             plan.items.push(key);
@@ -156,7 +158,7 @@ impl CheckPlan<'_> {
 
 /// Hash the declaration fields used when constructing `decls::Sig`.
 /// Typed certificates are checked separately from the runtime memo.
-fn signature(f: &FnDecl) -> Revision {
+fn signature(f: &FnDecl, encoded: &mut Vec<u8>) -> Revision {
     let FnDecl {
         name,
         trusted,
@@ -177,6 +179,7 @@ fn signature(f: &FnDecl) -> Revision {
     } = f;
     let mut hash = blake3::Hasher::new();
     encode(
+        encoded,
         &mut hash,
         &(
             name,
@@ -199,6 +202,10 @@ fn signature(f: &FnDecl) -> Revision {
     *hash.finalize().as_bytes()
 }
 
-fn encode(hash: &mut blake3::Hasher, input: &impl Serialize) {
-    serde_json::to_writer(hash, input).expect("core syntax is serializable");
+fn encode(bytes: &mut Vec<u8>, hash: &mut blake3::Hasher, input: &impl Serialize) {
+    // Preserve the existing byte stream while batching the encoder's many
+    // short writes into one hash update. Reuse the allocation across bodies.
+    bytes.clear();
+    serde_json::to_writer(&mut *bytes, input).expect("core syntax is serializable");
+    hash.update(bytes);
 }
