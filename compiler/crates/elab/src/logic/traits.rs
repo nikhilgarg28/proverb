@@ -394,6 +394,14 @@ impl Traits {
         proverb_core::runtime_model::project(&types, &tail, value, index).ok()
     }
 
+    pub(super) fn enum_snapshot(
+        &self,
+        receiver: &Receiver,
+    ) -> Option<(proverb_core::runtime_model::EnumShape, Vec<Vec<Term>>)> {
+        let ty = self.snapshot_receiver_type(receiver)?;
+        proverb_core::runtime_model::enum_snapshot(&self.model_program, &ty).ok()
+    }
+
     fn scoped_inputs(
         &self,
         interface: &Interface,

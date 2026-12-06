@@ -118,11 +118,20 @@ def structModel (p : Program) (models : Models) (ty : Ty) : Except String (Struc
   let fields ← s.fields.mapM fun (_,t) => type p models t
   return ({s with origin := {s.origin with arguments := s.origin.arguments ++ args}},fields)
 
-def enumModel (p : Program) (models : Models) (ty : Ty) : Except String (EnumShape × List (List Term)) := do
+private def enumRepresentation (snapshot : Bool) (p : Program) (models : Models) (ty : Ty) :
+    Except String (EnumShape × List (List Term)) := do
   let (s,arguments) ← enumShape p ty
-  let args ← arguments.mapM (type p models)
-  let variants ← s.variants.mapM fun (_,ts) => ts.mapM (type p models)
+  if snapshot && !s.snapshotComplete then throw "an erased enum layout cannot determine its snapshot"
+  let fieldType := derive snapshot p models [] []
+  let args ← arguments.mapM fieldType
+  let variants ← s.variants.mapM fun (_,ts) => ts.mapM fieldType
   return ({s with origin := {s.origin with arguments := s.origin.arguments ++ args}},variants)
+
+def enumModel (p : Program) (models : Models) (ty : Ty) :
+    Except String (EnumShape × List (List Term)) := enumRepresentation false p models ty
+
+def enumSnapshot (p : Program) (ty : Ty) :
+    Except String (EnumShape × List (List Term)) := enumRepresentation true p [] ty
 
 def variantValue (p : Program) (models : Models) (ty : Ty) (name : String) (values : List Term) : Except String Term := do
   let (s,variants) ← enumModel p models ty

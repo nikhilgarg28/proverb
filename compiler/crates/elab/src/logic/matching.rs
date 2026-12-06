@@ -1,4 +1,4 @@
-//! Logical elimination of represented enum models. Variant identities come from
+//! Logical elimination of represented enum models and snapshots. Variant identities come from
 //! resolution; payload types and constructors come from the actual declaration.
 use super::*;
 use proverb_core::runtime_model as model;
@@ -23,9 +23,16 @@ impl Context<'_> {
         if let Some(proof) = self.try_proposition_match(node, source, expected)? {
             return Ok(proof);
         }
-        let receiver = self
-            .model_value_receiver(source)
-            .ok_or_else(|| unsupported(source, "a logical match without a declared enum model"))?;
+        let snapshot = self.snapshot_value_receiver(source);
+        let receiver = snapshot
+            .clone()
+            .or_else(|| self.model_value_receiver(source))
+            .ok_or_else(|| {
+                unsupported(
+                    source,
+                    "a logical match without a declared enum representation",
+                )
+            })?;
         let id = match &receiver {
             Receiver::Item(id) | Receiver::Applied(id, _) => *id,
             _ => {
@@ -172,10 +179,12 @@ impl Context<'_> {
                 )
             })
             .collect::<Vec<_>>();
-        let (shape, variants) = self
-            .traits
-            .enum_model(&receiver, &available)
-            .ok_or_else(|| unsupported(source, "this logical enum model"))?;
+        let (shape, variants) = if snapshot.is_some() {
+            self.traits.enum_snapshot(&receiver)
+        } else {
+            self.traits.enum_model(&receiver, &available)
+        }
+        .ok_or_else(|| unsupported(source, "this logical enum representation"))?;
         let payload_type = model::enum_payload_type(&variants)
             .map_err(|_| unsupported(source, "this logical enum model"))?;
         let (tail, marker) = model::marker(&shape.origin)
@@ -203,7 +212,11 @@ impl Context<'_> {
                     if let Some(name) = name
                         && let Some(r) = self.payload_receiver(&receiver, index, field)
                     {
-                        self.model_values.insert(*name, r);
+                        if snapshot.is_some() {
+                            self.snapshot_values.insert(*name, r);
+                        } else {
+                            self.model_values.insert(*name, r);
+                        }
                     }
                 }
                 let count = fields.len() as u32;

@@ -208,7 +208,24 @@ impl Context<'_> {
             Ty::Bool | Ty::Unit => return Ok(value),
             Ty::Int(width) => (*width, false),
             Ty::SInt(width) => (*width, true),
-            Ty::Named(_) | Ty::Apply(_, _, _) => return self.record_snapshot(place, ty, value),
+            Ty::Named(_) | Ty::Apply(_, _, _) => {
+                let program = &self.traits.model_program;
+                if runtime_model::enum_snapshot(program, ty).is_ok() {
+                    let snapshot = runtime_model::snapshot_type(Some(program), ty)
+                        .map_err(|_| unsupported(place, "a snapshot capture of this enum type"))?;
+                    // Some enums already have this representation. Returning
+                    // their existing model still checks the exact snapshot type.
+                    return if self.check(value.clone(), snapshot) {
+                        Ok(value)
+                    } else {
+                        Err(unsupported(
+                            place,
+                            "an enum snapshot requiring payload conversion",
+                        ))
+                    };
+                }
+                return self.record_snapshot(place, ty, value);
+            }
             _ => return Err(unsupported(place, "a snapshot of this place type")),
         };
         let (domain, family) = runtime_model::integer_snapshot(width, signed)

@@ -43,6 +43,36 @@ private def enumSnapshot (wrongTag : Bool := false) : Program :=
   {aggregateSnapshot (.named "Choice") snapshot with
     enums := [{name := "Choice",variants := [("Empty",[]),("Full",[.int 8])]}]}
 
+private def enumSnapshotObserver (wrongWidth : Bool) : Except String Program := do
+  let name := "Reading"
+  let receiver := Ty.named name
+  let p : Program := {enums := [{name,variants := [("Value",[.int 8])]}],fns := [main]}
+  let (shape,variants) ← RuntimeModel.enumSnapshot p receiver
+  let [fields] := variants | throw "expected one variant"
+  let unit : LTerm := .constant "PUnit" [1]
+  let payloadType := EnumModel.payloadType variants
+  let tail := (RuntimeModel.marker shape.origin).1
+  let snapshot := RuntimeModel.productType [payloadType] tail
+  let payload ← RuntimeModel.project [payloadType] tail (.bound 0) 0
+  let first := RuntimeModel.productType fields unit
+  let family := EnumModel.family first EnumModel.empty
+  let output := unsignedSnapshot (if wrongWidth then 16 else 8)
+  let motive : LTerm := .lam (c "Bool") (.pi (app family (.bound 0)) output)
+  let field ← RuntimeModel.project fields unit (.bound 0) 0
+  let impossible := [c "False",.lam (c "False") unit,.bound 0].foldl app (.constant "PSigma.fst" [0,1])
+  let impossibleBranch : LTerm := .lam EnumModel.empty
+    ([output,impossible].foldl app (.constant "False.elim" [1]))
+  let project (fn : String) := [c "Bool",family,payload].foldl app (.constant fn [1,1])
+  let body := [motive,.lam first field,impossibleBranch,project "PSigma.fst",project "PSigma.snd"].foldl
+    app (.constant "Bool.rec" [1])
+  let interface : LTerm := .lam (.sort 1) (.pi (.bound 0) output)
+  let trait : TraitDecl := {name := "Observe",logicalSelfSnapshot := true,logicalInterface := some interface}
+  let impl : ImplDecl := {
+    name := "observe"
+    application := {name := "Observe",receiver}
+    logicalWitness := some (.lam snapshot body)}
+  return {p with traits := [trait],impls := [impl]}
+
 private def phantomSnapshot (writtenWidth : Nat) : Program :=
   let snapshot := (RuntimeModel.marker {name := "Packet",arguments := [unsignedSnapshot writtenWidth]}).1
   {aggregateSnapshot (.apply "Packet" [.int 8] []) snapshot with
@@ -234,6 +264,10 @@ def tests : List Test := genericWitnessTests ++ [
     prog := enumSnapshot,run := some (.returned "42")},
   {name := "an enum snapshot cannot move a payload to another tag",rule := "core.check.generic-logic",accept := false,
     prog := enumSnapshot true},
+  {name := "an enum snapshot match reads a bounded payload",rule := "core.check.generic-logic",accept := true,
+    prog := (enumSnapshotObserver false).toOption.get!,run := some (.returned "42")},
+  {name := "an enum snapshot match cannot widen a bounded payload",rule := "core.check.generic-logic",accept := false,
+    prog := (enumSnapshotObserver true).toOption.get!},
   {name := "an applied snapshot witness retains unused type arguments",rule := "core.check.generic-logic",accept := true,
     prog := phantomSnapshot 8,run := some (.returned "42")},
   {name := "a snapshot cannot use an unrelated phantom argument",rule := "core.check.generic-logic",accept := false,

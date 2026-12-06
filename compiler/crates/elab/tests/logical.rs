@@ -2,6 +2,25 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn enum_snapshot_matches_keep_payload_types_and_tags() {
+    let source = include_str!("enum-snapshot-observer.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let (_, diagnostics) = elaborate(&source.replace("-> Snap<u8>", "-> Snap<u16>"));
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("reading.code"),
+        "{diagnostics}"
+    );
+    let (_, diagnostics) = elaborate(&source.replace("Tagged::Right(true)", "Tagged::Left(true)"));
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("has_left(snap!(other))"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn record_snapshots_keep_field_ranges_and_the_version_captured() {
     let source = include_str!("aggregate-snapshot-witness.prvb");
     let (checked, diagnostics) = elaborate(source);

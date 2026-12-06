@@ -2200,3 +2200,8 @@ fn record_snapshots_and_enum_snapshot_signatures_erase() {
         "../../elab/tests/aggregate-snapshot-witness.prvb"
     ));
 }
+
+#[test]
+fn enum_snapshot_observers_erase() {
+    assert_source_returns_42(include_str!("../../elab/tests/enum-snapshot-observer.prvb"));
+}

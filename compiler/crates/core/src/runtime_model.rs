@@ -553,12 +553,30 @@ pub fn enum_model(
     models: &Models,
     ty: &Ty,
 ) -> Result<(EnumShape, Vec<Vec<Term>>)> {
+    enum_representation::<false>(program, models, ty)
+}
+
+pub fn enum_snapshot(program: &Program, ty: &Ty) -> Result<(EnumShape, Vec<Vec<Term>>)> {
+    enum_representation::<true>(program, &Models::new(), ty)
+}
+
+fn enum_representation<const SNAPSHOT: bool>(
+    program: &Program,
+    models: &Models,
+    ty: &Ty,
+) -> Result<(EnumShape, Vec<Vec<Term>>)> {
     let (mut shape, arguments) = enum_shape(program, ty)?;
+    if SNAPSHOT && !shape.snapshot_complete {
+        return Err("an erased enum layout cannot determine its snapshot".into());
+    }
     for argument in &arguments {
-        shape
-            .origin
-            .arguments
-            .push(model_type(Some(program), models, argument)?);
+        shape.origin.arguments.push(derive::<SNAPSHOT>(
+            Some(program),
+            models,
+            argument,
+            &[],
+            &[],
+        )?);
     }
     let variants = shape
         .variants
@@ -566,7 +584,7 @@ pub fn enum_model(
         .map(|(_, fields)| {
             fields
                 .iter()
-                .map(|ty| model_type(Some(program), models, ty))
+                .map(|ty| derive::<SNAPSHOT>(Some(program), models, ty, &[], &[]))
                 .collect::<Result<Vec<_>>>()
         })
         .collect::<Result<_>>()?;

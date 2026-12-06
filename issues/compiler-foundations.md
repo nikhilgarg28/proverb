@@ -1302,3 +1302,10 @@ Core now walks straight-line statements iteratively when deriving typed
 body obligations. A long generic body checks without exhausting the
 test thread's stack. The scalar and aggregate snapshot source fixtures
 also check with a 1 MiB stack.
+
+Logical matches can now observe enum snapshots. They use the original
+variant declarations and bind bounded payload snapshots, including
+fields of a generic payload. A live enum can be captured when its
+existing model has the exact snapshot type, as in the Boolean fixture.
+Capturing an enum whose payload requires conversion, such as a byte
+modeled as Nat, still needs that conversion checked in each variant.
