@@ -570,17 +570,49 @@ def representedContractScope (program : Program) (f : FnDecl) (parameters : List
   let (scope,domains,result) ← contractScope program f parameters bounds
   return (scope,domains,← resultPredicate program f scope result)
 
-/-- An entry range follows from the physical parameter type. The certificate
-selects positions, and the checker derives the propositions independently. -/
+private def integerRange (physical : Ty) (value : LTerm) : Except String LTerm := do
+  let (width,signed) ← match physical with
+    | .int w => pure (w,false)
+    | .sint w => pure (w,true)
+    | .targetInt w s => if w == 32 || w == 64 then pure (w,s) else throw "invalid target snapshot width"
+    | _ => throw "typed postcondition: entry range requires a concrete integer"
+  unless [8,16,32,64,128].contains width do throw "invalid integer snapshot width"
+  let (_,range) := RuntimeModel.integerSnapshot width signed
+  return .app range value
+
+private def conjoinRanges (facts : List LTerm) : Option LTerm :=
+  facts.head?.map fun head =>
+    facts.drop 1 |>.foldl (fun a b => .app (.app (c "And") a) b) head
+
+private def variantRange (program : Program) (models : RuntimeModel.Models) (ty : Ty)
+    (root : LTerm) (positions : List (List Nat)) : Except String LTerm := do
+  let (shape,variants) ← RuntimeModel.enumModel program models ty
+  unless positions.length == variants.length && positions.any (!·.isEmpty) do
+    throw "typed postcondition: entry range requires positions for every variant"
+  let handlers ← (shape.variants.zip variants |>.zip positions).mapM fun (((_,physical),domains),indexes) => do
+    unless indexes == indexes.mergeSort && indexes == indexes.eraseDups do
+      throw "typed postcondition: entry range positions must be strictly increasing"
+    let facts ← indexes.mapM fun i => do
+      let some ty := physical[i]? | throw "typed postcondition: unknown entry range payload"
+      integerRange ty (.bound (domains.length - 1 - i))
+    let shifted := domains.zipIdx.map fun (domain,i) => shift i domain
+    return shifted.foldr ProofKernel.Term.lam ((conjoinRanges facts).getD (c "True"))
+  let payload ← RuntimeModel.project [EnumModel.payloadType variants] (RuntimeModel.marker shape.origin).1 root 0
+  EnumModel.selectProposition variants handlers payload
+
+/-- Entry ranges follow from physical parameter types, including the
+actual enum constructor. The certificate can select the positions. -/
 def entryRangePremise (program : Program) (models : RuntimeModel.Models)
     (f : FnDecl) (post : Proverb.TypedPostcondition) :
     Except String (Option LTerm) := do
   let parameters := post.entryRangeParameters
   let fields := post.entryRangeFields
+  let variantPositions := post.entryRangeVariants.map Prod.fst
   let pathLE (a b : Nat × List Nat) : Bool :=
     a.1 < b.1 || (a.1 == b.1 && (a.2 == b.2 || a.2.lex b.2))
   unless parameters == parameters.mergeSort && parameters == parameters.eraseDups &&
-      fields == fields.mergeSort pathLE && fields == fields.eraseDups do
+      fields == fields.mergeSort pathLE && fields == fields.eraseDups &&
+      variantPositions == variantPositions.mergeSort && variantPositions == variantPositions.eraseDups do
     throw "typed postcondition: entry range positions must be strictly increasing"
   unless fields.all (fun (_,path) => !path.isEmpty) do
     throw "typed postcondition: empty entry range field path"
@@ -593,16 +625,11 @@ def entryRangePremise (program : Program) (models : RuntimeModel.Models)
       let some (_,fieldType) := shape.fields[field]? | throw "typed postcondition: unknown entry range field"
       let fieldValue ← RuntimeModel.project types (RuntimeModel.marker shape.origin).1 value field
       return (fieldType,fieldValue)
-    let (width,signed) ← match physical with
-      | .int w => pure (w,false)
-      | .sint w => pure (w,true)
-      | .targetInt w s => if w == 32 || w == 64 then pure (w,s) else throw "invalid target snapshot width"
-      | _ => throw "typed postcondition: entry range requires a concrete integer"
-    unless [8,16,32,64,128].contains width do throw "invalid integer snapshot width"
-    let (_,range) := RuntimeModel.integerSnapshot width signed
-    return ProofKernel.Term.app range value
-  return facts.head?.map fun head =>
-    facts.drop 1 |>.foldl (fun a b => .app (.app (c "And") a) b) head
+    integerRange physical value
+  let variants ← post.entryRangeVariants.mapM fun (i,positions) => do
+    let some parameter := f.params[i]? | throw "typed postcondition: unknown entry range parameter"
+    variantRange program models parameter.ty (.bound (f.params.length - 1 - i)) positions
+  return conjoinRanges (facts ++ variants)
 
 def checkRequirement (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (p : Program) (f : FnDecl) (parameters : List TypeParameter) (bounds : List TraitApplication)

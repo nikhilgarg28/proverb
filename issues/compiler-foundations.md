@@ -1351,3 +1351,12 @@ field of the same integer type cannot supply the proof. The source
 fixture checks a borrowed generic record and two instantiations of the
 caller without a written range requirement. Abstract fields, opaque enum
 payloads and arbitrary values produced after entry still need evidence.
+
+An entry enum's concrete integer payloads now supply their physical ranges
+to a typed body. Both Core checkers derive a proposition whose constructor
+selects the applicable range facts. A shared `Packet<u8>` can be snapped
+with an unknown tag and without a range requirement. The source fixture
+checks empty, unsigned and signed variants across two generic
+instantiations. The certificates reject a different field, a different
+variant and a nonexistent payload position. A call returning an opaque
+enum still needs its own evidence, as do abstract and nested payloads.

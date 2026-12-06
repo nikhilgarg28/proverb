@@ -295,7 +295,49 @@ private def recordEntryRangeTests : List Test :=
         accept := false,prog := {structureOnly with fns := [read [3]]}}
     ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ [
+private def variantEntryRangeTests : List Test :=
+  let byte := Ty.int 8
+  let ty := Ty.named "EntryPacket"
+  let shape : Program := {
+    enums := [{name := "EntryPacket",plain := true,variants := [("Read",[byte,byte]),("Write",[byte])]}]}
+  let read : FnDecl := {
+    name := "read",params := [{name := "packet",mode := .shr,ty}],ret := .unit
+    body := some (.ret .unit [])}
+  let selection : List (List Nat) := [[0],[]]
+  let seed : Proverb.TypedPostcondition := {
+    condition := c "True"
+    proof := c "True.intro"
+    entryRangeVariants := [(0,selection)]}
+  match do
+    let model ← RuntimeModel.type shape [] ty
+    let some expected ← TypedPostcondition.entryRangePremise shape [] read seed
+      | throw "expected a packet range"
+    return (model,expected) with
+  | .error reason => panic! reason
+  | .ok (model,expected) =>
+    let checked (positions : List (List Nat)) : FnDecl := {read with
+      typedPostcondition := some {
+        entryRangeVariants := [(0,positions)]
+        condition := .lam model (.lam (.constant "PUnit" [1]) (RuntimeModel.shift 1 expected))
+        proof := .lam model (.lam expected (.bound 0))}}
+    [
+      {name := "typed entry bounds follow the selected enum payload",rule := "logic.capture",
+        accept := true,run := some (.returned "42"),
+        prog := {shape with fns := [checked selection,mainFn u32 [
+          letv "read" ty (.enum "EntryPacket" "Read" [.integer 8 false 255,.integer 8 false 0]),
+          letv "write" ty (.enum "EntryPacket" "Write" [.integer 8 false 42]),
+          letv "r" .unit (.call "read" [.shr (.loc "read")] [] []),
+          letv "w" .unit (.call "read" [.shr (.loc "write")] [] []),
+          .ret (.nat 42) []]]}},
+      {name := "an enum sibling field cannot establish the selected entry bound",rule := "logic.capture",
+        accept := false,prog := {shape with fns := [checked [[1],[]]]}},
+      {name := "another enum variant cannot establish the selected entry bound",rule := "logic.capture",
+        accept := false,prog := {shape with fns := [checked [[],[0]]]}},
+      {name := "entry ranges cannot select a nonexistent enum payload",rule := "logic.capture",
+        accept := false,prog := {shape with fns := [checked [[2],[]]]}}
+    ]
+
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

@@ -144,6 +144,12 @@ fn pi(domain: Term, body: Term) -> Term {
         body: Box::new(body),
     }
 }
+fn lam(domain: Term, body: Term) -> Term {
+    Term::Lam {
+        domain: Box::new(domain),
+        body: Box::new(body),
+    }
+}
 #[cfg(test)]
 fn model_type(models: &Models, ty: &Ty) -> Result<Term> {
     crate::runtime_model::model_type(None, models, ty)
@@ -1454,7 +1460,86 @@ pub fn declaration_terms_in(
     Ok((scope.close(condition, true), type_))
 }
 
-/// Derive entry facts from the actual runtime parameter types. A certificate
+fn integer_range(ty: &Ty, value: Term) -> Result<Term> {
+    let (width, signed) = match ty {
+        Ty::Int(w) => (*w, false),
+        Ty::SInt(w) => (*w, true),
+        Ty::TargetInt(w @ (32 | 64), signed) => (*w, *signed),
+        Ty::TargetInt(..) => return Err("invalid target snapshot width".into()),
+        _ => return Err("typed postcondition: entry range requires a concrete integer".into()),
+    };
+    let (_, range) = crate::runtime_model::integer_snapshot(width, signed)?;
+    Ok(app(range, value))
+}
+
+fn enum_entry_range(
+    p: &crate::Program,
+    models: &Models,
+    ty: &Ty,
+    root: Term,
+    positions: &[Vec<u32>],
+) -> Result<Term> {
+    use crate::runtime_model::{
+        enum_elimination::eliminate, enum_model, enum_payload_type, marker, project, shift,
+    };
+    let (shape, variants) = enum_model(p, models, ty)?;
+    if positions.len() != variants.len() || positions.iter().all(Vec::is_empty) {
+        return Err("typed postcondition: entry range requires positions for every variant".into());
+    }
+    let handlers = shape
+        .variants
+        .iter()
+        .zip(&variants)
+        .zip(positions)
+        .map(|(((_, fields), domains), indices)| -> Result<Term> {
+            if indices.windows(2).any(|pair| pair[0] >= pair[1]) {
+                return Err(
+                    "typed postcondition: entry range positions must be strictly increasing".into(),
+                );
+            }
+            let facts = indices.iter().map(|&i| {
+                let ty = fields
+                    .get(i as usize)
+                    .ok_or("typed postcondition: unknown entry range payload")?;
+                let index = (domains.len() - 1 - i as usize) as u32;
+                integer_range(ty, Term::Bound { index })
+            });
+            let body = conjoin_ranges(facts)?.unwrap_or_else(|| c("True"));
+            domains
+                .iter()
+                .enumerate()
+                .rev()
+                .try_fold(body, |body, (i, domain)| {
+                    Ok(lam(shift(domain, i as u32, 0)?, body))
+                })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let payload_type = enum_payload_type(&variants)?;
+    let payload = project(
+        std::slice::from_ref(&payload_type),
+        &marker(&shape.origin)?.0,
+        root,
+        0,
+    )?;
+    eliminate(
+        1,
+        &variants,
+        &lam(payload_type, Term::Sort { level: 0 }),
+        &handlers,
+        payload,
+    )
+}
+
+fn conjoin_ranges(mut facts: impl Iterator<Item = Result<Term>>) -> Result<Option<Term>> {
+    let Some(first) = facts.next().transpose()? else {
+        return Ok(None);
+    };
+    facts
+        .try_fold(first, |prior, fact| Ok(conjunction(prior, fact?)))
+        .map(Some)
+}
+
+/// Derive entry facts from actual runtime parameter types. A certificate
 /// can select integer positions but cannot specify their ranges.
 pub fn entry_range_premise(
     program: Option<&crate::Program>,
@@ -1465,8 +1550,10 @@ pub fn entry_range_premise(
     use crate::runtime_model::{marker, project, struct_model};
     let positions = &post.entry_range_parameters;
     let fields = &post.entry_range_fields;
+    let variants = &post.entry_range_variants;
     if positions.windows(2).any(|pair| pair[0] >= pair[1])
         || fields.windows(2).any(|pair| pair[0] >= pair[1])
+        || variants.windows(2).any(|pair| pair[0].0 >= pair[1].0)
     {
         return Err(
             "typed postcondition: entry range positions must be strictly increasing".into(),
@@ -1479,15 +1566,18 @@ pub fn entry_range_premise(
         .iter()
         .map(|i| (*i, [].as_slice()))
         .chain(fields.iter().map(|(i, path)| (*i, path.as_slice())));
-    let mut facts = subjects.map(|(position, path)| -> Result<Term> {
+    let parameter_model = |position: u32| -> Result<(&Ty, Term)> {
         let i = position as usize;
         let parameter = params
             .get(i)
             .ok_or("typed postcondition: unknown entry range parameter")?;
         let index =
             u32::try_from(params.len() - 1 - i).map_err(|_| "too many runtime parameters")?;
-        let mut ty = parameter.ty.clone();
-        let mut value = Term::Bound { index };
+        Ok((&parameter.ty, Term::Bound { index }))
+    };
+    let facts = subjects.map(|(position, path)| -> Result<Term> {
+        let (parameter, mut value) = parameter_model(position)?;
+        let mut ty = parameter.clone();
         for field in path {
             let p =
                 program.ok_or("typed postcondition: an entry range field needs a declaration")?;
@@ -1501,22 +1591,13 @@ pub fn entry_range_premise(
                 .clone();
             value = project(&types, &marker(&record.origin)?.0, value, field)?;
         }
-        let (width, signed) = match ty {
-            Ty::Int(w) => (w, false),
-            Ty::SInt(w) => (w, true),
-            Ty::TargetInt(w @ (32 | 64), signed) => (w, signed),
-            Ty::TargetInt(..) => return Err("invalid target snapshot width".into()),
-            _ => return Err("typed postcondition: entry range requires a concrete integer".into()),
-        };
-        let (_, range) = crate::runtime_model::integer_snapshot(width, signed)?;
-        Ok(app(range, value))
+        integer_range(&ty, value)
     });
-    let Some(first) = facts.next().transpose()? else {
-        return Ok(None);
-    };
-    facts
-        .try_fold(first, |prior, fact| Ok(conjunction(prior, fact?)))
-        .map(Some)
+    conjoin_ranges(facts.chain(variants.iter().map(|(position, fields)| {
+        let p = program.ok_or("typed postcondition: an entry range variant needs a declaration")?;
+        let (ty, root) = parameter_model(*position)?;
+        enum_entry_range(p, models, ty, root, fields)
+    })))
 }
 
 fn obligation_scoped(
@@ -1733,6 +1814,7 @@ pub(crate) fn discharge_evidence(
     Ok(TypedPostcondition {
         entry_range_parameters: post.entry_range_parameters.clone(),
         entry_range_fields: post.entry_range_fields.clone(),
+        entry_range_variants: post.entry_range_variants.clone(),
         requirement: Declarations::from(program).requirement(
             &Models::new(),
             &Evidence::new(),

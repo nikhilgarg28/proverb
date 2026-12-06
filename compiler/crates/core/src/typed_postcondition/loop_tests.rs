@@ -189,6 +189,7 @@ fn fixture(generic: bool) -> (crate::Program, FnDecl, Vec<TypeParameter>) {
         typed_postcondition: Some(TypedPostcondition {
             entry_range_parameters: vec![],
             entry_range_fields: vec![],
+            entry_range_variants: vec![],
             requirement: None,
             models,
             evidence: vec![],

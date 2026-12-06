@@ -332,48 +332,52 @@ impl Context<'_> {
             .map_err(|_| diagnostic())
         };
         let representation = self.comparison_form(&value).ok_or_else(diagnostic)?;
-        let captured =
-            if let Some((variant, fields)) = known_enum_payload(&representation, &shape.variants) {
-                let values = shape.variants[variant]
-                    .1
-                    .iter()
-                    .zip(fields)
-                    .map(|(ty, field)| self.snapshot_value(place, ty, field.clone()))
-                    .collect::<Result<Vec<_>>>()?;
-                pack(variant, &values, 0)?
-            } else {
-                let (model, types) =
-                    runtime_model::enum_model(&self.traits.model_program, &Default::default(), ty)
-                        .map_err(|_| diagnostic())?;
-                let subject = runtime_model::enum_elimination::Observed::new(
-                    &types,
-                    &model.origin,
-                    representation.clone(),
-                )
-                .map_err(|_| diagnostic())?;
-                let parameters = self.parameters.len();
-                let locals = self.local_values.len();
-                let mut premises = self.visible_proof_parameters();
-                premises.extend(self.local_values.iter().map(|(_, value, depth)| {
+        let captured = if let Some((variant, fields)) =
+            known_enum_payload(&representation, &shape.variants)
+        {
+            let values = shape.variants[variant]
+                .1
+                .iter()
+                .zip(fields)
+                .map(|(ty, field)| self.snapshot_value(place, ty, field.clone()))
+                .collect::<Result<Vec<_>>>()?;
+            pack(variant, &values, 0)?
+        } else {
+            let (model, types) =
+                runtime_model::enum_model(&self.traits.model_program, &Default::default(), ty)
+                    .map_err(|_| diagnostic())?;
+            let subject = runtime_model::enum_elimination::Observed::new(
+                &types,
+                &model.origin,
+                representation.clone(),
+            )
+            .map_err(|_| diagnostic())?;
+            let parameters = self.parameters.len();
+            let locals = self.local_values.len();
+            let mut premises = self.visible_proof_parameters();
+            premises.extend(
+                self.local_values.iter().map(|(_, value, depth)| {
                     traits::shifted(value, (parameters - depth) as u32, 0)
-                }));
-                let handlers: Result<Vec<_>> = (|| {
-                    let mut handlers = Vec::with_capacity(types.len());
-                    for (variant, fields) in types.iter().enumerate() {
-                        for (index, domain) in fields.iter().enumerate() {
-                            self.parameters
-                                .push((u32::MAX, traits::shifted(domain, index as u32, 0)));
-                        }
-                        let count = fields.len() as u32;
-                        let arguments = (0..count)
-                            .rev()
-                            .map(|index| Term::Bound { index })
-                            .collect::<Vec<_>>();
-                        let (guard, constructor) = subject
-                            .branch(variant, &arguments)
-                            .map_err(|_| diagnostic())?;
-                        self.parameters.push((u32::MAX, guard));
-                        let depth = count + 1;
+                }),
+            );
+            let handlers: Result<Vec<_>> = (|| {
+                let mut handlers = Vec::with_capacity(types.len());
+                for (variant, fields) in types.iter().enumerate() {
+                    for (index, domain) in fields.iter().enumerate() {
+                        self.parameters
+                            .push((u32::MAX, traits::shifted(domain, index as u32, 0)));
+                    }
+                    let count = fields.len() as u32;
+                    let arguments = (0..count)
+                        .rev()
+                        .map(|index| Term::Bound { index })
+                        .collect::<Vec<_>>();
+                    let (guard, constructor) = subject
+                        .branch(variant, &arguments)
+                        .map_err(|_| diagnostic())?;
+                    self.parameters.push((u32::MAX, guard));
+                    let depth = count + 1;
+                    if fields != &variants[variant] {
                         let rule = opening::Rewrite {
                             left: traits::shifted(&representation, depth, 0),
                             right: traits::shifted(&constructor, 1, 0),
@@ -389,27 +393,28 @@ impl Context<'_> {
                                     .push((u32::MAX, proof, self.parameters.len()));
                             }
                         }
-                        let values = shape.variants[variant]
-                            .1
-                            .iter()
-                            .zip(arguments)
-                            .map(|(ty, field)| {
-                                self.snapshot_value(place, ty, traits::shifted(&field, 1, 0))
-                            })
-                            .collect::<Result<Vec<_>>>()?;
-                        let captured = pack(variant, &values, depth)?;
-                        handlers.push(self.close_from(parameters, captured, true));
-                        self.parameters.truncate(parameters);
-                        self.local_values.truncate(locals);
                     }
-                    Ok(handlers)
-                })();
-                self.parameters.truncate(parameters);
-                self.local_values.truncate(locals);
-                subject
-                    .finish(1, &snapshot, &handlers?)
-                    .map_err(|_| diagnostic())?
-            };
+                    let values = shape.variants[variant]
+                        .1
+                        .iter()
+                        .zip(arguments)
+                        .map(|(ty, field)| {
+                            self.snapshot_value(place, ty, traits::shifted(&field, 1, 0))
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    let captured = pack(variant, &values, depth)?;
+                    handlers.push(self.close_from(parameters, captured, true));
+                    self.parameters.truncate(parameters);
+                    self.local_values.truncate(locals);
+                }
+                Ok(handlers)
+            })();
+            self.parameters.truncate(parameters);
+            self.local_values.truncate(locals);
+            subject
+                .finish(1, &snapshot, &handlers?)
+                .map_err(|_| diagnostic())?
+        };
         self.check(captured.clone(), snapshot)
             .then_some(captured)
             .ok_or_else(diagnostic)

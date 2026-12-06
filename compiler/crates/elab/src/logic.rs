@@ -2840,6 +2840,18 @@ fn postcondition(
                     .map(move |path| (i as u32, path))
                 })
                 .collect(),
+            entry_range_variants: core
+                .params
+                .iter()
+                .enumerate()
+                .filter_map(|(i, parameter)| {
+                    proverb_core::runtime_model::enum_integer_fields(
+                        &cx.traits.model_program,
+                        &parameter.ty,
+                    )
+                    .map(|positions| (i as u32, positions))
+                })
+                .collect(),
             requirement,
             proof_arguments: None,
             evidence,

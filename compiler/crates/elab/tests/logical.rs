@@ -2,34 +2,42 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
-fn opaque_enum_snapshots_need_evidence_for_each_payload() {
+fn opaque_enum_snapshots_use_the_actual_entry_payload_ranges() {
     let source = include_str!("opaque-enum-snapshot.prvb");
     let (checked, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&checked.program).unwrap();
 
-    for variant in ["Read", "Write"] {
-        let weak = source.replace(
-            &format!("Packet::{variant}(byte) => byte <= 255"),
-            &format!("Packet::{variant}(byte) => byte <= 256"),
-        );
-        let (_, diagnostics) = elaborate(&weak);
-        assert!(
-            diagnostics.contains("snapshot without range evidence"),
-            "{variant}: {diagnostics}"
-        );
-    }
-    let unrelated = source
+    let looping = source.replace(
+        "    let saved = snap!(packet);\n    prove(is_write(saved) === is_write(saved));",
+        "    loop {\n        let saved = snap!(packet);\n\
+         prove(is_write(saved) === is_write(saved));\n        break;\n    }",
+    );
+    let (checked, diagnostics) = elaborate(&looping);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let result = source
         .replace(
-            "fn snapshot(packet: &Packet<u8>) needs(@(match packet",
-            "fn snapshot(packet: &Packet<u8>, other: &Packet<u8>) needs(@(match other",
+            "fn snapshot<T>(tag: T, packet: &Packet<u8>) {",
+            "fn opaque(packet: Packet<u8>) -> Packet<u8> { packet }\n\
+             fn snapshot<T>(tag: T, input: Packet<u8>) {\n    let packet = opaque(input);",
         )
-        .replace("snapshot(&read);", "snapshot(&read, &read);")
-        .replace("snapshot(&write);", "snapshot(&write, &write);")
-        .replace("snapshot(&empty);", "snapshot(&empty, &empty);");
-    let (_, diagnostics) = elaborate(&unrelated);
+        .replace(", &", ", ");
+    let (_, diagnostics) = elaborate(&result);
     assert!(
         diagnostics.contains("snapshot without range evidence"),
+        "{diagnostics}"
+    );
+
+    let narrower = source.replace(
+        "    let saved = snap!(packet);",
+        "    prove(match packet { Packet::Read(byte) => byte <= 254, _ => true === true });\n\
+         let saved = snap!(packet);",
+    );
+    let (_, diagnostics) = elaborate(&narrower);
+    assert!(
+        diagnostics.contains("byte <= 254") && !diagnostics.contains("without range evidence"),
         "{diagnostics}"
     );
 }

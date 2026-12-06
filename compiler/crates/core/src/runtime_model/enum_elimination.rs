@@ -95,6 +95,13 @@ pub fn eliminate(
     if variants.len() != handlers.len() {
         return Err("logical match: exactly one handler per variant is required".into());
     }
+    // When each handler constructs a type or proposition the motive can be
+    // constant. Keep it constant down the right spine instead of embedding
+    // a reconstructed constructor at each step.
+    let sort = match motive {
+        Term::Lam { body, .. } if matches!(body.as_ref(), Term::Sort { .. }) => Some(body.as_ref()),
+        _ => None,
+    };
     let unit = c("PUnit", &[1]);
     let Some((fields, rest)) = variants.split_first() else {
         let impossible = apps(
@@ -103,7 +110,11 @@ pub fn eliminate(
         );
         return Ok(apps(
             c("False.elim", &[level]),
-            [app(motive.clone(), payload), impossible],
+            [
+                sort.cloned()
+                    .unwrap_or_else(|| app(motive.clone(), payload)),
+                impossible,
+            ],
         ));
     };
     let first = product_type(fields, unit.clone())?;
@@ -115,14 +126,18 @@ pub fn eliminate(
             [c("Bool", &[]), shift(&family, depth, 0)?, tag, data],
         ))
     };
+    let branch_result = match sort {
+        Some(sort) => sort.clone(),
+        None => app(
+            shift(motive, 2, 0)?,
+            pair(Term::Bound { index: 1 }, Term::Bound { index: 0 }, 2)?,
+        ),
+    };
     let bool_motive = lam(
         c("Bool", &[]),
         pi(
             app(shift(&family, 1, 0)?, Term::Bound { index: 0 }),
-            app(
-                shift(motive, 2, 0)?,
-                pair(Term::Bound { index: 1 }, Term::Bound { index: 0 }, 2)?,
-            ),
+            branch_result,
         ),
     );
     let lifted_fields = fields
@@ -133,13 +148,14 @@ pub fn eliminate(
         .map(|i| project(&lifted_fields, &unit, Term::Bound { index: 0 }, i))
         .collect::<Result<Vec<_>>>()?;
     let first_branch = lam(first, apps(shift(&handlers[0], 1, 0)?, arguments));
-    let tail_motive = lam(
-        tail.clone(),
-        app(
+    let tail_result = match sort {
+        Some(sort) => sort.clone(),
+        None => app(
             shift(motive, 1, 0)?,
             pair(c("Bool.true", &[]), Term::Bound { index: 0 }, 1)?,
         ),
-    );
+    };
+    let tail_motive = lam(tail.clone(), tail_result);
     let lifted_rest = rest
         .iter()
         .map(|fields| fields.iter().map(|ty| shift(ty, 1, 0)).collect())

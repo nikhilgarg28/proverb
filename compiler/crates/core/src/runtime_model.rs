@@ -599,6 +599,33 @@ pub fn enum_snapshot(program: &Program, ty: &Ty) -> Result<(EnumShape, Vec<Vec<T
     enum_representation::<true>(program, &Models::new(), ty)
 }
 
+/// Collect integer field positions in declaration order. Keeping positions
+/// instead of types preserves the original selection under specialization.
+pub fn enum_integer_fields(program: &Program, ty: &Ty) -> Option<Vec<Vec<u32>>> {
+    let (shape, _) = enum_shape(program, ty).ok()?;
+    if !shape.snapshot_complete {
+        return None;
+    }
+    let positions: Vec<Vec<u32>> = shape
+        .variants
+        .iter()
+        .map(|(_, fields)| {
+            fields
+                .iter()
+                .enumerate()
+                .filter_map(|(i, field)| {
+                    matches!(field, Ty::Int(_) | Ty::SInt(_) | Ty::TargetInt(..))
+                        .then_some(i as u32)
+                })
+                .collect()
+        })
+        .collect();
+    positions
+        .iter()
+        .any(|variant| !variant.is_empty())
+        .then_some(positions)
+}
+
 fn enum_representation<const SNAPSHOT: bool>(
     program: &Program,
     models: &Models,

@@ -474,6 +474,7 @@ pub(super) fn canonicalize(
     expected.proof = actual.proof.clone();
     expected.entry_range_parameters = actual.entry_range_parameters.clone();
     expected.entry_range_fields = actual.entry_range_fields.clone();
+    expected.entry_range_variants = actual.entry_range_variants.clone();
     expected.proof_arguments =
         Some(
             actual

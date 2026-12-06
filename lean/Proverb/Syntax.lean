@@ -831,6 +831,8 @@ structure TypedPostcondition where
   entryRangeParameters : List Nat := []
   /-- A parameter position and a nonempty path of physical record field positions. -/
   entryRangeFields : List (Nat × List Nat) := []
+  /-- A parameter position and selected integer field positions for each variant. -/
+  entryRangeVariants : List (Nat × List (List Nat)) := []
   deriving Repr, Inhabited
 
 /-- A function. `needs` and `gives` list permissions; `needsP` and `givesP`

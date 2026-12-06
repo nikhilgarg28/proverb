@@ -83,7 +83,9 @@ impl Paths {
         entry_count: usize,
     ) -> Result<Vec<Value>, String> {
         let has_entry_ranges = f.typed_postcondition.as_ref().is_some_and(|post| {
-            !post.entry_range_parameters.is_empty() || !post.entry_range_fields.is_empty()
+            !post.entry_range_parameters.is_empty()
+                || !post.entry_range_fields.is_empty()
+                || !post.entry_range_variants.is_empty()
         });
         let parameter_end = entry_count - usize::from(has_entry_ranges);
         s.binders.iter().map(|b|{

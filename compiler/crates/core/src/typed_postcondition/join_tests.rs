@@ -73,6 +73,7 @@ fn later_branches_compose_every_predecessor_without_losing_old_captures() {
     let post = TypedPostcondition {
         entry_range_parameters: vec![],
         entry_range_fields: vec![],
+        entry_range_variants: vec![],
         requirement: None,
         models: vec![],
         evidence: vec![],
