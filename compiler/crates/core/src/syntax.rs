@@ -574,6 +574,9 @@ pub struct AssociatedDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TraitDecl {
     pub name: String,
+    /// Declares the checked witness family used by primitive resource steps.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resource: bool,
     /// Checked logical interface; erased before runtime dictionary construction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logical_interface: Option<crate::proof_kernel::Term>,

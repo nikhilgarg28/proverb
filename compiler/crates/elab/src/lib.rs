@@ -1194,6 +1194,7 @@ fn run(
             });
         }
         program.generics.traits.push(proverb_core::TraitDecl {
+            resource: resolved.world.is_std_item(id, "perm", "Resource"),
             logical_interface: None,
             logical_models: vec![],
             logical_self_snapshot: false,

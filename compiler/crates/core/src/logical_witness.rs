@@ -401,8 +401,45 @@ pub fn checked_interface_type(
     }
 }
 
+fn check_resource_interface(env: &mut CheckedLogicEnv, t: &TraitDecl) -> Result<()> {
+    if t.logical_models != ["Self"]
+        || t.logical_self_snapshot
+        || !t.parameters.is_empty()
+        || !t.indices.is_empty()
+        || !t.bounds.is_empty()
+        || !t.associated.is_empty()
+        || !t.members.is_empty()
+    {
+        return Err("invalid Resource interface declaration".into());
+    }
+    let actual = t
+        .logical_interface
+        .as_ref()
+        .ok_or("Resource declaration has no logical interface")?;
+    let expected = crate::proof_kernel::resource_interface();
+    let family = pi(Term::Sort { level: 1 }, Term::Sort { level: 1 });
+    let constant = |name: &str| Term::Constant {
+        name: name.into(),
+        levels: vec![2],
+    };
+    let term = app(app(constant("Eq.refl"), family.clone()), expected.clone());
+    let ty = app(app(app(constant("Eq"), family), expected), actual.clone());
+    env.check(term, ty)
+        .map_err(|_| "Resource interface must declare join, valid, empty and their checked laws")?;
+    Ok(())
+}
+
 pub(crate) fn check(env: &mut CheckedLogicEnv, p: &Program) -> Result<()> {
+    let mut resource_seen = false;
     for t in &p.generics.traits {
+        if t.resource {
+            if resource_seen {
+                return Err("more than one Resource interface declaration".into());
+            }
+            resource_seen = true;
+            check_resource_interface(env, t)?;
+            continue;
+        }
         if (!t.logical_models.is_empty() || t.logical_self_snapshot)
             && t.logical_interface.is_none()
         {
