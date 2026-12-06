@@ -10,6 +10,32 @@ use serde::{Deserialize, Serialize};
 
 mod proof_nodes;
 
+/// Runtime scalar lowering embeds core names, not the current declaration IDs.
+/// Keep logical obligations and intrinsic selection on the full revision path.
+pub(crate) fn scalar_lowered_key(
+    revision: Revision,
+    id: FnId,
+    body: &Body,
+    names: &Names,
+) -> Option<Revision> {
+    let mut hash = Hasher::new_derive_key("Proverb lowered scalar body v1");
+    hash.update(&revision);
+    let mut calls: Vec<_> = body.calls.iter().collect();
+    calls.sort_unstable_by_key(|(node, _)| **node);
+    for id in std::iter::once(id).chain(calls.into_iter().map(|(_, call)| call.function)) {
+        if names.borrowed_lifetime_needs.contains_key(&id)
+            || names.lifetime_gives.contains_key(&id)
+            || names.lifetime_bindings.contains_key(&id)
+        {
+            return None;
+        }
+        let name = names.fns.get(&id)?;
+        hash.update(&(name.len() as u64).to_le_bytes());
+        hash.update(name.as_bytes());
+    }
+    Some(*hash.finalize().as_bytes())
+}
+
 pub(crate) fn lowered_key(
     revision: Revision,
     id: FnId,

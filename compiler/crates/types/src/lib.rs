@@ -46,7 +46,7 @@ pub struct Checked {
     /// were kept and it has a body that was checked
     pub bodies: Vec<Option<Body>>,
     /// Present for bodies checked with source artifact reuse.
-    pub revisions: Vec<Option<replay::Revision>>,
+    pub revisions: Vec<Option<replay::BodyRevisions>>,
     /// Per-module archive buckets for typed and lowered bodies.
     pub replay_slots: Vec<usize>,
 }
@@ -161,13 +161,17 @@ fn run(
         }
         let started = std::time::Instant::now();
         let key = revisions.body(resolved, signature, id);
+        let mut keys = replay::BodyRevisions {
+            exact: key,
+            scalar: None,
+        };
         if signature.logic {
-            return (check::check_fn(&cx, id), Some((key, None)));
+            return (check::check_fn(&cx, id), Some((keys, None)));
         }
         if let Some(wire) = cache.read("typed-body", signature.file.0 as usize, slots[i], key)
             && let Some(body) = replay::decode_body(&sigs, decl, &wire, None)
         {
-            return (body, Some((key, Some(Some(started.elapsed())))));
+            return (body, Some((keys, Some(Some(started.elapsed())))));
         }
         let portable = replay::ScalarReplay::new(resolved, &sigs, signature);
         if let Some(portable) = &portable
@@ -179,13 +183,15 @@ fn run(
             )
             && let Some(body) = replay::decode_body(&sigs, decl, &wire, Some(portable))
         {
-            return (body, Some((key, Some(Some(started.elapsed())))));
+            keys.scalar = Some(portable.revision);
+            return (body, Some((keys, Some(Some(started.elapsed())))));
         }
         let body = check::check_fn(&cx, id);
         let counted = body.body.is_some() || !body.diags.is_empty();
         if let Some(portable) = &portable
             && let Some(wire) = replay::encode_body(&sigs, decl, &body, Some(portable))
         {
+            keys.scalar = Some(portable.revision);
             cache.write(
                 "typed-body",
                 signature.file.0 as usize,
@@ -196,7 +202,7 @@ fn run(
         } else if let Some(wire) = replay::encode_body(&sigs, decl, &body, None) {
             cache.write("typed-body", signature.file.0 as usize, slots[i], key, wire);
         }
-        (body, counted.then_some((key, Some(None))))
+        (body, counted.then_some((keys, Some(None))))
     });
     let mut files: Vec<FileTypes> = resolved
         .world

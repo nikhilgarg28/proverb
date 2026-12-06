@@ -907,11 +907,17 @@ fn run(
         let started = cache.map(|_| std::time::Instant::now());
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         let cached = cache.and_then(|cache| {
-            let revision = checked.revisions.get(i).copied().flatten()?;
+            let revisions = checked.revisions.get(i).copied().flatten()?;
+            let scalar = revisions
+                .scalar
+                .filter(|_| !typed)
+                .and_then(|revision| replay::scalar_lowered_key(revision, id, body, &names));
             Some((
                 cache,
                 *checked.replay_slots.get(i)?,
-                replay::lowered_key(revision, id, body, &names, resolved, checked, decl),
+                scalar.unwrap_or_else(|| {
+                    replay::lowered_key(revisions.exact, id, body, &names, resolved, checked, decl)
+                }),
             ))
         });
         if let Some((cache, slot, key)) = cached

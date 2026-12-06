@@ -3978,7 +3978,7 @@ fn native_stencils_survive_module_and_function_insertion() {
 }
 
 #[test]
-fn scalar_typed_bodies_rebind_direct_calls_after_module_insertion() {
+fn scalar_bodies_rebind_direct_calls_after_module_insertion() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"scalar_replay\"\n");
@@ -4003,11 +4003,9 @@ fn scalar_typed_bodies_rebind_direct_calls_after_module_insertion() {
     w.write("src/earlier.prvb", "pub fn id(x: u32) -> u32 { x + 12u32 }");
     let inserted = w.run(&args);
     assert_eq!(inserted.status.code(), Some(7), "{}", text(&inserted));
-    assert!(
-        reuse_counts(&inserted, "typed-body").0 >= 3,
-        "{}",
-        text(&inserted)
-    );
+    for stage in ["typed-body", "lowered-body"] {
+        assert!(reuse_counts(&inserted, stage).0 >= 3, "{}", text(&inserted));
+    }
     middle("earlier");
     let rebound = w.run(&args);
     assert_eq!(rebound.status.code(), Some(19), "{}", text(&rebound));
@@ -4030,14 +4028,17 @@ fn shifted_generic_proof_plans_match_fresh_compilation() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"proof_nodes\"\n");
-    for fixture in [
+    for (index, fixture) in [
         include_str!("../../elab/tests/generic-concrete-certificates.prvb"),
         include_str!("../../elab/tests/generic-overwrite.prvb"),
-    ] {
-        let check = |prefix| {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let check = |prefix: &str| {
             w.write(
                 "src/lib.prvb",
-                format!("fn earlier() -> u32 {{ {prefix} }}\n{fixture}"),
+                format!("fn earlier{index}() -> u32 {{ {prefix} }}\n{fixture}"),
             );
             success(w.run(&["check", "--verify-incremental", "--timings"]))
         };

@@ -430,3 +430,11 @@ The driver regression inserts an unrelated module, verifies the result and typed
 In eleven interleaved Linux runs of `proverb check` over 32 modules with 16 functions each, adding a helper reused 513 of 528 typed bodies, up from zero, and adding an unrelated struct reused 513 of 527, also up from zero. Median elapsed time changed from 53.59 to 52.94 ms for the helper and from 63.97 to 58.26 ms for the struct. Editing a single body reused 526 of 527 in both versions, with medians of 36.89 and 35.93 ms. Lowering and later stages still account for work on these edits even when the type checker reuses nearly every body.
 
 The 49-case warm-versus-clean sequence passed, including seven rejected edits and zero linker fallbacks. The five-sample storage replay found no changed encodings for identical keys. Across typed bodies, lowerings and module signatures, the helper and struct edits respectively hit 513 and 515 of 1,095 active entries, up from zero and two before the change.
+
+## Scalar lowering across declaration renumbering
+
+Runtime-only scalar functions carry the same binding revision into elaboration. The lowering key records the current core name of the function and the core name at each direct call site. Proof-aware lowerings, logical recipes, intrinsic selection and lifetime obligations continue to require the existing exact revision. Fresh and replayed lowerings are compared after relocating their source markers.
+
+The module-insertion test now requires cache hits in both type checking and elaboration. In eleven interleaved Linux runs against the typed-only revision, helper insertion went from reusing none of 514 lowerings to 513 of 514. Median `proverb check` time went from 64.36 to 54.17 ms. Unrelated struct insertion went from reusing none of 513 lowerings to all 513, with medians of 72.98 and 56.76 ms. These are checks of a generated 32-module, 16-function-per-module package.
+
+All 73 driver tests and the 49-case warm-versus-clean oracle passed. Five storage replays had stable encodings and hit 1,026 of 1,095 combined entries on helper insertion and 1,028 on struct insertion.

@@ -12,6 +12,14 @@ use serde::{Deserialize, Serialize};
 
 pub type Revision = [u8; 32];
 
+#[derive(Clone, Copy)]
+pub struct BodyRevisions {
+    pub exact: Revision,
+    /// Present when the checked result contains only scalar types and direct
+    /// calls that were validated against the current resolved declarations.
+    pub scalar: Option<Revision>,
+}
+
 /// Storage belongs to the build driver. A missing or invalid entry is a miss.
 pub trait SourceCache: Sync {
     fn read(

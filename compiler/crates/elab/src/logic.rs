@@ -2097,7 +2097,8 @@ pub(crate) fn elaborate(
                 .revisions
                 .get(function.0 as usize)
                 .copied()
-                .flatten()?;
+                .flatten()?
+                .exact;
             let stage = match part {
                 Body(_) => "logical-body",
                 Predicate(_) => "logical-predicate",
