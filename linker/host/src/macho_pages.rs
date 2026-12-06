@@ -122,10 +122,13 @@ mod tests {
         );
         let text = input.section_id(StandardSection::Text);
         // mov w0, #42; ret
-        input.append_section_data(text, &[0x40, 5, 0x80, 0x52, 0xc0, 3, 0x5f, 0xd6], 4);
+        let code = [
+            0x1f, 0x20, 0x03, 0xd5, 0x40, 5, 0x80, 0x52, 0xc0, 3, 0x5f, 0xd6,
+        ];
+        input.append_section_data(text, &code, 4);
         input.add_symbol(Symbol {
             name: b"main".to_vec(),
-            value: 0,
+            value: 4,
             size: 0,
             kind: object::SymbolKind::Text,
             scope: object::SymbolScope::Linkage,
@@ -133,7 +136,10 @@ mod tests {
             section: SymbolSection::Section(text),
             flags: object::SymbolFlags::None,
         });
-        fs::write(&obj, input.write().unwrap()).unwrap();
+        let objects = [input.write().unwrap()];
+        fs::write(&obj, &objects[0]).unwrap();
+        let candidate = crate::macho_image::link(&objects, "_main").unwrap();
+        assert!(crate::macho_image::link(&objects, "_missing").is_err());
         let libdir = Command::new("rustc")
             .args(["--print", "target-libdir"])
             .output()
@@ -166,6 +172,15 @@ mod tests {
                 .success()
         );
         let bytes = fs::read(image).unwrap();
+        for executable in [candidate.as_slice(), bytes.as_slice()] {
+            use object::{Object as _, ObjectSection};
+            let image = MachOFile64::<LittleEndian>::parse(executable).unwrap();
+            let section = image.section_by_name("__text").unwrap();
+            assert_eq!(section.data().unwrap(), code);
+            let (file_offset, _) = section.file_range().unwrap();
+            assert_eq!(image.entry(), file_offset + 4);
+            verify(executable).unwrap();
+        }
         let pages = verify(&bytes).unwrap();
         assert!(pages >= 2);
         for page in 0..pages {

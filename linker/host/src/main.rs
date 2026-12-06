@@ -2,6 +2,7 @@
 mod audit;
 mod cache;
 mod delta;
+mod macho_image;
 mod macho_pages;
 mod pe_image;
 mod placement;
@@ -641,8 +642,7 @@ fn run() -> Result<()> {
         return Err("driver startup requires _start and delegates fallback to the driver".into());
     }
     if let Some(target) = target {
-        if target != "x86_64-pc-windows-msvc"
-            || compiler_main
+        if compiler_main
             || content_addressed
             || delta_input
             || cache_dir.is_some()
@@ -653,10 +653,15 @@ fn run() -> Result<()> {
             || audit_image
         {
             return Err(Box::new(Unsupported(
-                "unsupported target or PE link options".into(),
+                "unsupported clean target link options".into(),
             )));
         }
-        return pe_image::write(&paths, &entry, &output.ok_or("missing output")?);
+        let link = match target.to_str() {
+            Some("aarch64-apple-darwin") => macho_image::link,
+            Some("x86_64-pc-windows-msvc") => pe_image::link,
+            _ => return Err(Box::new(Unsupported("unsupported linker target".into()))),
+        };
+        return clean_target(&paths, &entry, &output.ok_or("missing output")?, link);
     }
     let startup =
         compiler_main.then_some(include_bytes!(concat!(env!("OUT_DIR"), "/start.o")).as_slice());
@@ -873,6 +878,35 @@ fn report_publication(publication: &publish::Publication, size: usize) {
         "publication cloned={} written={} image={size}",
         publication.cloned, publication.written
     );
+}
+
+fn clean_target(
+    paths: &[PathBuf],
+    entry: &str,
+    output: &Path,
+    link: fn(&[Vec<u8>], &str) -> Result<Vec<u8>>,
+) -> Result<()> {
+    if let Ok(out) = output.canonicalize()
+        && paths
+            .iter()
+            .any(|p| p.canonicalize().is_ok_and(|p| p == out))
+    {
+        return Err("output aliases an input".into());
+    }
+    let inputs = paths
+        .iter()
+        .map(fs::read)
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let image = link(&inputs, entry).map_err(|e| Unsupported(e.to_string()))?;
+    let mut pending = tempfile::NamedTempFile::new_in(
+        output
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    )?;
+    use std::io::Write;
+    pending.write_all(&image)?;
+    commit_output(pending, output)
 }
 
 fn commit_output(tmp: tempfile::NamedTempFile, out: &Path) -> Result<()> {

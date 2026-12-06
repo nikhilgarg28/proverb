@@ -1,18 +1,13 @@
 //! Freestanding AMD64 COFF objects to a PE32+ console image.
 //! Accept plain text, read-only data and simple x64 stack unwind records.
-use super::{Result, Unsupported};
+use super::Result;
 
 const IMAGE_BASE: u64 = 0x140000000;
 use object::{
     Object, ObjectSection, ObjectSymbol, pe,
     write::pe::{NtHeaders, Writer},
 };
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    fs,
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 unsafe extern "C" {
     fn proverb_link_check_va64(
@@ -34,7 +29,7 @@ struct Contribution {
     len: usize,
 }
 
-fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
+pub fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
     let files = inputs
         .iter()
         .map(|b| object::read::coff::CoffFile::<&[u8]>::parse(&**b))
@@ -500,27 +495,4 @@ fn order_unwind(
         row[8..].copy_from_slice(&info.to_le_bytes());
     }
     Ok(())
-}
-
-pub fn write(paths: &[PathBuf], entry: &str, output: &Path) -> Result<()> {
-    if let Ok(out) = output.canonicalize()
-        && paths
-            .iter()
-            .any(|p| p.canonicalize().is_ok_and(|p| p == out))
-    {
-        return Err("PE output aliases an input".into());
-    }
-    let inputs = paths
-        .iter()
-        .map(fs::read)
-        .collect::<std::io::Result<Vec<_>>>()?;
-    let image = link(&inputs, entry).map_err(|e| Unsupported(e.to_string()))?;
-    let mut pending = tempfile::NamedTempFile::new_in(
-        output
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new(".")),
-    )?;
-    pending.write_all(&image)?;
-    super::commit_output(pending, output)
 }

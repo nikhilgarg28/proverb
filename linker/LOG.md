@@ -304,3 +304,9 @@ In three existing generic proof fixtures, growing an earlier function previously
 The Linux host can independently verify ordinary SHA-256 code slots in a thin ARM64 executable with an embedded ad hoc signature. It checks the exact signed prefix and page count before hashing 4 or 16 KiB pages, including the actual bytes of the final partial page. The scope is page integrity. The platform remains responsible for entitlements, signature policy and launching the image.
 
 The host test invokes rust-lld's Darwin linker on an ordinary ARM64 object. It accepts the five-page signed executable, flips a byte on each page in turn, and rejects malformed slot extents, altered coverage, truncation and an appended byte. Native CI also transfers both the original clang-linked executable and the patched, re-signed generation from the Apple Silicon execution fixture for this audit. That cross-runner check awaits native CI. This milestone supplies a verifier for later native emission and incremental re-signing.
+
+## First ARM64 Mach-O output
+
+The standalone host lays out one text contribution with 16 KiB segment alignment, resolves the named entry and writes a SHA-256 ad hoc signature with 4 KiB code slots. The Linux differential fixture selects the second instruction and compares text and entry offsets against ld64.lld. A separate macOS CI gate verifies the signature with codesign and executes the image, expecting exit 42. Native execution is pending for this writer. Cross-object relocations, unwind metadata and warm updates remain open.
+
+Windows Server 2022 successfully ran the earlier two-frame PE fixture and recovered both caller contexts through RtlVirtualUnwind (workflow run 47602607326).

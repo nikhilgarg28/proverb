@@ -36,7 +36,7 @@ The driver can request an ordered list of objects by their BLAKE3 digests. An ex
 
 The standalone Linux host also has an explicit AMD64 PE clean-link path. Run `proverb-link --target x86_64-pc-windows-msvc --entry ENTRY -o OUTPUT.exe OBJECTS...` for freestanding code, read-only data, initialized and zero-filled writable data, image-base relocations for data pointers, and version-one AMD64 unwind records using small or large stack allocations and nonvolatile-register pushes. The driver continues to use the system toolchain for Windows. Compare the emitted sections with lld-link using `python3 linker/tests/pe.py "$PROVERB_LINK"`.
 
-Run `proverb-link audit-macho-pages IMAGE` to check the primary ad hoc SHA-256 code slots of a thin ARM64 Mach-O executable. This diagnostic checks complete coverage of the prefix before the embedded signature, including the last partial page. macOS supplies the checks for signing identity, entitlements and execution. Mach-O linking remains on the platform path.
+Run `proverb-link audit-macho-pages IMAGE` to check the primary ad hoc SHA-256 code slots of a thin ARM64 Mach-O executable. This diagnostic checks complete coverage of the prefix before the embedded signature, including the last partial page. macOS supplies the checks for signing identity, entitlements and execution. The standalone host can also clean-link one relocation-free ARM64 text object with `proverb-link --target aarch64-apple-darwin --entry _main -o OUTPUT OBJECT`. It emits a signed PIE for macOS 11 or later. The driver still uses the platform linker for macOS.
 
 ## Trimming historical ELF images
 
