@@ -41,6 +41,7 @@ structure State where
   locals : List (String × Option Term)
   resultType : Ty
   finalNames : List String := []
+  callResultRanges : List (String × List (List EnumRangeField)) := []
   models : LogicalWitness.Models := []
   evidence : LogicalWitness.Evidence := []
   /-- Frozen function input captures, distinct from mutable current places. -/
@@ -402,10 +403,11 @@ def callTransition (p : Program) (context : Generics.Scope) (state : State) (dst
     next ← next.consume operand p
   for output in outputs do
     next := (next.shift 1).assign output.place (some (.bound 0))
-  let some post := callee.typedPostcondition | return ⟨next,outputs,none,none⟩
-  let guarantee ← TypedPostcondition.callGuarantee p context state.models state.evidence post arguments outputs.length
-  let requirement ← TypedPostcondition.requirementAt p context state.models state.evidence post arguments
-  return ⟨next.shift 1,outputs,some guarantee,requirement⟩
+  let guarantee ← TypedPostcondition.callFacts p context state.models state.evidence
+    state.callResultRanges callee dst arguments outputs.length
+  let requirement ← TypedPostcondition.callRequirement p context state.models state.evidence callee arguments
+  if guarantee.isSome then next := next.shift 1
+  return ⟨next,outputs,guarantee,requirement⟩
 
 private partial def body (program : Program) (context : Generics.Scope) (state : State) (inputs : List Term) (post : Term)
     (frames : List Frame) : List Stmt → Except String Term
@@ -540,6 +542,7 @@ def obligation (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : Lis
   let state : State := {
     types := f.params.map fun p => (p.name,p.ty)
     locals := (f.params.map (·.name)).zip (inputs.map some)
+    callResultRanges := ← TypedPostcondition.callResultRanges post
     entryInputs := (f.params.map (·.name)).zip inputs
     resultType := f.ret,finalNames := (f.params.filter (·.mode == .mut)).map (·.name)
     models := shiftModels domains.length scope.models

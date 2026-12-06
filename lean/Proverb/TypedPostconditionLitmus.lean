@@ -377,7 +377,50 @@ private def nestedVariantEntryRangeTests : List Test :=
         accept := false, prog := {shape with fns := [checked [[.nested [0,2]],[]]]}}
     ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ [
+private def callResultRangeTests : List Test :=
+  let byte := Ty.int 8
+  let ty := Ty.named "CallPacket"
+  let shape : Program := {
+    enums := [{name := "CallPacket",plain := true,variants := [("Read",[byte,byte]),("Empty",[])]}]}
+  let make : FnDecl := {
+    name := "make", ret := ty
+    body := some (blk [
+      letv "value" ty (.enum "CallPacket" "Read" [.integer 8 false 255,.integer 8 false 1]),
+      .ret (mv "value") []])}
+  let returnCall : FnDecl := {
+    name := "return_call", ret := ty
+    body := some (blk [
+      letv "packet" ty (.call "make" [] [] []),
+      .ret (mv "packet") []])}
+  let selection : List (List EnumRangeField) := [[.direct 0],[]]
+  let seed : Proverb.TypedPostcondition := {
+    condition := c "True", proof := c "True.intro", entryRangeVariants := [(0,selection)]}
+  match do
+    let model ← RuntimeModel.type shape [] ty
+    let formal : FnDecl := {returnCall with params := [{name := "packet",mode := .val,ty}]}
+    let some expected ← TypedPostcondition.entryRangePremise shape [] formal seed
+      | throw "expected a call result range"
+    return (model,expected) with
+  | .error reason => panic! reason
+  | .ok (model,expected) =>
+    let checked (positions : List (String × List (List EnumRangeField))) : FnDecl :=
+      {returnCall with typedPostcondition := some {
+        condition := .lam model expected
+        proof := .lam model (.lam expected (.bound 0))
+        callResultRangeVariants := positions}}
+    [
+      {name := "typed ranges describe opaque enum call results", rule := "logic.capture",
+        accept := true, run := some (.returned "42"),
+        prog := {shape with fns := [make,checked [("packet",selection)],mainFn u32 [
+          letv "packet" ty (.call "return_call" [] [] []),
+          .ret (.nat 42) []]]}},
+      {name := "an opaque call result needs its own range evidence", rule := "logic.capture",
+        accept := false, prog := {shape with fns := [make,checked []]}},
+      {name := "a call result sibling cannot establish the selected range", rule := "logic.capture",
+        accept := false, prog := {shape with fns := [make,checked [("packet",[[.direct 1],[]])]]}}
+    ]
+
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

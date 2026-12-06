@@ -17,19 +17,6 @@ fn opaque_enum_snapshots_use_the_actual_entry_payload_ranges() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&checked.program).unwrap();
 
-    let result = source
-        .replace(
-            "fn snapshot<T>(tag: T, packet: &Packet<u8>) {",
-            "fn opaque(packet: Packet<u8>) -> Packet<u8> { packet }\n\
-             fn snapshot<T>(tag: T, input: Packet<u8>) {\n    let packet = opaque(input);",
-        )
-        .replace(", &", ", ");
-    let (_, diagnostics) = elaborate(&result);
-    assert!(
-        diagnostics.contains("snapshot without range evidence"),
-        "{diagnostics}"
-    );
-
     let narrower = source.replace(
         "    let saved = snap!(packet);",
         "    prove(match packet { Packet::Read(byte) => byte <= 254, _ => true === true });\n\
@@ -78,6 +65,55 @@ fn opaque_enum_snapshots_use_nested_record_field_ranges() {
         "    prove(match packet { Packet::Read(row, _) => row.item.code <= 254, _ => true === true });\n\
          let saved = snap!(packet);",
     );
+    let (_, diagnostics) = elaborate(&narrower);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("row.item.code <= 254"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn opaque_enum_call_results_have_ranges_for_the_actual_returned_model() {
+    let source = include_str!("opaque-enum-call-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let direct = include_str!("opaque-enum-snapshot.prvb");
+    let result = direct
+        .replace(
+            "fn snapshot<T>(tag: T, packet: &Packet<u8>) {",
+            "fn opaque(packet: Packet<u8>) -> Packet<u8> { packet }\n\
+             fn snapshot<T>(tag: T, input: Packet<u8>) {\n    let packet = opaque(input);",
+        )
+        .replace(", &", ", ");
+    let (checked, diagnostics) = elaborate(&result);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let looped = source
+        .replacen("    let mut status = false;", "    loop {\n    let mut status = false;", 1)
+        .replace(
+            "    let packet = select(input, take_input, &mut status);",
+            "    let fresh: Packet<Row<Leaf>> = Packet::Empty;\n    let packet = select(fresh, take_input, &mut status);",
+        )
+        .replace(
+            "    prove(read_code(saved, fallback) === read_code(saved, fallback));",
+            "    prove(read_code(saved, fallback) === read_code(saved, fallback));\n    break;\n    }\n    input;",
+        );
+    let (checked, diagnostics) = elaborate(&looped);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let narrower = source
+        .replace(
+            "take_input: bool) {",
+            "take_input: bool) needs(@(match input { Packet::Read(row, _) => row.item.code <= 254, _ => true === true })) {",
+        )
+        .replace(
+            "    prove(status === true);",
+            "    prove(match packet { Packet::Read(row, _) => row.item.code <= 254, _ => true === true });",
+        );
     let (_, diagnostics) = elaborate(&narrower);
     assert!(
         diagnostics.contains("P0312") && diagnostics.contains("row.item.code <= 254"),

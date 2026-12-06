@@ -815,7 +815,7 @@ structure ProofArguments where
 inductive EnumRangeField where
   | direct (position : Nat)
   | nested (positions : List Nat)
-  deriving Repr, Inhabited
+  deriving BEq, Repr, Inhabited
 
 def EnumRangeField.path : EnumRangeField → List Nat
   | .direct i => [i]
@@ -853,6 +853,8 @@ structure TypedPostcondition where
   entryRangeFields : List (Nat × List Nat) := []
   /-- A parameter position and selected integer field paths for each variant. -/
   entryRangeVariants : List (Nat × List (List EnumRangeField)) := []
+  /-- A call destination and the selected integer field paths for each returned variant. -/
+  callResultRangeVariants : List (String × List (List EnumRangeField)) := []
   deriving Repr, Inhabited
 
 /-- A function. `needs` and `gives` list permissions; `needsP` and `givesP`

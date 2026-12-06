@@ -357,6 +357,7 @@ fn comparison_facts(op: &str, ty: &Ty, left: Term, right: Term, result: Term) ->
 #[derive(Clone)]
 struct Derivation<'a> {
     function_params: &'a [crate::Param],
+    call_result_range_variants: &'a [(String, crate::EnumRangePaths)],
     functions: &'a [FnDecl],
     generic_functions: &'a [crate::GenericFnDecl],
     post: Term,
@@ -586,6 +587,7 @@ impl Derivation<'_> {
     fn shifted(&self) -> Result<Self> {
         Ok(Self {
             function_params: self.function_params,
+            call_result_range_variants: self.call_result_range_variants,
             functions: self.functions,
             generic_functions: self.generic_functions,
             post: shift(&self.post, 0)?,
@@ -1645,6 +1647,16 @@ pub fn entry_range_premise(
     })))
 }
 
+fn call_result_ranges(post: &TypedPostcondition) -> Result<&[(String, crate::EnumRangePaths)]> {
+    let ranges = &post.call_result_range_variants;
+    if ranges.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+        return Err(
+            "typed postcondition: call range destinations must be strictly increasing".into(),
+        );
+    }
+    Ok(ranges)
+}
+
 fn obligation_scoped(
     functions: &[FnDecl],
     function: &FnDecl,
@@ -1688,6 +1700,7 @@ fn obligation_scoped(
     }
     let mut derivation = Derivation {
         function_params: &function.params,
+        call_result_range_variants: call_result_ranges(post)?,
         functions,
         generic_functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,
@@ -1860,6 +1873,7 @@ pub(crate) fn discharge_evidence(
         entry_range_parameters: post.entry_range_parameters.clone(),
         entry_range_fields: post.entry_range_fields.clone(),
         entry_range_variants: post.entry_range_variants.clone(),
+        call_result_range_variants: post.call_result_range_variants.clone(),
         requirement: Declarations::from(program).requirement(
             &Models::new(),
             &Evidence::new(),

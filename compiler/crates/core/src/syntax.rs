@@ -384,6 +384,9 @@ impl EnumRangeField {
     }
 }
 
+/// Selected integer field paths in declaration order for every enum variant.
+pub type EnumRangePaths = Vec<Vec<EnumRangeField>>;
+
 /// A typed predicate and certificate for a runtime function body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypedPostcondition {
@@ -407,7 +410,10 @@ pub struct TypedPostcondition {
     pub entry_range_fields: Vec<(u32, Vec<u32>)>,
     /// Entry parameter positions with selected integer field paths for each variant.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub entry_range_variants: Vec<(u32, Vec<Vec<EnumRangeField>>)>,
+    pub entry_range_variants: Vec<(u32, EnumRangePaths)>,
+    /// Call destinations whose new result models supply selected enum ranges.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_result_range_variants: Vec<(String, EnumRangePaths)>,
     /// Parameter entry models, mutable parameter finals, then the result model.
     /// An exclusive accessor also binds the final model of its yielded place.
     pub condition: crate::proof_kernel::Term,

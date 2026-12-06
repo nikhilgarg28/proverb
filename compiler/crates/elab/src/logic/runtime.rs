@@ -1,6 +1,7 @@
 //! Locate runtime declarations by their source owners. Member spellings alone
 //! do not identify an implementation, and are never used as a global key.
 use super::*;
+use crate::HashMap;
 
 /// Runtime predicates are checked declarations, not proofs of a body. Runtime
 /// calls depend on those predicates; pure definitions and witnesses still
@@ -249,6 +250,55 @@ pub(super) fn check_source_structure(
     Ok(())
 }
 
+fn body_statements(function: &proverb_core::FnDecl) -> impl Iterator<Item = &proverb_core::Stmt> {
+    use proverb_core::Stmt;
+    let mut pending = function.body.iter().collect::<Vec<_>>();
+    std::iter::from_fn(move || {
+        let statement = pending.pop()?;
+        match statement {
+            Stmt::Block(statements) => pending.extend(statements),
+            Stmt::Ite(_, yes, no) => pending.extend([yes.as_ref(), no.as_ref()]),
+            Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
+                pending.extend(arms.iter().map(|arm| &arm.body));
+            }
+            Stmt::Loop(_, body) => pending.push(body),
+            _ => {}
+        }
+        Some(statement)
+    })
+}
+
+pub(super) fn call_result_ranges(
+    function: &proverb_core::FnDecl,
+    program: &proverb_core::Program,
+) -> Vec<(String, proverb_core::EnumRangePaths)> {
+    use proverb_core::{Place, RVal, Stmt, Ty, runtime_model};
+    let mut destinations = BTreeSet::new();
+    let mut types = function
+        .params
+        .iter()
+        .map(|param| (param.name.as_str(), &param.ty))
+        .collect::<HashMap<_, _>>();
+    for statement in body_statements(function) {
+        match statement {
+            Stmt::Var(name, ty @ (Ty::Apply(..) | Ty::Named(_))) => {
+                types.insert(name.as_str(), ty);
+            }
+            Stmt::Assign(Place::Loc(name), RVal::Call(..) | RVal::Instance(..)) => {
+                destinations.insert(name.as_str());
+            }
+            _ => {}
+        }
+    }
+    destinations
+        .into_iter()
+        .filter_map(|name| {
+            runtime_model::enum_integer_fields(program, types.get(name)?)
+                .map(|positions| (name.to_owned(), positions))
+        })
+        .collect()
+}
+
 /// Runtime member calls refer to their declaration's contract, including when
 /// a concrete implementation is selected. Check that declaration before using
 /// the predicate, without depending on the implementation's body certificate.
@@ -275,19 +325,11 @@ pub(super) fn dependencies(
     if let Target::Implementation(d, _) = target {
         require(&program.generics.impls[d].application.name, &function.name);
     }
-    let mut pending = function.body.iter().collect::<Vec<_>>();
-    while let Some(statement) = pending.pop() {
-        match statement {
-            Stmt::Block(statements) => pending.extend(statements),
-            Stmt::Ite(_, yes, no) => pending.extend([yes.as_ref(), no.as_ref()]),
-            Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
-                pending.extend(arms.iter().map(|a| &a.body))
-            }
-            Stmt::Loop(_, body) => pending.push(body),
-            Stmt::Assign(_, RVal::Instance(CallTarget::Member(application, name, ..), ..)) => {
-                require(&application.name, name)
-            }
-            _ => {}
+    for statement in body_statements(function) {
+        if let Stmt::Assign(_, RVal::Instance(CallTarget::Member(application, name, ..), ..)) =
+            statement
+        {
+            require(&application.name, name);
         }
     }
     out
@@ -475,6 +517,7 @@ pub(super) fn canonicalize(
     expected.entry_range_parameters = actual.entry_range_parameters.clone();
     expected.entry_range_fields = actual.entry_range_fields.clone();
     expected.entry_range_variants = actual.entry_range_variants.clone();
+    expected.call_result_range_variants = actual.call_result_range_variants.clone();
     expected.proof_arguments =
         Some(
             actual

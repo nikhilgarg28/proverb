@@ -2222,6 +2222,13 @@ fn enum_snapshot_of_nested_record_payload_erases_in_each_profile() {
 }
 
 #[test]
+fn enum_snapshot_uses_the_opaque_call_result_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/opaque-enum-call-snapshot.prvb"
+    ));
+}
+
+#[test]
 fn enum_snapshot_converts_every_variant_with_checked_evidence() {
     let source = include_str!("../../elab/tests/opaque-enum-snapshot.prvb");
     assert_source_returns_42(source);

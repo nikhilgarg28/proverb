@@ -1374,3 +1374,13 @@ checkers resolve paths against the physical declarations. A sibling field
 of the same type and a nonexistent field both reject. This covers records
 inside a root enum. A nested enum inside the payload, an abstract field, and
 an opaque call result still need separate support.
+
+A snapshot can now use integer range evidence derived from the enum result
+of an ordinary call, including concrete fields inside record payloads.
+Both Core checkers bind the evidence to the new result model and use the
+returned variant to select the bounds. It coexists with the callee's
+contract about its mutable arguments. The selected paths are kept through
+specialization. The source checks include a capture inside a loop and a
+callee that returns 255 when its input has a proof of a tighter bound.
+Reusing that input proof for the result rejects. Results containing
+abstract fields and ranges for mutable final models still need support.

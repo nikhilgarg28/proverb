@@ -216,6 +216,7 @@ impl Substitution {
                 entry_range_parameters: p.entry_range_parameters.clone(),
                 entry_range_fields: p.entry_range_fields.clone(),
                 entry_range_variants: p.entry_range_variants.clone(),
+                call_result_range_variants: p.call_result_range_variants.clone(),
                 requirement: p.requirement.clone(),
                 models: p.models.iter().map(|t| self.ty(t)).collect(),
                 evidence: p.evidence.iter().map(|a| self.application(a)).collect(),

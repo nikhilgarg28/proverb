@@ -151,6 +151,33 @@ impl Derivation<'_> {
                 guarantee = Some(app(shift(&predicate, 0)?, Term::Bound { index: 0 }));
             }
         }
+        // The returned value is the most recent model binder. Any mutable
+        // arguments have already received their separate, final model binders.
+        if let Ok(index) = self
+            .call_result_range_variants
+            .binary_search_by(|(name, _)| name.as_str().cmp(destination))
+        {
+            let p = self
+                .declarations
+                .program
+                .ok_or("typed postcondition: a call result range needs a declaration")?;
+            let models = self
+                .models
+                .iter()
+                .map(|(name, model)| Ok((name.clone(), loops::shifts(model, binders.len())?)))
+                .collect::<Result<Models>>()?;
+            let range = enum_entry_range(
+                p,
+                &models,
+                destination_type,
+                Term::Bound { index: 0 },
+                &self.call_result_range_variants[index].1,
+            )?;
+            guarantee = Some(match guarantee {
+                Some(fact) => conjunction(fact, range),
+                None => range,
+            });
+        }
         if let Some(fact) = guarantee {
             binders.push((control::Origin::CallGuarantee, fact));
         }

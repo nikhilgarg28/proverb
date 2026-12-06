@@ -276,6 +276,7 @@ def derive (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : List Fn
     types := f.params.map fun p => (p.name,p.ty)
     locals := (f.params.map (·.name)).zip (inputs.map some),resultType := f.ret
     finalNames := (f.params.filter (·.mode == .mut)).map (·.name)
+    callResultRanges := ← TypedPostcondition.callResultRanges post
     entryInputs := (f.params.map (·.name)).zip inputs
     models := shiftModels domains.length scope.models,evidence := shiftEvidence domains.length scope.evidence}
   let genericBinders := parameters.zipIdx |>.map fun (p,index) =>
