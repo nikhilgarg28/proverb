@@ -268,6 +268,28 @@ fn record_snapshot_contracts_keep_nested_field_identity() {
 }
 
 #[test]
+fn enum_snapshot_contracts_check_the_selected_variant_and_payload() {
+    let source = include_str!("enum-snapshot-contract.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    for changed in [
+        source.replace(
+            "gives(@(snap!(final!(packet)) === snap!(packet))) {}",
+            "gives(@(snap!(final!(packet)) === snap!(packet))) { packet = Packet::Empty; }",
+        ),
+        source.replace(
+            "let expected = Packet::Read(42u8);",
+            "let expected = Packet::Read(7u8);",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&changed);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}
+
+#[test]
 fn concrete_parameter_ranges_are_available_in_typed_bodies() {
     let source = include_str!("scalar-entry-snapshot.prvb");
     let resolved = resolve(PackageSource::from_example(source));

@@ -672,6 +672,126 @@ pub fn enum_integer_fields(program: &Program, ty: &Ty) -> Option<Vec<Vec<EnumRan
         .then_some(positions)
 }
 
+/// Select the physical range proposition for the actual modeled constructor.
+pub fn enum_range(
+    p: &Program,
+    models: &Models,
+    ty: &Ty,
+    root: Term,
+    positions: &[Vec<EnumRangeField>],
+) -> Result<Term> {
+    let (shape, variants) = enum_model(p, models, ty)?;
+    let handlers = enum_range_handlers(p, models, &shape, &variants, positions)?;
+    let payload_type = enum_payload_type(&variants)?;
+    let payload = project(
+        std::slice::from_ref(&payload_type),
+        &marker(&shape.origin)?.0,
+        root,
+        0,
+    )?;
+    enum_payload_range(&variants, &handlers, payload)
+}
+
+/// Build one range predicate per modeled variant.
+pub fn enum_range_handlers(
+    p: &Program,
+    models: &Models,
+    shape: &EnumShape,
+    variants: &[Vec<Term>],
+    positions: &[Vec<EnumRangeField>],
+) -> Result<Vec<Term>> {
+    if positions.len() != variants.len() || positions.iter().all(Vec::is_empty) {
+        return Err("typed postcondition: entry range requires positions for every variant".into());
+    }
+    shape
+        .variants
+        .iter()
+        .zip(variants)
+        .zip(positions)
+        .map(|(((_, fields), domains), indices)| -> Result<Term> {
+            if indices
+                .windows(2)
+                .any(|pair| pair[0].path() >= pair[1].path())
+            {
+                return Err(
+                    "typed postcondition: entry range positions must be strictly increasing".into(),
+                );
+            }
+            let payload_models = indices
+                .iter()
+                .any(|field| matches!(field, EnumRangeField::Nested(_)))
+                .then(|| {
+                    models
+                        .iter()
+                        .map(|(name, term)| {
+                            Ok((name.clone(), shift(term, domains.len() as u32, 0)?))
+                        })
+                        .collect::<Result<Models>>()
+                })
+                .transpose()?;
+            let facts = indices.iter().map(|field| {
+                let (i, path) = match field {
+                    EnumRangeField::Direct(i) => (*i, [].as_slice()),
+                    EnumRangeField::Nested(positions) => match positions.as_slice() {
+                        [i, rest @ ..] if !rest.is_empty() => (*i, rest),
+                        _ => {
+                            return Err(
+                                "typed postcondition: nested entry range needs a record field"
+                                    .into(),
+                            );
+                        }
+                    },
+                };
+                let ty = fields
+                    .get(i as usize)
+                    .ok_or("typed postcondition: unknown entry range payload")?;
+                let index = (domains.len() - 1 - i as usize) as u32;
+                integer_range_at_path(
+                    Some(p),
+                    payload_models.as_ref().unwrap_or(models),
+                    ty,
+                    Term::Bound { index },
+                    path,
+                )
+            });
+            let body = conjoin_ranges(facts)?.unwrap_or_else(|| c("True", &[]));
+            domains
+                .iter()
+                .enumerate()
+                .rev()
+                .try_fold(body, |body, (i, domain)| {
+                    Ok(lam(shift(domain, i as u32, 0)?, body))
+                })
+        })
+        .collect()
+}
+
+/// Form the range proposition for a payload under the model's discriminator.
+pub fn enum_payload_range(
+    variants: &[Vec<Term>],
+    handlers: &[Term],
+    payload: Term,
+) -> Result<Term> {
+    enum_elimination::eliminate(
+        1,
+        variants,
+        &lam(enum_payload_type(variants)?, Term::Sort { level: 0 }),
+        handlers,
+        payload,
+    )
+}
+
+pub(crate) fn conjoin_ranges(
+    mut facts: impl Iterator<Item = Result<Term>>,
+) -> Result<Option<Term>> {
+    let Some(first) = facts.next().transpose()? else {
+        return Ok(None);
+    };
+    facts
+        .try_fold(first, |prior, fact| Ok(apps(c("And", &[]), [prior, fact?])))
+        .map(Some)
+}
+
 fn enum_representation<const SNAPSHOT: bool>(
     program: &Program,
     models: &Models,

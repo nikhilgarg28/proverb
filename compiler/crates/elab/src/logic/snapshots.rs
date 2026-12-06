@@ -292,11 +292,19 @@ impl Context<'_> {
                 }
                 _ => vec![],
             };
-            if !paths.is_empty()
+            let variants = runtime_model::enum_integer_fields(&self.traits.model_program, &ty);
+            if (!paths.is_empty() || variants.is_some())
                 && let Ok(value) = self.expr(place)
             {
                 let program = &self.traits.model_program;
                 let models = Default::default();
+                if let Some(positions) = variants
+                    && let Ok(premise) =
+                        runtime_model::enum_range(program, &models, &ty, value.clone(), &positions)
+                    && !ranges.contains(&premise)
+                {
+                    ranges.push(premise);
+                }
                 for path in paths {
                     if let Ok(premise) = runtime_model::integer_range_at_path(
                         Some(program),
@@ -426,6 +434,10 @@ impl Context<'_> {
                 .map(|(ty, field)| self.snapshot_value(place, ty, field.clone()))
                 .collect::<Result<Vec<_>>>()?;
             pack(variant, &values, 0)?
+        } else if let Some(guarded) =
+            self.guarded_enum_snapshot(place, ty, &snapshot, &value, &pack)
+        {
+            guarded?
         } else {
             let (model, types) =
                 runtime_model::enum_model(&self.traits.model_program, &Default::default(), ty)
@@ -502,6 +514,96 @@ impl Context<'_> {
         self.check(captured.clone(), snapshot)
             .then_some(captured)
             .ok_or_else(diagnostic)
+    }
+
+    /// If the exact constructor-dependent range is in scope, eliminate the
+    /// payload with that range as the branch premise. Each handler receives
+    /// only its own bounds and builds its snapshot directly from them.
+    fn guarded_enum_snapshot(
+        &mut self,
+        place: Node<'_>,
+        ty: &Ty,
+        snapshot: &Term,
+        value: &Term,
+        pack: &impl Fn(usize, &[Term], u32) -> Result<Term>,
+    ) -> Option<Result<Term>> {
+        let program = &self.traits.model_program;
+        let models = Default::default();
+        let positions = runtime_model::enum_integer_fields(program, ty)?;
+        let (model, variants) = runtime_model::enum_model(program, &models, ty).ok()?;
+        let ranges =
+            runtime_model::enum_range_handlers(program, &models, &model, &variants, &positions)
+                .ok()?;
+        let payload_type = runtime_model::enum_payload_type(&variants).ok()?;
+        let (marker, _) = runtime_model::marker(&model.origin).ok()?;
+        let payload = runtime_model::project(
+            std::slice::from_ref(&payload_type),
+            &marker,
+            value.clone(),
+            0,
+        )
+        .ok()?;
+        let premise =
+            runtime_model::enum_payload_range(&variants, &ranges, payload.clone()).ok()?;
+        let evidence = self.snapshot_range_fact(&premise)?;
+        let lifted_variants = variants
+            .iter()
+            .map(|fields| fields.iter().map(|t| traits::shifted(t, 1, 0)).collect())
+            .collect::<Vec<_>>();
+        let lifted_ranges = ranges
+            .iter()
+            .map(|t| traits::shifted(t, 1, 0))
+            .collect::<Vec<_>>();
+        let motive = lam(
+            payload_type,
+            pi(
+                runtime_model::enum_payload_range(
+                    &lifted_variants,
+                    &lifted_ranges,
+                    Term::Bound { index: 0 },
+                )
+                .ok()?,
+                traits::shifted(snapshot, 2, 0),
+            ),
+        );
+        let count = self.parameters.len();
+        let handlers = (|| -> Result<Vec<Term>> {
+            let mut handlers = Vec::with_capacity(variants.len());
+            for (variant, (fields, range)) in variants.iter().zip(ranges).enumerate() {
+                for (index, domain) in fields.iter().enumerate() {
+                    self.parameters
+                        .push((u32::MAX, traits::shifted(domain, index as u32, 0)));
+                }
+                let depth = fields.len() as u32;
+                let fields = (0..depth).rev().map(|index| Term::Bound { index });
+                let guard = apps(traits::shifted(&range, depth, 0), fields);
+                self.parameters
+                    .push((u32::MAX, runtime::substitute_binders(&guard)));
+                let values = model.variants[variant]
+                    .1
+                    .iter()
+                    .enumerate()
+                    .map(|(index, ty)| {
+                        self.snapshot_value(
+                            place,
+                            ty,
+                            Term::Bound {
+                                index: depth - index as u32,
+                            },
+                        )
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                handlers.push(self.close_from(count, pack(variant, &values, depth + 1)?, true));
+                self.parameters.truncate(count);
+            }
+            Ok(handlers)
+        })();
+        self.parameters.truncate(count);
+        Some(handlers.and_then(|handlers| {
+            runtime_model::enum_elimination::eliminate(1, &variants, &motive, &handlers, payload)
+                .map(|convert| app(convert, evidence))
+                .map_err(|_| unsupported(place, "a snapshot capture of this enum type"))
+        }))
     }
 
     fn record_snapshot(&mut self, place: Node<'_>, ty: &Ty, value: Term) -> Result<Term> {

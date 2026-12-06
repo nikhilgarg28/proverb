@@ -2229,6 +2229,14 @@ fn record_snapshot_contracts_erase_in_each_profile() {
 }
 
 #[test]
+fn enum_snapshot_contracts_erase_in_each_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/enum-snapshot-contract.prvb"));
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/nested-enum-snapshot-contract.prvb"
+    ));
+}
+
+#[test]
 fn integer_snapshot_contracts_erase_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/scalar-snapshot-contract.prvb"

@@ -1,0 +1,23 @@
+enum Packet { Read(u8), Empty }
+
+fn keep(packet: &mut Packet, expected: &Packet)
+    needs(@(snap!(packet) === snap!(expected)))
+    gives(@(snap!(final!(packet)) === snap!(packet))) {}
+
+fn echo(packet: Packet) -> (out: Packet)
+    gives(@(snap!(out) === snap!(packet))) {
+    packet
+}
+
+fn main() -> u32 {
+    let expected = Packet::Read(42u8);
+    let mut packet = echo(Packet::Read(42u8));
+    keep(&mut packet, &expected);
+    let empty = Packet::Empty;
+    let mut empty_copy = Packet::Empty;
+    keep(&mut empty_copy, &empty);
+    match packet {
+        Packet::Read(byte) => if byte == 42u8 { 42 } else { 0 },
+        Packet::Empty => 0,
+    }
+}

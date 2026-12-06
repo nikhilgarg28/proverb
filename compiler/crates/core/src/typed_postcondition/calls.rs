@@ -207,7 +207,7 @@ impl Derivation<'_> {
             let variants = variants.into_iter().map(|positions| {
                 let p = program
                     .ok_or("typed postcondition: a call output range needs a declaration")?;
-                enum_entry_range(p, &models, ty, Term::Bound { index }, positions)
+                enum_range(p, &models, ty, Term::Bound { index }, positions)
             });
             guarantee =
                 conjoin_ranges(guarantee.into_iter().map(Ok).chain(fields).chain(variants))?;

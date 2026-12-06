@@ -1,4 +1,5 @@
 import Proverb.Litmus
+import Proverb.LogicalEnumElimination
 
 namespace Proverb.TypedPostconditionLitmus
 open Litmus
@@ -609,7 +610,68 @@ private def guardedRecordSnapshotContracts : List Test :=
           .ret .unit []])]}}
     ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ [
+private def guardedEnumSnapshotContracts : List Test :=
+  let byte := Ty.int 8
+  let packet := Ty.named "ContractPacket"
+  let declarations : Program := {enums := [
+    {name := "ContractPacket",plain := true,variants := [("Read",[byte]),("Empty",[])]}]}
+  let unit := ProofKernel.Term.constant "PUnit" [1]
+  let (_,range) := RuntimeModel.integerSnapshot 8 false
+  match do
+    let (shape,domains) ← RuntimeModel.enumModel declarations [] packet
+    let (snapshotShape,images) ← RuntimeModel.enumSnapshot declarations packet
+    let model ← RuntimeModel.type declarations [] packet
+    let snapshot ← RuntimeModel.snapshotType declarations packet
+    let payload := EnumModel.payloadType domains
+    let imagePayload := EnumModel.payloadType images
+    let (marker,tail) := RuntimeModel.marker snapshotShape.origin
+    let readRange := ProofKernel.Term.lam (c "Nat") (.app range (.bound 0))
+    let guard (data : LTerm) := EnumModel.selectProposition domains [readRange,c "True"] data
+    let unpack (value : LTerm) :=
+      RuntimeModel.project [payload] (RuntimeModel.marker shape.origin).1 value 0
+    let required (value : LTerm) : Except String LTerm := do
+      guard (← unpack value)
+    let image (variant : Nat) (fields : List LTerm) : Except String LTerm := do
+      RuntimeModel.productValue [imagePayload] marker
+        [← EnumModel.payloadValue images variant fields] tail
+    let readImage := apps (.constant "PSigma.mk" [1,0]) [c "Nat",range,.bound 1,.bound 0]
+    let read := ProofKernel.Term.lam (c "Nat") (.lam (.app range (.bound 0)) (← image 0 [readImage]))
+    let empty := ProofKernel.Term.lam (c "True") (← image 1 [])
+    let motive := ProofKernel.Term.lam payload (.pi (← guard (.bound 0)) snapshot)
+    let capture (value evidence : LTerm) : Except String LTerm := do
+      let convert ← LogicalEnumElimination.eliminate 1 domains motive [read,empty] (← unpack value)
+      pure (.app convert evidence)
+    let pre := apps (c "And") [← required (.bound 2),← required (.bound 1)]
+    let oldRange ← required (.bound 3)
+    let newRange ← required (.bound 2)
+    let old ← capture (.bound 3) (apps (c "And.left") [oldRange,newRange,.bound 0])
+    let new ← capture (.bound 2) (apps (c "And.right") [oldRange,newRange,.bound 0])
+    let conclusion := apps (.constant "Eq" [1]) [snapshot,old,new]
+    let condition := ProofKernel.Term.lam model (.lam model (.lam unit (.pi pre conclusion)))
+    let keptRange ← required (.bound 0)
+    let keptProof := apps (c "And.left") [← required (.bound 1),← required (.bound 1),.bound 0]
+    let kept ← capture (.bound 1) keptProof
+    let proof := ProofKernel.Term.lam model (.lam (apps (c "And") [keptRange,keptRange])
+      (apps (.constant "Eq.refl" [1]) [snapshot,kept]))
+    pure (condition,proof) with
+  | .error reason => panic! reason
+  | .ok (condition,proof) =>
+    let checked (body : Stmt) : FnDecl := {
+      name := "keep_packet",params := [{name := "packet",mode := .mut,ty := packet}],ret := .unit,
+      body := some body,typedPostcondition := some {condition,proof}}
+    [
+      {name := "a contract relates whole entry and final enum snapshots",rule := "logic.capture",
+        accept := true,run := some (.returned "42"),prog := {declarations with fns := [
+          checked (.ret .unit []),mainFn u32 [
+            letv "packet" packet (.enum "ContractPacket" "Read" [.integer 8 false 42]),
+            letv "unit" .unit (.call "keep_packet" [.mut (.loc "packet")] [] []),.ret (.nat 42) []]]}},
+      {name := "an enum entry snapshot cannot certify a different final variant",rule := "logic.capture",
+        accept := false,prog := {declarations with fns := [checked (blk [
+          .drop (.loc "packet"),.assign (.loc "packet") (.enum "ContractPacket" "Empty" []),
+          .ret .unit []])]}}
+    ]
+
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

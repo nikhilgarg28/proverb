@@ -1425,3 +1425,11 @@ requirement and rejects a nested field write that breaks a preservation
 guarantee. Snapshot checking reuses exact range conjuncts already in scope
 before invoking general proof search. Contracts over enum captures with
 integer payloads and abstract snapshots remain open.
+
+Typed needs and gives clauses can now capture a whole enum with represented
+payloads. The selected constructor supplies its own field bounds. An
+empty variant needs no payload evidence. The source cases relate entry,
+final and return captures, including a signed integer inside a record
+carried by a concrete generic enum. The tests reject a changed final tag
+and a caller that supplies a different payload. Abstract payloads and
+enums nested inside payloads remain open.

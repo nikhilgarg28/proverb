@@ -4,7 +4,7 @@
 //! It complements normal ownership/type checks; unsupported bodies fail closed.
 use crate::logical_witness::Scope;
 use crate::proof_kernel::{CheckedLogicEnv, Term};
-use crate::runtime_model::integer_range_at_path;
+use crate::runtime_model::{conjoin_ranges, enum_range, integer_range_at_path};
 use crate::syntax::{FnDecl, Mode, Operand, Place, Stmt, Ty, TypeParameter, TypedPostcondition};
 use std::collections::HashMap;
 mod calls;
@@ -141,12 +141,6 @@ fn c(name: &str) -> Term {
 }
 fn pi(domain: Term, body: Term) -> Term {
     Term::Pi {
-        domain: Box::new(domain),
-        body: Box::new(body),
-    }
-}
-fn lam(domain: Term, body: Term) -> Term {
-    Term::Lam {
         domain: Box::new(domain),
         body: Box::new(body),
     }
@@ -1463,107 +1457,6 @@ pub fn declaration_terms_in(
     Ok((scope.close(condition, true), type_))
 }
 
-fn enum_entry_range(
-    p: &crate::Program,
-    models: &Models,
-    ty: &Ty,
-    root: Term,
-    positions: &[Vec<crate::EnumRangeField>],
-) -> Result<Term> {
-    use crate::runtime_model::{
-        enum_elimination::eliminate, enum_model, enum_payload_type, marker, project, shift,
-    };
-    let (shape, variants) = enum_model(p, models, ty)?;
-    if positions.len() != variants.len() || positions.iter().all(Vec::is_empty) {
-        return Err("typed postcondition: entry range requires positions for every variant".into());
-    }
-    let handlers = shape
-        .variants
-        .iter()
-        .zip(&variants)
-        .zip(positions)
-        .map(|(((_, fields), domains), indices)| -> Result<Term> {
-            use crate::EnumRangeField;
-            if indices
-                .windows(2)
-                .any(|pair| pair[0].path() >= pair[1].path())
-            {
-                return Err(
-                    "typed postcondition: entry range positions must be strictly increasing".into(),
-                );
-            }
-            let payload_models = indices
-                .iter()
-                .any(|field| matches!(field, EnumRangeField::Nested(_)))
-                .then(|| {
-                    models
-                        .iter()
-                        .map(|(name, term)| {
-                            Ok((name.clone(), shift(term, domains.len() as u32, 0)?))
-                        })
-                        .collect::<Result<Models>>()
-                })
-                .transpose()?;
-            let facts = indices.iter().map(|field| {
-                let (i, path) = match field {
-                    EnumRangeField::Direct(i) => (*i, [].as_slice()),
-                    EnumRangeField::Nested(positions) => match positions.as_slice() {
-                        [i, rest @ ..] if !rest.is_empty() => (*i, rest),
-                        _ => {
-                            return Err(
-                                "typed postcondition: nested entry range needs a record field"
-                                    .into(),
-                            );
-                        }
-                    },
-                };
-                let ty = fields
-                    .get(i as usize)
-                    .ok_or("typed postcondition: unknown entry range payload")?;
-                let index = (domains.len() - 1 - i as usize) as u32;
-                integer_range_at_path(
-                    Some(p),
-                    payload_models.as_ref().unwrap_or(models),
-                    ty,
-                    Term::Bound { index },
-                    path,
-                )
-            });
-            let body = conjoin_ranges(facts)?.unwrap_or_else(|| c("True"));
-            domains
-                .iter()
-                .enumerate()
-                .rev()
-                .try_fold(body, |body, (i, domain)| {
-                    Ok(lam(shift(domain, i as u32, 0)?, body))
-                })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let payload_type = enum_payload_type(&variants)?;
-    let payload = project(
-        std::slice::from_ref(&payload_type),
-        &marker(&shape.origin)?.0,
-        root,
-        0,
-    )?;
-    eliminate(
-        1,
-        &variants,
-        &lam(payload_type, Term::Sort { level: 0 }),
-        &handlers,
-        payload,
-    )
-}
-
-fn conjoin_ranges(mut facts: impl Iterator<Item = Result<Term>>) -> Result<Option<Term>> {
-    let Some(first) = facts.next().transpose()? else {
-        return Ok(None);
-    };
-    facts
-        .try_fold(first, |prior, fact| Ok(conjunction(prior, fact?)))
-        .map(Some)
-}
-
 /// Derive entry facts from actual runtime parameter types. A certificate
 /// can select integer positions but cannot specify their ranges.
 pub fn entry_range_premise(
@@ -1606,7 +1499,7 @@ pub fn entry_range_premise(
     conjoin_ranges(facts.chain(variants.iter().map(|(position, fields)| {
         let p = program.ok_or("typed postcondition: an entry range variant needs a declaration")?;
         let (ty, root) = parameter_model(*position)?;
-        enum_entry_range(p, models, ty, root, fields)
+        enum_range(p, models, ty, root, fields)
     })))
 }
 
