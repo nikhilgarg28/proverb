@@ -109,10 +109,13 @@ fn source_permission_transfer_survives_erasure() {
         }
 
         fn relay<k: Lifetime>(data: u32) -> u32 needs(permission: Alive(k)) gives(Alive(k)) {
-            let carried = pass(permission);
-            let envelope = pack(data, carried);
-            let Envelope { data: answer, permission: returned } = envelope;
-            answer
+            if data == 42u32 {
+                let carried = pass(permission);
+                let envelope = pack(data, carried);
+                let Envelope { data: answer, permission: returned } = envelope;
+                return answer;
+            }
+            data
         }
         fn main() -> u32 { 0 }
     "#;
@@ -149,34 +152,41 @@ fn source_permission_transfer_survives_erasure() {
     for name in ["mintEnvelope", "redeemEnvelope"] {
         program.fns.push(fixture.program.fn_(name).unwrap().clone());
     }
-    let result = Place::Loc("answer".into());
-    program
-        .fns
-        .iter_mut()
-        .find(|f| f.name == "main")
-        .unwrap()
-        .body = Some(Stmt::Block(vec![
-        Stmt::Step("mintEnvelope".into(), vec![], vec!["input".into()]),
-        Stmt::Var("answer".into(), Ty::Int(32)),
-        Stmt::Assign(
-            result.clone(),
-            RVal::Instance(
-                CallTarget::Function(relay, vec![], vec![Term::Const("envelope key".into())]),
-                vec![Arg::Val(Operand::Nat(42))],
-                vec![LArg::Own("input".into())],
-                vec!["output".into()],
+    for input in [42, 7] {
+        let result = Place::Loc("answer".into());
+        program
+            .fns
+            .iter_mut()
+            .find(|f| f.name == "main")
+            .unwrap()
+            .body = Some(Stmt::Block(vec![
+            Stmt::Step("mintEnvelope".into(), vec![], vec!["input".into()]),
+            Stmt::Var("answer".into(), Ty::Int(32)),
+            Stmt::Assign(
+                result.clone(),
+                RVal::Instance(
+                    CallTarget::Function(
+                        relay.clone(),
+                        vec![],
+                        vec![Term::Const("envelope key".into())],
+                    ),
+                    vec![Arg::Val(Operand::Nat(input))],
+                    vec![LArg::Own("input".into())],
+                    vec!["output".into()],
+                ),
             ),
-        ),
-        Stmt::Step(
-            "redeemEnvelope".into(),
-            vec![LArg::Own("output".into())],
-            vec![],
-        ),
-        Stmt::Ret(Operand::Move(result), vec![]),
-    ]));
-    for (program, release) in ExecutionProfiles::new(&program).cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+            Stmt::Step(
+                "redeemEnvelope".into(),
+                vec![LArg::Own("output".into())],
+                vec![],
+            ),
+            Stmt::Ret(Operand::Move(result), vec![]),
+        ]));
+        let expected = format!("returns {input}");
+        for (program, release) in ExecutionProfiles::new(&program).cases() {
+            assert_eq!(run_program(program, release, true).unwrap(), expected);
+            assert_eq!(run_native(program, release).unwrap(), expected);
+        }
     }
 }
 

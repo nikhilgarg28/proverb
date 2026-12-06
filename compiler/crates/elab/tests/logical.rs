@@ -634,6 +634,66 @@ fn ordinary_data_and_permissions_keep_their_argument_order() {
 }
 
 #[test]
+fn owned_permissions_follow_only_the_reaching_conditional_arms() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+        #[derive(!Discard)]
+        struct Saved<k: Lifetime> { permission: Alive(k) }
+        logic fn relay<k: Lifetime>(own: Alive(k)) -> Alive(k) { own }
+        logic fn inspect<k: Lifetime>(own: &Alive(k)) {}
+
+        fn early<k: Lifetime>(choose: bool) -> u32 needs(own: Alive(k)) gives(Alive(k)) {
+            if choose {
+                let carried = relay(own);
+                return 42;
+            }
+            inspect(&own);
+            7
+        }
+        fn terminal<k: Lifetime>(own: Alive(k), choose: bool) -> Alive(k) {
+            if choose { let left = relay(own); left }
+            else { let right = relay(own); right }
+        }
+        fn both_continue<k: Lifetime>(choose: bool) -> u32 needs(own: Alive(k)) gives(Alive(k)) {
+            let n = if choose { inspect(&own); 42u32 } else { 7u32 };
+            n
+        }
+        fn through_block<k: Lifetime>(own: Alive(k)) -> Saved<k> {
+            let saved: Saved<k>;
+            {
+                let inner = relay(own);
+                saved = Saved { permission: inner };
+            }
+            saved
+        }
+    "#;
+    let (lowered, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&lowered.program).unwrap();
+
+    let leaking = source.replace("return 42;", "42;");
+    let (_, diagnostics) = elaborate(&leaking);
+    assert!(diagnostics.contains("P0320"), "{diagnostics}");
+    assert!(
+        diagnostics.contains("leaving this block would discard"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn a_short_circuit_operand_cannot_change_live_permissions_on_only_one_path() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+        fn check<k: Lifetime>(own: Alive(k)) -> bool gives(Alive(k)) { true }
+        fn run<k: Lifetime>(try_it: bool) -> bool needs(own: Alive(k)) gives(Alive(k)) {
+            try_it && check(own)
+        }
+    "#;
+    let (_, diagnostics) = elaborate(source);
+    assert!(diagnostics.contains("P0322"), "{diagnostics}");
+}
+
+#[test]
 fn a_mutable_lending_scope_excludes_the_owner_and_forgets_the_old_value() {
     let source = r#"
         fn main() -> u32 {

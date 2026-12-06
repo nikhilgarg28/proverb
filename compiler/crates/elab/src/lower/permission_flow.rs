@@ -22,22 +22,28 @@ pub(super) fn keys_from_needs(names: &Names, id: FnId, generics: &[Generic]) -> 
     })
 }
 
-pub(super) fn straight_line(block: Node<'_>) -> R<()> {
-    fn branch(node: Node<'_>) -> Option<Span> {
+pub(super) fn check_control_flow(block: Node<'_>, allow_conditionals: bool) -> R<()> {
+    fn unsupported(node: Node<'_>, allow_conditionals: bool) -> Option<Span> {
         match node.kind() {
-            K::IfExpr
-            | K::MatchExpr
+            K::IfExpr | K::Block if !allow_conditionals => Some(node.span()),
+            K::MatchExpr
             | K::LoopExpr
             | K::WhileExpr
             | K::ForExpr
-            | K::Block
             | K::UsingExpr
             | K::UsingStmt => Some(node.span()),
             K::FnItem => None,
-            _ => node.children().filter(|n| !n.is_token()).find_map(branch),
+            _ => node
+                .children()
+                .filter(|n| !n.is_token())
+                .find_map(|child| unsupported(child, allow_conditionals)),
         }
     }
-    if let Some(span) = block.children().filter(|n| !n.is_token()).find_map(branch) {
+    if let Some(span) = block
+        .children()
+        .filter(|n| !n.is_token())
+        .find_map(|node| unsupported(node, allow_conditionals))
+    {
         return Err(ny(
             span,
             "this control flow",
@@ -75,6 +81,71 @@ pub(super) fn argument(mode: Mode, name: String) -> LArg {
 }
 
 impl<'a> Lw<'a> {
+    pub(super) fn check_scope_permissions(&self, entry: &[Param], at: Span) -> R<()> {
+        if let Some(permission) = self
+            .resource_permissions
+            .iter()
+            .find(|permission| permission.mode == Mode::Val && !entry.contains(permission))
+        {
+            return Err(Box::new(
+                Diagnostic::new(
+                    crate::codes::DISCARD_REQUIRED,
+                    format!(
+                        "{} is still owned at the end of this block",
+                        self.permission_name(permission)
+                    ),
+                    at,
+                    "leaving this block would discard an owned permission",
+                )
+                .help("consume the permission here or return it from the function"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn permission_name(&self, permission: &Param) -> String {
+        if permission.name.starts_with("$alive ") {
+            "an unnamed Alive permission".into()
+        } else {
+            format!("`{}`", self.source_name(&permission.name))
+        }
+    }
+
+    /// The active context is the second arm. Only paths reaching the join
+    /// participate, and their live permissions must agree by binding and type.
+    pub(super) fn join_permissions(
+        &mut self,
+        first: Vec<Param>,
+        first_ended: bool,
+        second_ended: bool,
+        at: Span,
+    ) -> R<()> {
+        if first_ended {
+            return Ok(());
+        }
+        if second_ended {
+            self.resource_permissions = first;
+            return Ok(());
+        }
+        if let Some(permission) = first
+            .iter()
+            .find(|p| !self.resource_permissions.contains(p))
+            .or_else(|| {
+                self.resource_permissions
+                    .iter()
+                    .find(|p| !first.contains(p))
+            })
+        {
+            return Err(Box::new(Diagnostic::new(
+                crate::codes::PERMISSION_ON_ONE_PATH,
+                format!("{} is available on only one path", self.permission_name(permission)),
+                at,
+                "the two paths that continue must agree on which permissions they own",
+            ).help("move the permission on both paths, keep it on both paths, or return from the path that moves it")));
+        }
+        Ok(())
+    }
+
     pub(super) fn bind_resource_inputs(&mut self, declaration: Node<'a>) {
         for permission in &self.resource_permissions {
             self.taken.insert(permission.name.clone());

@@ -324,3 +324,13 @@ A singleton lifetime ledger demonstrates why the inequality premise
 matters: two shared aliases of its one live contribution cannot prove
 that joining the contribution with itself is valid. The source and Core
 compiler path for the generic primitive remains open.
+
+### 2026-12-06, owned permissions through conditionals
+
+Runtime functions track owned `Alive` separately on each `if` arm and
+merge only the arms that continue. A conditional in return position
+checks each return against the function's contract. A lexical block may
+use an outer permission or move one into an outer place. It cannot leave
+a newly produced owned permission behind when its binding goes out of
+scope. A short-circuit operand must leave the same live permission
+bindings as the path that skips it.
