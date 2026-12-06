@@ -9,6 +9,6 @@
     "app/main.prvb": "trait Handler {\n    type Needs;\n    fn handle(&mut self, ev: u32) needs(&Needs);\n}\n\nstruct Logger { lines: u32 }\nstruct Latest { last: u32 }\nimpl Handler for Logger { type Needs = (); fn handle(&mut self, ev: u32) { self.lines = self.lines + 1; } }\nimpl Handler for Latest { type Needs = (); fn handle(&mut self, ev: u32) { self.last = ev; } }\n\nfn dispatch(hs: &mut Vec<dyn<S: Handler<Needs = ()>> Box<S>>, ev: u32) {\n    for h in &mut hs { h.handle(ev); }\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   }
 }

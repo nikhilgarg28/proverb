@@ -193,6 +193,11 @@ It knows no lifetime, reference or lending, and no `assert`: those are
 declarations of `std` ([life.rules](10-lifetimes.md), [ops.assert](06-operations.md)),
 checked against their contracts as any function is.
 
+*Proposed revision under RFC 0012, not accepted:* the core has trait value
+types, as an existential type with an introduction and a statement that
+eliminates it by binding a type variable for a block
+([gen.dyn.type](23-trait-values.md)); it has no other trait values.
+
 ## Contexts
 
 r[core.ctx]

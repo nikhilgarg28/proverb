@@ -9,6 +9,6 @@
     "app/main.prvb": "trait Job { fn run(self) -> u32; }\n\nfn finish(j: dyn<S: Job> Box<S>) -> u32 {\n    using b = j.unpack_owned<T>();\n    let t = Box::into_inner(b);\n    t.run()\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   }
 }

@@ -6,10 +6,10 @@
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Handler {\n    type Needs;\n    fn handle(&mut self, ev: u32) needs(&Needs);\n}\n\nstruct Peek<k: Lifetime> { r: Ref<k, u32> }\nimpl<k: Lifetime> Handler for Peek<k> {\n    type Needs = Alive(k);\n    fn handle(&mut self, ev: u32) needs(&Alive(k)) { let seen = *self.r; }\n}\n\nfn keep<k: Lifetime>(p: Peek<k>) -> dyn<S: Handler<Needs = ()>> Box<S> { pack Box::new(p) }\n"
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Handler {\n    type Needs;\n    fn handle(&mut self, ev: u32) needs(&Needs);\n}\n\nstruct Peek<k: Lifetime> { r: Ref<k, u32> }\nimpl<k: Lifetime> Handler for Peek<k> {\n    type Needs = Alive(k);\n    fn handle(&mut self, ev: u32) needs(&Alive(k)) { let seen = *self.r; }\n}\n\nfn keep<k: Lifetime>(p: Peek<k>) -> dyn<S: Handler<Needs = ()>> Box<S> { pack!(Box::new(p)) }\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   },
   "error": {
     "path": "app/main.prvb",

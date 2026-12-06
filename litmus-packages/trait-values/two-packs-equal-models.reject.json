@@ -1,0 +1,18 @@
+{
+  "question": "Is the model of a trait value unknown even when two were packed from values with equal models?",
+  "spec": [
+    "gen.dyn.model"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nstruct Point { x: u32 }\nimpl Show for Point { fn show(&self) -> u32 { self.x } }\n\nfn same() {\n    let a: dyn<S: Show> Box<S> = pack!(Box::new(Point { x: 1 }));\n    let b: dyn<S: Show> Box<S> = pack!(Box::new(Point { x: 1 }));\n    prove!(a === b);\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack!`, `unpack`) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "nothing is known about the model of a trait value"
+  }
+}
