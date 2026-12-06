@@ -209,6 +209,32 @@ impl<'a> Lw<'a> {
                 });
                 continue;
             }
+            if exclusive && slots.is_empty() && body.kind() == K::Block {
+                arms.push(Arm {
+                    variant: name,
+                    binds: vec![],
+                    body: self.projection_body(body, body.span())?,
+                });
+                continue;
+            }
+            let block = exclusive && body.kind() == K::Block;
+            if block {
+                let mut statements = body
+                    .children()
+                    .filter(|n| !n.is_token())
+                    .collect::<Vec<_>>();
+                let tail = statements.pop().ok_or_else(unsupported)?;
+                if tail.kind() != K::ExprStmt || tail.child(K::Semi).is_some() {
+                    return Err(unsupported());
+                }
+                self.open();
+                for stmt in statements {
+                    if !self.statement(stmt)? {
+                        return Err(unsupported());
+                    }
+                }
+                body = first_expr(tail).ok_or_else(unsupported)?;
+            }
             if body.kind() != K::PathExpr {
                 return Err(unsupported());
             }
@@ -223,10 +249,18 @@ impl<'a> Lw<'a> {
                     returned = Some(slot.clone());
                 }
             }
+            let yield_place =
+                Stmt::ReturnPlace(Place::Loc(returned.ok_or_else(unsupported)?), vec![]);
+            let body = if block {
+                self.emit(yield_place);
+                self.close(true)
+            } else {
+                yield_place
+            };
             arms.push(Arm {
                 variant: name,
                 binds: slots,
-                body: Stmt::ReturnPlace(Place::Loc(returned.ok_or_else(unsupported)?), vec![]),
+                body,
             });
         }
         let access = if exclusive {

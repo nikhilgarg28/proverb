@@ -3593,6 +3593,18 @@ impl<'p> Worker<'p> {
                     _ => false,
                 }
             }
+            fn bound_projection(body: &Stmt, bindings: &[String]) -> bool {
+                if payload_return(body, bindings) {
+                    return true;
+                }
+                let Stmt::Block(stmts) = body else {
+                    return false;
+                };
+                let mut code = stmts.iter().rev().filter(|s| !matches!(s, Stmt::Skip));
+                code.next()
+                    .is_some_and(|last| bound_projection(last, bindings))
+                    && code.all(projection_prefix)
+            }
             fn exclusive_projection(body: &Stmt, parent: &str) -> bool {
                 match body {
                     Stmt::CasePlace(
@@ -3602,7 +3614,10 @@ impl<'p> Worker<'p> {
                     ) => {
                         name == parent
                             && arms.iter().all(|arm| {
-                                arm.binds.len() <= 1 && payload_return(&arm.body, &arm.binds)
+                                arm.binds.len() <= 1
+                                    && (bound_projection(&arm.body, &arm.binds)
+                                        || (arm.binds.is_empty()
+                                            && exclusive_projection(&arm.body, parent)))
                             })
                     }
                     Stmt::Block(stmts) => {

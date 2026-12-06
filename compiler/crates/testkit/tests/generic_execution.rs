@@ -2064,3 +2064,10 @@ fn accessor_exposes_the_value_inserted_before_yield() {
         "../../elab/tests/accessor-inserted-value.prvb"
     ));
 }
+
+#[test]
+fn conditional_accessor_retains_or_inserts_the_payload() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/accessor-conditional-initialization.prvb"
+    ));
+}

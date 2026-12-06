@@ -1108,3 +1108,14 @@ constructor equation. The caller uses the public equation before writing
 through the view; omitting the equation or asking for a different value
 rejects. The get_or_insert client still requires conditional initialization
 and a yield guarantee that distinguishes the two possible entry tags.
+
+The get_or_insert-shaped accessor now checks its published match-shaped
+yield and final-parent equations. On Full it discards the incoming value
+using the declared Discard evidence and yields the original field. On Empty
+it initializes the parent, inspects the new tag and yields the inserted
+field. Clients prove the correct initial field in both cases, replace it
+and read the restored parents. Both checkers enforce that a returning
+projection comes from the same mutable parent. Claiming the incoming value
+on Full or discarding an unconstrained linear payload rejects. A caller can also reuse a restored parent by
+rewriting its model using the previous function’s public release guarantee.
+Automatic search missed the second yield equation without that rewrite.

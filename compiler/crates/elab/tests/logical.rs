@@ -6350,3 +6350,20 @@ fn inserted_value_proof_depends_on_the_stored_field_and_public_contract() {
         assert!(diagnostics.contains("P0312"), "{diagnostics}");
     }
 }
+
+#[test]
+fn conditional_accessor_checks_both_entry_tags_and_discard_evidence() {
+    let source = include_str!("accessor-conditional-initialization.prvb");
+    for (changed, code) in [
+        (source.replace("out === v", "out === next"), "P0312"),
+        (
+            source
+                .replace("Slot<T> { Empty", "Slot<T: ?Discard> { Empty")
+                .replace("get_or_put<T>", "get_or_put<T: ?Discard>"),
+            "P0320",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&changed);
+        assert!(diagnostics.contains(code), "{diagnostics}");
+    }
+}

@@ -1462,25 +1462,31 @@ private def directProjection : Stmt → Bool
     directProjection yes && directProjection no
   | _ => false
 
-/-- Every returning arm transfers the only field of its selected variant.
-A replacement of that field with any whole value of the same type therefore
-restores the parent. The ordinary case and return checks verify the origin,
-field arity and type. -/
-private def unaryProjectionArms : Arms → Bool
-  | .nil => true
-  | .cons _ names body rest =>
-    names.length ≤ 1 && payloadReturn names body && unaryProjectionArms rest
-
 private def projectionPrefix : Stmt → Bool
   | .skip | .var .. | .drop .. | .end_ .. | .assign .. => true
   | .seq a b => projectionPrefix a && projectionPrefix b
   | _ => false
 
-private def exclusiveProjection (parent : String) : Stmt → Bool
-  | .casePlace .mut (.loc p) arms => p == parent && unaryProjectionArms arms
-  | .seq s .skip => exclusiveProjection parent s
-  | .seq a b => projectionPrefix a && exclusiveProjection parent b
-  | _ => false
+private def boundProjection (names : List String) : Stmt → Bool
+  | .seq a .skip => boundProjection names a
+  | .seq a b => payloadReturn names (.seq a b) || (projectionPrefix a && boundProjection names b)
+  | body => payloadReturn names body
+
+mutual
+  private def exclusiveProjection (parent : String) : Stmt → Bool
+    | .casePlace .mut (.loc p) arms => p == parent && unaryProjectionArms parent arms
+    | .seq s .skip => exclusiveProjection parent s
+    | .seq a b => projectionPrefix a && exclusiveProjection parent b
+    | _ => false
+
+  /-- Without a bound payload the arm retains the whole parent. It may
+  replace the parent and obtain the return place by dispatching again. -/
+  private def unaryProjectionArms (parent : String) : Arms → Bool
+    | .nil => true
+    | .cons _ names body rest =>
+      names.length ≤ 1 && (boundProjection names body ||
+        (names.isEmpty && exclusiveProjection parent body)) && unaryProjectionArms parent rest
+end
 
 /-- A function definition (core.syntax.functions). -/
 def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) : Chk Unit := do
