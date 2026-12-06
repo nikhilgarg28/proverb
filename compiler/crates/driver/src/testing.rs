@@ -879,15 +879,21 @@ fn build(
         artifacts.compile("test-launcher", &launcher, scratch, timings)?
     }];
     if options.backend == Backend::Cranelift {
-        objects.extend(cranelift_objects(
-            &prepared,
-            &native,
-            None,
-            loaded,
-            scratch,
-            options.verify_incremental,
-            timings,
-        )?);
+        objects.extend(
+            cranelift_objects(
+                &prepared,
+                &native,
+                None,
+                loaded,
+                scratch,
+                crate::build::NativeReplay {
+                    verify: options.verify_incremental,
+                    keep_emitted: false,
+                },
+                timings,
+            )?
+            .paths,
+        );
         let entries: Vec<_> = tests
             .iter()
             .map(|&id| loaded.tests[id].bridge.as_str())
@@ -937,7 +943,10 @@ fn build(
         let executable = scratch.path.join("test-native");
         if crate::build::try_dev_link(
             Some("pv_test_start"),
-            objects.iter().cloned(),
+            crate::build::LinkInputs {
+                paths: &objects,
+                emitted: None,
+            },
             &executable,
             &executable,
             loaded.cache.as_ref(),

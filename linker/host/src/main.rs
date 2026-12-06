@@ -1,6 +1,7 @@
 //! Linux x86-64 static PIE linking and verified module reuse.
 mod audit;
 mod cache;
+mod delta;
 mod placement;
 mod publish;
 mod stubs;
@@ -556,6 +557,8 @@ impl Error for Unsupported {}
 fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let mut compiler_main = false;
+    let mut content_addressed = false;
+    let mut delta_input = false;
     let mut cache_dir = None;
     let mut previous = None;
     let mut stats = false;
@@ -580,6 +583,8 @@ fn run() -> Result<()> {
             }
             Some("--audit") => audit_image = true,
             Some("--stats") => stats = true,
+            Some("--object-delta-v1") => delta_input = true,
+            Some("--content-addressed") => content_addressed = true,
             Some("--proverb-main") => compiler_main = true,
             Some("-o") => output = Some(PathBuf::from(args.next().ok_or("missing output path")?)),
             Some("--entry") => {
@@ -597,36 +602,98 @@ fn run() -> Result<()> {
     if paths.is_empty() {
         return Err("provide at least one object".into());
     }
-    let mut inputs = paths
-        .iter()
-        .map(fs::read)
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    if compiler_main {
-        if entry != "_start" || fallback.is_some() {
-            return Err(
-                "driver startup requires _start and delegates fallback to the driver".into(),
-            );
-        }
-        inputs.insert(
-            0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/start.o")).to_vec(),
-        );
+    if compiler_main && (entry != "_start" || fallback.is_some()) {
+        return Err("driver startup requires _start and delegates fallback to the driver".into());
     }
+    let startup =
+        compiler_main.then_some(include_bytes!(concat!(env!("OUT_DIR"), "/start.o")).as_slice());
     let cache = cache_dir.as_deref().and_then(cache::Cache::open);
-    let digests: Option<Vec<_>> = cache
-        .as_ref()
-        .map(|_| inputs.iter().map(|input| blake3::hash(input)).collect());
-    let cached = cache.as_ref().zip(digests.as_deref());
+    let expected = if content_addressed {
+        let mut ids = Vec::with_capacity(paths.len() + usize::from(compiler_main));
+        ids.extend(startup.map(blake3::hash));
+        for path in &paths {
+            if path.extension().is_none_or(|ext| ext != "o") {
+                return Err("expected a digest-named object".into());
+            }
+            ids.push(blake3::Hash::from_hex(
+                path.file_stem()
+                    .and_then(|s| s.to_str())
+                    .ok_or("invalid object digest")?,
+            )?);
+        }
+        Some(ids)
+    } else {
+        None
+    };
+    let base = previous.as_ref().and_then(|path| fs::read(path).ok());
+    let mut changed = if delta_input {
+        if !content_addressed || check_image.is_some() {
+            return Err("object deltas require content-addressed build inputs".into());
+        }
+        let ids = &expected.as_ref().unwrap()[usize::from(compiler_main)..];
+        let delta = delta::read(base.as_deref(), ids);
+        if stats {
+            match &delta {
+                Some(objects) => eprintln!("accepted object delta: {} supplied", objects.len()),
+                None => eprintln!("ignored stale or invalid object delta"),
+            }
+        }
+        delta.unwrap_or_default()
+    } else {
+        Default::default()
+    };
+    let mut load_inputs = || -> Result<_> {
+        let mut inputs = Vec::with_capacity(paths.len() + usize::from(compiler_main));
+        let mut digests = (cache.is_some() || content_addressed).then(Vec::new);
+        if let Some(bytes) = startup {
+            inputs.push(bytes.to_vec());
+            if let Some(ids) = &mut digests {
+                ids.push(blake3::hash(bytes));
+            }
+        }
+        for (index, path) in paths.iter().enumerate() {
+            let wanted = expected
+                .as_ref()
+                .map(|ids| ids[index + usize::from(compiler_main)]);
+            if let Some(bytes) = changed.remove(&index) {
+                // The frame reader checked the digest before returning it.
+                digests
+                    .as_mut()
+                    .expect("delta requires digests")
+                    .push(wanted.unwrap());
+                inputs.push(bytes);
+            } else {
+                let object = fs::read(path)?;
+                if let Some(ids) = &mut digests {
+                    let digest = blake3::hash(&object);
+                    if wanted.is_some_and(|value| value != digest) {
+                        return Err("object bytes disagree with requested digest".into());
+                    }
+                    ids.push(digest);
+                }
+                inputs.push(object);
+            }
+        }
+        Ok((inputs, digests))
+    };
     if let Some(path) = check_image {
         if output.is_some() || fallback.is_some() {
             return Err("--check-image takes no output or fallback".into());
         }
+        let (inputs, digests) = load_inputs()?;
         let candidate = fs::read(path)?;
         let plan = cache
             .as_ref()
             .map(|c| Generation::load(c.directory(), &candidate))
             .unwrap_or_default();
-        link(&inputs, &entry, cached, true, Some(&candidate), &plan)?;
+        link(
+            &inputs,
+            &entry,
+            cache.as_ref().zip(digests.as_deref()),
+            true,
+            Some(&candidate),
+            &plan,
+        )?;
         return Ok(());
     }
     let out =
@@ -643,20 +710,41 @@ fn run() -> Result<()> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    let base = previous.as_ref().and_then(|path| fs::read(path).ok());
-    let receipt = cached.map(|(cache, digests)| (cache, cache.image_key(&entry, digests)));
-    if !audit_image
-        && let Some((cache, key)) = &receipt
-        && let Some(bytes) = &base
-        && cache.matches_image(key, bytes)
-    {
-        let publication = publish::write_image(tmp.as_file_mut(), previous.as_deref(), bytes)?;
-        if stats {
-            eprintln!("reused audited executable");
-            report_publication(&publication, bytes.len());
+    // Digest-addressed invocation defines the requested object contents. An
+    // audited base can satisfy that request before opening any backing files.
+    let reuse_image = |ids: &[blake3::Hash]| {
+        cache
+            .as_ref()
+            .zip(base.as_ref())
+            .is_some_and(|(c, bytes)| c.matches_image(&c.image_key(&entry, ids), bytes))
+    };
+    let mut loaded = None;
+    if !audit_image && cache.is_some() && base.is_some() {
+        let ids = if let Some(ids) = &expected {
+            ids
+        } else {
+            let (_, digests) = loaded.insert(load_inputs()?);
+            digests.as_ref().expect("opened cache has object digests")
+        };
+        if reuse_image(ids) {
+            let bytes = base.as_deref().expect("verified previous generation");
+            let publication = publish::write_image(tmp.as_file_mut(), previous.as_deref(), bytes)?;
+            if stats {
+                eprintln!("reused audited executable");
+                if content_addressed {
+                    eprintln!("object inputs read: 0");
+                }
+                report_publication(&publication, bytes.len());
+            }
+            return commit_output(tmp, &out);
         }
-        return commit_output(tmp, &out);
     }
+    let (inputs, digests) = match loaded {
+        Some(loaded) => loaded,
+        None => load_inputs()?,
+    };
+    let cached = cache.as_ref().zip(digests.as_deref());
+    let receipt = cached.map(|(cache, digests)| (cache, cache.image_key(&entry, digests)));
     let plan = cache
         .as_ref()
         .zip(base.as_ref())

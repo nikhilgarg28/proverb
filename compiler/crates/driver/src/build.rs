@@ -30,11 +30,59 @@ pub(crate) fn backend_error(message: String) -> Failure {
         )
     }
 }
+pub(crate) struct LinkInputs<'a> {
+    pub paths: &'a [PathBuf],
+    pub emitted: Option<&'a BTreeMap<PathBuf, Vec<u8>>>,
+}
+
+impl LinkInputs<'_> {
+    fn execute(
+        &self,
+        command: &mut Command,
+        generation: Option<blake3::Hash>,
+    ) -> std::io::Result<std::process::Output> {
+        use std::{io::Write, process::Stdio};
+        let Some((base, emitted)) = generation.zip(self.emitted) else {
+            return command.args(self.paths).output();
+        };
+        let mut child = command
+            .arg("--object-delta-v1")
+            .args(self.paths)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut input = child.stdin.take().expect("piped linker input");
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(move || -> std::io::Result<()> {
+                input.write_all(base.as_bytes())?;
+                for (i, path) in self.paths.iter().enumerate() {
+                    if let Some(bytes) = emitted.get(path) {
+                        input.write_all(&(i as u64).to_le_bytes())?;
+                        input.write_all(&(bytes.len() as u64).to_le_bytes())?;
+                        input.write_all(bytes)?;
+                    }
+                }
+                Ok(())
+            });
+            let run = child.wait_with_output();
+            // A linker that rejected the optional stream can finish using
+            // the original objects or report its own unsupported-input error.
+            if let Err(e) = writer.join().expect("linker input writer")
+                && e.kind() != std::io::ErrorKind::BrokenPipe
+            {
+                return Err(e);
+            }
+            run
+        })
+    }
+}
+
 // The optional standalone linker reports unsupported inputs with status 2.
 // Keep the normal host command and original objects for the fallback path.
 pub(crate) fn try_dev_link(
     entry: Option<&str>,
-    objects: impl Iterator<Item = PathBuf>,
+    inputs: LinkInputs<'_>,
     output: &Path,
     previous: &Path,
     cache: Option<&crate::cache::TargetCache>,
@@ -43,6 +91,10 @@ pub(crate) fn try_dev_link(
 ) -> Result<bool> {
     let program = std::env::var_os("PROVERB_LINK").unwrap_or_else(|| "proverb-link".into());
     let mut command = Command::new(&program);
+    let addressed = cache.is_some_and(|c| inputs.paths.iter().all(|p| c.is_module_blob(p)));
+    if addressed {
+        command.arg("--content-addressed");
+    }
     if audit {
         command.arg("--audit");
     }
@@ -55,13 +107,22 @@ pub(crate) fn try_dev_link(
         command.arg("--proverb-main");
     }
     let started = std::time::Instant::now();
-    let result = command
+    command
         .arg("--previous")
         .arg(previous)
         .arg("-o")
-        .arg(output)
-        .args(objects)
-        .output();
+        .arg(output);
+    let generation = if addressed && inputs.emitted.is_some_and(|e| !e.is_empty()) {
+        fs::File::open(previous).ok().and_then(|file| {
+            blake3::Hasher::new()
+                .update_reader(file)
+                .ok()
+                .map(|h| h.finalize())
+        })
+    } else {
+        None
+    };
+    let result = inputs.execute(&mut command, generation);
     let elapsed = started.elapsed().as_secs_f64() * 1000.0;
     let fallback = match result {
         Ok(run) if run.status.success() => None,
@@ -92,6 +153,7 @@ pub(crate) fn try_dev_link(
         .stages
         .push(serde_json::json!({"stage": stage, "ms": elapsed,
         "linker": if fallback.is_some() { "system" } else { "proverb" },
+        "delta_objects_sent": generation.and_then(|_| inputs.emitted.map(|e| e.len())).unwrap_or(0),
         "fallback_reason": fallback}));
     Ok(fallback.is_none())
 }
@@ -358,6 +420,7 @@ fn build(
             };
             let pinned_exe = toolchain.is_some() && options.emit == Emit::Exe;
             let mut extra_objects = Vec::new();
+            let mut emitted = BTreeMap::new();
             let object = match options.backend {
                 Backend::C => {
                     let source = timings
@@ -443,10 +506,17 @@ fn build(
                             entry,
                             loaded,
                             &scratch,
-                            options.verify_incremental,
+                            NativeReplay {
+                                verify: options.verify_incremental,
+                                keep_emitted: options.auto_dev_linker
+                                    && !options.release
+                                    && !pinned_exe
+                                    && output.is_file(),
+                            },
                             timings,
                         )?;
-                        let mut objects = objects.into_iter();
+                        emitted = objects.emitted;
+                        let mut objects = objects.paths.into_iter();
                         let first = objects.next().expect("executable has an entry object");
                         extra_objects.extend(objects);
                         first
@@ -471,7 +541,10 @@ fn build(
                     && !options.release
                     && try_dev_link(
                         None,
-                        objects.iter().cloned(),
+                        LinkInputs {
+                            paths: &objects,
+                            emitted: Some(&emitted),
+                        },
                         &exe,
                         &output,
                         loaded.cache.as_ref(),
@@ -591,15 +664,25 @@ pub(crate) fn cranelift(
     Ok(result.object)
 }
 
+pub(crate) struct NativeReplay {
+    pub verify: bool,
+    pub keep_emitted: bool,
+}
+
+pub(crate) struct NativeObjects {
+    pub paths: Vec<PathBuf>,
+    emitted: BTreeMap<PathBuf, Vec<u8>>,
+}
+
 pub(crate) fn cranelift_objects(
     prepared: &proverb_codegen::Prepared<'_>,
     native: &proverb_backend_cranelift::NativeOptions,
     entry: Option<proverb_codegen::Entry<'_>>,
     loaded: &Loaded,
     scratch: &Scratch,
-    verify: bool,
+    replay: NativeReplay,
     timings: &mut Timings,
-) -> Result<Vec<PathBuf>> {
+) -> Result<NativeObjects> {
     use crate::cache::{NativeStencils, encode};
     let program = prepared.program();
     let by_name: BTreeMap<_, _> = loaded
@@ -704,12 +787,12 @@ pub(crate) fn cranelift_objects(
         if let Some(path) = cache
             .and_then(|cache| timings.lookup("native-object-cache-read", || cache.read_module(key)))
         {
-            if verify {
+            if replay.verify {
                 timings.measure("verify-incremental-object", || {
                     check_object(&fs::read(&path).map_err(|e| Failure::io(&path, e))?)
                 })?;
             }
-            return Ok((path, true, 0, 0, timings));
+            return Ok((path, true, 0, 0, timings, None));
         }
         let stencils = cache.map(|cache| NativeStencils { cache, module });
         let output = proverb_backend_cranelift::emit_part(
@@ -726,7 +809,7 @@ pub(crate) fn cranelift_objects(
         timings.work("native-lower-work", output.lower_work_ms);
         timings.work("native-compile-work", output.compile_work_ms);
         timings.add("native-object", output.object_ms);
-        if verify && output.reused_functions != 0 {
+        if replay.verify && output.reused_functions != 0 {
             timings.measure("verify-incremental-object", || check_object(&output.object))?;
         }
         let cached = cache.and_then(|cache| {
@@ -736,7 +819,7 @@ pub(crate) fn cranelift_objects(
         });
         let path = match cached {
             Some(path) => path,
-            None => scratch.write(&format!("module-{module}.o"), output.object)?,
+            None => scratch.write(&format!("module-{module}.o"), &output.object)?,
         };
         Ok((
             path,
@@ -744,17 +827,22 @@ pub(crate) fn cranelift_objects(
             output.reused_functions,
             output.compiled_functions,
             timings,
+            replay.keep_emitted.then_some(output.object),
         ))
     };
     let results: Vec<_> = timings.measure("native-modules", || {
         pool.install(|| groups.into_par_iter().map(emit).collect())
     });
     let mut files = Vec::with_capacity(results.len());
+    let mut emitted = BTreeMap::new();
     let mut reused = 0;
     let mut reused_functions = 0;
     let mut compiled_functions = 0;
     for result in results {
-        let (path, hit, functions_hit, functions_built, module) = result?;
+        let (path, hit, functions_hit, functions_built, module, bytes) = result?;
+        if let Some(bytes) = bytes {
+            emitted.insert(path.clone(), bytes);
+        }
         files.push(path);
         reused += usize::from(hit);
         reused_functions += functions_hit;
@@ -774,7 +862,10 @@ pub(crate) fn cranelift_objects(
     if let Some(cache) = &loaded.cache {
         cache.publish_source_artifacts();
     }
-    Ok(files)
+    Ok(NativeObjects {
+        paths: files,
+        emitted,
+    })
 }
 
 fn save_report(report: &serde_json::Value, path: &Path) -> Result<()> {

@@ -233,6 +233,15 @@ impl TargetCache {
             .join(format!("{}.o", digest.to_hex()))
     }
 
+    /// Only this store's verified or freshly emitted module paths carry an
+    /// object-content identity. Scratch outputs and hosted launchers do not.
+    pub fn is_module_blob(&self, path: &Path) -> bool {
+        path.file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| blake3::Hash::from_hex(s).ok())
+            .is_some_and(|digest| path == self.raw_module(&digest))
+    }
+
     pub fn read_module(&self, key: blake3::Hash) -> Option<PathBuf> {
         let receipt = self
             .directory

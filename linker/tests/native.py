@@ -301,6 +301,30 @@ def compiler_import_index(compiler, linker, work):
     common = [linker, "--proverb-main", "--audit", "--cache-dir", root / "cache"]
     base = root / "base"
     run(*common, "-o", base, *objects)
+    # A request by digest can run a previously audited image with a backing
+    # blob offline. A stale generation must fetch and validate the inputs.
+    replay = root / "replay"
+    by_digest = [linker, "--proverb-main", "--content-addressed", "--cache-dir", root / "cache",
+                 "--stats", "--previous", base, "-o", replay, *objects]
+    offline = objects[0].with_suffix(".offline")
+    objects[0].rename(offline)
+    try:
+        result = run(*by_digest, capture_output=True)
+        assert b"object inputs read: 0" in result.stderr
+        assert replay.read_bytes() == base.read_bytes()
+        assert subprocess.run([replay]).returncode == 23
+        stale = root / "stale"
+        stale.write_bytes(b"invalid generation")
+        with_stale = [stale if arg == base else arg for arg in by_digest]
+        assert subprocess.run(with_stale, capture_output=True).returncode
+        objects[0].write_bytes(b"stale object bytes")
+        rejected = subprocess.run(with_stale, capture_output=True)
+        assert rejected.returncode and b"disagree with requested digest" in rejected.stderr
+        assert replay.read_bytes() == base.read_bytes()
+    finally:
+        offline.replace(objects[0])
+    run(*with_stale, capture_output=True)
+    assert replay.read_bytes() == base.read_bytes()
     images = []
     for i, inputs in enumerate([objects, stripped]):
         out = root / f"image-{i}"
@@ -327,6 +351,39 @@ def compiler_import_index(compiler, linker, work):
                             capture_output=True)
     assert result.returncode and b"canonical reference lacks a stub" in result.stderr, result.stderr
     assert base.read_bytes() == images[0]
+
+    generation = next((root / "cache").glob("placement-v4-*")).name.removeprefix("placement-v4-")
+    (root / "src/sibling.prvb").write_text("pub fn value() -> u32 { 29u32 }")
+    metrics = root / "timings"
+    destination = root / "driver-image"
+    destination.write_bytes(base.read_bytes())
+    run(compiler, "build", "--dev-linker", "auto", "--verify-incremental", "--manifest-path", manifest,
+        "--timings-json", metrics, "-o", destination, env=dict(os.environ, PROVERB_LINK=linker))
+    event = next(s for s in json.loads(metrics.read_text())["stages"] if s["stage"] == "dev-link")
+    assert event["linker"] == "proverb" and event["delta_objects_sent"] == 1, event
+    assert subprocess.run([destination]).returncode == 29
+    new_objects = set(root.glob("target/proverb-cache/v1/*/module-objects/*.o")) - set(objects)
+    changed, = new_objects
+    current = [changed if obj == provider else obj for obj in objects]
+    reference = root / "from-objects"
+    run(*common, "--previous", base, "-o", reference, *current)
+    assert subprocess.run([reference]).returncode == 29
+    delta = [*common, "--content-addressed", "--object-delta-v1", "--previous", base, "--stats",
+             "-o", replay, *current]
+    body = changed.read_bytes()
+    stream = bytes.fromhex(generation) + struct.pack("<QQ", current.index(changed), len(body)) + body
+    offline = changed.with_suffix(".offline")
+    changed.rename(offline)
+    try:
+        transferred = run(*delta, input=stream, capture_output=True)
+        assert b"accepted object delta: 1 supplied" in transferred.stderr, transferred.stderr
+        assert replay.read_bytes() == reference.read_bytes()
+    finally:
+        offline.replace(changed)
+    for invalid in (bytes(32) + stream[32:], stream[:-1], stream + stream[32:]):
+        recovered = run(*delta, input=invalid, capture_output=True)
+        assert b"ignored stale or invalid object delta" in recovered.stderr
+        assert replay.read_bytes() == reference.read_bytes()
 
 
 def insert_compiler_module(compiler, linker, work):
