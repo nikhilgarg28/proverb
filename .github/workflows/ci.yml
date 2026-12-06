@@ -98,6 +98,11 @@ jobs:
         run: |
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Check linker placement proofs and regenerate the decoder oracle
+        working-directory: lean
+        run: |
+          lean --run ../linker/model/Placement.lean > "$RUNNER_TEMP/extent-pairs.txt"
+          diff ../linker/model/extent-pairs.txt "$RUNNER_TEMP/extent-pairs.txt"
       - name: The model's litmus and random programs
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: lake build litmus && ./.lake/build/bin/litmus

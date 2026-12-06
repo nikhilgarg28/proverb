@@ -89,3 +89,11 @@ pub extern fn proverb_link_small_class(bytes: u32) -> u32 {
     while capacity < bytes { capacity = capacity + capacity; }
     capacity
 }
+
+// Both endpoints have already passed the host's checked arithmetic. This
+// decision is also used by the extent decoder when restoring an ELF layout.
+pub extern fn proverb_link_extent_fits(cursor: u32, start: u32, end: u32, limit: u32)
+    -> bool
+{
+    cursor <= start && start < end && end <= limit
+}

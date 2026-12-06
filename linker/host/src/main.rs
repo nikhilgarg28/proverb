@@ -19,6 +19,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const PAGE: usize = 4096;
 
 unsafe extern "C" {
+    fn proverb_link_extent_fits(cursor: u32, start: u32, end: u32, limit: u32) -> bool;
     fn proverb_link_small_class(bytes: u32) -> u32;
     fn proverb_link_check_pc32(
         sh: u32,

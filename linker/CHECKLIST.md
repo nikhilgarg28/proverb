@@ -24,6 +24,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] W10 extension: measure undo, branches, renames and moves alongside store size and recomputation counts in the benchmark history.
 - [ ] W4/W5: derive downstream revisions without rebuilding, decode on demand, use per-module binary archives, and erase and prepare per item. Measure the 1.25× single-body/no-edit target.
 - [x] W6: expose codegen verification, retain it in CI, differential tests and release, and qualify the development default. Retain runtime IR verification until per-item erasure has qualified.
+- [x] Prove sorted-extent bounds and pairwise disjointness, equal-width slot alignment, empty-page reclassification and bounded byte-patch framing in Lean. Compare the native snapshot reader and compiled Proverb predicate against 400 model cases.
 - [ ] ELF storage: prove disjoint ownership, reclassification, alignment, bounded plan framing and safe reconstruction of permissions from serialized state. Mutate stale slots and overlapping placements.
 - [x] Force code and data moves with 24 independent referrers and validate receipt counts and execution.
 - [x] Preserve unchanged module virtual extents on growth, reuse holes, reject corrupt placement and independently audit earlier stub generations after the set of canonical symbols changes.

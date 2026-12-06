@@ -110,7 +110,6 @@ pub fn load(dir: &Path, generation: &blake3::Hash) -> Option<Plan> {
         let capacity = usize::try_from(word(16)).ok()?;
         let end = start.checked_add(capacity)?;
         if !(4..=6).contains(&flags)
-            || capacity == 0
             || end > ARENA
             || plan
                 .insert((flags, module), Extent { start, capacity })
@@ -121,11 +120,19 @@ pub fn load(dir: &Path, generation: &blake3::Hash) -> Option<Plan> {
         ranges.push((flags, start, end));
     }
     ranges.sort_unstable();
-    if ranges
-        .windows(2)
-        .any(|w| w[0].0 == w[1].0 && w[0].2 > w[1].1)
-    {
-        return None;
+    let mut last = None;
+    for (flags, start, end) in ranges {
+        let cursor = last
+            .filter(|&(prior, _)| prior == flags)
+            .map_or(0, |(_, end)| end);
+        // The arena bound above covers start and end since capacity is unsigned.
+        // The Proverb kernel accepts scalar words and accesses no host memory.
+        if !unsafe {
+            crate::proverb_link_extent_fits(cursor, start as u32, end as u32, ARENA as u32)
+        } {
+            return None;
+        }
+        last = Some((flags, end as u32));
     }
     Some(plan)
 }
@@ -192,6 +199,42 @@ mod tests {
         save(dir.path(), image, &plan).unwrap();
         assert!(load(dir.path(), image).is_none());
         assert!(load(dir.path(), &blake3::hash(b"other generation")).is_none());
+    }
+
+    #[test]
+    fn decoder_agrees_with_lean_on_extent_pairs() {
+        let expected = include_str!("../../model/extent-pairs.txt").trim();
+        let dir = tempfile::tempdir().unwrap();
+        let generation = blake3::hash(b"pair oracle");
+        let mut results = String::new();
+        for a in [0, 1, 15, 16, ARENA - 1] {
+            for n in [0, 1, 2, 16] {
+                for b in [0, 1, 15, 16, ARENA - 1] {
+                    for m in [0, 1, 2, 16] {
+                        let plan = Plan::from([
+                            (
+                                (5, [0; 32]),
+                                Extent {
+                                    start: a,
+                                    capacity: n,
+                                },
+                            ),
+                            (
+                                (5, [1; 32]),
+                                Extent {
+                                    start: b,
+                                    capacity: m,
+                                },
+                            ),
+                        ]);
+                        save(dir.path(), &generation, &plan).unwrap();
+                        let accepted = load(dir.path(), &generation).is_some();
+                        results.push(if accepted { '1' } else { '0' });
+                    }
+                }
+            }
+        }
+        assert_eq!(results, expected);
     }
 
     #[test]
