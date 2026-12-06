@@ -641,303 +641,325 @@ impl Derivation<'_> {
         mut trace: Option<&mut plan::Trace>,
         mut edit: Option<Box<record_edit::OpenRecord>>,
     ) -> Result<Term> {
-        let Some((statement, rest)) = code.split_first() else {
-            return Err("typed postcondition: the body does not return a value".into());
-        };
-        edit = edit.filter(|record| record.continues(statement));
-        if TRACE {
-            trace.as_mut().expect("trace enabled").point(
-                locals,
+        // Only proof binders and branches need to keep a continuation on the
+        // Rust stack. Walk ordinary statements and lexical blocks in place.
+        let mut pending = std::borrow::Cow::Borrowed(code);
+        let mut position = 0;
+        loop {
+            let Some((statement, rest)) = pending[position..].split_first() else {
+                return Err("typed postcondition: the body does not return a value".into());
+            };
+            position += 1;
+            edit = edit.filter(|record| record.continues(statement));
+            if TRACE {
+                trace.as_mut().expect("trace enabled").point(
+                    locals,
+                    statement,
+                    &self.models,
+                    &self.evidence,
+                    inputs,
+                    edit.as_ref().map(|r| r.parent.as_str()),
+                )?;
+            }
+            let boolean_case = edit.is_some()
+                && matches!(statement, Stmt::CaseE(test, _) if self.operand_type(locals, test) == Ok(Ty::Bool));
+            if !matches!(
                 statement,
-                &self.models,
-                &self.evidence,
-                inputs,
-                edit.as_ref().map(|r| r.parent.as_str()),
-            )?;
-        }
-        let boolean_case = edit.is_some()
-            && matches!(statement, Stmt::CaseE(test, _) if self.operand_type(locals, test) == Ok(Ty::Bool));
-        if !matches!(
-            statement,
-            Stmt::Block(_) | Stmt::Ite(..) | Stmt::Assign(Place::Loc(_), crate::RVal::Prim(..))
-        ) && !boolean_case
-        {
-            if let Some(record) = edit {
-                let next = record.step(self, locals, statement)?;
-                return self.body_with_edit::<TRACE>(locals, inputs, rest, trace, next);
+                Stmt::Block(_) | Stmt::Ite(..) | Stmt::Assign(Place::Loc(_), crate::RVal::Prim(..))
+            ) && !boolean_case
+            {
+                if let Some(record) = edit.take() {
+                    edit = record.step(self, locals, statement)?;
+                    continue;
+                }
+                if let Stmt::Unpack(name) | Stmt::Destruct(name) = statement {
+                    let record = record_edit::OpenRecord::begin(
+                        self,
+                        locals,
+                        name,
+                        matches!(statement, Stmt::Destruct(_)),
+                    )?;
+                    edit = Some(record);
+                    continue;
+                }
             }
-            if let Stmt::Unpack(name) | Stmt::Destruct(name) = statement {
-                let record = record_edit::OpenRecord::begin(
-                    self,
-                    locals,
-                    name,
-                    matches!(statement, Stmt::Destruct(_)),
-                )?;
-                return self.body_with_edit::<TRACE>(locals, inputs, rest, trace, Some(record));
-            }
-        }
-        match statement {
-            Stmt::Skip => {}
-            Stmt::Block(statements) => {
-                if TRACE {
-                    trace
-                        .as_mut()
-                        .expect("trace enabled")
-                        .block(statements.len())?;
+            match statement {
+                Stmt::Skip => {}
+                Stmt::Block(statements) => {
+                    if TRACE {
+                        trace
+                            .as_mut()
+                            .expect("trace enabled")
+                            .block(statements.len())?;
+                    }
+                    let mut code = statements.iter().collect::<Vec<_>>();
+                    code.extend_from_slice(rest);
+                    pending = std::borrow::Cow::Owned(code);
+                    position = 0;
+                    continue;
                 }
-                let mut code = statements.iter().collect::<Vec<_>>();
-                code.extend_from_slice(rest);
-                return self.body_with_edit::<TRACE>(locals, inputs, &code, trace, edit);
-            }
-            Stmt::Var(name, ty) => {
-                self.declarations.model(&self.models, ty)?;
-                if locals.contains_key(name) {
-                    return Err(format!("typed postcondition: duplicate local {name}"));
+                Stmt::Var(name, ty) => {
+                    self.declarations.model(&self.models, ty)?;
+                    if locals.contains_key(name) {
+                        return Err(format!("typed postcondition: duplicate local {name}"));
+                    }
+                    locals.insert(
+                        name.clone(),
+                        Local {
+                            origin: LocalOrigin::Binding,
+                            ty: ty.clone(),
+                            value: None,
+                        },
+                    );
                 }
-                locals.insert(
-                    name.clone(),
-                    Local {
-                        origin: LocalOrigin::Binding,
-                        ty: ty.clone(),
-                        value: None,
-                    },
-                );
-            }
-            Stmt::Assign(Place::Loc(name), crate::RVal::Use(operand)) => {
-                if !locals.contains_key(name) {
-                    return Err(format!("typed postcondition: undeclared local {name}"));
+                Stmt::Assign(Place::Loc(name), crate::RVal::Use(operand)) => {
+                    if !locals.contains_key(name) {
+                        return Err(format!("typed postcondition: undeclared local {name}"));
+                    }
+                    let value = self.value(locals, operand)?;
+                    locals.get_mut(name).unwrap().value = Some(value);
                 }
-                let value = self.value(locals, operand)?;
-                locals.get_mut(name).unwrap().value = Some(value);
-            }
-            Stmt::Assign(Place::Loc(name), crate::RVal::Construct(ty, fields)) => {
-                if !locals.contains_key(name) {
-                    return Err("typed postcondition: undeclared constructor destination".into());
+                Stmt::Assign(Place::Loc(name), crate::RVal::Construct(ty, fields)) => {
+                    if !locals.contains_key(name) {
+                        return Err(
+                            "typed postcondition: undeclared constructor destination".into()
+                        );
+                    }
+                    let value = self.construct(locals, ty, fields)?;
+                    locals.get_mut(name).unwrap().value = Some(value);
                 }
-                let value = self.construct(locals, ty, fields)?;
-                locals.get_mut(name).unwrap().value = Some(value);
-            }
-            Stmt::Assign(Place::Loc(name), crate::RVal::Struct(ty, fields)) => {
-                if !locals.contains_key(name) {
-                    return Err("typed postcondition: undeclared constructor destination".into());
+                Stmt::Assign(Place::Loc(name), crate::RVal::Struct(ty, fields)) => {
+                    if !locals.contains_key(name) {
+                        return Err(
+                            "typed postcondition: undeclared constructor destination".into()
+                        );
+                    }
+                    let value = self.construct(locals, &Ty::Named(ty.clone()), fields)?;
+                    locals.get_mut(name).unwrap().value = Some(value);
                 }
-                let value = self.construct(locals, &Ty::Named(ty.clone()), fields)?;
-                locals.get_mut(name).unwrap().value = Some(value);
-            }
-            Stmt::Assign(Place::Loc(name), crate::RVal::Variant(ty, tag, arguments)) => {
-                if !locals.contains_key(name) {
-                    return Err("typed postcondition: undeclared enum destination".into());
+                Stmt::Assign(Place::Loc(name), crate::RVal::Variant(ty, tag, arguments)) => {
+                    if !locals.contains_key(name) {
+                        return Err("typed postcondition: undeclared enum destination".into());
+                    }
+                    let value = self.variant(locals, ty, tag, arguments)?;
+                    locals.get_mut(name).unwrap().value = Some(value);
                 }
-                let value = self.variant(locals, ty, tag, arguments)?;
-                locals.get_mut(name).unwrap().value = Some(value);
-            }
-            Stmt::Assign(Place::Loc(name), crate::RVal::Enum(ty, tag, arguments)) => {
-                if !locals.contains_key(name) {
-                    return Err("typed postcondition: undeclared enum destination".into());
+                Stmt::Assign(Place::Loc(name), crate::RVal::Enum(ty, tag, arguments)) => {
+                    if !locals.contains_key(name) {
+                        return Err("typed postcondition: undeclared enum destination".into());
+                    }
+                    let value = self.variant(locals, &Ty::Named(ty.clone()), tag, arguments)?;
+                    locals.get_mut(name).unwrap().value = Some(value);
                 }
-                let value = self.variant(locals, &Ty::Named(ty.clone()), tag, arguments)?;
-                locals.get_mut(name).unwrap().value = Some(value);
-            }
-            Stmt::Assign(Place::Loc(name), crate::RVal::Prim(op, left, right)) => {
-                if locals.get(name).is_none_or(|local| local.ty != Ty::Bool) {
-                    return Err("typed postcondition: comparison destination must be bool".into());
+                Stmt::Assign(Place::Loc(name), crate::RVal::Prim(op, left, right)) => {
+                    if locals.get(name).is_none_or(|local| local.ty != Ty::Bool) {
+                        return Err(
+                            "typed postcondition: comparison destination must be bool".into()
+                        );
+                    }
+                    if edit.as_ref().is_some_and(|r| !r.writable_local(name)) {
+                        return Err("comparison destination is unavailable in an open edit".into());
+                    }
+                    let ty = self.operand_type(locals, left)?;
+                    if ty != self.operand_type(locals, right)? {
+                        return Err("typed postcondition: comparison operand types differ".into());
+                    }
+                    let facts = comparison_facts(
+                        op,
+                        &ty,
+                        shift(&self.observed_value(locals, left, edit.as_deref_mut())?, 0)?,
+                        shift(&self.observed_value(locals, right, edit.as_deref_mut())?, 0)?,
+                        Term::Bound { index: 0 },
+                    )?;
+                    let mut next = shifted(locals)?;
+                    next.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
+                    let inputs = inputs
+                        .iter()
+                        .map(|t| shift(&shift(t, 0)?, 0))
+                        .collect::<Result<Vec<_>>>()?;
+                    if TRACE {
+                        let trace = trace.as_mut().expect("trace enabled");
+                        trace.intro(c("Bool"), control::Origin::ComparisonResult(name.clone()));
+                        trace.intro(facts.clone(), control::Origin::ComparisonFacts);
+                    }
+                    let goal = self.shifted()?.shifted()?.body_with_edit::<TRACE>(
+                        &mut shifted(&next)?,
+                        &inputs,
+                        rest,
+                        trace,
+                        edit.as_ref().map(|r| r.under_binders(2)).transpose()?,
+                    )?;
+                    return Ok(pi(c("Bool"), pi(facts, goal)));
                 }
-                if edit.as_ref().is_some_and(|r| !r.writable_local(name)) {
-                    return Err("comparison destination is unavailable in an open edit".into());
+                Stmt::Assign(Place::Loc(name), call) => {
+                    return self.check_call::<TRACE>(locals, inputs, name, call, rest, trace);
                 }
-                let ty = self.operand_type(locals, left)?;
-                if ty != self.operand_type(locals, right)? {
-                    return Err("typed postcondition: comparison operand types differ".into());
+                Stmt::HoldCall(..) | Stmt::HoldCallInstance(..) => {
+                    let (name, call) = statement.held_call().expect("hold call");
+                    let (callee, args) = self.callee(&call)?;
+                    if callee.ret_mode == Mode::Mut {
+                        let transition =
+                            self.begin_accessor(locals, name, &callee, args, trace.as_deref_mut())?;
+                        return self
+                            .continue_call::<TRACE>(locals, inputs, transition, rest, trace);
+                    }
+                    if callee.ret_mode != Mode::Shr
+                        || callee.typed_postcondition.is_none()
+                        || callee.params.iter().any(|p| p.mode == Mode::Mut)
+                    {
+                        return Err("typed hold-call requires a contracted shared accessor".into());
+                    }
+                    if locals.contains_key(name) {
+                        return Err("typed hold shadows an existing place".into());
+                    }
+                    locals.insert(
+                        name.to_owned(),
+                        Local {
+                            origin: LocalOrigin::SharedHold,
+                            ty: callee.ret.clone(),
+                            value: None,
+                        },
+                    );
+                    return self.check_call::<TRACE>(locals, inputs, name, &call, rest, trace);
                 }
-                let facts = comparison_facts(
-                    op,
-                    &ty,
-                    shift(&self.observed_value(locals, left, edit.as_deref_mut())?, 0)?,
-                    shift(&self.observed_value(locals, right, edit.as_deref_mut())?, 0)?,
-                    Term::Bound { index: 0 },
-                )?;
-                let mut next = shifted(locals)?;
-                next.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
-                let inputs = inputs
-                    .iter()
-                    .map(|t| shift(&shift(t, 0)?, 0))
-                    .collect::<Result<Vec<_>>>()?;
-                if TRACE {
-                    let trace = trace.as_mut().expect("trace enabled");
-                    trace.intro(c("Bool"), control::Origin::ComparisonResult(name.clone()));
-                    trace.intro(facts.clone(), control::Origin::ComparisonFacts);
+                Stmt::Drop(Place::Loc(name) | Place::Field(name, _)) => {
+                    locals
+                        .get_mut(name)
+                        .ok_or("typed postcondition: undeclared disposed local")?
+                        .value = None;
                 }
-                let goal = self.shifted()?.shifted()?.body_with_edit::<TRACE>(
-                    &mut shifted(&next)?,
-                    &inputs,
-                    rest,
-                    trace,
-                    edit.as_ref().map(|r| r.under_binders(2)).transpose()?,
-                )?;
-                return Ok(pi(c("Bool"), pi(facts, goal)));
-            }
-            Stmt::Assign(Place::Loc(name), call) => {
-                return self.check_call::<TRACE>(locals, inputs, name, call, rest, trace);
-            }
-            Stmt::HoldCall(..) | Stmt::HoldCallInstance(..) => {
-                let (name, call) = statement.held_call().expect("hold call");
-                let (callee, args) = self.callee(&call)?;
-                if callee.ret_mode == Mode::Mut {
-                    let transition =
-                        self.begin_accessor(locals, name, &callee, args, trace.as_deref_mut())?;
-                    return self.continue_call::<TRACE>(locals, inputs, transition, rest, trace);
-                }
-                if callee.ret_mode != Mode::Shr
-                    || callee.typed_postcondition.is_none()
-                    || callee.params.iter().any(|p| p.mode == Mode::Mut)
-                {
-                    return Err("typed hold-call requires a contracted shared accessor".into());
-                }
-                if locals.contains_key(name) {
-                    return Err("typed hold shadows an existing place".into());
-                }
-                locals.insert(
-                    name.to_owned(),
-                    Local {
+                Stmt::Hold(alias, crate::Mode::Shr, field @ Place::Field(..)) => {
+                    let projection = Operand::Copy(field.clone());
+                    let view = Local {
                         origin: LocalOrigin::SharedHold,
-                        ty: callee.ret.clone(),
-                        value: None,
-                    },
-                );
-                return self.check_call::<TRACE>(locals, inputs, name, &call, rest, trace);
-            }
-            Stmt::Drop(Place::Loc(name) | Place::Field(name, _)) => {
-                locals
-                    .get_mut(name)
-                    .ok_or("typed postcondition: undeclared disposed local")?
-                    .value = None;
-            }
-            Stmt::Hold(alias, crate::Mode::Shr, field @ Place::Field(..)) => {
-                let projection = Operand::Copy(field.clone());
-                let view = Local {
-                    origin: LocalOrigin::SharedHold,
-                    ty: self.operand_type(locals, &projection)?,
-                    value: Some(self.value(locals, &projection)?),
-                };
-                if locals.insert(alias.clone(), view).is_some() {
-                    return Err("typed hold shadows an existing place".into());
+                        ty: self.operand_type(locals, &projection)?,
+                        value: Some(self.value(locals, &projection)?),
+                    };
+                    if locals.insert(alias.clone(), view).is_some() {
+                        return Err("typed hold shadows an existing place".into());
+                    }
                 }
-            }
-            Stmt::Hold(alias, mode @ (crate::Mode::Mut | crate::Mode::Shr), Place::Loc(parent)) => {
-                if locals.contains_key(alias) {
-                    return Err("typed hold shadows an existing place".into());
+                Stmt::Hold(
+                    alias,
+                    mode @ (crate::Mode::Mut | crate::Mode::Shr),
+                    Place::Loc(parent),
+                ) => {
+                    if locals.contains_key(alias) {
+                        return Err("typed hold shadows an existing place".into());
+                    }
+                    let source = locals.get_mut(parent).ok_or("typed hold: unknown parent")?;
+                    let (origin, value) = if *mode == crate::Mode::Mut {
+                        (
+                            LocalOrigin::Exclusive(parent.as_str().into()),
+                            source.value.take(),
+                        )
+                    } else {
+                        (LocalOrigin::SharedHold, source.value.clone())
+                    };
+                    let held = Local {
+                        origin,
+                        ty: source.ty.clone(),
+                        value: Some(value.ok_or("typed hold: unavailable parent")?),
+                    };
+                    locals.insert(alias.clone(), held);
                 }
-                let source = locals.get_mut(parent).ok_or("typed hold: unknown parent")?;
-                let (origin, value) = if *mode == crate::Mode::Mut {
-                    (
-                        LocalOrigin::Exclusive(parent.as_str().into()),
-                        source.value.take(),
-                    )
-                } else {
-                    (LocalOrigin::SharedHold, source.value.clone())
-                };
-                let held = Local {
-                    origin,
-                    ty: source.ty.clone(),
-                    value: Some(value.ok_or("typed hold: unavailable parent")?),
-                };
-                locals.insert(alias.clone(), held);
-            }
-            Stmt::Release(name) => {
-                if matches!(
-                    locals.get(name).map(|l| &l.origin),
-                    Some(LocalOrigin::Accessor(_))
-                ) {
-                    let transition = self.end_accessor(locals, name, trace.as_deref_mut())?;
-                    return self.continue_call::<TRACE>(locals, inputs, transition, rest, trace);
+                Stmt::Release(name) => {
+                    if matches!(
+                        locals.get(name).map(|l| &l.origin),
+                        Some(LocalOrigin::Accessor(_))
+                    ) {
+                        let transition = self.end_accessor(locals, name, trace.as_deref_mut())?;
+                        return self
+                            .continue_call::<TRACE>(locals, inputs, transition, rest, trace);
+                    }
+                    self.release(locals, name)?;
                 }
-                self.release(locals, name)?;
-            }
-            Stmt::End(name) => {
-                locals.remove(name);
-            }
-            Stmt::EliminateFalse => {
-                let goal = c("False");
-                if TRACE {
-                    trace.as_mut().expect("trace enabled").goal(goal.clone());
+                Stmt::End(name) => {
+                    locals.remove(name);
                 }
-                return Ok(goal);
-            }
-            Stmt::ReturnPlace(place, permissions) if permissions.is_empty() => {
-                let goal = self.place_goal(locals, inputs, place)?;
-                if TRACE {
-                    trace.as_mut().expect("trace enabled").goal(goal.clone());
+                Stmt::EliminateFalse => {
+                    let goal = c("False");
+                    if TRACE {
+                        trace.as_mut().expect("trace enabled").goal(goal.clone());
+                    }
+                    return Ok(goal);
                 }
-                return Ok(goal);
-            }
-            Stmt::Ret(operand, permissions) if permissions.is_empty() => {
-                let goal = self.return_goal(locals, inputs, operand)?;
-                if TRACE {
-                    trace.as_mut().expect("trace enabled").goal(goal.clone());
+                Stmt::ReturnPlace(place, permissions) if permissions.is_empty() => {
+                    let goal = self.place_goal(locals, inputs, place)?;
+                    if TRACE {
+                        trace.as_mut().expect("trace enabled").goal(goal.clone());
+                    }
+                    return Ok(goal);
                 }
-                return Ok(goal);
-            }
-            Stmt::Ite(test, yes, no) => {
-                return self.branches::<TRACE>(
-                    locals,
-                    inputs,
-                    test,
-                    [(0, yes), (1, no)],
-                    (rest, edit),
-                    trace,
-                );
-            }
-            Stmt::CasePlace(access, place, arms) => {
-                return self.enum_branches::<TRACE>(
-                    locals,
-                    inputs,
-                    enum_branches::Subject::Place(*access, place),
-                    arms,
-                    rest,
-                    trace,
-                );
-            }
-            Stmt::CaseE(test, arms) => {
-                if self.operand_type(locals, test)? != Ty::Bool {
+                Stmt::Ret(operand, permissions) if permissions.is_empty() => {
+                    let goal = self.return_goal(locals, inputs, operand)?;
+                    if TRACE {
+                        trace.as_mut().expect("trace enabled").goal(goal.clone());
+                    }
+                    return Ok(goal);
+                }
+                Stmt::Ite(test, yes, no) => {
+                    return self.branches::<TRACE>(
+                        locals,
+                        inputs,
+                        test,
+                        [(0, yes), (1, no)],
+                        (rest, edit),
+                        trace,
+                    );
+                }
+                Stmt::CasePlace(access, place, arms) => {
                     return self.enum_branches::<TRACE>(
                         locals,
                         inputs,
-                        enum_branches::Subject::Value(test),
+                        enum_branches::Subject::Place(*access, place),
                         arms,
                         rest,
                         trace,
                     );
                 }
-                let yes = arms.iter().enumerate().find(|(_, a)| a.variant == "true");
-                let no = arms.iter().enumerate().find(|(_, a)| a.variant == "false");
-                if arms.len() != 2 || arms.iter().any(|a| !a.binds.is_empty()) {
-                    return Err(
-                        "typed postcondition: only complete boolean branches are represented"
-                            .into(),
+                Stmt::CaseE(test, arms) => {
+                    if self.operand_type(locals, test)? != Ty::Bool {
+                        return self.enum_branches::<TRACE>(
+                            locals,
+                            inputs,
+                            enum_branches::Subject::Value(test),
+                            arms,
+                            rest,
+                            trace,
+                        );
+                    }
+                    let yes = arms.iter().enumerate().find(|(_, a)| a.variant == "true");
+                    let no = arms.iter().enumerate().find(|(_, a)| a.variant == "false");
+                    if arms.len() != 2 || arms.iter().any(|a| !a.binds.is_empty()) {
+                        return Err(
+                            "typed postcondition: only complete boolean branches are represented"
+                                .into(),
+                        );
+                    }
+                    let (Some((yes_index, yes)), Some((no_index, no))) = (yes, no) else {
+                        return Err(
+                            "typed postcondition: only complete boolean branches are represented"
+                                .into(),
+                        );
+                    };
+                    return self.branches::<TRACE>(
+                        locals,
+                        inputs,
+                        test,
+                        [(yes_index, &yes.body), (no_index, &no.body)],
+                        (rest, edit),
+                        trace,
                     );
                 }
-                let (Some((yes_index, yes)), Some((no_index, no))) = (yes, no) else {
+                _ => {
                     return Err(
-                        "typed postcondition: only complete boolean branches are represented"
-                            .into(),
+                        "typed postcondition: this runtime statement is not represented".into(),
                     );
-                };
-                return self.branches::<TRACE>(
-                    locals,
-                    inputs,
-                    test,
-                    [(yes_index, &yes.body), (no_index, &no.body)],
-                    (rest, edit),
-                    trace,
-                );
+                }
             }
-            _ => {
-                return Err(
-                    "typed postcondition: this runtime statement is not represented".into(),
-                );
-            }
+            edit = None;
         }
-        self.body::<TRACE>(locals, inputs, rest, trace)
     }
     fn enum_branches<const TRACE: bool>(
         &self,

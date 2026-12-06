@@ -1297,3 +1297,8 @@ The regression uses a nested record and checks a shared capture whose
 range evidence comes from its precondition. Reusing a proof after
 replacing the record rejects. Enum value capture, automatic nested range
 facts, erased ghost fields and abstract snapshot parameters remain open.
+
+Core now walks straight-line statements iteratively when deriving typed
+body obligations. A long generic body checks without exhausting the
+test thread's stack. The scalar and aggregate snapshot source fixtures
+also check with a 1 MiB stack.
