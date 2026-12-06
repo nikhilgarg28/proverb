@@ -377,3 +377,19 @@ both a call using a concrete carrier and an erased helper forwarding an
 abstract carrier bound. Source forwarding executes through C, Cranelift
 and LLVM in both build profiles. Primitive token operations still need
 typed logical inputs and results tied to the selected witness.
+
+### 2026-12-06, Resource interface admission and Create freshness
+
+Elaboration identifies the standard `Resource` declaration by its
+resolved item. Both Core checkers check its dependent witness family
+against the typed operations and laws of `perm.resource`. A marker
+without a logical interface, a different interface and two marked
+declarations reject. Implementations continue to supply kernel-checked
+witnesses.
+
+The Lean model proves that issuance history accounts for the ledger
+after each step and that a valid contribution can initialize a fresh
+location in such a world. The ghost construction uses the issuance
+history even when an old ledger entry is empty. The typed Core operands
+and results, their binding to the token's carrier and indices, and the
+source operations are the next part of the task.
