@@ -5,11 +5,33 @@ use std::{
     io::{self, Read, Seek, Write},
     os::unix::fs::FileExt,
     path::Path,
+    sync::OnceLock,
 };
 
 pub struct Publication {
     pub cloned: bool,
     pub written: usize,
+}
+
+const LARGE_IMAGE: usize = 1 << 20;
+
+/// Use a bounded, shared pool for large image digests. This computes the same
+/// BLAKE3 digest used by the streaming verifier and the generation receipts.
+pub fn image_digest(bytes: &[u8]) -> blake3::Hash {
+    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    if bytes.len() >= LARGE_IMAGE
+        && let Some(pool) = POOL.get_or_init(|| {
+            let workers = std::thread::available_parallelism().ok()?.get().min(4);
+            (workers > 1).then_some(())?;
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(workers)
+                .build()
+                .ok()
+        })
+    {
+        return pool.install(|| blake3::Hasher::new().update_rayon(bytes).finalize());
+    }
+    blake3::hash(bytes)
 }
 
 pub fn write_image(
@@ -114,6 +136,16 @@ fn patch_clone(file: &File, bytes: &[u8]) -> io::Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_digest_agrees_with_serial_blake3() {
+        let bytes: Vec<_> = (0..3 * LARGE_IMAGE + 17)
+            .map(|i| (i ^ (i >> 5) ^ (i >> 13)) as u8)
+            .collect();
+        for len in [0, LARGE_IMAGE - 1, LARGE_IMAGE, bytes.len()] {
+            assert_eq!(image_digest(&bytes[..len]), blake3::hash(&bytes[..len]));
+        }
+    }
 
     #[test]
     fn patch_two_windows_keep_clean_pages_and_handle_length_changes() {

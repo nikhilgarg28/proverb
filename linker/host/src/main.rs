@@ -331,16 +331,7 @@ fn link(
         requests.push(((flags, key), capacity, alignment));
     }
     placement_profile.mark("placement_keys");
-    let (plan, offsets) = if cache.is_some() {
-        let plan = placement::allocate(&requests, &previous.layout)?;
-        let offsets = requests.iter().map(|(key, _, _)| plan[key].start).collect();
-        (plan, offsets)
-    } else {
-        (
-            placement::Plan::new(),
-            placement::allocate_fresh(&requests)?,
-        )
-    };
+    let (plan, offsets) = placement::allocate(&requests, cache.map(|_| &previous.layout))?;
     placement_profile.mark("placement_allocate");
     let mut sections = Placements {
         modules: section_slots
@@ -700,7 +691,7 @@ fn run() -> Result<()> {
     let mut predecessor_profile = Profile(profile.0.map(|_| Instant::now()));
     let mut base = previous.as_ref().and_then(|path| fs::read(path).ok());
     predecessor_profile.mark("predecessor_read");
-    let base_digest = base.as_deref().map(blake3::hash);
+    let base_digest = base.as_deref().map(publish::image_digest);
     predecessor_profile.mark("predecessor_digest");
     profile.mark("predecessor");
     let mut changed = if delta_input {
@@ -905,7 +896,7 @@ fn run() -> Result<()> {
     let receipt = cached.map(|(cache, digests)| (cache, cache.image_key(&entry, digests)));
     match linked {
         Ok((bytes, reused, plan)) => {
-            let generation = receipt.map(|_| blake3::hash(&bytes));
+            let generation = receipt.map(|_| publish::image_digest(&bytes));
             let overlay = cached
                 .zip(generation.as_ref())
                 .and_then(|((cache, ids), digest)| {

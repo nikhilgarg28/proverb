@@ -9,7 +9,8 @@ proverb-build-identity = { path = "../../compiler/crates/build_identity" }
 object = { version = "=0.40.0", default-features = false, features = ["read_core", "elf", "macho", "pe", "write_std", "std"] }
 sha2 = "0.10"
 tempfile = "3"
-blake3 = "=1.8.9"
+blake3 = { version = "=1.8.9", features = ["rayon"] }
+rayon = "1"
 rustix = { version = "1", features = ["fs"] }
 
 [build-dependencies]

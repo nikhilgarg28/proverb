@@ -654,3 +654,29 @@ The source edit harness now selects one of two tests, edits its helper, switches
 | Return to an earlier filter | 13.34 | 14.99 |
 
 All 140 native link attempts in those ordinary runs used the standalone linker. The fixture covers supported source and test runners. It leaves the fallback rates of packages with broader native dependencies and the publication cost on a cloning filesystem open.
+
+## Seed placement once and bound large-image digest work
+
+The cache-free and clean-seeded ELF paths now use the same first-fit allocation. Seeding builds the saved placement map in bulk from the resulting offsets. It used to walk the retained-layout path with an empty plan, then look up every offset it had just saved. On the 1,026-object BLAKE3 fixture, 31 interleaved samples showed 31.40 → 30.12 ms for seeding. In 15 separate phase runs the allocation median fell from 1.25 to 0.54 ms. Existing binary comparisons cover cache-free, seeded and independently audited outputs. Retained placements still go through the normal validation, fit and fragmentation checks.
+
+Images of at least 1 MiB can use a shared BLAKE3 worker pool capped at four threads. The same content digest still identifies the predecessor and the final generation. In a paired BLAKE3 run, predecessor digest time fell from 1.83 to 1.01 ms and the edit from 12.85 to 11.19 ms. Fusing reads and hashing moved the combined predecessor median from 5.53 to 5.39 ms. The linker kept the existing read followed by a digest.
+
+The benchmark filesystem rejected `FICLONE`. Copying the 8.9 MB private image via `copy_file_range` was faster in isolation than a write from memory, at 1.46 vs 2.28 ms across 31 pairs. In the actual linker the history-write phase was 1.57 vs 1.44 ms for edited links, and total edit medians were 10.66 vs 10.76 ms. Retaining the single write from memory keeps the filesystem fallback simple. The public and private images still use separate inodes.
+
+The final runs used 31 interleaved samples, 15 separate phase samples, and Wild 0.11.0 from identical retained objects. Times are medians in milliseconds. The paired reference is the linker before the digest and placement changes.
+
+| Fixture | Wild clean | Proverb clean | Previous seed | Proverb seed | Two-object edit | Edit speedup vs Wild |
+|---|---:|---:|---:|---:|---:|---:|
+| Cranelift, 98 objects | 6.66 | 5.75 | 9.62 | 9.57 | 2.50 | 2.66× |
+| BLAKE3, 1,026 objects | 28.32 | 17.01 | 32.60 | 31.43 | 11.73 | 2.41× |
+
+Both addressed edits patched two objects and matched a full audit from the same predecessor. Exact link requests measured 1.61 ms and 8.19 ms respectively. The benchmarks also ran each output. The edited executables took 0.23 ms and 0.33 ms from exec to exit, including process startup. The larger case still reads, authenticates and publishes a private 8.9 MB snapshot on every changed generation.
+
+Nine interleaved pairs on each repository package, using `python3 linker/tests/profile_tests.py "$PROVERB" --compare-system`, measured the public CLI through test completion. Each cell is the opt-in median followed by the default system median in milliseconds.
+
+| Package | Cold | No-op | One test edited | Filtered |
+|---|---:|---:|---:|---:|
+| `linker` | 81.65 / 102.54 | 23.18 / 25.02 | 48.70 / 69.69 | 16.81 / 18.82 |
+| `examples/code-organization` | 60.78 / 75.40 | 13.97 / 15.05 | 33.27 / 47.40 | 13.41 / 14.83 |
+
+All 36 opt-in link attempts in these runs succeeded on the native path. Another 36 invocations reused a cached runner. The Linux rollout policy stays opt-in through `--dev-linker auto` for eligible Cranelift development builds. The fast path covers the measured edits, with independent audit on a full rebuild and system fallback for unsupported inputs. Clean seeding still costs more than Wild clean in both standalone fixtures. Broader native dependency coverage and Linux clone-filesystem measurements are needed before promoting a default or introducing a cost-based selector.

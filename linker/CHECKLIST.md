@@ -104,10 +104,13 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Match Wild's cache-free clean-link median from the same objects on both the Cranelift and scaled BLAKE3 fixtures. Report the clean cost of seeding state separately.
 - [x] Patch payload-only ELF edits using a recipe bound to an independently audited predecessor. Compare with a full audit and exercise digest-addressed replay with retained objects offline and damaged recipes.
 - [x] Replace the full-image section hashing pass at cache seeding with per-module ranges. Measure clean seeding and verify that the driver can still send a section delta against the same predecessor.
+- [x] Share first-fit placement between clean and clean-seeded links. Measure placement allocation separately and verify byte equality between those outputs.
+- [x] Separate predecessor read, digest and generation write costs. Measure bounded parallel digest and compare publication strategies on a filesystem without cloning.
 - [ ] Make unchanged modules cheap in placement and independent verification. Rerun the two-edit benchmark against the best measured clean linker while preserving deterministic output and corruption detection.
   - [ ] Reuse audited module inventories by object digest. Compare ordinary and content-addressed object lists and count unchanged object bytes read, hashed and parsed on both paths.
   - [ ] Reuse the independently checked facts for retained sections. Exercise a moved caller, moved data, changed symbol resolution and corrupt predecessor state against the full audit.
   - [x] Reuse an audited layout when a changed section grows within its virtual extent. Independently reapply moved relocation sites and verify the old loader mappings, definitions and external bindings. Qualify this path on the scaled BLAKE3 fixture.
   - [ ] Measure publication on filesystems with and without cloning. Compare sequential publication with overlap only if the remaining wait is material.
   - [x] Qualify with a digest-addressed two-object edited-link median at or below half Wild's clean median on both fixtures. Report ordinary object paths separately and keep mold in the broader comparison when available.
+- [x] Compare cold, no-op, edited and filtered test runs under both driver policies on two repository packages. Record native attempts, cache hits, fallback reasons and retained image sizes.
 - [ ] Driver policy and qualification: time clean/incremental/platform paths, copy vs clone, startup, teardown, bytes and disk usage on growing applications, branch switches, proof-only edits and filtered tests. Log fallback rate and reasons. Tune selection with hysteresis and promote defaults only on qualifying targets.

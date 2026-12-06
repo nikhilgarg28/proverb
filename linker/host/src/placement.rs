@@ -46,14 +46,28 @@ fn reserve(free: &mut BTreeMap<usize, usize>, size: usize, alignment: usize) -> 
     })
 }
 
-pub fn allocate_fresh(requests: &[(Key, usize, usize)]) -> Result<Vec<usize>> {
+fn allocate_fresh(requests: &[(Key, usize, usize)], persist: bool) -> Result<(Plan, Vec<usize>)> {
     let mut free = [4, 5, 6].map(|_| BTreeMap::from([(0, ARENA)]));
-    requests
+    let offsets: Vec<_> = requests
         .iter()
         .map(|&((flags, _), size, alignment)| {
             Ok(reserve(&mut free[(flags - 4) as usize], size, alignment)?.start)
         })
-        .collect()
+        .collect::<Result<_>>()?;
+    let plan = if persist {
+        let plan: Plan = requests
+            .iter()
+            .zip(&offsets)
+            .map(|(&(key, capacity, _), &start)| (key, Extent { start, capacity }))
+            .collect();
+        if plan.len() != requests.len() {
+            return Err("duplicate placement key".into());
+        }
+        plan
+    } else {
+        Plan::new()
+    };
+    Ok((plan, offsets))
 }
 
 fn fit(requests: &[(Key, usize, usize)], previous: &Plan) -> Result<Plan> {
@@ -98,9 +112,15 @@ fn fit(requests: &[(Key, usize, usize)], previous: &Plan) -> Result<Plan> {
     Ok(plan)
 }
 
-pub fn allocate(requests: &[(Key, usize, usize)], previous: &Plan) -> Result<Plan> {
+pub fn allocate(
+    requests: &[(Key, usize, usize)],
+    previous: Option<&Plan>,
+) -> Result<(Plan, Vec<usize>)> {
+    let Some(previous) = previous else {
+        return allocate_fresh(requests, false);
+    };
     if previous.is_empty() {
-        return fit(requests, previous);
+        return allocate_fresh(requests, true);
     }
     if let Ok(plan) = fit(requests, previous) {
         let occupied: usize = requests.iter().map(|(_, size, _)| *size).sum();
@@ -112,10 +132,11 @@ pub fn allocate(requests: &[(Key, usize, usize)], previous: &Plan) -> Result<Pla
         // Avoid materializing huge empty gaps after a large deletion. Allow
         // one alignment page per segment before applying this space budget.
         if ends.iter().sum::<usize>() <= occupied.saturating_mul(2).saturating_add(3 * PAGE) {
-            return Ok(plan);
+            let offsets = requests.iter().map(|(key, _, _)| plan[key].start).collect();
+            return Ok((plan, offsets));
         }
     }
-    fit(requests, &Plan::new())
+    allocate_fresh(requests, true)
 }
 
 fn path(dir: &Path, generation: &blake3::Hash) -> std::path::PathBuf {
@@ -196,10 +217,10 @@ mod tests {
             ((5, [1; 32]), 16, 16),
             ((5, [2; 32]), 16, 16),
         ];
-        let base = allocate(&requests, &Plan::new()).unwrap();
+        let (base, _) = allocate(&requests, Some(&Plan::new())).unwrap();
         requests[0] = ((5, [0; 32]), PAGE, PAGE);
         requests.push(((5, [3; 32]), 16, 16));
-        let next = allocate(&requests, &base).unwrap();
+        let (next, _) = allocate(&requests, Some(&base)).unwrap();
         assert_eq!(next[&(5, [1; 32])].start, base[&(5, [1; 32])].start);
         assert_eq!(next[&(5, [2; 32])].start, base[&(5, [2; 32])].start);
         assert_eq!(next[&(5, [3; 32])].start, base[&(5, [0; 32])].start);
@@ -235,7 +256,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let old = blake3::hash(b"old");
         let new = blake3::hash(b"new");
-        let plan = allocate(&[((5, [1; 32]), 64, 16)], &Plan::new()).unwrap();
+        let (plan, _) = allocate(&[((5, [1; 32]), 64, 16)], Some(&Plan::new())).unwrap();
         save(dir.path(), &old, &plan).unwrap();
         assert!(load(dir.path(), &old).is_some());
         fs::copy(path(dir.path(), &old), path(dir.path(), &new)).unwrap();
@@ -255,7 +276,7 @@ mod tests {
             save(dir.path(), &generation, &Plan::from([(stale, old)])).unwrap();
             let loaded = load(dir.path(), &generation);
             assert_eq!(loaded.is_some(), stale.0 != 7);
-            let plan = allocate(&[(key, 16, 16)], &loaded.unwrap_or_default()).unwrap();
+            let (plan, _) = allocate(&[(key, 16, 16)], Some(&loaded.unwrap_or_default())).unwrap();
             assert_eq!(plan.len(), 1);
             assert_eq!(plan[&key].start, 0);
         }
@@ -308,7 +329,7 @@ mod tests {
         )]
         .into_iter()
         .collect();
-        let plan = allocate(&[((5, [0; 32]), 16, 16)], &old).unwrap();
+        let (plan, _) = allocate(&[((5, [0; 32]), 16, 16)], Some(&old)).unwrap();
         assert_eq!(plan[&(5, [0; 32])].start, 0);
     }
 }

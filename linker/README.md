@@ -50,7 +50,7 @@ Run `proverb-link gc-generations CACHE_DIR MAX_BYTES [IMAGE ...]` outside the bu
 
 ## Measuring changes
 
-`tests/profile.py` changes two objects and compares exact-hit, edited and clean links. It uses BLAKE3's portable C implementation or compiles a multi-module Proverb fixture with Cranelift. Every sample runs the executable and checks the digest or exit status. It finds mold and Wild on `PATH` or accepts explicit `--mold` and `--wild` paths. All clean competitors retain the same input sections. Use `--module-copies` to scale either workload and `--reference-linker` to interleave edited links from two Proverb revisions. The phase report separates I/O, placement, audit, publication and cache maintenance. `tests/profile_tests.py` runs two Proverb test packages through the public CLI and records cold, unchanged and one-test-edit times.
+`tests/profile.py` changes two objects and compares exact-hit, edited and clean links. It uses BLAKE3's portable C implementation or compiles a multi-module Proverb fixture with Cranelift. Every sample runs the executable and checks the digest or exit status. It finds mold and Wild on `PATH` or accepts explicit `--mold` and `--wild` paths. All clean competitors retain the same input sections. Use `--module-copies` to scale either workload and `--reference-linker` to interleave edited links from two Proverb revisions. The phase report separates I/O, placement, audit, publication and cache maintenance. `tests/profile_tests.py` measures cold, unchanged, edited and filtered runs in two repository packages through the public CLI. Use `--compare-system` to interleave the two driver policies and report link outcomes and cache sizes for each.
 
 Use `--require-wild-parity` to require a clean median at or below Wild's and a two-object edited median at or below half of Wild's clean median on the same objects. The report also includes the cost of seeding incremental state from a clean link. `--wild-phases` collects Wild's own nested timings in separate runs. `--require-2x` runs the broader edited-link comparison against the fastest clean median and requires both mold and Wild. Keep the independent audit and runtime checks in the comparison.
 
@@ -59,7 +59,7 @@ Use `--b3sum /path/to/b3sum` to measure digest-addressed cached links on the sam
 ```sh
 python3 linker/tests/profile.py "$PROVERB_LINK" /path/to/BLAKE3/c --module-copies 1024 --b3sum b3sum --require-wild-parity
 python3 linker/tests/profile.py "$PROVERB_LINK" --proverb "$PROVERB" --module-copies 96 --b3sum b3sum --wild-phases --require-wild-parity
-python3 linker/tests/profile_tests.py "$PROVERB"
+python3 linker/tests/profile_tests.py "$PROVERB" --compare-system
 ```
 
 The [engineering log](LOG.md) records measurements, proof coverage, encountered limitations and candidate library models. The [development linker RFC](https://github.com/nikhilgarg28/proverb/pull/90) defines the milestone exit criteria.
