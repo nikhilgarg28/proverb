@@ -835,7 +835,6 @@ pub(crate) fn function(
                 )
             };
             if !Lw::shared_projection_signature(f)
-                || (typed_contract && decl.child(K::Needs).is_some())
                 || (!typed_contract && decl.child(K::Gives).is_some())
                 || matches!(ret, CTy::Slice(_) | CTy::Str)
             {
@@ -1606,6 +1605,7 @@ impl<'a> Lw<'a> {
                     "a shared accessor without its borrowed parent",
                 )
             })?;
+        self.attach_call_proofs(expression, &called)?;
         self.emit(match called {
             RVal::Call(target, args, perms, gives) => {
                 Stmt::HoldCall(core.clone(), target, args, perms, gives)
@@ -2737,6 +2737,12 @@ impl<'a> Lw<'a> {
     /// Attach witnesses after evaluating arguments and immediately before the
     /// checked call, including calls emitted solely for their effects.
     fn emit_assignment(&mut self, source: Node<'a>, dst: Place, value: RVal) -> R<()> {
+        self.attach_call_proofs(source, &value)?;
+        self.emit(Stmt::Assign(dst, value));
+        Ok(())
+    }
+
+    fn attach_call_proofs(&mut self, source: Node<'a>, value: &RVal) -> R<()> {
         if let Some((call, proofs)) = self.pending_call_proofs.take() {
             if call != source.index() || !matches!(value, RVal::Call(..) | RVal::Instance(..)) {
                 return Err(ny(
@@ -2753,7 +2759,6 @@ impl<'a> Lw<'a> {
                 source.span(),
             )?;
         }
-        self.emit(Stmt::Assign(dst, value));
         Ok(())
     }
 

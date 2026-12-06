@@ -221,6 +221,18 @@ impl Trace {
             ))
         }
     }
+    fn call_arguments(&mut self, args: &[crate::Arg]) -> Result<()> {
+        for arg in args {
+            match arg {
+                crate::Arg::Val(o) => self.operand(o)?,
+                crate::Arg::Shr(Place::Loc(name)) | crate::Arg::Mut(Place::Loc(name)) => {
+                    self.read(name)?
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
     pub(super) fn operand(&mut self, operand: &Operand) -> Result<()> {
         match operand {
             Operand::Move(Place::Loc(name) | Place::Field(name, _)) => {
@@ -276,6 +288,10 @@ impl Trace {
                 self.readable.insert(alias.clone());
                 self.unavailable.remove(alias);
             }
+            Stmt::HoldCall(alias, _, args, _, _) | Stmt::HoldCallInstance(alias, _, args, _, _) => {
+                self.call_arguments(args)?;
+                self.bind(alias);
+            }
             Stmt::Release(name) => {
                 if let Some(Local {
                     origin: LocalOrigin::Exclusive(parent),
@@ -309,14 +325,7 @@ impl Trace {
                         self.observed_operand(b, open)?;
                     }
                     crate::RVal::Call(_, args, ..) | crate::RVal::Instance(_, args, ..) => {
-                        for arg in args {
-                            match arg {
-                                crate::Arg::Val(o) => self.operand(o)?,
-                                crate::Arg::Shr(Place::Loc(name))
-                                | crate::Arg::Mut(Place::Loc(name)) => self.read(name)?,
-                                _ => {}
-                            }
-                        }
+                        self.call_arguments(args)?;
                     }
                     _ => {}
                 }

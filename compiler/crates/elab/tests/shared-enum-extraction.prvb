@@ -1,0 +1,24 @@
+enum Slot<T: ?Discard> { Full(T), Empty }
+enum Outcome<T: ?Discard, E: ?Discard> { Value(T), Error(E) }
+
+fn get<T: ?Discard>(x: &Slot<T>) -> (r: &T)
+    needs(@(match x { Slot::Full(_) => true, Slot::Empty => false }))
+    gives(@(x === Slot<T>::Full(r))) {
+    match &x { Slot::Full(v) => v, Slot::Empty => unreachable(_) }
+}
+
+fn get_err<T: ?Discard, E: ?Discard>(x: &Outcome<T,E>) -> (r: &E)
+    needs(@(match x { Outcome::Value(_) => false, Outcome::Error(_) => true }))
+    gives(@(x === Outcome<T,E>::Error(r))) {
+    match &x { Outcome::Value(_) => unreachable(_), Outcome::Error(e) => e }
+}
+
+fn main() -> u32 {
+    let slot = Slot::Full(7u32);
+    let failed: Outcome<bool,u32> = Outcome::Error(42u32);
+    let one = &get(&slot);
+    let error = &get_err(&failed);
+    prove!(slot === Slot<u32>::Full(one));
+    prove!(failed === Outcome<bool,u32>::Error(error));
+    if one == 7 { error } else { 0 }
+}

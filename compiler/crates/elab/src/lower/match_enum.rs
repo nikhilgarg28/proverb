@@ -176,10 +176,9 @@ impl<'a> Lw<'a> {
             if body.kind() == K::RefExpr && body.child(K::Mut).is_none() {
                 body = first_expr(body).ok_or_else(unsupported)?;
             }
-            if body.kind() != K::PathExpr || item != owner {
+            if item != owner {
                 return Err(unsupported());
             }
-            let selected = self.local_of(body).ok_or_else(unsupported)?;
             let variant = &self.checked.sigs.adts[&owner].variants[tag];
             let name = variant.name.clone();
             let slots = self.payload_slots(variant.payload.len());
@@ -188,6 +187,23 @@ impl<'a> Lw<'a> {
             if fields().count() != slots.len() || arms.iter().any(|a: &Arm| a.variant == name) {
                 return Err(unsupported());
             }
+            if body.kind() == K::CallExpr
+                && matches!(self.tys.kind(self.ty_of(body)?), Kind::Never)
+                && fields().all(|field| field.kind() == K::WildPat)
+            {
+                self.open();
+                self.effect(body)?;
+                arms.push(Arm {
+                    variant: name,
+                    binds: vec![],
+                    body: self.close(true),
+                });
+                continue;
+            }
+            if body.kind() != K::PathExpr {
+                return Err(unsupported());
+            }
+            let selected = self.local_of(body).ok_or_else(unsupported)?;
             for (field, slot) in fields().zip(&slots) {
                 if field.kind() == K::WildPat {
                     continue;

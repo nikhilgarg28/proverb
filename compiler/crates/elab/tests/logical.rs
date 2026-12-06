@@ -6140,3 +6140,42 @@ fn shared_payload_guarantee_identifies_the_returned_field() {
         "{diagnostics}"
     );
 }
+
+#[test]
+fn shared_enum_extraction_checks_both_sides_of_the_call() {
+    let source = include_str!("shared-enum-extraction.prvb");
+    for wrong in [
+        source.replace(
+            "let slot = Slot::Full(7u32);",
+            "let slot: Slot<u32> = Slot::Empty;",
+        ),
+        source.replace("= Outcome::Error(42u32);", "= Outcome::Value(true);"),
+        source.replace("Slot::Empty => false", "Slot::Empty => true"),
+        source.replace("::Full(one)", "::Full(error)"),
+    ] {
+        let (elab, diagnostics) = elaborate(&wrong);
+        assert!(
+            elab.diags
+                .iter()
+                .any(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn shared_accessor_keeps_the_explicit_proof_with_its_call() {
+    let source = r#"fn select<T: ?Discard>(x: &T, b: bool, h: @(b === true)) -> (r: &T)
+    gives(@(r === x)) { x }
+fn main() -> u32 {
+    let x = 42u32;
+    let h = prove!(true === true);
+    let a = &select(&x, true, h);
+    prove!(a === x);
+    a
+}
+"#;
+    let (elab, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&elab.program).unwrap();
+}

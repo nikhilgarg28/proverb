@@ -3523,8 +3523,22 @@ impl<'p> Worker<'p> {
                     Stmt::ReturnPlace(crate::Place::Loc(name), _) => bindings.contains(name),
                     Stmt::Block(stmts) => {
                         let mut code = stmts.iter().filter(|s| !matches!(s, Stmt::Skip));
-                        code.next().is_some_and(|s| payload_return(s, bindings))
-                            && code.next().is_none()
+                        match (code.next(), code.next(), code.next(), code.next()) {
+                            (Some(s), None, None, None) => payload_return(s, bindings),
+                            (
+                                Some(Stmt::Var(name, _)),
+                                Some(Stmt::Assign(
+                                    crate::Place::Loc(dst),
+                                    crate::RVal::Call(..) | crate::RVal::Instance(..),
+                                )),
+                                Some(Stmt::CaseE(
+                                    crate::Operand::Move(crate::Place::Loc(value)),
+                                    arms,
+                                )),
+                                None,
+                            ) => name == dst && dst == value && arms.is_empty(),
+                            _ => false,
+                        }
                     }
                     _ => false,
                 }
@@ -3550,9 +3564,6 @@ impl<'p> Worker<'p> {
             if sig.ret_mode != Mode::Shr
                 || !direct_projection(body)
                 || d.store.is_unsized(sig.ret.0)
-                || f.typed_postcondition
-                    .as_ref()
-                    .is_some_and(|post| post.requirement.is_some())
                 || !sig.lresults.is_empty()
                 || sig.params.iter().any(|p| p.mode == Mode::Mut)
                 || sig

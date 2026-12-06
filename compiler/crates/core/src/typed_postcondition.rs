@@ -691,6 +691,28 @@ impl Derivation<'_> {
             Stmt::Assign(Place::Loc(name), call) => {
                 return self.check_call::<TRACE>(locals, inputs, name, call, rest, trace);
             }
+            Stmt::HoldCall(..) | Stmt::HoldCallInstance(..) => {
+                let (name, call) = statement.held_call().expect("hold call");
+                let (callee, _) = self.callee(&call)?;
+                if callee.ret_mode != Mode::Shr
+                    || callee.typed_postcondition.is_none()
+                    || callee.params.iter().any(|p| p.mode == Mode::Mut)
+                {
+                    return Err("typed hold-call requires a contracted shared accessor".into());
+                }
+                if locals.contains_key(name) {
+                    return Err("typed hold shadows an existing place".into());
+                }
+                locals.insert(
+                    name.to_owned(),
+                    Local {
+                        origin: LocalOrigin::SharedHold,
+                        ty: callee.ret.clone(),
+                        value: None,
+                    },
+                );
+                return self.check_call::<TRACE>(locals, inputs, name, &call, rest, trace);
+            }
             Stmt::Drop(Place::Loc(name)) => {
                 locals
                     .get_mut(name)
@@ -1210,11 +1232,7 @@ fn contract_shape(function: &FnDecl) -> Result<()> {
         || !function.gives.is_empty()
         || !function.gives_p.is_empty()
         || !(function.ret_mode == Mode::Val
-            || (function.ret_mode == Mode::Shr
-                && function
-                    .typed_postcondition
-                    .as_ref()
-                    .is_some_and(|post| post.requirement.is_none())))
+            || (function.ret_mode == Mode::Shr && function.typed_postcondition.is_some()))
     {
         return Err("typed postcondition: resources or mixed contracts are not represented".into());
     }

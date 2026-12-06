@@ -948,3 +948,14 @@ to return the first field of the same type fails the source proof. Core
 checks the model of the actual returned place. A shared accessor with a
 typed requirement still needs proof support at hold-call sites before it
 can be admitted. In particular the empty arm of get remains open.
+
+The stand-alone get and get_err probes now run with both their tag
+requirements and their constructor guarantees. A hold-call proves the
+requirement on the actual arguments and introduces the guarantee about
+the selected value. The empty arm calls the ordinary checked diverging
+function. The caller proves two reconstruction equalities while both
+borrows are live. Wrong input tags, a weakened requirement that admits an
+impossible arm, and an equality using the other returned field all fail.
+The acceptance fixture has concrete callers of generic accessors.
+Generic dictionary callers, mutable accessors and restoration contracts
+remain separate work.

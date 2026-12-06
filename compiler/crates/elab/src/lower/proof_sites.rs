@@ -36,6 +36,9 @@ pub(super) fn boundary(
     }
     if let Some(expected) = call
         && !matches!(node, Stmt::Assign(_, actual) if actual == expected)
+        && !node
+            .held_call()
+            .is_some_and(|(_, actual)| &actual == expected)
     {
         return Err("a call witness no longer precedes its original call".into());
     }

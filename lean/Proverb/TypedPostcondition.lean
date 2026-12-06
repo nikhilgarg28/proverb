@@ -150,7 +150,7 @@ private def comparisonFacts (op : String) (ty : Ty) (a b result : LTerm) : Excep
 def representedSignature (f : FnDecl) : Bool :=
   f.lresults.isEmpty && f.needs.all (·.mode == .shr) &&
   f.needsP.isEmpty && f.gives.isEmpty && f.givesP.isEmpty && (f.retMode == .val ||
-    (f.retMode == .shr && (f.typedPostcondition.bind (·.requirement)).isNone))
+    (f.retMode == .shr && f.typedPostcondition.isSome))
 
 private def borrowedArguments (args : List LArg) : Bool :=
   args.all fun arg => match arg with | .shr _ => true | _ => false
@@ -179,6 +179,18 @@ private def callee (p : Program) : RVal → Except String (FnDecl × List Arg)
       throw "typed postcondition: wrong member argument count"
     return (Generics.substFn ((member.parameters.map (·.name)).zip types) [] {member.definition with body := none},args)
   | _ => .error "typed postcondition: this call is not represented"
+
+private def sharedCall? : Stmt → Option (String × RVal)
+  | .holdCall x f args loans binds => some (x,.call f args loans binds)
+  | .holdCallInstance x f args loans binds => some (x,.instance f args loans binds)
+  | _ => none
+
+private def sharedResultType (p : Program) (types : Types) (name : String) (call : RVal) : Except String Ty := do
+  let (f,_) ← callee p call
+  unless f.retMode == .shr && f.typedPostcondition.isSome && f.params.all (·.mode != .mut) do
+    throw "typed hold-call requires a contracted shared accessor"
+  if (types.lookup name).isSome then throw "typed hold shadows an existing place"
+  pure f.ret
 
 /-- Shared model definition of the checked finite primitive comparison fact.
 Control-flow VC extensions use this same relation on their actual operands;
@@ -272,6 +284,10 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
             ls := ls.filter (fun b => b.1 != x)
           | .set x v => ls := (x,v)::ls.filter (fun binding => binding.1 != x)
         return ← body holds finalNames p context models evidence ts ls inputs post rest next
+    if let some (name,call) := sharedCall? stmt then
+      let ty ← sharedResultType p types name call
+      return ← body {holds with shared := name::holds.shared} finalNames p context models evidence
+        ((name,ty)::types) ((name,none)::locals) inputs post (.assign (.loc name) call :: rest)
   match code with
   | [] => .error "typed postcondition: the body does not return a value"
   | .skip :: rest => body holds finalNames p context models evidence types locals inputs post rest
@@ -623,6 +639,12 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
         | .forget x => state := {state with locals := state.locals.filter (·.name != x), readable := state.readable.erase x}
         | .set x v => state := state.assign x v
       return before (← after state post next)
+    let (code,s) ← match sharedCall? code with
+      | none => pure (code,s)
+      | some (name,call) => do
+        let ty ← sharedResultType p s.types name call
+        pure (.assign (.loc name) call,
+          {s with sharedHolds := name::s.sharedHolds, locals := {name,ty,value := none}::s.locals})
     let next ← match code with
       | .skip => after s post
       | .var x ty => do

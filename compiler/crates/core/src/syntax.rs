@@ -694,3 +694,20 @@ mod decimal_nat {
         s.parse().map_err(D::Error::custom)
     }
 }
+
+impl Stmt {
+    /// The accessor call that creates a hold, including its logical arguments.
+    pub fn held_call(&self) -> Option<(&str, RVal)> {
+        match self {
+            Self::HoldCall(alias, f, args, needs, gives) => Some((
+                alias,
+                RVal::Call(f.clone(), args.clone(), needs.clone(), gives.clone()),
+            )),
+            Self::HoldCallInstance(alias, f, args, needs, gives) => Some((
+                alias,
+                RVal::Instance(f.clone(), args.clone(), needs.clone(), gives.clone()),
+            )),
+            _ => None,
+        }
+    }
+}
