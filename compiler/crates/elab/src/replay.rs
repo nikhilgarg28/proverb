@@ -64,7 +64,7 @@ pub(crate) fn encode_lowered(
     function: &LoweredFunction,
     decl: Node<'_>,
 ) -> Option<Vec<u8>> {
-    serde_json::to_vec(&WriteLowered {
+    rmp_serde::to_vec_named(&WriteLowered {
         node: decl.index(),
         start: decl.span().start,
         end: decl.end_index(),
@@ -90,7 +90,7 @@ fn read_at(
         start,
         typed,
         mut function,
-    } = serde_json::from_slice(bytes).ok()?;
+    } = rmp_serde::from_slice(bytes).ok()?;
     // Literal symbols use file token indices, and typed proof metadata
     // contains both source nodes and byte spans. Recompute when these
     // position-dependent artifacts move.
@@ -108,15 +108,13 @@ fn read_at(
 /// Compare the artifact that normal replay would return at the current source
 /// position with a fresh lowering. An inapplicable old encoding is a cache miss.
 pub fn lowered_replay_agrees(stored: &[u8], fresh: &[u8]) -> bool {
-    let Ok(current) = serde_json::from_slice::<ReadLowered>(fresh) else {
+    let Ok(current) = rmp_serde::from_slice::<ReadLowered>(fresh) else {
         return false;
     };
     let Some((typed, function)) = read_at(stored, current.node, current.start, current.end) else {
         return true;
     };
-    typed == current.typed
-        && matches!((serde_json::to_value(&function), serde_json::to_value(&current.function)),
-            (Ok(actual), Ok(expected)) if actual == expected)
+    typed == current.typed && function == current.function
 }
 
 /// Proof recipes are replayed against the current admitted environment,
@@ -184,5 +182,21 @@ impl<'a> ProofCache<'a> {
         if let Ok(bytes) = serde_json::to_vec(snapshot) {
             self.store.write(stage, module, slot, revision, bytes);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::lower::{PatternNames, ProofSites};
+
+    #[test]
+    fn binary_proof_sites_preserve_structural_match_paths() {
+        let mut sites = ProofSites::default();
+        sites
+            .match_names
+            .insert(vec![2, 0, 3], PatternNames::ScalarEquality(vec![17, 22]));
+        let bytes = rmp_serde::to_vec_named(&sites).unwrap();
+        let decoded = rmp_serde::from_slice::<ProofSites>(&bytes).unwrap();
+        assert!(sites == decoded);
     }
 }

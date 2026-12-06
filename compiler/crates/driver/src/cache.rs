@@ -11,14 +11,15 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 type Digest = [u8; 32];
+type ArchiveCell = Arc<OnceLock<Mutex<SourceArchive>>>;
 
 pub struct TargetCache {
     directory: PathBuf,
     context: Digest,
-    source: Mutex<BTreeMap<(&'static str, usize), SourceArchive>>,
+    source: Mutex<BTreeMap<(&'static str, usize), ArchiveCell>>,
 }
 
 fn compiler() -> Option<Digest> {
@@ -268,20 +269,45 @@ impl TargetCache {
         self.directory.join(stage).join(module.to_string())
     }
 
+    fn with_archive<T>(
+        &self,
+        stage: &'static str,
+        module: usize,
+        f: impl FnOnce(&mut SourceArchive) -> T,
+    ) -> T {
+        let cell = self
+            .source
+            .lock()
+            .unwrap()
+            .entry((stage, module))
+            .or_default()
+            .clone();
+        // Open each archive once, outside the global directory lock. Independent
+        // modules can read and decode their receipts at the same time.
+        let archive = cell.get_or_init(|| {
+            Mutex::new(
+                read(&self.source_archive(stage, module))
+                    .and_then(SourceArchive::decode)
+                    .unwrap_or_default(),
+            )
+        });
+        f(&mut archive.lock().unwrap())
+    }
+
     pub fn publish_source_artifacts(&self) {
-        let mut groups = self.source.lock().unwrap();
-        if groups.values().all(|archive| archive.pending.is_empty()) {
-            groups.clear();
-            return;
-        }
-        let Ok(scratch) = Scratch::new(&self.directory.join("source-archives")) else {
-            return;
-        };
-        let temporary = scratch.path.join("archive");
-        for (&(stage, module), archive) in groups.iter_mut() {
+        let groups = std::mem::take(&mut *self.source.lock().unwrap());
+        let mut scratch = None;
+        for ((stage, module), cell) in groups {
+            let Some(archive) = cell.get() else { continue };
+            let archive = archive.lock().unwrap();
             if archive.pending.is_empty() {
                 continue;
             }
+            if scratch.is_none() {
+                scratch = Scratch::new(&self.directory.join("source-archives")).ok();
+            }
+            let Some(scratch) = &scratch else { return };
+            let temporary = scratch.path.join("archive");
             let mut entries = Vec::new();
             for (slot, (revision, range)) in &archive.entries {
                 if !archive.pending.contains_key(slot) {
@@ -309,8 +335,9 @@ impl TargetCache {
                 let _ = fs::rename(&temporary, path);
             }
         }
-        let _ = fs::remove_dir_all(scratch.path);
-        groups.clear();
+        if let Some(scratch) = scratch {
+            let _ = fs::remove_dir_all(scratch.path);
+        }
     }
 }
 
@@ -350,14 +377,10 @@ impl proverb_types::replay::SourceCache for TargetCache {
         slot: usize,
         revision: Digest,
     ) -> Option<Vec<u8>> {
-        let mut groups = self.source.lock().unwrap();
-        let archive = groups.entry((stage, module)).or_insert_with(|| {
-            read(&self.source_archive(stage, module))
-                .and_then(SourceArchive::decode)
-                .unwrap_or_default()
-        });
-        let (key, range) = archive.entries.get(&slot)?;
-        (*key == revision).then(|| archive.bytes[range.clone()].to_vec())
+        self.with_archive(stage, module, |archive| {
+            let (key, range) = archive.entries.get(&slot)?;
+            (*key == revision).then(|| archive.bytes[range.clone()].to_vec())
+        })
     }
 
     fn write(
@@ -368,13 +391,9 @@ impl proverb_types::replay::SourceCache for TargetCache {
         revision: Digest,
         bytes: Vec<u8>,
     ) {
-        self.source
-            .lock()
-            .unwrap()
-            .entry((stage, module))
-            .or_default()
-            .pending
-            .insert(slot, (revision, bytes));
+        self.with_archive(stage, module, |archive| {
+            archive.pending.insert(slot, (revision, bytes));
+        });
     }
 }
 
