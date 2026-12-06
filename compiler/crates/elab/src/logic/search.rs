@@ -433,7 +433,7 @@ impl Context<'_> {
         let ty = runtime::substitute_binders(&shifted(&self.parameters[position].1, index + 1, 0));
         !incompatible_types(&ty, goal)
     }
-    fn fact_type(&mut self, value: &Term) -> Option<Term> {
+    pub(super) fn fact_type(&mut self, value: &Term) -> Option<Term> {
         // Parameter types are already checked in their preceding telescope.
         // Reuse them instead of reinferring a closed lambda for every fact.
         if let Term::Bound { index } = value {

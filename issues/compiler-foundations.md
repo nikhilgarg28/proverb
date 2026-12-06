@@ -1323,3 +1323,10 @@ The source proof context carries named logical values through joins with
 their checked types. It validates each predecessor and keeps the binding
 in its lexical scope. A logical value cannot serve as proof evidence or
 change into a proof binding on one predecessor.
+
+An enum capture can now split an input with an unknown tag. The generated
+logical eliminator selects the actual variant and checks each payload
+against that variant's range evidence. A match-shaped requirement can
+supply the bounds. Evidence about another input or about a weaker range
+does not suffice. Closed calls can prove the requirement for literal
+payloads below the bound as well as at the bound.

@@ -503,6 +503,20 @@ impl Context<'_> {
         self.check(value.clone(), changed.clone())
             .then_some((value, changed))
     }
+
+    /// Specialize a visible proof at one constructor of an erased snapshot
+    /// conversion. The generated equality scopes the transported fact to
+    /// this arm, and the kernel checks the transported proposition.
+    pub(super) fn snapshot_branch_fact(&mut self, proof: Term, rule: &Rewrite) -> Option<Term> {
+        let ty = self.fact_type(&proof)?;
+        let ty = self.comparison_form(&ty)?;
+        let changed = replace(&ty, &rule.left, &rule.right, 0);
+        if ty == changed || !self.check(ty.clone(), Term::Sort { level: 0 }) {
+            return None;
+        }
+        let value = rule.rewrite(&ty, proof, 0);
+        self.check(value.clone(), changed).then_some(value)
+    }
     pub(super) fn proof_rewritten(&mut self, goal: &Term) -> Option<Term> {
         // Source rewrite order is observable. Try it alone first; compiler
         // join equations may help search only after those exact source steps.

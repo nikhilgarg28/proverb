@@ -1544,19 +1544,8 @@ impl<'a> Context<'a> {
             _ => Err(unsupported(statement, "this logical statement")),
         }
     }
-    fn proof_base(&mut self, original_goal: &Term) -> Option<Term> {
-        let reduced = self
-            .environment
-            .reduce_type(self.close(original_goal.clone(), false))
-            .ok()?;
-        let mut goal = &reduced;
-        for _ in &self.parameters {
-            let Term::Pi { body, .. } = goal else {
-                return None;
-            };
-            goal = body;
-        }
-        let mut candidates = if let Some((depth, facts)) = &self.visible_facts {
+    fn visible_proof_parameters(&self) -> Vec<Term> {
+        if let Some((depth, facts)) = &self.visible_facts {
             facts
                 .iter()
                 .map(|p| traits::shifted(p, (self.parameters.len() - depth) as u32, 0))
@@ -1568,7 +1557,35 @@ impl<'a> Context<'a> {
                     index: index as u32,
                 })
                 .collect::<Vec<_>>()
-        };
+        }
+    }
+
+    fn proof_base(&mut self, original_goal: &Term) -> Option<Term> {
+        let (head, arguments) = search::spine(original_goal);
+        if let (Term::Constant { name, levels }, [ty, left, right]) = (head, arguments.as_slice())
+            && name == "Eq"
+            && left == right
+        {
+            let refl = apps(
+                cu("Eq.refl", levels.clone()),
+                [(*ty).clone(), (*left).clone()],
+            );
+            if self.check(refl.clone(), original_goal.clone()) {
+                return Some(refl);
+            }
+        }
+        let reduced = self
+            .environment
+            .reduce_type(self.close(original_goal.clone(), false))
+            .ok()?;
+        let mut goal = &reduced;
+        for _ in &self.parameters {
+            let Term::Pi { body, .. } = goal else {
+                return None;
+            };
+            goal = body;
+        }
+        let mut candidates = self.visible_proof_parameters();
         let mut visible_arguments = candidates.clone();
         for value in self.runtime_values.values() {
             if let sequence::RuntimeValue::Available(value, depth) = value {
@@ -1652,7 +1669,21 @@ impl<'a> Context<'a> {
                 return Some(proof);
             }
         }
-        self.proof_from_facts(original_goal, &candidates)
+        if let Some(proof) = self.proof_from_facts(original_goal, &candidates) {
+            return Some(proof);
+        }
+        let (Term::Constant { name, levels }, [left, right]) = (head, arguments.as_slice()) else {
+            return None;
+        };
+        if name != "Nat.le" || !levels.is_empty() {
+            return None;
+        }
+        // A closed match can expose an inequality with a constructor
+        // projection as its operand. Compute the operands before proposing
+        // a numeral certificate, then check it against the original goal.
+        let left = self.comparison_form(left)?;
+        let right = self.comparison_form(right)?;
+        self.convert(search::numeral_order(&left, &right)?, original_goal)
     }
 }
 

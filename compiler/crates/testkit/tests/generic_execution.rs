@@ -2210,3 +2210,8 @@ fn enum_snapshot_observers_erase() {
 fn enum_snapshot_converts_a_known_payload_without_runtime_code() {
     assert_source_returns_42(include_str!("../../elab/tests/enum-snapshot-capture.prvb"));
 }
+
+#[test]
+fn enum_snapshot_converts_every_variant_with_checked_evidence() {
+    assert_source_returns_42(include_str!("../../elab/tests/opaque-enum-snapshot.prvb"));
+}

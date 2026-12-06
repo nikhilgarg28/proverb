@@ -2,6 +2,39 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn opaque_enum_snapshots_need_evidence_for_each_payload() {
+    let source = include_str!("opaque-enum-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    for variant in ["Read", "Write"] {
+        let weak = source.replace(
+            &format!("Packet::{variant}(byte) => byte <= 255"),
+            &format!("Packet::{variant}(byte) => byte <= 256"),
+        );
+        let (_, diagnostics) = elaborate(&weak);
+        assert!(
+            diagnostics.contains("snapshot without range evidence"),
+            "{variant}: {diagnostics}"
+        );
+    }
+    let unrelated = source
+        .replace(
+            "fn snapshot(packet: &Packet<u8>) needs(@(match packet",
+            "fn snapshot(packet: &Packet<u8>, other: &Packet<u8>) needs(@(match other",
+        )
+        .replace("snapshot(&read);", "snapshot(&read, &read);")
+        .replace("snapshot(&write);", "snapshot(&write, &write);")
+        .replace("snapshot(&empty);", "snapshot(&empty, &empty);");
+    let (_, diagnostics) = elaborate(&unrelated);
+    assert!(
+        diagnostics.contains("snapshot without range evidence"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn enum_capture_converts_the_known_payload_and_preserves_its_tag() {
     let source = include_str!("enum-snapshot-capture.prvb");
     let (checked, diagnostics) = elaborate(source);
