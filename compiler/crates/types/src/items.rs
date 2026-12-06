@@ -236,6 +236,10 @@ pub struct Sigs {
     /// the impls whose type is an ADT of the program, by the ADT
     #[serde(skip)]
     pub impls_of: FastMap<ItemId, Vec<ImplId>>,
+    /// Named candidates in implementation order. Receiver constraints and
+    /// visibility are still checked at the use site.
+    #[serde(skip)]
+    pub(crate) adt_methods: FastMap<ItemId, FastMap<String, Vec<(ImplId, SelectedMethod)>>>,
     /// Every implementation of a resolved trait, including unsupported heads.
     /// Query construction must not scan unrelated packages or discard candidates.
     #[serde(skip)]
@@ -1796,21 +1800,32 @@ fn merge(parts: impl IntoIterator<Item = Sigs>, aliases: FastMap<ItemId, (FileId
             head,
             Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Str | Kind::Never
         ) || matches!(head,Kind::Tuple(l) if out.interner.global_list(l).is_empty());
-        if primitive {
+        if primitive || matches!(head, Kind::Adt(..)) {
+            let implementation = ImplId(i as u32);
             let declaration = imp.interface.as_ref().and_then(|(def, _)| match def {
                 Def::Item(id) if imp.interface_args.is_some() => out.traits.get(id),
                 _ => None,
             });
             let (methods, owner) = declaration.map_or((&imp.methods, None), |tr| {
-                (&tr.methods, Some(ImplId(i as u32)))
+                (&tr.methods, Some(implementation))
             });
             for &f in methods {
-                out.primitive_methods
-                    .entry(head)
-                    .or_default()
-                    .entry(out.fns[f.0 as usize].name.clone())
-                    .or_default()
-                    .push((f, owner));
+                let name = out.fns[f.0 as usize].name.clone();
+                if let Kind::Adt(adt, _) = head {
+                    out.adt_methods
+                        .entry(adt)
+                        .or_default()
+                        .entry(name)
+                        .or_default()
+                        .push((implementation, (f, owner)));
+                } else {
+                    out.primitive_methods
+                        .entry(head)
+                        .or_default()
+                        .entry(name)
+                        .or_default()
+                        .push((f, owner));
+                }
             }
         }
     }
