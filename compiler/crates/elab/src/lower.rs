@@ -106,6 +106,8 @@ pub(crate) struct ProofSites {
 pub(crate) struct LoweredFunction {
     pub definition: FnDecl,
     pub uses_never: bool,
+    #[serde(default)]
+    pub uses_guard_storage: bool,
     pub literals: Vec<proverb_core::StaticDecl>,
     pub proofs: ProofSites,
     pub source_scopes: Option<SourceMarkers>,
@@ -395,6 +397,8 @@ struct Lw<'a> {
     /// Arm-local copies and shared holds introduced when their guard is reached.
     guard_bindings: HashMap<u32, Vec<match_arms::GuardBinding>>,
     borrowed_arms: HashMap<u32, match_arms::ArmBorrow<'a>>,
+    guard_restores: HashMap<u32, Vec<match_enum::GuardRestore>>,
+    uses_guard_storage: bool,
     taken: FastSet<String>,
     next: u32,
     /// each local declared with no value: whether it has one yet, on the
@@ -707,6 +711,8 @@ pub(crate) fn function(
         names: HashMap::default(),
         guard_bindings: HashMap::default(),
         borrowed_arms: HashMap::default(),
+        guard_restores: HashMap::default(),
+        uses_guard_storage: false,
         taken: crate::logical_parameters(&f.generics).into_iter().collect(),
         next: 0,
         deferred: HashMap::default(),
@@ -997,6 +1003,7 @@ pub(crate) fn function(
     literals.sort_unstable_by_key(|(node, _)| *node);
     Ok(LoweredFunction {
         uses_never: never_type_used.get().is_some(),
+        uses_guard_storage: lw.uses_guard_storage,
         definition,
         proofs,
         literals: literals.into_iter().map(|(_, literal)| literal).collect(),

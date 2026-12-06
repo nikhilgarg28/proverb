@@ -84,6 +84,9 @@ impl Elaborated {
 // Source identifiers cannot contain a dollar sign. No source declaration
 // can introduce a constructor for this empty Core enum.
 const NEVER_ENUM: &str = "$never";
+// Internal storage for a guard-local Copy value that has no initial value
+// until its constructor is inspected.
+const GUARD_COPY_ENUM: &str = "$guard copy";
 
 /// The names of the program's declarations in the core: a declaration of
 /// the root module of the first package by its name, any other by its
@@ -882,6 +885,7 @@ fn run(
     let mut proof_sites = HashMap::default();
     let mut source_scopes = Vec::new();
     let mut reuse = Reuse::default();
+    let mut uses_guard_storage = false;
     for (i, (f, (r, status))) in sigs.fns.iter().zip(lowered).enumerate() {
         if let Some(hit) = status {
             reuse.reused += usize::from(hit);
@@ -889,6 +893,7 @@ fn run(
         }
         match r {
             Some(Ok(lowered)) => {
+                uses_guard_storage |= lowered.uses_guard_storage;
                 if lowered.uses_never {
                     names.never_type_used.get_or_init(|| ());
                 }
@@ -1256,6 +1261,32 @@ fn run(
             copy: true,
             plain: true,
         });
+    }
+    if uses_guard_storage {
+        program
+            .generics
+            .enums
+            .push(proverb_core::syntax::GenericEnumDecl {
+                parameters: vec![proverb_core::TypeParameter {
+                    name: "T".into(),
+                    copy: true,
+                    discard: true,
+                }],
+                bounds: vec![],
+                indices: vec![],
+                linear: false,
+                definition: EnumDecl {
+                    name: GUARD_COPY_ENUM.into(),
+                    linkage: proverb_core::syntax::Linkage::Internal,
+                    model_origin: None,
+                    variants: vec![
+                        ("Empty".into(), vec![]),
+                        ("Full".into(), vec![proverb_core::Ty::Param("T".into())]),
+                    ],
+                    copy: true,
+                    plain: true,
+                },
+            });
     }
     let mut proof_cache = cache.map(replay::ProofCache::new);
     logic::elaborate(

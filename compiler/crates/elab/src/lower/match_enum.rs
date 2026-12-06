@@ -4,6 +4,7 @@ use super::*;
 use match_arms::Candidate;
 
 mod guarded_place;
+pub(super) use guarded_place::GuardRestore;
 mod sibling_tags;
 use proverb_resolve::ItemId;
 

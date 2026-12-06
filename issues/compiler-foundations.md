@@ -1195,3 +1195,12 @@ Floating-point guard copies now use the same private storage. The initial
 value is built from zero bits at the exact source width. The successful
 arm observes the negative-zero bits the guard wrote, and the failure and
 different-variant paths observe the original positive values.
+
+A mutable guard can also copy an aggregate or a type parameter with Copy
+and Discard evidence. The elaborator saves the local in an ordinary
+internal Core enum and recovers the chosen value in the selected body.
+This uses regular Core variant operations and needs no new trust. Failed
+guards leave the original payload live. Aggregate recovery adds a
+discriminant test. The checker can verify a proof inside the guard after
+a whole aggregate assignment. Proving the same exact aggregate value in
+the selected body still needs the guard's path-specific facts.

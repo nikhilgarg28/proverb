@@ -6479,3 +6479,31 @@ fn a_proof_in_a_mutating_guard_reads_its_private_copy() {
     let (_, diagnostics) = elaborate(&source.replace("prove(n === 42)", "prove(n === 7)"));
     assert!(diagnostics.contains("P0312"), "{diagnostics}");
 }
+
+#[test]
+fn a_guard_checks_proofs_against_its_private_aggregate_copy() {
+    let source = r#"
+        #[derive(Copy)] struct Badge { value: u32 }
+        #[derive(!Discard)] enum Ticket { Seat(Badge), Row(Badge) }
+        fn read(t: Ticket) -> Badge {
+            match t { Ticket::Seat(n) => n, Ticket::Row(n) => n }
+        }
+        fn choose(t: Ticket, take: bool) -> Badge {
+            match t {
+                Ticket::Seat(mut n) if {
+                    n = Badge { value: 42 };
+                    prove(n.value === 42);
+                    take
+                } => n,
+                _ => read(t)
+            }
+        }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let (_, diagnostics) =
+        elaborate(&source.replace("prove(n.value === 42)", "prove(n.value === 7)"));
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}

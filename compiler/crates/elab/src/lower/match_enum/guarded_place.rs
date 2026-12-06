@@ -4,9 +4,34 @@ use super::*;
 #[derive(Clone)]
 struct GuardedVariant<'a> {
     fields: Vec<Node<'a>>,
-    copies: Vec<(usize, String)>,
+    copies: Vec<GuardCopy>,
     guard: Node<'a>,
     body: Node<'a>,
+}
+
+#[derive(Clone)]
+struct GuardCopy {
+    index: usize,
+    local: String,
+    slot: Option<GuardSlot>,
+}
+
+#[derive(Clone)]
+struct GuardSlot {
+    place: Place,
+    ty: CTy,
+}
+
+impl GuardSlot {
+    fn ty(&self) -> CTy {
+        CTy::Apply(crate::GUARD_COPY_ENUM.into(), vec![self.ty.clone()], vec![])
+    }
+}
+
+pub(in crate::lower) struct GuardRestore {
+    local: String,
+    original: String,
+    slot: GuardSlot,
 }
 
 impl<'a> Lw<'a> {
@@ -86,15 +111,33 @@ impl<'a> Lw<'a> {
                     // of whether the selected arm will have a mutable local.
                     if self.tys.copy(ty) {
                         let core = self.core_ty(ty, field.span())?;
-                        let init = self.initial_guard_scalar(ty).ok_or_else(unsupported)?;
                         let local = self.declare(binding.index(), binding.text(self.text));
-                        self.emit(Stmt::Var(local.clone(), core));
-                        self.scopes
-                            .last_mut()
-                            .expect("match scope")
-                            .push(local.clone());
-                        self.emit(Stmt::Assign(Place::Loc(local.clone()), init));
-                        copies.push((index, local));
+                        let slot = if let Some(init) = self.initial_guard_scalar(ty) {
+                            self.emit(Stmt::Var(local.clone(), core));
+                            self.scopes
+                                .last_mut()
+                                .expect("match scope")
+                                .push(local.clone());
+                            self.emit(Stmt::Assign(Place::Loc(local.clone()), init));
+                            None
+                        } else {
+                            if !self.can_discard(ty, field)? {
+                                return Err(unsupported());
+                            }
+                            self.uses_guard_storage = true;
+                            let storage = CTy::Apply(
+                                crate::GUARD_COPY_ENUM.into(),
+                                vec![core.clone()],
+                                vec![],
+                            );
+                            let place = Place::Loc(self.temp(storage.clone()));
+                            self.emit(Stmt::Assign(
+                                place.clone(),
+                                RVal::Variant(storage, "Empty".into(), vec![]),
+                            ));
+                            Some(GuardSlot { place, ty: core })
+                        };
+                        copies.push(GuardCopy { index, local, slot });
                     }
                 }
             }
@@ -239,15 +282,106 @@ impl<'a> Lw<'a> {
         }))
     }
 
-    fn start_guard_copies(&mut self, case: &GuardedVariant<'a>, views: &[String]) {
-        for (index, name) in &case.copies {
-            let local = Place::Loc(name.clone());
-            self.emit(Stmt::Drop(local.clone()));
+    fn run_payload_guard(
+        &mut self,
+        candidate: &GuardedVariant<'a>,
+        views: &[String],
+        result: Place,
+    ) -> R<()> {
+        let local_storage = candidate.copies.iter().any(|copy| copy.slot.is_some());
+        if local_storage {
+            self.open();
+        }
+        for copy in &candidate.copies {
+            let local = Place::Loc(copy.local.clone());
+            if let Some(slot) = &copy.slot {
+                self.emit(Stmt::Var(copy.local.clone(), slot.ty.clone()));
+                self.scopes
+                    .last_mut()
+                    .expect("guard locals")
+                    .push(copy.local.clone());
+                self.guard_restores
+                    .entry(candidate.body.index())
+                    .or_default()
+                    .push(GuardRestore {
+                        local: copy.local.clone(),
+                        original: views[copy.index].clone(),
+                        slot: slot.clone(),
+                    });
+            } else {
+                self.emit(Stmt::Drop(local.clone()));
+            }
             self.emit(Stmt::Assign(
                 local,
-                RVal::Use(Operand::Copy(Place::Loc(views[*index].clone()))),
+                RVal::Use(Operand::Copy(Place::Loc(views[copy.index].clone()))),
             ));
         }
+
+        self.compute_into(candidate.guard, result)?;
+        if local_storage {
+            for copy in &candidate.copies {
+                if let Some(slot) = &copy.slot {
+                    self.whole(&copy.local, candidate.guard.span())?;
+                    self.emit(Stmt::Drop(slot.place.clone()));
+                    self.emit(Stmt::Assign(
+                        slot.place.clone(),
+                        RVal::Variant(
+                            slot.ty(),
+                            "Full".into(),
+                            vec![Operand::Copy(Place::Loc(copy.local.clone()))],
+                        ),
+                    ));
+                }
+            }
+            let guard = self.end_branch(false);
+            self.emit(guard);
+        }
+        Ok(())
+    }
+
+    pub(in crate::lower) fn restore_guard_copies(&mut self, body: Node<'a>) -> R<()> {
+        let Some(restores) = self.guard_restores.remove(&body.index()) else {
+            return Ok(());
+        };
+        for restore in restores {
+            let local = Place::Loc(restore.local.clone());
+            self.emit(Stmt::Var(restore.local.clone(), restore.slot.ty));
+            self.scopes
+                .last_mut()
+                .expect("selected body")
+                .push(restore.local);
+            let payload = self.fresh_name();
+            // This source arm was selected only after its guard saved Full.
+            // Core requires both storage tags to leave the local initialized.
+            self.emit_enum_match(
+                body,
+                |arms| Stmt::CaseE(Operand::Copy(restore.slot.place), arms),
+                vec![
+                    Arm {
+                        variant: "Empty".into(),
+                        binds: vec![],
+                        body: Stmt::Assign(
+                            local.clone(),
+                            RVal::Use(Operand::Copy(Place::Loc(restore.original))),
+                        ),
+                    },
+                    Arm {
+                        variant: "Full".into(),
+                        binds: vec![payload.clone()],
+                        body: Stmt::Block(vec![
+                            Stmt::Assign(
+                                local,
+                                RVal::Use(Operand::Move(Place::Loc(payload.clone()))),
+                            ),
+                            Stmt::End(payload),
+                        ]),
+                    },
+                ],
+                None,
+                true,
+            )?;
+        }
+        Ok(())
     }
 
     fn test_payload_guards(
@@ -262,8 +396,7 @@ impl<'a> Lw<'a> {
         let views = self.payload_slots(first.fields.len());
         for case in cases {
             for (index, (&field, slot)) in case.fields.iter().zip(&views).enumerate() {
-                if field.kind() != K::WildPat
-                    && !case.copies.iter().any(|(copied, _)| *copied == index)
+                if field.kind() != K::WildPat && !case.copies.iter().any(|copy| copy.index == index)
                 {
                     self.name_match_binding(field, slot, None)?;
                 }
@@ -286,8 +419,7 @@ impl<'a> Lw<'a> {
         if numbered {
             self.guard_choice(cases, &views, selected)?;
         } else {
-            self.start_guard_copies(first, &views);
-            self.compute_into(first.guard, selected.clone())?;
+            self.run_payload_guard(first, &views, selected.clone())?;
         }
         self.release(self.scopes.len(), first.guard.span(), true)?;
         Ok((views, self.end_branch(false)))
@@ -303,8 +435,13 @@ impl<'a> Lw<'a> {
             self.emit(Stmt::Assign(selected.clone(), RVal::Use(Operand::Nat(0))));
             return Ok(());
         };
-        self.start_guard_copies(first, views);
-        let test = self.operand(first.guard)?;
+        let test = if first.copies.is_empty() {
+            self.operand(first.guard)?
+        } else {
+            let result = Place::Loc(self.temp(CTy::Bool));
+            self.run_payload_guard(first, views, result.clone())?;
+            Operand::Move(result)
+        };
         self.settle();
         let yes = Stmt::Assign(
             selected.clone(),

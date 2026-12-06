@@ -568,6 +568,7 @@ impl<'a> Lw<'a> {
             return Err(ny(at, "no fallback arm", "a non-exhaustive match"));
         };
         self.open();
+        self.restore_guard_copies(arm.body)?;
         let borrowed = if let Some(binding) = self.borrowed_arms.get(&arm.body.index()).cloned() {
             let index = self.aliases.len();
             self.hold_source_place(
