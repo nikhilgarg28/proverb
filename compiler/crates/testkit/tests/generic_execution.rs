@@ -2298,6 +2298,11 @@ fn generic_enum_call_snapshots_erase_in_each_profile() {
 }
 
 #[test]
+fn logical_equivalence_witnesses_erase_in_each_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/logical-equivalence.prvb"));
+}
+
+#[test]
 fn generic_logical_receiver_snapshot_witnesses_erase_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/generic-receiver-snapshot-witness.prvb"

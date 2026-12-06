@@ -10,6 +10,13 @@ pub trait Model {
     logic fn model(s: Snap<Self>) -> M;
 }
 
+pub trait PartialEquiv: Logical {
+    logic fn equiv(a: Self, b: Self) -> Prop;
+    logic fn sym(a: Self, b: Self, ab: @(Self::equiv(a, b))) -> @(Self::equiv(b, a));
+    logic fn trans(a: Self, b: Self, c: Self, ab: @(Self::equiv(a, b)), bc: @(Self::equiv(b, c)))
+        -> @(Self::equiv(a, c));
+}
+
 // The logic functions on `Nat` that state the results of the bit
 // operators (`ops.int.bits`), and the powers of two the wrapping methods
 // are stated with (`ops.int.variants`).

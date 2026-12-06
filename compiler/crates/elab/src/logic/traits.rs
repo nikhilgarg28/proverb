@@ -74,6 +74,7 @@ pub(super) struct Traits {
     pub model_program: proverb_core::Program,
     model_names: crate::HashMap<ItemId, String>,
     pub interfaces: std::collections::HashMap<ItemId, Interface>,
+    partial_equiv: Option<(ItemId, usize)>,
     pub implementations: Vec<Implementation>,
     pub tasks: BTreeMap<u32, Task>,
     proposition_tasks: crate::HashMap<ItemId, u32>,
@@ -734,6 +735,7 @@ impl Traits {
             },
             model_names: names.items.clone(),
             interfaces: Default::default(),
+            partial_equiv: None,
             implementations: vec![],
             tasks: Default::default(),
             proposition_tasks: Default::default(),
@@ -756,17 +758,8 @@ impl Traits {
             }
             let file = resolved.world.file(tr.file);
             let decl = file.parsed.tree.node(tr.node);
-            let logical_carrier = decl.child(K::Bounds).is_some_and(|bounds| {
-                bounds.children().filter(|b| b.kind() == K::Bound).any(|bound| {
-                    bound.child(K::PathType)
-                        .and_then(|p| p.children().filter(|n| n.kind() == K::PathSeg).last())
-                        .and_then(|s| s.child(K::Ident))
-                        .is_some_and(|token| {
-                            matches!(resolved_at(resolved, tr.file, token.index()), Some(Def::Builtin(i))
-                                if proverb_resolve::names::BUILTIN[i as usize].0 == "Logical")
-                        })
-                })
-            });
+            let logical_carrier =
+                crate::source_std::has_logical_self_bound(resolved, tr.file, decl);
             fn uses_self_input(
                 resolved: &Resolved,
                 file: FileId,
@@ -919,6 +912,13 @@ impl Traits {
             if let Err(d) = interface {
                 result.interfaces.remove(&id);
                 diags.push((tr.file, *d));
+            } else if resolved.world.is_std_item(id, "logical", "PartialEquiv")
+                && let Some(member) = result.interfaces[&id]
+                    .members
+                    .iter()
+                    .position(|m| m.name == "equiv")
+            {
+                result.partial_equiv = Some((id, member));
             }
         }
 
@@ -1878,6 +1878,31 @@ impl Traits {
             projection(&members, *member, value)
         }))
     }
+    pub(super) fn equivalence(
+        &self,
+        cx: &Context<'_>,
+        receiver: &Receiver,
+        at: Node<'_>,
+    ) -> Result<Term> {
+        let (trait_, member) = self
+            .partial_equiv
+            .ok_or_else(|| unsupported(at, "the declared equivalence of this logical type"))?;
+        if let Some(implementation) = self.implementation(cx, receiver, trait_) {
+            let arguments = self.implementation_arguments(cx, implementation, receiver, at)?;
+            return Ok(self.member_value(&implementation.members[member], &arguments));
+        }
+        let witness = self.witness(cx, receiver, trait_, at)?;
+        let interface = &self.interfaces[&trait_];
+        let inputs = interface
+            .inputs_at(cx, receiver)
+            .ok_or_else(|| unsupported(at, "the model used by this logical equivalence"))?;
+        Ok(dependent_projection(
+            &interface.members_at(&inputs),
+            member,
+            witness,
+        ))
+    }
+
     fn member_value(&self, member: &ImplementedMember, arguments: &[Term]) -> Term {
         match member {
             ImplementedMember::Function(id) => {

@@ -1362,19 +1362,22 @@ impl<'a> Context<'a> {
                     ">=" => Ok(apps(c("Nat.le"), [b, a])),
                     "===" | "!==" | "==" | "!=" => {
                         let ty = self.infer(a.clone(), es[0])?;
-                        if matches!(op.as_str(), "==" | "!=")
+                        let equality = if matches!(op.as_str(), "==" | "!=")
                             && !matches!(&ty, Term::Constant {name,levels} if levels.is_empty() && matches!(name.as_str(), "Nat" | "Int" | "Bool"))
+                            && !snapshots::is_bounded_integer_type(&ty)
                         {
-                            return Err(unsupported(
-                                n,
-                                "the declared equivalence of this logical type",
-                            ));
-                        }
-                        let sort = self.infer(ty.clone(), es[0])?;
-                        let Term::Sort { level } = sort else {
-                            return Err(self.mismatch(n));
+                            let receiver = self.model_value_receiver(es[0]).ok_or_else(|| {
+                                unsupported(n, "the declared equivalence of this logical type")
+                            })?;
+                            let relation = self.traits.equivalence(self, &receiver, n)?;
+                            apps(relation, [a, b])
+                        } else {
+                            let sort = self.infer(ty.clone(), es[0])?;
+                            let Term::Sort { level } = sort else {
+                                return Err(self.mismatch(n));
+                            };
+                            apps(cu("Eq", vec![level]), [ty, a, b])
                         };
-                        let equality = apps(cu("Eq", vec![level]), [ty, a, b]);
                         Ok(if matches!(op.as_str(), "!=" | "!==") {
                             pi(equality, c("False"))
                         } else {

@@ -1155,8 +1155,8 @@ fn run(
             ));
             continue;
         };
-        // The pure resource interface and its law witnesses are checked in
-        // the logical environment. It has no runtime dispatch table.
+        // Pure logical interfaces on logical carriers are checked by their
+        // witnesses and have no runtime dispatch table.
         if source_std.logical_traits.contains(tr) {
             continue;
         }

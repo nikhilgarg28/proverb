@@ -1575,3 +1575,12 @@ The source regression checks the replaced value, the untouched branch and
 a fieldless variant. Its stale entry snapshot fails after the overwrite.
 The existing Core model already checks the distinction between the held
 field and the owned temporary.
+
+Logical comparison now selects the canonical `std::logical::PartialEquiv`
+declaration for a concrete logical type. `==` applies its checked relation
+and `!=` negates that proposition. The source fixture implements the
+trait through an alias, checks both operator forms, and rejects using the
+relation as an identity proof. Equality on bounded integer snapshots uses
+identity at the declared width. Rust and Lean accept a checked coarse
+relation and reject using it to prove that false and true are identical.
+Generic model-equivalence bounds and ordering still need implementation.

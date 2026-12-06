@@ -2,6 +2,25 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn logical_equivalence_selects_the_standard_relation_without_using_identity() {
+    let source = include_str!("logical-equivalence.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace("-> @(a == b) { h }", "-> @(a === b) { h }");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+
+    let other_width = source.replace(
+        "bounded_uses_identity(a: Snap<u8>, b: Snap<u8>",
+        "bounded_uses_identity(a: Snap<u8>, b: Snap<u16>",
+    );
+    let (_, diagnostics) = elaborate(&other_width);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+
+#[test]
 fn generic_logical_witnesses_use_the_receiver_snapshot_parameters() {
     let source = include_str!("generic-receiver-snapshot-witness.prvb");
     let (checked, diagnostics) = elaborate(source);

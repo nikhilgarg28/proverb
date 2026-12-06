@@ -147,6 +147,22 @@ private def modelProgram : Program := {program with
     application := {name := "Relation",receiver := u32}
     logicalWitness := some (reflexiveWitness (c "Nat"))}]}
 
+private def coarseRelation (asIdentity : Bool) : Program :=
+  let bool := c "Bool"
+  let relation := .lam bool (.lam bool (c "True"))
+  let relationType : LTerm := .pi bool (.pi bool (.sort 0))
+  let law := .lam relationType (.pi bool (app (app (.bound 1) (.bound 0)) (.bound 0)))
+  let witness := [relationType,law,relation,.lam bool (c "True.intro")].foldl app (.constant "PSigma.mk" [1,0])
+  let holds := [c "Bool.false",c "Bool.true"].foldl app relation
+  let identity := [bool,c "Bool.false",c "Bool.true"].foldl app (.constant "Eq" [1])
+  let proof : ProofKernel.Definition := {
+    name := "coarse_relation_proof",type := holds,value := c "True.intro",opaqueBody := true}
+  let use : ProofKernel.Definition := {
+    name := "use_coarse_relation",type := if asIdentity then identity else holds,value := c proof.name}
+  {traits := [{name := "Coarse",logicalModels := ["Self"],logicalInterface := some relationFamily}],
+    impls := [{name := "bool-coarse",application := {name := "Coarse",receiver := .bool},logicalWitness := some witness}],
+    logicalDefinitions := [proof,use],fns := [main]}
+
 private def twoModelProgram : Program :=
   let family : LTerm := .lam (.sort 1) (.lam (.sort 1)
     ([.bound 1,.lam (.bound 1) (.bound 1)].foldl app (.constant "PSigma" [1,1])))
@@ -353,6 +369,11 @@ def generatedReceiverSnapshot (seed : Nat) : Program × Bool :=
   | .error error => (panic! error, true)
 
 def tests : List Test := genericWitnessTests ++ genericReceiverSnapshotTests ++ [
+  {name := "logical equivalence may relate distinct values",rule := "logic.eq.equiv",
+    accept := true,prog := coarseRelation false,run := some (.returned "42")},
+  {name := "logical equivalence cannot substitute for identity",rule := "logic.eq.equiv",
+    accept := false,prog := coarseRelation true},
+
   {name := "a record snapshot witness preserves nested field ranges",rule := "core.check.generic-logic",accept := true,
     prog := recordSnapshot 8 8,run := some (.returned "42")},
   {name := "a record snapshot cannot substitute a wider nested field",rule := "core.check.generic-logic",accept := false,

@@ -3,6 +3,30 @@ use super::*;
 use proverb_core::typed_postcondition::control::{Origin, PointState};
 use proverb_core::{EntrySnapshotPlace, Ty, runtime_model};
 
+/// Only the scalar snapshot types have built-in logical equivalence.
+pub(super) fn is_bounded_integer_type(ty: &Term) -> bool {
+    let (head, arguments) = search::spine(ty);
+    let [carrier, family] = arguments.as_slice() else {
+        return false;
+    };
+    if !matches!(head, Term::Constant { name, levels } if name == "PSigma" && levels == &[1, 0]) {
+        return false;
+    }
+    static SNAPSHOTS: std::sync::LazyLock<Vec<(Term, Term)>> = std::sync::LazyLock::new(|| {
+        [false, true]
+            .into_iter()
+            .flat_map(|signed| {
+                [8, 16, 32, 64, 128].map(move |width| {
+                    runtime_model::integer_snapshot(width, signed).expect("supported integer width")
+                })
+            })
+            .collect()
+    });
+    SNAPSHOTS
+        .iter()
+        .any(|(ty, range)| *carrier == ty && *family == range)
+}
+
 /// The finite certificate holds the model value and a proof of its range.
 fn integer_snapshot(integer: proverb_types::IntTy, target: proverb_target::Target) -> (Term, Term) {
     proverb_core::runtime_model::integer_snapshot(integer.bits(target), integer.signed())
