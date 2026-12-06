@@ -634,8 +634,7 @@ fn run() -> Result<()> {
         if compiler_main
             || check_image.is_some()
             || fallback.is_some()
-            || audit_image
-            || (delta_input && target != "aarch64-apple-darwin")
+            || ((delta_input || audit_image) && target != "aarch64-apple-darwin")
         {
             return Err(Box::new(Unsupported(
                 "unsupported clean target link options".into(),
@@ -652,6 +651,7 @@ fn run() -> Result<()> {
             stats,
             content_addressed,
             delta: delta_input.then_some(section_delta),
+            audit: audit_image,
         });
     }
     let mut profile = Profile(stats.then(Instant::now));
@@ -997,6 +997,7 @@ struct CleanTarget<'a> {
     stats: bool,
     content_addressed: bool,
     delta: Option<bool>,
+    audit: bool,
 }
 
 fn clean_target(request: CleanTarget<'_>) -> Result<()> {
@@ -1010,6 +1011,7 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
         stats,
         content_addressed,
         delta,
+        audit,
     } = request;
     if delta.is_some() && !content_addressed {
         return Err("object deltas require content-addressed build inputs".into());
@@ -1058,7 +1060,8 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new(".")),
     )?;
-    if let Some((cache, key)) = &request
+    if !audit
+        && let Some((cache, key)) = &request
         && let Some((source, digest)) = cache.historical_image(key)
         && let Some((publication, size)) =
             publish::restore_image(pending.as_file_mut(), source, digest)?
@@ -1100,7 +1103,11 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
             None => load_inputs()?,
         }
     };
-    let image = link(&inputs, entry).map_err(|e| Unsupported(e.to_string()))?;
+    let image = match link(&inputs, entry) {
+        Ok(image) => image,
+        Err(error) if error.is::<std::io::Error>() => return Err(error),
+        Err(error) => return Err(Box::new(Unsupported(error.to_string()))),
+    };
     let publication = publish::write_image(pending.as_file_mut(), previous, &image)?;
     if let Some((cache, key)) = request
         && let Err(error) = cache.remember_image(
@@ -1281,6 +1288,7 @@ mod target_cache_tests {
                     stats: false,
                     content_addressed: true,
                     delta: None,
+                    audit: false,
                 })
             };
             render(entry, target).unwrap();

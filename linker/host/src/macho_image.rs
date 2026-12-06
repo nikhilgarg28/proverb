@@ -32,7 +32,9 @@ pub fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
     text.resolve_page_refs(prefix)?;
     let rebases = text.resolve_pointers(prefix)?;
     let image = executable(&text, &rebases, start + prefix, prefix)?;
-    text.audit_rebases(&image, prefix)?;
+    text.audit_rebases(&image, prefix).map_err(|error| {
+        std::io::Error::other(format!("independent Mach-O rebase audit: {error}"))
+    })?;
     Ok(image)
 }
 
@@ -143,7 +145,7 @@ impl Text {
                     encoded,
                 )
             } {
-                return Err("ARM64 branch failed destination audit".into());
+                return Err(std::io::Error::other("ARM64 branch failed destination audit").into());
             }
         }
         Ok(prefix)
@@ -867,7 +869,9 @@ fn executable(text: &Text, rebases: &[u8], entry: usize, prefix: usize) -> Resul
         let digest = Sha256::digest(&image[i * SIGN_PAGE..((i + 1) * SIGN_PAGE).min(signed_len)]);
         image.extend_from_slice(&digest);
     }
-    super::macho_pages::verify(&image)?;
+    super::macho_pages::verify(&image).map_err(|error| {
+        std::io::Error::other(format!("independent Mach-O signature audit: {error}"))
+    })?;
     Ok(image)
 }
 

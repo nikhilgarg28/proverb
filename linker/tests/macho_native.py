@@ -29,8 +29,8 @@ def check(linker, root):
     command = [linker, "--entry", "_main", "--cache-dir", cache, "--stats",
                "--previous", image, "-o", image, *inputs]
 
-    def link(expected):
-        result = subprocess.run(command, check=True, capture_output=True, text=True)
+    def link(expected, *options):
+        result = subprocess.run([*command, *options], check=True, capture_output=True, text=True)
         assert expected in result.stderr, result.stderr
         verify(image)
 
@@ -39,6 +39,8 @@ def check(linker, root):
     with image.open("rb") as old:
         link("reused target executable")
         assert image.stat().st_ino != os.fstat(old.fileno()).st_ino
+    assert image.read_bytes() == original
+    link("linked target executable", "--audit")
     assert image.read_bytes() == original
 
     generation, = cache.glob("generation-*")
@@ -106,9 +108,10 @@ def check_driver(proverb, linker, root):
     env = dict(os.environ, PROVERB_LINK=str(linker))
     env.pop("MACOSX_DEPLOYMENT_TARGET", None)
 
-    def build(expected):
+    def build(expected, *options):
         subprocess.run([proverb, "build", "--backend", "cranelift", "--dev-linker", "auto",
-                        "--manifest-path", manifest, "--timings-json", timings, "-o", program],
+                        "--manifest-path", manifest, "--timings-json", timings, "-o", program,
+                        *options],
                        env=env, check=True)
         stages = json.loads(timings.read_text())["stages"]
         link, = (stage for stage in stages if stage["stage"] == "dev-link")
@@ -121,6 +124,8 @@ def check_driver(proverb, linker, root):
         verify(program, value)
         if value == 43:
             assert link["delta_objects_sent"] > 0, link
+    build("proverb", "--verify-incremental")
+    verify(program, 43)
     (src / "main.prvb").write_text("fn main() { assert(false); }\n")
     build("system")
     aborted = subprocess.run([program], capture_output=True, text=True)
