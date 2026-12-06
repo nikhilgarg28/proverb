@@ -37,6 +37,42 @@ inductive Selects (parent : Val) : Path → Val → Prop where
   | range : Selects parent base (.arr values) → lo ≤ hi → hi ≤ values.length →
       Selects parent (.range base lo hi) (.arr ((values.drop lo).take (hi - lo)))
 
+/-- Replay a selector's steps against the original capture. The result carries
+the constructor and extent evidence required by Project. -/
+def Path.select? (parent : Val) : (p : Path) → Option {v // Selects parent p v}
+  | .here => some ⟨parent, .here⟩
+  | .field base name => do
+    let ⟨.struct fields, prior⟩ ← base.select? parent | none
+    match h : fields.lookup name with
+    | some v => return ⟨v, .field prior h⟩
+    | none => none
+  | .payload base tag i => do
+    let ⟨.enum active fields, prior⟩ ← base.select? parent | none
+    if htag : active = tag then
+      match h : fields[i]? with
+      | some v => return ⟨v, .payload (htag ▸ prior) h⟩
+      | none => none
+    else none
+  | .elem base i => do
+    let ⟨.arr values, prior⟩ ← base.select? parent | none
+    match h : values[i]? with
+    | some v => return ⟨v, .elem prior h⟩
+    | none => none
+  | .range base lo hi => do
+    let ⟨.arr values, prior⟩ ← base.select? parent | none
+    if h : lo ≤ hi ∧ hi ≤ values.length then
+      return ⟨_, .range prior h.1 h.2⟩
+    else none
+
+theorem Selects.replay (selection : Selects parent p v) :
+    p.select? parent = some ⟨v, selection⟩ := by
+  induction selection with
+  | here => rfl
+  | field _ found ih | payload _ found ih | elem _ found ih =>
+    simp [Path.select?, ih]
+    split <;> grind
+  | range _ ordered bounded ih => simp [Path.select?, ih, ordered, bounded]
+
 /-- When the original referent agrees with its capture, the interpreter
 reads the selected capture at the actual projected address. -/
 theorem Selects.read {st : MState} {root : StorageAddress}
@@ -81,5 +117,32 @@ theorem View.death_blocks_read {past : LifetimeResource.History world}
     ¬ view.Readable world st := by
   rintro ⟨⟨rest, live⟩, _⟩
   exact dead.properties.2.2 (live.mem_iff.mpr (by simp))
+
+/-- Reference execution for a returned selector address. Start from the
+particular input view, including any projections already present on it. -/
+def View.projectAt? (view : View key) (path : Path) (returned : StorageAddress) :
+    Option (View key) :=
+  if returned = path.address view.address then do
+    let ⟨selected, selection⟩ ← path.select? view.captured
+    if ready : selected.isEmpty = false then
+      return view.project path selection ready
+    else none
+  else none
+
+theorem View.projectAt_readable {view result : View key}
+    (original : view.Readable world st)
+    (checked : view.projectAt? path returned = some result) :
+    result.address = returned ∧ result.Readable world st := by
+  by_cases address : returned = path.address view.address
+  · cases selected : path.select? view.captured with
+    | none => simp [View.projectAt?, address, selected] at checked
+    | some selectedValue =>
+      obtain ⟨v, evidence⟩ := selectedValue
+      by_cases ready : v.isEmpty = false
+      · simp [View.projectAt?, address, selected, ready] at checked
+        subst result
+        exact ⟨address.symm, view.project_readable original evidence ready⟩
+      · simp [View.projectAt?, address, selected, ready] at checked
+  · simp [View.projectAt?, address] at checked
 
 end Proverb.SharedProjection
