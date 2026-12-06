@@ -179,6 +179,8 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "generic-conditional-proofs.prvb",
         "generic-compound-conditions.prvb",
         "generic-signed-models.prvb",
+        "snapshot-signatures.prvb",
+        "snapshot-reads.prvb",
         "generic-struct-models.prvb",
         "generic-enum-models.prvb",
         "generic-enum-matches.prvb",

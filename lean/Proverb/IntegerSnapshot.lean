@@ -28,6 +28,32 @@ def FitsSigned (width : Nat) (value : Int) : Prop :=
 
 def Signed (width : Nat) := {value : Int // FitsSigned width value}
 
+/-- Both Int constructors store a natural less than the signed half-range.
+For a negative value the constructor stores its absolute value minus one. -/
+def constructorMagnitude : Int → Nat
+  | .ofNat n => n
+  | .negSucc n => n
+
+def SignedCertificate (width : Nat) :=
+  PSigma fun value : Int => constructorMagnitude value ≤ IntegerModel.pow2 (width - 1) - 1
+
+theorem constructorMagnitude_fits (width : Nat) (value : Int) :
+    constructorMagnitude value ≤ IntegerModel.pow2 (width - 1) - 1 ↔ FitsSigned width value := by
+  have positive : 0 < IntegerModel.pow2 (width - 1) := Nat.two_pow_pos _
+  unfold FitsSigned signedLimit
+  generalize IntegerModel.pow2 (width - 1) = limit at *
+  cases value <;> simp [constructorMagnitude, Int.ofNat_eq_natCast, Int.negSucc_eq] <;> omega
+
+def signedToCertificate (s : Signed width) : SignedCertificate width :=
+  ⟨s.val, (constructorMagnitude_fits width s.val).mpr s.property⟩
+
+def signedFromCertificate (p : SignedCertificate width) : Signed width :=
+  ⟨p.fst, (constructorMagnitude_fits width p.fst).mp p.snd⟩
+
+theorem signedFromTo (s : Signed width) : signedFromCertificate (signedToCertificate s) = s := rfl
+theorem signedToFrom (p : SignedCertificate width) :
+    signedToCertificate (signedFromCertificate p) = p := rfl
+
 def packUnsigned (value : Nat) (fits : value < IntegerModel.pow2 width) : Unsigned width :=
   ⟨value, fits⟩
 

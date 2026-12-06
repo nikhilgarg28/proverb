@@ -31,7 +31,15 @@ fn checked_answer() -> u8 {
     prove(n === 42);
     n
 }
+logic fn signed_byte(x: Snap<i8>) -> @(x === x) { _ }
+logic fn signed_wide(x: Snap<i128>) -> @(x === x) { _ }
 fn main() -> u32 {
+    let mut byte: i8 = -128;
+    let low = signed_byte(snap!(byte));
+    byte = 127;
+    let high = signed_byte(snap!(byte));
+    let minimum: i128 = -170141183460469231731687303715884105728;
+    let wide_low = signed_wide(snap!(minimum));
     let mut flag = false;
     let old = turn_on(&mut flag);
     prove(snap!(old) === false);

@@ -71,7 +71,9 @@ fn needs_computation(term: &Term) -> bool {
         if let Term::Constant { name, .. } = head {
             match name.as_str() {
                 "Nat.add" | "Nat.sub" | "Nat.mul" | "Nat.pred" | "Nat.succ" | "Nat.rec"
-                | "Nat.le.rec" | "Bool.rec" | "Eq.rec" | "And.left" | "And.right" => return true,
+                | "Nat.le.rec" | "Int.rec" | "Bool.rec" | "Eq.rec" | "And.left" | "And.right" => {
+                    return true;
+                }
                 "PSigma.fst" | "PSigma.snd"
                     if args.get(2).is_some_and(|arg| {
                         matches!(spine(arg).0,

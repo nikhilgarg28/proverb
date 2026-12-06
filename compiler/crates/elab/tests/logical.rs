@@ -2494,6 +2494,9 @@ fn snapshots_retain_their_source_type_and_range_in_logical_signatures() {
         "logic fn bad(p: Prop, q: Prop, h: @p) -> @q { snap!(h) }",
         "logic fn bad(x: Snap<u16>) -> Snap<u8> { x }",
         "logic fn bad(x: Snap<u64>) -> Nat { x }",
+        "logic fn bad(x: Snap<i8>) -> Snap<i16> { x }",
+        "logic fn bad(x: Snap<i8>) -> Snap<u8> { x }",
+        "logic fn bad(x: Int) -> Snap<i8> { x }",
         "logic fn bad(x: Snap<u8>) -> Snap<u8> { x + x }",
         "logic fn bad(x: Snap<@(7)>) -> Nat { x }",
         "logic fn bad<T: Copy>(x: Snap<T>) -> T { x }",
@@ -2516,6 +2519,10 @@ fn explicit_snapshot_reads_check_the_range_of_the_current_place() {
         (
             "struct Inner { flag: bool } struct Outer { inner: Inner } fn gate(x:Outer) needs(@(snap!(x.inner.flag) === true)) {} fn bad() { gate(Outer { inner: Inner { flag: false } }); }",
             "P0312",
+        ),
+        (
+            "fn g()->i8 { let mut a:i8=-128; let b:i8=-128; let h=prove(snap!(a) === snap!(b)); a=127; prove(snap!(a) === snap!(b)) by h; a }",
+            "P0200",
         ),
         (
             "fn mirror(x:bool)->(r:bool) gives(@(snap!(r) === snap!(x))) { !x }",
@@ -2578,27 +2585,30 @@ fn final_reads_belong_to_the_mutable_formal_at_return() {
 }
 
 #[test]
-fn unsigned_pointer_snapshot_uses_the_selected_target_width() {
+fn pointer_snapshots_use_the_selected_target_width() {
     for width in [32, 64] {
         for fixed in [32, 64] {
-            let source = format!("logic fn width(x: Snap<usize>) -> Snap<u{fixed}> {{ x }}");
-            let resolved = resolve(PackageSource::from_example(&source));
-            assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-            let target = proverb_target::Target {
-                pointer_width: proverb_target::PointerWidth::from_bits(width).unwrap(),
-                ..proverb_target::Target::host()
-            };
-            let checked = proverb_types::check_for_target(&resolved, 1, true, target);
-            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-            let core = proverb_elab::elaborate(&resolved, &checked, 1);
-            assert_eq!(
-                core.diags.is_empty(),
-                width == fixed,
-                "{}",
-                core.render(&resolved)
-            );
-            if width == fixed {
-                proverb_core::check_program(&core.program).unwrap();
+            for sign in ["u", "i"] {
+                let source =
+                    format!("logic fn width(x: Snap<{sign}size>) -> Snap<{sign}{fixed}> {{ x }}");
+                let resolved = resolve(PackageSource::from_example(&source));
+                assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+                let target = proverb_target::Target {
+                    pointer_width: proverb_target::PointerWidth::from_bits(width).unwrap(),
+                    ..proverb_target::Target::host()
+                };
+                let checked = proverb_types::check_for_target(&resolved, 1, true, target);
+                assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+                let core = proverb_elab::elaborate(&resolved, &checked, 1);
+                assert_eq!(
+                    core.diags.is_empty(),
+                    width == fixed,
+                    "{}",
+                    core.render(&resolved)
+                );
+                if width == fixed {
+                    proverb_core::check_program(&core.program).unwrap();
+                }
             }
         }
     }

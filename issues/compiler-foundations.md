@@ -36,6 +36,8 @@ The Option, Result and std::mem implementations have separate owners.
 - [ ] **11. Admit scoped trusted proof assumptions.** Subject to RFC 0011, elaborate assume!(P) and assume!(_) to a checked, erased proof site owned by the exact trusted body. Replay authority on saved Core and emit the proposition, reason and provenance for the trust report. This unblocks trusted low-level implementations. Package trust authorization belongs to the build driver.
 - [ ] **12. Implement Try once RFC 0002 is settled.** Lower the approved branching and residual conversions and check ownership, facts and cleanup at early exits. This enables ? and try blocks for clients of fallible APIs. Libraries can already express the control flow with explicit matches.
 
+The owner selected the implementation order **3, 1, 2, 5, 7, 9, 4, 6, 8, 10, 11, 12** after #87 landed. The numbers above retain their original meaning.
+
 Each item requires a positive source client and a rejection that exercises
 its guarantee, the applicable independent Lean checks, source-level diagnostics
 for newly covered failures, and execution in the affected profiles and backends.
@@ -806,3 +808,12 @@ its offsets to the backing array. For an in-bounds element return, Lean proves
 that the interpreter address recovers the exact parameter and relative index.
 Source admission and erasure of a first-class same-key Ref projection remain
 open.
+
+
+Signed integer snapshots now pair the signed value with a proof that the
+natural stored by its Int constructor fits the selected width. Lean proves
+that this certificate and the mathematical signed interval convert in both
+directions. This covers signatures and captures whose range can be proved
+from the current value. A live signed formal with an unknown value still
+needs range evidence at capture. Generic and aggregate snapshots, declared
+model equivalence and comparison dispatch remain open under item 3.

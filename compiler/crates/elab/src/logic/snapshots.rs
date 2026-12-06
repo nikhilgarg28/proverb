@@ -1,8 +1,33 @@
 //! Snapshot annotations and checked reads of scalar places.
 use super::*;
 
-fn unsigned_snapshot_family(max: Term) -> Term {
-    lam(c("Nat"), apps(c("Nat.le"), [Term::Bound { index: 0 }, max]))
+/// The finite certificate holds the model value and a proof of its range.
+fn integer_snapshot(integer: proverb_types::IntTy, target: proverb_target::Target) -> (Term, Term) {
+    let parameter = Term::Bound { index: 0 };
+    let (domain, magnitude) = if integer.signed() {
+        // Int.negSucc(n) denotes -(n+1), so the same bound applies to n
+        // in both constructors, including the minimum signed value.
+        let identity = lam(c("Nat"), parameter.clone());
+        (
+            c("Int"),
+            apps(
+                cu("Int.rec", vec![1]),
+                [
+                    lam(c("Int"), c("Nat")),
+                    identity.clone(),
+                    identity,
+                    parameter,
+                ],
+            ),
+        )
+    } else {
+        (c("Nat"), parameter)
+    };
+    let max = Term::Nat {
+        value: integer.max(target).to_string(),
+    };
+    let family = lam(domain.clone(), apps(c("Nat.le"), [magnitude, max]));
+    (domain, family)
 }
 
 enum SnapshotSource {
@@ -138,21 +163,20 @@ impl Context<'_> {
             return Ok(value);
         }
         let integer = proverb_types::IntTy::from_name(name)
-            .filter(|t| !t.signed())
             .ok_or_else(|| unsupported(place, "a snapshot capture of this scalar type"))?;
-        let max = Term::Nat {
-            value: integer.max(self.checked.sigs.target).to_string(),
-        };
-        let bound = apps(c("Nat.le"), [value.clone(), max.clone()]);
+        let (domain, family) = integer_snapshot(integer, self.checked.sigs.target);
+        let bound = app(family.clone(), value.clone());
         let proof = self.proof(&bound).ok_or_else(|| {
-            unsupported(
-                place,
-                "an unsigned snapshot without range evidence for the current value",
-            )
+            let reason = if integer.signed() {
+                "a signed snapshot without range evidence for the current value"
+            } else {
+                "an unsigned snapshot without range evidence for the current value"
+            };
+            unsupported(place, reason)
         })?;
         Ok(apps(
             cu("PSigma.mk", vec![1, 0]),
-            [c("Nat"), unsigned_snapshot_family(max), value, proof],
+            [domain, family, value, proof],
         ))
     }
 
@@ -202,19 +226,9 @@ impl Context<'_> {
                     if matches!(name, "bool" | "Int" | "Nat" | "Prop") {
                         return self.builtin(*arg, name);
                     }
-                    if let Some(integer) =
-                        proverb_types::IntTy::from_name(name).filter(|t| !t.signed())
-                    {
-                        let max = integer.max(self.checked.sigs.target);
-                        return Ok(apps(
-                            cu("PSigma", vec![1, 0]),
-                            [
-                                c("Nat"),
-                                unsigned_snapshot_family(Term::Nat {
-                                    value: max.to_string(),
-                                }),
-                            ],
-                        ));
+                    if let Some(integer) = proverb_types::IntTy::from_name(name) {
+                        let (domain, family) = integer_snapshot(integer, self.checked.sigs.target);
+                        return Ok(apps(cu("PSigma", vec![1, 0]), [domain, family]));
                     }
                 }
             }

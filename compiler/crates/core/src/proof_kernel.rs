@@ -479,6 +479,21 @@ impl Kernel {
                 return Ok(Some(self.apps(args[1], &args[3..])));
             }
         }
+        if name == "Int.rec" && args.len() >= 4 {
+            let integer = self.whnf(context, args[3])?;
+            let (constructor, fields) = self.spine(integer);
+            if let [magnitude] = fields.as_slice() {
+                let branch = match self.node(constructor) {
+                    Node::Constant(n, _) if n == "Int.ofNat" => Some(args[1]),
+                    Node::Constant(n, _) if n == "Int.negSucc" => Some(args[2]),
+                    _ => None,
+                };
+                if let Some(branch) = branch {
+                    let result = self.apps(branch, &[*magnitude]);
+                    return Ok(Some(self.apps(result, &args[4..])));
+                }
+            }
+        }
         if name == "Bool.rec" && args.len() >= 4 {
             let value = self.whnf(context, args[3])?;
             let chosen = match self.node(value) {
