@@ -101,6 +101,7 @@ pub(crate) struct Names {
     lifetime_needs: HashMap<FnId, Vec<proverb_core::Param>>,
     lifetime_gives: HashMap<FnId, Vec<proverb_core::Param>>,
     ordinary_permissions: HashMap<FnId, OrdinaryPermissions>,
+    has_permission_fields: bool,
     lifetime_bindings: HashMap<FnId, proverb_core::Intrinsic>,
     shared_scope: Option<(FnId, FnId)>,
     mutable_scope: Option<(FnId, FnId)>,
@@ -327,6 +328,7 @@ fn run(
         lifetime_needs: HashMap::default(),
         lifetime_gives: HashMap::default(),
         ordinary_permissions: HashMap::default(),
+        has_permission_fields: false,
         lifetime_bindings: HashMap::default(),
         shared_scope: None,
         mutable_scope: None,
@@ -543,6 +545,14 @@ fn run(
         .zip(binding(proverb_core::Intrinsic::EndSharedLifetime));
     names.mutable_scope = binding(proverb_core::Intrinsic::BeginMutableLifetime)
         .zip(binding(proverb_core::Intrinsic::EndMutableLifetime));
+    names.has_permission_fields = adts.iter().any(|(_, adt)| {
+        adt.fields.iter().any(|field| {
+            matches!(
+                sigs.interner.global_kind(field.ty),
+                Kind::Std(proverb_types::Std::Alive, _)
+            )
+        })
+    });
 
     let mut program = Program {
         logical_definitions,
@@ -560,14 +570,8 @@ fn run(
         enums: Vec::new(),
         perms: if names.lifetime_needs.is_empty()
             && names.lifetime_gives.is_empty()
-            && !adts.iter().any(|(_, adt)| {
-                adt.fields.iter().any(|f| {
-                    matches!(
-                        sigs.interner.global_kind(f.ty),
-                        Kind::Std(proverb_types::Std::Alive, _)
-                    )
-                })
-            }) {
+            && !names.has_permission_fields
+        {
             Vec::new()
         } else {
             vec![(permissions::TOKEN.into(), true)]

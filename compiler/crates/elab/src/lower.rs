@@ -706,16 +706,18 @@ pub(crate) fn function(
             "a resource step without a unit result and lifetime keys fixed by its needs",
         ));
     }
-    let permission_local = decl.child(K::Block).is_some_and(|block| {
-        body.locals.iter().any(|(decl, local)| {
-            (block.index()..block.end_index()).contains(decl)
-                && matches!(tys.kind(local.ty), Kind::Std(proverb_types::Std::Alive, _))
-        })
-    });
+    // Owned permission locals can come from a field or a call result.
+    let can_receive_permission = names.has_permission_fields || !names.lifetime_gives.is_empty();
     let transfers_permissions = !names.lifetime_bindings.contains_key(&id)
         && (permission_flow::transfers(names, id)
-            || permission_local
-            || ordinary_permissions.inputs != 0);
+            || ordinary_permissions.inputs != 0
+            || can_receive_permission
+                && decl.child(K::Block).is_some_and(|block| {
+                    body.locals.iter().any(|(decl, local)| {
+                        (block.index()..block.end_index()).contains(decl)
+                            && matches!(tys.kind(local.ty), Kind::Std(proverb_types::Std::Alive, _))
+                    })
+                }));
     if transfers_permissions && let Some(block) = decl.child(K::Block) {
         permission_flow::straight_line(block)?;
     }
