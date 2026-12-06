@@ -4029,6 +4029,60 @@ fn scalar_bodies_rebind_direct_calls_after_module_insertion() {
 }
 
 #[test]
+fn scalar_replay_survives_adding_an_unrelated_dependency() {
+    let w = Workspace::new();
+    for (name, value) in [
+        ("app", 0),
+        ("first", 20),
+        ("original", 7),
+        ("replacement", 9),
+    ] {
+        fs::create_dir_all(w.0.join(name).join("src")).unwrap();
+        if name != "app" {
+            w.write(
+                format!("{name}/Proverb.toml").as_str(),
+                format!("[package]\nname = \"{name}\"\n"),
+            );
+            w.write(
+                format!("{name}/src/lib.prvb").as_str(),
+                format!("pub fn value() -> u32 {{ {value}u32 }}"),
+            );
+        }
+    }
+    w.write(
+        "app/src/main.prvb",
+        "fn adjust(x: u32) -> u32 { x + 1u32 } fn main() -> u32 { adjust(zz::value()) }",
+    );
+    let manifest = |dependency, first| {
+        w.write("app/Proverb.toml", format!("[package]\nname = \"app\"\n[dependencies]\n{first}zz = {{ path = \"../{dependency}\" }}\n"));
+    };
+    let args = [
+        "run",
+        "--manifest-path",
+        "app/Proverb.toml",
+        "--verify-incremental",
+        "--timings",
+    ];
+    manifest("original", "");
+    let cold = w.run(&args);
+    assert_eq!(cold.status.code(), Some(8), "{}", text(&cold));
+
+    let extra = "aa = { path = \"../first\" }\n";
+    manifest("original", extra);
+    let inserted = w.run(&args);
+    assert_eq!(inserted.status.code(), Some(8), "{}", text(&inserted));
+    for stage in ["typed-body", "lowered-body"] {
+        assert_eq!(reuse_counts(&inserted, stage).0, 3, "{}", text(&inserted));
+    }
+    manifest("replacement", extra);
+    let rebound = w.run(&args);
+    assert_eq!(rebound.status.code(), Some(10), "{}", text(&rebound));
+    for stage in ["typed-body", "lowered-body"] {
+        assert_eq!(reuse_counts(&rebound, stage).0, 2, "{}", text(&rebound));
+    }
+}
+
+#[test]
 fn shifted_generic_proof_plans_match_fresh_compilation() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

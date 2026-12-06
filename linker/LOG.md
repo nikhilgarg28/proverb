@@ -446,3 +446,13 @@ Module signatures and checked bodies now have a separate cache namespace from lo
 The build-script probe changes type checking, elaboration, package selection, Cranelift and the embedded integer template independently. It verifies which cache revisions change and that undo restores the original revisions. A driver unit test publishes typed, lowered and proof receipts and changes the lowering namespace. The typed receipt still hits and both elaboration receipts miss. The four driver unit tests and 73 CLI tests passed.
 
 The 49-case Linux oracle matched a clean build, including seven rejected edits, with zero fallbacks across 39 binary links and two test links. Five archive-storage replays retained the previous hit counts. Packed storage took 0.90 ms median for a body edit, 0.97 ms for helper insertion and 1.06 ms for struct insertion on that trace. These timings measure storage replay and separate it from full builds.
+
+## Source archives across dependency graph changes
+
+Typed and elaboration archive directories now follow the selected root and target. A scalar receipt can cross dependency graphs when the owning module has a stable route and current resolution agrees with its key. Other source receipts include the complete selected dependency graph in their keys. A module stored by local ordinal also remains bound to its graph. Whole frontend snapshots, native objects and link state keep their existing graph namespaces. Source archive history is bounded per item across the dependency configurations that now share the directory.
+
+The archive unit test confirms that a graph change preserves a scalar record only for a stable module identity. The CLI test checks both source stages after inserting an unused dependency and retargeting an alias to a different package. It checks each result against a fresh build. All five driver unit tests and 74 CLI tests passed, as did Linux native integration.
+
+In eleven interleaved Linux runs of the 32-module package, adding the dependency reused 514 typed and 514 lowered bodies, up from zero. The median check took 51.55 ms, compared with 58.15 ms before. Retargeting the alias reused 513 bodies in each stage and left two lowerings to recompute. The median check took 52.69 ms, compared with 60.46 ms before.
+
+The recurring warm-versus-clean workload now includes both manifest edits. The expanded 52-case Linux run passed, including seven source rejections, 42 binary links and two native test links with zero fallbacks.

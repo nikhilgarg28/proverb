@@ -13,6 +13,14 @@ use serde::{Deserialize, Serialize};
 pub type Revision = [u8; 32];
 
 #[derive(Clone, Copy)]
+pub enum SourceKey {
+    Graph(Revision),
+    /// Scalar records contain no graph-local declarations. The key includes
+    /// every direct call's currently resolved declaration and scalar types.
+    Scalar(Revision),
+}
+
+#[derive(Clone, Copy)]
 pub struct BodyRevisions {
     pub exact: Revision,
     /// Present when the checked result contains only scalar types and direct
@@ -27,14 +35,14 @@ pub trait SourceCache: Sync {
         stage: &'static str,
         module: usize,
         slot: usize,
-        revision: Revision,
+        revision: SourceKey,
     ) -> Option<Vec<u8>>;
     fn write(
         &self,
         stage: &'static str,
         module: usize,
         slot: usize,
-        revision: Revision,
+        revision: SourceKey,
         bytes: Vec<u8>,
     );
 }

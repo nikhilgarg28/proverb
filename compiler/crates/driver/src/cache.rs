@@ -5,7 +5,8 @@ use crate::manifest::{Resolution, Selected};
 use crate::timings::Timings;
 use proverb_core::check_memo::CheckMemo;
 use proverb_resolve::CrateEdges;
-use proverb_syntax::{Parsed, parse_module};
+use proverb_syntax::{Parsed, configuration::Atom, parse_module};
+use proverb_types::replay::{SourceCache, SourceKey};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -27,6 +28,7 @@ pub enum ArchiveModule {
 pub struct TargetCache {
     directory: PathBuf,
     context: Digest,
+    graph_context: Digest,
     checker_context: Digest,
     checker_directory: PathBuf,
     frontend_context: Digest,
@@ -44,6 +46,29 @@ fn compiler() -> Option<Digest> {
 
 pub fn encode(hash: &mut blake3::Hasher, data: &impl Serialize) {
     serde_json::to_writer(hash, data).expect("cache input can be serialized");
+}
+
+fn selected_unit(hash: &mut blake3::Hasher, unit: &Selected) {
+    // Use encoded path bytes to preserve all supported local path names.
+    encode(
+        hash,
+        &(
+            unit.manifest.as_os_str().as_encoded_bytes(),
+            unit.root.as_os_str().as_encoded_bytes(),
+            &unit.name,
+            unit.library,
+            unit.test_build,
+        ),
+    );
+    for atoms in [&unit.configuration.declared, &unit.configuration.enabled] {
+        encode(hash, &atoms.len());
+        for atom in atoms {
+            match atom {
+                Atom::Flag(flag) => encode(hash, &(flag,)),
+                Atom::Value(key, value) => encode(hash, &(key, value)),
+            }
+        }
+    }
 }
 
 pub fn parse(root: &Path, source: &str) -> (Parsed, bool) {
@@ -132,37 +157,20 @@ impl TargetCache {
             &mut hash,
             &(options.target, options.test_build, options.needs_entry()),
         );
+        let mut archives = hash.clone();
+        selected_unit(&mut archives, units.first()?);
         encode(&mut hash, &units.len());
         for (unit, edges) in units.iter().zip(edges) {
-            // Use encoded path bytes to preserve all supported local path names.
-            encode(
-                &mut hash,
-                &(
-                    unit.manifest.as_os_str().as_encoded_bytes(),
-                    unit.root.as_os_str().as_encoded_bytes(),
-                    &unit.name,
-                    unit.library,
-                    unit.test_build,
-                ),
-            );
-            for atoms in [&unit.configuration.declared, &unit.configuration.enabled] {
-                encode(&mut hash, &atoms.len());
-                for atom in atoms {
-                    use proverb_syntax::configuration::Atom;
-                    match atom {
-                        Atom::Flag(flag) => encode(&mut hash, &(flag,)),
-                        Atom::Value(key, value) => encode(&mut hash, &(key, value)),
-                    }
-                }
-            }
+            selected_unit(&mut hash, unit);
             encode(&mut hash, &(edges.library, edges.aliases.len()));
             for (alias, (id, public)) in &edges.aliases {
                 encode(&mut hash, &(alias, id.0, public));
             }
         }
+        let graph_context = *hash.finalize().as_bytes();
         let mut checker = hash.clone();
-        let namespace = |kind: &str, revision: Option<&str>| {
-            let mut stage = hash.clone();
+        let namespace = |kind: &str, revision: Option<&str>, context: &blake3::Hasher| {
+            let mut stage = context.clone();
             stage.update(revision.map(str::as_bytes).unwrap_or(&tool));
             let context = stage.finalize();
             let directory = resolution
@@ -171,12 +179,20 @@ impl TargetCache {
                 .join(context.to_hex().as_str());
             (directory, *context.as_bytes())
         };
-        let (frontend_directory, frontend_context) =
-            namespace("frontend-v1", option_env!("PROVERB_FRONTEND_REVISION"));
-        let (typed_directory, _) = namespace("typed-v1", option_env!("PROVERB_TYPED_REVISION"));
-        let (lowered_directory, _) =
-            namespace("lowered-v1", option_env!("PROVERB_LOWERED_REVISION"));
-        let (native_directory, _) = namespace("native-v1", option_env!("PROVERB_NATIVE_REVISION"));
+        let (frontend_directory, frontend_context) = namespace(
+            "frontend-v1",
+            option_env!("PROVERB_FRONTEND_REVISION"),
+            &hash,
+        );
+        let (typed_directory, _) =
+            namespace("typed-v1", option_env!("PROVERB_TYPED_REVISION"), &archives);
+        let (lowered_directory, _) = namespace(
+            "lowered-v1",
+            option_env!("PROVERB_LOWERED_REVISION"),
+            &archives,
+        );
+        let (native_directory, _) =
+            namespace("native-v1", option_env!("PROVERB_NATIVE_REVISION"), &hash);
         hash.update(&tool);
         if let Some(revision) = proverb_core::check_memo::CACHE_REVISION {
             checker.update(revision.as_bytes());
@@ -198,6 +214,7 @@ impl TargetCache {
         Some(Self {
             directory,
             context,
+            graph_context,
             checker_directory,
             checker_context,
             frontend_directory,
@@ -383,6 +400,15 @@ impl TargetCache {
             .map_or(ArchiveModule::Local(index), |id| ArchiveModule::Stable(*id))
     }
 
+    fn source_revision(&self, module: ArchiveModule, revision: SourceKey) -> Digest {
+        match revision {
+            SourceKey::Scalar(key) if matches!(module, ArchiveModule::Stable(_)) => key,
+            SourceKey::Graph(key) | SourceKey::Scalar(key) => {
+                *blake3::keyed_hash(&self.graph_context, &key).as_bytes()
+            }
+        }
+    }
+
     fn source_archive(&self, stage: &str, module: ArchiveModule) -> PathBuf {
         let name = match module {
             ArchiveModule::Stable(id) => format!("m-{}", blake3::Hash::from(id)),
@@ -565,15 +591,16 @@ impl TargetCache {
     }
 }
 
-impl proverb_types::replay::SourceCache for TargetCache {
+impl SourceCache for TargetCache {
     fn read(
         &self,
         stage: &'static str,
         module: usize,
         slot: usize,
-        revision: Digest,
+        revision: SourceKey,
     ) -> Option<Vec<u8>> {
-        self.read_archive(stage, self.module_slot(module), slot, revision)
+        let module = self.module_slot(module);
+        self.read_archive(stage, module, slot, self.source_revision(module, revision))
     }
 
     fn write(
@@ -581,10 +608,17 @@ impl proverb_types::replay::SourceCache for TargetCache {
         stage: &'static str,
         module: usize,
         slot: usize,
-        revision: Digest,
+        revision: SourceKey,
         bytes: Vec<u8>,
     ) {
-        self.write_archive(stage, self.module_slot(module), slot, revision, bytes);
+        let module = self.module_slot(module);
+        self.write_archive(
+            stage,
+            module,
+            slot,
+            self.source_revision(module, revision),
+            bytes,
+        );
     }
 }
 
@@ -608,8 +642,8 @@ impl<'a> VerifySource<'a> {
     }
 }
 
-impl proverb_types::replay::SourceCache for VerifySource<'_> {
-    fn read(&self, _: &'static str, _: usize, _: usize, _: Digest) -> Option<Vec<u8>> {
+impl SourceCache for VerifySource<'_> {
+    fn read(&self, _: &'static str, _: usize, _: usize, _: SourceKey) -> Option<Vec<u8>> {
         None
     }
     fn write(
@@ -617,16 +651,14 @@ impl proverb_types::replay::SourceCache for VerifySource<'_> {
         stage: &'static str,
         module: usize,
         slot: usize,
-        revision: Digest,
+        revision: SourceKey,
         bytes: Vec<u8>,
     ) {
-        if proverb_types::replay::SourceCache::read(self.cache, stage, module, slot, revision)
-            .is_some_and(|stored| {
-                stored != bytes
-                    && (stage != "lowered-body"
-                        || !proverb_elab::lowered_replay_agrees(&stored, &bytes))
-            })
-        {
+        if SourceCache::read(self.cache, stage, module, slot, revision).is_some_and(|stored| {
+            stored != bytes
+                && (stage != "lowered-body"
+                    || !proverb_elab::lowered_replay_agrees(&stored, &bytes))
+        }) {
             let mut first = self.mismatch.lock().unwrap();
             let item = (stage, module, slot);
             if first.is_none_or(|old| item < old) {
@@ -749,12 +781,12 @@ fn write_checked_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod source_archive_tests {
     use super::*;
-    use proverb_types::replay::SourceCache;
 
     fn target(root: &Path, lowered: &str) -> TargetCache {
         TargetCache {
             directory: root.to_owned(),
             context: [0; 32],
+            graph_context: [3; 32],
             checker_context: [1; 32],
             checker_directory: root.join("checked"),
             frontend_context: [2; 32],
@@ -774,10 +806,16 @@ mod source_archive_tests {
             .unwrap();
         let cache = || target(&scratch.path, "lowered");
         let save = |cache: &TargetCache, slot, revision| {
-            SourceCache::write(cache, "typed-body", 0, slot, [revision; 32], vec![revision]);
+            cache.write(
+                "typed-body",
+                0,
+                slot,
+                SourceKey::Graph([revision; 32]),
+                vec![revision],
+            );
         };
         let load =
-            |slot, revision| SourceCache::read(&cache(), "typed-body", 0, slot, [revision; 32]);
+            |slot, revision| cache().read("typed-body", 0, slot, SourceKey::Graph([revision; 32]));
         let slow = cache();
         save(&slow, 1, 42);
         let fast = cache();
@@ -796,7 +834,7 @@ mod source_archive_tests {
             assert_eq!(load(0, revision), Some(vec![revision]));
         }
         let replacement = cache();
-        SourceCache::write(&replacement, "typed-body", 0, 0, [3; 32], vec![9]);
+        replacement.write("typed-body", 0, 0, SourceKey::Graph([3; 32]), vec![9]);
         replacement.publish_source_artifacts();
         assert_eq!(load(0, 3), Some(vec![9]));
         assert_eq!(load(0, 2), Some(vec![2]));
@@ -810,17 +848,40 @@ mod source_archive_tests {
             .unwrap();
         let before = target(&scratch.path, "lowered-before");
         for stage in ["typed-body", "lowered-body", "logical-certificate"] {
-            SourceCache::write(&before, stage, 0, 0, [7; 32], vec![42]);
+            before.write(stage, 0, 0, SourceKey::Graph([7; 32]), vec![42]);
         }
         before.publish_source_artifacts();
 
         let after = target(&scratch.path, "lowered-after");
-        let get = |cache, stage| SourceCache::read(cache, stage, 0, 0, [7; 32]);
+        let get = |cache: &TargetCache, stage| cache.read(stage, 0, 0, SourceKey::Graph([7; 32]));
         assert_eq!(get(&after, "typed-body"), Some(vec![42]));
         for stage in ["lowered-body", "logical-certificate"] {
             assert_eq!(get(&before, stage), Some(vec![42]));
             assert_eq!(get(&after, stage), None);
         }
+        fs::remove_dir_all(scratch.path).unwrap();
+    }
+
+    #[test]
+    fn graph_change_only_reuses_scalar_records_with_stable_module_ids() {
+        let scratch = Scratch::new(&std::env::temp_dir().join("archive-graph"))
+            .ok()
+            .unwrap();
+        let mut before = target(&scratch.path, "lowered");
+        before.set_module_ids(&[[10; 32]]);
+        let scalar = SourceKey::Scalar([1; 32]);
+        let exact = SourceKey::Graph([2; 32]);
+        before.write("typed-body", 0, 0, scalar, vec![1]);
+        before.write("typed-body", 0, 1, exact, vec![2]);
+        before.write("typed-body", 1, 0, scalar, vec![3]);
+        before.publish_source_artifacts();
+
+        let mut after = target(&scratch.path, "lowered");
+        after.set_module_ids(&[[10; 32]]);
+        after.graph_context = [4; 32];
+        assert_eq!(after.read("typed-body", 0, 0, scalar), Some(vec![1]));
+        assert_eq!(after.read("typed-body", 0, 1, exact), None);
+        assert_eq!(after.read("typed-body", 1, 0, scalar), None);
         fs::remove_dir_all(scratch.path).unwrap();
     }
 }

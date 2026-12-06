@@ -27,7 +27,7 @@ mod source_std;
 use proverb_core::{EnumDecl, Linkage, Program, StructDecl};
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::{Diagnostic, Kind as SyntaxKind, Source};
-use proverb_types::replay::{Reuse, SourceCache};
+use proverb_types::replay::{Reuse, SourceCache, SourceKey};
 use proverb_types::ty::FastMap;
 use proverb_types::{AdtKind, Checked, FnId, Kind};
 
@@ -915,9 +915,18 @@ fn run(
             Some((
                 cache,
                 *checked.replay_slots.get(i)?,
-                scalar.unwrap_or_else(|| {
-                    replay::lowered_key(revisions.exact, id, body, &names, resolved, checked, decl)
-                }),
+                match scalar {
+                    Some(key) => SourceKey::Scalar(key),
+                    None => SourceKey::Graph(replay::lowered_key(
+                        revisions.exact,
+                        id,
+                        body,
+                        &names,
+                        resolved,
+                        checked,
+                        decl,
+                    )),
+                },
             ))
         });
         if let Some((cache, slot, key)) = cached

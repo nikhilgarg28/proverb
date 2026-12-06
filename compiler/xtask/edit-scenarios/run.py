@@ -55,10 +55,20 @@ def store_bytes(package):
 def run(args, directory):
     warm = directory / "warm"
     generate(warm, args.modules, args.functions)
-    with (warm / "Proverb.toml").open("a") as manifest:
-        manifest.write("\n[features]\nalternate = []\n")
+    for name, value in (("original", 7), ("replacement", 9), ("earlier", 19)):
+        dependency = directory / name
+        (dependency / "src").mkdir(parents=True)
+        (dependency / "Proverb.toml").write_text(f'[package]\nname = "{name}"\n')
+        (dependency / "src/lib.prvb").write_text(f"pub fn seed() -> u32 {{ {value}u32 }}")
+    manifest = warm / "Proverb.toml"
+    package = manifest.read_text() + "\n[features]\nalternate = []\n\n[dependencies]\n"
+    original_graph = 'zz = { path = "../original" }\n'
+    expanded_graph = 'aa = { path = "../earlier" }\n' + original_graph
+    graph_edits = {"dep-add": expanded_graph,
+                   "dep-retarget": expanded_graph.replace("../original", "../replacement")}
     entry = warm / "src/main.prvb"
     source = entry.read_text().replace("fn main()", '#[cfg(not(feature = "alternate"))]\nfn main()')
+    source = source.replace("::f0(7u32)", "::f0(zz::seed())")
     entry.write_text(source + '#[cfg(feature = "alternate")]\nfn main() -> u32 { 8u32 }\n')
     # Keep the original source tree so each edit, including a physical module
     # move, can be undone exactly without disturbing cached artifacts.
@@ -70,12 +80,15 @@ def run(args, directory):
     for invalid in REJECTIONS:
         sequence.extend([invalid, "reset"])
     sequence.extend(rng.choices([*scenarios, *history_edits, *REJECTIONS], k=args.random_edits))
-    sequence.append("reset")
+    sequence.extend(["reset", *graph_edits, "reset"])
     results = []
     for scenario in sequence:
         env = os.environ.copy()
         if scenario == "environment":
             env["PROVERB_UNUSED_BENCHMARK_INPUT"] = "changed"
+        selected = package + graph_edits.get(scenario, original_graph)
+        if manifest.read_text() != selected:
+            manifest.write_text(selected)
         for name in ("main.prvb", "m0.prvb", "m1.prvb"):
             path = warm / "src" / name
             if not path.exists() or path.read_text() != original[name]:

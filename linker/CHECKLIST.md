@@ -18,6 +18,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Keep source archive paths and native stencil buckets keyed by the same logical module identity. Preserve named-function history buckets across unrelated module and function insertion.
 - [x] Replay checked scalar bodies after declaration renumbering. Rebind direct calls through current resolution and retest after a callee signature change or import retargeting.
 - [x] Reuse runtime-only scalar lowerings after declaration renumbering. Key emitted calls on their actual core names and compare with fresh elaboration.
+- [x] Keep scalar source receipts across dependency-graph edits. Verify reuse after adding an unrelated dependency and invalidation after retargeting an alias, with exact and local-ordinal records still scoped to the graph.
 - [ ] W1: share stable crate/module/item identities across types, elaboration, core and native caches, with insertion and anonymous-item tests.
 - [x] Key native objects on their actual imported function signatures, include function-address uses and verify private and cross-module ABI edits against fresh code generation.
 - [x] Reuse native objects across unused aggregate additions. Invalidate nested layout users across module boundaries and share validated layouts across native partitions.

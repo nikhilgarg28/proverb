@@ -4,7 +4,7 @@ use proverb_core::{TypedPostcondition, proof_kernel::Definition};
 use proverb_syntax::Node;
 use proverb_types::{
     Body, Checked, FnId,
-    replay::{Reuse, Revision, SourceCache},
+    replay::{Reuse, Revision, SourceCache, SourceKey},
 };
 use serde::{Deserialize, Serialize};
 
@@ -244,7 +244,7 @@ impl<'a> ProofCache<'a> {
         let started = std::time::Instant::now();
         let hit = self
             .store
-            .read(stage, module, slot, revision)
+            .read(stage, module, slot, SourceKey::Graph(revision))
             .and_then(|bytes| serde_json::from_slice(&bytes).ok());
         self.reuse.record(hit.as_ref().map(|_| started.elapsed()));
         hit
@@ -259,7 +259,8 @@ impl<'a> ProofCache<'a> {
         snapshot: &ProofSnapshot,
     ) {
         if let Ok(bytes) = serde_json::to_vec(snapshot) {
-            self.store.write(stage, module, slot, revision, bytes);
+            self.store
+                .write(stage, module, slot, SourceKey::Graph(revision), bytes);
         }
     }
 }

@@ -26,6 +26,7 @@ pub use ty::{IntTy, Kind, List, Std, Ty, View};
 use items::Reader;
 use proverb_resolve::{FileId, Resolved, in_parallel};
 use proverb_syntax::{Diagnostic, Source, Span};
+use replay::SourceKey;
 
 /// What type checking found in one file.
 #[derive(Default)]
@@ -168,8 +169,12 @@ fn run(
         if signature.logic {
             return (check::check_fn(&cx, id), Some((keys, None)));
         }
-        if let Some(wire) = cache.read("typed-body", signature.file.0 as usize, slots[i], key)
-            && let Some(body) = replay::decode_body(&sigs, decl, &wire, None)
+        if let Some(wire) = cache.read(
+            "typed-body",
+            signature.file.0 as usize,
+            slots[i],
+            SourceKey::Graph(key),
+        ) && let Some(body) = replay::decode_body(&sigs, decl, &wire, None)
         {
             return (body, Some((keys, Some(Some(started.elapsed())))));
         }
@@ -179,7 +184,7 @@ fn run(
                 "typed-body",
                 signature.file.0 as usize,
                 slots[i],
-                portable.revision,
+                SourceKey::Scalar(portable.revision),
             )
             && let Some(body) = replay::decode_body(&sigs, decl, &wire, Some(portable))
         {
@@ -196,11 +201,17 @@ fn run(
                 "typed-body",
                 signature.file.0 as usize,
                 slots[i],
-                portable.revision,
+                SourceKey::Scalar(portable.revision),
                 wire,
             );
         } else if let Some(wire) = replay::encode_body(&sigs, decl, &body, None) {
-            cache.write("typed-body", signature.file.0 as usize, slots[i], key, wire);
+            cache.write(
+                "typed-body",
+                signature.file.0 as usize,
+                slots[i],
+                SourceKey::Graph(key),
+                wire,
+            );
         }
         (body, counted.then_some((keys, Some(None))))
     });

@@ -4,7 +4,7 @@
 //! name resolution found; then only read.
 
 use crate::codes;
-use crate::replay::{Reuse, Revisions, SourceCache};
+use crate::replay::{Reuse, Revisions, SourceCache, SourceKey};
 use crate::ty::{FastMap, IntTy, Interner, Kind, Std, Store, Ty};
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, LocalKind, Resolved, Vis};
@@ -1268,7 +1268,12 @@ pub(crate) fn collect_with_cache(
             ..Default::default()
         };
         let started = cache.map(|_| std::time::Instant::now());
-        let cached = cache.map(|(cache, revisions)| (cache, revisions.signature_shard(start, end)));
+        let cached = cache.map(|(cache, revisions)| {
+            (
+                cache,
+                SourceKey::Graph(revisions.signature_shard(start, end)),
+            )
+        });
         if let Some((cache, key)) = cached
             && let Some(bytes) = cache.read("module-signatures", r, 0, key)
             && let Ok(mut previous) = postcard::from_bytes::<Sigs>(&bytes)
