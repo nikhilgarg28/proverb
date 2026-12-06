@@ -30,6 +30,10 @@ recompute or run.
 | W11: build store | One content-addressed store for every stage and RFC 0012's generations: immutable blobs, an index keeping every input state, manifests as roots. Large blobs as files, small entries in an embedded key-value store chosen by a backend benchmark. Keep the last K manifests per output plus pinned generations; trim by size budget off the critical path; drop a compiler's namespace as a unit. Check receipts are read only from the local store | One version per item: undo and branch switches cost a rebuild, and the cache grows without bound |
 | W11a: stage versions | Key each stage's outputs by the version of the crates implementing it instead of the whole compiler | Whole-compiler keys: every compiler rebuild invalidates every artifact |
 | W12: persistent identities | Content keys over the resolved, name-free form; a declaration whose content key reappears under another name or path inherits its persistent identity; callers reference a hidden identity symbol; names that carry meaning stay in keys | Path identities only: a rename or move recompiles and relinks its referencers. A content hash as the symbol: body edits spread up the call graph |
+| W13: dependency signatures | Each dependency, `std` included, checked once into a crate signature artifact in the store; importers read signatures, not source | Every compile resolves and type-checks `std` and each dependency from source |
+| W14: reachable code generation | Development builds lower and generate a dependency's functions only when reachable from the package's entry points, tests or exports; the package's own items are all checked | Every function of every dependency is lowered and generated |
+| W15: per-file front end | Parsing, configuration selection and file-local lowering cached per file, in parallel, before resolution | Whole-package front end on every change |
+| W16: test results | Reuse a test's previous result when its code, what it reaches, its declared inputs and configuration are unchanged; `--rerun` overrides; revises `test.cache` | Every test runs on every invocation |
 
 W8's stage B also needs a choice of how the launcher writes its frame:
 through `std` I/O, or through trusted C imports. Trusted imports need a C
@@ -48,3 +52,9 @@ is `spikes/edit-scenarios/`.
 The owner asked for the content-addressed build store and persistent
 identities to be added. Added W11, W11a and W12, revised W1, W4 and W10, and
 remeasured with rename, module-rename and revert scenarios.
+
+### 2026-12-06, owner request
+
+After comparing with Go and Zig, the owner asked for their toolchain ideas
+to be added: W13 to W16. The language ideas from the same comparison are in
+RFC 0014.

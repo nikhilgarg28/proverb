@@ -17,10 +17,14 @@ The proposal covers eight areas:
   retention, so undo and branch switches are cheap;
 - removal of fixed per-build costs;
 - development defaults for Cranelift verification and debug information;
-- a test launcher that needs no C compiler.
+- a test launcher that needs no C compiler;
+- dependencies compiled once into signature artifacts, and code generated
+  only for what is reachable from them;
+- the front end of each file cached on its own;
+- test results reused when nothing they depend on changed.
 
-This is a toolchain proposal. It adds no language rule or trusted
-declaration. It brings the implementation in line with the accepted
+This is a toolchain proposal. It adds no trusted declaration, and changes
+one rule: `test.cache`, for reused test results (W16). It brings the implementation in line with the accepted
 [compile-time record](../performance.md) ("an item's results are stored under
 a hash of its text and of the declarations it uses") and with the edit/run
 loop of [RFC 0006](0006-code-organization.md). It complements RFC 0012 (PR
@@ -362,6 +366,45 @@ RFC 0012 replaces `cc` linking, C artifacts are keyed by their dependency file
 and a fixed list of the environment variables `cc` and `ld` read, and are
 cached on macOS (with `ld64`'s `-dependency_info`) as well as Linux.
 
+### Dependencies, files and test results
+
+Ideas from Go and Zig that apply to every build, measured against what the
+compiler does today.
+
+- **W13: signature artifacts for dependencies.** Every compile resolves and
+  type-checks `std` from source, about a thousand lines of declarations,
+  before the package's first line; so does every dependency. A dependency
+  checked once writes its crate signature (`mod.signature`): declarations,
+  layouts, contracts and implementation-index entries, keyed by its inputs
+  in the store. Importers read the signatures of their direct dependencies
+  and of what those re-export, never the source. This is Go's export data.
+  A build with no edit outside the package then does no work for its
+  dependencies at all.
+- **W14: code generated only for what is reachable from dependencies.** In a
+  development build, a dependency's functions are lowered and generated only
+  when reachable from the package's entry points, tests or exports, as
+  Zig analyses lazily. The package's own items are still all checked: an
+  error in unused code of the package is still reported. Dependencies are
+  checked when they are built, so nothing goes unchecked; `std` then costs in
+  proportion to what is used.
+- **W15: each file's front end on its own.** Parsing, configuration
+  selection and the lowering of syntax that needs no other file are cached
+  per file, by the file's text and the configuration predicates it
+  evaluates, and run in parallel before resolution, as Zig lowers each file
+  to its intermediate form. Resolution and type checking then read cached
+  per-file forms; with RFC 0014's group scheduling they proceed group by
+  group of modules.
+- **W16: test results reused.** `test.cache` today reuses checking and code
+  but runs every test again. A test whose executable code, the code it
+  reaches, its inputs and its configuration are unchanged reports its
+  previous result, marked as cached; `--rerun` runs it anyway. A test that
+  reads files, the environment or the clock declares those inputs or is
+  never cached. This is Go's test cache. It revises the last sentence of
+  `test.cache`.
+
+RFC 0012's linker patches changed functions into the existing executable,
+as Zig's incremental backend does; nothing more is needed here for that.
+
 ### Measurement
 
 `cargo xtask bench` gains the edit scenarios: no edit, one body, add a
@@ -374,7 +417,9 @@ without changing it.
 
 ## Rules
 
-None: process only.
+| Rule | Examples |
+|---|---|
+| `test.cache` | None: reuse across invocations is not a property of one program's acceptance. A driver test runs a test twice, then after editing a declared input, and checks which results are marked cached |
 
 ## Interactions
 
@@ -433,10 +478,15 @@ None: process only.
   cache keys: https://pkg.go.dev/cmd/buildid
 - Zig tracks dependencies per declaration for incremental compilation:
   https://mlugg.co.uk/posts/incremental-compilation-internals/
+- Go compiles a package once into export data that importers read instead
+  of its source, and caches test results by their inputs:
+  https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching
+- Zig analyses only declarations reachable from the entry points, and lowers
+  each file to its intermediate form independently of other files.
 
 ## Unresolved questions
 
-The owner's choices are W1–W12 and W11a in
+The owner's choices are W1–W16 and W11a in
 [the decision issue](../../issues/dev-compile-time.md), each with a
 recommendation. W8 (the stage B launcher) also depends on the entry protocol
 of RFC 0003.
@@ -456,7 +506,11 @@ Implementation sequence, each a build PR measured with
 6. Recorded dependencies, stage by stage, each gated by step 5.
 7. Cheap hits: derived keys and in-place binary artifacts in the store.
 8. The emitted launcher (stage A).
-9. Debug information, together with RFC 0012's milestones.
+9. Signature artifacts for `std` and dependencies (W13), then code
+   generation by reachability (W14).
+10. Per-file front-end caching (W15); test results reused (W16), with
+    declared test inputs.
+11. Debug information, together with RFC 0012's milestones.
 
 Verification is by the recomputed counts in the scenarios, which are
 deterministic, and by the verification mode and fuzzing in step 5.
