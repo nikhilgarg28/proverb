@@ -1,0 +1,20 @@
+{
+  "question": "Can a name for a scoped key be used beyond the body?",
+  "spec": [
+    "ops.using.key",
+    "ops.using.binding"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::{Alive, Lifetime, Lend};\nfn borrow<k: Lifetime>() needs(&Alive(k)) {}\nfn run(x: &u32) { using x.lend() as (key, r) { }; borrow<key>(); }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot find key outside its scope"
+  }
+}

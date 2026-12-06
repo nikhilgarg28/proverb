@@ -1,0 +1,17 @@
+{
+  "question": "Does an early return from the second operand clean up the first scope?",
+  "spec": [
+    "ops.using.group",
+    "elab.hold"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Scope;\nfn selected<S: Scope>(s: &S, n: u32) -> &S { s }\nfn run<S: Scope>(a: &S, b: &S, stop: bool) -> u32 needs(&S::Needs, &mut S::NeedsMut) {\n    using (a, selected(b, { if stop { return 42u32; } 0u32 })) as (x, y);\n    0u32\n}\n",
+    "app/scenario.txt": "On the stop path, only the first scope enters and exits. Without stop, both enter and exit in the declared orders.\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  }
+}

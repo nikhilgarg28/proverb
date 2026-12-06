@@ -1,0 +1,20 @@
+{
+  "question": "Does empty Needs preserve the held-place restriction?",
+  "spec": [
+    "life.lend",
+    "ops.using.storage"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::LendMut;\nfn f() { let mut n = 1u32; using n.lend_mut() as mut r; n = 2u32; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "place is held"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  }
+}

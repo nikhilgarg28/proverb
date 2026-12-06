@@ -1,0 +1,16 @@
+{
+  "question": "Can a scope borrow a nonempty mutable tuple as one actual place?",
+  "spec": [
+    "ops.using.needs",
+    "perm.tuple.mut"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::{Alive, Lifetime, Scope};\nfn run<k: Lifetime, j: Lifetime, S: Scope<NeedsMut = (Alive(k), Alive(j))>>(s: &S) needs(&S::Needs, &mut (Alive(k), Alive(j))) { using s as value; }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  }
+}

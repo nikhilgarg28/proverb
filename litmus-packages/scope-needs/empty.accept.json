@@ -1,0 +1,17 @@
+{
+  "question": "Does Needs=() leave ordinary lending free of new requirements?",
+  "spec": [
+    "fn.contract.unit",
+    "life.lend",
+    "ops.using.binding"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::LendMut;\nfn f() { let mut n = 1u32; using n.lend_mut() as mut r; *r = 2u32; }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  }
+}

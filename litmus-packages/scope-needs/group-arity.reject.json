@@ -1,0 +1,20 @@
+{
+  "question": "Does each scope operand require a matching result pattern when the group binds results?",
+  "spec": [
+    "ops.using.group",
+    "ops.using.pattern"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Scope;\nfn run<S: Scope>(a: &S, b: &S) needs(&S::Needs, &mut S::NeedsMut) { using (a, b) as (x, y, z) { }; }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "two scope operands require two patterns"
+  }
+}

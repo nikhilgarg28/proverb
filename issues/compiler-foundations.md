@@ -22,10 +22,16 @@ checkpoint reports the completed behavior, validation and remaining gaps.
    transfer permissions through contracts, fields and ordinary signatures.
    Reuse applicable #86 code. Verify exact determination, explicit
    arguments, lookup and borrowing in the independent checkers and source.
-3. **Build generic `using`.** Select `Scope`, `Lend` and `LendMut` by
-   declaration. Check both call-scoped authority borrows and the exact
-   pinned token at each exit. Verify a non-lifetime executable scope
-   before migrating the standard lending path.
+3. **Add explicit borrow modes and build generic `using`.** First settle
+   the [mode grammar and checking rules](scope-hook-receiver-mode.md).
+   Carry shared and exclusive mode expressions through parsing, resolution,
+   signature checking, ownership, elaboration and the independent Lean
+   and Rust Core checkers. Validate development dictionary calls and
+   release specialization. Then select `Scope`, `Lend` and `LendMut` by
+   declaration, using an associated receiver mode in `Scope` as the first
+   client. Check both call-scoped authority borrows and the exact pinned
+   token at each exit. Verify an ordinary executable scope before
+   migrating the standard lending path.
 4. **Build lawful `Try` and local propagation.** Review RFC 0002 against
    the #78 client. Use the checked scope cleanup path when `?` crosses
    scopes. Check linear ownership and residual conversion on each exit.

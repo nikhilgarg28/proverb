@@ -1,0 +1,22 @@
+{
+  "question": "Can a group lend the same mutable place twice?",
+  "spec": [
+    "ops.using.group",
+    "ops.using.storage",
+    "life.lend",
+    "ops.using.order"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::LendMut;\nfn run() { let mut n = 0u32; using (n.lend_mut(), n.lend_mut()) as (a, b); }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot borrow n mutably while it is already held"
+  }
+}

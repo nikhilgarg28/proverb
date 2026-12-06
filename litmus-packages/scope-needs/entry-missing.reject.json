@@ -1,0 +1,24 @@
+{
+  "question": "Does entry reject a missing Needs permission?",
+  "spec": [
+    "ops.using",
+    "ops.using.needs",
+    "core.syntax.statements",
+    "core.check.enter",
+    "elab.table",
+    "elab.hold"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Scope;\nfn run<S: Scope>(s: &S) needs(&S::Needs) { using s as x; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "missing mutable Scope::NeedsMut at entry"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  }
+}
