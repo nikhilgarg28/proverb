@@ -427,6 +427,11 @@ impl Store {
         self.term(Node::BigNat(id))
     }
 
+    /// The value of a large literal.
+    pub(crate) fn big_nat_value(&self, i: u32) -> &BigUint {
+        &self.big_nats[i as usize]
+    }
+
     pub fn is_nat(&self, t: TermId) -> bool {
         matches!(self.node(t), Node::Nat(_) | Node::BigNat(_))
     }

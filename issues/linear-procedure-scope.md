@@ -54,16 +54,22 @@ Recommended: A until an example needs B.
 
 ## 4. Fixed limits, and what the rule says
 
-The rule says "decides". The procedure gives up, answering "not proved", past any of: a constant or coefficient above 2^62 in size; 256 inequalities before or after an atom is eliminated; 16 case distinctions. Elimination with rounding also misses some contradictions that exist only over the integers. A limit means a fact added to a function can make a goal in it stop being proved.
+The rule says "decides". The procedure gives up, answering "not proved", past either of: 256 inequalities before or after an atom is eliminated; 16 case distinctions. Numbers have no limit on their size. Elimination with rounding also misses some contradictions that exist only over the integers. A limit means a fact added to a function can make a goal in it stop being proved.
 
 - **A.** Keep limits, and change the rule's text to say the procedure is sound and not complete, with the limits stated in the specification so that every implementation has the same ones.
 - **B.** Make it a decision procedure: arbitrary precision, and the Omega test in place of elimination with rounding. No limit on numbers; the cost is unbounded in the worst case and the procedure is several times the code, written twice.
 
 Recommended: A. What the model and the compiler must agree on is then a short list of numbers.
 
-2^62 is too small to state the range of a `u64`. That is raised when 64-bit arithmetic is proved, together with [core-naturals-are-64-bits](core-naturals-are-64-bits.md).
 
 ## Log
 
 ### 2026-12-02, the pull request that adds `linear` to the core search
 Raised with the implementation. All four are implemented as option A.
+
+### 2026-12-05, owner's decision on the size of numbers
+
+The owner decided that `linear` has no limit on the size of numbers, which
+was one of the limits in choice 4; the limits on inequalities and case
+distinctions are unchanged. Done in
+[linear-numbers-of-any-size](linear-numbers-of-any-size.md).
