@@ -651,7 +651,36 @@ def generatedNestedMutableGuard (seed : Nat) : Program × Bool :=
   let releaseParentFirst := seed % 2 == 1
   (guardedNestedPayload releaseParentFirst (seed / 2 % 2 == 1) (seed / 4 + 1), !releaseParentFirst)
 
-private def nestedPayloadGuardTests : List Test := [
+private def nestedTerminalWrite (keepParent : Bool) (guardPasses := false) : Program :=
+  let inner := Ty.named "TerminalInner"
+  let outer := Ty.named "TerminalOuter"
+  let replace := (if keepParent then [] else [.release "held"]) ++
+    [.drop (.loc "parent"), .assign (.loc "parent") (.enum "TerminalOuter" "Vacant" [])]
+  let guarded : Stmt := blk [letv "passed" .bool (.use (.bool guardPasses)),
+    .caseE (cp "passed") (.cons "true" [] (blk [.release "item", .release "held"])
+      (.cons "false" [] (blk ([.release "item"] ++ replace)) .nil)), .end_ "passed"]
+  let inside := .casePlace .mut (.loc "held")
+    (.cons "Full" ["item"] guarded (.cons "Empty" [] (.release "held") .nil))
+  let inspect := .casePlace .mut (.loc "parent")
+    (.cons "Wrapped" ["held"] inside (.cons "Vacant" [] .skip .nil))
+  let result := .caseE (mv "parent") (.cons "Wrapped" ["remaining"] (blk [
+    .end_ "remaining", .ret (.nat 0) []]) (.cons "Vacant" [] (.ret (.nat 42) []) .nil))
+  {enums := [{name := "TerminalInner",plain := true,variants := [("Full",[u32]),("Empty",[])]},
+    {name := "TerminalOuter",plain := true,variants := [("Wrapped",[inner]),("Vacant",[])]}],
+    fns := [mainFn u32 [letv "before" inner (.enum "TerminalInner" "Full" [.nat 7]),
+      letv "parent" outer (.enum "TerminalOuter" "Wrapped" [mv "before"]), inspect,result]]}
+
+def generatedNestedTerminalWrite (seed : Nat) : Program × Bool :=
+  let keepParent := seed % 2 == 1
+  (nestedTerminalWrite keepParent (seed / 2 % 2 == 1), !keepParent)
+
+private def nestedTerminalWriteTests : List Test := [
+  {name := "a terminal nested fallback can replace the root after releasing both holds", rule := "core.check.case",
+   prog := nestedTerminalWrite false, accept := true, run := some (.returned "42")},
+  {name := "releasing a nested payload alone does not allow replacing its root", rule := "core.check.hold",
+   prog := nestedTerminalWrite true, accept := false}]
+
+private def nestedPayloadGuardTests : List Test := nestedTerminalWriteTests ++ [
   {name := "a failed nested mutable guard retains the updated payload for the next arm", rule := "core.check.case",
    prog := guardedNestedPayload false, accept := true, run := some (.returned "42")},
   {name := "a nested mutable guard must end the child hold before its parent", rule := "core.check.release",

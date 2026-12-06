@@ -87,6 +87,21 @@ fn model_of_a_bound_parameter_uses_its_associated_type() {
 }
 
 #[test]
+fn a_terminal_nested_arm_can_replace_its_mutable_scrutinee() {
+    let source = include_str!("nested-mutable-terminal-fallback.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let overlap = source.replacen("Boxed::Item(_)) =>", "Boxed::Item(held)) =>", 1);
+    let (_, diagnostics) = elaborate(&overlap);
+    assert!(
+        diagnostics.contains("P0307") && diagnostics.contains("while `held`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn a_fieldless_constructor_does_not_move_a_linear_place() {
     let source = include_str!("fieldless-linear-match.prvb");
     let (core, diagnostics) = elaborate(source);

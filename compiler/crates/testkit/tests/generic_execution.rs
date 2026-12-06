@@ -2358,6 +2358,13 @@ fn mutable_payload_guards_execute_in_each_profile() {
 }
 
 #[test]
+fn terminal_nested_mutable_fallback_executes_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/nested-mutable-terminal-fallback.prvb"
+    ));
+}
+
+#[test]
 fn fieldless_linear_arms_only_consume_an_explicit_move() {
     assert_source_returns_42(include_str!("../../elab/tests/fieldless-linear-match.prvb"));
 }

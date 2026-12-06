@@ -573,6 +573,17 @@ impl<'a> Lw<'a> {
         dst: Option<Place>,
         returning: bool,
     ) -> R<bool> {
+        self.emit_dispatch_with_payload(expr, dispatch, dst, returning, None)
+    }
+
+    fn emit_dispatch_with_payload(
+        &mut self,
+        expr: Node<'a>,
+        dispatch: EnumDispatch<'a>,
+        dst: Option<Place>,
+        returning: bool,
+        ancestor_depth: Option<usize>,
+    ) -> R<bool> {
         let EnumDispatch {
             subject,
             owner,
@@ -590,12 +601,19 @@ impl<'a> Lw<'a> {
         ) && paths.iter().any(|path| !path.binds.is_empty());
         for (index, path) in paths.into_iter().enumerate() {
             self.open();
-            let scoped_payload = matches!(subject, Subject::Borrow(Mode::Mut, _))
-                && !path.binds.is_empty()
-                && path.candidates.len() > 1
-                && path.sibling.is_none()
-                && path.inner.is_none()
-                && path.selected_arm.is_none();
+            let own_depth = (matches!(subject, Subject::Borrow(Mode::Mut, _))
+                && !path.binds.is_empty())
+            .then_some(self.scopes.len());
+            let payload_depth = ancestor_depth.or(own_depth);
+            // A nested mutable decision leaves the hold chain to its arms.
+            // The leaf knows whether the selected pattern binds a payload.
+            let nested_cleanup = payload_depth.is_some() && path.inner.is_some();
+            let arm_cleanup = payload_depth.filter(|_| {
+                (ancestor_depth.is_some() || path.candidates.len() > 1)
+                    && path.sibling.is_none()
+                    && path.inner.is_none()
+                    && path.selected_arm.is_none()
+            });
             if let Subject::MoveBound(place, Some((ty, at))) = &subject
                 && !path.binds.is_empty()
             {
@@ -702,7 +720,13 @@ impl<'a> Lw<'a> {
                         names,
                     }),
                 };
-                !self.emit_dispatch(expr, dispatch, dst.clone(), returning)?
+                !self.emit_dispatch_with_payload(
+                    expr,
+                    dispatch,
+                    dst.clone(),
+                    returning,
+                    payload_depth,
+                )?
             } else if let Some(selected) = path.selected_arm {
                 let (body, ended) = self.selected_guard_body(
                     &selected,
@@ -719,12 +743,13 @@ impl<'a> Lw<'a> {
                         self.emit(Stmt::Release(name.clone()));
                     }
                 }
-                let (body, ended) = if scoped_payload {
+                let (body, ended) = if let Some(depth) = arm_cleanup {
                     self.mutable_payload_candidates(
                         &path.candidates,
                         dst.clone(),
                         returning,
                         expr.span(),
+                        depth,
                     )?
                 } else {
                     self.guarded_candidates(&path.candidates, dst.clone(), returning, expr.span())?
@@ -732,7 +757,8 @@ impl<'a> Lw<'a> {
                 self.emit(body);
                 ended
             };
-            if !scoped_payload
+            if !nested_cleanup
+                && arm_cleanup.is_none()
                 && !path.binds.is_empty()
                 && !ended
                 && matches!(subject, Subject::Borrow(..))

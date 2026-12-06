@@ -1685,3 +1685,11 @@ acceptance fixture now writes the whole move explicitly. The enum-library
 and snapshot test clients use explicit whole moves where they consume
 every variant. The snapshot round trip returns the original empty packet
 from its nonbinding arm. The contracts and rejected proofs stay the same.
+
+A final nonbinding nested arm can now replace the mutable scrutinee.
+The selected arm releases the payload and then the enclosing hold before
+the write. A sibling arm with a named binding still holds the parent for
+that arm. The source test reads the restored parent after the match joins
+and after the arm leaves a loop by `break` or `continue`.
+Typed final guarantees combining an updated payload with a replacement
+root still need proof support.

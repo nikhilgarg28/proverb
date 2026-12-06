@@ -606,13 +606,14 @@ impl<'a> Lw<'a> {
         dst: Option<Place>,
         returning: bool,
         at: Span,
+        depth: usize,
     ) -> R<(Stmt, bool)> {
         self.candidates_while_held(
             arms,
             dst,
             ArmExit::from_returning(returning),
             at,
-            Some(self.scopes.len()),
+            Some(depth),
         )
     }
 
@@ -632,6 +633,7 @@ impl<'a> Lw<'a> {
             return Err(ny(at, "no fallback arm", "a non-exhaustive match"));
         };
         self.open();
+        let mut released_aliases = Vec::new();
         if let Some(depth) = payload_depth
             && rest.is_empty()
             && arm
@@ -641,7 +643,10 @@ impl<'a> Lw<'a> {
             // There is no later payload binding. This final candidate can
             // use the whole parent after releasing the previous candidate.
             self.release(depth, arm.body.span(), true)?;
-            self.aliases.retain(|alias| alias.depth < depth);
+            released_aliases = self
+                .aliases
+                .extract_if(.., |alias| alias.depth >= depth)
+                .collect();
             payload_depth = None;
         }
         if let Some(pattern) = arm.payload_pattern {
@@ -763,7 +768,10 @@ impl<'a> Lw<'a> {
             }
             ended
         };
-        Ok((self.end_branch(ended), ended))
+        let body = self.end_branch(ended);
+        // Later branches start with the original lexical holds.
+        self.aliases.extend(released_aliases);
+        Ok((body, ended))
     }
 
     fn match_result(
