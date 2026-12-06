@@ -23,7 +23,7 @@ struct VariantPath<'a> {
 struct TagBranches<'a> {
     field: usize,
     move_contents: bool,
-    owner: ItemId,
+    owner: Discriminant,
     paths: Vec<VariantPath<'a>>,
     names: Vec<(String, u32)>,
 }
@@ -38,7 +38,7 @@ impl<'a> VariantPath<'a> {
 
     /// Split on the captured field once. Earlier guards are candidates for
     /// every tag, including tags introduced by later source arms.
-    fn split(&mut self, field: usize, owner: ItemId, count: usize, at: Span) -> R<()> {
+    fn split(&mut self, field: usize, owner: Discriminant, count: usize, at: Span) -> R<()> {
         if let Some(inner) = &self.inner {
             if (inner.field, inner.owner) != (field, owner) {
                 return Err(ny(
@@ -90,6 +90,22 @@ impl<'a> VariantPath<'a> {
 enum Discriminant {
     Enum(ItemId),
     Bool,
+}
+
+impl Discriminant {
+    fn count(self, sigs: &Sigs) -> usize {
+        match self {
+            Self::Enum(id) => sigs.adts[&id].variants.len(),
+            Self::Bool => 2,
+        }
+    }
+
+    fn tag(self, sigs: &Sigs, index: usize) -> &str {
+        match self {
+            Self::Enum(id) => &sigs.adts[&id].variants[index].name,
+            Self::Bool => ["true", "false"][index],
+        }
+    }
 }
 
 struct EnumDispatch<'a> {
@@ -316,7 +332,10 @@ impl<'a> Lw<'a> {
         field_ty: Ty,
         arguments: proverb_types::List,
     ) -> R<()> {
-        let variant = &self.checked.sigs.adts[&inner.owner].variants[tag];
+        let Discriminant::Enum(owner) = inner.owner else {
+            return Ok(());
+        };
+        let variant = &self.checked.sigs.adts[&owner].variants[tag];
         let fields = || pat.children().filter(|p| !p.is_token());
         if fields().count() != variant.payload.len() {
             return Err(ny(
@@ -466,7 +485,7 @@ impl<'a> Lw<'a> {
                     if matches!(subject, Subject::Borrow(Mode::Mut, _))
                         && fields.iter().any(|p| {
                             !matches!(p.kind(), K::WildPat | K::IdentPat)
-                                && self.payload_tag(*p).is_none()
+                                && self.pattern_test(*p).is_none()
                         })
                     {
                         return Err(ny(
@@ -476,13 +495,9 @@ impl<'a> Lw<'a> {
                         ));
                     }
                     for (field, pat) in fields.into_iter().enumerate() {
-                        if let Some((owner, index)) = self.payload_tag(pat) {
-                            path.split(
-                                field,
-                                owner,
-                                self.checked.sigs.adts[&owner].variants.len(),
-                                pat.span(),
-                            )?;
+                        if let Some((owner, index)) = self.pattern_test(pat) {
+                            let count = owner.count(&self.checked.sigs);
+                            path.split(field, owner, count, pat.span())?;
                             let inner = path.inner.as_mut().expect("nested tag split");
                             if !inner.paths[index].open() {
                                 continue 'variant;
@@ -535,8 +550,8 @@ impl<'a> Lw<'a> {
                     }
                     if let Some(tag) = inner_tag {
                         let inner = path.inner.as_mut().expect("nested tag split");
-                        let tag_name = &self.checked.sigs.adts[&inner.owner].variants[tag].name;
-                        inner.names.push((tag_name.clone(), name.index()));
+                        let tag_name = inner.owner.tag(&self.checked.sigs, tag).to_owned();
+                        inner.names.push((tag_name, name.index()));
                     } else {
                         names_by_variant.push((variant.name.clone(), name.index()));
                     }
@@ -698,7 +713,9 @@ impl<'a> Lw<'a> {
                         }
                     }
                     Subject::MoveBound(place, None)
-                } else if paths.iter().any(|path| !path.binds.is_empty()) {
+                } else if let Discriminant::Enum(owner) = owner
+                    && paths.iter().any(|path| !path.binds.is_empty())
+                {
                     for (path, variant) in paths
                         .iter_mut()
                         .zip(&self.checked.sigs.adts[&owner].variants)
@@ -713,7 +730,7 @@ impl<'a> Lw<'a> {
                 };
                 let dispatch = EnumDispatch {
                     subject,
-                    owner: Discriminant::Enum(owner),
+                    owner,
                     paths,
                     names: (!names.is_empty()).then(|| PatternNames::NestedCases {
                         payload: slot.clone(),
@@ -773,12 +790,7 @@ impl<'a> Lw<'a> {
                 opens.push(open);
             }
             cases.push(Arm {
-                variant: match owner {
-                    Discriminant::Enum(id) => {
-                        self.checked.sigs.adts[&id].variants[index].name.clone()
-                    }
-                    Discriminant::Bool => String::from(["true", "false"][index]),
-                },
+                variant: owner.tag(&self.checked.sigs, index).to_owned(),
                 binds: path.binds,
                 body,
             });
@@ -787,12 +799,16 @@ impl<'a> Lw<'a> {
         self.deferred = meet(states).unwrap_or(before);
         self.opened = self.agree(last_token(expr), opens)?.unwrap_or(opened);
         if owner == Discriminant::Bool {
-            let Subject::InspectTags { place, .. } = subject else {
-                unreachable!("Boolean payload inspection")
+            let place = match subject {
+                Subject::InspectTags { place, .. } | Subject::Borrow(_, place) => place,
+                _ => unreachable!("Boolean payload inspection"),
             };
             let [yes, no]: [Arm; 2] = cases
                 .try_into()
                 .map_err(|_| ny(expr.span(), "here", "an incomplete Boolean decision"))?;
+            if let Some(names) = names {
+                self.proof_event(ProofEvent::MatchNames(names), expr.span())?;
+            }
             self.emit_conditional(
                 Operand::Copy(place),
                 yes.body,

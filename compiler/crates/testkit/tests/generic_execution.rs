@@ -2403,6 +2403,13 @@ fn borrowed_enum_payload_can_replace_a_plain_concrete_generic_field() {
 }
 
 #[test]
+fn boolean_payload_tests_preserve_sibling_bindings_and_guard_writes() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/borrowed-boolean-payload-test.prvb"
+    ));
+}
+
+#[test]
 fn abstract_mutable_final_snapshots_erase_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/abstract-mutable-final-snapshot.prvb"

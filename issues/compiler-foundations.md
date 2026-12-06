@@ -1725,3 +1725,12 @@ aggregate field can be replaced without cleanup. A borrowed enum payload
 can replace a field of type `Sample<Sample<u32>>`. Abstract parameters,
 explicit linearity and custom `Drop` still prevent this no-cleanup path.
 The existing Rust and Lean Core checkers validate the emitted operations.
+
+A Boolean test on one enum payload field can coexist with a borrowed
+binding of another field. The compiler uses the captured Boolean value
+to select the candidates and preserves a failed guard's payload write.
+A named shared pattern equation combines the outer constructor equation
+with the Boolean branch proof. The tests reject an equation with the
+opposite Boolean and a fact about the pre-write payload in the fallback.
+Typed proofs for mutable multi-field payloads and patterns testing several
+fields while binding another remain open.

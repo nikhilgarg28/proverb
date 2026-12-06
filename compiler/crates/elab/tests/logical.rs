@@ -6364,6 +6364,32 @@ fn borrowed_enum_guards_dispatch_on_the_original_tag_and_preserve_ownership() {
 }
 
 #[test]
+fn a_boolean_payload_test_keeps_a_failed_guards_write_visible() {
+    let source = include_str!("borrowed-boolean-payload-test.prvb");
+    let (core, diagnostic) = elaborate(source);
+    assert!(diagnostic.is_empty(), "{diagnostic}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let stale = source.replace(
+        "Entry::Item(true, value) => {\n            prove(value === 42);",
+        "Entry::Item(true, value) => {\n            prove(value === 7);",
+    );
+    assert_ne!(stale, source);
+    let (core, diagnostic) = elaborate(&stale);
+    assert!(diagnostic.is_empty(), "{diagnostic}");
+    let error = proverb_core::check_program(&core.program).unwrap_err();
+    assert!(error.contains("cannot prove (eq 42 7)"), "{error}");
+
+    let wrong = source.replace(
+        "prove(x === Entry<T>::Item(false, value)) by no;",
+        "prove(x === Entry<T>::Item(true, value)) by no;",
+    );
+    assert_ne!(wrong, source);
+    let (_, diagnostic) = elaborate(&wrong);
+    assert!(diagnostic.contains("error[P0200]"), "{diagnostic}");
+}
+
+#[test]
 fn borrowed_constructor_proofs_describe_the_value_at_dispatch() {
     let source = include_str!("borrowed-enum-proofs.prvb");
     let (core, diagnostics) = elaborate(source);

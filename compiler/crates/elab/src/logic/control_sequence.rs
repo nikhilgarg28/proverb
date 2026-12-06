@@ -231,6 +231,16 @@ fn nested_equation(state: &PointState, inner: usize, payload: &str) -> Option<Te
     Some(rewrite.rewrite(&domain(outer), variable(outer), 0))
 }
 
+fn guard_tag(origin: &proverb_core::typed_postcondition::control::Origin) -> Option<&str> {
+    use proverb_core::typed_postcondition::control::Origin;
+    match origin {
+        Origin::EnumGuard(tag) => Some(tag),
+        Origin::BranchGuard(true) => Some("true"),
+        Origin::BranchGuard(false) => Some("false"),
+        _ => None,
+    }
+}
+
 impl Replay<'_, '_> {
     fn unwind(
         &self,
@@ -261,14 +271,7 @@ impl Replay<'_, '_> {
         &'b self,
         binder: &'b proverb_core::typed_postcondition::control::Binder,
     ) -> impl Iterator<Item = u32> + 'b {
-        use proverb_core::typed_postcondition::control::Origin;
-        let tag = match &binder.origin {
-            Origin::EnumGuard(tag) => Some(tag.as_str()),
-            Origin::BranchGuard(true) => Some("true"),
-            Origin::BranchGuard(false) => Some("false"),
-            _ => None,
-        };
-        tag.into_iter().flat_map(move |tag| {
+        guard_tag(&binder.origin).into_iter().flat_map(move |tag| {
             self.sites
                 .match_names
                 .get(&binder.path)
@@ -361,7 +364,7 @@ impl Replay<'_, '_> {
         if !self.sites.match_names.is_empty() {
             for (index, binder) in state.binders.iter().enumerate() {
                 use proverb_core::typed_postcondition::control::Origin;
-                if let Origin::EnumGuard(tag) = &binder.origin
+                if let Some(tag) = guard_tag(&binder.origin)
                     && let Some(PatternNames::NestedCases { payload, names }) =
                         self.sites.match_names.get(&binder.path)
                     && let Some(proof) = nested_equation(state, index, payload)
