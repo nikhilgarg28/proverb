@@ -22,27 +22,22 @@ pub(super) fn keys_from_needs(names: &Names, id: FnId, generics: &[Generic]) -> 
     })
 }
 
-pub(super) fn check_control_flow(block: Node<'_>, allow_conditionals: bool) -> R<()> {
-    fn unsupported(node: Node<'_>, allow_conditionals: bool) -> Option<Span> {
+pub(super) fn check_control_flow(block: Node<'_>, runtime: bool) -> R<()> {
+    fn unsupported(node: Node<'_>, runtime: bool) -> Option<Span> {
         match node.kind() {
-            K::IfExpr | K::Block if !allow_conditionals => Some(node.span()),
-            K::MatchExpr
-            | K::LoopExpr
-            | K::WhileExpr
-            | K::ForExpr
-            | K::UsingExpr
-            | K::UsingStmt => Some(node.span()),
+            K::IfExpr | K::Block | K::LoopExpr | K::WhileExpr if !runtime => Some(node.span()),
+            K::MatchExpr | K::ForExpr | K::UsingExpr | K::UsingStmt => Some(node.span()),
             K::FnItem => None,
             _ => node
                 .children()
                 .filter(|n| !n.is_token())
-                .find_map(|child| unsupported(child, allow_conditionals)),
+                .find_map(|child| unsupported(child, runtime)),
         }
     }
     if let Some(span) = block
         .children()
         .filter(|n| !n.is_token())
-        .find_map(|node| unsupported(node, allow_conditionals))
+        .find_map(|node| unsupported(node, runtime))
     {
         return Err(ny(
             span,
@@ -127,21 +122,40 @@ impl<'a> Lw<'a> {
             self.resource_permissions = first;
             return Ok(());
         }
-        if let Some(permission) = first
+        self.check_permissions_agree(
+            &first,
+            at,
+            "the two paths that continue must agree on which permissions they own",
+        )
+    }
+
+    pub(super) fn check_permissions_agree(
+        &self,
+        expected: &[Param],
+        at: Span,
+        label: &str,
+    ) -> R<()> {
+        if let Some(permission) = expected
             .iter()
             .find(|p| !self.resource_permissions.contains(p))
             .or_else(|| {
                 self.resource_permissions
                     .iter()
-                    .find(|p| !first.contains(p))
+                    .find(|p| !expected.contains(p))
             })
         {
-            return Err(Box::new(Diagnostic::new(
-                crate::codes::PERMISSION_ON_ONE_PATH,
-                format!("{} is available on only one path", self.permission_name(permission)),
-                at,
-                "the two paths that continue must agree on which permissions they own",
-            ).help("move the permission on both paths, keep it on both paths, or return from the path that moves it")));
+            return Err(Box::new(
+                Diagnostic::new(
+                    crate::codes::PERMISSION_ON_ONE_PATH,
+                    format!(
+                        "{} is available on only one path",
+                        self.permission_name(permission)
+                    ),
+                    at,
+                    label,
+                )
+                .help("keep the same permissions on each path that reaches here"),
+            ));
         }
         Ok(())
     }

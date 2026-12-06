@@ -433,9 +433,8 @@ struct Lw<'a> {
     aliases: Vec<Alias>,
     indexed_locals: HashMap<String, CTy>,
     ended_locals: FastSet<String>,
-    /// for each loop being written: the places open at its head, and at
-    /// each way out of it
-    flows: Vec<(Opened, Vec<Opened>)>,
+    /// The place states and available permissions at loop boundaries.
+    flows: Vec<LoopFlow>,
     /// the name in the source of each core name, for messages
     shown: HashMap<String, String>,
     /// Root-block proof statements selected for checked certificate generation.
@@ -524,6 +523,14 @@ const WHOLE: &str = "";
 /// values is closed wherever paths meet, so only a moved field keeps one
 /// open there.
 type Opened = BTreeMap<String, BTreeMap<String, Span>>;
+
+#[derive(Default)]
+struct LoopFlow {
+    opened_at_head: Opened,
+    opened_at_exits: Vec<Opened>,
+    permissions_at_head: Vec<Param>,
+    permissions_at_exit: Option<Vec<Param>>,
+}
 
 /// A field moved out of a place in one state and not in the other: the
 /// place, the field, and where it was moved.
@@ -4180,9 +4187,7 @@ impl<'a> Lw<'a> {
                 self.release(depth + 1, e.span(), false)?;
                 let state = self.opened_outside(depth);
                 if e.kind() == K::BreakExpr {
-                    if let Some((_, outs)) = self.flows.last_mut() {
-                        outs.push(state);
-                    }
+                    self.record_loop_exit(state, e.span())?;
                 } else {
                     self.at_head(state, e.span())?;
                 }
@@ -5514,7 +5519,11 @@ impl<'a> Lw<'a> {
     fn label(&mut self, source: u32) -> String {
         let l = format!("L{}", self.loops.len());
         self.settle();
-        self.flows.push((self.opened.clone(), Vec::new()));
+        self.flows.push(LoopFlow {
+            opened_at_head: self.opened.clone(),
+            permissions_at_head: self.resource_permissions.clone(),
+            ..LoopFlow::default()
+        });
         self.loops.push((l.clone(), self.scopes.len()));
         if self.typed_proofs {
             self.proof_loops.push(source);
@@ -5525,12 +5534,39 @@ impl<'a> Lw<'a> {
     /// A jump back to the head of the innermost loop: the open places are
     /// those at the head (`values.open.join`).
     fn at_head(&self, state: Opened, at: Span) -> R<()> {
-        let head = self
-            .flows
-            .last()
-            .map(|(h, _)| h.clone())
-            .unwrap_or_default();
-        self.agree_at(at, vec![head, state], true).map(|_| ())
+        let flow = self.flows.last().expect("a loop is open");
+        if self.tracks_permissions {
+            self.check_permissions_agree(
+                &flow.permissions_at_head,
+                at,
+                "the next iteration must start with the same permissions as this one",
+            )?;
+        }
+        self.agree_at(at, vec![flow.opened_at_head.clone(), state], true)
+            .map(|_| ())
+    }
+
+    fn record_loop_exit(&mut self, state: Opened, at: Span) -> R<()> {
+        if self.tracks_permissions {
+            let flow = self.flows.last().expect("a loop is open");
+            self.check_scope_permissions(&flow.permissions_at_head, at)?;
+            if let Some(permissions) = &flow.permissions_at_exit {
+                self.check_permissions_agree(
+                    permissions,
+                    at,
+                    "every exit from the loop must leave the same permissions available",
+                )?;
+            } else {
+                self.flows.last_mut().unwrap().permissions_at_exit =
+                    Some(self.resource_permissions.clone());
+            }
+        }
+        self.flows
+            .last_mut()
+            .expect("a loop is open")
+            .opened_at_exits
+            .push(state);
+        Ok(())
     }
 
     /// The end of a loop: the open places after it are those at each way
@@ -5540,8 +5576,14 @@ impl<'a> Lw<'a> {
         if self.typed_proofs {
             self.proof_loops.pop();
         }
-        let (head, outs) = self.flows.pop().unwrap_or_default();
-        self.opened = self.agree(last_token_of(at), outs)?.unwrap_or(head);
+        let flow = self.flows.pop().expect("a loop is open");
+        self.opened = self
+            .agree(last_token_of(at), flow.opened_at_exits)?
+            .unwrap_or(flow.opened_at_head);
+        if self.tracks_permissions {
+            self.resource_permissions =
+                flow.permissions_at_exit.unwrap_or(flow.permissions_at_head);
+        }
         Ok(())
     }
 
@@ -5595,7 +5637,10 @@ impl<'a> Lw<'a> {
             }
             stmts.push(Stmt::Cont(label.clone()));
         }
-        let exits = self.flows.last().is_some_and(|(_, outs)| !outs.is_empty());
+        let exits = self
+            .flows
+            .last()
+            .is_some_and(|flow| !flow.opened_at_exits.is_empty());
         self.end_loop(e.span())?;
         self.emit(Stmt::Loop(label, Box::new(stmt)));
         if self.typed_proofs && exits {
@@ -5652,9 +5697,7 @@ impl<'a> Lw<'a> {
         // the test failing is a way out
         let depth = self.loops.last().map_or(0, |(_, d)| *d);
         let state = self.opened_outside(depth);
-        if let Some((_, outs)) = self.flows.last_mut() {
-            outs.push(state);
-        }
+        self.record_loop_exit(state, cond.span())?;
         if let Some(s) = self.scopes.last_mut() {
             s.clear();
         }

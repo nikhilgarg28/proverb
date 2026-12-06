@@ -694,6 +694,66 @@ fn a_short_circuit_operand_cannot_change_live_permissions_on_only_one_path() {
 }
 
 #[test]
+fn owned_permissions_agree_on_loop_backedges_and_exits() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+        logic fn inspect<k: Lifetime>(own: &Alive(k)) {}
+        fn run<k: Lifetime>(again: bool) -> u32 needs(own: Alive(k)) gives(Alive(k)) {
+            while again {
+                inspect(&own);
+                if again { continue; }
+                break;
+            }
+            loop {
+                if again { return 42; }
+                break;
+            }
+            inspect(&own);
+            7
+        }
+    "#;
+    let (lowered, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&lowered.program).unwrap();
+
+    let backedge = r#"
+        use std::lifetime::{Alive, Lifetime};
+        logic fn relay<k: Lifetime>(own: Alive(k)) -> Alive(k) { own }
+        fn run<k: Lifetime>(again: bool) -> u32 needs(own: Alive(k)) gives(Alive(k)) {
+            while again {
+                let replacement = relay(own);
+                continue;
+            }
+            7
+        }
+    "#;
+    let (_, diagnostics) = elaborate(backedge);
+    assert!(diagnostics.contains("P0322"), "{diagnostics}");
+    assert!(
+        diagnostics.contains("the next iteration must start with the same permissions"),
+        "{diagnostics}"
+    );
+
+    let exits = r#"
+        use std::lifetime::{Alive, Lifetime};
+        fn consume<k: Lifetime>(own: Alive(k)) -> u32 { abort!() }
+        fn run<k: Lifetime>(again: bool) -> u32 needs(own: Alive(k)) gives(Alive(k)) {
+            while again {
+                consume(own);
+                break;
+            }
+            7
+        }
+    "#;
+    let (_, diagnostics) = elaborate(exits);
+    assert!(diagnostics.contains("P0322"), "{diagnostics}");
+    assert!(
+        diagnostics.contains("every exit from the loop must leave the same permissions"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn a_mutable_lending_scope_excludes_the_owner_and_forgets_the_old_value() {
     let source = r#"
         fn main() -> u32 {
