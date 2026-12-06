@@ -1,0 +1,76 @@
+{
+  "logical_definitions": [
+    {
+      "name": "$source opaque type 11",
+      "type": {
+        "sort": {
+          "level": 1
+        }
+      },
+      "value": {
+        "constant": {
+          "name": "Nat",
+          "levels": []
+        }
+      },
+      "opaqueBody": true
+    }
+  ],
+  "generics": {
+    "functions": [],
+    "structs": [
+      {
+        "parameters": [],
+        "indices": [
+          "k"
+        ],
+        "bounds": [],
+        "definition": {
+          "name": "Envelope",
+          "fields": [
+            [
+              "permission",
+              {
+                "Perm": [
+                  "Token",
+                  {
+                    "App": [
+                      {
+                        "Const": "std::lifetime::exclusive contribution"
+                      },
+                      {
+                        "Var": "k"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          ],
+          "copy": false,
+          "plain": false,
+          "linear": true,
+          "invariants": []
+        }
+      }
+    ],
+    "enums": [],
+    "traits": [],
+    "impls": []
+  },
+  "target": {
+    "pointer_width": "W64",
+    "endian": "Little"
+  },
+  "structs": [],
+  "enums": [],
+  "perms": [
+    [
+      "Token",
+      true
+    ]
+  ],
+  "fns": [],
+  "scopes": [],
+  "statics": []
+}
