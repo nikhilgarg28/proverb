@@ -1,0 +1,19 @@
+{
+  "question": "Is `dyn Show` without a binder rejected as a type?",
+  "spec": [
+    "gen.no-dyn",
+    "gen.dyn.type"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nfn keep(d: Box<dyn Show>) {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 trait value syntax (`dyn<S: B> F`, `pack`, `unpack`) is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a trait value type names its hidden type"
+  }
+}
