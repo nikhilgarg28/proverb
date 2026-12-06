@@ -973,11 +973,27 @@ impl<'a> Context<'a> {
     fn ty(&mut self, n: Node<'_>) -> Result<Term> {
         match n.kind() {
             K::ProofType => self.proposition(one(n)?),
+            K::QualifiedType => self
+                .traits
+                .associated_type(self, n)?
+                .ok_or_else(|| unsupported(n, "this qualified logical type")),
             K::PathType => {
                 let last = n.children().filter(|s| s.kind() == K::PathSeg).last();
                 let definition = last
                     .and_then(|seg| seg.child(K::Ident))
                     .and_then(|name| resolved_at(self.resolved, self.file, name.index()));
+                if matches!(
+                    definition,
+                    Some(Def::Member)
+                        | Some(Def::Local(proverb_resolve::Local {
+                            kind: proverb_resolve::LocalKind::Associated,
+                            type_namespace: true,
+                            ..
+                        }))
+                ) && let Some(associated) = self.traits.associated_type(self, n)?
+                {
+                    return Ok(associated);
+                }
                 if let Some(segment) = last
                     && matches!(definition,
                         Some(Def::Builtin(i)) if proverb_resolve::names::BUILTIN[i as usize].0 == "Snap")
@@ -1592,10 +1608,9 @@ impl<'a> Context<'a> {
                 candidates.push(law.clone());
                 // A zero-argument member may return a quantified proof. Its
                 // result must be applied explicitly; it is not a source formal.
-                if !self.checked.sigs.fns[members[index].function.0 as usize]
-                    .params
-                    .is_empty()
-                {
+                if members[index].function.is_some_and(|function| {
+                    !self.checked.sigs.fns[function.0 as usize].params.is_empty()
+                }) {
                     for argument in &visible_arguments {
                         candidates.push(app(law.clone(), argument.clone()));
                     }

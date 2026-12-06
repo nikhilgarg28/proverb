@@ -1265,3 +1265,15 @@ The checker rejects a method that returns the wrong carrier and a generic
 certificate that substitutes the input model for the abstract carrier.
 Source `Model::M` declaration, selection and snapshot conversion still need
 to use this representation.
+
+Source traits can now declare unindexed `type Out: Logical` and define
+it in each implementation. Elaboration checks the associated type and the
+methods that use it in one witness, with no runtime associated slot.
+Qualified and short paths use the selected trait application. A generic
+wrapper can forward `T::Out` through its declared bound. The source
+regression exercises two receivers with the same input model and distinct
+outputs, a default proof, a checked runtime contract and a generic
+wrapper. Changing the declared method result, substituting the other
+receiver's witness or claiming a fixed type under an abstract bound rejects.
+Additional associated bounds, indexed carriers, and the standard `Model`
+trait's snapshot input and capture conversion still need support.

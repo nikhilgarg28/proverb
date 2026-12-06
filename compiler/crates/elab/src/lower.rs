@@ -281,7 +281,7 @@ impl Types<'_> {
                     .associated
                     .iter()
                     .find(|a| a.token == token)?;
-                if associated.indexed {
+                if associated.indexed || associated.logical {
                     return None;
                 }
                 let parts = self.list(l);

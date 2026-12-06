@@ -1054,7 +1054,7 @@ fn run(
             continue;
         };
         let mut associated = vec![];
-        for a in &tr.associated {
+        for a in tr.associated.iter().filter(|a| !a.logical) {
             let source = resolved.world.file(tr.file).parsed.tree.node(a.node);
             if a.indexed
                 || a.value.is_some()
@@ -1222,6 +1222,14 @@ fn run(
         };
         let mut associated = vec![];
         for a in &d.associated {
+            if sigs.traits.get(tr).is_some_and(|declaration| {
+                declaration
+                    .associated
+                    .iter()
+                    .any(|member| member.logical && member.name == a.name)
+            }) {
+                continue;
+            }
             let source = resolved.world.file(d.file).parsed.tree.node(a.node);
             let value = a.value.and_then(|t| lw.core_ty(t));
             if a.indexed

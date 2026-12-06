@@ -229,7 +229,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     .iter()
                     .find(|a| a.token == member)
                     .ok_or("unavailable associated member")?;
-                if a.indexed || self.store.read_len(l) == 0 {
+                if a.indexed || a.logical || self.store.read_len(l) == 0 {
                     return Err("unrepresented associated identity".into());
                 }
                 let name = a.name.clone();
@@ -342,7 +342,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let ps = parameters(&t.generics, false)?;
         let bounds = self.bounds(&t.bounds, true)?;
         let mut associated = vec![];
-        for a in &t.associated {
+        for a in t.associated.iter().filter(|a| !a.logical) {
             if a.indexed || a.value.is_some() {
                 return Err("unrepresented associated declaration".into());
             }
@@ -400,6 +400,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             let bounds = self.bounds(&imp.bounds, false)?;
             let mut associated = vec![];
             for a in &imp.associated {
+                if t.associated
+                    .iter()
+                    .any(|member| member.logical && member.name == a.name)
+                {
+                    continue;
+                }
                 let node = self.reader.tree(imp.file).node(a.node);
                 if a.indexed
                     || node.child(K::WhereClause).is_some()

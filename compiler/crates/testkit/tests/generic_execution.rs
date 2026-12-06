@@ -2181,3 +2181,10 @@ fn associated_runtime_outputs_and_proofs_use_the_selected_implementation() {
         "../../elab/tests/mixed-associated-witness.prvb"
     ));
 }
+
+#[test]
+fn logical_associated_types_erase_after_source_witnesses_are_checked() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/logical-associated-witness.prvb"
+    ));
+}

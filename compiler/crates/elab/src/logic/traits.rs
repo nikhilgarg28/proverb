@@ -4,6 +4,8 @@
 use super::*;
 use proverb_resolve::ItemId;
 
+mod associated;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Receiver {
     Local(u32),
@@ -19,7 +21,7 @@ pub(super) struct MethodTarget {
 }
 #[derive(Clone)]
 pub(super) struct Member {
-    pub function: FnId,
+    pub function: Option<FnId>,
     pub name: String,
     pub ty: Term,
     pub level: u32,
@@ -39,7 +41,20 @@ pub(super) struct Implementation {
     pub parameters: Vec<proverb_types::Generic>,
     pub bounds: Vec<(Receiver, ItemId)>,
     pub task: u32,
-    pub members: Vec<u32>,
+    members: Vec<ImplementedMember>,
+}
+#[derive(Clone)]
+enum ImplementedMember {
+    Function(u32),
+    LogicalType(Term),
+}
+impl ImplementedMember {
+    fn function(&self) -> Option<u32> {
+        match self {
+            Self::Function(id) => Some(*id),
+            Self::LogicalType(_) => None,
+        }
+    }
 }
 #[derive(Clone)]
 pub(super) struct Task {
@@ -602,7 +617,7 @@ impl Traits {
                 .copied()
                 .filter(|f| checked.sigs.fns[f.0 as usize].logic)
                 .collect();
-            if methods.is_empty() {
+            if methods.is_empty() && !tr.associated.iter().any(|a| a.logical) {
                 continue;
             }
             let file = resolved.world.file(tr.file);
@@ -661,6 +676,14 @@ impl Traits {
                         "a logical interface with trait parameters or supertrait bounds",
                     ));
                 }
+                for associated in tr.associated.iter().filter(|a| a.logical) {
+                    let node = file.parsed.tree.node(associated.node);
+                    let members = &mut result.interfaces.get_mut(&id).unwrap().members;
+                    if members.iter().any(|m| m.name == associated.name) {
+                        return Err(unsupported(node, "a duplicate logical associated type"));
+                    }
+                    members.push(associated::logical_member(associated, node)?);
+                }
                 // Signature dependencies, rather than source order, determine
                 // the dependent telescope. No member value is assumed here.
                 let mut pending = methods;
@@ -706,7 +729,7 @@ impl Traits {
                                 return Err(cx.mismatch(decl));
                             };
                             Ok(Member {
-                                function: fid,
+                                function: Some(fid),
                                 name: f.name.clone(),
                                 ty,
                                 level,
@@ -891,10 +914,12 @@ impl Traits {
                 }
             }
             if let Some(member) = interface.members.iter().find(|m| {
-                !imp.methods
-                    .iter()
-                    .any(|id| checked.sigs.fns[id.0 as usize].name == m.name)
-                    && !result.tasks.contains_key(&m.function.0)
+                m.function.is_some_and(|function| {
+                    !imp.methods
+                        .iter()
+                        .any(|id| checked.sigs.fns[id.0 as usize].name == m.name)
+                        && !result.tasks.contains_key(&function.0)
+                })
             }) {
                 let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
                 diags.push((
@@ -916,18 +941,55 @@ impl Traits {
             }
             let mut members = vec![];
             for member in &interface.members {
+                let Some(function) = member.function else {
+                    let file = resolved.world.file(imp.file);
+                    let ty = (|| -> Result<Term> {
+                        let environment = CheckedLogicEnv::new(program.logical_definitions.clone())
+                            .map_err(|message| {
+                                Box::new(crate::codes::core_rejected(
+                                    file.parsed.tree.node(imp.node).span(),
+                                    &message,
+                                ))
+                            })?;
+                        let mut cx = Context::at_file(
+                            resolved,
+                            checked,
+                            names,
+                            &result,
+                            imp.file,
+                            environment,
+                        );
+                        cx.self_impl = Some(i);
+                        cx.current = imp.methods.first().copied();
+                        for parameter in &imp.generics {
+                            cx.bind_model(Receiver::Local(parameter.decl));
+                        }
+                        for (receiver, bound) in &bounds {
+                            cx.bind_witness(receiver.clone(), *bound);
+                        }
+                        associated::logical_value(&mut cx, imp, &member.name)
+                    })();
+                    match ty {
+                        Ok(ty) => members.push(ImplementedMember::LogicalType(ty)),
+                        Err(error) => {
+                            diags.push((imp.file, *error));
+                            continue 'implementations;
+                        }
+                    }
+                    continue;
+                };
                 if let Some(id) = imp
                     .methods
                     .iter()
                     .find(|id| checked.sigs.fns[id.0 as usize].name == member.name)
                 {
-                    members.push(id.0);
+                    members.push(ImplementedMember::Function(id.0));
                 } else {
                     let name = format!("$source logical implementation {i} {}", member.name);
                     result.tasks.insert(
                         next,
                         Task {
-                            function: Some(member.function),
+                            function: Some(function),
                             proposition: None,
                             default_for: Some(i),
                             witness_for: None,
@@ -935,7 +997,7 @@ impl Traits {
                             name,
                         },
                     );
-                    members.push(next);
+                    members.push(ImplementedMember::Function(next));
                     next += 1;
                 }
             }
@@ -1050,16 +1112,18 @@ impl Traits {
         match resolved_at(cx.resolved, cx.file, token.index()) {
             Some(Def::Local(l)) => Ok(Receiver::Local(l.decl)),
             Some(Def::SelfType) => {
-                let f = cx
-                    .scope()
-                    .ok_or_else(|| unsupported(token, "`Self` outside a logical function"))?;
-                if let Some(i) = cx.self_impl.or(f.owner.map(|id| id.0 as usize)) {
+                if let Some(i) = cx
+                    .self_impl
+                    .or(cx.scope().and_then(|f| f.owner).map(|id| id.0 as usize))
+                {
                     let imp = &cx.checked.sigs.impls[i];
                     Receiver::from_type(cx.checked, imp.self_ty, &imp.generics).ok_or_else(|| {
                         unsupported(token, "logical evidence for this Self receiver")
                     })
-                } else {
+                } else if cx.scope().is_some() {
                     Ok(Receiver::SelfType)
+                } else {
+                    Err(unsupported(token, "`Self` outside a logical declaration"))
                 }
             }
             Some(Def::Item(id)) => Ok(Receiver::Item(id)),
@@ -1399,11 +1463,15 @@ impl Traits {
                 body: Box::new(body),
             }))
     }
-    pub fn method_target(&self, cx: &Context<'_>, path: Node<'_>) -> Result<Option<MethodTarget>> {
+    fn member_path<'a>(
+        &self,
+        cx: &Context<'_>,
+        path: Node<'a>,
+    ) -> Result<Option<(Receiver, Node<'a>, Option<ItemId>)>> {
         if path.child(K::ValueArgs).is_some() {
             return Err(unsupported(path, "this indexed logical call"));
         }
-        let (receiver, last, qualified) = if path.kind() == K::QualifiedExpr {
+        let member = if matches!(path.kind(), K::QualifiedExpr | K::QualifiedType) {
             let parts: Vec<_> = path
                 .children()
                 .filter(|n| n.kind() == K::PathType)
@@ -1456,6 +1524,13 @@ impl Traits {
                 .find(|n| matches!(n.kind(), K::Ident | K::SelfUpper))
                 .ok_or_else(|| unsupported(path, "this logical member receiver"))?;
             (self.receiver_segment(cx, segments[0], root)?, last, None)
+        };
+        Ok(Some(member))
+    }
+
+    pub fn method_target(&self, cx: &Context<'_>, path: Node<'_>) -> Result<Option<MethodTarget>> {
+        let Some((receiver, last, qualified)) = self.member_path(cx, path)? else {
+            return Ok(None);
         };
         let mut candidates: Vec<(Option<ItemId>, FnId)> = self
             .bound_traits(cx, &receiver)
@@ -1564,7 +1639,7 @@ impl Traits {
         let member = self
             .interfaces
             .get(tr)
-            .and_then(|t| t.members.iter().position(|m| m.function == *fid))
+            .and_then(|t| t.members.iter().position(|m| m.function == Some(*fid)))
             .ok_or_else(|| {
                 unsupported(
                     path,
@@ -1582,11 +1657,14 @@ impl Traits {
                 index: (cx.parameters.len() - 1 - position) as u32,
             }));
         }
-        if let Some(imp) = self.implementation(cx, &receiver, *tr) {
-            return Ok(Some(apps(
-                c(&self.tasks[&imp.members[*member]].name),
-                self.implementation_arguments(cx, imp, &receiver, path)?,
-            )));
+        if !cx
+            .witness_parameters
+            .iter()
+            .any(|(r, t, _)| r == &receiver && t == tr)
+            && let Some(imp) = self.implementation(cx, &receiver, *tr)
+        {
+            let args = self.implementation_arguments(cx, imp, &receiver, path)?;
+            return Ok(Some(self.member_value(&imp.members[*member], &args)));
         }
         let value = self.witness(cx, &receiver, *tr, path)?;
         let interface = &self.interfaces[tr];
@@ -1604,25 +1682,36 @@ impl Traits {
             projection(&members, *member, value)
         }))
     }
+    fn member_value(&self, member: &ImplementedMember, arguments: &[Term]) -> Term {
+        match member {
+            ImplementedMember::Function(id) => {
+                apps(c(&self.tasks[id].name), arguments.iter().cloned())
+            }
+            ImplementedMember::LogicalType(ty) => instantiate(ty, arguments, 0),
+        }
+    }
     pub fn expected_member_type(&self, id: u32) -> Option<Term> {
         self.implementations.iter().find_map(|i| {
-            i.members.iter().position(|m| *m == id).map(|m| {
-                let interface = &self.interfaces[&i.trait_id];
-                let (domains, arguments) = self.implementation_scope(i);
-                let members = interface.members_at(if interface.self_model {
-                    self.scoped_implementation_model(&i.receiver, &i.parameters, domains.len())
-                } else {
-                    None
-                });
-                let preceding = i.members[..m]
-                    .iter()
-                    .map(|id| apps(c(&self.tasks[id].name), arguments.clone()))
-                    .collect::<Vec<_>>();
-                domains.into_iter().rev().fold(
-                    instantiate(&members[m].ty, &preceding, 0),
-                    |body, domain| pi(domain, body),
-                )
-            })
+            i.members
+                .iter()
+                .position(|m| m.function() == Some(id))
+                .map(|m| {
+                    let interface = &self.interfaces[&i.trait_id];
+                    let (domains, arguments) = self.implementation_scope(i);
+                    let members = interface.members_at(if interface.self_model {
+                        self.scoped_implementation_model(&i.receiver, &i.parameters, domains.len())
+                    } else {
+                        None
+                    });
+                    let preceding = i.members[..m]
+                        .iter()
+                        .map(|member| self.member_value(member, &arguments))
+                        .collect::<Vec<_>>();
+                    domains.into_iter().rev().fold(
+                        instantiate(&members[m].ty, &preceding, 0),
+                        |body, domain| pi(domain, body),
+                    )
+                })
         })
     }
 
@@ -1657,10 +1746,10 @@ impl Traits {
             .members
             .iter()
             .enumerate()
-            .map(|(index, id)| {
+            .map(|(index, member)| {
                 (
                     runtime::substitute_binders(&projection(&members, index, witness.clone())),
-                    apps(c(&self.tasks[id].name), arguments.clone()),
+                    self.member_value(member, &arguments),
                 )
             })
             .collect()
@@ -1683,7 +1772,7 @@ impl Traits {
         let values: Vec<_> = imp
             .members
             .iter()
-            .map(|id| apps(c(&self.tasks[id].name), arguments.clone()))
+            .map(|member| self.member_value(member, &arguments))
             .collect();
         (
             Definition {
@@ -1756,7 +1845,7 @@ impl Traits {
                 .unwrap()
                 .members
                 .iter()
-                .copied()
+                .filter_map(ImplementedMember::function)
                 .collect();
         }
         if let Some(i) = task.default_for {
@@ -1766,7 +1855,7 @@ impl Traits {
                 .chain(
                     self.default_members(resolved, checked, fid)
                         .iter()
-                        .map(|m| imp.members[*m]),
+                        .filter_map(|m| imp.members[*m].function()),
                 )
                 .collect();
         }
@@ -2019,19 +2108,36 @@ impl Traits {
                 if matches!(n.kind(), K::PathExpr | K::PathType) {
                     let segments: Vec<_> =
                         n.children().filter(|n| n.kind() == K::PathSeg).collect();
+                    if n.kind() == K::PathType
+                        && let [segment] = segments.as_slice()
+                        && let Some(name) = segment.child(K::Ident)
+                        && matches!(
+                            resolved_at(self.resolved, self.file, name.index()),
+                            Some(Def::Local(proverb_resolve::Local {
+                                kind: proverb_resolve::LocalKind::Associated,
+                                type_namespace: true,
+                                ..
+                            }))
+                        )
+                        && let Some(i) =
+                            self.interface.members.iter().position(|m| {
+                                m.function.is_none() && m.name == name.text(self.text)
+                            })
+                    {
+                        needed.insert(i);
+                    }
                     if let [root, last] = segments.as_slice()
                         && self.has_self(*root)
                         && let Some(name) = last.child(K::Ident)
-                        && let Some(i) = self
-                            .interface
-                            .members
-                            .iter()
-                            .position(|m| m.name == name.text(self.text))
+                        && let Some(i) = self.interface.members.iter().position(|m| {
+                            m.function.is_none() == (n.kind() == K::PathType)
+                                && m.name == name.text(self.text)
+                        })
                     {
                         needed.insert(i);
                     }
                 }
-                if n.kind() == K::QualifiedExpr {
+                if matches!(n.kind(), K::QualifiedExpr | K::QualifiedType) {
                     let paths: Vec<_> = n.children().filter(|n| n.kind() == K::PathType).collect();
                     if let [receiver, trait_path] = paths.as_slice()
                         && self.has_self(*receiver)
@@ -2043,11 +2149,10 @@ impl Traits {
                         && resolved_at(self.resolved, self.file, tr.index())
                             == Some(Def::Item(self.owner))
                         && let Some(name) = n.child(K::Ident)
-                        && let Some(i) = self
-                            .interface
-                            .members
-                            .iter()
-                            .position(|m| m.name == name.text(self.text))
+                        && let Some(i) = self.interface.members.iter().position(|m| {
+                            m.function.is_none() == (n.kind() == K::QualifiedType)
+                                && m.name == name.text(self.text)
+                        })
                     {
                         needed.insert(i);
                     }
@@ -2121,7 +2226,7 @@ impl Traits {
         let member = interface
             .members
             .iter()
-            .find(|m| m.function == fid)
+            .find(|m| m.function == Some(fid))
             .unwrap();
         let (domains, prefix) = self.implementation_scope(imp);
         let mut arguments: Vec<Term> = if interface.self_model {
@@ -2134,7 +2239,7 @@ impl Traits {
         arguments.extend(
             self.default_members(resolved, checked, fid)
                 .iter()
-                .map(|i| apps(c(&self.tasks[&imp.members[*i]].name), prefix.clone()))
+                .map(|i| self.member_value(&imp.members[*i], &prefix))
                 .collect::<Vec<_>>(),
         );
         (

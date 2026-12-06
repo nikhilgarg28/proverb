@@ -2,6 +2,41 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn logical_associated_outputs_follow_the_selected_witness() {
+    let source = include_str!("logical-associated-witness.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong_output = source.replace(
+        "logic fn lift(a: Nat) -> Self::Out { true }",
+        "logic fn lift(a: Nat) -> Nat { a }",
+    );
+    let (_, diagnostics) = elaborate(&wrong_output);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("signature does not match"),
+        "{diagnostics}"
+    );
+
+    let wrong_witness = source.replace(
+        "<u32 as Family>::same(convert<u32>(n))",
+        "<u64 as Family>::same(convert<u32>(n))",
+    );
+    let (_, diagnostics) = elaborate(&wrong_witness);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("convert<u32>(n)"),
+        "{diagnostics}"
+    );
+
+    let wrong_abstract_type = source.replace("-> <T as Family>::Out", "-> Nat");
+    let (_, diagnostics) = elaborate(&wrong_abstract_type);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("T::lift(a)"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn associated_runtime_outputs_keep_their_checked_logical_witness() {
     let source = include_str!("mixed-associated-witness.prvb");
     let (core, diagnostics) = elaborate(source);

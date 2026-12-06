@@ -1,0 +1,45 @@
+use std::logical::ModelOf;
+
+trait Family {
+    type Out: Logical;
+    logic fn lift(a: ModelOf<Self>) -> Out;
+    logic fn same(a: Out) -> @(a === a) { _ }
+}
+
+impl Family for u32 {
+    type Out = bool;
+    logic fn lift(a: Nat) -> Self::Out { true }
+}
+
+impl Family for u64 {
+    type Out = Nat;
+    logic fn lift(a: Nat) -> Nat { a }
+}
+
+struct Wrapped<T> { value: T }
+
+impl<T: Family> Family for Wrapped<T> {
+    type Out = T::Out;
+    logic fn lift(a: ModelOf<Self>) -> Self::Out { T::lift(a.value) }
+}
+
+logic fn convert<T: Family>(a: ModelOf<T>) -> <T as Family>::Out {
+    T::lift(a)
+}
+
+fn keep<T: Family>(x: T) -> (r: T)
+    gives(@(T::lift(r) === T::lift(x)))
+{
+    x
+}
+
+fn main() -> u32 {
+    let n = keep<u32>(42u32);
+    let m = keep<u64>(42u64);
+    prove(convert<u32>(n) === convert<u32>(n)) by <u32 as Family>::same(convert<u32>(n));
+    prove(convert<u64>(m) === convert<u64>(m)) by <u64 as Family>::same(convert<u64>(m));
+    let wrapped = keep(Wrapped { value: n });
+    prove(convert<Wrapped<u32>>(wrapped) === convert<Wrapped<u32>>(wrapped))
+        by <Wrapped<u32> as Family>::same(convert<Wrapped<u32>>(wrapped));
+    wrapped.value
+}
