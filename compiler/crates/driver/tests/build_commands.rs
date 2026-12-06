@@ -3842,6 +3842,79 @@ pub fn value() -> u32 { if clock() == 0i64 { 0u32 } else { 42u32 } }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
+fn native_object_list_replays_checked_builds_and_audits_order() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"order\"\n");
+    w.write(
+        "src/main.prvb",
+        "mod answer; fn main() -> u32 { answer::value() }",
+    );
+    w.write("src/answer.prvb", "pub fn value() -> u32 { 7u32 }");
+    let args = ["build", "-o", "image", "--timings-json", "timings.json"];
+    let stages = || {
+        let report: Value =
+            serde_json::from_slice(&fs::read(w.0.join("timings.json")).unwrap()).unwrap();
+        report["stages"].as_array().unwrap().clone()
+    };
+    success(w.run(&args));
+    assert!(stages().iter().any(|s| s["stage"] == "erase"));
+    let original = fs::read(w.0.join("image")).unwrap();
+    success(w.run(&args));
+    let warm = stages();
+    assert!(
+        warm.iter()
+            .any(|s| s["stage"] == "native-object-list" && s["reused"] == 1)
+    );
+    assert!(
+        !warm
+            .iter()
+            .any(|s| s["stage"] == "erase" || s["stage"] == "backend-prepare")
+    );
+    assert_eq!(fs::read(w.0.join("image")).unwrap(), original);
+
+    let artifact = |pattern| {
+        glob::glob(w.0.join(pattern).to_str().unwrap())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+    };
+    let object = artifact("target/proverb-cache/native-v1/*/module-objects/*.o");
+    fs::write(&object, "damaged object").unwrap();
+    success(w.run(&args));
+    assert!(stages().iter().any(|s| s["stage"] == "erase"));
+    assert_eq!(fs::read(w.0.join("image")).unwrap(), original);
+
+    let record = artifact("target/proverb-cache/native-v1/*/states/dev-executable-objects-v1/*");
+    let receipt = fs::read(&record).unwrap();
+    let cache = record.ancestors().nth(3).unwrap();
+    let blob = |digest: &[u8; 32]| {
+        cache
+            .join("blobs")
+            .join(blake3::Hash::from(*digest).to_hex().as_str())
+    };
+    let objects = fs::read(blob(receipt[32..64].try_into().unwrap())).unwrap();
+    let wrong: Vec<_> = objects.chunks_exact(64).rev().flatten().copied().collect();
+    assert_ne!(wrong, objects);
+    let digest = blake3::hash(&wrong);
+    fs::write(blob(digest.as_bytes()), wrong).unwrap();
+    let mut forged = receipt[..32].to_vec();
+    forged.extend_from_slice(digest.as_bytes());
+    forged.extend_from_slice(blake3::hash(&forged).as_bytes());
+    fs::write(record, forged).unwrap();
+    let verified = w.run(&["build", "-o", "image", "--verify-incremental"]);
+    assert!(!verified.status.success());
+    assert!(
+        text(&verified).contains("cached native object list disagrees"),
+        "{}",
+        text(&verified)
+    );
+    assert_eq!(fs::read(w.0.join("image")).unwrap(), original);
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
 fn module_receipts_bind_input_keys_and_verify_the_recorded_object() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

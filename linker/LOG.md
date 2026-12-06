@@ -456,3 +456,13 @@ The archive unit test confirms that a graph change preserves a scalar record onl
 In eleven interleaved Linux runs of the 32-module package, adding the dependency reused 514 typed and 514 lowered bodies, up from zero. The median check took 51.55 ms, compared with 58.15 ms before. Retargeting the alias reused 513 bodies in each stage and left two lowerings to recompute. The median check took 52.69 ms, compared with 60.46 ms before.
 
 The recurring warm-versus-clean workload now includes both manifest edits. The expanded 52-case Linux run passed, including seven source rejections, 42 binary links and two native test links with zero fallbacks.
+
+## Exact development executable object lists
+
+The driver records an ordered binary list of module input keys and object digests for a development Cranelift executable. It reads the list after checking core and validating the entry. The key incorporates the exact selected source revision, frontend and native implementation revisions and the effective ISA and code generation settings. A hit checks every module mapping and hashes each referenced blob. It skips runtime erasure, backend preparation and object planning, then uses the configured linker. A missing or damaged record or object takes the ordinary compilation path. The entry and IR checks run before an object list is first stored. Release, test, C and LLVM compilation keep their existing paths.
+
+The driver regression checks byte-identical warm output, repairs a damaged object, and constructs a checksummed receipt with two valid objects reordered. Verification rejects the reordered list before publishing. All 80 driver tests, the 52-case warm-versus-clean oracle and the Linux native integration suite passed. Under incremental verification the driver independently generates the object list and compares it with the stored order.
+
+In eleven interleaved Linux builds of the 32-module workload, median unchanged time fell from 18.71 to 15.32 ms and undo from 25.22 to 21.10 ms. Checking the ordered list took 0.57 ms on the unchanged build. Separate cold and first-edit timings varied between runs. In the final run they were 140.51 to 133.16 ms and 55.44 to 49.56 ms respectively. The final first edit was 3.24 times the unchanged build, so the 1.25× target remains open.
+
+An executable importing the repository's linker library and exercising `fits_region` took 14.56 to 12.74 ms unchanged and 14.97 to 12.49 ms on undo across eleven paired samples. The first body edit took 45.29 and 45.51 ms. Both compilers fell back to the system linker for that workload because the standalone binary linker does not supply the library's imported `abort` symbol. The cached list also benefits the hosted fallback.

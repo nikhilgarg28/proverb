@@ -280,6 +280,67 @@ pub(crate) fn tool(command: &mut Command, stage: &str) -> Result<()> {
     }
     Ok(())
 }
+
+fn cranelift_options(options: &Options) -> proverb_backend_cranelift::NativeOptions {
+    proverb_backend_cranelift::NativeOptions {
+        skip_verifier: !options.verify_codegen
+            && !options.release
+            && std::env::var_os("CI").is_none(),
+        optimize: options.release,
+        test_runtime: false,
+        retain_ir: options.emit == Emit::Clif,
+    }
+}
+
+fn link_development_executable(
+    cache: &crate::cache::TargetCache,
+    options: &Options,
+    inputs: LinkInputs<'_>,
+    output: &Path,
+    scratch: &Scratch,
+    timings: &mut Timings,
+) -> Result<PathBuf> {
+    let exe = scratch.path.join("program");
+    let objects = inputs.paths;
+    if cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        && options.auto_dev_linker
+        && try_dev_link(
+            None,
+            inputs,
+            &exe,
+            output,
+            Some(cache),
+            options.verify_incremental,
+            timings,
+        )?
+    {
+        Ok(exe)
+    } else {
+        crate::testing::artifacts::TestArtifacts::new(Some(cache), false)
+            .program(objects, scratch, timings)
+    }
+}
+
+fn publish_artifact(artifact: &Path, output: &Path, timings: &mut Timings) -> Result<()> {
+    // The previous artifact stays intact unless all compilation/linking
+    // steps succeed. Both paths are on the destination filesystem.
+    timings
+        .measure("publish-artifact", || fs::rename(artifact, output))
+        .map_err(|e| Failure::io(output, e))
+}
+
+fn finish_build(result: Result<()>, scratch: &Scratch, output: PathBuf) -> Result<Option<PathBuf>> {
+    if let Err(mut failure) = result {
+        failure.help.push_str(&format!(
+            "\nBuild artifacts retained at {}",
+            scratch.path.display()
+        ));
+        return Err(failure);
+    }
+    let _ = fs::remove_dir_all(&scratch.path);
+    Ok(Some(output))
+}
+
 fn build(
     loaded: &Loaded,
     options: &Options,
@@ -365,6 +426,51 @@ fn build(
         let report = serde_json::json!({ "assumptions": assumptions });
         timings.measure("write-trust-report", || save_report(&report, path))?;
     }
+    let entry_source = if options.needs_entry() {
+        Some(timings.measure("entry-check", || proverb_codegen::EntrySource::new(&checked))
+            .map_err(|e| Failure::new(902, e, "Use a defined, ordinary main returning unit or u32, with no arguments or caller obligations."))?)
+    } else {
+        None
+    };
+    let development = loaded.cache.as_ref().filter(|_| {
+        options.mode != Mode::Check
+            && options.emit == Emit::Exe
+            && options.backend == Backend::Cranelift
+            && !options.release
+            && toolchain.is_none()
+    });
+    let cached_list = development
+        .zip(loaded.frontend_key)
+        .and_then(|(cache, frontend)| {
+            let isa =
+                proverb_backend_cranelift::object_context(&cranelift_options(options)).ok()?;
+            let key = cache.executable_objects_key(frontend, &isa);
+            let objects =
+                timings.lookup("native-object-list-read", || cache.executable_objects(key));
+            Some((cache, key, objects))
+        });
+    if !options.verify_incremental
+        && let Some((cache, _, Some(objects))) = &cached_list
+    {
+        let output = options.artifact();
+        protect(&output, &loaded.inputs)?;
+        let scratch = Scratch::new(&output)?;
+        timings.reuse("native-object-list", 1, 0);
+        timings.reuse("native-object", objects.len(), 0);
+        let result = link_development_executable(
+            cache,
+            options,
+            LinkInputs {
+                paths: objects,
+                emitted: None,
+            },
+            &output,
+            &scratch,
+            timings,
+        )
+        .and_then(|artifact| publish_artifact(&artifact, &output, timings));
+        return finish_build(result, &scratch, output);
+    }
     let executable;
     let ordinary;
     let erase_stage = if runtime_source.generics.is_empty() {
@@ -372,9 +478,7 @@ fn build(
     } else {
         "generic-dictionary+erase"
     };
-    let (ir, entry) = if options.needs_entry() {
-        let source = timings.measure("entry-check",||proverb_codegen::EntrySource::new(&checked))
-            .map_err(|e|Failure::new(902,e,"Use a defined, ordinary main returning unit or u32, with no arguments or caller obligations."))?;
+    let (ir, entry) = if let Some(source) = entry_source {
         executable = timings
             .measure(erase_stage, || source.erase(options.threads))
             .map_err(backend_error)?;
@@ -512,14 +616,7 @@ fn build(
                     })?
                 }
                 Backend::Cranelift => {
-                    let native = proverb_backend_cranelift::NativeOptions {
-                        skip_verifier: !options.verify_codegen
-                            && !options.release
-                            && std::env::var_os("CI").is_none(),
-                        optimize: options.release,
-                        test_runtime: false,
-                        retain_ir: options.emit == Emit::Clif,
-                    };
+                    let native = cranelift_options(options);
                     if options.emit == Emit::Exe && loaded.cache.is_some() {
                         let objects = cranelift_objects(
                             &prepared,
@@ -536,6 +633,22 @@ fn build(
                             },
                             timings,
                         )?;
+                        if let Some((cache, key, remembered)) = &cached_list {
+                            if let Some(paths) = remembered {
+                                if paths != &objects.paths {
+                                    return Err(backend_error("compiler bug: cached native object list disagrees with fresh code generation".into()));
+                                }
+                            } else {
+                                timings.measure("native-object-list-write", || {
+                                    cache.remember_executable_objects(
+                                        *key,
+                                        &objects.inputs,
+                                        &objects.paths,
+                                    )
+                                });
+                            }
+                            timings.reuse("native-object-list", 0, 1);
+                        }
                         emitted = objects.emitted;
                         let mut objects = objects.paths.into_iter();
                         let first = objects.next().expect("executable has an entry object");
@@ -556,30 +669,18 @@ fn build(
             if options.emit == Emit::Exe && !pinned_exe {
                 let exe = scratch.path.join("program");
                 let objects: Vec<_> = std::iter::once(object).chain(extra_objects).collect();
-                let custom = cfg!(all(target_os = "linux", target_arch = "x86_64"))
-                    && options.auto_dev_linker
-                    && options.backend == Backend::Cranelift
-                    && !options.release
-                    && try_dev_link(
-                        None,
+                if let Some(cache) = development {
+                    link_development_executable(
+                        cache,
+                        options,
                         LinkInputs {
                             paths: &objects,
                             emitted: Some(&emitted),
                         },
-                        &exe,
                         &output,
-                        loaded.cache.as_ref(),
-                        options.verify_incremental,
+                        &scratch,
                         timings,
-                    )?;
-                if custom {
-                    exe
-                } else if !options.release
-                    && options.backend == Backend::Cranelift
-                    && loaded.cache.is_some()
-                {
-                    crate::testing::artifacts::TestArtifacts::new(loaded.cache.as_ref(), false)
-                        .program(&objects, &scratch, timings)?
+                    )?
                 } else {
                     timings.measure("link", || {
                         if objects.len() == 1 {
@@ -598,22 +699,9 @@ fn build(
                 object
             }
         };
-        // The previous artifact stays intact unless all compilation/linking
-        // steps succeed. Both paths are on the destination filesystem.
-        timings
-            .measure("publish-artifact", || fs::rename(&artifact, &output))
-            .map_err(|e| Failure::io(&output, e))?;
-        Ok(())
+        publish_artifact(&artifact, &output, timings)
     })();
-    if let Err(mut failure) = result {
-        failure.help.push_str(&format!(
-            "\nBuild artifacts retained at {}",
-            scratch.path.display()
-        ));
-        return Err(failure);
-    }
-    let _ = fs::remove_dir_all(&scratch.path);
-    Ok(Some(output))
+    finish_build(result, &scratch, output)
 }
 pub(crate) fn cranelift(
     prepared: &proverb_codegen::Prepared<'_>,
@@ -692,6 +780,7 @@ pub(crate) struct NativeReplay {
 
 pub(crate) struct NativeObjects {
     pub paths: Vec<PathBuf>,
+    inputs: Vec<blake3::Hash>,
     emitted: BTreeMap<PathBuf, Vec<u8>>,
 }
 
@@ -867,7 +956,7 @@ pub(crate) fn cranelift_objects(
                     check_object(&fs::read(&path).map_err(|e| Failure::io(&path, e))?)
                 })?;
             }
-            return Ok((path, true, 0, 0, timings, None));
+            return Ok((path, key, true, 0, 0, timings, None));
         }
         let stencils = cache.map(|cache| NativeStencils {
             cache,
@@ -900,6 +989,7 @@ pub(crate) fn cranelift_objects(
         };
         Ok((
             path,
+            key,
             false,
             output.reused_functions,
             output.compiled_functions,
@@ -911,16 +1001,18 @@ pub(crate) fn cranelift_objects(
         pool.install(|| groups.into_par_iter().map(emit).collect())
     });
     let mut files = Vec::with_capacity(results.len());
+    let mut inputs = Vec::with_capacity(results.len());
     let mut emitted = BTreeMap::new();
     let mut reused = 0;
     let mut reused_functions = 0;
     let mut compiled_functions = 0;
     for result in results {
-        let (path, hit, functions_hit, functions_built, module, bytes) = result?;
+        let (path, input, hit, functions_hit, functions_built, module, bytes) = result?;
         if let Some(bytes) = bytes {
             emitted.insert(path.clone(), bytes);
         }
         files.push(path);
+        inputs.push(input);
         reused += usize::from(hit);
         reused_functions += functions_hit;
         compiled_functions += functions_built;
@@ -941,6 +1033,7 @@ pub(crate) fn cranelift_objects(
     }
     Ok(NativeObjects {
         paths: files,
+        inputs,
         emitted,
     })
 }

@@ -36,6 +36,7 @@ pub struct TargetCache {
     typed_directory: PathBuf,
     lowered_directory: PathBuf,
     native_directory: PathBuf,
+    native_context: Digest,
     module_ids: Vec<Digest>,
     source: Mutex<BTreeMap<ArchiveKey, ArchiveCell>>,
 }
@@ -191,7 +192,7 @@ impl TargetCache {
             option_env!("PROVERB_LOWERED_REVISION"),
             &archives,
         );
-        let (native_directory, _) =
+        let (native_directory, native_context) =
             namespace("native-v1", option_env!("PROVERB_NATIVE_REVISION"), &hash);
         hash.update(&tool);
         if let Some(revision) = proverb_core::check_memo::CACHE_REVISION {
@@ -221,6 +222,7 @@ impl TargetCache {
             typed_directory,
             lowered_directory,
             native_directory,
+            native_context,
             frontend_context,
             module_ids: Vec::new(),
             source: Mutex::default(),
@@ -255,6 +257,7 @@ impl TargetCache {
                 (&self.frontend_directory, &self.frontend_context)
             }
             "core-check" | "source-core-check" => (&self.checker_directory, &self.checker_context),
+            "dev-executable-objects-v1" => (&self.native_directory, &self.native_context),
             _ => (&self.directory, &self.context),
         }
     }
@@ -339,24 +342,81 @@ impl TargetCache {
     /// Only this store's verified or freshly emitted module paths carry an
     /// object-content identity. Scratch outputs and hosted launchers do not.
     pub fn is_module_blob(&self, path: &Path) -> bool {
-        path.file_stem()
-            .and_then(|s| s.to_str())
-            .and_then(|s| blake3::Hash::from_hex(s).ok())
-            .is_some_and(|digest| path == self.raw_module(&digest))
+        self.module_digest(path).is_some()
+    }
+
+    fn module_digest(&self, path: &Path) -> Option<blake3::Hash> {
+        let digest = blake3::Hash::from_hex(path.file_stem()?.to_str()?).ok()?;
+        (path == self.raw_module(&digest)).then_some(digest)
+    }
+
+    /// The native namespace covers backend revisions. The key also binds the
+    /// producing frontend revision and actual code-generator settings.
+    pub fn executable_objects_key(&self, frontend: Digest, isa: &str) -> Digest {
+        let mut hash = blake3::Hasher::new_keyed(&self.frontend_context);
+        encode(&mut hash, &(frontend, isa));
+        *hash.finalize().as_bytes()
+    }
+
+    /// Reuse the plan only if every current module mapping and blob agrees.
+    pub fn executable_objects(&self, key: Digest) -> Option<Vec<PathBuf>> {
+        let ordered = self.read_keyed_bytes("dev-executable-objects-v1", key)?;
+        let (records, trailing) = ordered.as_chunks::<64>();
+        if records.is_empty() || !trailing.is_empty() {
+            return None;
+        }
+        records
+            .iter()
+            .map(|record| {
+                let (input, expected) = record.split_at(32);
+                let actual = self.module_receipt(Digest::try_from(input).ok()?.into())?;
+                if actual.as_bytes() != expected {
+                    return None;
+                }
+                self.verified_module(&actual)
+            })
+            .collect()
+    }
+
+    pub fn remember_executable_objects(
+        &self,
+        key: Digest,
+        inputs: &[blake3::Hash],
+        objects: &[PathBuf],
+    ) {
+        if inputs.len() != objects.len() {
+            return;
+        }
+        let mut ordered = Vec::with_capacity(objects.len() * 64);
+        for (object, input) in objects.iter().zip(inputs) {
+            let Some(digest) = self.module_digest(object) else {
+                return;
+            };
+            ordered.extend_from_slice(input.as_bytes());
+            ordered.extend_from_slice(digest.as_bytes());
+        }
+        self.write_keyed_bytes("dev-executable-objects-v1", key, &ordered);
     }
 
     pub fn read_module(&self, key: blake3::Hash) -> Option<PathBuf> {
+        self.verified_module(&self.module_receipt(key)?)
+    }
+
+    fn module_receipt(&self, key: blake3::Hash) -> Option<blake3::Hash> {
         let receipt = self
             .native_directory
             .join("module-keys")
             .join(key.to_hex().as_str());
-        let digest = read_mapping(&receipt, key.as_bytes())?;
-        let path = self.raw_module(&digest);
+        read_mapping(&receipt, key.as_bytes())
+    }
+
+    fn verified_module(&self, digest: &blake3::Hash) -> Option<PathBuf> {
+        let path = self.raw_module(digest);
         let actual = blake3::Hasher::new()
             .update_reader(File::open(&path).ok()?)
             .ok()?
             .finalize();
-        (actual == digest).then_some(path)
+        (actual == *digest).then_some(path)
     }
 
     pub fn store_module(&self, key: blake3::Hash, bytes: &[u8]) -> Option<PathBuf> {
@@ -794,6 +854,7 @@ mod source_archive_tests {
             typed_directory: root.join("typed"),
             lowered_directory: root.join(lowered),
             native_directory: root.join("native"),
+            native_context: [4; 32],
             module_ids: Vec::new(),
             source: Mutex::default(),
         }

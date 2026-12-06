@@ -43,6 +43,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] W10 extension: measure undo, branches, renames and moves alongside store size and recomputation counts in the benchmark history.
 - [x] Store lowered bodies and structural match-proof paths in a binary module archive, compare decoded lowerings structurally in the warm oracle, and open independent module archives concurrently.
 - [x] Store whole frontend snapshots in a versioned binary format. Verify clean equivalence and corrupted-cache recovery, and measure encoding size and warm decode time against JSON.
+- [x] Restore the checked Cranelift module object list for an exact development executable input. Skip erasure and backend preparation, repair damaged module objects, and reject a reordered receipt in verification mode.
 - [ ] W4/W5: derive downstream revisions without rebuilding, decode on demand, use per-module binary archives, and erase and prepare per item. Measure the 1.25× single-body/no-edit target.
 - [x] W6: expose codegen verification, retain it in CI, differential tests and release, and qualify the development default. Retain runtime IR verification until per-item erasure has qualified.
 - [x] Prove sorted-extent bounds and pairwise disjointness, equal-width slot alignment, empty-page reclassification and bounded byte-patch framing in Lean. Compare the native snapshot reader and compiled Proverb predicate against 400 model cases.
