@@ -159,7 +159,7 @@ type-numeric/logical-division.reject.prvb: 1 left out
 type-numeric/logical-result.accept.prvb: 1 left out
 type-numeric/logical-witness-field.accept.prvb: 2 left out
 type-numeric/match-replace.accept.prvb: core accepts
-type-numeric/match-replace.reject.prvb: 1 left out
+type-numeric/match-replace.reject.prvb: P0307
 type-numeric/native-byte-roundtrip.accept.prvb: 1 left out
 type-numeric/no-saturating-shift.accept.prvb: 1 left out
 type-numeric/optional-bound.accept.prvb: 4 left out

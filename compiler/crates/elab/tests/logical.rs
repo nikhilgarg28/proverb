@@ -6379,3 +6379,20 @@ fn boolean_payload_patterns_check_each_result_against_the_declared_contract() {
         assert!(diagnostics.contains("P0312"), "{diagnostics}");
     }
 }
+
+#[test]
+fn failed_guard_keeps_the_non_discardable_parent_live() {
+    let source = include_str!("guarded-place-transfer.prvb");
+    let (positive, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&positive.program).unwrap();
+    let (negative, diagnostics) = elaborate(&source.replace("-> (r: u32) gives(@(match t { Ticket::Seat(n) => r === n, Ticket::Row(n) => r === n }))", "-> u32").replace("_ => redeem(t)", "_ => 0"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let message = proverb_core::check_program(&negative.program)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.contains("t still holds a value that cannot be discarded"),
+        "{message}"
+    );
+}

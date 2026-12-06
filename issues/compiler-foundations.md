@@ -1127,3 +1127,14 @@ Boolean fields. A client proves the numeric result for all four combinations
 under one match-shaped guarantee and reads the new parent after dispatch.
 Proof search uses the captured Boolean guard equations in their branch
 scope. Swapping two results or changing the empty-variant result rejects.
+
+A failed guarded binding on a non-Copy enum place used to consume the
+parent eagerly. A wildcard could then abandon an explicitly !Discard
+ticket. The elaborator now inspects a flat payload by shared borrow,
+releases its views, and moves the parent only when the guard selects the
+binding. A mismatched tag skips the guard entirely. A caller keeps the
+ticket for the wildcard or destructures it in a later unguarded constructor
+arm. Core in Rust and Lean rejects a return that abandons the ticket.
+The checked source client also proves the returned seat for both variants.
+Multiple binding guards, mutable provisional bindings, named arm proofs
+on this path, and nested deferred moves remain open.

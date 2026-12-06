@@ -4875,6 +4875,19 @@ impl<'a> Lw<'a> {
             };
             return self.ordered_enum_match(e, subject, (id, arguments), dst, returning);
         }
+        if place && !self.tys.copy(sty) && arms().any(|arm| arm.child(K::If).is_some()) {
+            let parent = self.borrowed_argument_place(scrut, Mode::Shr)?;
+            if arms().all(|arm| arm.child(K::If).is_none() || self.nonbinding_arm(arm)) {
+                return self.ordered_enum_match(
+                    e,
+                    match_enum::Subject::MoveBound(parent, Some((sty, scrut.span()))),
+                    (id, arguments),
+                    dst,
+                    returning,
+                );
+            }
+            return self.guarded_place_match(e, parent, sty, (id, arguments), dst, returning);
+        }
         if nested || arms().any(|arm| arm.child(K::If).is_some()) {
             let value = self.operand(scrut)?;
             return self.ordered_enum_match(

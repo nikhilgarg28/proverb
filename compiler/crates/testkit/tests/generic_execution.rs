@@ -2076,3 +2076,8 @@ fn conditional_accessor_retains_or_inserts_the_payload() {
 fn boolean_payload_patterns_capture_both_fields_before_a_guard_changes_the_parent() {
     assert_source_returns_42(include_str!("../../elab/tests/sibling-bool-match.prvb"));
 }
+
+#[test]
+fn guarded_ticket_moves_only_on_success() {
+    assert_source_returns_42(include_str!("../../elab/tests/guarded-place-transfer.prvb"));
+}

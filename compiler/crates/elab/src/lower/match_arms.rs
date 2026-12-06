@@ -688,7 +688,7 @@ impl<'a> Lw<'a> {
         Ok((self.end_branch(true), true))
     }
 
-    fn join_match_paths(
+    pub(super) fn join_match_paths(
         &mut self,
         yes_state: HashMap<u32, Given>,
         yes_open: Opened,

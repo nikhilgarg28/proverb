@@ -3,6 +3,7 @@
 use super::*;
 use match_arms::Candidate;
 
+mod guarded_place;
 mod sibling_tags;
 use proverb_resolve::ItemId;
 
@@ -392,6 +393,21 @@ impl<'a> Lw<'a> {
             )?;
             return Ok(());
         }
+        let arms = expr.children().filter(|c| c.kind() == K::MatchArm);
+        let dispatch = self.plan_enum_arms(expr, subject, id, arguments, arms)?;
+        self.settle();
+        self.emit_dispatch(expr, dispatch, dst, returning)?;
+        Ok(())
+    }
+
+    fn plan_enum_arms(
+        &mut self,
+        expr: Node<'a>,
+        subject: Subject,
+        id: ItemId,
+        arguments: proverb_types::List,
+        arms: impl Iterator<Item = Node<'a>>,
+    ) -> R<EnumDispatch<'a>> {
         let adt = &self.checked.sigs.adts[&id];
         let shared = matches!(
             subject,
@@ -399,7 +415,7 @@ impl<'a> Lw<'a> {
         );
         let mut paths = vec![VariantPath::default(); adt.variants.len()];
         let mut names_by_variant = Vec::new();
-        for arm in expr.children().filter(|c| c.kind() == K::MatchArm) {
+        for arm in arms {
             let pattern =
                 arm_pattern(arm).ok_or_else(|| ny(arm.span(), "here", "this enum pattern"))?;
             let args = exprs(arm);
@@ -548,20 +564,12 @@ impl<'a> Lw<'a> {
                 "inspecting a nested payload while another arm needs the whole non-Copy place",
             ));
         }
-        self.settle();
-        self.emit_dispatch(
-            expr,
-            EnumDispatch {
-                subject,
-                owner: Discriminant::Enum(id),
-                paths,
-                names: (!names_by_variant.is_empty())
-                    .then_some(PatternNames::Cases(names_by_variant)),
-            },
-            dst,
-            returning,
-        )?;
-        Ok(())
+        Ok(EnumDispatch {
+            subject,
+            owner: Discriminant::Enum(id),
+            paths,
+            names: (!names_by_variant.is_empty()).then_some(PatternNames::Cases(names_by_variant)),
+        })
     }
 
     /// Emit one checked Core case per discriminant, preserving the ownership
