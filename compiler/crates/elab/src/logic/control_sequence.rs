@@ -25,6 +25,7 @@ struct Saved {
     conditions: Option<(usize, Vec<Term>)>,
     equations: Vec<opening::Rewrite>,
     matched_entry_enums: Vec<snapshots::MatchedEntryEnum>,
+    call_snapshot_values: crate::HashMap<usize, usize>,
 }
 impl Saved {
     fn new(cx: &Context<'_>) -> Self {
@@ -37,6 +38,7 @@ impl Saved {
             conditions: cx.join_conditions.clone(),
             equations: cx.join_rewrites.clone(),
             matched_entry_enums: cx.matched_entry_enums.clone(),
+            call_snapshot_values: cx.call_snapshot_values.clone(),
         }
     }
     fn restore(&self, cx: &mut Context<'_>) {
@@ -48,6 +50,7 @@ impl Saved {
         cx.join_conditions = self.conditions.clone();
         cx.join_rewrites = self.equations.clone();
         cx.matched_entry_enums = self.matched_entry_enums.clone();
+        cx.call_snapshot_values = self.call_snapshot_values.clone();
     }
 }
 enum Recipe {
@@ -347,6 +350,7 @@ impl Replay<'_, '_> {
     fn runtime(&self, cx: &mut Context<'_>, state: &PointState) {
         cx.runtime_values.clear();
         cx.bind_matched_entry_enums(state);
+        cx.bind_call_snapshots(state);
         self.bind_proof_inputs(cx, state);
         // Several source patterns can test the same tag and bind different
         // proof names. Resolution keeps their scopes distinct. At this point

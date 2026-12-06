@@ -434,6 +434,9 @@ pub struct TypedPostcondition {
     /// body certificate. The public predicate does not receive these values.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entry_snapshot_groups: Vec<Vec<EntrySnapshotPlace>>,
+    /// Owned call destinations and their private snapshot carrier group positions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_result_snapshots: Vec<(String, u32)>,
     /// Call destinations and selected integer paths. An empty path selects the whole result.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub call_result_range_fields: Vec<(String, Vec<Vec<u32>>)>,

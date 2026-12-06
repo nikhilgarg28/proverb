@@ -250,7 +250,9 @@ pub(super) fn check_source_structure(
     Ok(())
 }
 
-fn body_statements(function: &proverb_core::FnDecl) -> impl Iterator<Item = &proverb_core::Stmt> {
+pub(super) fn body_statements(
+    function: &proverb_core::FnDecl,
+) -> impl Iterator<Item = &proverb_core::Stmt> {
     use proverb_core::Stmt;
     let mut pending = function.body.iter().collect::<Vec<_>>();
     std::iter::from_fn(move || {
@@ -568,6 +570,8 @@ pub(super) fn canonicalize(
     expected.entry_range_parameters = actual.entry_range_parameters.clone();
     expected.entry_range_fields = actual.entry_range_fields.clone();
     expected.entry_range_variants = actual.entry_range_variants.clone();
+    expected.entry_snapshot_groups = actual.entry_snapshot_groups.clone();
+    expected.call_result_snapshots = actual.call_result_snapshots.clone();
     expected.call_result_range_fields = actual.call_result_range_fields.clone();
     expected.call_result_range_variants = actual.call_result_range_variants.clone();
     expected.call_final_range_fields = actual.call_final_range_fields.clone();

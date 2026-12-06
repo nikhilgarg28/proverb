@@ -57,6 +57,7 @@ private def ordinaryOrigin (origin : TypedPostcondition.BinderOrigin) : Json :=
   | .entryRequirement => tagged "entryRequirement" []
   | .entryRanges => tagged "entryRanges" []
   | .entrySnapshot => tagged "entrySnapshot" []
+  | .callSnapshot site name => tagged "callSnapshot" [("path",path site),("name",toJson name)]
   | .callGuarantee site => tagged "callGuarantee" [("path",path site)]
   | .comparisonResult site name => tagged "comparisonResult" [("path",path site),("name",.str name)]
   | .comparisonFacts site => tagged "comparisonFacts" [("path",path site)]

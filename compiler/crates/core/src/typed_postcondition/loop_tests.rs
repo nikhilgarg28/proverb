@@ -191,6 +191,7 @@ fn fixture(generic: bool) -> (crate::Program, FnDecl, Vec<TypeParameter>) {
             entry_range_fields: vec![],
             entry_range_variants: vec![],
             entry_snapshot_groups: vec![],
+            call_result_snapshots: vec![],
             call_result_range_fields: vec![],
             call_result_range_variants: vec![],
             call_final_range_fields: vec![],

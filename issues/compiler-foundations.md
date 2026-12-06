@@ -1495,3 +1495,13 @@ An exclusive match that takes out a payload and writes its replacement also
 checks both snapshots. A direct overwrite with implicit discard in a
 conditional mutable arm still reaches the typed Core diagnostic
 `undeclared disposed local`. That cleanup remains part of mutable restoration.
+
+A private body can now snapshot an owned call result of abstract type when
+an entry place already supplies that type's snapshot carrier. Each actual
+call introduces a separate value in the certificate after its ordinary
+guarantee. The source checker follows the returned value through moves,
+constructed records and calls inside loops. Calling a function again or
+learning equality of the two models does not transfer the earlier snapshot.
+Both Core checkers validate the selected carrier against the result type.
+Results without an entry carrier, opaque aggregate results, abstract
+mutable call finals and public snapshot contracts remain open.

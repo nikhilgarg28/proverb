@@ -89,6 +89,38 @@ fn requested_snapshot_parameters(
     }
 }
 
+fn call_snapshot_destinations(
+    function: &proverb_core::FnDecl,
+    receivers: &crate::HashMap<&str, Receiver>,
+    groups: &[(Receiver, Vec<EntrySnapshotPlace>)],
+) -> Vec<(String, u32)> {
+    use proverb_core::{Place, RVal, Stmt};
+    if groups.is_empty() {
+        return vec![];
+    }
+    let mut types = crate::HashMap::default();
+    let mut destinations = std::collections::BTreeSet::new();
+    for statement in runtime::body_statements(function) {
+        match statement {
+            Stmt::Var(name, Ty::Param(ty)) => {
+                types.insert(name.as_str(), ty.as_str());
+            }
+            Stmt::Assign(Place::Loc(name), RVal::Call(..) | RVal::Instance(..)) => {
+                destinations.insert(name.as_str());
+            }
+            _ => {}
+        }
+    }
+    destinations
+        .into_iter()
+        .filter_map(|name| {
+            let receiver = receivers.get(types.get(name)?)?;
+            let group = groups.iter().position(|(r, _)| r == receiver)?;
+            Some((name.to_owned(), group as u32))
+        })
+        .collect()
+}
+
 fn product_pair(value: &Term) -> Option<(&Term, &Term)> {
     let (head, fields) = search::spine(value);
     let [_, _, first, second] = fields.as_slice() else {
@@ -480,6 +512,14 @@ impl Context<'_> {
                 index: (self.parameters.len() - 1 - snapshot) as u32,
             });
         }
+        if let Term::Bound { index } = value
+            && let Some(result) = self.parameters.len().checked_sub(index as usize + 1)
+            && let Some(&snapshot) = self.call_snapshot_values.get(&result)
+        {
+            return Ok(Term::Bound {
+                index: (self.parameters.len() - 1 - snapshot) as u32,
+            });
+        }
         if let Some(field) = self.entry_snapshot_fields.iter().find(|field| {
             &field.receiver == receiver
                 && field.depth <= self.parameters.len()
@@ -503,8 +543,33 @@ impl Context<'_> {
         }
         Err(unsupported(
             place,
-            "a snapshot of an abstract value without entry evidence",
+            "a snapshot of an abstract value without evidence for this version",
         ))
+    }
+
+    pub(super) fn bind_call_snapshots(&mut self, state: &PointState) {
+        self.call_snapshot_values.clear();
+        if self.snapshot_parameters.is_empty() {
+            return;
+        }
+        for (snapshot, binder) in state.binders.iter().enumerate() {
+            let Origin::CallSnapshot(destination) = &binder.origin else {
+                continue;
+            };
+            // The result and snapshot belong to one actual call transition.
+            // Model equality or repeated writes to a destination cannot pair them.
+            let previous = state.binders[..snapshot]
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, prior)| !matches!(prior.origin, Origin::CallGuarantee));
+            if let Some((result, prior)) = previous
+                && prior.path == binder.path
+                && matches!(&prior.origin, Origin::CallResult(name) if name == destination)
+            {
+                self.call_snapshot_values.insert(result, snapshot);
+            }
+        }
     }
 
     pub(super) fn bind_matched_entry_enums(&mut self, state: &PointState) {
@@ -701,6 +766,7 @@ impl Context<'_> {
             }
         }
         post.entry_snapshot_groups = groups.iter().map(|(_, members)| members.clone()).collect();
+        post.call_result_snapshots = call_snapshot_destinations(function, &receivers, &groups);
         let model_depth = entry_model_start + function.params.len();
         let models = generic
             .iter()

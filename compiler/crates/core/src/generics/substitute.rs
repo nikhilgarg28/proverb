@@ -217,6 +217,7 @@ impl Substitution {
                 entry_range_fields: p.entry_range_fields.clone(),
                 entry_range_variants: p.entry_range_variants.clone(),
                 entry_snapshot_groups: p.entry_snapshot_groups.clone(),
+                call_result_snapshots: p.call_result_snapshots.clone(),
                 call_result_range_fields: p.call_result_range_fields.clone(),
                 call_result_range_variants: p.call_result_range_variants.clone(),
                 call_final_range_fields: p.call_final_range_fields.clone(),

@@ -882,6 +882,68 @@ private def matchedEntrySnapshotTests : List Test :=
     let program := if accept then {program with fns := [mainFn u32 [.ret (.nat 42) []]]} else program
     {name,rule := "logic.capture",prog := program,accept,run := if accept then some (.returned "42") else none}
 
+private def callSnapshotProgram (fault count : Nat) : Program := Id.run do
+  let parameter := Ty.param "T"
+  let call (input : String) : RVal :=
+    .instance (.function "genericIdentity" [parameter] []) [.val (mv input)] [] []
+  let mut domains : List LTerm := [.sort 1, .bound 0, .sort 1, .bound 0]
+  let mut instructions := []
+  let mut selections := []
+  let mut latestPlace := "x"
+  for i in [:count] do
+    let destination := "result" ++ toString i
+    let n := domains.length
+    instructions := instructions ++ [letv destination parameter (call latestPlace)]
+    selections := selections ++ [(destination,if fault == 3 && i + 1 == count then 1 else 0)]
+    domains := domains ++ [.bound (n-1),recursiveEq (.bound n) (.bound 0) (.bound 3),.bound (n-1)]
+    latestPlace := destination
+  let carrier : LTerm := .bound (domains.length - 3)
+  let latest : LTerm := .bound 0
+  let earlier : LTerm := .bound (if fault == 1 then 3 else if fault == 2 then domains.length - 4 else 0)
+  let assertion := .letE (recursiveEq carrier latest earlier) (recursiveRefl carrier latest) (c "True.intro")
+  let checked : GenericFnDecl := {genericIdentity with definition := {genericIdentity.definition with
+      name := "keepReturn",
+      body := some (blk (instructions ++ [.ret (mv latestPlace) []])),
+      typedPostcondition := some {
+        models := [parameter],
+        entrySnapshotGroups := [[⟨0,[],none⟩]],
+        callResultSnapshots := selections,
+        condition := .lam (.sort 1) (.lam (.bound 0) (.lam (.bound 1) (c "True"))),
+        proof := domains.foldr ProofKernel.Term.lam assertion}}}
+  return {genericFns := [genericIdentity,checked]}
+
+private def mismatchedCallSnapshotType : Program :=
+  let parameter := Ty.param "T"
+  let value : FnDecl := {name := "boolean",ret := .bool,body := some (.ret (.bool true) [])}
+  let checked : GenericFnDecl := {genericIdentity with definition := {genericIdentity.definition with
+    name := "wrongResult",
+    body := some (blk [letv "flag" .bool (.call "boolean" [] [] []),.ret (mv "x") []]),
+    typedPostcondition := some {
+      models := [parameter],entrySnapshotGroups := [[⟨0,[],none⟩]],
+      callResultSnapshots := [("flag",0)],
+      condition := .lam (.sort 1) (.lam (.bound 0) (.lam (.bound 1) (c "True"))),
+      proof := ([.sort 1,.bound 0,.sort 1,.bound 0,c "Bool",.bound 2] : List LTerm).foldr
+        ProofKernel.Term.lam (c "True.intro")}}}
+  {fns := [value],genericFns := [checked]}
+
+def generatedCallSnapshot (seed : Nat) : Program × Bool :=
+  let fault := seed % 5
+  (if fault == 4 then mismatchedCallSnapshotType else callSnapshotProgram fault (2 + seed / 5 % 6),fault == 0)
+
+private def callSnapshotTests : List Test :=
+  let main := mainFn u32 [
+    letv "result" u32 (.instance (.function "keepReturn" [u32] []) [.val (.nat 42)] [] []),
+    .ret (mv "result") []]
+  ["a call result has independent snapshot evidence",
+   "equal models cannot transfer an earlier call's snapshot",
+   "a call result cannot reuse an entry snapshot",
+   "a call result cannot select an absent snapshot group",
+   "a call result cannot select the snapshot carrier of a different type"].zipIdx |>.map fun (name,fault) =>
+    let (program,accept) := generatedCallSnapshot fault
+    {name,rule := "logic.capture",accept,
+      prog := if accept then {program with fns := [main]} else program,
+      run := if accept then some (.returned "42") else none}
+
 private def constructedAbstractSnapshotTests : List Test :=
   let parameter := Ty.param "T"
   let row := Ty.apply "SnapshotRow" [parameter] []
@@ -947,7 +1009,7 @@ private def constructedAbstractSnapshotTests : List Test :=
         accept := false,prog := {declarations with genericFns := [inspect wrongTag]}}
     ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ entryRecordSnapshotTests ++ entryEnumSnapshotTests ++ matchedEntrySnapshotTests ++ constructedAbstractSnapshotTests ++ [
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ guardedEnumSnapshotContracts ++ abstractEntrySnapshotTests ++ entryRecordSnapshotTests ++ entryEnumSnapshotTests ++ matchedEntrySnapshotTests ++ callSnapshotTests ++ constructedAbstractSnapshotTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

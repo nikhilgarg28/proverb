@@ -1,0 +1,40 @@
+struct Row<T: ?Discard> { item: T }
+
+fn relay<T: ?Discard>(input: T) -> (result: T)
+    gives(@(model!(result) === model!(input)))
+{ input }
+
+fn keep<T: ?Discard>(input: T) -> Row<T> {
+    let before = snap!(input);
+    let first = relay(input);
+    let earlier = snap!(first);
+    let second = relay(first);
+    let captured = snap!(second);
+    let row = Row { item: second };
+    prove(snap!(row.item) === captured);
+    let image = snap!(row);
+    row
+}
+
+fn keep_in_loop<T>(input: T) -> T {
+    let mut value = input;
+    let mut again = true;
+    while again {
+        let result = relay(value);
+        let captured = snap!(result);
+        value = result;
+        prove(snap!(value) === captured);
+        again = false;
+    }
+    value
+}
+
+#[derive(!Discard)]
+struct Ticket { seat: u32 }
+
+fn main() -> u32 {
+    let row = keep(Ticket { seat: 42 });
+    let Row { item } = row;
+    let Ticket { seat } = item;
+    keep_in_loop(seat)
+}

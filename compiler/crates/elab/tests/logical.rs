@@ -308,14 +308,15 @@ fn abstract_entry_snapshots_follow_the_selected_value() {
     assert!(diagnostics.contains("P0312"), "{diagnostics}");
 
     let (_, diagnostics) = elaborate(
-        "fn relay<T>(value: T) -> T { value }
-         fn bad<T>(value: T) {
-             let returned = relay(value);
+        "trait Factory { fn make() -> Self; }
+         fn capture<T: Factory>() -> T {
+             let returned = <T as Factory>::make();
              let captured = snap!(returned);
+             returned
          }",
     );
     assert!(
-        diagnostics.contains("a snapshot of an abstract value without entry evidence"),
+        diagnostics.contains("a snapshot of an abstract value without evidence for this version"),
         "{diagnostics}"
     );
 }
@@ -428,20 +429,24 @@ fn matched_enum_snapshots_follow_the_selected_payload() {
 }
 
 #[test]
-fn constructed_generic_snapshots_require_evidence_for_the_current_payload() {
-    let (_, diagnostics) = elaborate(
-        "struct Row<T> { item: T }
-         fn relay<T>(x: T) -> T { x }
-         fn capture<T>(x: T) {
-             let returned = relay(x);
-             let row = Row { item: returned };
-             let image = snap!(row);
-         }",
-    );
-    assert!(
-        diagnostics.contains("a snapshot of an abstract value without entry evidence"),
-        "{diagnostics}"
-    );
+fn generic_call_snapshots_follow_the_actual_result_version() {
+    let source = include_str!("generic-call-snapshots.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    for prior in ["earlier", "before"] {
+        let wrong = source.replace(
+            "prove(snap!(row.item) === captured);",
+            &format!("prove(snap!(row.item) === {prior});"),
+        );
+        let (_, diagnostics) = elaborate(&wrong);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn opaque_enum_call_results_require_constructor_snapshot_evidence() {
     let (_, diagnostics) = elaborate(
         "enum Packet<T> { Read(T), Empty }
          fn relay<T>(p: Packet<T>) -> Packet<T> { p }

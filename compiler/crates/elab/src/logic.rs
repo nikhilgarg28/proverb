@@ -554,6 +554,7 @@ struct Context<'a> {
     self_snapshot_parameter: Option<usize>,
     snapshot_parameters: Vec<(Receiver, usize)>,
     entry_snapshot_values: crate::HashMap<usize, (Receiver, usize)>,
+    call_snapshot_values: crate::HashMap<usize, usize>,
     entry_snapshot_fields: Vec<snapshots::EntrySnapshotField>,
     entry_enum_snapshots: crate::HashMap<usize, snapshots::EntryEnumSnapshots>,
     entry_enum_models: Option<(usize, proverb_core::runtime_model::Models)>,
@@ -627,6 +628,7 @@ impl<'a> Context<'a> {
             self_snapshot_parameter: None,
             snapshot_parameters: vec![],
             entry_snapshot_values: crate::HashMap::default(),
+            call_snapshot_values: crate::HashMap::default(),
             entry_snapshot_fields: vec![],
             entry_enum_snapshots: crate::HashMap::default(),
             entry_enum_models: None,
@@ -2926,6 +2928,7 @@ fn postcondition(
                 })
                 .collect(),
             entry_snapshot_groups: vec![],
+            call_result_snapshots: vec![],
             requirement,
             proof_arguments: None,
             evidence,

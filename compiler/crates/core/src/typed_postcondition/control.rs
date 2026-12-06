@@ -32,6 +32,7 @@ pub enum Origin {
     },
     CallFinal(String),
     CallResult(String),
+    CallSnapshot(String),
     EntryRequirement,
     CallGuarantee,
     ComparisonResult(String),

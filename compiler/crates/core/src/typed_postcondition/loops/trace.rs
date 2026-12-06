@@ -870,6 +870,7 @@ pub fn derive(
     let mut d = Derivation {
         function_params: &function.params,
         call_ranges: CallRanges::new(post)?,
+        call_snapshots: CallSnapshots::default(),
         functions: &program.fns,
         generic_functions: &program.generics.functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,
@@ -878,7 +879,7 @@ pub fn derive(
         declarations,
     };
     let range = entry_range_premise(Some(program), &d.models, &function.params, post)?;
-    let snapshots = entry_snapshot_domains(
+    let (snapshots, carriers) = entry_snapshots(
         Some(program),
         &d.models,
         &function.params,
@@ -911,6 +912,11 @@ pub fn derive(
         state = state.shifted(1)?;
         inputs = inputs.iter().map(|v| shift(v, 0)).collect::<Result<_>>()?;
     }
+    d.call_snapshots = CallSnapshots {
+        selections: &post.call_result_snapshots,
+        carriers: &carriers,
+        depth: 0,
+    };
     let required = declarations.requirement(&d.models, &d.evidence, post, &inputs)?;
     if let Some(premise) = &required {
         binders.push(Binder {

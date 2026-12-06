@@ -155,6 +155,15 @@ impl Derivation<'_> {
         if let Some(fact) = guarantee {
             binders.push((control::Origin::CallGuarantee, fact));
         }
+        if let Some(domain) = self
+            .call_snapshots
+            .domain(destination, &callee, binders.len())?
+        {
+            binders.push((
+                control::Origin::CallSnapshot(destination.to_owned()),
+                domain,
+            ));
+        }
         Ok(Transition {
             requirement: required,
             binders,

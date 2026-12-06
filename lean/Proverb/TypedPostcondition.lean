@@ -422,6 +422,20 @@ structure CallRanges where
   finals : CallOutputRanges := {}
   deriving BEq, Inhabited
 
+abbrev CallSnapshots := List (String × (Ty × LTerm))
+
+def shiftCallSnapshots (n : Nat) (snapshots : CallSnapshots) : CallSnapshots :=
+  snapshots.map fun (name,ty,carrier) => (name,ty,shift n carrier)
+
+/-- A call introduces an independently quantified snapshot after its ordinary
+    outputs and facts. In particular the snapshot supplies no new equality. -/
+def callSnapshotDomain (snapshots : CallSnapshots) (destination : String)
+    (callee : FnDecl) (bound : Nat) : Except String (Option LTerm) := do
+  let some (ty,carrier) := snapshots.lookup destination | return none
+  unless callee.retMode == .val && callee.ret == ty do
+    throw "typed postcondition: call snapshot has the wrong result type or mode"
+  return some (shift bound carrier)
+
 private structure BodyContract where
   finalNames : List String
   ranges : CallRanges
@@ -475,9 +489,12 @@ private structure HoldModels where
   shared : List String := []
   /-- Each exclusive whole-place alias restores its immediate parent. -/
   parents : List (String × String) := []
+  snapshots : CallSnapshots := []
 
 private def HoldModels.lift (h : HoldModels) (n : Nat) : HoldModels :=
-  {h with pending := h.pending.map fun (x,r) => (x,r.lift n)}
+  {h with
+    pending := h.pending.map fun (x,r) => (x,r.lift n)
+    snapshots := shiftCallSnapshots n h.snapshots}
 
 /-- Symbolically follow both sides of a boolean branch, carrying the remaining
 statements into each side. The only new premise is the branch's actual test. -/
@@ -565,13 +582,15 @@ private partial def body (holds : HoldModels) (contract : BodyContract) (p : Pro
     let next := outputs.foldl (fun ls out =>
       (out.place,some (ProofKernel.Term.bound 0))::(shiftLocals ls).filter (fun q => q.1 != out.place)) locals
     let bind (goal : LTerm) := outputs.foldr (fun out g => ProofKernel.Term.pi out.domain g) goal
-    let some fact ← callFacts p context models evidence contract.ranges callee arguments outputs | do
-      return bind (← body (holds.lift n) contract p context (shiftModels n models) (shiftEvidence n evidence) types next
-        (inputs.map (shift n)) (shift n post) rest)
-    let goal ← body (holds.lift (n+1)) contract p context (shiftModels (n+1) models) (shiftEvidence (n+1) evidence)
-      types (shiftLocals next) (inputs.map (shift (n+1))) (shift (n+1) post) rest
-    let required ← callRequirement p context models evidence callee arguments
-    let continuation := bind (.pi fact goal)
+    let fact ← callFacts p context models evidence contract.ranges callee arguments outputs
+    let snapshot ← callSnapshotDomain holds.snapshots x callee (n + fact.toList.length)
+    let extra := fact.toList ++ snapshot.toList
+    let count := n + extra.length
+    let goal ← body (holds.lift count) contract p context (shiftModels count models) (shiftEvidence count evidence)
+      types (next.map fun (name,v) => (name,v.map (shift extra.length)))
+      (inputs.map (shift count)) (shift count post) rest
+    let required ← if fact.isSome then callRequirement p context models evidence callee arguments else pure none
+    let continuation := bind (extra.foldr ProofKernel.Term.pi goal)
     return required.elim continuation (andP · continuation)
   | .drop (.loc x) :: rest | .drop (.field x _) :: rest => do
     if (locals.lookup x).isNone then throw "typed postcondition: undeclared disposed local"
@@ -700,11 +719,15 @@ def entryRangePremise (program : Program) (models : RuntimeModel.Models)
     variantRange program models parameter.ty (.bound (f.params.length - 1 - i)) positions
   return conjoinRanges (facts ++ variants)
 
+structure EntrySnapshots where
+  domains : List LTerm := []
+  results : CallSnapshots := []
+
 /-- A private proof checks for every assignment of snapshots to the selected
-entry places. The public predicate does not receive these binders. -/
-def entrySnapshotDomains (p : Program) (models : Models) (f : FnDecl)
+    entry places and call results. The public predicate sees neither. -/
+def entrySnapshots (p : Program) (models : Models) (f : FnDecl)
     (post : Proverb.TypedPostcondition) (afterRange : Bool) :
-    Except String (List LTerm) := do
+    Except String EntrySnapshots := do
   let groups := post.entrySnapshotGroups
   let positions := groups.flatten
   let first := groups.filterMap List.head?
@@ -722,12 +745,14 @@ def entrySnapshotDomains (p : Program) (models : Models) (f : FnDecl)
       rest.foldlM (RuntimeModel.snapshotFieldType p) ty
     else place.path.foldlM (RuntimeModel.snapshotFieldType p) parameter.ty
   let mut domains := []
+  let mut carriers := []
   for group in groups do
     let first :: rest := group | throw "typed postcondition: empty entry snapshot group"
     unless group == group.mergeSort ordered do throw "typed postcondition: unordered entry snapshots"
     let ty ← placeType first
     for place in rest do
       unless (← placeType place) == ty do throw "typed postcondition: entry snapshots have different types"
+    carriers := carriers ++ [(ty, domains.length)]
     domains := domains ++ [.sort 1]
     for (place,index) in group.zipIdx do
       if let some variant := place.variant then
@@ -750,7 +775,17 @@ def entrySnapshotDomains (p : Program) (models : Models) (f : FnDecl)
         let domain := arguments.foldr ProofKernel.Term.pi (.pi equation (.bound (index+count+1)))
         domains := domains ++ [domain]
       else domains := domains ++ [.bound index]
-  return domains
+  let destinations := post.callResultSnapshots.map Prod.fst
+  unless destinations == destinations.mergeSort && destinations == destinations.eraseDups do
+    throw "typed postcondition: call snapshot destinations must be strictly increasing"
+  let results ← post.callResultSnapshots.mapM fun (destination,group) => do
+    let some (ty,position) := carriers[group]? | throw "typed postcondition: unknown call snapshot group"
+    return (destination,ty,.bound (domains.length - 1 - position))
+  return ⟨domains,results⟩
+
+def entrySnapshotDomains (p : Program) (models : Models) (f : FnDecl)
+    (post : Proverb.TypedPostcondition) (afterRange : Bool) : Except String (List LTerm) :=
+  return (← entrySnapshots p models f post afterRange).domains
 
 def checkRequirement (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (p : Program) (f : FnDecl) (parameters : List TypeParameter) (bounds : List TraitApplication)
@@ -790,13 +825,15 @@ def obligation (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostc
   let values := f.params.zipIdx |>.map fun (p,i) => (p.name,some (ProofKernel.Term.bound (f.params.length - 1 - i)))
   let inputs := values.map (fun (_,v) => v.getD (c "False"))
   let condition ← applyEvidence p {parameters,bounds} boundModels boundEvidence post post.condition
-  let goal ← body {} (← bodyContract f post) p {parameters,bounds} boundModels boundEvidence (f.params.map fun p => (p.name,p.ty)) values inputs condition [code]
   let required ← requirementAt p {parameters,bounds} boundModels boundEvidence post inputs
-  let goal := required.elim goal (implies · goal)
   let range ← entryRangePremise p boundModels f post
-  let snapshots ← entrySnapshotDomains p boundModels f post range.isSome
-  let goal := snapshots.foldr ProofKernel.Term.pi
-    (shift (snapshots.length + (if range.isSome then 1 else 0)) goal)
+  let snapshots ← entrySnapshots p boundModels f post range.isSome
+  let count := snapshots.domains.length + range.toList.length
+  let goal ← body {snapshots := snapshots.results} (← bodyContract f post) p {parameters,bounds}
+    (shiftModels count boundModels) (shiftEvidence count boundEvidence) (f.params.map fun p => (p.name,p.ty))
+    (values.map fun (name,v) => (name,v.map (shift count))) (inputs.map (shift count)) (shift count condition) [code]
+  let goal := required.elim goal (fun premise => implies (shift count premise) goal)
+  let goal := snapshots.domains.foldr ProofKernel.Term.pi goal
   let goal := range.elim goal (.pi · goal)
   let close (t : LTerm) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi t)
   pure (close (← resultPredicate p f scope resultType),close goal)
@@ -843,6 +880,7 @@ inductive BinderOrigin where
   | entrySnapshot
   | callFinal (site : StatementPath) (name : String) (ty : Ty)
   | callResult (site : StatementPath) (name : String) (ty : Ty)
+  | callSnapshot (site : StatementPath) (name : String)
   | entryRequirement
   | entryRanges
   | callGuarantee (site : StatementPath)
@@ -873,6 +911,7 @@ structure PointState where
   telescope : List PlanBinder
   models : Models
   evidence : Evidence
+  snapshots : CallSnapshots := []
   entryInputs : List (String × LTerm)
   locals : List LocalModel
   /-- Source captures require readability in addition to a symbolic value.
@@ -918,6 +957,7 @@ def PointState.enter (s : PointState) (binder : PlanBinder) : PointState :=
     telescope := s.telescope ++ [binder]
     models := shiftModels 1 s.models
     evidence := shiftEvidence 1 s.evidence
+    snapshots := shiftCallSnapshots 1 s.snapshots
     entryInputs := s.entryInputs.map fun (n,t) => (n,shift 1 t)
     locals := s.locals.map fun l => {l with value := l.value.map (shift 1)}}
 private def PointState.assign (s : PointState) (name : String) (value : Option LTerm) : PointState :=
@@ -1056,17 +1096,17 @@ private partial def planBody (contract : BodyContract) (control : Bool) (p : Pro
           domain := out.domain} : PlanBinder)
         let next := (outputs.zip binders).foldl (fun state (out,binder) =>
           (state.enter binder).assign out.place (some (.bound 0))) consumed
-        match ← callFacts p context s.models s.evidence contract.ranges callee arguments outputs with
-        | none => pure (binders.foldr Plan.intro (← after next (shift outputs.length post)))
-        | some domain =>
-          let fact : PlanBinder := {origin := .callGuarantee path, domain}
-          let tail ← after (next.enter fact) (shift (outputs.length+1) post)
-          let continuation := binders.foldr Plan.intro (.intro fact tail)
-          match ← callRequirement p context s.models s.evidence callee arguments with
-          | some required =>
-            unless control do throw "typed call requirements need a conjunction in the proof plan"
-            pure (.split (.goal required) continuation)
-          | none => pure continuation
+        let fact ← callFacts p context s.models s.evidence contract.ranges callee arguments outputs
+        let snapshot ← callSnapshotDomain s.snapshots x callee (outputs.length + fact.toList.length)
+        let extra : List PlanBinder := (fact.toList.map fun domain => ⟨.callGuarantee path,domain⟩) ++
+          (snapshot.toList.map fun domain => ⟨.callSnapshot path x,domain⟩)
+        let tail ← after (extra.foldl PointState.enter next) (shift (outputs.length + extra.length) post)
+        let continuation := (binders ++ extra).foldr Plan.intro tail
+        let required ← if fact.isSome then callRequirement p context s.models s.evidence callee arguments else pure none
+        if let some premise := required then
+          unless control do throw "typed call requirements need a conjunction in the proof plan"
+          pure (.split (.goal premise) continuation)
+        else pure continuation
       | .drop (.loc x) | .drop (.field x _) => do
         if (s.locals.find? (·.name == x)).isNone then throw "proof-site plan: undeclared disposed local"
         after (s.assign x none) post
@@ -1194,12 +1234,13 @@ def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedP
   let condition ← applyEvidence p {parameters,bounds} s.models s.evidence post post.condition
   let some code := f.body | throw "proof-site plan: a checked body is required"
   let range ← entryRangePremise p s.models f post
-  let snapshots ← entrySnapshotDomains p s.models f post range.isSome
+  let snapshots ← entrySnapshots p s.models f post range.isSome
   let (s,condition) := match range with
     | none => (s,condition)
     | some domain => (s.enter {origin := .entryRanges,domain},shift 1 condition)
-  let s := snapshots.foldl (fun s domain => s.enter {origin := .entrySnapshot,domain}) s
-  let condition := shift snapshots.length condition
+  let s := snapshots.domains.foldl (fun s domain => s.enter {origin := .entrySnapshot,domain}) s
+  let s := {s with snapshots := snapshots.results}
+  let condition := shift snapshots.domains.length condition
   let required ← requirementAt p {parameters,bounds} s.models s.evidence post (s.entryInputs.map Prod.snd)
   let contract ← bodyContract f post
   let result ← match required with

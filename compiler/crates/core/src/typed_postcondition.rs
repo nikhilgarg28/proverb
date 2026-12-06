@@ -355,6 +355,7 @@ fn comparison_facts(op: &str, ty: &Ty, left: Term, right: Term, result: Term) ->
 struct Derivation<'a> {
     function_params: &'a [crate::Param],
     call_ranges: CallRanges<'a>,
+    call_snapshots: CallSnapshots<'a>,
     functions: &'a [FnDecl],
     generic_functions: &'a [crate::GenericFnDecl],
     post: Term,
@@ -585,6 +586,7 @@ impl Derivation<'_> {
         Ok(Self {
             function_params: self.function_params,
             call_ranges: self.call_ranges,
+            call_snapshots: self.call_snapshots.shifted(),
             functions: self.functions,
             generic_functions: self.generic_functions,
             post: shift(&self.post, 0)?,
@@ -1522,10 +1524,32 @@ pub fn entry_snapshot_domains(
     post: &TypedPostcondition,
     after_range: bool,
 ) -> Result<Vec<Term>> {
-    if post.entry_snapshot_groups.is_empty() {
-        return Ok(vec![]);
+    Ok(entry_snapshots(program, models, params, post, after_range)?.0)
+}
+
+type SnapshotCarrier = (Ty, usize);
+
+fn entry_snapshots(
+    program: Option<&crate::Program>,
+    models: &Models,
+    params: &[crate::Param],
+    post: &TypedPostcondition,
+    after_range: bool,
+) -> Result<(Vec<Term>, Vec<SnapshotCarrier>)> {
+    let selections = &post.call_result_snapshots;
+    if selections.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+        return Err(
+            "typed postcondition: call snapshot destinations must be strictly increasing".into(),
+        );
+    }
+    if selections
+        .iter()
+        .any(|(_, group)| *group as usize >= post.entry_snapshot_groups.len())
+    {
+        return Err("typed postcondition: unknown call snapshot group".into());
     }
     let mut domains = Vec::new();
+    let mut carriers = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut previous = None;
     for group in &post.entry_snapshot_groups {
@@ -1541,6 +1565,7 @@ pub fn entry_snapshot_domains(
         }
         previous = Some(first.position());
         let mut group_type = None;
+        let position = domains.len();
         domains.push(Term::Sort { level: 1 });
         for (index, place) in group.iter().enumerate() {
             let (position, variant, path) = place.position();
@@ -1615,8 +1640,45 @@ pub fn entry_snapshot_domains(
             };
             domains.push(domain);
         }
+        if !selections.is_empty() {
+            carriers.push((group_type.expect("nonempty group"), position));
+        }
     }
-    Ok(domains)
+    for (_, index) in &mut carriers {
+        *index = domains.len() - 1 - *index;
+    }
+    Ok((domains, carriers))
+}
+
+#[derive(Clone, Copy, Default)]
+struct CallSnapshots<'a> {
+    selections: &'a [(String, u32)],
+    carriers: &'a [SnapshotCarrier],
+    depth: usize,
+}
+
+impl CallSnapshots<'_> {
+    fn shifted(self) -> Self {
+        Self {
+            depth: self.depth + 1,
+            ..self
+        }
+    }
+
+    fn domain(self, destination: &str, callee: &FnDecl, bound: usize) -> Result<Option<Term>> {
+        let Some(group) = CallOutputRanges::select(self.selections, destination) else {
+            return Ok(None);
+        };
+        let (ty, index) = &self.carriers[*group as usize];
+        if callee.ret_mode != Mode::Val || &callee.ret != ty {
+            return Err(
+                "typed postcondition: call snapshot has the wrong result type or mode".into(),
+            );
+        }
+        let index = u32::try_from(index + self.depth + bound)
+            .map_err(|_| "typed postcondition: call snapshot binder overflow")?;
+        Ok(Some(Term::Bound { index }))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1726,6 +1788,7 @@ fn obligation_scoped(
     let mut derivation = Derivation {
         function_params: &function.params,
         call_ranges: CallRanges::new(post)?,
+        call_snapshots: CallSnapshots::default(),
         functions,
         generic_functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,
@@ -1739,7 +1802,7 @@ fn obligation_scoped(
         &function.params,
         post,
     )?;
-    let snapshots = entry_snapshot_domains(
+    let (snapshots, carriers) = entry_snapshots(
         declarations.program,
         &derivation.models,
         &function.params,
@@ -1754,6 +1817,11 @@ fn obligation_scoped(
             .map(|term| shift(term, 0))
             .collect::<Result<_>>()?;
     }
+    derivation.call_snapshots = CallSnapshots {
+        selections: &post.call_result_snapshots,
+        carriers: &carriers,
+        depth: 0,
+    };
     let entry_premise =
         declarations.requirement(&derivation.models, &derivation.evidence, post, &inputs)?;
     let goal = if let Some(trace) = trace.as_mut() {
@@ -1911,6 +1979,7 @@ pub(crate) fn discharge_evidence(
         entry_range_fields: post.entry_range_fields.clone(),
         entry_range_variants: post.entry_range_variants.clone(),
         entry_snapshot_groups: post.entry_snapshot_groups.clone(),
+        call_result_snapshots: post.call_result_snapshots.clone(),
         call_result_range_fields: post.call_result_range_fields.clone(),
         call_result_range_variants: post.call_result_range_variants.clone(),
         call_final_range_fields: post.call_final_range_fields.clone(),
