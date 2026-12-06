@@ -494,6 +494,18 @@ fn generic_enum_call_snapshots_follow_actual_constructor_payloads() {
 }
 
 #[test]
+fn conditional_mutable_payload_overwrites_restore_the_parent() {
+    let source = include_str!("conditional-mutable-payload-overwrite.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let stale = source.replace("=== final_value", "=== entry");
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
 fn abstract_mutable_call_finals_are_distinct_from_entry_siblings_and_return() {
     let source = include_str!("abstract-mutable-final-snapshot.prvb");
     let (checked, diagnostics) = elaborate(source);

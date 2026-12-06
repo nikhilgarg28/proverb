@@ -1565,3 +1565,13 @@ concrete instantiations and checks an inherited law. Both Core checkers reject a
 witness that substitutes a model type or swaps the parameter snapshots.
 Abstract snapshot-bearing bounds and custom `Model` capture still need
 separate support.
+
+Cleanup now records when a payload hold is released. A conditional overwrite
+of a generic borrowed payload moves the displaced value into an owned
+temporary for discard. Releasing the payload restores the parent and ends
+the alias for subsequent cleanup. A guarded match can still bind an owned
+value under the same lowered local name after releasing a guard's borrow.
+The source regression checks the replaced value, the untouched branch and
+a fieldless variant. Its stale entry snapshot fails after the overwrite.
+The existing Core model already checks the distinction between the held
+field and the owned temporary.

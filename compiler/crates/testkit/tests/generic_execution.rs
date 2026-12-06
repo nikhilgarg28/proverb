@@ -2305,6 +2305,13 @@ fn generic_logical_receiver_snapshot_witnesses_erase_in_each_profile() {
 }
 
 #[test]
+fn conditional_mutable_payload_overwrites_execute_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/conditional-mutable-payload-overwrite.prvb"
+    ));
+}
+
+#[test]
 fn abstract_mutable_final_snapshots_erase_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/abstract-mutable-final-snapshot.prvb"
