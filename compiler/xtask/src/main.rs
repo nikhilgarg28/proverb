@@ -1213,6 +1213,8 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
     let bound_model_aliases = diff_evidence(root, &exporter, fuzz.min(1000), "bound-model-alias");
     let composed_record_models =
         diff_evidence(root, &exporter, fuzz.min(1000), "composed-record-model");
+    let composed_enum_models =
+        diff_evidence(root, &exporter, fuzz.min(1000), "composed-enum-model");
     let evidence = diff_evidence(root, &exporter, fuzz.min(1000), "evidence");
     let members = diff_evidence(root, &exporter, fuzz.min(1000), "member-certificate");
     let comparisons = diff_evidence(root, &exporter, fuzz.min(1000), "comparison-certificate");
@@ -1280,6 +1282,7 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         && custom_model_captures
         && bound_model_aliases
         && composed_record_models
+        && composed_enum_models
         && comparisons
         && signed_models
         && aggregate_models

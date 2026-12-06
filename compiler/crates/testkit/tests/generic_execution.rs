@@ -2320,6 +2320,11 @@ fn composed_record_models_erase_in_each_profile() {
 }
 
 #[test]
+fn composed_enum_models_erase_in_each_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/enum-model-composition.prvb"));
+}
+
+#[test]
 fn conditional_logical_snapshot_witnesses_erase_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/snapshot-bearing-trait-bound.prvb"

@@ -541,6 +541,8 @@ def main (args : List String) : IO UInt32 := do
       exportEntrySnapshots "bound-model-alias" n file LogicalWitnessLitmus.generatedModelBoundProjection
   | ["composed-record-model", n, file] =>
       exportEntrySnapshots "composed-record-model" n file LogicalWitnessLitmus.generatedComposedRecordModel
+  | ["composed-enum-model", n, file] =>
+      exportEntrySnapshots "composed-enum-model" n file LogicalWitnessLitmus.generatedComposedEnumModel
   | ["generic-receiver-snapshot", n, file] =>
       exportEntrySnapshots "generic-receiver-snapshot" n file LogicalWitnessLitmus.generatedReceiverSnapshot
   | ["mutable-call-snapshot", n, file] =>

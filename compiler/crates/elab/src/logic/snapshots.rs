@@ -630,6 +630,7 @@ impl Context<'_> {
                 convert.clone(),
                 self.snapshot_of_runtime_value(at, receiver, raw)?,
             )),
+            ModelConversion::Enum(model) => self.read_enum_model_shape(shape, model, at, raw),
             ModelConversion::Record(record) => {
                 let mut fields = Vec::with_capacity(record.fields.len());
                 for (index, field) in record.fields.iter().enumerate() {
@@ -651,6 +652,113 @@ impl Context<'_> {
                 .map_err(|_| unsupported(at, "this structural model value"))
             }
         }
+    }
+
+    fn read_enum_model_shape(
+        &mut self,
+        shape: &model_values::ModelShape,
+        model: &model_values::EnumModel,
+        at: Node<'_>,
+        raw: Term,
+    ) -> Result<Term> {
+        let diagnostic = || unsupported(at, "a structural model of this enum");
+        let (tail, marker) =
+            runtime_model::marker(&model.shape.origin).map_err(|_| diagnostic())?;
+        let variants = model.types();
+        let modeled_payload =
+            runtime_model::enum_payload_type(&variants).map_err(|_| diagnostic())?;
+        let pack = |variant, values: &[Term], depth| {
+            let shift = |term| traits::shifted(term, depth, 0);
+            let types = variants
+                .iter()
+                .map(|fields| fields.iter().map(shift).collect())
+                .collect::<Vec<_>>();
+            let value = runtime_model::enum_payload_value(&types, variant, values)
+                .map_err(|_| diagnostic())?;
+            runtime_model::product_value(
+                &[shift(&modeled_payload)],
+                shift(&tail),
+                &[value],
+                shift(&marker),
+            )
+            .map_err(|_| diagnostic())
+        };
+        if let Some(value) = self.comparison_form(&raw)
+            && let Some((variant, fields)) = known_enum_payload(&value, &model.shape.variants)
+        {
+            let values = model.variants[variant]
+                .iter()
+                .zip(fields)
+                .map(|(field, raw)| self.read_model_shape(field, at, raw.clone()))
+                .collect::<Result<Vec<_>>>()?;
+            return pack(variant, &values, 0);
+        }
+        if let Some(guarded) = self.guarded_enum_transform(
+            &model.runtime_ty,
+            &shape.ty,
+            &raw,
+            diagnostic,
+            |cx, _, variant, depth| {
+                let values = model.variants[variant]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, field)| {
+                        cx.read_model_shape(
+                            field,
+                            at,
+                            Term::Bound {
+                                index: depth - i as u32,
+                            },
+                        )
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                pack(variant, &values, depth + 1)
+            },
+        ) {
+            return guarded;
+        }
+        let raw_payload =
+            runtime_model::enum_payload_type(&model.raw_types).map_err(|_| diagnostic())?;
+        let payload = runtime_model::project(std::slice::from_ref(&raw_payload), &tail, raw, 0)
+            .map_err(|_| diagnostic())?;
+        let motive = lam(raw_payload, traits::shifted(&shape.ty, 1, 0));
+        let level = self.parameters.len();
+        let handlers: Result<Vec<_>> = (|| {
+            let mut handlers = Vec::with_capacity(model.variants.len());
+            for (variant, fields) in model.variants.iter().enumerate() {
+                let raw_types = &model.raw_types[variant];
+                for (i, ty) in raw_types.iter().enumerate() {
+                    self.parameters
+                        .push((u32::MAX, traits::shifted(ty, i as u32, 0)));
+                }
+                let values = fields
+                    .iter()
+                    .enumerate()
+                    .map(|(i, field)| {
+                        let raw = Term::Bound {
+                            index: (fields.len() - 1 - i) as u32,
+                        };
+                        self.read_model_shape(field, at, raw)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let mut packed = pack(variant, &values, fields.len() as u32)?;
+                for (i, ty) in raw_types.iter().enumerate().rev() {
+                    packed = lam(traits::shifted(ty, i as u32, 0), packed);
+                }
+                self.parameters.truncate(level);
+                handlers.push(packed);
+            }
+            Ok(handlers)
+        })();
+        self.parameters.truncate(level);
+        runtime_model::enum_elimination::eliminate(
+            1,
+            &model.raw_types,
+            &motive,
+            &handlers?,
+            payload,
+        )
+        .map_err(|_| diagnostic())
     }
 
     pub(super) fn snapshot_read(&mut self, at: Node<'_>) -> Result<Term> {
@@ -1477,9 +1585,6 @@ impl Context<'_> {
             .ok_or_else(diagnostic)
     }
 
-    /// If the exact constructor-dependent range is in scope, eliminate the
-    /// payload with that range as the branch premise. Each handler receives
-    /// only its own bounds and builds its snapshot directly from them.
     fn guarded_enum_snapshot(
         &mut self,
         place: Node<'_>,
@@ -1487,6 +1592,41 @@ impl Context<'_> {
         snapshot: &Term,
         value: &Term,
         pack: &impl Fn(usize, &[Term], u32) -> Result<Term>,
+    ) -> Option<Result<Term>> {
+        self.guarded_enum_transform(
+            ty,
+            snapshot,
+            value,
+            || unsupported(place, "a snapshot capture of this enum type"),
+            |cx, model, variant, depth| {
+                let values = model.variants[variant]
+                    .1
+                    .iter()
+                    .enumerate()
+                    .map(|(i, ty)| {
+                        cx.snapshot_value(
+                            place,
+                            ty,
+                            Term::Bound {
+                                index: depth - i as u32,
+                            },
+                            None,
+                        )
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                pack(variant, &values, depth + 1)
+            },
+        )
+    }
+
+    /// Each handler receives the checked ranges of its actual constructor's fields.
+    fn guarded_enum_transform(
+        &mut self,
+        ty: &Ty,
+        result: &Term,
+        value: &Term,
+        diagnostic: impl Fn() -> Box<Diagnostic>,
+        mut branch: impl FnMut(&mut Self, &runtime_model::EnumShape, usize, u32) -> Result<Term>,
     ) -> Option<Result<Term>> {
         let program = &self.traits.model_program;
         let models = Default::default();
@@ -1524,7 +1664,7 @@ impl Context<'_> {
                     Term::Bound { index: 0 },
                 )
                 .ok()?,
-                traits::shifted(snapshot, 2, 0),
+                traits::shifted(result, 2, 0),
             ),
         );
         let count = self.parameters.len();
@@ -1540,22 +1680,8 @@ impl Context<'_> {
                 let guard = apps(traits::shifted(&range, depth, 0), fields);
                 self.parameters
                     .push((u32::MAX, runtime::substitute_binders(&guard)));
-                let values = model.variants[variant]
-                    .1
-                    .iter()
-                    .enumerate()
-                    .map(|(index, ty)| {
-                        self.snapshot_value(
-                            place,
-                            ty,
-                            Term::Bound {
-                                index: depth - index as u32,
-                            },
-                            None,
-                        )
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                handlers.push(self.close_from(count, pack(variant, &values, depth + 1)?, true));
+                let converted = branch(self, &model, variant, depth)?;
+                handlers.push(self.close_from(count, converted, true));
                 self.parameters.truncate(count);
             }
             Ok(handlers)
@@ -1564,7 +1690,7 @@ impl Context<'_> {
         Some(handlers.and_then(|handlers| {
             runtime_model::enum_elimination::eliminate(1, &variants, &motive, &handlers, payload)
                 .map(|convert| app(convert, evidence))
-                .map_err(|_| unsupported(place, "a snapshot capture of this enum type"))
+                .map_err(|_| diagnostic())
         }))
     }
 

@@ -519,7 +519,80 @@ private def composedRecordTests : List Test :=
     {name,rule := "types.logical.model.structural",prog,accept := !fault,
      run := if fault then none else some (.returned "42")}
 
-def tests : List Test := composedRecordTests ++ modelBoundTests ++ genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ customCaptureTests ++ [
+private def selectEnumModel (result : LTerm) (variants : List (List LTerm))
+    (handlers : List LTerm) (payload : LTerm) : Except String LTerm := do
+  match variants,handlers with
+  | [],[] =>
+    let impossible := [c "False",.lam (c "False") (.constant "PUnit" [1]),payload].foldl app (.constant "PSigma.fst" [0,1])
+    return [result,impossible].foldl app (.constant "False.elim" [1])
+  | fields::rest,firstHandler::otherHandlers =>
+    let unit : LTerm := .constant "PUnit" [1]
+    let first := RuntimeModel.productType fields unit
+    let tail := EnumModel.payloadType rest
+    let family := EnumModel.family first tail
+    let motive : LTerm := .lam (c "Bool") (.pi (app (RuntimeModel.shift 1 family) (.bound 0)) (RuntimeModel.shift 2 result))
+    let arguments ← (List.range fields.length).mapM (RuntimeModel.project (fields.map (RuntimeModel.shift 1)) unit (.bound 0))
+    let firstBranch : LTerm := .lam first (arguments.foldl app (RuntimeModel.shift 1 firstHandler))
+    let laterBranch ← selectEnumModel (RuntimeModel.shift 1 result)
+      (rest.map (List.map (RuntimeModel.shift 1))) (otherHandlers.map (RuntimeModel.shift 1)) (.bound 0)
+    let tag := [c "Bool",family,payload].foldl app (.constant "PSigma.fst" [1,1])
+    let data := [c "Bool",family,payload].foldl app (.constant "PSigma.snd" [1,1])
+    return [motive,firstBranch,.lam tail laterBranch,tag,data].foldl app (.constant "Bool.rec" [1])
+  | _,_ => throw "model conversion needs one branch per variant"
+termination_by variants.length
+decreasing_by simp
+
+private def composedEnumModel (loseTag : Bool) (reverse := false) : Except String Program := do
+  let bool := c "Bool"
+  let (lightTail,lightTag) := RuntimeModel.marker {name := "Light"}
+  let rawLight := RuntimeModel.productType [bool,bool] lightTail
+  let bulb ← RuntimeModel.project [bool,bool] lightTail (.bound 0) 0
+  let view : ProofKernel.Definition := {
+    name := "light_view",type := .pi rawLight bool,value := .lam rawLight bulb,opaqueBody := true}
+  let (origin,mark) := RuntimeModel.marker {name := "MaybeLight"}
+  let rawFields := if reverse then [[rawLight],[]] else [[],[rawLight]]
+  let publicFields := if reverse then [[bool],[]] else [[],[bool]]
+  let rawPayloadType := EnumModel.payloadType rawFields
+  let publicPayloadType := EnumModel.payloadType publicFields
+  let raw := RuntimeModel.productType [rawPayloadType] origin
+  let result := RuntimeModel.productType [publicPayloadType] origin
+  let construct := fun fields index values => do
+    let payload ← EnumModel.payloadValue fields index values
+    RuntimeModel.productValue [EnumModel.payloadType fields] origin [payload] mark
+  let missingTag := if reverse then 1 else 0
+  let presentTag := if reverse then 0 else 1
+  let missing ← if loseTag then construct publicFields presentTag [c "Bool.false"] else construct publicFields missingTag []
+  let present ← construct publicFields presentTag [app (c view.name) (.bound 0)]
+  let payload ← RuntimeModel.project [rawPayloadType] origin (.bound 0) 0
+  let handlers := if reverse then [.lam rawLight present,missing] else [missing,.lam rawLight present]
+  let conversion ← selectEnumModel result rawFields handlers payload
+  let compose : ProofKernel.Definition := {
+    name := "maybe_model",type := .pi raw result,value := .lam raw conversion}
+  let light ← RuntimeModel.productValue [bool,bool] lightTail [c "Bool.true",c "Bool.false"] lightTag
+  let inputs ← [(missingTag,[],[]),(presentTag,[light],[app (c view.name) light])].mapM fun (tag,rawValues,values) => do
+    let input ← construct rawFields tag rawValues
+    let expected ← construct publicFields tag values
+    let proof : ProofKernel.Definition := {
+      name := s!"variant_{tag}"
+      type := [result,app (c compose.name) input,expected].foldl app (.constant "Eq" [1])
+      value := [result,expected].foldl app (.constant "Eq.refl" [1])}
+    return proof
+  return {fns := [main],logicalDefinitions := [view,compose] ++ inputs}
+
+def generatedComposedEnumModel (seed : Nat) : Program × Bool :=
+  let loseTag := seed % 2 == 1
+  match composedEnumModel loseTag (seed / 2 % 2 == 1) with
+  | .ok program => (program,!loseTag)
+  | .error message => (panic! message,true)
+
+private def composedEnumTests : List Test :=
+  [("a structural enum composes the model of its selected payload",false),
+   ("a structural enum model must preserve the captured tag",true)].map fun (name,fault) =>
+    let prog := (composedEnumModel fault).toOption.getD {}
+    {name,rule := "types.logical.model.structural",prog,accept := !fault,
+     run := if fault then none else some (.returned "42")}
+
+def tests : List Test := composedEnumTests ++ composedRecordTests ++ modelBoundTests ++ genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ customCaptureTests ++ [
   {name := "logical equivalence may relate distinct values",rule := "logic.eq.equiv",
     accept := true,prog := coarseRelation false,run := some (.returned "42")},
   {name := "logical equivalence cannot substitute for identity",rule := "logic.eq.equiv",

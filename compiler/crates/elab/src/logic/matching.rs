@@ -182,10 +182,10 @@ impl Context<'_> {
         let (shape, variants) = if snapshot.is_some() {
             self.traits
                 .enum_snapshot(&receiver, &self.snapshot_carriers())
+                .ok_or_else(|| unsupported(source, "this logical enum snapshot"))?
         } else {
-            self.traits.enum_model(&receiver, &available)
-        }
-        .ok_or_else(|| unsupported(source, "this logical enum representation"))?;
+            self.source_enum_model(&receiver, source, &available)?
+        };
         let payload_type = model::enum_payload_type(&variants)
             .map_err(|_| unsupported(source, "this logical enum model"))?;
         let (tail, marker) = model::marker(&shape.origin)

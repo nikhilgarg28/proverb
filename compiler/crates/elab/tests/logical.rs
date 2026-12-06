@@ -2,6 +2,25 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn structural_enums_compose_the_model_of_the_selected_payload() {
+    let source = include_str!("enum-model-composition.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong_tag = source.replace("{ Choice::Here(input) }", "{ input; Choice::Empty }");
+    let (_, diagnostics) = elaborate(&wrong_tag);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let raw_payload = source.replace("Choice::Here(lit) => lit", "Choice::Here(lit) => lit.blink");
+    let (_, diagnostics) = elaborate(&raw_payload);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("lit.blink"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn structural_records_compose_their_fields_declared_models() {
     let source = include_str!("record-model-composition.prvb");
     let (checked, diagnostics) = elaborate(source);
@@ -124,16 +143,6 @@ fn captures_select_the_declared_model_and_keep_the_raw_snapshot() {
     let (_, diagnostics) = elaborate(&no_snapshot);
     assert!(
         diagnostics.contains("P0200") && diagnostics.contains("model!(output).blink"),
-        "{diagnostics}"
-    );
-
-    let composite = format!(
-        "{source}\nenum Wrapped {{ Inner(Light), Empty }}\n\
-         fn observe_wrapped(x: Wrapped) {{ prove(model!(x) === model!(x)); }}"
-    );
-    let (_, diagnostics) = elaborate(&composite);
-    assert!(
-        diagnostics.contains("a structural model with a custom component model"),
         "{diagnostics}"
     );
 }

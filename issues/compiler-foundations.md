@@ -1646,3 +1646,16 @@ a nested record, a concrete instance of a generic wrapper, and the original
 bounded integer field under `snap!`. The checker rejects a different return
 and a field typed as its raw snapshot. Structural enum composition and
 record composition over abstract runtime carriers remain open.
+
+A concrete structural enum model retains the selected tag and composes the
+models of that variant's payloads. Logical constructors and matches use
+those field types. Snapshots keep their original payload types. Enum model
+conversion shares the snapshot checker's constructor-dependent range
+premises when a selected model needs a bounded snapshot. The source
+client checks an empty tag, a populated tag and a bounded hidden field.
+Abstract runtime model carriers still need support.
+
+One borrowed-match boundary is recorded in
+[borrowed-match-guard-replacement.md](borrowed-match-guard-replacement.md).
+A failed tag-only guard can change the place before a later candidate
+would bind the original payload. The compiler currently rejects that write.

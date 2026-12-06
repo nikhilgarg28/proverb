@@ -78,10 +78,7 @@ impl Context<'_> {
                 )
             })
             .collect::<Vec<_>>();
-        let (shape, variants) = self
-            .traits
-            .enum_model(&receiver, &available)
-            .ok_or_else(|| unsupported(path, "this logical enum constructor's model"))?;
+        let (shape, variants) = self.source_enum_model(&receiver, path, &available)?;
         let fields = &variants[variant];
         if fields.len() != args.len() {
             return Err(Box::new(
@@ -116,9 +113,7 @@ impl Context<'_> {
             marker,
         )
         .map_err(|_| unsupported(path, "this logical enum constructor"))?;
-        let expected = self
-            .model(&receiver)
-            .ok_or_else(|| unsupported(path, "this logical enum model"))?;
+        let expected = self.source_model_shape(&receiver, path, None)?.ty;
         if !self.check(value.clone(), expected) {
             return Err(self.mismatch(path));
         }

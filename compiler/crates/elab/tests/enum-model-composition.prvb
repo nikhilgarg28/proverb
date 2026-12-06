@@ -1,0 +1,23 @@
+use std::logical::{Model, ModelOf};
+struct Light { lit: bool, blink: u8 }
+enum Choice<T> { Empty, Here(T) }
+impl Model for Light { type M = bool; logic fn model(s: Snap<Self>) -> M { s.lit } }
+logic fn decide(value: ModelOf<Choice<Light>>) -> bool {
+    match value { Choice::Empty => false, Choice::Here(lit) => lit }
+}
+logic fn blink_snapshot(value: Snap<Choice<Light>>, empty: Snap<u8>) -> Snap<u8> {
+    match value { Choice::Empty => empty, Choice::Here(raw) => raw.blink }
+}
+fn keep(input: Choice<Light>, other: Choice<Light>) -> (output: Choice<Light>)
+    gives(@(decide(input) === decide(output))) { other; input }
+fn wrap(input: Light) -> (output: Choice<Light>)
+    gives(@(output === Choice<Light>::Here(input))) { Choice::Here(input) }
+fn main() -> u32 {
+    let light = Light { lit: true, blink: 255u8 };
+    let first = keep(wrap(light), Choice::Empty);
+    let second = keep(Choice::Empty, Choice::Here(Light { lit: false, blink: 0u8 }));
+    match &second {
+        Choice::Empty => match &first { Choice::Here(lamp) => if lamp.lit { 42 } else { 0 }, _ => 0 },
+        _ => 0,
+    }
+}

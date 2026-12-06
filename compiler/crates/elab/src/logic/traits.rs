@@ -2344,6 +2344,11 @@ impl Traits {
             match &shape.conversion {
                 ModelConversion::Identity => {}
                 ModelConversion::Declared(_, term) => refs(term, names, out),
+                ModelConversion::Enum(model) => {
+                    for field in model.variants.iter().flatten() {
+                        model_refs(field, names, out);
+                    }
+                }
                 ModelConversion::Record(record) => {
                     for field in &record.fields {
                         model_refs(field, names, out);

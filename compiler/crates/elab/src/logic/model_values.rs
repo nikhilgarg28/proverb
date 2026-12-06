@@ -13,6 +13,7 @@ pub(super) enum ModelConversion {
     Identity,
     Declared(Receiver, Term),
     Record(RecordModel),
+    Enum(EnumModel),
 }
 
 pub(super) struct RecordModel {
@@ -21,6 +22,22 @@ pub(super) struct RecordModel {
     pub(super) raw_types: Vec<Term>,
     pub(super) names: Vec<String>,
     pub(super) fields: Vec<ModelShape>,
+}
+
+pub(super) struct EnumModel {
+    pub(super) runtime_ty: proverb_core::Ty,
+    pub(super) shape: runtime_model::EnumShape,
+    pub(super) raw_types: Vec<Vec<Term>>,
+    pub(super) variants: Vec<Vec<ModelShape>>,
+}
+
+impl EnumModel {
+    pub(super) fn types(&self) -> Vec<Vec<Term>> {
+        self.variants
+            .iter()
+            .map(|fields| fields.iter().map(|field| field.ty.clone()).collect())
+            .collect()
+    }
 }
 
 impl RecordModel {
@@ -291,6 +308,46 @@ impl Context<'_> {
             .snapshot_receiver_type(receiver)
             .ok_or_else(unsupported_record)?;
         let program = &self.traits.model_program;
+        let is_enum = match receiver {
+            Receiver::Item(id) | Receiver::Applied(id, _) => self
+                .checked
+                .sigs
+                .adts
+                .get(id)
+                .is_some_and(|declaration| declaration.kind == proverb_types::AdtKind::Enum),
+            _ => false,
+        };
+        if is_enum {
+            let (shape, raw_types) = runtime_model::enum_model(program, &Default::default(), &ty)
+                .map_err(|_| unsupported_record())?;
+            let mut variants = Vec::with_capacity(raw_types.len());
+            for (variant, fields) in raw_types.iter().enumerate() {
+                let mut modeled = Vec::with_capacity(fields.len());
+                for (field, raw) in fields.iter().enumerate() {
+                    let receiver = self
+                        .payload_receiver(receiver, variant, field)
+                        .ok_or_else(unsupported_record)?;
+                    modeled.push(self.source_model_shape(&receiver, at, Some(raw))?);
+                }
+                variants.push(modeled);
+            }
+            let model = EnumModel {
+                runtime_ty: ty,
+                shape,
+                raw_types,
+                variants,
+            };
+            let payload = runtime_model::enum_payload_type(&model.types())
+                .map_err(|_| unsupported_record())?;
+            let (tail, _) =
+                runtime_model::marker(&model.shape.origin).map_err(|_| unsupported_record())?;
+            let ty =
+                runtime_model::product_type(&[payload], tail).map_err(|_| unsupported_record())?;
+            return Ok(ModelShape {
+                ty,
+                conversion: ModelConversion::Enum(model),
+            });
+        }
         let (shape, raw_types) = runtime_model::struct_model(program, &Default::default(), &ty)
             .map_err(|_| unsupported_record())?;
         // Preserve the record's nominal origin when changing its field types.
@@ -318,6 +375,34 @@ impl Context<'_> {
             ty,
             conversion: ModelConversion::Record(record),
         })
+    }
+
+    pub(super) fn source_enum_model(
+        &self,
+        receiver: &Receiver,
+        at: Node<'_>,
+        available: &[(Receiver, Term)],
+    ) -> Result<(runtime_model::EnumShape, Vec<Vec<Term>>)> {
+        if self.traits.has_declared_model(receiver)
+            || self.traits.model_bound(self, receiver).is_some()
+        {
+            return Err(unsupported(
+                at,
+                "a structural variant of an enum with a declared model",
+            ));
+        }
+        if self.structural_components_use_declared_models(receiver) {
+            if let ModelConversion::Enum(model) =
+                self.source_model_shape(receiver, at, None)?.conversion
+            {
+                let variants = model.types();
+                return Ok((model.shape, variants));
+            }
+            return Err(unsupported(at, "this declared enum model"));
+        }
+        self.traits
+            .enum_model(receiver, available)
+            .ok_or_else(|| unsupported(at, "this logical enum representation"))
     }
 
     pub(super) fn model_value_receiver(&self, expression: Node<'_>) -> Option<Receiver> {
