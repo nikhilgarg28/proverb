@@ -332,7 +332,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         if node.child(K::WhereClause).is_some() {
             return Err("unrepresented trait prerequisites".into());
         }
-        if unsupported_supertrait(self.reader.resolved, t).is_some() {
+        if unsupported_supertrait(self.reader.resolved, t, false).is_some() {
             return Err("unrepresented trait Self requirement".into());
         }
         self.generic_bounds(t.file, &t.generics)?;
@@ -905,18 +905,22 @@ pub(crate) enum RequirementFailure {
     Bound(usize),
 }
 
-/// A runtime trait header can carry ordinary, positive supertrait
-/// applications. Preserve an explicit diagnostic for other Self bounds.
+/// Check the supertraits represented in Core. A logical interface can
+/// require a logical carrier through its checked witness.
 pub fn unsupported_supertrait(
     resolved: &proverb_resolve::Resolved,
     tr: &crate::items::TraitSig,
+    logical_interface: bool,
 ) -> Option<proverb_syntax::Span> {
     let reader = Reader { resolved };
     let bounds = reader.tree(tr.file).node(tr.node).child(K::Bounds)?;
     bounds.children().filter(|node| node.kind() == K::Bound).find_map(|bound| {
         let path = bound.child(K::PathType);
         let target = path.and_then(last_segment).and_then(|n| reader.def(tr.file, n.index()));
-        let represented = matches!(target, Some(Def::Item(id)) if resolved.world.item(id).kind == ItemKind::Interface)
+        let supported = matches!(target, Some(Def::Item(id)) if resolved.world.item(id).kind == ItemKind::Interface)
+            || (logical_interface
+                && matches!(target, Some(Def::Builtin(i)) if proverb_resolve::names::BUILTIN[i as usize].0 == "Logical"));
+        let represented = supported
             && bound.child(K::Question).is_none() && bound.child(K::Bang).is_none()
             && path.is_some_and(|path| path.child(K::ValueArgs).is_none());
         (!represented).then(|| bound.span())
