@@ -1963,6 +1963,50 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
 }
 
 #[test]
+fn native_objects_observe_only_referenced_function_signatures() {
+    if !backends().contains(&"cranelift") {
+        return;
+    }
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname='objects'\n");
+    let main = |args: &str| {
+        w.write("src/main.prvb", format!(
+        "mod left; mod right; fn main() -> u32 {{ if left::value({args}) == 1u32 {{ right::other() }} else {{ 0u32 }} }}"
+    ))
+    };
+    main("");
+    w.write("src/right.prvb", "pub fn other() -> u32 { 7u32 }");
+    w.write(
+        "src/left.prvb",
+        "fn helper() -> u32 { 1u32 } pub fn value() -> u32 { helper() }",
+    );
+    let build = || {
+        let r = w.run(&[
+            "run",
+            "--backend",
+            "cranelift",
+            "--timings",
+            "--verify-incremental",
+        ]);
+        assert_eq!(r.status.code(), Some(7), "{}", text(&r));
+        r
+    };
+    assert_reuse(&build(), "native-object", 0, 3);
+    w.write(
+        "src/left.prvb",
+        "fn helper(x: u32) -> u32 { x } pub fn value() -> u32 { helper(1u32) }",
+    );
+    assert_reuse(&build(), "native-object", 2, 1);
+    main("1u32");
+    w.write(
+        "src/left.prvb",
+        "fn helper(x: u32) -> u32 { x } pub fn value(x: u32) -> u32 { helper(x) }",
+    );
+    assert_reuse(&build(), "native-object", 1, 2);
+}
+
+#[test]
 fn warm_signature_edits_recheck_callers_without_rechecking_unrelated_bodies() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

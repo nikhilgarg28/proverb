@@ -736,24 +736,35 @@ pub(crate) fn cranelift_objects(
             &program.types,
             &program.structs,
             &program.enums,
-            program.statics.iter().map(|s| s.ty).collect::<Vec<_>>(),
+            program
+                .statics
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (s.ty, prepared.emits_static(i)))
+                .collect::<Vec<_>>(),
         ),
     );
-    for f in &program.functions {
-        encode(
-            &mut context,
-            &(
-                &f.name,
-                &f.linkage,
-                f.result,
-                f.body.is_some(),
-                f.params
-                    .iter()
-                    .map(|p| (p.mode, f.locals[p.local.0].ty))
-                    .collect::<Vec<_>>(),
-            ),
-        );
-    }
+    let signatures: Vec<_> = program
+        .functions
+        .iter()
+        .map(|f| {
+            let mut hash = blake3::Hasher::new();
+            encode(
+                &mut hash,
+                &(
+                    &f.name,
+                    &f.linkage,
+                    f.result,
+                    f.body.is_some(),
+                    f.params
+                        .iter()
+                        .map(|p| (p.mode, f.locals[p.local.0].ty))
+                        .collect::<Vec<_>>(),
+                ),
+            );
+            hash.finalize()
+        })
+        .collect();
     encode(&mut context, &format!("{:?}", prepared.options().bindings));
     use rayon::prelude::*;
     let cache = loaded.cache.as_ref();
@@ -783,8 +794,19 @@ pub(crate) fn cranelift_objects(
         let entry = entry.filter(|e| functions.contains(&e.function()));
         let mut key = context.clone();
         encode(&mut key, &(module, module_id, entry.map(|e| e.function())));
+        for id in part.referenced_functions(program).difference(&functions) {
+            encode(&mut key, id);
+            key.update(signatures[*id].as_bytes());
+        }
         for &id in &functions {
-            encode(&mut key, &(id, &program.functions[id]));
+            encode(
+                &mut key,
+                &(
+                    id,
+                    &program.functions[id],
+                    program.functions[id].body.is_none() && prepared.called().contains(&id),
+                ),
+            );
         }
         if part.defines_statics {
             encode(&mut key, &statics);

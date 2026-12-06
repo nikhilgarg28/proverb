@@ -162,6 +162,22 @@ pub struct ObjectPart<'a> {
     pub defines_statics: bool,
 }
 
+impl ObjectPart<'_> {
+    /// The imported function declarations both object emission and its cache
+    /// key must observe, including functions whose addresses escape.
+    pub fn referenced_functions(&self, program: &Program) -> BTreeSet<usize> {
+        let mut referenced = BTreeSet::new();
+        for &id in self.functions {
+            proverb_codegen::references(&program.functions[id], |item| {
+                if let proverb_codegen::Reference::Function(callee) = item {
+                    referenced.insert(callee);
+                }
+            });
+        }
+        referenced
+    }
+}
+
 pub fn emit_part(
     prepared: &Prepared<'_>,
     native: &NativeOptions,
@@ -388,16 +404,9 @@ fn emit_impl(
     let mut jobs = Vec::new();
     let defines =
         |id| prepared.emits(id) && part.as_ref().is_none_or(|p| p.functions.contains(&id));
-    let mut referenced = BTreeSet::new();
-    if let Some(part) = &part {
-        for &id in part.functions {
-            proverb_codegen::references(&p.functions[id], |referenced_item| {
-                if let proverb_codegen::Reference::Function(callee) = referenced_item {
-                    referenced.insert(callee);
-                }
-            });
-        }
-    }
+    let referenced = part
+        .map(|part| part.referenced_functions(p))
+        .unwrap_or_default();
     for (id, f) in p.functions.iter().enumerate() {
         let defined = defines(id);
         if !defined && !referenced.contains(&id) {
