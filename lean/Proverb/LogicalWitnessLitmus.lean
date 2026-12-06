@@ -42,6 +42,10 @@ private def twoModelProgram : Program :=
     traits := [{name := "Pair",parameters := [{name := "Argument"}],logicalModels := ["Self","Argument"],logicalInterface := some family}]
     impls := [{name := "bool-nat-pair",application := {name := "Pair",receiver := .bool,types := [u32]},logicalWitness := some pair}]}
 
+private def associatedWitnessProgram : Program := {modelProgram with
+  traits := modelProgram.traits.map fun t => {t with associated := [{name := "Out"}]}
+  impls := modelProgram.impls.map fun d => {d with associated := [{name := "Out", value := .bool}]}}
+
 
 private def truth (receiver : Ty) : TraitApplication := {name := "Truth",receiver}
 private def wrapped (t : Ty) : Ty := .apply "Wrap" [t] []
@@ -145,6 +149,13 @@ private def genericWitnessTests : List Test := [
 ]
 
 def tests : List Test := genericWitnessTests ++ [
+  {name := "runtime associated types coexist with checked logical witnesses",rule := "core.check.generic-logic",accept := true,
+    prog := associatedWitnessProgram,run := some (.returned "42")},
+  {name := "a runtime associated definition cannot replace a logical witness",rule := "core.check.generic-logic",accept := false,
+    prog := {associatedWitnessProgram with impls := associatedWitnessProgram.impls.map fun d =>
+      {d with logicalWitness := some (reflexiveWitness (c "Nat") true)}}},
+  {name := "a logical witness cannot replace a required associated definition",rule := "core.ty.assoc",accept := false,
+    prog := {associatedWitnessProgram with impls := associatedWitnessProgram.impls.map fun d => {d with associated := []}}},
   {name := "a logical family retains both model arguments in order",rule := "core.check.generic-logic",accept := true,
     prog := twoModelProgram,run := some (.returned "42")},
   {name := "logical family model arguments cannot be swapped",rule := "core.check.instance",accept := false,
@@ -210,7 +221,17 @@ private def generatedFamily (seed : Nat) : Program × Bool := Id.run do
   return ({program with traits := [t],impls := [d]},mode == 0 || mode == 7)
 
 def generated (seed : Nat) : Program × Bool :=
-  if seed % 2 == 0 then generatedClosed (seed/2) else generatedFamily (seed/2)
+  if seed % 2 == 0 then generatedClosed (seed/2) else
+    let (p,ok) := generatedFamily (seed/2)
+    if seed / 32 % 2 == 0 then (p,ok) else
+      let t := p.traits[0]!
+      let d := p.impls[0]!
+      let output := if seed / 64 % 2 == 0 then Ty.bool else u32
+      let hasOutput := seed / 128 % 3 != 2
+      let p := {p with
+        traits := [{t with associated := [{name := "Out"}]}]
+        impls := [{d with associated := if hasOutput then [{name := "Out", value := output}] else []}]}
+      (p,ok && hasOutput)
 
 
 /-- Generic witnesses exercise declaration arity separately from instantiation.

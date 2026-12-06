@@ -2173,3 +2173,10 @@ fn generic_trait_models_follow_each_parameter_at_concrete_calls() {
         "../../elab/tests/parametric-implementation-model.prvb"
     ));
 }
+
+#[test]
+fn associated_runtime_outputs_and_proofs_use_the_selected_implementation() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/mixed-associated-witness.prvb"
+    ));
+}

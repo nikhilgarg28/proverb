@@ -655,10 +655,10 @@ impl Traits {
                 },
             );
             let interface = (|| -> Result<()> {
-                if !tr.generics.is_empty() || !tr.associated.is_empty() || !tr.bounds.is_empty() {
+                if !tr.generics.is_empty() || !tr.bounds.is_empty() {
                     return Err(unsupported(
                         decl,
-                        "a logical interface depending on trait parameters or associated types",
+                        "a logical interface with trait parameters or supertrait bounds",
                     ));
                 }
                 // Signature dependencies, rather than source order, determine
@@ -831,18 +831,17 @@ impl Traits {
                 ));
                 continue;
             }
-            if !imp.associated.is_empty()
-                || imp
-                    .generics
-                    .iter()
-                    .any(|g| g.kind != proverb_types::GenericKind::Type)
+            if imp
+                .generics
+                .iter()
+                .any(|g| g.kind != proverb_types::GenericKind::Type)
             {
                 let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
                 diags.push((
                     imp.file,
                     *unsupported(
                         decl,
-                        "a logical implementation with generic or associated requirements",
+                        "a logical implementation with logical index parameters",
                     ),
                 ));
                 continue;

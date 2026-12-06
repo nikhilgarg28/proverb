@@ -91,7 +91,7 @@ private partial def selectWitness (p : Program) (context : Generics.Scope)
   let d := selected.implementation
   let m := selected.substitution
   unless d.indices.isEmpty && d.equalities.isEmpty do
-    throw "indexed or associated logical implementation witnesses are not represented yet"
+    throw "logical implementation witnesses with indices or associated equalities are not represented yet"
   let some witness := d.logicalWitness | throw "implementation has no logical witness"
   let mut state := state
   let mut arguments : List WitnessRef := []
@@ -128,8 +128,8 @@ def check (env : Lean.Environment) (p : Program) : Except String Unit := do
     if !t.logicalModels.isEmpty && t.logicalInterface.isNone then
       throw "logical model binders require a declared interface"
     if let some interface := t.logicalInterface then
-      unless t.indices.isEmpty && t.bounds.isEmpty && t.associated.isEmpty do
-        throw "indexed or associated logical interface families are not represented yet"
+      unless t.indices.isEmpty && t.bounds.isEmpty && t.associated.all (·.indices.isEmpty) do
+        throw "logical interface families with indices or trait bounds are not represented yet"
       unless t.logicalModels.eraseDups.length == t.logicalModels.length &&
           t.logicalModels.all (fun n => n == "Self" || t.parameters.any (·.name == n)) do
         throw "logical interface model binders must name distinct declared parameters"
@@ -144,7 +144,7 @@ def check (env : Lean.Environment) (p : Program) : Except String Unit := do
     | none,some _ => throw "implementation has no declared logical interface"
     | some interface,some witness =>
       unless d.indices.isEmpty && d.equalities.isEmpty do
-        throw "indexed or associated logical implementation witnesses are not represented yet"
+        throw "logical implementation witnesses with indices or associated equalities are not represented yet"
       let binders ← scope p d.parameters d.bounds
       let result ← instantiatedUsing (fun ty => modelUsing binders.models ty p) t d.application interface
       let type := binders.domains.foldr ProofKernel.Term.pi result

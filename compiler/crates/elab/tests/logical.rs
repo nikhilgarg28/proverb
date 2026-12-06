@@ -2,6 +2,35 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn associated_runtime_outputs_keep_their_checked_logical_witness() {
+    let source = include_str!("mixed-associated-witness.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let mut invalid = core.program;
+    let implementation = invalid
+        .generics
+        .impls
+        .iter_mut()
+        .find(|d| {
+            d.associated
+                .iter()
+                .any(|a| a.name == "Out" && a.value == proverb_core::Ty::Bool)
+        })
+        .unwrap();
+    assert!(implementation.logical_witness.is_some());
+    implementation.logical_witness = Some(Term::Nat { value: "42".into() });
+    assert!(proverb_core::check_program(&invalid).is_err());
+
+    let (_, diagnostics) = elaborate(&source.replace("a.value === a.value", "a.value === 0"));
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("Self::valid(a)"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn source_resource_laws_are_checked_and_available_to_generic_code() {
     let source = include_str!("resource-laws.prvb");
     let (core, diagnostics) = elaborate(source);

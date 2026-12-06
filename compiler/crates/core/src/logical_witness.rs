@@ -1,7 +1,8 @@
 //! Logical trait evidence is checked even when the implementation is unused.
 //! Explicit model telescopes preserve receiver and ordinary argument identity.
 //! Generic witnesses quantify models and declared logical bounds before the interface.
-//! Associated/indexed families remain explicit representation gaps.
+//! Ordinary associated types are checked separately from the logical interface.
+//! Indexed families and associated equalities remain representation gaps.
 use crate::TypeParameter;
 use crate::generics::environment::{
     Environment, Evidence as SelectedEvidence, Scope as GenericScope,
@@ -233,7 +234,7 @@ pub(crate) fn selected(
                 return Err("this logical bound has no represented evidence path".into());
             };
             if !d.indices.is_empty() || !d.equalities.is_empty() {
-                return Err("indexed or associated logical implementation witnesses are not represented yet".into());
+                return Err("logical implementation witnesses with indices or associated equalities are not represented yet".into());
             }
             let witness = d
                 .logical_witness
@@ -339,7 +340,7 @@ pub(crate) fn selected(
 pub fn implementation_type(p: &Program, d: &crate::ImplDecl) -> Result<Term> {
     if !d.indices.is_empty() || !d.equalities.is_empty() {
         return Err(
-            "indexed or associated logical implementation witnesses are not represented yet".into(),
+            "logical implementation witnesses with indices or associated equalities are not represented yet".into(),
         );
     }
     let declaration = p
@@ -365,9 +366,12 @@ pub(crate) fn check(env: &mut CheckedLogicEnv, p: &Program) -> Result<()> {
             return Err("logical model binders require a declared interface".into());
         }
         if let Some(interface) = &t.logical_interface {
-            if !t.indices.is_empty() || !t.bounds.is_empty() || !t.associated.is_empty() {
+            if !t.indices.is_empty()
+                || !t.bounds.is_empty()
+                || t.associated.iter().any(|a| !a.indices.is_empty())
+            {
                 return Err(
-                    "indexed or associated logical interface families are not represented yet"
+                    "logical interface families with indices or trait bounds are not represented yet"
                         .into(),
                 );
             }

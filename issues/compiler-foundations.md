@@ -1246,3 +1246,13 @@ arguments still need their own update and bounds rules.
 A required proof for a specific borrowed field also checks against that
 field. Passing a different field of the same type rejects even when the
 caller has the proof for the intended field.
+
+A trait can now declare an ordinary associated runtime output alongside
+logical members that are independent of that output. Core checks the
+associated definition and logical witness separately. A generic wrapper
+forwards the selected payload implementation's proof and associated
+output at two different instantiations. A forged witness or omitted
+associated definition rejects. This does not represent an associated
+logical carrier such as `Model::M`, or a proof that refers to the model
+of an abstract associated runtime output. The selected declaration must
+determine the carrier of both `ModelOf` and its checked witness.
