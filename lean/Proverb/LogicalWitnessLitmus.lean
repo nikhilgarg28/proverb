@@ -10,6 +10,101 @@ private def interface : LTerm :=
 private def witness : LTerm :=
   [c "True", .lam (c "True") (c "True"), c "True.intro", c "True.intro"].foldl app (.constant "PSigma.mk" [0,0])
 private def main : FnDecl := {name := "main",ret := u32,body := some (.ret (.nat 42) [])}
+private def snapshotProgram (receiver : Ty) (width : Nat) (signed : Bool) (unbounded : Bool := false) : Program :=
+  let carrier := RuntimeModel.integerSnapshot width signed
+  let snapshot := [carrier.1,carrier.2].foldl app (.constant "PSigma" [1,0])
+  let family : LTerm := .lam (.sort 1) (.lam (.sort 1) (.pi (.bound 0) (.bound 2)))
+  let convert := if unbounded then .lam carrier.1 (.bound 0) else
+    .lam snapshot ([carrier.1,carrier.2,.bound 0].foldl app (.constant "PSigma.fst" [1,0]))
+  { traits := [{name := "SnapshotBridge",logicalModels := ["Self"],logicalSelfSnapshot := true,logicalInterface := some family}]
+    impls := [{name := "bridge",application := {name := "SnapshotBridge",receiver},logicalWitness := some convert}]
+    fns := [main] }
+
+private def aggregateSnapshot (receiver : Ty) (snapshot : LTerm) : Program :=
+  let family : LTerm := .lam (.sort 1) (.pi (.bound 0) (.bound 1))
+  {traits := [{name := "Image",logicalSelfSnapshot := true,logicalInterface := some family}]
+   impls := [{name := "image",application := {name := "Image",receiver},logicalWitness := some (.lam snapshot (.bound 0))}]
+   fns := [main]}
+
+private def unsignedSnapshot (width : Nat) : LTerm :=
+  let (domain,range) := RuntimeModel.integerSnapshot width false
+  [domain,range].foldl app (.constant "PSigma" [1,0])
+
+private def recordSnapshot (actualWidth writtenWidth : Nat) : Program :=
+  let leaf := RuntimeModel.productType [unsignedSnapshot writtenWidth] (RuntimeModel.marker {name := "Leaf"}).1
+  let record := RuntimeModel.productType [leaf,c "Bool"] (RuntimeModel.marker {name := "Record"}).1
+  {aggregateSnapshot (.named "Record") record with
+    structs := [{name := "Leaf",fields := [("value",.int actualWidth)]},
+                {name := "Record",fields := [("leaf",.named "Leaf"),("flag",.bool)]}]}
+
+private def enumSnapshot (wrongTag : Bool := false) : Program :=
+  let payloads := if wrongTag then [[unsignedSnapshot 8],[]] else [[],[unsignedSnapshot 8]]
+  let snapshot := RuntimeModel.productType [EnumModel.payloadType payloads] (RuntimeModel.marker {name := "Choice"}).1
+  {aggregateSnapshot (.named "Choice") snapshot with
+    enums := [{name := "Choice",variants := [("Empty",[]),("Full",[.int 8])]}]}
+
+private def enumSnapshotObserver (wrongWidth : Bool) : Except String Program := do
+  let name := "Reading"
+  let receiver := Ty.named name
+  let p : Program := {enums := [{name,variants := [("Value",[.int 8])]}],fns := [main]}
+  let (shape,variants) ← RuntimeModel.enumSnapshot p receiver
+  let [fields] := variants | throw "expected one variant"
+  let unit : LTerm := .constant "PUnit" [1]
+  let payloadType := EnumModel.payloadType variants
+  let tail := (RuntimeModel.marker shape.origin).1
+  let snapshot := RuntimeModel.productType [payloadType] tail
+  let payload ← RuntimeModel.project [payloadType] tail (.bound 0) 0
+  let first := RuntimeModel.productType fields unit
+  let family := EnumModel.family first EnumModel.empty
+  let output := unsignedSnapshot (if wrongWidth then 16 else 8)
+  let motive : LTerm := .lam (c "Bool") (.pi (app family (.bound 0)) output)
+  let field ← RuntimeModel.project fields unit (.bound 0) 0
+  let impossible := [c "False",.lam (c "False") unit,.bound 0].foldl app (.constant "PSigma.fst" [0,1])
+  let impossibleBranch : LTerm := .lam EnumModel.empty
+    ([output,impossible].foldl app (.constant "False.elim" [1]))
+  let project (fn : String) := [c "Bool",family,payload].foldl app (.constant fn [1,1])
+  let body := [motive,.lam first field,impossibleBranch,project "PSigma.fst",project "PSigma.snd"].foldl
+    app (.constant "Bool.rec" [1])
+  let interface : LTerm := .lam (.sort 1) (.pi (.bound 0) output)
+  let trait : TraitDecl := {name := "Observe",logicalSelfSnapshot := true,logicalInterface := some interface}
+  let impl : ImplDecl := {
+    name := "observe"
+    application := {name := "Observe",receiver}
+    logicalWitness := some (.lam snapshot body)}
+  return {p with traits := [trait],impls := [impl]}
+
+private def capturedEnumSnapshot (changedTag : Bool) : Except String Program := do
+  let name := "Packet"
+  let receiver := Ty.named name
+  let p : Program := {
+    enums := [{name,variants := [("Data",[.int 8]),("Control",[.int 8])]}]
+    fns := [main]}
+  let (shape,variants) ← RuntimeModel.enumSnapshot p receiver
+  let (domain,range) := RuntimeModel.integerSnapshot 8 false
+  let byte : LTerm := .nat "255"
+  let bounded := [domain,range,byte,app (c "Nat.le.refl") byte].foldl app (.constant "PSigma.mk" [1,0])
+  let payloadType := EnumModel.payloadType variants
+  let (marker,tail) := RuntimeModel.marker shape.origin
+  let snapshot := RuntimeModel.productType [payloadType] marker
+  let packet (tag : Nat) : Except String LTerm := do
+    let payload ← EnumModel.payloadValue variants tag [bounded]
+    RuntimeModel.productValue [payloadType] marker [payload] tail
+  let data ← packet 0
+  let selected ← packet (if changedTag then 1 else 0)
+  let result := [snapshot,data,selected].foldl app (.constant "Eq" [1])
+  let equality := [snapshot,data].foldl app (.constant "Eq.refl" [1])
+  let unit : LTerm := .constant "PUnit" [1]
+  let family : LTerm := .lam unit result
+  let interface := [unit,family].foldl app (.constant "PSigma" [1,0])
+  let witness := [unit,family,.constant "PUnit.unit" [1],equality].foldl app (.constant "PSigma.mk" [1,0])
+  return {p with
+    traits := [{name := "Capture",logicalSelfSnapshot := true,logicalInterface := some (.lam (.sort 1) interface)}]
+    impls := [{name := "captured-data",application := {name := "Capture",receiver},logicalWitness := some witness}]}
+
+private def phantomSnapshot (writtenWidth : Nat) : Program :=
+  let snapshot := (RuntimeModel.marker {name := "Packet",arguments := [unsignedSnapshot writtenWidth]}).1
+  {aggregateSnapshot (.apply "Packet" [.int 8] []) snapshot with
+    genericStructs := [{parameters := [{name := "T"}],definition := {name := "Packet",fields := []}}]}
 private def program : Program := {
   traits := [{name := "Truth",logicalInterface := some interface}]
   impls := [{name := "truth-u32",application := {name := "Truth",receiver := u32},logicalWitness := some witness}]
@@ -41,6 +136,50 @@ private def twoModelProgram : Program :=
   {program with
     traits := [{name := "Pair",parameters := [{name := "Argument"}],logicalModels := ["Self","Argument"],logicalInterface := some family}]
     impls := [{name := "bool-nat-pair",application := {name := "Pair",receiver := .bool,types := [u32]},logicalWitness := some pair}]}
+
+private def associatedWitnessProgram : Program := {modelProgram with
+  traits := modelProgram.traits.map fun t => {t with associated := [{name := "Out"}]}
+  impls := modelProgram.impls.map fun d => {d with associated := [{name := "Out", value := .bool}]}}
+
+/-- The supplied term names the input type under the output-type binder. -/
+private def modelArrow (input : LTerm) : LTerm := .lam (.sort 1) (.pi input (.bound 1))
+private def carrierInterface : LTerm :=
+  .lam (.sort 1) ([.sort 1,modelArrow (.bound 1)].foldl app (.constant "PSigma" [2,1]))
+private def carrierWitness (output : LTerm) (convert : LTerm) : LTerm :=
+  [.sort 1,modelArrow (c "Nat"),output,.lam (c "Nat") convert].foldl app (.constant "PSigma.mk" [2,1])
+private def component (project : String) (model : Nat) (witness : LTerm) : LTerm :=
+  [.sort 1,modelArrow (.bound (model + 1)),witness].foldl app (.constant project [2,1])
+private def carrier (model : Nat) (witness : LTerm) : LTerm := component "PSigma.fst" model witness
+private def converted (model : Nat) (witness arg : LTerm) : LTerm := app (component "PSigma.snd" model witness) arg
+private def carrierCondition : LTerm :=
+  let w : LTerm := .bound 2
+  .lam (.sort 1) (.lam (app carrierInterface (.bound 0))
+    (.lam (.bound 1) (.lam (.bound 2) ([carrier 3 w,converted 3 w (.bound 1),converted 3 w (.bound 0)].foldl app (.constant "Eq" [1])))))
+private def carrierProof (wrong : Bool) : LTerm :=
+  let w : LTerm := .bound 1
+  let result := converted 2 w (.bound 0)
+  let ty := if wrong then .bound 2 else carrier 2 w
+  .lam (.sort 1) (.lam (app carrierInterface (.bound 0))
+    (.lam (.bound 1) ([ty,result].foldl app (.constant "Eq.refl" [1]))))
+private def modeling (receiver : Ty) : TraitApplication := {name := "Model",receiver}
+private def modelClient (wrong : Bool) : GenericFnDecl := {
+  parameters := [{name := "T"}]
+  bounds := [modeling (.param "T")]
+  definition := {
+    name := "keep",params := [{name := "x",mode := .val,ty := .param "T"}],ret := .param "T"
+    typedPostcondition := some {
+      models := [.param "T"],evidence := [modeling (.param "T")],condition := carrierCondition,proof := carrierProof wrong}
+    body := some (.ret (mv "x") []) } }
+private def carrierProgram (wrong : Bool := false) : Program := {
+  traits := [{name := "Model",logicalModels := ["Self"],logicalInterface := some carrierInterface}]
+  impls := [
+    {name := "model-u32",application := modeling u32,logicalWitness := some (carrierWitness (c "Bool") (c "Bool.true"))},
+    {name := "model-u64",application := modeling (.int 64),logicalWitness := some (carrierWitness (c "Nat") (.bound 0))}]
+  genericFns := [modelClient wrong]
+  fns := [{main with body := some (blk [
+    letv "n" (.int 64) (.instance (.function "keep" [.int 64] []) [.val (.integer 64 false 42)] [] []),
+    letv "r" u32 (.instance (.function "keep" [u32] []) [.val (.nat 42)] [] []),
+    .ret (mv "r") []])}] }
 
 
 private def truth (receiver : Ty) : TraitApplication := {name := "Truth",receiver}
@@ -145,6 +284,53 @@ private def genericWitnessTests : List Test := [
 ]
 
 def tests : List Test := genericWitnessTests ++ [
+  {name := "a record snapshot witness preserves nested field ranges",rule := "core.check.generic-logic",accept := true,
+    prog := recordSnapshot 8 8,run := some (.returned "42")},
+  {name := "a record snapshot cannot substitute a wider nested field",rule := "core.check.generic-logic",accept := false,
+    prog := recordSnapshot 8 16},
+  {name := "an enum snapshot witness preserves its ordered tags and payloads",rule := "core.check.generic-logic",accept := true,
+    prog := enumSnapshot,run := some (.returned "42")},
+  {name := "an enum snapshot cannot move a payload to another tag",rule := "core.check.generic-logic",accept := false,
+    prog := enumSnapshot true},
+  {name := "an enum snapshot match reads a bounded payload",rule := "core.check.generic-logic",accept := true,
+    prog := (enumSnapshotObserver false).toOption.get!,run := some (.returned "42")},
+  {name := "an enum snapshot match cannot widen a bounded payload",rule := "core.check.generic-logic",accept := false,
+    prog := (enumSnapshotObserver true).toOption.get!},
+  {name := "a converted enum snapshot retains the constructor tag",rule := "core.check.generic-logic",accept := true,
+    prog := (capturedEnumSnapshot false).toOption.get!,run := some (.returned "42")},
+  {name := "a converted enum snapshot cannot exchange tags with identical payloads",rule := "core.check.generic-logic",accept := false,
+    prog := (capturedEnumSnapshot true).toOption.get!},
+  {name := "an applied snapshot witness retains unused type arguments",rule := "core.check.generic-logic",accept := true,
+    prog := phantomSnapshot 8,run := some (.returned "42")},
+  {name := "a snapshot cannot use an unrelated phantom argument",rule := "core.check.generic-logic",accept := false,
+    prog := phantomSnapshot 16},
+  {name := "a snapshot witness uses the signed range of its receiver",rule := "core.check.generic-logic",accept := true,
+    prog := snapshotProgram (.sint 8) 8 true,run := some (.returned "42")},
+  {name := "a snapshot witness uses the width of its receiver",rule := "core.check.generic-logic",accept := false,
+    prog := snapshotProgram u32 64 false},
+  {name := "a snapshot witness uses the signedness of its receiver",rule := "core.check.generic-logic",accept := false,
+    prog := snapshotProgram (.sint 32) 32 false},
+  {name := "a model cannot substitute for a bounded receiver snapshot",rule := "core.check.generic-logic",accept := false,
+    prog := snapshotProgram u32 32 false true},
+  {name := "a receiver snapshot binder requires a logical interface",rule := "core.check.generic-logic",accept := false,
+    prog := {traits := [{name := "SnapshotBridge",logicalSelfSnapshot := true}],fns := [main]}},
+  {name := "logical witnesses carry the type of their converted values",rule := "core.check.generic-logic",accept := true,
+    prog := carrierProgram,run := some (.returned "42")},
+  {name := "a logical witness method must produce its chosen carrier",rule := "core.check.generic-logic",accept := false,
+    prog := {carrierProgram with genericFns := [],fns := [main],impls := carrierProgram.impls.map fun d => if d.name == "model-u32" then
+      {d with logicalWitness := some (carrierWitness (c "Bool") (.bound 0))} else d}},
+  {name := "an abstract logical carrier cannot be replaced by the input model",rule := "core.check.generic-logic",accept := false,
+    prog := carrierProgram true},
+  {name := "a type-valued witness family still takes a model type",rule := "core.check.generic-logic",accept := false,
+    prog := {carrierProgram with impls := [],genericFns := [],fns := [main],traits := carrierProgram.traits.map fun t =>
+      {t with logicalInterface := some (.lam (c "Nat") ([.sort 1,modelArrow (c "Nat")].foldl app (.constant "PSigma" [2,1])))}}},
+  {name := "runtime associated types coexist with checked logical witnesses",rule := "core.check.generic-logic",accept := true,
+    prog := associatedWitnessProgram,run := some (.returned "42")},
+  {name := "a runtime associated definition cannot replace a logical witness",rule := "core.check.generic-logic",accept := false,
+    prog := {associatedWitnessProgram with impls := associatedWitnessProgram.impls.map fun d =>
+      {d with logicalWitness := some (reflexiveWitness (c "Nat") true)}}},
+  {name := "a logical witness cannot replace a required associated definition",rule := "core.ty.assoc",accept := false,
+    prog := {associatedWitnessProgram with impls := associatedWitnessProgram.impls.map fun d => {d with associated := []}}},
   {name := "a logical family retains both model arguments in order",rule := "core.check.generic-logic",accept := true,
     prog := twoModelProgram,run := some (.returned "42")},
   {name := "logical family model arguments cannot be swapped",rule := "core.check.instance",accept := false,
@@ -210,7 +396,39 @@ private def generatedFamily (seed : Nat) : Program × Bool := Id.run do
   return ({program with traits := [t],impls := [d]},mode == 0 || mode == 7)
 
 def generated (seed : Nat) : Program × Bool :=
-  if seed % 2 == 0 then generatedClosed (seed/2) else generatedFamily (seed/2)
+  if seed / 32 % 8 == 6 then
+    let width := [8,16,32,64,128][seed / 4 % 5]!
+    let wrong := seed % 2 == 0
+    (recordSnapshot width (if wrong then (if width == 8 then 16 else 8) else width),!wrong)
+  else if seed / 32 % 8 == 5 then
+    let width := [8,16,32,64,128][seed / 4 % 5]!
+    let signed := seed / 4 % 2 == 0
+    let mode := seed % 4
+    let receiver := if signed then Ty.sint width else Ty.int width
+    (snapshotProgram receiver (if mode == 1 then (if width == 8 then 16 else 8) else width)
+      (if mode == 2 then !signed else signed) (mode == 3), mode == 0)
+  else if seed / 32 % 4 == 3 then
+    let mode := seed % 4
+    let p := carrierProgram (mode == 3)
+    let isBoolean := seed / 4 % 2 == 0
+    let output := c (if isBoolean then "Bool" else "Nat")
+    let converted := if mode == 2 then
+      if isBoolean then .nat (toString seed) else c "Bool.true"
+      else if isBoolean then c "Bool.false" else .nat (toString seed)
+    let impls := p.impls.map fun d => if d.name == "model-u32" then
+      {d with logicalWitness := some (carrierWitness output converted)} else d
+    ({p with impls},mode < 2)
+  else if seed % 2 == 0 then generatedClosed (seed/2) else
+    let (p,ok) := generatedFamily (seed/2)
+    if seed / 32 % 2 == 0 then (p,ok) else
+      let t := p.traits[0]!
+      let d := p.impls[0]!
+      let output := if seed / 64 % 2 == 0 then Ty.bool else u32
+      let hasOutput := seed / 128 % 3 != 2
+      let p := {p with
+        traits := [{t with associated := [{name := "Out"}]}]
+        impls := [{d with associated := if hasOutput then [{name := "Out", value := output}] else []}]}
+      (p,ok && hasOutput)
 
 
 /-- Generic witnesses exercise declaration arity separately from instantiation.

@@ -20,7 +20,12 @@ type Models = HashMap<String, Term>;
 enum LocalOrigin {
     Binding,
     SharedHold,
+    Accessor(Box<calls::PendingRelease>),
     Exclusive(std::sync::Arc<str>),
+    EnumPayload {
+        parent: std::sync::Arc<str>,
+        variant: std::sync::Arc<str>,
+    },
 }
 
 impl LocalOrigin {
@@ -257,7 +262,10 @@ fn shifted(locals: &Locals) -> Result<Locals> {
             Ok((
                 n.clone(),
                 Local {
-                    origin: local.origin.clone(),
+                    origin: match &local.origin {
+                        LocalOrigin::Accessor(r) => LocalOrigin::Accessor(Box::new(r.shifted()?)),
+                        other => other.clone(),
+                    },
                     ty: local.ty.clone(),
                     value: local.value.as_ref().map(|t| shift(t, 0)).transpose()?,
                 },
@@ -362,6 +370,44 @@ impl Derivation<'_> {
             predicate = app(predicate, final_value);
         }
         Ok(app(predicate, self.value(locals, operand)?))
+    }
+
+    fn place_goal(&self, locals: &Locals, inputs: &[Term], place: &Place) -> Result<Term> {
+        let operand = Operand::Copy(place.clone());
+        if let Place::Loc(name) = place
+            && let Some(Local {
+                origin: LocalOrigin::EnumPayload { parent, variant },
+                ty,
+                ..
+            }) = locals.get(name)
+        {
+            let mut borrowed = self.function_params.iter().filter(|p| p.mode != Mode::Val);
+            let (Some(formal), None) = (borrowed.next(), borrowed.next()) else {
+                return Err("typed exclusive return requires one mutable parent".into());
+            };
+            if formal.name != parent.as_ref() || formal.mode != Mode::Mut {
+                return Err("typed exclusive return: unexpected parent".into());
+            }
+            let program = self
+                .declarations
+                .program
+                .ok_or("typed exclusive return: missing declarations")?;
+            let final_value = Term::Bound { index: 0 };
+            let restored = crate::runtime_model::variant_value(
+                program,
+                &shift_models(&self.models)?,
+                &formal.ty,
+                variant,
+                std::slice::from_ref(&final_value),
+            )?;
+            let predicate = inputs.iter().cloned().fold(self.post.clone(), app);
+            let at_yield = self.value(locals, &operand)?;
+            let goal = [restored, shift(&at_yield, 0)?, final_value]
+                .into_iter()
+                .fold(shift(&predicate, 0)?, app);
+            return Ok(pi(self.declarations.model(&self.models, ty)?, goal));
+        }
+        self.return_goal(locals, inputs, &operand)
     }
 
     fn value(&self, locals: &Locals, operand: &Operand) -> Result<Term> {
@@ -542,6 +588,42 @@ impl Derivation<'_> {
             declarations: self.declarations,
         })
     }
+    fn release(&self, locals: &mut Locals, name: &str) -> Result<()> {
+        let alias = locals
+            .remove(name)
+            .ok_or("typed release requires an active hold")?;
+        match alias.origin {
+            LocalOrigin::Binding | LocalOrigin::Accessor(_) => {
+                return Err("typed release requires an active hold".into());
+            }
+            LocalOrigin::SharedHold => {}
+            LocalOrigin::EnumPayload { parent, variant } => {
+                let field = alias.value.ok_or("typed release: unavailable enum field")?;
+                let parent = locals
+                    .get_mut(parent.as_ref())
+                    .ok_or("typed release: missing enum parent")?;
+                let program = self
+                    .declarations
+                    .program
+                    .ok_or("typed release: missing enum declarations")?;
+                parent.value = Some(crate::runtime_model::variant_value(
+                    program,
+                    &self.models,
+                    &parent.ty,
+                    &variant,
+                    &[field],
+                )?);
+            }
+            LocalOrigin::Exclusive(parent) => {
+                let value = alias.value.ok_or("typed release: unavailable held value")?;
+                locals
+                    .get_mut(parent.as_ref())
+                    .ok_or("typed release: missing parent")?
+                    .value = Some(value);
+            }
+        }
+        Ok(())
+    }
     fn body<const TRACE: bool>(
         &self,
         locals: &mut Locals,
@@ -559,271 +641,325 @@ impl Derivation<'_> {
         mut trace: Option<&mut plan::Trace>,
         mut edit: Option<Box<record_edit::OpenRecord>>,
     ) -> Result<Term> {
-        let Some((statement, rest)) = code.split_first() else {
-            return Err("typed postcondition: the body does not return a value".into());
-        };
-        if TRACE {
-            trace.as_mut().expect("trace enabled").point(
-                locals,
+        // Only proof binders and branches need to keep a continuation on the
+        // Rust stack. Walk ordinary statements and lexical blocks in place.
+        let mut pending = std::borrow::Cow::Borrowed(code);
+        let mut position = 0;
+        loop {
+            let Some((statement, rest)) = pending[position..].split_first() else {
+                return Err("typed postcondition: the body does not return a value".into());
+            };
+            position += 1;
+            edit = edit.filter(|record| record.continues(statement));
+            if TRACE {
+                trace.as_mut().expect("trace enabled").point(
+                    locals,
+                    statement,
+                    &self.models,
+                    &self.evidence,
+                    inputs,
+                    edit.as_ref().map(|r| r.parent.as_str()),
+                )?;
+            }
+            let boolean_case = edit.is_some()
+                && matches!(statement, Stmt::CaseE(test, _) if self.operand_type(locals, test) == Ok(Ty::Bool));
+            if !matches!(
                 statement,
-                &self.models,
-                &self.evidence,
-                inputs,
-                edit.as_ref().map(|r| r.parent.as_str()),
-            )?;
-        }
-        let boolean_case = edit.is_some()
-            && matches!(statement, Stmt::CaseE(test, _) if self.operand_type(locals, test) == Ok(Ty::Bool));
-        if !matches!(
-            statement,
-            Stmt::Block(_) | Stmt::Ite(..) | Stmt::Assign(Place::Loc(_), crate::RVal::Prim(..))
-        ) && !boolean_case
-        {
-            if let Some(record) = edit {
-                let next = record.step(self, locals, statement)?;
-                return self.body_with_edit::<TRACE>(locals, inputs, rest, trace, next);
-            }
-            if let Stmt::Unpack(name) = statement {
-                let record = record_edit::OpenRecord::begin(self, locals, name)?;
-                return self.body_with_edit::<TRACE>(locals, inputs, rest, trace, Some(record));
-            }
-        }
-        match statement {
-            Stmt::Skip => {}
-            Stmt::Block(statements) => {
-                if TRACE {
-                    trace
-                        .as_mut()
-                        .expect("trace enabled")
-                        .block(statements.len())?;
+                Stmt::Block(_) | Stmt::Ite(..) | Stmt::Assign(Place::Loc(_), crate::RVal::Prim(..))
+            ) && !boolean_case
+            {
+                if let Some(record) = edit.take() {
+                    edit = record.step(self, locals, statement)?;
+                    continue;
                 }
-                let mut code = statements.iter().collect::<Vec<_>>();
-                code.extend_from_slice(rest);
-                return self.body_with_edit::<TRACE>(locals, inputs, &code, trace, edit);
-            }
-            Stmt::Var(name, ty) => {
-                self.declarations.model(&self.models, ty)?;
-                if locals.contains_key(name) {
-                    return Err(format!("typed postcondition: duplicate local {name}"));
-                }
-                locals.insert(
-                    name.clone(),
-                    Local {
-                        origin: LocalOrigin::Binding,
-                        ty: ty.clone(),
-                        value: None,
-                    },
-                );
-            }
-            Stmt::Assign(Place::Loc(name), crate::RVal::Use(operand)) => {
-                if !locals.contains_key(name) {
-                    return Err(format!("typed postcondition: undeclared local {name}"));
-                }
-                let value = self.value(locals, operand)?;
-                locals.get_mut(name).unwrap().value = Some(value);
-            }
-            Stmt::Assign(Place::Loc(name), crate::RVal::Construct(ty, fields)) => {
-                if !locals.contains_key(name) {
-                    return Err("typed postcondition: undeclared constructor destination".into());
-                }
-                let value = self.construct(locals, ty, fields)?;
-                locals.get_mut(name).unwrap().value = Some(value);
-            }
-            Stmt::Assign(Place::Loc(name), crate::RVal::Struct(ty, fields)) => {
-                if !locals.contains_key(name) {
-                    return Err("typed postcondition: undeclared constructor destination".into());
-                }
-                let value = self.construct(locals, &Ty::Named(ty.clone()), fields)?;
-                locals.get_mut(name).unwrap().value = Some(value);
-            }
-            Stmt::Assign(Place::Loc(name), crate::RVal::Variant(ty, tag, arguments)) => {
-                if !locals.contains_key(name) {
-                    return Err("typed postcondition: undeclared enum destination".into());
-                }
-                let value = self.variant(locals, ty, tag, arguments)?;
-                locals.get_mut(name).unwrap().value = Some(value);
-            }
-            Stmt::Assign(Place::Loc(name), crate::RVal::Enum(ty, tag, arguments)) => {
-                if !locals.contains_key(name) {
-                    return Err("typed postcondition: undeclared enum destination".into());
-                }
-                let value = self.variant(locals, &Ty::Named(ty.clone()), tag, arguments)?;
-                locals.get_mut(name).unwrap().value = Some(value);
-            }
-            Stmt::Assign(Place::Loc(name), crate::RVal::Prim(op, left, right)) => {
-                if locals.get(name).is_none_or(|local| local.ty != Ty::Bool) {
-                    return Err("typed postcondition: comparison destination must be bool".into());
-                }
-                if edit.as_ref().is_some_and(|r| !r.writable_local(name)) {
-                    return Err("comparison destination is unavailable in an open edit".into());
-                }
-                let ty = self.operand_type(locals, left)?;
-                if ty != self.operand_type(locals, right)? {
-                    return Err("typed postcondition: comparison operand types differ".into());
-                }
-                let facts = comparison_facts(
-                    op,
-                    &ty,
-                    shift(&self.observed_value(locals, left, edit.as_deref_mut())?, 0)?,
-                    shift(&self.observed_value(locals, right, edit.as_deref_mut())?, 0)?,
-                    Term::Bound { index: 0 },
-                )?;
-                let mut next = shifted(locals)?;
-                next.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
-                let inputs = inputs
-                    .iter()
-                    .map(|t| shift(&shift(t, 0)?, 0))
-                    .collect::<Result<Vec<_>>>()?;
-                if TRACE {
-                    let trace = trace.as_mut().expect("trace enabled");
-                    trace.intro(c("Bool"), control::Origin::ComparisonResult(name.clone()));
-                    trace.intro(facts.clone(), control::Origin::ComparisonFacts);
-                }
-                let goal = self.shifted()?.shifted()?.body_with_edit::<TRACE>(
-                    &mut shifted(&next)?,
-                    &inputs,
-                    rest,
-                    trace,
-                    edit.as_ref().map(|r| r.under_binders(2)).transpose()?,
-                )?;
-                return Ok(pi(c("Bool"), pi(facts, goal)));
-            }
-            Stmt::Assign(Place::Loc(name), call) => {
-                return self.check_call::<TRACE>(locals, inputs, name, call, rest, trace);
-            }
-            Stmt::Drop(Place::Loc(name)) => {
-                locals
-                    .get_mut(name)
-                    .ok_or("typed postcondition: undeclared disposed local")?
-                    .value = None;
-            }
-            Stmt::Hold(alias, crate::Mode::Shr, field @ Place::Field(..)) => {
-                let projection = Operand::Copy(field.clone());
-                let view = Local {
-                    origin: LocalOrigin::SharedHold,
-                    ty: self.operand_type(locals, &projection)?,
-                    value: Some(self.value(locals, &projection)?),
-                };
-                if locals.insert(alias.clone(), view).is_some() {
-                    return Err("typed hold shadows an existing place".into());
+                if let Stmt::Unpack(name) | Stmt::Destruct(name) = statement {
+                    let record = record_edit::OpenRecord::begin(
+                        self,
+                        locals,
+                        name,
+                        matches!(statement, Stmt::Destruct(_)),
+                    )?;
+                    edit = Some(record);
+                    continue;
                 }
             }
-            Stmt::Hold(alias, mode @ (crate::Mode::Mut | crate::Mode::Shr), Place::Loc(parent)) => {
-                if locals.contains_key(alias) {
-                    return Err("typed hold shadows an existing place".into());
-                }
-                let source = locals.get_mut(parent).ok_or("typed hold: unknown parent")?;
-                let (origin, value) = if *mode == crate::Mode::Mut {
-                    (
-                        LocalOrigin::Exclusive(parent.as_str().into()),
-                        source.value.take(),
-                    )
-                } else {
-                    (LocalOrigin::SharedHold, source.value.clone())
-                };
-                let held = Local {
-                    origin,
-                    ty: source.ty.clone(),
-                    value: Some(value.ok_or("typed hold: unavailable parent")?),
-                };
-                locals.insert(alias.clone(), held);
-            }
-            Stmt::Release(name) => {
-                let alias = locals
-                    .remove(name)
-                    .ok_or("typed release requires an active hold")?;
-                match alias.origin {
-                    LocalOrigin::Binding => {
-                        return Err("typed release requires an active hold".into());
+            match statement {
+                Stmt::Skip => {}
+                Stmt::Block(statements) => {
+                    if TRACE {
+                        trace
+                            .as_mut()
+                            .expect("trace enabled")
+                            .block(statements.len())?;
                     }
-                    LocalOrigin::SharedHold => {}
-                    LocalOrigin::Exclusive(parent) => {
-                        let value = alias.value.ok_or("typed release: unavailable held value")?;
-                        locals
-                            .get_mut(parent.as_ref())
-                            .ok_or("typed release: missing parent")?
-                            .value = Some(value);
+                    let mut code = statements.iter().collect::<Vec<_>>();
+                    code.extend_from_slice(rest);
+                    pending = std::borrow::Cow::Owned(code);
+                    position = 0;
+                    continue;
+                }
+                Stmt::Var(name, ty) => {
+                    self.declarations.model(&self.models, ty)?;
+                    if locals.contains_key(name) {
+                        return Err(format!("typed postcondition: duplicate local {name}"));
+                    }
+                    locals.insert(
+                        name.clone(),
+                        Local {
+                            origin: LocalOrigin::Binding,
+                            ty: ty.clone(),
+                            value: None,
+                        },
+                    );
+                }
+                Stmt::Assign(Place::Loc(name), crate::RVal::Use(operand)) => {
+                    if !locals.contains_key(name) {
+                        return Err(format!("typed postcondition: undeclared local {name}"));
+                    }
+                    let value = self.value(locals, operand)?;
+                    locals.get_mut(name).unwrap().value = Some(value);
+                }
+                Stmt::Assign(Place::Loc(name), crate::RVal::Construct(ty, fields)) => {
+                    if !locals.contains_key(name) {
+                        return Err(
+                            "typed postcondition: undeclared constructor destination".into()
+                        );
+                    }
+                    let value = self.construct(locals, ty, fields)?;
+                    locals.get_mut(name).unwrap().value = Some(value);
+                }
+                Stmt::Assign(Place::Loc(name), crate::RVal::Struct(ty, fields)) => {
+                    if !locals.contains_key(name) {
+                        return Err(
+                            "typed postcondition: undeclared constructor destination".into()
+                        );
+                    }
+                    let value = self.construct(locals, &Ty::Named(ty.clone()), fields)?;
+                    locals.get_mut(name).unwrap().value = Some(value);
+                }
+                Stmt::Assign(Place::Loc(name), crate::RVal::Variant(ty, tag, arguments)) => {
+                    if !locals.contains_key(name) {
+                        return Err("typed postcondition: undeclared enum destination".into());
+                    }
+                    let value = self.variant(locals, ty, tag, arguments)?;
+                    locals.get_mut(name).unwrap().value = Some(value);
+                }
+                Stmt::Assign(Place::Loc(name), crate::RVal::Enum(ty, tag, arguments)) => {
+                    if !locals.contains_key(name) {
+                        return Err("typed postcondition: undeclared enum destination".into());
+                    }
+                    let value = self.variant(locals, &Ty::Named(ty.clone()), tag, arguments)?;
+                    locals.get_mut(name).unwrap().value = Some(value);
+                }
+                Stmt::Assign(Place::Loc(name), crate::RVal::Prim(op, left, right)) => {
+                    if locals.get(name).is_none_or(|local| local.ty != Ty::Bool) {
+                        return Err(
+                            "typed postcondition: comparison destination must be bool".into()
+                        );
+                    }
+                    if edit.as_ref().is_some_and(|r| !r.writable_local(name)) {
+                        return Err("comparison destination is unavailable in an open edit".into());
+                    }
+                    let ty = self.operand_type(locals, left)?;
+                    if ty != self.operand_type(locals, right)? {
+                        return Err("typed postcondition: comparison operand types differ".into());
+                    }
+                    let facts = comparison_facts(
+                        op,
+                        &ty,
+                        shift(&self.observed_value(locals, left, edit.as_deref_mut())?, 0)?,
+                        shift(&self.observed_value(locals, right, edit.as_deref_mut())?, 0)?,
+                        Term::Bound { index: 0 },
+                    )?;
+                    let mut next = shifted(locals)?;
+                    next.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
+                    let inputs = inputs
+                        .iter()
+                        .map(|t| shift(&shift(t, 0)?, 0))
+                        .collect::<Result<Vec<_>>>()?;
+                    if TRACE {
+                        let trace = trace.as_mut().expect("trace enabled");
+                        trace.intro(c("Bool"), control::Origin::ComparisonResult(name.clone()));
+                        trace.intro(facts.clone(), control::Origin::ComparisonFacts);
+                    }
+                    let goal = self.shifted()?.shifted()?.body_with_edit::<TRACE>(
+                        &mut shifted(&next)?,
+                        &inputs,
+                        rest,
+                        trace,
+                        edit.as_ref().map(|r| r.under_binders(2)).transpose()?,
+                    )?;
+                    return Ok(pi(c("Bool"), pi(facts, goal)));
+                }
+                Stmt::Assign(Place::Loc(name), call) => {
+                    return self.check_call::<TRACE>(locals, inputs, name, call, rest, trace);
+                }
+                Stmt::HoldCall(..) | Stmt::HoldCallInstance(..) => {
+                    let (name, call) = statement.held_call().expect("hold call");
+                    let (callee, args) = self.callee(&call)?;
+                    if callee.ret_mode == Mode::Mut {
+                        let transition =
+                            self.begin_accessor(locals, name, &callee, args, trace.as_deref_mut())?;
+                        return self
+                            .continue_call::<TRACE>(locals, inputs, transition, rest, trace);
+                    }
+                    if callee.ret_mode != Mode::Shr
+                        || callee.typed_postcondition.is_none()
+                        || callee.params.iter().any(|p| p.mode == Mode::Mut)
+                    {
+                        return Err("typed hold-call requires a contracted shared accessor".into());
+                    }
+                    if locals.contains_key(name) {
+                        return Err("typed hold shadows an existing place".into());
+                    }
+                    locals.insert(
+                        name.to_owned(),
+                        Local {
+                            origin: LocalOrigin::SharedHold,
+                            ty: callee.ret.clone(),
+                            value: None,
+                        },
+                    );
+                    return self.check_call::<TRACE>(locals, inputs, name, &call, rest, trace);
+                }
+                Stmt::Drop(Place::Loc(name) | Place::Field(name, _)) => {
+                    locals
+                        .get_mut(name)
+                        .ok_or("typed postcondition: undeclared disposed local")?
+                        .value = None;
+                }
+                Stmt::Hold(alias, crate::Mode::Shr, field @ Place::Field(..)) => {
+                    let projection = Operand::Copy(field.clone());
+                    let view = Local {
+                        origin: LocalOrigin::SharedHold,
+                        ty: self.operand_type(locals, &projection)?,
+                        value: Some(self.value(locals, &projection)?),
+                    };
+                    if locals.insert(alias.clone(), view).is_some() {
+                        return Err("typed hold shadows an existing place".into());
                     }
                 }
-            }
-            Stmt::End(name) => {
-                locals.remove(name);
-            }
-            Stmt::EliminateFalse => {
-                let goal = c("False");
-                if TRACE {
-                    trace.as_mut().expect("trace enabled").goal(goal.clone());
+                Stmt::Hold(
+                    alias,
+                    mode @ (crate::Mode::Mut | crate::Mode::Shr),
+                    Place::Loc(parent),
+                ) => {
+                    if locals.contains_key(alias) {
+                        return Err("typed hold shadows an existing place".into());
+                    }
+                    let source = locals.get_mut(parent).ok_or("typed hold: unknown parent")?;
+                    let (origin, value) = if *mode == crate::Mode::Mut {
+                        (
+                            LocalOrigin::Exclusive(parent.as_str().into()),
+                            source.value.take(),
+                        )
+                    } else {
+                        (LocalOrigin::SharedHold, source.value.clone())
+                    };
+                    let held = Local {
+                        origin,
+                        ty: source.ty.clone(),
+                        value: Some(value.ok_or("typed hold: unavailable parent")?),
+                    };
+                    locals.insert(alias.clone(), held);
                 }
-                return Ok(goal);
-            }
-            Stmt::Ret(operand, permissions) if permissions.is_empty() => {
-                let goal = self.return_goal(locals, inputs, operand)?;
-                if TRACE {
-                    trace.as_mut().expect("trace enabled").goal(goal.clone());
+                Stmt::Release(name) => {
+                    if matches!(
+                        locals.get(name).map(|l| &l.origin),
+                        Some(LocalOrigin::Accessor(_))
+                    ) {
+                        let transition = self.end_accessor(locals, name, trace.as_deref_mut())?;
+                        return self
+                            .continue_call::<TRACE>(locals, inputs, transition, rest, trace);
+                    }
+                    self.release(locals, name)?;
                 }
-                return Ok(goal);
-            }
-            Stmt::Ite(test, yes, no) => {
-                return self.branches::<TRACE>(
-                    locals,
-                    inputs,
-                    test,
-                    [(0, yes), (1, no)],
-                    (rest, edit),
-                    trace,
-                );
-            }
-            Stmt::CasePlace(access, place, arms) => {
-                return self.enum_branches::<TRACE>(
-                    locals,
-                    inputs,
-                    enum_branches::Subject::Place(*access, place),
-                    arms,
-                    rest,
-                    trace,
-                );
-            }
-            Stmt::CaseE(test, arms) => {
-                if self.operand_type(locals, test)? != Ty::Bool {
+                Stmt::End(name) => {
+                    locals.remove(name);
+                }
+                Stmt::EliminateFalse => {
+                    let goal = c("False");
+                    if TRACE {
+                        trace.as_mut().expect("trace enabled").goal(goal.clone());
+                    }
+                    return Ok(goal);
+                }
+                Stmt::ReturnPlace(place, permissions) if permissions.is_empty() => {
+                    let goal = self.place_goal(locals, inputs, place)?;
+                    if TRACE {
+                        trace.as_mut().expect("trace enabled").goal(goal.clone());
+                    }
+                    return Ok(goal);
+                }
+                Stmt::Ret(operand, permissions) if permissions.is_empty() => {
+                    let goal = self.return_goal(locals, inputs, operand)?;
+                    if TRACE {
+                        trace.as_mut().expect("trace enabled").goal(goal.clone());
+                    }
+                    return Ok(goal);
+                }
+                Stmt::Ite(test, yes, no) => {
+                    return self.branches::<TRACE>(
+                        locals,
+                        inputs,
+                        test,
+                        [(0, yes), (1, no)],
+                        (rest, edit),
+                        trace,
+                    );
+                }
+                Stmt::CasePlace(access, place, arms) => {
                     return self.enum_branches::<TRACE>(
                         locals,
                         inputs,
-                        enum_branches::Subject::Value(test),
+                        enum_branches::Subject::Place(*access, place),
                         arms,
                         rest,
                         trace,
                     );
                 }
-                let yes = arms.iter().enumerate().find(|(_, a)| a.variant == "true");
-                let no = arms.iter().enumerate().find(|(_, a)| a.variant == "false");
-                if arms.len() != 2 || arms.iter().any(|a| !a.binds.is_empty()) {
-                    return Err(
-                        "typed postcondition: only complete boolean branches are represented"
-                            .into(),
+                Stmt::CaseE(test, arms) => {
+                    if self.operand_type(locals, test)? != Ty::Bool {
+                        return self.enum_branches::<TRACE>(
+                            locals,
+                            inputs,
+                            enum_branches::Subject::Value(test),
+                            arms,
+                            rest,
+                            trace,
+                        );
+                    }
+                    let yes = arms.iter().enumerate().find(|(_, a)| a.variant == "true");
+                    let no = arms.iter().enumerate().find(|(_, a)| a.variant == "false");
+                    if arms.len() != 2 || arms.iter().any(|a| !a.binds.is_empty()) {
+                        return Err(
+                            "typed postcondition: only complete boolean branches are represented"
+                                .into(),
+                        );
+                    }
+                    let (Some((yes_index, yes)), Some((no_index, no))) = (yes, no) else {
+                        return Err(
+                            "typed postcondition: only complete boolean branches are represented"
+                                .into(),
+                        );
+                    };
+                    return self.branches::<TRACE>(
+                        locals,
+                        inputs,
+                        test,
+                        [(yes_index, &yes.body), (no_index, &no.body)],
+                        (rest, edit),
+                        trace,
                     );
                 }
-                let (Some((yes_index, yes)), Some((no_index, no))) = (yes, no) else {
+                _ => {
                     return Err(
-                        "typed postcondition: only complete boolean branches are represented"
-                            .into(),
+                        "typed postcondition: this runtime statement is not represented".into(),
                     );
-                };
-                return self.branches::<TRACE>(
-                    locals,
-                    inputs,
-                    test,
-                    [(yes_index, &yes.body), (no_index, &no.body)],
-                    (rest, edit),
-                    trace,
-                );
+                }
             }
-            _ => {
-                return Err(
-                    "typed postcondition: this runtime statement is not represented".into(),
-                );
-            }
+            edit = None;
         }
-        self.body::<TRACE>(locals, inputs, rest, trace)
     }
     fn enum_branches<const TRACE: bool>(
         &self,
@@ -847,6 +983,7 @@ impl Derivation<'_> {
             &self.value(locals, &test)?,
             arms,
             &subject,
+            true,
         )?;
         let mut goals = Vec::new();
         let mut traces = Vec::new();
@@ -872,6 +1009,22 @@ impl Derivation<'_> {
             {
                 child.operand(&moved)?;
             }
+            let payload_parent = match subject {
+                enum_branches::Subject::Place(
+                    crate::CaseAccess::Borrow(crate::Mode::Mut),
+                    Place::Loc(parent),
+                ) if !branch.arm.binds.is_empty() => {
+                    locals
+                        .get_mut(parent)
+                        .ok_or("typed enum match: missing parent")?
+                        .value = None;
+                    if let Some(trace) = &mut child {
+                        trace.remove(parent);
+                    }
+                    Some(parent.as_str())
+                }
+                _ => None,
+            };
             for (index, (ty, domain)) in branch.types.iter().zip(&branch.domains).enumerate() {
                 let name = branch.arm.binds.get(index);
                 next = next.shifted()?;
@@ -884,7 +1037,12 @@ impl Derivation<'_> {
                     locals.insert(
                         name.clone(),
                         Local {
-                            origin: if matches!(
+                            origin: if let Some(parent) = payload_parent {
+                                LocalOrigin::EnumPayload {
+                                    parent: parent.into(),
+                                    variant: branch.arm.variant.as_str().into(),
+                                }
+                            } else if matches!(
                                 subject,
                                 enum_branches::Subject::Place(crate::CaseAccess::ShareBound, _)
                             ) {
@@ -1183,10 +1341,15 @@ fn contract_scope(
         result_models = std::borrow::Cow::Owned(shift_models(&result_models)?);
     }
     let result_type = declarations.model(&result_models, &function.ret)?;
+    let proposition = if function.ret_mode == Mode::Mut {
+        pi(shift(&result_type, 0)?, Term::Sort { level: 0 })
+    } else {
+        Term::Sort { level: 0 }
+    };
     let result_predicate = final_models
         .into_iter()
         .rev()
-        .fold(pi(result_type, Term::Sort { level: 0 }), |body, domain| {
+        .fold(pi(result_type, proposition), |body, domain| {
             pi(domain, body)
         });
     let mut names = std::collections::HashSet::new();
@@ -1202,7 +1365,7 @@ fn contract_shape(function: &FnDecl) -> Result<()> {
         || !function.needs_p.is_empty()
         || !function.gives.is_empty()
         || !function.gives_p.is_empty()
-        || function.ret_mode != Mode::Val
+        || !(function.ret_mode == Mode::Val || function.typed_postcondition.is_some())
     {
         return Err("typed postcondition: resources or mixed contracts are not represented".into());
     }
@@ -1277,8 +1440,9 @@ pub fn declaration_terms_in(
         bounds,
         ..program.into()
     };
-    let (scope, domains, result_predicate, _) =
+    let (scope, domains, result_predicate, models) =
         contract_scope(declarations, function, parameters, bounds)?;
+    entry_range_premise(Some(program), &models, &function.params, post)?;
     let type_ = scope.close(
         domains
             .iter()
@@ -1288,6 +1452,71 @@ pub fn declaration_terms_in(
     );
     let condition = declarations.apply(&scope.models, &scope.evidence, post, &post.condition)?;
     Ok((scope.close(condition, true), type_))
+}
+
+/// Derive entry facts from the actual runtime parameter types. A certificate
+/// can select integer positions but cannot specify their ranges.
+pub fn entry_range_premise(
+    program: Option<&crate::Program>,
+    models: &Models,
+    params: &[crate::Param],
+    post: &TypedPostcondition,
+) -> Result<Option<Term>> {
+    use crate::runtime_model::{marker, project, struct_model};
+    let positions = &post.entry_range_parameters;
+    let fields = &post.entry_range_fields;
+    if positions.windows(2).any(|pair| pair[0] >= pair[1])
+        || fields.windows(2).any(|pair| pair[0] >= pair[1])
+    {
+        return Err(
+            "typed postcondition: entry range positions must be strictly increasing".into(),
+        );
+    }
+    if fields.iter().any(|(_, path)| path.is_empty()) {
+        return Err("typed postcondition: empty entry range field path".into());
+    }
+    let subjects = positions
+        .iter()
+        .map(|i| (*i, [].as_slice()))
+        .chain(fields.iter().map(|(i, path)| (*i, path.as_slice())));
+    let mut facts = subjects.map(|(position, path)| -> Result<Term> {
+        let i = position as usize;
+        let parameter = params
+            .get(i)
+            .ok_or("typed postcondition: unknown entry range parameter")?;
+        let index =
+            u32::try_from(params.len() - 1 - i).map_err(|_| "too many runtime parameters")?;
+        let mut ty = parameter.ty.clone();
+        let mut value = Term::Bound { index };
+        for field in path {
+            let p =
+                program.ok_or("typed postcondition: an entry range field needs a declaration")?;
+            let (record, types) = struct_model(p, models, &ty)?;
+            let field = *field as usize;
+            ty = record
+                .fields
+                .get(field)
+                .ok_or("typed postcondition: unknown entry range field")?
+                .1
+                .clone();
+            value = project(&types, &marker(&record.origin)?.0, value, field)?;
+        }
+        let (width, signed) = match ty {
+            Ty::Int(w) => (w, false),
+            Ty::SInt(w) => (w, true),
+            Ty::TargetInt(w @ (32 | 64), signed) => (w, signed),
+            Ty::TargetInt(..) => return Err("invalid target snapshot width".into()),
+            _ => return Err("typed postcondition: entry range requires a concrete integer".into()),
+        };
+        let (_, range) = crate::runtime_model::integer_snapshot(width, signed)?;
+        Ok(app(range, value))
+    });
+    let Some(first) = facts.next().transpose()? else {
+        return Ok(None);
+    };
+    facts
+        .try_fold(first, |prior, fact| Ok(conjunction(prior, fact?)))
+        .map(Some)
 }
 
 fn obligation_scoped(
@@ -1331,7 +1560,7 @@ fn obligation_scoped(
         }
         inputs.push(term);
     }
-    let derivation = Derivation {
+    let mut derivation = Derivation {
         function_params: &function.params,
         functions,
         generic_functions,
@@ -1340,10 +1569,32 @@ fn obligation_scoped(
         evidence,
         declarations,
     };
+    let entry_range = entry_range_premise(
+        declarations.program,
+        &derivation.models,
+        &function.params,
+        post,
+    )?;
+    if entry_range.is_some() {
+        derivation = derivation.shifted()?;
+        locals = shifted(&locals)?;
+        inputs = inputs
+            .iter()
+            .map(|term| shift(term, 0))
+            .collect::<Result<_>>()?;
+    }
     let entry_premise =
         declarations.requirement(&derivation.models, &derivation.evidence, post, &inputs)?;
     let goal = if let Some(trace) = trace.as_mut() {
-        trace.start(scope.domains.iter().chain(&domains).cloned().collect());
+        trace.start(
+            scope
+                .domains
+                .iter()
+                .chain(&domains)
+                .chain(&entry_range)
+                .cloned()
+                .collect(),
+        );
         let code = match code {
             Stmt::Block(statements) => statements.iter().collect::<Vec<_>>(),
             _ => vec![code],
@@ -1383,6 +1634,10 @@ fn obligation_scoped(
                 .fold(term, |body, domain| pi(domain.clone(), body)),
             false,
         )
+    };
+    let goal = match entry_range {
+        Some(premise) => pi(premise, goal),
+        None => goal,
     };
     Ok((close(result_predicate), close(goal)))
 }
@@ -1476,6 +1731,8 @@ pub(crate) fn discharge_evidence(
     }
     let (condition, proof) = instantiated_terms_in(program, &[], &[], post)?;
     Ok(TypedPostcondition {
+        entry_range_parameters: post.entry_range_parameters.clone(),
+        entry_range_fields: post.entry_range_fields.clone(),
         requirement: Declarations::from(program).requirement(
             &Models::new(),
             &Evidence::new(),

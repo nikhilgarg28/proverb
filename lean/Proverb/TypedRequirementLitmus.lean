@@ -98,6 +98,20 @@ private def memberCall (argument : Nat) (implRequirement : Option T := some pre)
     traits := [{name := "Read",members := [declared]}],
     impls := [{name := "read32",application := app,members := [supplied]}],fns := [main]}
 
+private def sharedRequirement (argument : Nat) (certified := true) : Program :=
+  let f := {reader with
+    params := [⟨"x",.shr,.int 32⟩], retMode := .shr, body := some (.returnPlace (.loc "x") []),
+    typedPostcondition := reader.typedPostcondition.map fun p => {p with requirement := some pre}}
+  let client := caller argument
+  let main := {client with
+    typedPostcondition := if certified then client.typedPostcondition else none
+    body := some (blk [
+      Litmus.letv "x" (.int 32) (.use (.nat argument)),
+      .holdCall "view" "read" [.shr (.loc "x")] [] [],
+      Litmus.letv "r" (.int 32) (.use (.copy (.loc "view"))),
+      .release "view", .ret (.copy (.loc "r")) []])}
+  {fns := [f,main]}
+
 def tests : List Litmus.Test := Id.run do
   let checked := {reader with typedPostcondition := reader.typedPostcondition.map fun p => {p with requirement := some pre}}
   let altered := {checked with body := some (.seq (.assign (.loc "x") (.use (.nat 8))) (.ret (.copy (.loc "x")) []))}
@@ -107,6 +121,12 @@ def tests : List Litmus.Test := Id.run do
   let badInterface := reader.typedPostcondition.map fun p => {p with requirement := some n}
   let badMember := {reader with body := none,typedPostcondition := badInterface}
   return [
+    {name := "a shared accessor checks its requirement and supplies its guarantee",rule := "core.check.call",accept := true,
+      prog := sharedRequirement 7,run := some (.returned "7")},
+    {name := "a shared accessor rejects a requirement at a different argument",rule := "core.check.call",accept := false,
+      prog := sharedRequirement 8},
+    {name := "borrowing a contracted place requires a certified caller",rule := "core.check.call",accept := false,
+      prog := sharedRequirement 7 false},
     {name := "trait member requires a proof at its actual argument",rule := "core.check.instance",accept := true,
      prog := memberCall 7,run := some (.returned "7")},
     {name := "trait member rejects an unmet typed requirement",rule := "core.check.instance",accept := false,prog := memberCall 8},

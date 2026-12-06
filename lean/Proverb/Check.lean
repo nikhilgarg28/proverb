@@ -999,8 +999,22 @@ def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk 
 
 private def checkReturnedPlace (env : Env) (s : Sym) (p : Place) (gives : List String) :
     Chk Unit := do
-  unless env.fn.retMode == .shr do err "a shared accessor result is required"
-  unless (match p with | .loc _ | .field .. | .elem (.loc _) _ => true | _ => false) && env.paramMode p.root == some .shr do
+  let mode := env.fn.retMode
+  unless mode != .val do err "an accessor result is required"
+  if let .loc alias := p then
+    if let some h := holdOf s alias then
+      if h.payload.isSome then
+        let [(.loc parent, kept)] := h.keeps | err "payload return requires a parameter"
+        unless kept == mode && env.paramMode parent == some mode && s.holds.all (fun other =>
+          other.payload.isSome && other.mode == mode && other.keeps == h.keeps) do
+          err "payload return requires sibling holds of one shared parameter"
+        let ty ← placeTy env.prog s p
+        let .whole t ← readFC env.prog s p | err "the returned payload is not whole"
+        -- These binders alias storage owned by the caller. Retiring the
+        -- frame removes the aliases without consuming any of the fields.
+        let locals := s.G.filter fun entry => (holdOf s entry.1).isNone
+        return ← finishReturn env { s with G := locals, holds := [] } t ty gives
+  unless mode == .shr && (match p with | .loc _ | .field .. | .elem (.loc _) _ => true | _ => false) && env.paramMode p.root == some .shr do
     err "the returned place must be rooted in a shared parameter"
   unless s.holds.isEmpty do err "passing an outstanding hold is not yet supported"
   let ty ← placeTy env.prog s p
@@ -1023,19 +1037,20 @@ were already evaluated. A place case may move the original only here. -/
 def enumArmState (env : Env) (s : Sym) (subject : Option (CaseAccess × Place))
     (tag : String) (binds : List String) (fields : List Ty) : Chk Sym := do
   match subject with
-  | some (.borrow _, _) =>
+  | some (.borrow .shr, _) | some (.borrow .val, _) =>
       unless binds.isEmpty do err s!"borrowed case arm {tag}: payload aliases are not represented"
       return s
-  | some (.shareBound, place) =>
+  | some (.shareBound, place) | some (.borrow .mut, place) =>
       if binds.isEmpty then return s
       unless binds.length == fields.length do err s!"arm {tag}: wrong number of names"
-      let keeps := [(place, Mode.shr)]
+      let mode := if subject.any (fun s => s.1 == .mut) then Mode.mut else Mode.shr
+      let keeps := [(place, mode)]
       let indices ← captureIndices s keeps
       let mut holds := s.holds
       for (name, field) in binds.zipIdx do
         if (s.G.lookup name).isSome || holds.any (·.name == name) then
           err s!"arm {tag}: payload hold {name} is already declared"
-        holds := holds ++ [{ name, mode := .shr, keeps, indices, payload := some (tag, field) }]
+        holds := holds ++ [{ name, mode, keeps, indices, payload := some (tag, field) }]
       return { s with holds }
   | some (.moveBound, place) =>
       if binds.isEmpty then return s
@@ -1366,7 +1381,14 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
         | _ => if h.mode == .mut then err s!"release {x}: the place is not whole" else pure none
       let s1 := { s with G := s.G.filter (·.1 != x), holds := s.holds.filter (·.name != x) }
       let some t := (if h.mode == .mut then content else none) | pure (some s1, a)
-      if let some p := h.path then
+      if h.payload.isSome then
+        let [(p, .mut)] := h.keeps | err "invalid exclusive payload origin"
+        -- The arm may have changed any of its bound fields. A fresh parent
+        -- version prevents entry-value facts from proving claims after release.
+        let (latest, a1) := freshT a
+        let s2 ← updatePart env.prog s1 p latest (heldIndex h.indices)
+        pure (some s2, a1)
+      else if let some p := h.path then
         let s2 ← updatePart env.prog s1 p t (heldIndex h.indices)
         pure (some s2, a)
       else
@@ -1416,12 +1438,55 @@ end
 
 /-- Direct shared projections have no open edits, transferred holds or
 release-time obligations. More general bodies need restoration certificates. -/
+private def emptyCallResult (name : String) : Stmt → Bool
+  | .caseE (.move (.loc x)) .nil => x == name
+  | .seq s .skip | .seq .skip s => emptyCallResult name s
+  | _ => false
+
+private def payloadReturn (names : List String) : Stmt → Bool
+  | .returnPlace (.loc alias) _ => names.contains alias
+  | .seq (.var x _) (.seq (.assign (.loc y) (.call ..)) rest)
+  | .seq (.var x _) (.seq (.assign (.loc y) (.instance ..)) rest) => x == y && emptyCallResult x rest
+  | .seq s .skip | .seq .skip s => payloadReturn names s
+  | _ => false
+
+private def payloadReturns : Arms → Bool
+  | .nil => true
+  | .cons _ names body rest => payloadReturn names body && payloadReturns rest
+
 private def directProjection : Stmt → Bool
   | .returnPlace .. => true
+  | .casePlace .shareBound (.loc _) arms => payloadReturns arms
   | .seq s .skip | .seq .skip s => directProjection s
   | .caseE _ (.cons "true" [] yes (.cons "false" [] no .nil)) =>
     directProjection yes && directProjection no
   | _ => false
+
+private def projectionPrefix : Stmt → Bool
+  | .skip | .var .. | .drop .. | .end_ .. | .assign .. => true
+  | .seq a b => projectionPrefix a && projectionPrefix b
+  | _ => false
+
+private def boundProjection (names : List String) : Stmt → Bool
+  | .seq a .skip => boundProjection names a
+  | .seq a b => payloadReturn names (.seq a b) || (projectionPrefix a && boundProjection names b)
+  | body => payloadReturn names body
+
+mutual
+  private def exclusiveProjection (parent : String) : Stmt → Bool
+    | .casePlace .mut (.loc p) arms => p == parent && unaryProjectionArms parent arms
+    | .seq s .skip => exclusiveProjection parent s
+    | .seq a b => projectionPrefix a && exclusiveProjection parent b
+    | _ => false
+
+  /-- Without a bound payload the arm retains the whole parent. It may
+  replace the parent and obtain the return place by dispatching again. -/
+  private def unaryProjectionArms (parent : String) : Arms → Bool
+    | .nil => true
+    | .cons _ names body rest =>
+      names.length ≤ 1 && (boundProjection names body ||
+        (names.isEmpty && exclusiveProjection parent body)) && unaryProjectionArms parent rest
+end
 
 /-- A function definition (core.syntax.functions). -/
 def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) : Chk Unit := do
@@ -1433,9 +1498,16 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) 
   match f.body with
   | none => pure ()
   | some body => do
-      if f.retMode != .val && !(f.retMode == .shr && directProjection body && !f.ret.isUnsized &&
-          f.typedPostcondition.isNone && f.lresults.isEmpty &&
-          f.params.all (·.mode != .mut) && (f.params.map (·.name)).Nodup &&
+      let direct := match f.retMode, f.params with
+        | .mut, params => match params.filter (·.mode != .val) with
+          | [param] => param.mode == .mut && exclusiveProjection param.name body &&
+              f.givesP.isEmpty && f.gives.isEmpty && f.needs.isEmpty
+          | _ => false
+        | .shr, params => directProjection body && params.all (·.mode != .mut)
+        | _, _ => false
+      if f.retMode != .val && !(direct && !f.ret.isUnsized &&
+          f.lresults.isEmpty &&
+          (f.params.map (·.name)).Nodup &&
           f.needs.all (·.mode != .mut) && !f.givesP.any Term.hasFinal) then
         err "this accessor body requires a restoration certificate" else
       if f.params.any (·.ty.isPerm) then err "a permission is not a runtime parameter" else
@@ -1659,7 +1731,7 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
         let scope := Generics.memberScope (Generics.implScope d) member
         checkTypedBody env prog member.definition scope.parameters scope.bounds
 
-  if prog.traits.any (fun t => t.logicalInterface.isSome || !t.logicalModels.isEmpty) || prog.impls.any (·.logicalWitness.isSome) then
+  if prog.traits.any (fun t => t.logicalInterface.isSome || !t.logicalModels.isEmpty || t.logicalSelfSnapshot) || prog.impls.any (·.logicalWitness.isSome) then
     let some env := kernelEnvironment | err "logical trait witnesses require the proof kernel environment"
     LogicalWitness.check env prog
 

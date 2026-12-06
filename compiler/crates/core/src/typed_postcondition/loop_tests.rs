@@ -187,6 +187,8 @@ fn fixture(generic: bool) -> (crate::Program, FnDecl, Vec<TypeParameter>) {
             Stmt::Ret(Operand::Move(Place::Loc(returned.into())), vec![]),
         ])),
         typed_postcondition: Some(TypedPostcondition {
+            entry_range_parameters: vec![],
+            entry_range_fields: vec![],
             requirement: None,
             models,
             evidence: vec![],

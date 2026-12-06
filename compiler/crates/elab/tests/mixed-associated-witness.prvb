@@ -1,0 +1,59 @@
+use std::logical::ModelOf;
+
+trait Factory {
+    type Out;
+    fn make(&self) -> Self::Out;
+    logic fn valid(a: ModelOf<Self>) -> Prop;
+    logic fn law(a: ModelOf<Self>) -> @(Self::valid(a));
+}
+
+struct Number { value: u32 }
+
+impl Factory for Number {
+    type Out = u32;
+    fn make(&self) -> u32 { self.value }
+    logic fn valid(a: ModelOf<Number>) -> Prop { a.value === a.value }
+    logic fn law(a: ModelOf<Number>) -> @(Self::valid(a)) {
+        rewrite Self::valid(a) => a.value === a.value using unfold!(Self::valid(a));
+        _
+    }
+}
+
+impl Factory for bool {
+    type Out = bool;
+    fn make(&self) -> bool { self }
+    logic fn valid(a: bool) -> Prop { a === a }
+    logic fn law(a: bool) -> @(Self::valid(a)) {
+        rewrite Self::valid(a) => a === a using unfold!(Self::valid(a));
+        _
+    }
+}
+
+struct Wrap<T> { value: T }
+
+impl<T: Factory> Factory for Wrap<T> {
+    type Out = T::Out;
+    fn make(&self) -> Self::Out { self.value.make() }
+    logic fn valid(a: ModelOf<Wrap<T>>) -> Prop { T::valid(a.value) }
+    logic fn law(a: ModelOf<Wrap<T>>) -> @(Self::valid(a)) {
+        rewrite Self::valid(a) => T::valid(a.value) using unfold!(Self::valid(a));
+        T::law(a.value)
+    }
+}
+
+fn verify<T: Factory>(value: &T) {
+    prove(T::valid(value)) by T::law(value);
+}
+
+fn relay<T: Factory>(value: &T) -> T::Out {
+    verify(&value);
+    value.make()
+}
+
+fn main() -> u32 {
+    let n = Number { value: 42 };
+    let b = true;
+    let x = Wrap { value: n };
+    let y = Wrap { value: b };
+    if relay(&y) { relay(&x) } else { 0 }
+}

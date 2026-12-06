@@ -189,11 +189,19 @@ pub struct Body {
     pub locals: FastMap<u32, BodyLocal>,
     /// Resolved declaration and inferred arguments retained for elaboration.
     pub calls: FastMap<u32, BodyCall>,
-    /// Concrete dictionaries needed by checked calls in this body.
+    /// Concrete dictionaries needed by checked calls and operators in this body.
     pub implementations: Vec<ImplId>,
     /// Opaque argument positions fixed before unifying the call's result.
     pub call_input_indices: FastMap<u32, Vec<usize>>,
     pub lends: FastMap<u32, Lending>,
+}
+
+fn retain_implementations(into: &mut Vec<ImplId>, selected: impl IntoIterator<Item = ImplId>) {
+    for id in selected {
+        if !into.contains(&id) {
+            into.push(id);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -240,6 +248,8 @@ struct Fcx<'c, 'r> {
     /// integer literals to hold to their type's range: where, the type,
     /// the value with its sign
     literals: Vec<(Span, Ty, Option<u128>, bool)>,
+    /// Compare the inferred receiver once all numeric defaults and later uses are known.
+    comparisons: Vec<(u32, Span, Ty)>,
     /// negations to hold to signed types
     negations: Vec<(Span, Ty)>,
     /// the expression about to be checked is the function's result: the
@@ -376,6 +386,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         loops: Vec::new(),
         diags: Vec::new(),
         literals: Vec::new(),
+        comparisons: Vec::new(),
         negations: Vec::new(),
         result: false,
         exprs: Vec::new(),
@@ -966,6 +977,42 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.report(d);
             }
         }
+        let mut implementations = Vec::new();
+        let mut comparison_calls = Vec::new();
+        let mut comparison_receivers = std::collections::HashSet::new();
+        for (node, span, ty) in std::mem::take(&mut self.comparisons) {
+            let op = &self.text[span.start as usize..span.end as usize];
+            let ordered = !matches!(op, "==" | "!=");
+            if self.cx.locals
+                && !ordered
+                && let Some(member) = self.bounded_eq_member(ty)
+            {
+                comparison_calls.push((node, member, vec![self.final_type(ty)]));
+                continue;
+            }
+            let mut selected = Vec::new();
+            let (comparable, implementation) = self.comparable(ty, ordered, &mut selected);
+            if comparable {
+                retain_implementations(&mut implementations, selected);
+                if self.cx.locals
+                    && !ordered
+                    && let Some(member) = implementation.and_then(|id| self.nominal_eq_member(id))
+                {
+                    let receiver = self.final_type(ty);
+                    if comparison_receivers.insert(receiver) {
+                        self.retain_comparison_dependencies(member, receiver, &mut implementations);
+                    }
+                    comparison_calls.push((node, member, vec![receiver]));
+                }
+            } else {
+                let what = if ordered {
+                    "ordering is defined on numbers and characters, and on types that implement `PartialOrd`"
+                } else {
+                    "equality is defined on primitive types, and on types that implement `PartialEq`"
+                };
+                self.no_operator(op, span, ty, what);
+            }
+        }
         for (span, ty) in std::mem::take(&mut self.negations) {
             if let Kind::Int(t) = self.kind(ty)
                 && !t.signed()
@@ -981,7 +1028,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         let mut calls = std::mem::take(&mut self.calls);
-        let mut implementations = Vec::new();
         for (node, fid, arguments) in &mut calls {
             for t in arguments.iter_mut() {
                 *t = self.final_type(*t);
@@ -1023,15 +1069,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.missing_requirement(span, callee, arguments, &required, missing)
                 }
                 Ok(crate::queries::CallEvidence::Satisfied(selected)) if self.cx.locals => {
-                    for id in selected {
-                        if !implementations.contains(&id) {
-                            implementations.push(id);
-                        }
-                    }
+                    retain_implementations(&mut implementations, selected);
                 }
                 _ => {}
             }
         }
+        // Operator applications were checked above, using the component
+        // comparison rules. Retain them in the same table as explicit calls.
+        calls.extend(comparison_calls);
         let mut locals: Vec<(Span, String, String)> = Vec::new();
         let all: Vec<(Span, String, Ty, Mode)> = self
             .locals
@@ -3977,60 +4022,244 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// Whether the program declares an implementation of the standard
-    /// trait `iface` for this ADT.
-    fn implements(&self, adt: ItemId, iface: &str) -> bool {
+    fn comparison_impl(
+        &mut self,
+        adt: ItemId,
+        actual: Ty,
+        interface: &str,
+        component_rule: bool,
+        selected: &mut Vec<ImplId>,
+    ) -> Option<ImplId> {
+        let actual = self.zonk(actual);
         let sigs = self.cx.sigs;
+        let world = &self.cx.reader.resolved.world;
         sigs.impls_of
             .get(&adt)
             .into_iter()
             .flatten()
-            .any(|i| matches!(&sigs.impls[i.0 as usize].interface, Some((Def::Item(id), _)) if self.cx.reader.resolved.world.is_std_item(*id, "cmp", iface)))
+            .copied()
+            .find(|id| {
+                let implementation = &sigs.impls[id.0 as usize];
+                let Some((Def::Item(tr), _)) = &implementation.interface else {
+                    return false;
+                };
+                if !world.is_std_item(*tr, "cmp", interface) {
+                    return false;
+                }
+                // T1/T2 specify component-wise availability for the two std enums.
+                if component_rule {
+                    let matches = crate::coherence::receiver_may_match(
+                        sigs,
+                        &self.tys,
+                        implementation.self_ty,
+                        actual,
+                    );
+                    if matches && self.cx.locals {
+                        selected.push(*id);
+                    }
+                    return matches;
+                }
+                let Ok(Some(arguments)) = crate::queries::comparison_arguments(
+                    &self.cx.reader,
+                    sigs,
+                    &mut self.tys,
+                    self.f,
+                    implementation,
+                    actual,
+                ) else {
+                    return false;
+                };
+                let mut required = Vec::new();
+                let mut prerequisites = Vec::new();
+                for bound in &implementation.bounds {
+                    let goal = TraitApplication {
+                        interface: bound.interface,
+                        receiver: self.tys.subst(bound.receiver, &arguments),
+                        arguments: bound
+                            .arguments
+                            .iter()
+                            .map(|t| self.tys.subst(*t, &arguments))
+                            .collect(),
+                    };
+                    if self.available_method_bounds(goal.receiver).contains(&goal) {
+                        continue;
+                    }
+                    // Inline bounds apply to an ordinary parameter matched inside
+                    // the nominal receiver. Recursing on it inspects a proper subterm.
+                    if let Some(name) = ["Eq", "PartialEq", "Ord", "PartialOrd"]
+                        .into_iter()
+                        .find(|name| world.is_std_item(goal.interface, "cmp", name))
+                    {
+                        if !goal.arguments.is_empty()
+                            || !self.comparable_as(goal.receiver, &[name], &mut prerequisites)
+                        {
+                            return false;
+                        }
+                    } else {
+                        required.push(goal);
+                    }
+                }
+                let Ok(crate::queries::CallEvidence::Satisfied(dictionaries)) =
+                    crate::queries::parameter_requirements(
+                        &self.cx.reader,
+                        sigs,
+                        &self.tys,
+                        self.f,
+                        (implementation.file, &implementation.generics),
+                        &arguments,
+                        &required,
+                    )
+                else {
+                    return false;
+                };
+                if self.cx.locals {
+                    retain_implementations(
+                        selected,
+                        prerequisites.into_iter().chain(dictionaries).chain([*id]),
+                    );
+                }
+                true
+            })
     }
 
-    fn comparable(&mut self, t: Ty, ordered: bool) -> bool {
+    fn nominal_comparison(
+        &mut self,
+        id: ItemId,
+        args: List,
+        actual: Ty,
+        interfaces: &[&str],
+        selected: &mut Vec<ImplId>,
+    ) -> Option<ImplId> {
+        let world = &self.cx.reader.resolved.world;
+        let standard_aggregate =
+            world.is_std_item(id, "option", "Option") || world.is_std_item(id, "result", "Result");
+        if standard_aggregate
+            && !(0..self.tys.list(args).len())
+                .all(|i| self.comparable_as(self.tys.at(args, i), interfaces, selected))
+        {
+            return None;
+        }
+        interfaces.iter().find_map(|interface| {
+            self.comparison_impl(id, actual, interface, standard_aggregate, selected)
+        })
+    }
+
+    fn comparable(
+        &mut self,
+        t: Ty,
+        ordered: bool,
+        selected: &mut Vec<ImplId>,
+    ) -> (bool, Option<ImplId>) {
+        let interfaces = if ordered {
+            ["PartialOrd", "Ord"]
+        } else {
+            ["PartialEq", "Eq"]
+        };
+        if let Kind::Adt(id, args) = self.kind(t) {
+            let implementation = self.nominal_comparison(id, args, t, &interfaces, selected);
+            (implementation.is_some(), implementation)
+        } else {
+            (self.comparable_as(t, &interfaces, selected), None)
+        }
+    }
+
+    fn comparable_as(&mut self, t: Ty, interfaces: &[&str], selected: &mut Vec<ImplId>) -> bool {
         match self.kind(t) {
-            Kind::Int(_) | Kind::Float(_) | Kind::Char => true,
-            Kind::Bool => true,
-            Kind::Str => !ordered,
+            Kind::Int(_) | Kind::Char | Kind::Bool => true,
+            Kind::Float(_) => interfaces
+                .iter()
+                .any(|n| matches!(*n, "PartialEq" | "PartialOrd")),
+            Kind::Str => interfaces.iter().any(|n| matches!(*n, "PartialEq" | "Eq")),
             Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) => true,
             Kind::Std(Std::Ptr, _) => true,
             Kind::Param(_) | Kind::Associated(..) => {
-                let names = if ordered {
-                    ["PartialOrd", "Ord"]
-                } else {
-                    ["PartialEq", "Eq"]
-                };
                 let bounds = self.available_method_bounds(t);
                 let world = &self.cx.reader.resolved.world;
                 bounds.iter().any(|b| {
-                    names
+                    interfaces
                         .iter()
                         .any(|n| world.is_std_item(b.interface, "cmp", n))
                 })
             }
             Kind::ScopedIndex(..) => false,
-            Kind::Tuple(l) => {
-                (0..self.tys.list(l).len()).all(|i| self.comparable(self.tys.at(l, i), ordered))
-            }
-            Kind::Adt(id, args) => {
-                let world = &self.cx.reader.resolved.world;
-                let standard_aggregate = world.is_std_item(id, "option", "Option")
-                    || world.is_std_item(id, "result", "Result");
-                if standard_aggregate
-                    && !(0..self.tys.list(args).len())
-                        .all(|i| self.comparable(self.tys.at(args, i), ordered))
-                {
-                    return false;
-                }
-                if ordered {
-                    self.implements(id, "PartialOrd") || self.implements(id, "Ord")
-                } else {
-                    self.implements(id, "PartialEq") || self.implements(id, "Eq")
-                }
-            }
-            Kind::Array(t, _) | Kind::Slice(t) => self.comparable(t, ordered),
+            Kind::Tuple(l) => (0..self.tys.list(l).len())
+                .all(|i| self.comparable_as(self.tys.at(l, i), interfaces, selected)),
+            Kind::Adt(id, args) => self
+                .nominal_comparison(id, args, t, interfaces, selected)
+                .is_some(),
+            Kind::Array(t, _) | Kind::Slice(t) => self.comparable_as(t, interfaces, selected),
         }
+    }
+
+    /// A component can support the syntax through the primitive rule, but
+    /// a nominal method that calls its dictionary needs the ordinary impl.
+    fn retain_comparison_dependencies(
+        &self,
+        member: FnId,
+        receiver: Ty,
+        implementations: &mut Vec<ImplId>,
+    ) {
+        let f = &self.cx.sigs.fns[member.0 as usize];
+        let application = TraitApplication {
+            interface: f.trait_owner.expect("comparison trait member"),
+            receiver,
+            arguments: vec![],
+        };
+        if let Ok(crate::queries::CallEvidence::Satisfied(selected)) =
+            crate::queries::call_requirements(
+                &self.cx.reader,
+                self.cx.sigs,
+                &self.tys,
+                self.f,
+                f,
+                &[receiver],
+                &[application],
+            )
+        {
+            retain_implementations(implementations, selected);
+        }
+    }
+
+    fn nominal_eq_member(&self, implementation: ImplId) -> Option<FnId> {
+        let sigs = self.cx.sigs;
+        let header = &sigs.impls[implementation.0 as usize];
+        let Some((Def::Item(trait_id), _)) = header.interface else {
+            return None;
+        };
+        if !self
+            .cx
+            .reader
+            .resolved
+            .world
+            .is_std_item(trait_id, "cmp", "PartialEq")
+            || !header.interface_args.as_ref().is_some_and(Vec::is_empty)
+        {
+            return None;
+        }
+        sigs.traits
+            .get(&trait_id)?
+            .methods
+            .iter()
+            .copied()
+            .find(|id| {
+                let f = &sigs.fns[id.0 as usize];
+                f.name == "eq" && f.generics.len() == 1
+            })
+    }
+
+    fn bounded_eq_member(&mut self, ty: Ty) -> Option<FnId> {
+        if !matches!(self.kind(ty), Kind::Param(_) | Kind::Associated(..)) {
+            return None;
+        }
+        let world = &self.cx.reader.resolved.world;
+        self.bound_methods(ty, "eq")
+            .into_iter()
+            .find(|(id, bound)| {
+                bound.arguments.is_empty()
+                    && world.is_std_item(bound.interface, "cmp", "PartialEq")
+                    && self.cx.sigs.fns[id.0 as usize].generics.len() == 1
+            })
+            .map(|(id, _)| id)
     }
 
     fn no_operator(&mut self, op: &str, span: Span, t: Ty, what: &str) {
@@ -4104,15 +4333,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     why: self.why(l.span(), Reason::Said("the other operand")),
                 };
                 self.check(r, Some(&exp));
-                let ordered = !matches!(op.as_str(), "==" | "!=");
-                if !self.comparable(lt, ordered) {
-                    let what = if ordered {
-                        "ordering is defined on numbers and characters, and on types that implement `PartialOrd`"
-                    } else {
-                        "equality is defined on primitive types, and on types that implement `PartialEq`"
-                    };
-                    self.no_operator(&op, span, lt, what);
-                }
+                self.comparisons.push((n.index(), span, lt));
                 self.bool()
             }
             "===" | "!==" | "==>" | "<==>" => {
@@ -5021,57 +5242,100 @@ impl<'c, 'r> Fcx<'c, 'r> {
         matches!(subject, Kind::Adt(id, _) if id == owner).then_some(index as usize)
     }
 
-    /// Collect complete inner tags only when every sibling field in the row
-    /// is irrefutable. Coverage for two distinct fields cannot be pooled.
-    fn cover_payloads(&mut self, subject: Kind, rows: &[Node<'_>], covered: &mut [bool]) {
-        let Kind::Adt(owner, arguments) = subject else {
-            return;
-        };
-        let mut tags = FastMap::default();
-        for &row in rows {
-            let Some(outer) = self.variant_index(row, subject) else {
-                continue;
-            };
-            if covered[outer] {
-                continue;
-            }
-            let mut constrained = row
-                .children()
-                .filter(|p| is_pattern(p.kind()))
-                .enumerate()
-                .filter(|(_, p)| !self.irrefutable(*p));
-            let Some((field, pat)) = constrained.next() else {
-                continue;
-            };
-            if constrained.next().is_some()
-                || !pat
-                    .children()
-                    .filter(|p| is_pattern(p.kind()))
-                    .all(|p| self.irrefutable(p))
-            {
-                continue;
-            }
-            let Some(&field_ty) = self.cx.sigs.adts[&owner].variants[outer].payload.get(field)
-            else {
-                continue;
-            };
-            let args = self.tys.list(arguments).to_vec();
-            let field_ty = self.tys.subst(field_ty, &args);
-            let kind = self.kind(field_ty);
-            let Some(tag) = self.variant_index(pat, kind) else {
-                continue;
-            };
-            let Kind::Adt(inner, _) = kind else { continue };
-            let adt = &self.cx.sigs.adts[&inner];
-            if adt.kind != AdtKind::Enum {
-                continue;
-            }
-            let seen = tags
-                .entry((outer, field))
-                .or_insert_with(|| vec![false; adt.variants.len()]);
-            seen[tag] = true;
-            covered[outer] = seen.iter().all(|b| *b);
+    /// Check the remaining pattern columns together. Specializing a row on
+    /// one constructor keeps all its sibling constraints in the same row.
+    /// None is a wildcard introduced when specializing an irrefutable head.
+    fn payload_matrix_covers(&mut self, types: &[Ty], rows: &[Vec<Option<Node<'r>>>]) -> bool {
+        if rows.is_empty() {
+            return false;
         }
+        if rows.iter().any(|row| row.iter().all(Option::is_none)) {
+            return true;
+        }
+        let Some(column) = (0..types.len()).find(|&i| rows.iter().any(|row| row[i].is_some()))
+        else {
+            return false;
+        };
+        let subject = self.kind(types[column]);
+        let tag_count = match subject {
+            Kind::Bool => 2,
+            Kind::Adt(owner, _) if self.cx.sigs.adts[&owner].kind == AdtKind::Enum => {
+                self.cx.sigs.adts[&owner].variants.len()
+            }
+            _ => 0,
+        };
+        let mut remaining = types.to_vec();
+        remaining.remove(column);
+        // Infinite or unsupported pattern domains can only contribute through
+        // a wildcard. The other columns still have to cover every value.
+        if tag_count == 0 {
+            let defaults = rows
+                .iter()
+                .filter(|row| row[column].is_none())
+                .map(|row| {
+                    let mut rest = row.clone();
+                    rest.remove(column);
+                    rest
+                })
+                .collect::<Vec<_>>();
+            return self.payload_matrix_covers(&remaining, &defaults);
+        }
+        for tag in 0..tag_count {
+            let fields = self.payload_field_types(subject, tag);
+            let mut specialized = Vec::new();
+            for row in rows {
+                let mut next = row.clone();
+                let head = next.remove(column);
+                if head.is_none() {
+                    next.resize(next.len() + fields.len(), None);
+                } else if let Some(pattern) = head {
+                    if self.pattern_tag(pattern, subject) != Some(tag) {
+                        continue;
+                    }
+                    let expected = next.len() + fields.len();
+                    next.extend(
+                        pattern
+                            .children()
+                            .filter(|p| is_pattern(p.kind()))
+                            .map(|p| (!self.irrefutable(p)).then_some(p)),
+                    );
+                    if next.len() != expected {
+                        continue;
+                    }
+                }
+                specialized.push(next);
+            }
+            let mut next_types = remaining.clone();
+            next_types.extend(fields);
+            if !self.payload_matrix_covers(&next_types, &specialized) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn pattern_tag(&self, pattern: Node<'_>, subject: Kind) -> Option<usize> {
+        if subject == Kind::Bool {
+            pattern.children().find_map(|p| match p.kind() {
+                K::True => Some(0),
+                K::False => Some(1),
+                _ => None,
+            })
+        } else {
+            self.variant_index(pattern, subject)
+        }
+    }
+
+    fn payload_field_types(&mut self, subject: Kind, tag: usize) -> Vec<Ty> {
+        let Kind::Adt(owner, arguments) = subject else {
+            return Vec::new();
+        };
+        let args = self.tys.list(arguments).to_vec();
+        self.cx.sigs.adts[&owner].variants[tag]
+            .payload
+            .iter()
+            .map(|&ty| self.tys.subst(ty, &args))
+            .collect()
     }
 
     fn exhaustive(&mut self, n: Node<'r>, sty: Ty, arms: &[Node<'r>]) {
@@ -5117,28 +5381,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         }
         let mut covered = vec![false; variants.len()];
+        let mut partial = FastMap::<usize, Vec<_>>::default();
         for &p in &unguarded {
-            let index = if subject == Kind::Bool {
-                p.children().find_map(|c| match c.kind() {
-                    K::True => Some(0),
-                    K::False => Some(1),
-                    _ => None,
-                })
-            } else if p
-                .children()
-                .filter(|child| is_pattern(child.kind()))
-                .all(|child| self.irrefutable(child))
-            {
-                self.variant_index(p, subject)
-            } else {
-                None
+            let Some(tag) = self.pattern_tag(p, subject) else {
+                continue;
             };
-            if let Some(index) = index {
-                covered[index] = true;
+            if covered[tag] {
+                continue;
+            }
+            let fields = || p.children().filter(|c| is_pattern(c.kind()));
+            if fields().all(|c| self.irrefutable(c)) {
+                covered[tag] = true;
+            } else {
+                partial.entry(tag).or_default().push(p);
             }
         }
-        if covered.contains(&false) {
-            self.cover_payloads(subject, &unguarded, &mut covered);
+        for (tag, patterns) in partial {
+            if covered[tag] {
+                continue;
+            }
+            let fields = self.payload_field_types(subject, tag);
+            let rows = patterns
+                .into_iter()
+                .map(|p| {
+                    p.children()
+                        .filter(|c| is_pattern(c.kind()))
+                        .map(|c| (!self.irrefutable(c)).then_some(c))
+                        .collect::<Vec<_>>()
+                })
+                .filter(|row| row.len() == fields.len())
+                .collect::<Vec<_>>();
+            covered[tag] = self.payload_matrix_covers(&fields, &rows);
         }
         let missing: Vec<String> = variants
             .into_iter()

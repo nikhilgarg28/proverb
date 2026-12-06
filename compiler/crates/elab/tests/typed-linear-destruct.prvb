@@ -1,0 +1,15 @@
+#[derive(!Discard)]
+struct Ticket<T: ?Discard> { row: u32, seat: T }
+
+fn redeem<T: ?Discard>(t: Ticket<T>) -> (r: T)
+    gives(@(r === t.seat)) {
+    let original_row = t.row;
+    let Ticket { row, seat } = t;
+    prove!(row === original_row);
+    seat
+}
+
+fn main() -> u32 {
+    let ticket = Ticket { row: 7u32, seat: 42u32 };
+    redeem(ticket)
+}

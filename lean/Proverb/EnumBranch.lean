@@ -35,7 +35,7 @@ private def entries : Arms → List (String × List String × Stmt)
   | .cons tag names body rest => (tag,names,body) :: entries rest
 
 def derive (p : Program) (models : RuntimeModel.Models) (ty : Ty) (value : Term)
-    (arms : Arms) (access : Option CaseAccess := none) : Except String (List Branch) := do
+    (arms : Arms) (access : Option CaseAccess := none) (exclusiveUnary := false) : Except String (List Branch) := do
   let (shape,variants) ← RuntimeModel.enumModel p models ty
   let arms := entries arms
   unless arms.length == shape.variants.length &&
@@ -45,6 +45,7 @@ def derive (p : Program) (models : RuntimeModel.Models) (ty : Ty) (value : Term)
     let some (_,names,body) := arms.find? (·.1 == tag) |
       throw "enum proof branch: missing declared variant"
     let arityOK := match access with
+      | some (.borrow .mut) => names.isEmpty || (exclusiveUnary && names.length == 1 && fields.length == 1)
       | some (.borrow _) => names.isEmpty
       | some .moveBound | some .shareBound => names.isEmpty || names.length == fields.length
       | none => names.length == fields.length

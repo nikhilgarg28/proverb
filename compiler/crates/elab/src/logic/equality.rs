@@ -258,7 +258,7 @@ impl Context<'_> {
         let Some(proposition) = args.first() else {
             return Err(unsupported(expression, "this proof"));
         };
-        let ty = self.expr(*proposition)?;
+        let ty = self.proposition(*proposition)?;
         if args.get(1).is_some_and(|w| w.kind() == K::ComputeProof) {
             let source = one(*proposition)?;
             return self.compute_proof(&ty).ok_or_else(|| {
@@ -269,9 +269,6 @@ impl Context<'_> {
                     "computation does not establish this proposition",
                 ))
             });
-        }
-        if !self.check(ty.clone(), Term::Sort { level: 0 }) {
-            return Err(self.mismatch(*proposition));
         }
         if args.len() == 2 {
             return self.logical_value(args[1], &ty, *proposition);

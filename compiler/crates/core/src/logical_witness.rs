@@ -1,7 +1,8 @@
 //! Logical trait evidence is checked even when the implementation is unused.
 //! Explicit model telescopes preserve receiver and ordinary argument identity.
 //! Generic witnesses quantify models and declared logical bounds before the interface.
-//! Associated/indexed families remain explicit representation gaps.
+//! Ordinary associated types are checked separately from the logical interface.
+//! Indexed families and associated equalities remain representation gaps.
 use crate::TypeParameter;
 use crate::generics::environment::{
     Environment, Evidence as SelectedEvidence, Scope as GenericScope,
@@ -17,9 +18,10 @@ fn model(ty: &Ty) -> Result<Term> {
 /// Apply exactly the models named by the declaration's telescope. The result
 /// is an unchecked candidate type; callers still admit it through the kernel.
 pub fn instantiated(t: &TraitDecl, a: &TraitApplication, interface: &Term) -> Result<Term> {
-    instantiated_with(t, a, interface, model)
+    instantiated_with(None, t, a, interface, model)
 }
 pub(crate) fn instantiated_with(
+    program: Option<&Program>,
     t: &TraitDecl,
     a: &TraitApplication,
     interface: &Term,
@@ -28,24 +30,33 @@ pub(crate) fn instantiated_with(
     if t.parameters.len() != a.types.len() {
         return Err("wrong logical interface type argument count".into());
     }
-    t.logical_models
-        .iter()
-        .try_fold(interface.clone(), |family, name| {
-            let ty = if name == "Self" {
-                &a.receiver
-            } else {
-                let at = t
-                    .parameters
-                    .iter()
-                    .position(|p| &p.name == name)
-                    .ok_or("unknown logical interface model parameter")?;
-                &a.types[at]
-            };
-            Ok(Term::App {
-                r#fn: Box::new(family),
-                arg: Box::new(model(ty)?),
-            })
-        })
+    let family =
+        t.logical_models
+            .iter()
+            .try_fold(interface.clone(), |family, name| -> Result<Term> {
+                let ty = if name == "Self" {
+                    &a.receiver
+                } else {
+                    let at = t
+                        .parameters
+                        .iter()
+                        .position(|p| &p.name == name)
+                        .ok_or("unknown logical interface model parameter")?;
+                    &a.types[at]
+                };
+                Ok(Term::App {
+                    r#fn: Box::new(family),
+                    arg: Box::new(model(ty)?),
+                })
+            })?;
+    Ok(if t.logical_self_snapshot {
+        app(
+            family,
+            crate::runtime_model::snapshot_type(program, &a.receiver)?,
+        )
+    } else {
+        family
+    })
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -136,7 +147,7 @@ impl Scope {
             let Some(interface) = &declaration.logical_interface else {
                 continue;
             };
-            let domain = instantiated_with(declaration, bound, interface, |ty| {
+            let domain = instantiated_with(program, declaration, bound, interface, |ty| {
                 crate::runtime_model::model_type(program, &scope.models, ty)
             })?;
             scope.domains.push(domain);
@@ -233,7 +244,7 @@ pub(crate) fn selected(
                 return Err("this logical bound has no represented evidence path".into());
             };
             if !d.indices.is_empty() || !d.equalities.is_empty() {
-                return Err("indexed or associated logical implementation witnesses are not represented yet".into());
+                return Err("logical implementation witnesses with indices or associated equalities are not represented yet".into());
             }
             let witness = d
                 .logical_witness
@@ -297,16 +308,22 @@ pub(crate) fn selected(
                 .logical_interface
                 .as_ref()
                 .ok_or("logical witness has no interface")?;
-            let ty = instantiated_with(tr, application, interface, |ty| {
-                shifted_by(
-                    &crate::runtime_model::model_type(
-                        Some(self.environment.program),
-                        self.models,
-                        ty,
-                    )?,
-                    self.nodes.len(),
-                )
-            })?;
+            let ty = instantiated_with(
+                Some(self.environment.program),
+                tr,
+                application,
+                interface,
+                |ty| {
+                    shifted_by(
+                        &crate::runtime_model::model_type(
+                            Some(self.environment.program),
+                            self.models,
+                            ty,
+                        )?,
+                        self.nodes.len(),
+                    )
+                },
+            )?;
             let value = WitnessRef::Node(self.nodes.len());
             self.nodes.push(WitnessNode { ty, value: term });
             self.memo.push((application.clone(), value.clone()));
@@ -339,7 +356,7 @@ pub(crate) fn selected(
 pub fn implementation_type(p: &Program, d: &crate::ImplDecl) -> Result<Term> {
     if !d.indices.is_empty() || !d.equalities.is_empty() {
         return Err(
-            "indexed or associated logical implementation witnesses are not represented yet".into(),
+            "logical implementation witnesses with indices or associated equalities are not represented yet".into(),
         );
     }
     let declaration = p
@@ -353,21 +370,51 @@ pub fn implementation_type(p: &Program, d: &crate::ImplDecl) -> Result<Term> {
         .as_ref()
         .ok_or("no logical implementation interface")?;
     let scope = Scope::new_in(&p.generics.traits, &d.parameters, &d.bounds, Some(p))?;
-    let result = instantiated_with(declaration, &d.application, interface, |ty| {
+    let result = instantiated_with(Some(p), declaration, &d.application, interface, |ty| {
         crate::runtime_model::model_type(Some(p), &scope.models, ty)
     })?;
     Ok(scope.close(result, false))
 }
 
+/// Check the interface and return its checked family type for a kernel comparison.
+pub fn checked_interface_type(
+    env: &mut CheckedLogicEnv,
+    t: &TraitDecl,
+    interface: &Term,
+) -> Result<Term> {
+    let arity = t.logical_models.len() + usize::from(t.logical_self_snapshot);
+    let family_type = |level| {
+        (0..arity).fold(Term::Sort { level }, |body, _| {
+            pi(Term::Sort { level: 1 }, body)
+        })
+    };
+    // Type-valued fields raise the witness universe. The inputs remain Types.
+    let regular = family_type(1);
+    match env.check(interface.clone(), regular.clone()) {
+        Ok(_) => Ok(regular),
+        Err(error) => {
+            let dependent = family_type(2);
+            env.check(interface.clone(), dependent.clone())
+                .map_err(|_| error)?;
+            Ok(dependent)
+        }
+    }
+}
+
 pub(crate) fn check(env: &mut CheckedLogicEnv, p: &Program) -> Result<()> {
     for t in &p.generics.traits {
-        if !t.logical_models.is_empty() && t.logical_interface.is_none() {
+        if (!t.logical_models.is_empty() || t.logical_self_snapshot)
+            && t.logical_interface.is_none()
+        {
             return Err("logical model binders require a declared interface".into());
         }
         if let Some(interface) = &t.logical_interface {
-            if !t.indices.is_empty() || !t.bounds.is_empty() || !t.associated.is_empty() {
+            if !t.indices.is_empty()
+                || !t.bounds.is_empty()
+                || t.associated.iter().any(|a| !a.indices.is_empty())
+            {
                 return Err(
-                    "indexed or associated logical interface families are not represented yet"
+                    "logical interface families with indices or trait bounds are not represented yet"
                         .into(),
                 );
             }
@@ -379,14 +426,7 @@ pub(crate) fn check(env: &mut CheckedLogicEnv, p: &Program) -> Result<()> {
                     "logical interface model binders must name distinct declared parameters".into(),
                 );
             }
-            let ty = t
-                .logical_models
-                .iter()
-                .fold(Term::Sort { level: 1 }, |body, _| Term::Pi {
-                    domain: Box::new(Term::Sort { level: 1 }),
-                    body: Box::new(body),
-                });
-            env.check(interface.clone(), ty)?;
+            checked_interface_type(env, t, interface)?;
         }
     }
     for d in &p.generics.impls {

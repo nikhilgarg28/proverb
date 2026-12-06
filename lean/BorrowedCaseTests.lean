@@ -1,7 +1,32 @@
 import Proverb.Litmus
 import Proverb.SharedProjection
+import Proverb.MutablePayload
 
 open Proverb Proverb.Litmus
+
+namespace MutablePayloadTests
+
+private def parent : StorageAddress := .field (.root 0 (.loc "owner")) "choice"
+private def initial := ({} : MState).bind "owner" (.own (.struct [
+  ("choice", .enum "Both" [.int 3, .int 4]), ("spare", .int 9)]))
+
+private def update (st : MState) (i : Nat) (value : Int) :=
+  MutablePayload.editAt st parent "Both" i fun _ => pure (.int value)
+
+private def observe (first second : Nat) : Run String := do
+  let st ← update initial first (if first == 0 then 7 else 42)
+  let st ← update st second (if second == 0 then 7 else 42)
+  return (← readAddress st (.root 0 (.loc "owner"))).show
+
+#guard (observe 0 1).toOption == (observe 1 0).toOption
+#guard (observe 0 1).toOption == some "{choice: Both(7, 42), spare: 9}"
+#guard !(update initial 2 42).isOk
+#guard !(MutablePayload.editAt initial parent "Other" 0 (fun _ => pure (.int 7))).isOk
+#guard !(MutablePayload.editAt initial (.root 0 (.loc "owner")) "Both" 0 (fun _ => pure (.int 7))).isOk
+#guard !(MutablePayload.editAt initial parent "Both" 0 (fun _ => stuck "failed field update")).isOk
+#guard !(modifyAddress initial (.payload parent "Both" 0) (fun _ => pure (.int 42))).isOk
+
+end MutablePayloadTests
 
 namespace ProjectTests
 open SharedProjection
@@ -108,6 +133,37 @@ def returnedSelector : IO Unit := do
         captured == expected && (parent.projectReturned? other).isNone &&
         (parent.projectReturned? outer).isNone
     unless run.toOption == some true do throw (IO.userError s!"wrong returned selector for {field}")
+
+/-- A payload selected through a shared arm binding still addresses the
+    caller's storage after the callee's alias and stack frame are gone. -/
+def returnedPayload : IO Unit := do
+  let selector : FnDecl := {
+    name := "selectPayload", params := [⟨"input", .shr, .named "Packet"⟩],
+    ret := u32, retMode := .shr,
+    body := some (.casePlace .shareBound (.loc "input")
+      (.cons "Pair" ["first","second"] (.returnPlace (.loc "second") [])
+        (.cons "Single" ["only"] (.returnPlace (.loc "only") []) .nil))) }
+  let program : Program := {
+    enums := [{name := "Packet", variants := [("Pair",[u32,u32]),("Single",[u32])]}],
+    fns := [selector] }
+  unless (checkProgram program).isOk do throw (IO.userError s!"invalid shared payload return: {repr (checkProgram program)}")
+  let owned := { selector with params := [⟨"input", .val, .named "Packet"⟩] }
+  if (checkProgram { program with fns := [owned] }).isOk then
+    throw (IO.userError "returned a payload of a by-value parameter")
+  for (tag,fields,index) in [("Pair", [Val.int 42,.int 42], 1), ("Single", [.int 42], 0)] do
+    let packet := Val.enum tag fields
+    let root := StorageAddress.root 0 (.loc "outer")
+    let view : View 5 := ⟨.field root "packet", packet, rfl⟩
+    let st := ({} : MState).bind "outer" (.own (.struct [("packet",packet)]))
+    let st := st.bind "argument" (.ref view.address)
+    let run : Run Bool := do
+      let (.ref addr, after) ← callFn program 100 "selectPayload" [.shr (.loc "argument")] st
+        | return false
+      let some result := view.projectReturned? addr | return false
+      let .int observed ← readCell after result.address | return false
+      let .int captured := result.captured | return false
+      return addr == .payload view.address tag index && observed == 42 && captured == observed
+    unless run.toOption == some true do throw (IO.userError s!"wrong returned payload for {tag}")
 
 /-- Model a Ref whose original extent is already a proper subslice. -/
 def returnedSliceElement : IO Unit := do
@@ -254,6 +310,7 @@ private def replaceOwned : IO Unit := do
 
 def main : IO Unit := do
   ProjectTests.returnedSelector
+  ProjectTests.returnedPayload
   ProjectTests.returnedSliceElement
   replaceOwned
   releaseAfterTag

@@ -122,6 +122,7 @@ pub fn template<'p>(
         return Err("a generic primitive needs a validated runtime intrinsic binding".into());
     }
     if result.definition.ret_mode != Mode::Val
+        && !(result.definition.body.is_some() && matches!(target, CallTarget::Function(..)))
         && !result
             .definition
             .intrinsic

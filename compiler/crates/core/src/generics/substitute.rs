@@ -213,6 +213,8 @@ impl Substitution {
                 .collect(),
             gives_p: f.gives_p.iter().map(|t| self.term(t)).collect(),
             typed_postcondition: f.typed_postcondition.as_ref().map(|p| TypedPostcondition {
+                entry_range_parameters: p.entry_range_parameters.clone(),
+                entry_range_fields: p.entry_range_fields.clone(),
                 requirement: p.requirement.clone(),
                 models: p.models.iter().map(|t| self.ty(t)).collect(),
                 evidence: p.evidence.iter().map(|a| self.application(a)).collect(),

@@ -482,6 +482,19 @@ fn logical_call_statement(
         .any(|n| logical_call(resolved, checked, body, file, n))
 }
 
+fn snapshot_binding(statement: Node<'_>) -> bool {
+    fn snapshot(mut expression: Node<'_>) -> bool {
+        while expression.kind() == K::ParenExpr {
+            let Ok(inner) = one(expression) else {
+                return false;
+            };
+            expression = inner;
+        }
+        expression.kind() == K::SnapExpr
+    }
+    statement.kind() == K::LetStmt && children(statement).last().is_some_and(|&n| snapshot(n))
+}
+
 pub(super) fn runtime_proof_statement(
     resolved: &Resolved,
     checked: &Checked,
@@ -492,6 +505,7 @@ pub(super) fn runtime_proof_statement(
     entry_proof_statement(n)
         || logical_call_statement(resolved, checked, body, file, n)
         || kept::assignment(resolved, file, n).is_some()
+        || snapshot_binding(n)
 }
 
 pub(super) fn proof_assignment_value<'a>(
@@ -514,6 +528,7 @@ struct Context<'a> {
     self_impl: Option<usize>,
     witness_parameters: Vec<(Receiver, proverb_resolve::ItemId, usize)>,
     member_parameters: Vec<(proverb_resolve::ItemId, usize, usize)>,
+    self_snapshot_parameter: Option<usize>,
     runtime_models: Vec<(Receiver, usize)>,
     resolved: &'a Resolved,
     checked: &'a Checked,
@@ -532,6 +547,9 @@ struct Context<'a> {
     /// it across scopes does not retain a value or a fact: expr still checks the
     /// live binding and every projection checks its actual kernel model.
     model_values: BTreeMap<u32, Receiver>,
+    /// Snapshot projections use the declaration's snapshot field types.
+    snapshot_values: BTreeMap<u32, Receiver>,
+    snapshot_bindings: std::collections::BTreeSet<u32>,
     runtime_values: BTreeMap<u32, sequence::RuntimeValue>,
     /// Mutable formals' result-model binders, present only while checking gives.
     final_parameters: Vec<(u32, usize)>,
@@ -577,11 +595,14 @@ impl<'a> Context<'a> {
             parameters: vec![],
             witness_parameters: vec![],
             member_parameters: vec![],
+            self_snapshot_parameter: None,
             runtime_models: vec![],
             environment,
             rewrites: vec![],
             local_values: vec![],
             model_values: BTreeMap::new(),
+            snapshot_values: BTreeMap::new(),
+            snapshot_bindings: std::collections::BTreeSet::new(),
             runtime_values: BTreeMap::new(),
             final_parameters: vec![],
             visible_facts: None,
@@ -623,26 +644,38 @@ impl<'a> Context<'a> {
         self.traits.model(receiver, &available)
     }
 
-    fn bind_witness(&mut self, receiver: Receiver, tr: proverb_resolve::ItemId) {
+    fn bind_witness(
+        &mut self,
+        receiver: Receiver,
+        tr: proverb_resolve::ItemId,
+        at: Node<'_>,
+    ) -> Result<()> {
         let interface = &self.traits.interfaces[&tr];
-        let model = if interface.self_model {
-            if self.model(&receiver).is_none() {
-                self.bind_model(receiver.clone());
-            }
-            self.model(&receiver)
-        } else {
-            None
-        };
-        let ty = interface.type_at(model);
+        if interface.self_model && self.model(&receiver).is_none() {
+            self.bind_model(receiver.clone());
+        }
+        let inputs = interface
+            .inputs_at(self, &receiver)
+            .ok_or_else(|| unsupported(at, "this logical bound's receiver snapshot or model"))?;
+        let ty = interface.type_at(inputs);
         self.witness_parameters
             .push((receiver, tr, self.parameters.len()));
         self.parameters.push((u32::MAX, ty));
+        Ok(())
+    }
+
+    fn bind_self_inputs(&mut self, interface: &traits::Interface) {
+        if interface.self_model {
+            self.bind_model(Receiver::SelfType);
+        }
+        if interface.self_snapshot {
+            self.self_snapshot_parameter = Some(self.parameters.len());
+            self.parameters.push((u32::MAX, Term::Sort { level: 1 }));
+        }
     }
 
     fn bind_default_members(&mut self, tr: proverb_resolve::ItemId) {
-        if self.traits.interfaces[&tr].self_model {
-            self.bind_model(Receiver::SelfType);
-        }
+        self.bind_self_inputs(&self.traits.interfaces[&tr]);
         let needed = self
             .traits
             .default_members(self.resolved, self.checked, self.function_id());
@@ -655,10 +688,10 @@ impl<'a> Context<'a> {
     }
     fn member_type(&self, tr: proverb_resolve::ItemId, member: usize) -> Term {
         let interface = &self.traits.interfaces[&tr];
-        let model = interface
-            .self_model
-            .then(|| self.model(&Receiver::SelfType).unwrap());
-        let members = interface.members_at(model);
+        let arguments = interface
+            .inputs_at(self, &Receiver::SelfType)
+            .expect("bound trait receiver inputs");
+        let members = interface.members_at(&arguments);
         let values = (0..member)
             .map(|m| {
                 self.member_parameters
@@ -972,12 +1005,28 @@ impl<'a> Context<'a> {
     }
     fn ty(&mut self, n: Node<'_>) -> Result<Term> {
         match n.kind() {
-            K::ProofType => self.expr(one(n)?),
+            K::ProofType => self.proposition(one(n)?),
+            K::QualifiedType => self
+                .traits
+                .associated_type(self, n)?
+                .ok_or_else(|| unsupported(n, "this qualified logical type")),
             K::PathType => {
                 let last = n.children().filter(|s| s.kind() == K::PathSeg).last();
                 let definition = last
                     .and_then(|seg| seg.child(K::Ident))
                     .and_then(|name| resolved_at(self.resolved, self.file, name.index()));
+                if matches!(
+                    definition,
+                    Some(Def::Member)
+                        | Some(Def::Local(proverb_resolve::Local {
+                            kind: proverb_resolve::LocalKind::Associated,
+                            type_namespace: true,
+                            ..
+                        }))
+                ) && let Some(associated) = self.traits.associated_type(self, n)?
+                {
+                    return Ok(associated);
+                }
                 if let Some(segment) = last
                     && matches!(definition,
                         Some(Def::Builtin(i)) if proverb_resolve::names::BUILTIN[i as usize].0 == "Snap")
@@ -1092,7 +1141,12 @@ impl<'a> Context<'a> {
             _ => Err(unsupported(n, "this logical type")),
         }
     }
-    fn biconditional_operand(&mut self, term: Term, at: Node<'_>) -> Result<Term> {
+    fn proposition(&mut self, at: Node<'_>) -> Result<Term> {
+        let term = self.expr(at)?;
+        self.proposition_operand(term, at)
+    }
+
+    fn proposition_operand(&mut self, term: Term, at: Node<'_>) -> Result<Term> {
         if self.check(term.clone(), Term::Sort { level: 0 }) {
             Ok(term)
         } else if self.check(term.clone(), c("Bool")) {
@@ -1154,6 +1208,25 @@ impl<'a> Context<'a> {
             K::ClosureExpr => self.logical_closure(n, None),
             K::QuantExpr => self.logical_forall(n),
             K::ProveExpr => self.prove_expression(n),
+            K::PrefixExpr if n.child(K::Bang).is_some() => {
+                let operand = one(n)?;
+                let value = self.expr(operand)?;
+                if self.check(value.clone(), Term::Sort { level: 0 }) {
+                    return Ok(pi(value, c("False")));
+                }
+                if self.check(value.clone(), c("Bool")) {
+                    return Ok(apps(
+                        cu("Bool.rec", vec![1]),
+                        [
+                            lam(c("Bool"), c("Bool")),
+                            c("Bool.true"),
+                            c("Bool.false"),
+                            value,
+                        ],
+                    ));
+                }
+                Err(unsupported(operand, "logical negation at this type"))
+            }
             K::Lit => {
                 let token = n
                     .children()
@@ -1235,10 +1308,10 @@ impl<'a> Context<'a> {
                     "<" => Ok(apps(c("Nat.le"), [app(c("Nat.succ"), a), b])),
                     ">" => Ok(apps(c("Nat.le"), [app(c("Nat.succ"), b), a])),
                     ">=" => Ok(apps(c("Nat.le"), [b, a])),
-                    "===" | "==" => {
+                    "===" | "!==" | "==" | "!=" => {
                         let ty = self.infer(a.clone(), es[0])?;
-                        if op == "=="
-                            && !matches!(&ty, Term::Constant {name,levels} if levels.is_empty() && matches!(name.as_str(), "Nat" | "Bool"))
+                        if matches!(op.as_str(), "==" | "!=")
+                            && !matches!(&ty, Term::Constant {name,levels} if levels.is_empty() && matches!(name.as_str(), "Nat" | "Int" | "Bool"))
                         {
                             return Err(unsupported(
                                 n,
@@ -1249,12 +1322,17 @@ impl<'a> Context<'a> {
                         let Term::Sort { level } = sort else {
                             return Err(self.mismatch(n));
                         };
-                        Ok(apps(cu("Eq", vec![level]), [ty, a, b]))
+                        let equality = apps(cu("Eq", vec![level]), [ty, a, b]);
+                        Ok(if matches!(op.as_str(), "!=" | "!==") {
+                            pi(equality, c("False"))
+                        } else {
+                            equality
+                        })
                     }
                     "&&" | "||" => Ok(apps(c(if op == "&&" { "And" } else { "Or" }), [a, b])),
                     "<==>" => {
-                        let left = self.biconditional_operand(a, es[0])?;
-                        let right = self.biconditional_operand(b, es[1])?;
+                        let left = self.proposition_operand(a, es[0])?;
+                        let right = self.proposition_operand(b, es[1])?;
                         let forward = pi(left.clone(), traits::shifted(&right, 1, 0));
                         let backward = pi(right, traits::shifted(&left, 1, 0));
                         Ok(apps(c("And"), [forward, backward]))
@@ -1466,19 +1544,8 @@ impl<'a> Context<'a> {
             _ => Err(unsupported(statement, "this logical statement")),
         }
     }
-    fn proof_base(&mut self, original_goal: &Term) -> Option<Term> {
-        let reduced = self
-            .environment
-            .reduce_type(self.close(original_goal.clone(), false))
-            .ok()?;
-        let mut goal = &reduced;
-        for _ in &self.parameters {
-            let Term::Pi { body, .. } = goal else {
-                return None;
-            };
-            goal = body;
-        }
-        let mut candidates = if let Some((depth, facts)) = &self.visible_facts {
+    fn visible_proof_parameters(&self) -> Vec<Term> {
+        if let Some((depth, facts)) = &self.visible_facts {
             facts
                 .iter()
                 .map(|p| traits::shifted(p, (self.parameters.len() - depth) as u32, 0))
@@ -1490,7 +1557,35 @@ impl<'a> Context<'a> {
                     index: index as u32,
                 })
                 .collect::<Vec<_>>()
-        };
+        }
+    }
+
+    fn proof_base(&mut self, original_goal: &Term) -> Option<Term> {
+        let (head, arguments) = search::spine(original_goal);
+        if let (Term::Constant { name, levels }, [ty, left, right]) = (head, arguments.as_slice())
+            && name == "Eq"
+            && left == right
+        {
+            let refl = apps(
+                cu("Eq.refl", levels.clone()),
+                [(*ty).clone(), (*left).clone()],
+            );
+            if self.check(refl.clone(), original_goal.clone()) {
+                return Some(refl);
+            }
+        }
+        let reduced = self
+            .environment
+            .reduce_type(self.close(original_goal.clone(), false))
+            .ok()?;
+        let mut goal = &reduced;
+        for _ in &self.parameters {
+            let Term::Pi { body, .. } = goal else {
+                return None;
+            };
+            goal = body;
+        }
+        let mut candidates = self.visible_proof_parameters();
         let mut visible_arguments = candidates.clone();
         for value in self.runtime_values.values() {
             if let sequence::RuntimeValue::Available(value, depth) = value {
@@ -1546,15 +1641,10 @@ impl<'a> Context<'a> {
         }
         for (receiver, tr, position) in &self.witness_parameters {
             let interface = &self.traits.interfaces[tr];
-            let model = if interface.self_model {
-                self.model(receiver)
-            } else {
-                None
-            };
-            if interface.self_model && model.is_none() {
+            let Some(inputs) = interface.inputs_at(self, receiver) else {
                 continue;
-            }
-            let members = interface.members_at(model);
+            };
+            let members = interface.members_at(&inputs);
             let witness = Term::Bound {
                 index: (self.parameters.len() - 1 - position) as u32,
             };
@@ -1563,10 +1653,9 @@ impl<'a> Context<'a> {
                 candidates.push(law.clone());
                 // A zero-argument member may return a quantified proof. Its
                 // result must be applied explicitly; it is not a source formal.
-                if !self.checked.sigs.fns[members[index].function.0 as usize]
-                    .params
-                    .is_empty()
-                {
+                if members[index].function.is_some_and(|function| {
+                    !self.checked.sigs.fns[function.0 as usize].params.is_empty()
+                }) {
                     for argument in &visible_arguments {
                         candidates.push(app(law.clone(), argument.clone()));
                     }
@@ -1580,7 +1669,21 @@ impl<'a> Context<'a> {
                 return Some(proof);
             }
         }
-        self.proof_from_facts(original_goal, &candidates)
+        if let Some(proof) = self.proof_from_facts(original_goal, &candidates) {
+            return Some(proof);
+        }
+        let (Term::Constant { name, levels }, [left, right]) = (head, arguments.as_slice()) else {
+            return None;
+        };
+        if name != "Nat.le" || !levels.is_empty() {
+            return None;
+        }
+        // A closed match can expose an inequality with a constructor
+        // projection as its operand. Compute the operands before proposing
+        // a numeral certificate, then check it against the original goal.
+        let left = self.comparison_form(left)?;
+        let right = self.comparison_form(right)?;
+        self.convert(search::numeral_order(&left, &right)?, original_goal)
     }
 }
 
@@ -1615,6 +1718,12 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     // A marked source body still establishes its own typed guarantees.
     if decl.child(K::TrustedNote).is_some() && decl.child(K::Block).is_none() {
         return false;
+    }
+    if f.ret_mode == proverb_types::items::Mode::Mut
+        && decl.child(K::Block).is_some()
+        && decl.child(K::Gives).is_some_and(has_proof_item)
+    {
+        return true;
     }
     if crate::has_proof_inputs(f) && decl.child(K::Block).is_some() {
         return true;
@@ -1812,7 +1921,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
             || requires_model(f.ret)
             || f.self_ty.is_some_and(requires_model);
         any_descendant(clause, &mut |n| {
-            matches!(n.kind(), K::SnapExpr | K::FinalExpr)
+            matches!(n.kind(), K::SnapExpr | K::FinalExpr | K::MatchExpr)
                 || n.kind() == K::BinExpr
                     && has_model
                     && n.child(K::EqEqEq).is_some()
@@ -2290,6 +2399,7 @@ pub(crate) fn elaborate(
         for t in &mut program.generics.traits {
             t.logical_interface = None;
             t.logical_models.clear();
+            t.logical_self_snapshot = false;
         }
         for d in &mut program.generics.impls {
             d.logical_witness = None;
@@ -2317,6 +2427,7 @@ fn annotate_traits(
                 vec![]
             };
             t.logical_interface = Some(interface.ty.clone());
+            t.logical_self_snapshot = interface.self_snapshot;
         }
     }
     for imp in &traits.implementations {
@@ -2440,7 +2551,7 @@ fn signature<'s>(
                 cx.bind_model(Receiver::Local(token.index()));
             }
             for tr in trait_bounds {
-                cx.bind_witness(Receiver::Local(token.index()), tr);
+                cx.bind_witness(Receiver::Local(token.index()), tr, generic)?;
             }
             continue;
         }
@@ -2483,7 +2594,7 @@ fn signature<'s>(
 
 fn function(cx: &mut Context<'_>, decl: Node<'_>, name: String) -> Result<(Definition, u32)> {
     totality::check_default(cx, decl)?;
-    cx.traits.bind_implementation(cx);
+    cx.traits.bind_implementation(cx, decl)?;
     let (result, ty) = signature(cx, decl, true)?;
     let body = decl
         .child(K::Block)
@@ -2526,7 +2637,7 @@ fn contract_proposition(cx: &mut Context<'_>, clause: Node<'_>) -> Result<Term> 
         let proof = item
             .child(K::ProofType)
             .ok_or_else(|| unsupported(item, "a permission in this typed contract"))?;
-        propositions.push(cx.expr(one(proof)?)?);
+        propositions.push(cx.ty(proof)?);
     }
     let proposition = propositions
         .into_iter()
@@ -2602,11 +2713,11 @@ fn postcondition(
         } else {
             Receiver::Local(source.decl)
         };
-        cx.bind_witness(receiver, *tr);
+        cx.bind_witness(receiver, *tr, decl)?;
         evidence.push(bound.clone());
     }
-    let model = |ty: &Ty, count: usize| {
-        let models = generic
+    let models_in_scope = |count: usize| {
+        generic
             .iter()
             .enumerate()
             .map(|(position, p)| {
@@ -2617,8 +2728,15 @@ fn postcondition(
                     },
                 )
             })
-            .collect();
-        proverb_core::runtime_model::model_type(Some(&cx.traits.model_program), &models, ty).ok()
+            .collect()
+    };
+    let model = |ty: &Ty, count: usize| {
+        proverb_core::runtime_model::model_type(
+            Some(&cx.traits.model_program),
+            &models_in_scope(count),
+            ty,
+        )
+        .ok()
     };
     let source_parameters = f.receiver.iter().map(|(_, decl)| *decl).chain(
         f.params
@@ -2639,11 +2757,7 @@ fn postcondition(
         let mut requirements = Vec::new();
         for proof in f.params.iter().filter_map(|p| p.proof_type) {
             let proof = cx.resolved.world.file(f.file).parsed.tree.node(proof);
-            let proposition = cx.expr(one(proof)?)?;
-            if !cx.check(proposition.clone(), Term::Sort { level: 0 }) {
-                return Err(cx.mismatch(proof));
-            }
-            requirements.push(proposition);
+            requirements.push(cx.ty(proof)?);
         }
         if let Some(needs) = decl.child(K::Needs) {
             let proposition = contract_proposition(cx, needs)?;
@@ -2687,6 +2801,15 @@ fn postcondition(
             .ok_or_else(|| unsupported(result.unwrap_or(decl), "this runtime result snapshot"))?;
         cx.parameters
             .push((result.map_or(u32::MAX, |n| n.index()), result_ty));
+        if core.ret_mode == proverb_core::Mode::Mut {
+            let ty = model(&core.ret, cx.parameters.len())
+                .ok_or_else(|| unsupported(decl, "this accessor's final result snapshot"))?;
+            if let Some(name) = result {
+                cx.final_parameters
+                    .push((name.index(), cx.parameters.len()));
+            }
+            cx.parameters.push((u32::MAX, ty));
+        }
         let proposition = match decl.child(K::Gives) {
             Some(clause) => contract_proposition(cx, clause)?,
             None => c("True"),
@@ -2695,6 +2818,28 @@ fn postcondition(
         cx.parameters.truncate(entry_count);
         cx.final_parameters.clear();
         TypedPostcondition {
+            entry_range_parameters: core
+                .params
+                .iter()
+                .enumerate()
+                .filter_map(|(i, parameter)| {
+                    matches!(parameter.ty, Ty::Int(_) | Ty::SInt(_) | Ty::TargetInt(..))
+                        .then_some(i as u32)
+                })
+                .collect(),
+            entry_range_fields: core
+                .params
+                .iter()
+                .enumerate()
+                .flat_map(|(i, parameter)| {
+                    proverb_core::runtime_model::record_integer_fields(
+                        &cx.traits.model_program,
+                        &parameter.ty,
+                    )
+                    .into_iter()
+                    .map(move |path| (i as u32, path))
+                })
+                .collect(),
             requirement,
             proof_arguments: None,
             evidence,
@@ -2733,6 +2878,16 @@ fn postcondition(
         };
         core.typed_postcondition = Some(post);
         return Ok((definition, *level));
+    }
+    if let Some(range) = proverb_core::typed_postcondition::entry_range_premise(
+        Some(program),
+        &models_in_scope(cx.parameters.len()),
+        &core.params,
+        &post,
+    )
+    .map_err(|e| Box::new(codes::core_rejected(decl.span(), &e)))?
+    {
+        cx.parameters.push((u32::MAX, range));
     }
     let (_, goal) =
         proverb_core::typed_postcondition::obligation_in(program, core, &post, generic, bounds)

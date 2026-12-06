@@ -42,22 +42,7 @@ private def shift (amount : Nat) (term : Term) : Term :=
     | t => t
   go 0 term
 
-/-- Images are oldest source binder first and are all scoped over the complete
-target telescope. Binder-local variables remain local; image terms shift when
-entering a lambda, Pi, or let. A missing free variable is an error. -/
-def substitute (images : List Term) (term : Term) : Except String Term :=
-  let rec go (depth : Nat) : Term → Except String Term
-    | .bound i => do
-      if i < depth then return .bound i
-      let free := i - depth
-      unless free < images.length do throw "proof join: source binder has no predecessor image"
-      return shift depth images[images.length - 1 - free]!
-    | .app f x => return .app (← go depth f) (← go depth x)
-    | .lam d b => return .lam (← go depth d) (← go (depth + 1) b)
-    | .pi d b => return .pi (← go depth d) (← go (depth + 1) b)
-    | .letE d v b => return .letE (← go depth d) (← go depth v) (← go (depth + 1) b)
-    | t => pure t
-  go 0 term
+abbrev substitute := RuntimeModel.substitute
 
 private def boolean (value : Bool) : Term := c (if value then "Bool.true" else "Bool.false")
 private def equal (model a b : Term) : Term := apply (.constant "Eq" [1]) [model,a,b]
@@ -162,10 +147,10 @@ private def checkAt (env : Lean.Environment) (definitions : List ProofKernel.Def
 /-- Produces no source fact from a branch: all source domains must be supplied
 by typed actual arguments. In particular, inventing a False join premise does
 not help; every continuing predecessor would have to prove it. -/
-def instantiate (env : Lean.Environment) (definitions : List ProofKernel.Definition)
-    (source : SourceLemma) (predecessors : List Predecessor) : Except String (List Instance) := do
+private def instantiateAt (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (level : Nat) (source : SourceLemma) (predecessors : List Predecessor) : Except String (List Instance) := do
   if predecessors.isEmpty then throw "proof join: a source proof site has no continuing predecessor"
-  checkAt env definitions source.domains source.goal (.sort 0)
+  checkAt env definitions source.domains source.goal (.sort level)
   checkAt env definitions source.domains source.proof source.goal
   predecessors.mapM fun edge => do
     unless edge.arguments.length == source.domains.length do
@@ -175,9 +160,17 @@ def instantiate (env : Lean.Environment) (definitions : List ProofKernel.Definit
       checkAt env definitions edge.domains edge.arguments[index]! instantiated
     let proof ← substitute edge.arguments source.proof
     let goal ← substitute edge.arguments source.goal
-    checkAt env definitions edge.domains goal (.sort 0)
+    checkAt env definitions edge.domains goal (.sort level)
     checkAt env definitions edge.domains proof edge.goal
     return {goal := edge.goal,proof}
+
+def instantiate (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (source : SourceLemma) (predecessors : List Predecessor) : Except String (List Instance) :=
+  instantiateAt env definitions 0 source predecessors
+
+def instantiateValue (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (source : SourceLemma) (predecessors : List Predecessor) : Except String (List Instance) :=
+  instantiateAt env definitions 1 source predecessors
 
 /-! The first source-join derivation covers unchanged mathematical captures,
 including separately assigned equal values. Differing/branch-private captures
@@ -212,13 +205,6 @@ structure JoinedPoint where
   edges : List Edge
   deriving Inhabited
 
-private def shiftPoint (state : TypedPostcondition.PointState) (binder : TypedPostcondition.PlanBinder) : TypedPostcondition.PointState :=
-  {state with
-    telescope := state.telescope ++ [binder]
-    models := state.models.map fun (n,t) => (n,shift 1 t)
-    evidence := state.evidence.map fun (a,t) => (a,shift 1 t)
-    entryInputs := state.entryInputs.map fun (n,t) => (n,shift 1 t)
-    locals := state.locals.map fun l => {l with value := l.value.map (shift 1)}}
 private def shiftFact (fact : ProofControl.VisibleFact) : ProofControl.VisibleFact :=
   {fact with type := shift 1 fact.type,proof := shift 1 fact.proof}
 private def shiftRewrite (r : ProofControl.ActiveRewrite) : ProofControl.ActiveRewrite :=
@@ -239,7 +225,7 @@ def JoinedPoint.extend (joined : JoinedPoint) (env : Lean.Environment)
     checkAt env definitions edge.domains argument (← substitute edge.arguments binder.domain)
   return {
     point := {joined.point with
-      kernel := shiftPoint joined.point.kernel binder
+      kernel := joined.point.kernel.enter binder
       source := {joined.point.source with
         facts := joined.point.source.facts.map shiftFact
         rewrites := joined.point.source.rewrites.map shiftRewrite}}
@@ -324,7 +310,7 @@ def mergeCommon (env : Lean.Environment) (definitions : List ProofKernel.Definit
       let expected ← substitute edge.arguments domain
       checkAt env definitions edge.domains witness expected
     let binder : TypedPostcondition.PlanBinder := {origin := .sourceJoinFact first.id count,domain}
-    state := shiftPoint state binder
+    state := state.enter binder
     view := {view with
       facts := view.facts.map shiftFact ++ [{candidate with type := shift 1 domain,proof := .bound 0}]
       rewrites := view.rewrites.map shiftRewrite}
@@ -674,11 +660,9 @@ partial def recoverImages (env : Lean.Environment) (definitions : List ProofKern
     {origin := .sourceJoinFact joined.point.id joined.point.kernel.telescope.length,domain} values
   recoverImages env definitions joined terms pending
 
-/-- Recover named proof bindings whose captured proposition changes with the
-runtime values merged above. The declaration identity and lexical owner must
-agree on every predecessor. The proposition is inverted through the actual
-edge substitutions, never proved afresh from private branch facts. A capture
-that has no shared image is reported rather than silently discarded. -/
+/-- Named logical bindings survive a source join when the declaration and
+lexical owner agree on every predecessor. The type is inverted through the
+actual edge substitutions and checked with each incoming value. -/
 def mergeNamedInto (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (initial : JoinedPoint) (points : List ProofControl.SourcePoint) : Except String JoinedPoint := do
   unless points.length == initial.edges.length && !points.isEmpty do
@@ -691,15 +675,19 @@ def mergeNamedInto (env : Lean.Environment) (definitions : List ProofKernel.Defi
   let mut joined := initial
   let first :: _ := points | throw "proof join: missing named-proof predecessor"
   for candidate in first.source.facts do
-    let .named id := candidate.origin | continue
+    let some (id,level) := (match candidate.origin with
+      | .named id => some (id,0)
+      | .namedValue id => some (id,1)
+      | _ => none) | continue
     let mut matching := []
     for point in points do
-      let facts := point.source.facts.filter fun f => f.origin == .named id && f.owner == candidate.owner
+      let facts := point.source.facts.filter fun f => f.origin.binding == some id && f.owner == candidate.owner
       if facts.length > 1 then throw "proof join: duplicate named proof on a predecessor"
       if let [fact] := facts then
+        unless fact.origin == candidate.origin do throw "proof join: named binding changes kind on a predecessor"
         unless point.source.scopes.contains fact.owner do throw "proof join: named proof has no active owner"
         let domains := point.kernel.telescope.map (·.domain)
-        checkAt env definitions domains fact.type (.sort 0)
+        checkAt env definitions domains fact.type (.sort level)
         checkAt env definitions domains fact.proof fact.type
         matching := matching ++ [fact]
     if matching.length != points.length then continue

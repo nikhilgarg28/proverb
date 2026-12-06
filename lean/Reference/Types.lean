@@ -272,7 +272,7 @@ structure World where
   ifaces : Std.HashMap String (Array String)
   /-- Resolved standard comparison traits, separately from the general
   trait names retained for existing method-lookup coverage. -/
-  comparisonIfaces : Std.HashMap String (Array String) := {}
+  comparisonIfaces : Std.HashMap String (Array (String × TraitInstance)) := {}
   intMethods : Std.HashMap String (Array Nat) := {}
   intIfaceMethods : Std.HashMap String (Array Nat) := {}
   /-- constants and statics -/
@@ -870,7 +870,12 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       let application : TraitApplication := {
         key,receiver := readTy w sc selfNode
         arguments := (((segments f traitPath).2.map f.nodes).getD #[]).map (readTy w sc)}
-      w := {w with instances := w.instances.push {generics := gens,application,file := fi,node := n}}
+      let candidate : TraitInstance := {generics := gens,application,file := fi,node := n}
+      w := {w with instances := w.instances.push candidate}
+      if let .adt owner _ := application.receiver then
+        if let some name := comparisonTraitName w (.item key) then
+          let entries := (w.comparisonIfaces[owner]?.getD #[]).push (name,candidate)
+          w := {w with comparisonIfaces := w.comparisonIfaces.insert owner entries}
   for fi in [0:files.size] do
     let tf := files[fi]!
     for n in tf.src.nodes 0 do
@@ -950,9 +955,6 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
             w := { w with ifaceReceivers := w.ifaceReceivers.insert k ((w.ifaceReceivers[k]?.getD #[]).push (selfTy,members)) }
             if let some last := (segments f i).1.back? then
               w := { w with ifaces := w.ifaces.insert k ((w.ifaces[k]?.getD #[]).push (f.text last)) }
-              if let some d := tf.names[last]? then
-                if let some name := comparisonTraitName w d then
-                  w := { w with comparisonIfaces := w.comparisonIfaces.insert k ((w.comparisonIfaces[k]?.getD #[]).push name) }
         let some l := f.child n "ItemList" | continue
         for m in f.nodes l do
           if f.kind m != "FnItem" then continue

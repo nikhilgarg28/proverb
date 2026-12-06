@@ -1,0 +1,47 @@
+use std::logical::ModelOf;
+
+struct Pair<A, B> { first: A, second: B }
+
+trait Relation {
+    logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    logic fn reflexive(a: ModelOf<Self>) -> @(Self::same(a, a));
+    logic fn again(a: ModelOf<Self>) -> @(Self::same(a, a)) { Self::reflexive(a) }
+}
+
+trait Mark {
+    logic fn marked(a: ModelOf<Self>) -> Prop;
+}
+impl Mark for bool {
+    logic fn marked(a: bool) -> Prop { a === a }
+}
+impl Mark for u32 {
+    logic fn marked(a: Nat) -> Prop { a === a }
+}
+
+impl<A, B: Mark> Relation for Pair<A, B> {
+    logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop { a.second === b.second }
+    logic fn reflexive(a: ModelOf<Self>) -> @(Self::same(a, a)) {
+        rewrite Self::same(a, a) => a.second === a.second using unfold!(Self::same(a, a));
+        _
+    }
+}
+
+logic fn number(a: ModelOf<Pair<bool, u32>>) -> @(<Pair<bool, u32> as Relation>::same(a, a)) {
+    <Pair<bool, u32> as Relation>::reflexive(a)
+}
+
+logic fn flag(a: ModelOf<Pair<u32, bool>>) -> @(<Pair<u32, bool> as Relation>::same(a, a)) {
+    <Pair<u32, bool> as Relation>::again(a)
+}
+
+fn read(a: &Pair<bool, u32>, b: &Pair<u32, bool>) -> u32 {
+    prove(<Pair<bool, u32> as Relation>::same(a, a)) by number(a);
+    prove(<Pair<u32, bool> as Relation>::same(b, b)) by flag(b);
+    if b.second { a.second } else { 0 }
+}
+
+fn main() -> u32 {
+    let a = Pair { first: false, second: 42u32 };
+    let b = Pair { first: 0u32, second: true };
+    read(&a, &b)
+}

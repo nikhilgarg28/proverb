@@ -244,6 +244,21 @@ fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)
         }
     };
     let body = match body {
+        c::Stmt::HoldCallInstance(alias, target, inputs, needs, gives) => {
+            mutable(&c::Place::Loc(alias.clone()));
+            for input in inputs {
+                if let c::Arg::Mut(place) = input {
+                    mutable(place);
+                }
+            }
+            c::Stmt::HoldCallInstance(
+                "$held call result".into(),
+                target.clone(),
+                args(inputs, &rename)?,
+                needs.clone(),
+                gives.clone(),
+            )
+        }
         c::Stmt::Hold(dst, c::Mode::Shr, source) => {
             let dst = c::Place::Loc(dst.clone());
             mutable(&dst);
@@ -718,15 +733,8 @@ impl Plan {
                         .generics
                         .functions
                         .iter()
-                        .find(|f| {
-                            f.definition.name == *function
-                                && f.definition
-                                    .intrinsic
-                                    .is_some_and(|i| i.lifetime_accessor().is_some())
-                        })
-                        .ok_or_else(|| {
-                            err("dictionary accessor requires a validated shared reference binding")
-                        })?;
+                        .find(|f| f.definition.name == *function)
+                        .ok_or_else(|| err("unknown dictionary accessor"))?;
                     let substitution = Substitution {
                         types: declaration
                             .parameters
@@ -742,6 +750,23 @@ impl Plan {
                             .zip(indices.iter().cloned())
                             .collect(),
                     };
+                    let definition = &declaration.definition;
+                    if definition.ret_mode != c::Mode::Val
+                        && definition.body.is_some()
+                        && definition.intrinsic.is_none()
+                    {
+                        slots(
+                            program,
+                            p,
+                            &c::Stmt::Var(name.clone(), substitution.ty(&definition.ret)),
+                        )?;
+                        p.mark_projection(name);
+                        return Ok(());
+                    }
+                    let mode = definition
+                        .intrinsic
+                        .and_then(c::Intrinsic::lifetime_accessor)
+                        .ok_or_else(|| err("unsupported dictionary accessor binding"))?;
                     let captured = substitution.ty(&declaration.definition.params[0].ty);
                     let capture = format!("$shared accessor receiver {}", p.borrows.len());
                     if p.slots.iter().any(|(name, _)| *name == capture) {
@@ -751,25 +776,23 @@ impl Plan {
                         pointee: substitution.ty(&declaration.definition.ret),
                         capture: capture.clone(),
                         target: target.clone(),
-                        mode: declaration
-                            .definition
-                            .intrinsic
-                            .and_then(c::Intrinsic::lifetime_accessor)
-                            .unwrap(),
+                        mode,
                     };
                     if p.borrows.insert(name.clone(), recipe).is_some() {
                         return Err(err("shared accessors require distinct dictionary names"));
                     }
                     p.slots.push((capture, captured));
                 }
-                c::Stmt::CasePlace(c::CaseAccess::Borrow(_), _, arms) => {
+                c::Stmt::CasePlace(c::CaseAccess::Borrow(c::Mode::Shr | c::Mode::Val), _, arms) => {
                     for arm in arms {
                         slots(program, p, &arm.body)?;
                     }
                 }
                 c::Stmt::CaseE(_, arms)
                 | c::Stmt::CasePlace(
-                    c::CaseAccess::MoveBound | c::CaseAccess::ShareBound,
+                    c::CaseAccess::MoveBound
+                    | c::CaseAccess::ShareBound
+                    | c::CaseAccess::Borrow(c::Mode::Mut),
                     _,
                     arms,
                 ) => {
@@ -793,7 +816,13 @@ impl Plan {
                         }
                         for (n, t) in a.binds.iter().zip(&payload.1) {
                             slots(program, p, &c::Stmt::Var(n.clone(), t.clone()))?;
-                            if matches!(s, c::Stmt::CasePlace(c::CaseAccess::ShareBound, ..)) {
+                            if matches!(
+                                s,
+                                c::Stmt::CasePlace(
+                                    c::CaseAccess::ShareBound | c::CaseAccess::Borrow(c::Mode::Mut),
+                                    ..
+                                )
+                            ) {
                                 p.mark_projection(n);
                             }
                         }
@@ -813,7 +842,12 @@ impl Plan {
             return Err(err("a dictionary accessor name also names a value slot"));
         }
         plan.result = plan.slots.len();
-        plan.slots.push((result_name, plan.definition.ret.clone()));
+        let result_type = if plan.definition.ret_mode != c::Mode::Val {
+            c::Ty::Ptr(Box::new(c::Ty::Unit))
+        } else {
+            plan.definition.ret.clone()
+        };
+        plan.slots.push((result_name, result_type));
         plan.control = plan.control(&body)?;
         // Instances clone only the signature, never the shared source body.
         plan.definition.body = None;
@@ -1071,6 +1105,18 @@ impl Plan {
                     })
                 })?
             }
+            c::Stmt::HoldCallInstance(name, _, args, _, _) if !self.borrows.contains_key(name) => {
+                let mut roots = vec![name.clone()];
+                roots_args(args, &mut roots);
+                self.layout_operation(&roots, |names| {
+                    let (body, modes) = canonical(s, names)?;
+                    Ok(LayoutCallback {
+                        body,
+                        modes,
+                        projected_outputs: Some(ProjectionOutputs::Hold(0)),
+                    })
+                })?
+            }
             c::Stmt::HoldCallInstance(name, _, args, _, _) => {
                 let reference = match args.as_slice() {
                     [c::Arg::Val(reference)] => reference.clone(),
@@ -1089,6 +1135,22 @@ impl Plan {
                 )?
             }
             c::Stmt::Release(name) if self.borrows.contains_key(name) => Control::Block(vec![]),
+            c::Stmt::ReturnPlace(c::Place::Loc(name), _)
+                if self.definition.ret_mode != c::Mode::Val =>
+            {
+                let source = self
+                    .slots
+                    .iter()
+                    .position(|(n, _)| n == name)
+                    .ok_or_else(|| err("unknown returned shared place"))?;
+                Control::Block(vec![
+                    Control::AliasSlot {
+                        destination: self.result,
+                        source,
+                    },
+                    Control::Return,
+                ])
+            }
             c::Stmt::Ret(o, _) => {
                 let p = c::Place::Loc(self.slots[self.result].0.clone());
                 let mut roots = vec![p.root().to_string()];
@@ -1169,9 +1231,14 @@ impl Plan {
                     let mut modes = vec![c::Mode::Shr; roots.len()];
                     modes[0] = c::Mode::Mut;
                     let mut recipes = vec![];
-                    let mut projected_outputs =
-                        matches!(s, c::Stmt::CasePlace(c::CaseAccess::ShareBound, ..))
-                            .then(Vec::new);
+                    let mut projected_outputs = matches!(
+                        s,
+                        c::Stmt::CasePlace(
+                            c::CaseAccess::ShareBound | c::CaseAccess::Borrow(c::Mode::Mut),
+                            ..
+                        )
+                    )
+                    .then(Vec::new);
                     for (i, a) in arms.iter().enumerate() {
                         let mut body = vec![c::Stmt::Assign(
                             c::Place::Loc("r0".into()),
@@ -1656,7 +1723,7 @@ impl Runtime<'_> {
             &mut f,
             "frame",
             frame_ty,
-            if plan.projection_slots.is_empty() {
+            if plan.projection_slots.is_empty() && plan.definition.ret_mode == c::Mode::Val {
                 Mode::Shared
             } else {
                 Mode::Mutable
@@ -2065,7 +2132,8 @@ impl Runtime<'_> {
             Value::Call(
                 shared.function,
                 vec![
-                    if plan.projection_slots.is_empty() {
+                    if plan.projection_slots.is_empty() && plan.definition.ret_mode == c::Mode::Val
+                    {
                         Arg::Shared(Place::Local(frame))
                     } else {
                         Arg::Mutable(Place::Local(frame))
@@ -2074,9 +2142,21 @@ impl Runtime<'_> {
                 ],
             ),
         ));
+        let returned = if plan.definition.ret_mode != c::Mode::Val {
+            let result_type = f.result;
+            let typed = Self::local(&mut f, "returned place", result_type);
+            ss.push(Self::assign(
+                &mut f,
+                typed,
+                Value::PointerCast(Operand::Read(Place::Field(frame, plan.result)), result_type),
+            ));
+            typed
+        } else {
+            LocalId(plan.result)
+        };
         ss.push(Self::stmt(
             &mut f,
-            Stmt::Return(Operand::Read(Place::Local(LocalId(plan.result)))),
+            Stmt::Return(Operand::Read(Place::Local(returned))),
         ));
         f.body = Some(Self::stmt(&mut f, Stmt::Block(ss)));
         self.program.functions[instance.function] = f;

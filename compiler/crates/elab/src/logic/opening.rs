@@ -71,7 +71,9 @@ fn needs_computation(term: &Term) -> bool {
         if let Term::Constant { name, .. } = head {
             match name.as_str() {
                 "Nat.add" | "Nat.sub" | "Nat.mul" | "Nat.pred" | "Nat.succ" | "Nat.rec"
-                | "Nat.le.rec" | "Bool.rec" | "Eq.rec" | "And.left" | "And.right" => return true,
+                | "Nat.le.rec" | "Int.rec" | "Bool.rec" | "Eq.rec" | "And.left" | "And.right" => {
+                    return true;
+                }
                 "PSigma.fst" | "PSigma.snd"
                     if args.get(2).is_some_and(|arg| {
                         matches!(spine(arg).0,
@@ -370,7 +372,7 @@ impl Context<'_> {
         }
         Ok(equation)
     }
-    fn comparison_form(&mut self, term: &Term) -> Option<Term> {
+    pub(super) fn comparison_form(&mut self, term: &Term) -> Option<Term> {
         let compact = runtime::substitute_binders(term);
         if !needs_computation(&compact) {
             return Some(compact);
@@ -500,6 +502,20 @@ impl Context<'_> {
         }
         self.check(value.clone(), changed.clone())
             .then_some((value, changed))
+    }
+
+    /// Specialize a visible proof at one constructor of an erased snapshot
+    /// conversion. The generated equality scopes the transported fact to
+    /// this arm, and the kernel checks the transported proposition.
+    pub(super) fn snapshot_branch_fact(&mut self, proof: Term, rule: &Rewrite) -> Option<Term> {
+        let ty = self.fact_type(&proof)?;
+        let ty = self.comparison_form(&ty)?;
+        let changed = replace(&ty, &rule.left, &rule.right, 0);
+        if ty == changed || !self.check(ty.clone(), Term::Sort { level: 0 }) {
+            return None;
+        }
+        let value = rule.rewrite(&ty, proof, 0);
+        self.check(value.clone(), changed).then_some(value)
     }
     pub(super) fn proof_rewritten(&mut self, goal: &Term) -> Option<Term> {
         // Source rewrite order is observable. Try it alone first; compiler

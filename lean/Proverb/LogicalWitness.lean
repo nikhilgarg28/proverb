@@ -4,16 +4,19 @@ import Proverb.RuntimeModel
 Their model telescope retains receiver/trait argument identity. Implementations
 supply ordinary checked values, never axioms or runtime calls. -/
 namespace Proverb.LogicalWitness
-def instantiatedUsing (model : Ty → Except String ProofKernel.Term) (t : TraitDecl) (a : TraitApplication) (interface : ProofKernel.Term) : Except String ProofKernel.Term := do
+def instantiatedUsing (program : Program) (model : Ty → Except String ProofKernel.Term) (t : TraitDecl) (a : TraitApplication) (interface : ProofKernel.Term) : Except String ProofKernel.Term := do
   unless t.parameters.length == a.types.length do throw "wrong logical interface type argument count"
   let arguments := ("Self",a.receiver) :: (t.parameters.map (·.name)).zip a.types
   let models ← t.logicalModels.mapM fun name => do
     let some ty := arguments.lookup name | throw "unknown logical interface model parameter"
     model ty
-  pure (models.foldl ProofKernel.Term.app interface)
+  let family := models.foldl ProofKernel.Term.app interface
+  if t.logicalSelfSnapshot then
+    return .app family (← RuntimeModel.snapshotType program a.receiver)
+  return family
 
 def instantiated (t : TraitDecl) (a : TraitApplication) (interface : ProofKernel.Term) (program : Program := {}) : Except String ProofKernel.Term :=
-  instantiatedUsing (RuntimeModel.type program []) t a interface
+  instantiatedUsing program (RuntimeModel.type program []) t a interface
 
 
 abbrev Models := List (String × ProofKernel.Term)
@@ -49,7 +52,7 @@ def scope (p : Program) (parameters : List TypeParameter) (bounds : List TraitAp
     if evidence.any (·.1 == a) then continue
     let some tr := p.traits.find? (·.name == a.name) | continue
     let some interface := tr.logicalInterface | continue
-    let domain ← instantiatedUsing (fun ty => modelUsing models ty p) tr a interface
+    let domain ← instantiatedUsing p (fun ty => modelUsing models ty p) tr a interface
     domains := domains ++ [domain]
     models := models.map fun (n,t) => (n,shift t)
     evidence := evidence.map (fun (a,t) => (a,shift t)) ++ [(a,.bound 0)]
@@ -91,7 +94,7 @@ private partial def selectWitness (p : Program) (context : Generics.Scope)
   let d := selected.implementation
   let m := selected.substitution
   unless d.indices.isEmpty && d.equalities.isEmpty do
-    throw "indexed or associated logical implementation witnesses are not represented yet"
+    throw "logical implementation witnesses with indices or associated equalities are not represented yet"
   let some witness := d.logicalWitness | throw "implementation has no logical witness"
   let mut state := state
   let mut arguments : List WitnessRef := []
@@ -113,7 +116,7 @@ private partial def selectWitness (p : Program) (context : Generics.Scope)
   if d.parameters.isEmpty && arguments.isEmpty then return (.outer witness,state)
   let some tr := p.traits.find? (·.name == application.name) | throw "unknown logical witness trait"
   let some interface := tr.logicalInterface | throw "logical witness has no interface"
-  let type ← instantiatedUsing (fun ty => return shifted state.nodes.length (← modelUsing models ty p)) tr application interface
+  let type ← instantiatedUsing p (fun ty => return shifted state.nodes.length (← modelUsing models ty p)) tr application interface
   let result := WitnessRef.node state.nodes.length
   return (result,{nodes := state.nodes ++ [{type,value := term}],memo := (application,result)::state.memo})
 
@@ -125,16 +128,22 @@ def selected (p : Program) (context : Generics.Scope) (models : Models)
 
 def check (env : Lean.Environment) (p : Program) : Except String Unit := do
   for t in p.traits do
-    if !t.logicalModels.isEmpty && t.logicalInterface.isNone then
+    if (!t.logicalModels.isEmpty || t.logicalSelfSnapshot) && t.logicalInterface.isNone then
       throw "logical model binders require a declared interface"
     if let some interface := t.logicalInterface then
-      unless t.indices.isEmpty && t.bounds.isEmpty && t.associated.isEmpty do
-        throw "indexed or associated logical interface families are not represented yet"
+      unless t.indices.isEmpty && t.bounds.isEmpty && t.associated.all (·.indices.isEmpty) do
+        throw "logical interface families with indices or trait bounds are not represented yet"
       unless t.logicalModels.eraseDups.length == t.logicalModels.length &&
           t.logicalModels.all (fun n => n == "Self" || t.parameters.any (·.name == n)) do
         throw "logical interface model binders must name distinct declared parameters"
-      let type := t.logicalModels.foldr (fun _ body => .pi (.sort 1) body) (ProofKernel.Term.sort 1)
-      ProofKernel.check env {definitions := p.logicalDefinitions, term := interface, type}
+      let request (level : Nat) : ProofKernel.Request := {
+        definitions := p.logicalDefinitions, term := interface
+        type := t.logicalModels.foldr (fun _ body => .pi (.sort 1) body)
+          (if t.logicalSelfSnapshot then .pi (.sort 1) (.sort level) else .sort level) }
+      -- A witness can store a logical type alongside the operations on it.
+      -- The model binders still take ordinary logical types in either case.
+      if let .error first := ProofKernel.check env (request 1) then
+        if (ProofKernel.check env (request 2)).isOk then pure () else throw first
   for d in p.impls do
     let some t := p.traits.find? (·.name == d.application.name)
       | throw "unknown trait for logical implementation witness"
@@ -144,9 +153,9 @@ def check (env : Lean.Environment) (p : Program) : Except String Unit := do
     | none,some _ => throw "implementation has no declared logical interface"
     | some interface,some witness =>
       unless d.indices.isEmpty && d.equalities.isEmpty do
-        throw "indexed or associated logical implementation witnesses are not represented yet"
+        throw "logical implementation witnesses with indices or associated equalities are not represented yet"
       let binders ← scope p d.parameters d.bounds
-      let result ← instantiatedUsing (fun ty => modelUsing binders.models ty p) t d.application interface
+      let result ← instantiatedUsing p (fun ty => modelUsing binders.models ty p) t d.application interface
       let type := binders.domains.foldr ProofKernel.Term.pi result
       ProofKernel.check env {definitions := p.logicalDefinitions,term := witness,type}
 

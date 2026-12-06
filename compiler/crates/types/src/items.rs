@@ -128,6 +128,8 @@ pub struct AssociatedSig {
     pub token: u32,
     pub copy: bool,
     pub discard: bool,
+    /// The declaration supplies an erased type in its checked logical witness.
+    pub logical: bool,
     pub indexed: bool,
     pub bounds: Vec<TraitApplication>,
     pub value: Option<Ty>,
@@ -629,6 +631,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             };
             let mut copy = false;
             let mut discard = true;
+            let mut logical = false;
             let nodes = member
                 .child(K::Bounds)
                 .into_iter()
@@ -646,6 +649,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 match class.map(|(name, _, _)| name) {
                     Some("Copy") => copy = true,
                     Some("Discard") if bound.child(K::Question).is_some() => discard = false,
+                    Some("Logical") => logical = true,
                     _ => {}
                 }
             }
@@ -669,6 +673,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 token: token.index(),
                 copy,
                 discard,
+                logical,
                 indexed: member.child(K::Generics).is_some() || member.child(K::Params).is_some(),
                 bounds,
                 value,

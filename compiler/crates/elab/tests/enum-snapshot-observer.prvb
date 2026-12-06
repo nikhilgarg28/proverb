@@ -1,0 +1,27 @@
+struct Reading { code: u8 }
+enum Signal<T> { First(T), Second(T) }
+
+logic fn code(s: Snap<Signal<Reading>>) -> Snap<u8> {
+    match s {
+        Signal::First(reading) => reading.code,
+        Signal::Second(reading) => reading.code,
+    }
+}
+
+enum Tagged { Missing, Left(bool), Right(bool) }
+
+logic fn has_left(s: Snap<Tagged>) -> bool {
+    match s {
+        Tagged::Missing => false,
+        Tagged::Left(flag) => flag,
+        Tagged::Right(_) => false,
+    }
+}
+
+fn main() -> (r: u32) gives(@(r === 42)) {
+    let flag = Tagged::Left(true);
+    prove(has_left(snap!(flag)) === true) by unfold!(has_left(snap!(flag)));
+    let other = Tagged::Right(true);
+    prove(has_left(snap!(other)) === false) by unfold!(has_left(snap!(other)));
+    42
+}

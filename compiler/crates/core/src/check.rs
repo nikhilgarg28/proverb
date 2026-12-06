@@ -2192,14 +2192,40 @@ impl<'a, 'p> Cx<'a, 'p> {
     }
 
     fn check_return_place(&mut self, s: &mut Sym, place: IPlace, gives: &[Name]) -> Chk<()> {
-        if self.sig.ret_mode != Mode::Shr {
-            return Err("a shared accessor result is required".into());
+        let mode = self.sig.ret_mode;
+        if mode == Mode::Val {
+            return Err("an accessor result is required".into());
         }
-        if self
-            .lists
-            .local_root(place)
-            .and_then(|name| self.param_mode(name))
-            != Some(Mode::Shr)
+        if let IPlace::Loc(alias) = place
+            && let Some(hold) = s.hold_of(alias).filter(|h| h.payload.is_some())
+        {
+            let [(IPlace::Loc(parent), kept)] = hold.keeps.as_slice() else {
+                return Err("payload return requires a shared parameter".into());
+            };
+            if *kept != mode
+                || self.param_mode(*parent) != Some(mode)
+                || !s
+                    .holds
+                    .iter()
+                    .all(|h| h.payload.is_some() && h.mode == mode && h.keeps == hold.keeps)
+            {
+                return Err("payload return requires sibling holds of one shared parameter".into());
+            }
+            let ty = self.place_ty(s, place)?;
+            let FC::Whole(value) = self.read_fc(s, place)? else {
+                return Err("the returned payload is not whole".into());
+            };
+            for sibling in std::mem::take(&mut s.holds) {
+                s.remove_local(sibling.name);
+            }
+            return self.finish_return(s, value, ty, gives);
+        }
+        if mode != Mode::Shr
+            || self
+                .lists
+                .local_root(place)
+                .and_then(|name| self.param_mode(name))
+                != Some(Mode::Shr)
             || matches!(place, IPlace::Part(id) if self.lists.part(id).hi.is_some())
         {
             return Err("the returned place must be rooted in a shared parameter".into());
@@ -2870,8 +2896,10 @@ impl<'a, 'p> Cx<'a, 'p> {
                         ));
                     }
                     let binds = lists.names(*binds);
-                    if matches!(input, ICaseInput::Place(CaseAccess::Borrow(_), _))
-                        && !binds.is_empty()
+                    if matches!(
+                        input,
+                        ICaseInput::Place(CaseAccess::Borrow(Mode::Val | Mode::Shr), _)
+                    ) && !binds.is_empty()
                     {
                         return Err(format!(
                             "borrowed case arm {}: payload aliases are not represented",
@@ -2889,7 +2917,11 @@ impl<'a, 'p> Cx<'a, 'p> {
                     }
                     for (field, (x, t)) in binds.iter().zip(tys).enumerate() {
                         let v = self.fresh()?;
-                        if let ICaseInput::Place(CaseAccess::ShareBound, p) = input {
+                        if let ICaseInput::Place(
+                            access @ (CaseAccess::ShareBound | CaseAccess::Borrow(Mode::Mut)),
+                            p,
+                        ) = input
+                        {
                             if arm.has_local(*x) {
                                 return Err(format!(
                                     "arm {}: payload hold {} is already declared",
@@ -2897,7 +2929,12 @@ impl<'a, 'p> Cx<'a, 'p> {
                                     self.n(*x)
                                 ));
                             }
-                            self.hold_place(&mut arm, *x, Mode::Shr, *p, Some((*variant, field)))?;
+                            let mode = if *access == CaseAccess::ShareBound {
+                                Mode::Shr
+                            } else {
+                                Mode::Mut
+                            };
+                            self.hold_place(&mut arm, *x, mode, *p, Some((*variant, field)))?;
                         } else if arm.has_local(*x) {
                             arm.shadowed = true;
                         }
@@ -3231,6 +3268,13 @@ impl<'a, 'p> Cx<'a, 'p> {
                 {
                     match h.path {
                         Some(p) => self.update_part(s, p, t, Some(&h.indices))?,
+                        None if h.payload.is_some() => {
+                            let [(parent, Mode::Mut)] = h.keeps.as_slice() else {
+                                return Err("invalid exclusive payload origin".into());
+                            };
+                            let latest = self.fresh()?;
+                            self.update_part(s, *parent, latest, Some(&h.indices))?;
+                        }
                         None => {
                             for f in h.finals {
                                 let fact =
@@ -3495,9 +3539,37 @@ impl<'p> Worker<'p> {
         }
         let Some(body) = &f.body else { return Ok(()) };
         if sig.ret_mode != Mode::Val {
+            fn payload_return(body: &Stmt, bindings: &[String]) -> bool {
+                match body {
+                    Stmt::ReturnPlace(crate::Place::Loc(name), _) => bindings.contains(name),
+                    Stmt::Block(stmts) => {
+                        let mut code = stmts.iter().filter(|s| !matches!(s, Stmt::Skip));
+                        match (code.next(), code.next(), code.next(), code.next()) {
+                            (Some(s), None, None, None) => payload_return(s, bindings),
+                            (
+                                Some(Stmt::Var(name, _)),
+                                Some(Stmt::Assign(
+                                    crate::Place::Loc(dst),
+                                    crate::RVal::Call(..) | crate::RVal::Instance(..),
+                                )),
+                                Some(Stmt::CaseE(
+                                    crate::Operand::Move(crate::Place::Loc(value)),
+                                    arms,
+                                )),
+                                None,
+                            ) => name == dst && dst == value && arms.is_empty(),
+                            _ => false,
+                        }
+                    }
+                    _ => false,
+                }
+            }
             fn direct_projection(body: &Stmt) -> bool {
                 match body {
                     Stmt::ReturnPlace(..) => true,
+                    Stmt::CasePlace(CaseAccess::ShareBound, crate::Place::Loc(_), arms) => {
+                        arms.iter().all(|arm| payload_return(&arm.body, &arm.binds))
+                    }
                     Stmt::Ite(_, yes, no) => direct_projection(yes) && direct_projection(no),
                     Stmt::CaseE(_, arms) => matches!(arms.as_slice(), [yes, no] if
                         yes.variant == "true" && no.variant == "false" &&
@@ -3510,12 +3582,69 @@ impl<'p> Worker<'p> {
                     _ => false,
                 }
             }
-            if sig.ret_mode != Mode::Shr
-                || !direct_projection(body)
+            fn projection_prefix(s: &Stmt) -> bool {
+                match s {
+                    Stmt::Skip
+                    | Stmt::Var(..)
+                    | Stmt::Drop(..)
+                    | Stmt::End(..)
+                    | Stmt::Assign(..) => true,
+                    Stmt::Block(statements) => statements.iter().all(projection_prefix),
+                    _ => false,
+                }
+            }
+            fn bound_projection(body: &Stmt, bindings: &[String]) -> bool {
+                if payload_return(body, bindings) {
+                    return true;
+                }
+                let Stmt::Block(stmts) = body else {
+                    return false;
+                };
+                let mut code = stmts.iter().rev().filter(|s| !matches!(s, Stmt::Skip));
+                code.next()
+                    .is_some_and(|last| bound_projection(last, bindings))
+                    && code.all(projection_prefix)
+            }
+            fn exclusive_projection(body: &Stmt, parent: &str) -> bool {
+                match body {
+                    Stmt::CasePlace(
+                        CaseAccess::Borrow(Mode::Mut),
+                        crate::Place::Loc(name),
+                        arms,
+                    ) => {
+                        name == parent
+                            && arms.iter().all(|arm| {
+                                arm.binds.len() <= 1
+                                    && (bound_projection(&arm.body, &arm.binds)
+                                        || (arm.binds.is_empty()
+                                            && exclusive_projection(&arm.body, parent)))
+                            })
+                    }
+                    Stmt::Block(stmts) => {
+                        let mut code = stmts.iter().rev().filter(|s| !matches!(s, Stmt::Skip));
+                        code.next()
+                            .is_some_and(|last| exclusive_projection(last, parent))
+                            && code.all(projection_prefix)
+                    }
+                    _ => false,
+                }
+            }
+            let direct = match (sig.ret_mode, f.params.as_slice()) {
+                (Mode::Mut, params) => {
+                    let mut borrowed = params.iter().filter(|p| p.mode != Mode::Val);
+                    matches!((borrowed.next(), borrowed.next()), (Some(p), None) if p.mode == Mode::Mut && exclusive_projection(body, &p.name))
+                        && f.gives_p.is_empty()
+                        && f.gives.is_empty()
+                        && f.needs.is_empty()
+                }
+                (Mode::Shr, _) => {
+                    direct_projection(body) && sig.params.iter().all(|p| p.mode != Mode::Mut)
+                }
+                _ => false,
+            };
+            if !direct
                 || d.store.is_unsized(sig.ret.0)
-                || sig.typed_postcondition
                 || !sig.lresults.is_empty()
-                || sig.params.iter().any(|p| p.mode == Mode::Mut)
                 || sig
                     .params
                     .iter()
@@ -3701,6 +3830,7 @@ fn check_program_impl(
         || prog.generics.traits.iter().any(|t| {
             t.logical_interface.is_some()
                 || !t.logical_models.is_empty()
+                || t.logical_self_snapshot
                 || t.members
                     .iter()
                     .any(|m| m.definition.typed_postcondition.is_some())

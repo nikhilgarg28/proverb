@@ -221,6 +221,8 @@ def fnDecl (f : FnDecl) : String := jobj ([
     ("condition",(Lean.toJson p.condition).compress),
     ("proof",(Lean.toJson p.proof).compress)] ++
     (p.requirement.toList.map fun r => ("requirement",(Lean.toJson r).compress)) ++
+    (if p.entryRangeParameters.isEmpty then [] else [("entry_range_parameters",jarr (p.entryRangeParameters.map toString))]) ++
+    (if p.entryRangeFields.isEmpty then [] else [("entry_range_fields",(Lean.toJson p.entryRangeFields).compress)]) ++
     (if p.models.isEmpty then [] else [("models",jarr (p.models.map ty))]) ++
     (if p.evidence.isEmpty then [] else [("evidence",jarr (p.evidence.map application))]) ++
     (p.proofArguments.toList.map fun a => ("proof_arguments",jobj [
@@ -264,6 +266,7 @@ def genericEnum (d : GenericEnumDecl) : String := jobj [
 
 def traitDecl (d : TraitDecl) : String := jobj (
   (if d.logicalModels.isEmpty then [] else [("logical_models",strs d.logicalModels)]) ++
+  (if d.logicalSelfSnapshot then [("logical_self_snapshot",jbool true)] else []) ++
   (d.logicalInterface.toList.map fun t => ("logical_interface", (Lean.toJson t).compress)) ++ [
   ("name",jstr d.name),("parameters",jarr (d.parameters.map typeParameter)),
   ("indices",strs d.indices),("bounds",jarr (d.bounds.map application)),

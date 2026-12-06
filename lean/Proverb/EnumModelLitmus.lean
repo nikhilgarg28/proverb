@@ -49,7 +49,79 @@ def sample (seed fault : Nat) : Program := Id.run do
       letv "x" ty (.enum name "One" [.bool true]),.ret (mv "x") []])},keep,main]}
   return p
 
-def tests : List Test := (List.range 4).flatMap fun seed => (List.range 8).map fun fault => {
+private def unaryEdit (written : Nat) : Program := Id.run do
+  let ty := Ty.named "Envelope"
+  let p : Program := {enums := [{name := "Envelope", plain := true, variants := [("Full",[u32])]}]}
+  let .ok model := RuntimeModel.type p [] ty | return p
+  let ctor := RuntimeModel.variantValue p [] ty "Full"
+  let .ok expected := ctor [.nat "42"] | return p
+  let .ok observed := ctor [.bound 0] | return p
+  let equation := eq model (.bound 1) observed
+  let edit : FnDecl := {
+    name := "edit", params := [⟨"p", .mut, ty⟩], ret := u32
+    body := some (.casePlace .mut (.loc "p") (.cons "Full" ["v"] (blk [
+      .drop (.loc "v"), .assign (.loc "v") (.use (.nat written)), .release "v", .ret (.nat 0) []]) .nil))
+    typedPostcondition := some {
+      condition := .lam model (.lam model (.lam (c "Nat") (eq model (.bound 1) expected)))
+      proof := .lam model (.lam (c "Nat") (.lam equation (refl model expected)))}}
+  return {p with fns := [edit, mainFn u32 [
+    letv "p" ty (.enum "Envelope" "Full" [.nat 7]),
+    letv "ignored" u32 (.call "edit" [.mut (.loc "p")] [] []),
+    .caseE (mv "p") (.cons "Full" ["value"] (.ret (mv "value") []) .nil)]]}
+
+private def exclusiveContract (stale : Bool) : Program := Id.run do
+  let ty := Ty.named "Envelope"
+  let p : Program := {enums := [{name := "Envelope", plain := true, variants := [("Full",[u32])]}]}
+  let .ok model := RuntimeModel.type p [] ty | return p
+  let ctor := RuntimeModel.variantValue p [] ty "Full"
+  let .ok expected := ctor [.bound (if stale then 1 else 0)] | return p
+  let .ok observed := ctor [.bound 0] | return p
+  let nat := c "Nat"
+  let select : FnDecl := {
+    name := "select", params := [⟨"p", .mut, ty⟩], retMode := .mut, ret := u32
+    body := some (.casePlace .mut (.loc "p") (.cons "Full" ["v"] (.returnPlace (.loc "v") []) .nil))
+    typedPostcondition := some {
+      condition := .lam model (.lam model (.lam nat (.lam nat (eq model (.bound 2) expected))))
+      proof := .lam model (.lam nat (.lam (eq model (.bound 1) observed) (.lam nat (refl model observed))))}}
+  return {p with fns := [select, mainFn u32 [
+    letv "p" ty (.enum "Envelope" "Full" [.nat 7]),
+    .holdCall "view" "select" [.mut (.loc "p")] [] [],
+    .drop (.loc "view"), .assign (.loc "view") (.use (.nat 42)), .release "view",
+    .caseE (mv "p") (.cons "Full" ["v"] (.ret (mv "v") []) .nil)]]}
+
+private def callerRestoration (written : Nat) : Program := Id.run do
+  let p := exclusiveContract false
+  let ty := Ty.named "Envelope"
+  let .ok model := RuntimeModel.type p [] ty | return p
+  let .ok expected := RuntimeModel.variantValue p [] ty "Full" [.nat "42"] | return p
+  let nat := c "Nat"
+  let restored := eq model (.bound 0) expected
+  let overwrite : FnDecl := {
+    name := "overwrite", params := [⟨"p", .mut, ty⟩], ret := u32
+    body := some (blk [
+      .holdCall "v" "select" [.mut (.loc "p")] [] [], .drop (.loc "v"),
+      .assign (.loc "v") (.use (.nat written)), .release "v", .ret (.nat 0) []])
+    typedPostcondition := some {
+      condition := .lam model (.lam model (.lam nat (eq model (.bound 1) expected)))
+      proof := .lam model (.lam nat (.lam model (.lam restored (.bound 0))))}}
+  return {p with fns := [p.fns.head!,overwrite,mainFn u32 [
+    letv "p" ty (.enum "Envelope" "Full" [.nat 7]),
+    letv "ignored" u32 (.call "overwrite" [.mut (.loc "p")] [] []),
+    .caseE (mv "p") (.cons "Full" ["v"] (.ret (mv "v") []) .nil)]]}
+
+def tests : List Test := [
+  {name := "the caller proves an exclusive accessor guarantee after release", rule := "fn.accessor.final",
+   accept := true, prog := callerRestoration 42, run := some (.returned "42")},
+  {name := "a caller restoration certificate rejects a changed write through the view", rule := "fn.accessor.final",
+   accept := false, prog := callerRestoration 7},
+  {name := "a mutable accessor proves restoration for any final payload", rule := "fn.accessor.final",
+   accept := true, prog := exclusiveContract false, run := some (.returned "42")},
+  {name := "a mutable accessor cannot restore its entry payload after arbitrary caller writes", rule := "fn.accessor.final",
+   accept := false, prog := exclusiveContract true},
+  {name := "a mutable enum payload proves its final enclosing variant", rule := "core.check.release",
+   accept := true, prog := unaryEdit 42, run := some (.returned "42")},
+  {name := "an old mutable payload certificate rejects a different write", rule := "core.check.release",
+   accept := false, prog := unaryEdit 7}] ++ (List.range 4).flatMap fun seed => (List.range 8).map fun fault => {
   name := s!"enum model {seed} certificate fault {fault}"
   rule := if fault == 0 then "types.logical.model.structural" else if fault == 7 then "core.check.construct" else "logic.theory"
   accept := fault == 0,prog := sample seed fault

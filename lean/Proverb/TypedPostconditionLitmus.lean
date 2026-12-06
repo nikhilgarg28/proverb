@@ -23,6 +23,17 @@ private def program (f : FnDecl) : Program := {fns := [f,{
   name := "main",ret := u32
   body := some (blk [letv "result" u32 (.call f.name [.val (.nat 42)] [] []),.ret (mv "result") []])}]}
 
+private def borrowedIdentity (correct : Bool) : Program :=
+  let condition := if correct then identity.typedPostcondition.get!.condition
+    else .lam (c "Nat") (.lam (c "Nat") (eq (.bound 0) (nat 0)))
+  let select := {identity with
+    name := "select", params := [⟨"n",.shr,u32⟩], retMode := .shr,
+    typedPostcondition := identity.typedPostcondition.map (fun post => {post with condition}),
+    body := some (.returnPlace (.loc "n") [])}
+  {fns := [select,mainFn u32 [
+    letv "n" u32 (.use (.nat 42)), .holdCall "held" "select" [.shr (.loc "n")] [] [],
+    letv "result" u32 (.use (cp "held")), .release "held", .ret (mv "result") [] ]]}
+
 private def branchIdentity : FnDecl :=
   let n := c "Nat"
   let b := c "Bool"
@@ -196,6 +207,10 @@ private def representationTests : List Test :=
     condition := .lam (c "Nat") (.lam (c "Nat") (c "True"))
     proof := .lam (c "Nat") (.lam (c "Nat") (c "True.intro"))}}
   [
+    {name := "a shared place return proves the model of the selected value",rule := "core.check.accessor-def",
+      accept := true,prog := borrowedIdentity true,run := some (.returned "42")},
+    {name := "a shared place return cannot promise a different model",rule := "core.check.accessor-def",
+      accept := false,prog := borrowedIdentity false},
     {name := "unit runtime results have a genuine logical singleton model",rule := "logic.capture",accept := true,
       prog := {fns := [unitIdentity,{name := "main",ret := .unit,body := some (blk [
         letv "answer" .unit (.call "unitIdentity" [.val .unit] [] []),.ret (mv "answer") []])}]},
@@ -220,7 +235,67 @@ private def representationTests : List Test :=
       prog := {fns := [uncontracted,forwarding]}}
   ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ [
+private def entryRangeTests : List Test :=
+  let natType := c "Nat"
+  let inByte := fun x => apps (c "Nat.le") [x,nat 255]
+  let checked (ty : Ty) (positions : List Nat) : FnDecl := {
+    name := "checked"
+    params := [{name := "x",mode := .val,ty}]
+    ret := ty
+    typedPostcondition := some {
+      entryRangeParameters := positions
+      condition := .lam natType (.lam natType (inByte (.bound 0)))
+      proof := .lam natType (.lam (inByte (.bound 0)) (.bound 0))}
+    body := some (.ret (mv "x") [])}
+  [
+    {name := "typed entry range follows from a physical byte parameter",rule := "logic.capture",
+      accept := true,prog := {fns := [checked (.int 8) [0],{
+        name := "main",ret := .int 8,body := some (blk [
+          letv "answer" (.int 8) (.call "checked" [.val (.integer 8 false 42)] [] []),.ret (mv "answer") []])}]},
+      run := some (.returned "42")},
+    {name := "a wider parameter does not prove a byte entry range",rule := "logic.capture",
+      accept := false,prog := {fns := [checked (.int 16) [0]]}},
+    {name := "a certificate cannot select a nonexistent entry range parameter",rule := "logic.capture",
+      accept := false,prog := {fns := [checked (.int 8) [1]]}},
+    {name := "a certificate cannot duplicate an entry range parameter",rule := "logic.capture",
+      accept := false,prog := {fns := [checked (.int 8) [0,0]]}}
+  ]
+
+private def recordEntryRangeTests : List Test :=
+  let ty := Ty.named "EntryRecord"
+  let byte := Ty.int 8
+  let wide := Ty.int 16
+  let structureOnly : Program := {
+    structs := [{name := "EntryRecord",plain := true,fields := [("wide",wide),("other",byte),("byte",byte)]}]}
+  match do
+    let model ← RuntimeModel.type structureOnly [] ty
+    let (shape,domains) ← RuntimeModel.structModel structureOnly [] ty
+    let projection ← RuntimeModel.project domains (RuntimeModel.marker shape.origin).1 (.bound 0) 2
+    pure (model,projection) with
+  | .error reason => panic! reason
+  | .ok (model,projection) =>
+    let inByte := fun x => apps (c "Nat.le") [x,nat 255]
+    let read (path : List Nat) : FnDecl := {
+      name := "read",params := [{name := "row",mode := .shr,ty}],ret := byte
+      body := some (.ret (.copy (.field "row" "byte")) [])
+      typedPostcondition := some {
+        entryRangeFields := [(0,path)]
+        condition := .lam model (.lam (c "Nat") (inByte (.bound 0)))
+        proof := .lam model (.lam (inByte projection) (.bound 0))}}
+    [
+      {name := "typed entry bounds follow the selected record field",rule := "logic.capture",
+        accept := true,run := some (.returned "42"),
+        prog := {structureOnly with fns := [read [2], mainFn byte [
+          letv "row" ty (.struct "EntryRecord" [
+            ("wide",.integer 16 false 256),("other",.integer 8 false 1),("byte",.integer 8 false 42)]),
+          letv "result" byte (.call "read" [.shr (.loc "row")] [] []),.ret (mv "result") []]]}},
+      {name := "another record field cannot establish an entry bound",rule := "logic.capture",
+        accept := false,prog := {structureOnly with fns := [read [1]]}},
+      {name := "entry range paths cannot select a nonexistent field",rule := "logic.capture",
+        accept := false,prog := {structureOnly with fns := [read [3]]}}
+    ]
+
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

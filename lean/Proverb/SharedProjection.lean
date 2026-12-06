@@ -28,12 +28,13 @@ theorem Path.origin (root : StorageAddress) (path : Path) :
 the input view is itself a field, payload, element or range. -/
 private def depth : StorageAddress → Nat
   | .root .. => 0
-  | .field p _ | .payload p _ _ | .elem p _ | .range p _ _ => depth p + 1
+  | .field p _ | .payload p _ _ | .mutablePayload p _ _ | .elem p _ | .range p _ _ => depth p + 1
 
 private def suffix? (base : StorageAddress) : Nat → StorageAddress → Option Path
   | 0, p => if p = base then some .here else none
   | _ + 1, .root .. => none
   | n + 1, .field p f => return .field (← suffix? base n p) f
+  | _ + 1, .mutablePayload .. => none
   | n + 1, .payload p tag i => return .payload (← suffix? base n p) tag i
   | n + 1, .elem p i => return .elem (← suffix? base n p) i
   | n + 1, .range p lo hi => return .range (← suffix? base n p) lo hi

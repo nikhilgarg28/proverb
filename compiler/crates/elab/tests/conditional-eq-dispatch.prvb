@@ -1,0 +1,28 @@
+// file: app/main.prvb
+use std::records::Record as Box;
+
+fn main() -> u32 {
+    let a = Box { value: Box { value: true } };
+    let b = Box { value: Box { value: true } };
+    let c = Box { value: Box { value: false } };
+    if a == b && a != c && !(a != b) { 42 } else { 0 }
+}
+
+// file: std/cmp/lib.prvb
+// A runtime fixture for checking conditional dictionary selection.
+pub trait PartialEq {
+    fn eq(&self, other: &Self) -> bool;
+}
+
+impl PartialEq for bool {
+    fn eq(&self, other: &Self) -> bool { self == other }
+}
+
+// file: std/records/lib.prvb
+use std::cmp::PartialEq as Compare;
+
+pub struct Record<T> { pub value: T }
+
+impl<T: Compare> Compare for Record<T> {
+    fn eq(&self, other: &Self) -> bool { self.value == other.value }
+}

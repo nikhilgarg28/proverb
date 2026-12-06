@@ -23,18 +23,35 @@ and importance of library APIs unblocked. A lower-ranked prerequisite can
 start earlier. Example method names identify clients of the compiler work.
 The Option, Result and std::mem implementations have separate owners.
 
-- [ ] **1. Verify ordinary generic enum contracts end to end.** Close the gaps exposed by proved extraction and by-value methods. Check match-shaped needs and gives, named and inferred constructor evidence about the entry value after moving a non-Copy payload, explicit proof arguments, and checked divergence on an impossible arm. Compile representative unwrap, unwrap_or, flatten and ok_or bodies with their published contracts intact. An incorrect precondition or returned tag must reject. Direct typed calls and the basic unreachable eliminator already work.
+- [x] **1. Verify ordinary generic enum contracts end to end.** Close the gaps exposed by proved extraction and by-value methods. Check match-shaped needs and gives, named and inferred constructor evidence about the entry value after moving a non-Copy payload, explicit proof arguments, and checked divergence on an impossible arm. Check is_some, is_none, is_ok, unwrap, get, unwrap_err, unwrap_or, or, and, xor, flatten, ok_or and ok with their published contracts intact. Include exact disequality and constructors with explicit type arguments in cross-type results. An incorrect precondition or returned tag must reject. Direct typed calls and the basic unreachable eliminator already work.
 - [ ] **2. Complete borrowed and move-sensitive matches.** Cover nested borrowed payloads, mutable payload bindings, and guards whose failure must preserve a linear value for a later arm. Keep evidence for the actual earlier pattern and guard failures through joins and loops. Finish exhaustiveness for nested alternatives and resolve the recorded fieldless-constructor consumption question. This supplies the bodies of observers and payload accessors across enum-based libraries.
 - [ ] **3. Finish generic std trait operations and models.** Select and lower equality, ordering, and other applicable ordinary std trait members using the actual implementation and its bounds. Complete the needed Model and Snap cases, including generic receivers, aggregates, signed snapshots and model equivalence. Check library-to-library and client calls in both compilation profiles. Reachable declarations, ordinary dictionaries and named supertraits already work in represented cases.
-- [ ] **4. Type and execute callbacks and closures.** Check callback arguments, results, contracts and captures, including movement, borrowing and scope. Carry invocation through Core, erasure and both compilation profiles. This unblocks map, and_then, filter and the lazy fallback families across Option, Result and iterators.
-- [ ] **5. Finish generic and mutable accessors with restoration proofs.** Return fields, active payloads and indexed places from generic bodies. Check typed final values, parent invariants and outstanding permissions at release through nested calls, branches and loops. Reject stale proofs and overlapping edits. This is the compiler foundation for get_mut, insert and mutable collection indexing.
-- [ ] **6. Return first-class shared references with the input lifetime.** Connect checked selector execution to source and lowering for fields, active payloads and bounded elements. Preserve the precise subplace, capture and key. A client must be able to store the result and use it with the original Alive(k). This enables as_ref and borrowed collection views. Scoped element access already runs, and Lean models first-class projection.
+- [ ] **4. Type and execute callbacks and closures.** Check callback arguments, results, contracts and captures, including movement, borrowing and scope. Carry invocation through Core, erasure and both compilation profiles. This unblocks map, map_err, and_then, filter, or_else and unwrap_or_else across Option, Result and iterators.
+- [ ] **5. Finish generic and mutable accessors with restoration proofs.** Return fields, active payloads and indexed places from generic bodies. Check typed final values, parent invariants and outstanding permissions at release through nested calls, branches and loops. Reject stale proofs and overlapping edits. This is the compiler foundation for get_mut, insert, get_or_insert and mutable collection indexing.
+- [ ] **6. Return first-class references with the input lifetime.** Connect checked selector execution to source and lowering for fields, active payloads and bounded elements. Preserve the precise subplace, capture and key. A client must be able to store the result and use it with the original Alive(k). Check both as_ref and as_mut, including exclusive access and restoration for mutable views. Scoped element access already runs, and Lean models first-class projection.
 - [ ] **7. Generalize permission contracts and resource laws.** Carry user-defined permissions and checked resource laws through needs/gives, ordinary mixed data and permission arguments/results, fields and control-flow joins. Check generic Token operations, associated permission requirements, Fungible evidence and unique determination of implicit needs. This is shared infrastructure for iterator needs, scopes, allocators and lifetime-backed APIs. Coordinate #86 with #46/#50.
 - [ ] **8. Dispatch using through Scope, Lend and LendMut.** Resolve enter/exit as ordinary trait methods, check the yielded pattern and pinned token, and clean up on every applicable exit. Erase ghost types and computations by the general rules. Exercise a user-defined non-lifetime scope with observable cleanup alongside shared and mutable lending.
 - [ ] **9. Execute Iterator and IntoIterator loops.** Lower the loop to the selected conversion and next calls. Cover owned, shared and mutable heads, wrapped receivers, lifetime-indexed associated iterator types, iterator permissions, pattern binding and cleanup on break, continue and return. Owned-head trait selection and item inference already work.
 - [ ] **10. Finish the lifetime resource lifecycle.** Make End return first-class death evidence, execute Lent and reclaim with the latest contents, and migrate Lifetime and Alive to the general resource machinery. Check wrong-key and double-reclaim rejection. This matters for owners that lend storage and then recover it. Much of the representation migration is transparent to ordinary shared readers.
 - [ ] **11. Admit scoped trusted proof assumptions.** Subject to RFC 0011, elaborate assume!(P) and assume!(_) to a checked, erased proof site owned by the exact trusted body. Replay authority on saved Core and emit the proposition, reason and provenance for the trust report. This unblocks trusted low-level implementations. Package trust authorization belongs to the build driver.
 - [ ] **12. Implement Try once RFC 0002 is settled.** Lower the approved branching and residual conversions and check ownership, facts and cleanup at early exits. This enables ? and try blocks for clients of fallible APIs. Libraries can already express the control flow with explicit matches.
+
+After #87 the owner initially selected the implementation order **3, 1, 2, 5, 7, 9, 4, 6, 8, 10, 11, 12**. The numbers above retain their original meaning.
+
+Following the second #78 report, the owner authorized prioritizing the
+complete Option/Result API. The working order is **1, 2, 3, 4, 5, 6, 7, 8,
+9, 10, 11, 12**. Finish the contracts on already-executable observers and
+by-value methods first. Then check move-sensitive and borrowed payload
+matches, followed by comparison dispatch. Callbacks unblock the transform
+and fallback families. Mutable accessors and first-class reference returns
+unblock insertion and borrowed views. Pull forward the permissions and scope
+operations needed to validate those views, including exclusive views under
+the accepted reference rules. Full iterator execution follows. Take/replace
+also depend on the separately owned std::mem::replace in #88. Check its
+mutable entry/final contract with a stand-alone exchange client under items
+1 and 5. RFC 0002 remains proposed; revisit item 12 as soon as its decisions
+land. Library completion requires the relevant APIs to run with contracts
+present and their negative clients to fail.
 
 Each item requires a positive source client and a rejection that exercises
 its guarantee, the applicable independent Lean checks, source-level diagnostics
@@ -806,3 +823,531 @@ its offsets to the backing array. For an in-bounds element return, Lean proves
 that the interpreter address recovers the exact parameter and relative index.
 Source admission and erasure of a first-class same-key Ref projection remain
 open.
+
+
+Signed integer snapshots now pair the signed value with a proof that the
+natural stored by its Int constructor fits the selected width. Lean proves
+that this certificate and the mathematical signed interval convert in both
+directions. This covers signatures and captures whose range can be proved
+from the current value. A live signed formal with an unknown value still
+needs range evidence at capture. Generic and aggregate snapshots, declared
+model equivalence and comparison dispatch remain open under item 3.
+
+On the built-in Nat, Int and Boolean logical carriers the elaborator uses
+sameness for equivalence and its logical negation for disequality. A
+generic logical parameter or opaque lifetime gets neither operation from
+the representation of its values. User-defined equivalence still needs the
+selected PartialEquiv evidence.
+
+The Rust and Lean type checkers now filter equality and ordering
+implementations by the applied receiver. For example, `PartialEq` for
+`Pair<T,T>` admits `Pair<U,U>` and supplies no comparison on
+`Pair<u32,bool>`. A fixed `PartialOrd` implementation likewise supplies
+ordering only on its matching receiver. This filter handles the ordinary
+type arguments represented by coherence. Checking every instantiated
+prerequisite and executing the selected comparison remain open.
+
+For a nominal comparison implementation with ordinary type parameters, both
+frontends now instantiate its inline bounds at the actual receiver after
+type inference. A bound can come from the caller, a concrete implementation,
+or component-wise comparison evidence. The operators fixture distinguishes
+an absent implementation, the wrong trait argument, missing Copy or Discard,
+and partial versus total comparison on floats nested inside aggregates.
+Explicit where clauses and logical-index obligations in comparison selection
+still need representation. These source checks do not yet dispatch the
+selected comparison or establish the implementation's model laws in Core.
+
+An unrelated caller bound no longer prevents a comparison from using
+independent evidence. For example, a function bounded by PartialEq on T
+can compare two wrappers of u32 even if other PartialEq implementations
+are outside the source query fragment. An unsuccessful search without the
+caller's assumptions cannot establish a missing requirement. The Rust
+size-change checker builds its closure by extending paths with original
+edges. Its acceptance criterion and the independent Lean model are unchanged.
+
+The type checker retains the concrete implementation identities used by an
+accepted operator, including its nested comparison and named prerequisites.
+Repeated uses share entries in the body’s existing dictionary list.
+A failed aggregate comparison contributes no partial evidence. Calling
+the corresponding method from the lowered operator is still pending.
+
+The second #78 library probe was reproduced with a stand-alone generic
+Slot<T> on the foundations branch. Its client of the shared observer returned 42 on
+Cranelift in development. Adding the result/tag biconditional produced
+P0312, as did the payload-or-default postcondition on a by-value fallback.
+A match of Boolean arms in the extractor's needs produced P0200 before
+its impossible branch could be checked. These are separate item 1 cases.
+Check each with its contract intact, including qualified constructors;
+wrong returns and calls without the required proof must reject.
+
+For item 3, a T: PartialEq client using the operator still reaches the
+missing operator lowering, and an explicit eq call independently reaches
+the missing model equivalence and logical associated-type support. The
+compiler now translates exact logical disequality and propositional
+negation into a checked implication to False. A Slot<T> model can use
+evidence excluding the empty variant. Boolean negation computes by case
+analysis. Neither operation supplies evidence of the active tag by itself.
+
+The checked enum-arm equation now rewrites the captured scrutinee to its
+actual constructor and payload inside that arm. It is available at both
+ordinary returns and local obligations such as proving False for an
+unreachable call. The resulting proof terms use equality transport. A
+stand-alone client checked a borrowed observer, by-value fallback, flatten,
+conversion to a different enum and proved extraction with their contracts.
+A wrong Boolean return, wrong payload, wrong tag, weakened extraction
+requirement and empty caller each rejected. Fourteen separate Cranelift
+development clients called inherent methods shaped like the #78 examples,
+including the nested xor guarantee and extraction of the error payload;
+each returned 42. The library author's unpublished #78 tree remains a
+separate integration check. A contract on get, which returns a borrowed
+payload as a place, still encounters the accessor/result-place gap (P0300).
+
+An explicit proof parameter can carry the same Boolean tag proposition as a
+needs clause. A callee may use the witness in prove and forward the requirement
+to another generic function. Supplying a proof of a different proposition
+rejects even when the right witness is already in scope. For shared get, the
+next missing Core link is checking a typed guarantee on returnPlace against
+the model of the selected payload. The existing executable borrowed-parameter
+and field-address examples have value-return contracts excluded by the typed
+admission path. Source selection also excludes generic accessor signatures.
+
+The executable Lean interpreter now has a regression for returning a shared
+arm alias from an enum accessor. The caller observes its own nested payload
+after the selector frame has exited. The two candidate payload fields are
+equal in value, so the test also checks the exact tag and field index of the
+returned address. Substituting the first field for the second fails the test.
+This exercises execution of a hand-written body. Static admission still
+requires tying the returned alias to its shared parameter, discharging the
+remaining arm holds, and checking the guarantee on that selected place.
+
+Shared accessor bodies may now select a payload from a flat exhaustive
+borrowed enum match and return its address. The Lean and Rust Core checkers
+require the selected alias and its sibling holds to come from the shared
+parameter. They retire the frame's payload aliases before the ordinary
+return check verifies remaining ownership and permission obligations. A
+by-value parameter cannot supply the returned address. The surface fixture
+exercises both constructors and reads through the resulting places. The
+current source path covers concrete accessors whose arms each return a
+bound payload. Generic dispatch, proof-requiring empty arms and typed
+postconditions on place returns remain open for get/get_err.
+
+Generic shared payload selectors now run from a concrete caller. One
+source program uses the same selector with a scalar and a struct, retains
+both borrows and reads the selected payloads. Development uses a shared
+dictionary body and returns the selected address through the call frame.
+Release specializes the selector. The Core fixtures admit a borrow of
+the caller's payload and reject an otherwise identical accessor taking
+its parent by value. Typed contracts on place returns, impossible arms
+and development calls to this accessor from another generic body remain
+open.
+
+A generic shared accessor can declare a typed guarantee about the value
+at the place it returns. The checked two-layout selector now promises the
+second field in a Pair and the sole field in a Single. Changing its body
+to return the first field of the same type fails the source proof. Core
+checks the model of the actual returned place. A shared accessor with a
+typed requirement still needs proof support at hold-call sites before it
+can be admitted. In particular the empty arm of get remains open.
+
+The stand-alone get and get_err probes now run with both their tag
+requirements and their constructor guarantees. A hold-call proves the
+requirement on the actual arguments and introduces the guarantee about
+the selected value. The empty arm calls the ordinary checked diverging
+function. The caller proves two reconstruction equalities while both
+borrows are live. Wrong input tags, a weakened requirement that admits an
+impossible arm, and an equality using the other returned field all fail.
+The acceptance fixture has concrete callers of generic accessors.
+Generic dictionary callers, mutable accessors and restoration contracts
+remain separate work.
+
+Development dictionary callers now receive the actual place returned by
+a body-backed generic shared accessor. The extraction client reads
+through generic wrappers at bool and u32 and projects a field of a
+borrowed, non-Copy generic record. Release of the view restores the
+caller's frame slot. Both profiles retain the accessor's checked
+requirements and guarantees.
+
+The item 1 acceptance cases now cover the stand-alone equivalents of the
+reported observers, by-value operators, and shared accessors. The exchange
+client for #88 also checks the generic replace and swap signatures using a
+non-discardable ticket. A generic caller forwards both of replace's
+guarantees. Wrong entry and final equalities, and a double exchange that
+undoes the promised update, reject. The accepted client consumes each
+ticket once and observes the three distinct values after both calls.
+
+Two broader proof cases remain open under items 2 and 5. One probe
+destructures a linear record directly in a caller with typed proof sites
+and receives P0300. Another asks proof inference to combine the final-value
+equalities of two successive mutable calls into one generic wrapper
+contract and receives P0312. The individually checked operations and
+single-call forwarding above work.
+
+Straight-line consuming record patterns now retain the individual field
+values for typed proofs during extraction. A generic client consumes a
+non-discardable ticket, proves the copied row equals its earlier value and
+returns the seat under its declared guarantee. Rust and Lean Core reject
+a sibling-field substitution. The original record remains moved. Loop
+proofs and automatic composition across successive mutable calls remain open.
+
+Source exhaustiveness now checks nested enum and Boolean payloads across
+sibling fields together. For a pair of Boolean payloads every one of the
+four combinations must be covered, and a guarded row cannot be the sole
+coverage for a combination. The type checker also handles these rows
+inside generic payloads. The independent Lean frontend agrees on the matching
+fixture at both target widths. Executing general nested patterns that test
+multiple fields still needs elaboration work.
+
+Execution now covers unnamed constructor tests on several sibling enum
+payloads. Guards run in source order on the captured tags, including when
+a failed guard replaces the original enum under an exclusive borrow. The
+stand-alone client checks all four combinations of two fieldless tags,
+and then reads the replacement through the original owner. The Lean Core
+checker accepts the generated program. Named equations across sibling
+tests, bound payloads on that path and deeper nesting remain open.
+
+Tag-only matches can also descend through additional generic enum
+wrappers before testing sibling payloads. The included client handles
+both an absent wrapper payload and a present pair. Removing the arm for
+the deeply nested Right/Right combination is a source coverage error.
+
+The Lean storage model now checks the selected tag and field index against
+the current parent for each exclusive payload edit. Its field-update theorem
+preserves the tag and every other field. The interpreter-state examples
+edit two siblings in either order inside a struct. A wrong tag, bad index,
+failed edit or write through the existing shared payload address rejects.
+This step covers storage updates. Source pattern binding, exclusive hold
+admission and typed proof restoration remain open.
+
+An unguarded flat mutable enum pattern now binds its fields as exclusive
+places from source through Rust and Lean Core, dictionaries, erasure and all
+three backends. A generic exchange moves a non-discardable ticket from
+its variant, replaces it and returns the old ticket. Reading the owner
+after release observes the replacement. Ordinary ownership rejects using
+the borrowed parent, releasing an uninitialized field and releasing a field
+with a live reborrow. Typed certificates for mutable payload finals,
+returning a mutable payload accessor, and nested mutable bindings remain open.
+
+The next typed acceptance case adds both guarantees to the exchange:
+the entry wrapper equals Full(old), and its final value equals Full(incoming).
+The current source checker reports P0300 on this body. Its runtime success
+and the storage theorem above cover different parts of that contract.
+
+For an exclusive binding of the sole field of a variant, both straight-line
+proof checkers now rebuild the parent model at release from the active tag
+and the field's latest value. The generic ticket exchange proves its entry
+and final guarantees. A second client proves a match-shaped contract for
+writing the payload when present and preserving an empty variant. Swapping
+the old and incoming values still satisfies ownership but invalidates the
+saved certificate in Rust and Lean. Typed multi-field restoration and
+loop-carried exclusive payload holds remain open.
+
+A body-backed generic exclusive accessor can now return the sole payload
+of a variant by place. The caller can move a non-discardable value from the
+view, write its replacement and release the hold. Reading the enum then
+observes the replacement. Both Core checkers require a direct exclusive
+formal as the origin. The compiler regression also checks premature parent
+access and release without replacement. The first-class typed accessor
+contract relating the parent and result at yield and at release is still
+open, as are multi-field and nested exclusive accessor results.
+
+Lean now proves the payload address reads the selected value at yield.
+For a parent owned by a caller frame, a successful write through the actual
+interpreter address leaves the frame holding the same variant with the
+selected field replaced. The result holds for any replacement value and
+field index. Connecting the source yield and release predicates to these
+storage facts in the typed Core checkers remains open.
+
+For a generic exclusive accessor returning a unary variant payload, the
+typed predicate now distinguishes four values: the parent at entry, the
+parent at release, the field at yield, and the field at release. Lean and
+Rust independently derive a body obligation quantified over every final
+payload. They reconstruct the final parent from the active tag and that
+payload. The source ticket accessor proves both equations. Substituting the
+old field for the final one fails. An ordinary caller can execute it. Using
+its two guarantees in a caller's typed proof at their respective boundaries
+is still open.
+
+The generic exchange caller now proves both its old ticket and the restored
+parent from the public accessor contract. The checkers capture the parent's
+entry model and the yielded model when the hold begins. At release they
+instantiate the guarantee with the latest field and a fresh restored parent.
+Weakening the accessor's guarantee or promising the wrong ticket in the
+caller invalidates the proof. Exposing yield-only conjuncts while the view
+remains live is the next timing case.
+
+While the view is live, a caller can prove a conjunct of the accessor's
+public guarantee that depends only on the captured parent and yielded
+value. The Core checkers traverse the explicit predicate telescope and
+exclude dependencies on either final value, including under local binders.
+Reordering the conjuncts preserves the result. Removing the public yield
+equation or reading the view after writing a different value invalidates
+the old equation. An opaque predicate whose conjuncts cannot be inspected
+still supplies its complete guarantee at release.
+
+The generic ticket fixture now includes an empty variant, a match-shaped
+requirement on the accessor, a checked unreachable arm, and a caller
+forwarding that requirement. Calling it on the empty variant rejects.
+
+An exclusive enum accessor can take owned arguments alongside its parent
+and replace that parent before yielding a unary payload. The caller tests
+the mutable argument in second position. It writes through the returned
+place, releases the hold and reads the new contents. The Core predicate
+uses each argument's entry model in declaration order. Promising that
+the final field still equals the owned input rejects. After storing Full(next),
+the two-variant client rules out Empty by projecting the Boolean tag from
+the constructor equation. Lean and Rust check the transport proof. The client
+uses a !Discard ticket, explicitly consumes the old empty enum under the entry
+requirement, and consumes the original ticket after replacing it through the
+yielded place. Calling the accessor on a full enum rejects. Proving
+the stronger yield equation relating the reconstructed payload to next
+remains open.
+
+After storing Full(next), the accessor can now also prove out === next.
+Proof search builds a total observer of the payload from the checked
+constructor equation. The caller uses the public equation before writing
+through the view; omitting the equation or asking for a different value
+rejects. The get_or_insert client still requires conditional initialization
+and a yield guarantee that distinguishes the two possible entry tags.
+
+The get_or_insert-shaped accessor now checks its published match-shaped
+yield and final-parent equations. On Full it discards the incoming value
+using the declared Discard evidence and yields the original field. On Empty
+it initializes the parent, inspects the new tag and yields the inserted
+field. Clients prove the correct initial field in both cases, replace it
+and read the restored parents. Both checkers enforce that a returning
+projection comes from the same mutable parent. Claiming the incoming value
+on Full or discarding an unconstrained linear payload rejects. A caller can also reuse a restored parent by
+rewriting its model using the previous function’s public release guarantee.
+Automatic search missed the second yield equation without that rewrite.
+
+Nested Boolean literals now execute in the same pattern matrix as sibling
+enum tags. Each branch reads the captured field before its guard. A failed
+guard can replace the parent, and the next candidate still sees the original
+Boolean fields. A client proves the numeric result for all four combinations
+under one match-shaped guarantee and reads the new parent after dispatch.
+Proof search uses the captured Boolean guard equations in their branch
+scope. Swapping two results or changing the empty-variant result rejects.
+
+A failed guarded binding on a non-Copy enum place used to consume the
+parent eagerly. A wildcard could then abandon an explicitly !Discard
+ticket. The elaborator now inspects a flat payload by shared borrow,
+releases its views, and moves the parent only when the guard selects the
+binding. A mismatched tag skips the guard entirely. A caller keeps the
+ticket for the wildcard or destructures it in a later unguarded constructor
+arm. Core in Rust and Lean rejects a return that abandons the ticket.
+The checked source client also proves the returned seat for both variants.
+Multiple binding guards, mutable provisional bindings, named arm proofs
+on this path, and nested deferred moves remain open.
+
+Several leading binding guards may select different variants of the same
+generic enum place. Inspection dispatches once on its tag and borrows
+only that variant's payload. The guards can pass a linear field by shared
+borrow. Moving it inside the guard rejects. A successful arm may consume
+the field, and a failed guard leaves the whole generic enum for the suffix.
+Repeated guards for one tag still need ordered selection.
+
+A single variant may now have several leading guards on immutable payload
+bindings. Guards inspect the same live fields in source order. Elaboration
+records the first successful arm before releasing the shared views, then
+moves the selected payload without rerunning the guard. Failure of every
+guard keeps the original enum available. The client checks observable
+guard writes, skips guards for a different tag and transfers a linear ticket.
+
+A named proof on a flat guarded binding can establish the exact constructor
+and payload while the linear parent is still live. Both inspection and the
+later move use the same source binding name in their respective Core
+branches. A proof naming another constructor rejects. After selection,
+reading the consumed parent in a fresh proposition rejects as well.
+
+Unguarded arms can appear between flat immutable binding guards for other
+variants. A Desk arm between two Mail guards transfers its ticket directly;
+neither Mail guard runs on Desk. An unguarded pattern covering the guarded
+tag remains a barrier. The regression checks the order and effects for
+both tags and a failed pair of Mail guards.
+The named-evidence client also uses the proof object after transferring
+the payload. A fresh read of its consumed parent still rejects.
+
+A flat guarded arm can bind its payload with `mut` for the selected body.
+A non-Copy payload is still shared during guard evaluation. Its owner can
+change the field after transfer. A Copy binding with no uses in its guard
+also needs no provisional local. The false path sees both original fields.
+Core rejects an attempt to mutate the non-Copy payload inside the guard.
+A mutable Copy binding used by the guard still needs isolated storage.
+
+Mutable integer, Boolean, character and unit bindings can have a separate
+local during guard evaluation even when the enum place is non-Copy. Each
+guard starts from its own original payload. Only the selected body reads
+that guard's updated binding. A failed guard's writes to outer places
+still take effect. The standalone client tests two mutable guards on a
+linear enum, including mutation through a borrowed call. A stale
+assumption about the mutated copy rejects in a separate proof case. Float
+initializers and mutable guard storage for Copy aggregates and abstract
+Copy parameters remain open.
+
+A later unguarded arm for the same variant can bind its own named
+constructor proof after a failed binding guard. The two proofs have
+separate source scopes and describe the payload visible on each path.
+A proof in an ordinary arm for a disjoint tag can still hit P0301
+because that body is emitted in both dispatches, and proof replay
+requires a single location for each written proof.
+
+Floating-point guard copies now use the same private storage. The initial
+value is built from zero bits at the exact source width. The successful
+arm observes the negative-zero bits the guard wrote, and the failure and
+different-variant paths observe the original positive values.
+
+A mutable guard can also copy an aggregate or a type parameter with Copy
+and Discard evidence. The elaborator saves the local in an ordinary
+internal Core enum and recovers the chosen value in the selected body.
+This uses regular Core variant operations and needs no new trust. Failed
+guards leave the original payload live. Aggregate recovery adds a
+discriminant test. The checker can verify a proof inside the guard after
+a whole aggregate assignment. Proving the same exact aggregate value in
+the selected body still needs the guard's path-specific facts.
+
+Equality and disequality on a type parameter or associated type with
+PartialEq evidence now retain the standard member's declaration identity
+and lower to an ordinary checked Core member call. Inherited evidence
+works for dispatch. Both operands are shared borrows, including storage
+for a temporary right operand, and a right-side write to the left place
+rejects. The focused package fixture uses a checked comparison contract
+that compares one field of a linear record. Generic callers can prove the
+exported contract and later consume both operands. The fixture supplies
+a small replacement for std::cmp. The full standard library still
+requires logical model equivalence and the associated Model result.
+
+Nominal equality and disequality also retain the selected PartialEq
+member. The comparison checker keeps the chosen implementation at the
+root of the obligation, including the concrete dictionaries needed by its
+conditional bounds. The package fixture compares nested standard-library
+records using a primitive leaf implementation and no comparison trait
+import at the client. The separate linear-record fixture checks a
+concrete comparison's declared proof contract. The real std comparison
+interfaces still need their model relations, including logical models
+whose shape depends on a generic receiver's type arguments.
+
+A logical trait implementation on a generic runtime receiver now builds
+its model from the implementation's model parameters. Witness formation,
+default specialization and projection use the same parameter order. A
+Pair with Boolean then integer fields and a Pair with integer then
+Boolean fields check separate reflexivity proofs over their second
+fields. Treating its two generic model parameters as equal rejects.
+This covers structural ModelOf for applied receivers. The standard
+library's Model associated result and contracts on aggregate comparison
+calls remain open.
+
+Typed calls can now capture a shared record field as the checked model
+of that field. The conditional comparison fixture forwards two generic
+payload fields to the selected payload dictionary and proves the
+aggregate's contract. Replacing the right argument with the left field
+in both positions cannot justify that contract. This uses the existing
+field projection in both Core checkers. Mutable and indexed projected
+arguments still need their own update and bounds rules.
+A required proof for a specific borrowed field also checks against that
+field. Passing a different field of the same type rejects even when the
+caller has the proof for the intended field.
+
+A trait can now declare an ordinary associated runtime output alongside
+logical members that are independent of that output. Core checks the
+associated definition and logical witness separately. A generic wrapper
+forwards the selected payload implementation's proof and associated
+output at two different instantiations. A forged witness or omitted
+associated definition rejects. This does not represent an associated
+logical carrier such as `Model::M`, or a proof that refers to the model
+of an abstract associated runtime output. The selected declaration must
+determine the carrier of both `ModelOf` and its checked witness.
+
+Both Core checkers admit a logical witness that holds a type together with
+the operation that produces values of that type. A checked generic contract
+can project the type and the operation from its declared witness. Two
+receivers with the same input model can choose different output carriers.
+The checker rejects a method that returns the wrong carrier and a generic
+certificate that substitutes the input model for the abstract carrier.
+Source `Model::M` declaration, selection and snapshot conversion still need
+to use this representation.
+
+Source traits can now declare unindexed `type Out: Logical` and define
+it in each implementation. Elaboration checks the associated type and the
+methods that use it in one witness, with no runtime associated slot.
+Qualified and short paths use the selected trait application. A generic
+wrapper can forward `T::Out` through its declared bound. The source
+regression exercises two receivers with the same input model and distinct
+outputs, a default proof, a checked runtime contract and a generic
+wrapper. Changing the declared method result, substituting the other
+receiver's witness or claiming a fixed type under an abstract bound rejects.
+Additional associated bounds, indexed carriers, and the standard `Model`
+trait's snapshot input and capture conversion still need support.
+
+Logical trait signatures can now use `Snap<Self>` for a concrete scalar
+receiver. The interface supplies that input after any ordinary model
+input, and both Core checkers derive it from the receiver's signedness
+and width. The source fixture combines it with a logical associated
+output, a default law and an ordinary model input. A different width or
+signedness cannot satisfy the interface. Target-sized receiver snapshots
+use the width selected for the build. Abstract snapshot inputs, aggregate
+snapshots and replacing the structural model at ordinary capture sites
+remain open.
+
+Aggregate snapshot types preserve record fields, enum tags and their
+payloads, and applied type arguments, including unused ones. A record
+capture builds every field snapshot from the model of the current value
+and checks the required numeric range evidence. A logical function can
+project snapshot fields with their bounded types and source visibility.
+The regression uses a nested record and checks a shared capture whose
+range evidence comes from its precondition. Reusing a proof after
+replacing the record rejects. Enum value capture, automatic nested range
+facts, erased ghost fields and abstract snapshot parameters remain open.
+
+Core now walks straight-line statements iteratively when deriving typed
+body obligations. A long generic body checks without exhausting the
+test thread's stack. The scalar and aggregate snapshot source fixtures
+also check with a 1 MiB stack.
+
+Logical matches can now observe enum snapshots. They use the original
+variant declarations and bind bounded payload snapshots, including
+fields of a generic payload. A live enum can be captured when its
+existing model has the exact snapshot type, as in the Boolean fixture.
+Capturing an enum whose payload requires conversion, such as a byte
+modeled as Nat, still needs that conversion checked in each variant.
+
+A capture can now reconstruct a snapshot when the current enum model
+reduces to a known constructor. Each payload field gets its own checked
+snapshot, including the original numeric range obligation. Tests reject
+changing the tag, changing its payload, or omitting the range evidence.
+An opaque enum value still needs a way to supply bounds for the active
+variant's payload.
+
+An ordinary `let` can bind a snapshot for erased checking. The binding
+keeps the value from its own capture point when the source place changes.
+The source proof context carries named logical values through joins with
+their checked types. It validates each predecessor and keeps the binding
+in its lexical scope. A logical value cannot serve as proof evidence or
+change into a proof binding on one predecessor.
+
+An enum capture can now split an input with an unknown tag. The generated
+logical eliminator selects the actual variant and checks each payload
+against that variant's range evidence. A match-shaped requirement can
+supply the bounds. Evidence about another input or about a weaker range
+does not suffice. Closed calls can prove the requirement for literal
+payloads below the bound as well as at the bound.
+
+Typed body certificates now obtain the range of a concrete integer
+parameter from its runtime type at entry. Source code can capture the
+parameter with `snap!` without adding a redundant requirement. This
+also applies to shared parameters and the selected widths of `usize`
+and `isize`. Both Core checkers reconstruct the premise from the
+declared type and retain its parameter positions under specialization.
+The public contract and runtime representation are unchanged.
+The regression uses an independent written requirement, a loop and
+two generic instantiations. It checks a signed minimum, both pointer
+widths and rejection when a proof narrows the physical range.
+Opaque aggregate payloads, call results and mutable final models still
+need their own range evidence.
+
+A typed body can also capture a shared record parameter whose concrete
+integer fields lie inside nested records. The two Core checkers derive
+the ranges for the selected field paths from the entry model. Another
+field of the same integer type cannot supply the proof. The source
+fixture checks a borrowed generic record and two instantiations of the
+caller without a written range requirement. Abstract fields, opaque enum
+payloads and arbitrary values produced after entry still need evidence.

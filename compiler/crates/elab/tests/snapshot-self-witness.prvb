@@ -1,0 +1,37 @@
+use std::logical::ModelOf;
+
+trait View {
+    type Out: Logical;
+    logic fn image(s: Snap<Self>) -> Out;
+    logic fn stable(s: Snap<Self>) -> @(Self::image(s) === Self::image(s)) { _ }
+    logic fn reflexive(a: ModelOf<Self>) -> @(a === a) { _ }
+}
+
+impl View for u8 {
+    type Out = Snap<Self>;
+    logic fn image(s: Snap<Self>) -> Out { s }
+}
+
+impl View for i8 {
+    type Out = Snap<i8>;
+    logic fn image(s: Snap<i8>) -> Out { s }
+}
+
+impl View for usize {
+    type Out = Snap<usize>;
+    logic fn image(s: Snap<Self>) -> Out { s }
+}
+
+fn main() -> (r: u32) gives(@(r === 42)) {
+    let byte = 255u8;
+    let signed = -128i8;
+    let word = 42usize;
+    prove(<u8 as View>::image(snap!(byte)) === <u8 as View>::image(snap!(byte)))
+        by <u8 as View>::stable(snap!(byte));
+    prove(<i8 as View>::image(snap!(signed)) === <i8 as View>::image(snap!(signed)))
+        by <i8 as View>::stable(snap!(signed));
+    prove(<usize as View>::image(snap!(word)) === <usize as View>::image(snap!(word)))
+        by <usize as View>::stable(snap!(word));
+    prove(word === word) by <usize as View>::reflexive(word);
+    42
+}

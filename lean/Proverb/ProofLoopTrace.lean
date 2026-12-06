@@ -286,6 +286,10 @@ def derive (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : List Fn
     ({origin := .ordinary (.parameter p.name p.ty),domain} : Binder)
   let telescope := genericBinders ++ evidenceBinders ++ inputsBinders
   let condition ← TypedPostcondition.predicateInScope program {parameters,bounds} state.models state.evidence post post.condition
+  let (state,telescope,inputs,condition) := match ← TypedPostcondition.entryRangePremise program state.models f post with
+    | none => (state,telescope,inputs,condition)
+    | some domain => (state.shift 1,telescope ++ [({origin := .ordinary .entryRanges,domain} : Binder)],
+        inputs.map (shift 1),shift 1 condition)
   let required ← TypedPostcondition.requirementAt program {parameters,bounds} state.models state.evidence post inputs
   let report ← match required with
     | none => analyze requested program {parameters,bounds} state telescope inputs condition [] [([],some code)]

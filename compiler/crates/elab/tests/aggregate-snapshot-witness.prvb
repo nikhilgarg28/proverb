@@ -1,0 +1,36 @@
+trait Image {
+    type Out: Logical;
+    logic fn image(s: Snap<Self>) -> Out;
+    logic fn repeat(s: Snap<Self>) -> @(Self::image(s) === Self::image(s)) { _ }
+}
+
+struct Leaf { code: u8 }
+struct Row<T> { item: T, enabled: bool }
+enum Choice<T> { Empty, Full(T) }
+
+impl Image for Row<Leaf> {
+    type Out = Snap<u8>;
+    logic fn image(s: Snap<Self>) -> Out { s.item.code }
+}
+
+impl Image for Choice<u8> {
+    type Out = Snap<Self>;
+    logic fn image(s: Snap<Self>) -> Out { s }
+}
+
+logic fn input_is_bounded(s: Snap<Row<Leaf>>) -> Snap<u8> { s.item.code }
+
+fn inspect<T>(tag: T, row: &Row<Leaf>) {
+    tag;
+    prove(<Row<Leaf> as Image>::image(snap!(row)) === <Row<Leaf> as Image>::image(snap!(row)))
+        by <Row<Leaf> as Image>::repeat(snap!(row));
+}
+
+fn main() -> (r: u32) gives(@(r === 42)) {
+    let row = Row { item: Leaf { code: 255u8 }, enabled: true };
+    inspect(true, &row);
+    inspect(42u8, &row);
+    prove(<Row<Leaf> as Image>::image(snap!(row)) === <Row<Leaf> as Image>::image(snap!(row)))
+        by <Row<Leaf> as Image>::repeat(snap!(row));
+    42
+}

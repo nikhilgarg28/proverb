@@ -2,6 +2,10 @@
 //! By-value matches bind each payload once. A tag-only borrowed match inspects the place.
 use super::*;
 use match_arms::Candidate;
+
+mod guarded_place;
+pub(super) use guarded_place::GuardRestore;
+mod sibling_tags;
 use proverb_resolve::ItemId;
 
 #[derive(Clone, Default)]
@@ -10,7 +14,9 @@ struct VariantPath<'a> {
     candidates: Vec<Candidate<'a>>,
     keeps_whole_field: bool,
     retains_subject: bool,
+    selected_arm: Option<Place>,
     inner: Option<Box<TagBranches<'a>>>,
+    sibling: Option<(String, Discriminant, Vec<VariantPath<'a>>)>,
 }
 
 #[derive(Clone)]
@@ -80,9 +86,15 @@ impl<'a> VariantPath<'a> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Discriminant {
+    Enum(ItemId),
+    Bool,
+}
+
 struct EnumDispatch<'a> {
     subject: Subject,
-    owner: ItemId,
+    owner: Discriminant,
     paths: Vec<VariantPath<'a>>,
     names: Option<PatternNames>,
 }
@@ -129,6 +141,19 @@ pub(super) fn names_fieldless_variant(arm: Node<'_>) -> bool {
 }
 
 impl<'a> Lw<'a> {
+    fn pattern_test(&self, pattern: Node<'_>) -> Option<(Discriminant, usize)> {
+        if pattern.kind() == K::LitPat {
+            if pattern.child(K::True).is_some() {
+                return Some((Discriminant::Bool, 0));
+            }
+            if pattern.child(K::False).is_some() {
+                return Some((Discriminant::Bool, 1));
+            }
+        }
+        self.payload_tag(pattern)
+            .map(|(owner, index)| (Discriminant::Enum(owner), index))
+    }
+
     fn payload_tag(&self, pattern: Node<'_>) -> Option<(ItemId, usize)> {
         if !matches!(pattern.kind(), K::IdentPat | K::PathPat | K::TupleStructPat) {
             return None;
@@ -146,6 +171,134 @@ impl<'a> Lw<'a> {
             }
             _ => None,
         }
+    }
+
+    pub(super) fn payload_projection(&mut self, expr: Node<'a>) -> R<Stmt> {
+        let unsupported = || ny(expr.span(), "here", "this enum payload accessor");
+        let borrow = first_expr(expr).ok_or_else(unsupported)?;
+        let exclusive = self.checked.sigs.fns[self.current.0 as usize].ret_mode == Mode::Mut;
+        if borrow.kind() != K::RefExpr || borrow.child(K::Mut).is_some() != exclusive {
+            return Err(unsupported());
+        }
+        let subject = first_expr(borrow).ok_or_else(unsupported)?;
+        if subject.kind() != K::PathExpr {
+            return Err(unsupported());
+        }
+        let parent = self.place(subject)?;
+        let parents = if exclusive {
+            &self.borrowed
+        } else {
+            &self.shared
+        };
+        if !matches!(&parent, Place::Loc(name) if parents.contains(name)) {
+            return Err(unsupported());
+        }
+        let Kind::Adt(owner, _) = self.tys.kind(self.ty_of(subject)?) else {
+            return Err(unsupported());
+        };
+        let mut arms = Vec::new();
+        for arm in expr.children().filter(|n| n.kind() == K::MatchArm) {
+            if arm.child(K::If).is_some() || arm.child(K::Ident).is_some() {
+                return Err(unsupported());
+            }
+            let pattern = arm_pattern(arm).ok_or_else(unsupported)?;
+            let (item, tag) = self.payload_tag(pattern).ok_or_else(unsupported)?;
+            let mut body = first_expr(arm).ok_or_else(unsupported)?;
+            if body.kind() == K::RefExpr && body.child(K::Mut).is_some() == exclusive {
+                body = first_expr(body).ok_or_else(unsupported)?;
+            }
+            if item != owner {
+                return Err(unsupported());
+            }
+            let variant = &self.checked.sigs.adts[&owner].variants[tag];
+            let name = variant.name.clone();
+            let slots = self.payload_slots(variant.payload.len());
+            let mut returned = None;
+            let fields = || pattern.children().filter(|p| !p.is_token());
+            if fields().count() != slots.len() || arms.iter().any(|a: &Arm| a.variant == name) {
+                return Err(unsupported());
+            }
+            if body.kind() == K::CallExpr
+                && matches!(self.tys.kind(self.ty_of(body)?), Kind::Never)
+                && fields().all(|field| field.kind() == K::WildPat)
+            {
+                self.open();
+                self.effect(body)?;
+                arms.push(Arm {
+                    variant: name,
+                    binds: vec![],
+                    body: self.close(true),
+                });
+                continue;
+            }
+            if exclusive && slots.is_empty() && body.kind() == K::Block {
+                arms.push(Arm {
+                    variant: name,
+                    binds: vec![],
+                    body: self.projection_body(body, body.span())?,
+                });
+                continue;
+            }
+            let block = exclusive && body.kind() == K::Block;
+            if block {
+                let mut statements = body
+                    .children()
+                    .filter(|n| !n.is_token())
+                    .collect::<Vec<_>>();
+                let tail = statements.pop().ok_or_else(unsupported)?;
+                if tail.kind() != K::ExprStmt || tail.child(K::Semi).is_some() {
+                    return Err(unsupported());
+                }
+                self.open();
+                for stmt in statements {
+                    if !self.statement(stmt)? {
+                        return Err(unsupported());
+                    }
+                }
+                body = first_expr(tail).ok_or_else(unsupported)?;
+            }
+            if body.kind() != K::PathExpr {
+                return Err(unsupported());
+            }
+            let selected = self.local_of(body).ok_or_else(unsupported)?;
+            for (field, slot) in fields().zip(&slots) {
+                if field.kind() == K::WildPat {
+                    continue;
+                }
+                let binding = crate::pattern_binding(self.resolved, self.file, field)
+                    .ok_or_else(unsupported)?;
+                if binding.index() == selected {
+                    returned = Some(slot.clone());
+                }
+            }
+            let yield_place =
+                Stmt::ReturnPlace(Place::Loc(returned.ok_or_else(unsupported)?), vec![]);
+            let body = if block {
+                self.emit(yield_place);
+                self.close(true)
+            } else {
+                yield_place
+            };
+            arms.push(Arm {
+                variant: name,
+                binds: slots,
+                body,
+            });
+        }
+        let access = if exclusive {
+            proverb_core::CaseAccess::Borrow(proverb_core::Mode::Mut)
+        } else {
+            proverb_core::CaseAccess::ShareBound
+        };
+        let case = |arms| Stmt::CasePlace(access, parent, arms);
+        if !self.typed_proofs {
+            return Ok(case(arms));
+        }
+        self.blocks.push(Vec::new());
+        self.emit_enum_match(expr, case, arms, None, false)?;
+        Ok(Stmt::Block(
+            self.blocks.pop().expect("accessor match block"),
+        ))
     }
 
     fn payload_slots(&mut self, count: usize) -> Vec<String> {
@@ -216,7 +369,7 @@ impl<'a> Lw<'a> {
 
     pub(super) fn nested_tag_arm(&self, arm: Node<'_>) -> bool {
         arm_pattern(arm)
-            .is_some_and(|p| p.children().any(|field| self.payload_tag(field).is_some()))
+            .is_some_and(|p| p.children().any(|field| self.pattern_test(field).is_some()))
     }
 
     pub(super) fn ordered_enum_match(
@@ -227,6 +380,36 @@ impl<'a> Lw<'a> {
         dst: Option<Place>,
         returning: bool,
     ) -> R<()> {
+        if let Some(paths) = self.sibling_tag_paths(expr, id, &subject)? {
+            self.settle();
+            self.emit_dispatch(
+                expr,
+                EnumDispatch {
+                    subject,
+                    owner: Discriminant::Enum(id),
+                    paths,
+                    names: None,
+                },
+                dst,
+                returning,
+            )?;
+            return Ok(());
+        }
+        let arms = expr.children().filter(|c| c.kind() == K::MatchArm);
+        let dispatch = self.plan_enum_arms(expr, subject, id, arguments, arms)?;
+        self.settle();
+        self.emit_dispatch(expr, dispatch, dst, returning)?;
+        Ok(())
+    }
+
+    fn plan_enum_arms(
+        &mut self,
+        expr: Node<'a>,
+        subject: Subject,
+        id: ItemId,
+        arguments: proverb_types::List,
+        arms: impl Iterator<Item = Node<'a>>,
+    ) -> R<EnumDispatch<'a>> {
         let adt = &self.checked.sigs.adts[&id];
         let shared = matches!(
             subject,
@@ -234,7 +417,7 @@ impl<'a> Lw<'a> {
         );
         let mut paths = vec![VariantPath::default(); adt.variants.len()];
         let mut names_by_variant = Vec::new();
-        for arm in expr.children().filter(|c| c.kind() == K::MatchArm) {
+        for arm in arms {
             let pattern =
                 arm_pattern(arm).ok_or_else(|| ny(arm.span(), "here", "this enum pattern"))?;
             let args = exprs(arm);
@@ -277,7 +460,8 @@ impl<'a> Lw<'a> {
                 let extract = match subject {
                     Subject::Value(_) => true,
                     Subject::Borrow(..) | Subject::InspectTags { .. } => {
-                        shared && !tag_pattern(pattern)
+                        (shared || matches!(subject, Subject::Borrow(Mode::Mut, _)))
+                            && !tag_pattern(pattern)
                     }
                     Subject::MoveBound(..) => !tag_pattern(pattern),
                 };
@@ -293,7 +477,11 @@ impl<'a> Lw<'a> {
                         return Err(ny(pattern.span(), "here", "this variant payload pattern"));
                     }
                     if matches!(subject, Subject::Borrow(Mode::Mut, _))
-                        && fields.iter().any(|p| p.kind() != K::WildPat)
+                        && fields.iter().any(|p| {
+                            !matches!(p.kind(), K::WildPat | K::IdentPat)
+                                || self.payload_tag(*p).is_some()
+                                || (guard.is_some() && p.kind() != K::WildPat)
+                        })
                     {
                         return Err(ny(
                             pattern.span(),
@@ -378,20 +566,12 @@ impl<'a> Lw<'a> {
                 "inspecting a nested payload while another arm needs the whole non-Copy place",
             ));
         }
-        self.settle();
-        self.emit_dispatch(
-            expr,
-            EnumDispatch {
-                subject,
-                owner: id,
-                paths,
-                names: (!names_by_variant.is_empty())
-                    .then_some(PatternNames::Cases(names_by_variant)),
-            },
-            dst,
-            returning,
-        )?;
-        Ok(())
+        Ok(EnumDispatch {
+            subject,
+            owner: Discriminant::Enum(id),
+            paths,
+            names: (!names_by_variant.is_empty()).then_some(PatternNames::Cases(names_by_variant)),
+        })
     }
 
     /// Emit one checked Core case per discriminant, preserving the ownership
@@ -409,7 +589,6 @@ impl<'a> Lw<'a> {
             paths,
             names,
         } = dispatch;
-        let adt = &self.checked.sigs.adts[&owner];
         let before = self.deferred.clone();
         let opened = self.opened.clone();
         let mut states = Vec::new();
@@ -419,19 +598,19 @@ impl<'a> Lw<'a> {
             subject,
             Subject::Borrow(Mode::Shr, _) | Subject::InspectTags { .. }
         ) && paths.iter().any(|path| !path.binds.is_empty());
-        for (variant, path) in adt.variants.iter().zip(paths) {
+        for (index, path) in paths.into_iter().enumerate() {
             self.open();
             if let Subject::MoveBound(place, Some((ty, at))) = &subject
                 && !path.binds.is_empty()
             {
                 self.place_operand(place.clone(), *ty, *at)?;
             }
-            if let Subject::Borrow(Mode::Shr, parent) = &subject {
+            if let Subject::Borrow(mode, parent) = &subject {
                 for name in &path.binds {
                     self.aliases.push(Alias {
                         core: name.clone(),
                         place: parent.clone(),
-                        mode: Mode::Shr,
+                        mode: *mode,
                         depth: self.scopes.len(),
                         name: self.source_name(name),
                         shown: self.source_name(parent.root()),
@@ -447,7 +626,25 @@ impl<'a> Lw<'a> {
                     .expect("open")
                     .extend(path.binds.iter().cloned());
             }
-            let ended = if let Some(inner) = path.inner {
+            let ended = if let Some((slot, owner, paths)) = path.sibling {
+                let mut holds = match &subject {
+                    Subject::InspectTags { holds, .. } => holds.clone(),
+                    _ => Vec::new(),
+                };
+                if share_fields {
+                    holds.extend(path.binds.iter().cloned());
+                }
+                let nested = EnumDispatch {
+                    subject: Subject::InspectTags {
+                        place: Place::Loc(slot),
+                        holds,
+                    },
+                    owner,
+                    paths,
+                    names: None,
+                };
+                !self.emit_dispatch(expr, nested, dst.clone(), returning)?
+            } else if let Some(inner) = path.inner {
                 let TagBranches {
                     field,
                     move_contents,
@@ -493,7 +690,7 @@ impl<'a> Lw<'a> {
                 };
                 let dispatch = EnumDispatch {
                     subject,
-                    owner,
+                    owner: Discriminant::Enum(owner),
                     paths,
                     names: (!names.is_empty()).then(|| PatternNames::NestedCases {
                         payload: slot.clone(),
@@ -501,6 +698,16 @@ impl<'a> Lw<'a> {
                     }),
                 };
                 !self.emit_dispatch(expr, dispatch, dst.clone(), returning)?
+            } else if let Some(selected) = path.selected_arm {
+                let (body, ended) = self.selected_guard_body(
+                    &selected,
+                    &path.candidates,
+                    dst.clone(),
+                    returning,
+                    expr.span(),
+                )?;
+                self.emit(body);
+                ended
             } else {
                 if let Subject::InspectTags { holds, .. } = &subject {
                     for name in holds.iter().rev() {
@@ -512,7 +719,7 @@ impl<'a> Lw<'a> {
                 self.emit(body);
                 ended
             };
-            if share_fields && !ended && matches!(subject, Subject::Borrow(..)) {
+            if !path.binds.is_empty() && !ended && matches!(subject, Subject::Borrow(..)) {
                 self.release(self.scopes.len(), expr.span(), true)?;
             }
             let body = self.end_branch(ended);
@@ -523,7 +730,12 @@ impl<'a> Lw<'a> {
                 opens.push(open);
             }
             cases.push(Arm {
-                variant: variant.name.clone(),
+                variant: match owner {
+                    Discriminant::Enum(id) => {
+                        self.checked.sigs.adts[&id].variants[index].name.clone()
+                    }
+                    Discriminant::Bool => String::from(["true", "false"][index]),
+                },
                 binds: path.binds,
                 body,
             });
@@ -531,6 +743,22 @@ impl<'a> Lw<'a> {
         let continuing = !states.is_empty();
         self.deferred = meet(states).unwrap_or(before);
         self.opened = self.agree(last_token(expr), opens)?.unwrap_or(opened);
+        if owner == Discriminant::Bool {
+            let Subject::InspectTags { place, .. } = subject else {
+                unreachable!("Boolean payload inspection")
+            };
+            let [yes, no]: [Arm; 2] = cases
+                .try_into()
+                .map_err(|_| ny(expr.span(), "here", "an incomplete Boolean decision"))?;
+            self.emit_conditional(
+                Operand::Copy(place),
+                yes.body,
+                no.body,
+                continuing,
+                expr.span(),
+            )?;
+            return Ok(continuing);
+        }
         self.emit_enum_match(
             expr,
             |arms| match subject {

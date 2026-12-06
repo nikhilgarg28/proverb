@@ -47,3 +47,15 @@ fn different_columns(x: Pair<Bit, Bit>) -> bool {
 fn guard_is_partial(x: Pair<Bit, Bit>, b: bool) -> bool {
     match x { Pair::Both(Bit::Zero, _) if b => true, Pair::Both(Bit::One, _) => false }
 }
+
+enum Envelope<T> { Packet(T) }
+fn mixed_columns(x: Envelope<Pair<Bit, Bit>>) -> bool {
+    match x {
+        Envelope::Packet(Pair::Both(Bit::Zero, _)) => true,
+        Envelope::Packet(Pair::Both(Bit::One, Bit::Zero)) => false,
+        Envelope::Packet(Pair::Both(Bit::One, Bit::One)) => true,
+    }
+}
+fn boolean_payload(x: Reading) -> bool {
+    match x { Reading::Sample(true) => true, Reading::Sample(false) => false, Reading::Missing => false }
+}

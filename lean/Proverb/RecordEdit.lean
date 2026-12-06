@@ -17,6 +17,7 @@ inductive Slot where
 
 structure OpenRecord where
   parent : String
+  destructured : Bool := false
   original : LTerm
   fields : List (String × Slot)
   readers : List (String × String) := []
@@ -143,7 +144,7 @@ private def step (r : OpenRecord) (s : Stmt) (declared : String → Bool)
     unless x != r.parent && declared x && (r.readers.lookup x).isNone do
       throw "invalid local drop inside open record edit"
     discard <| outside (.copy (.loc x))
-    return (some r,[.set x none])
+    return (some {r with destructured := s matches .destruct _},[.set x none])
   | .assign place (.use o) =>
     let (v,next,changes) ← operand r o outside
     match place with
@@ -160,6 +161,18 @@ private def step (r : OpenRecord) (s : Stmt) (declared : String → Bool)
     return (none,[.set x (some (← r.close))])
   | _ => throw "this statement inside an open record edit is not represented"
 
+/-- A consuming pattern extracts its bindings without ever repacking its temporary.
+    After those field reads, keep their models and forget the destroyed parent. -/
+def extractionState (edit : Option OpenRecord) (s : Stmt) : Option OpenRecord :=
+  edit.bind fun r =>
+    if !r.destructured then some r else
+      match s with
+      | .seq .. | .skip | .var .. => some r
+      | .assign (.loc _) (.use (.copy (.field x _)))
+      | .assign (.loc _) (.use (.move (.field x _))) =>
+        if x == r.parent then some r else none
+      | _ => none
+
 /-- Closed records enter this fragment only at the actual Core unpack. -/
 def transition (p : Program) (models : Models) (types : List (String × Ty))
     (edit : Option OpenRecord) (s : Stmt) (typeOf : Operand → Except String Ty)
@@ -175,10 +188,10 @@ def transition (p : Program) (models : Models) (types : List (String × Ty))
     | .ok .bool => none
     | _ => some (.error "only a Boolean decision is represented inside an open edit")
   | some r,_ => some (step r s (fun x => (types.lookup x).isSome) (fun place => typeOf (.copy place)) outside)
-  | none,.unpack x => some do
+  | none,.unpack x | none,.destruct x => some do
     let some ty := types.lookup x | throw "unpack of an undeclared local"
     let r ← beginEdit p models x ty (← outside (.copy (.loc x)))
-    return (some r,[.set x none])
+    return (some {r with destructured := s matches .destruct _},[.set x none])
   | _,_ => none
 
 end Proverb.RecordEdit

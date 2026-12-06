@@ -53,7 +53,8 @@ inductive Mode where
   deriving Repr, BEq, DecidableEq, Inhabited
 
 /-- A place case observes its discriminator first. A move is performed only
-in a selected arm that binds fields. Borrow modes never transfer a field. -/
+in a selected arm that binds fields. Exclusive borrow arms may bind fields
+as mutable places. Borrow modes never transfer ownership of a field. -/
 inductive CaseAccess where
   | borrow (mode : Mode)
   | moveBound
@@ -825,6 +826,11 @@ structure TypedPostcondition where
   proofArguments : Option ProofArguments := none
   /-- Closed predicate over entry parameter models, checked at every call. -/
   requirement : Option ProofKernel.Term := none
+  /-- Concrete integer formals whose entry ranges the body certificate uses.
+  Keep the positions fixed when instantiating an abstract declaration. -/
+  entryRangeParameters : List Nat := []
+  /-- A parameter position and a nonempty path of physical record field positions. -/
+  entryRangeFields : List (Nat × List Nat) := []
   deriving Repr, Inhabited
 
 /-- A function. `needs` and `gives` list permissions; `needsP` and `givesP`
@@ -899,6 +905,8 @@ structure TraitDecl where
   logicalInterface : Option ProofKernel.Term := none
   /-- Model binders named by Self or an ordinary trait parameter. -/
   logicalModels : List String := []
+  /-- After the model binders, pass the structural snapshot type of Self. -/
+  logicalSelfSnapshot : Bool := false
   parameters : List TypeParameter := []
   indices : List String := []
   bounds : List TraitApplication := []
