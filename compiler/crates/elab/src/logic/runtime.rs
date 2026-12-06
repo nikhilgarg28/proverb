@@ -501,12 +501,21 @@ pub(super) fn canonicalize(
     let selections = implementation
         .logical_witness
         .as_ref()
-        .map(|witness| {
+        .and_then(|witness| {
             let mut arguments = implementation
                 .parameters
                 .iter()
                 .map(|p| scope.models[&p.name].clone())
                 .collect::<Vec<_>>();
+            let snapshots = proverb_core::logical_witness::implementation_snapshot_parameters(
+                program,
+                declaration,
+                implementation,
+            );
+            for parameter in snapshots {
+                let term = scope.snapshots.get(&parameter.name)?;
+                arguments.push(term.clone());
+            }
             let mut seen = Vec::new();
             for bound in &implementation.bounds {
                 if seen.contains(bound) {
@@ -517,7 +526,7 @@ pub(super) fn canonicalize(
                     arguments.push(term.clone());
                 }
             }
-            traits.selected_members(&apps(witness.clone(), arguments))
+            Some(traits.selected_members(&apps(witness.clone(), arguments)))
         })
         .unwrap_or_default();
     fn selected(term: Term, selections: &[(Term, Term)], depth: u32) -> Term {
@@ -592,6 +601,7 @@ pub(super) fn canonicalize(
                 .clone()
                 .unwrap_or_else(|| proverb_core::ProofArguments {
                     models: actual.models.clone(),
+                    snapshots: actual.snapshots.clone(),
                     evidence: actual.evidence.clone(),
                 }),
         );
@@ -647,6 +657,7 @@ pub(super) fn trim_unused_models(post: &mut proverb_core::TypedPostcondition) {
     }
     post.proof_arguments = Some(proverb_core::ProofArguments {
         models: post.models.clone(),
+        snapshots: post.snapshots.clone(),
         evidence: post.evidence.clone(),
     });
     post.models = post
@@ -694,6 +705,7 @@ pub(super) fn trim_certificate_models(
         .clone()
         .unwrap_or_else(|| proverb_core::ProofArguments {
             models: post.models.clone(),
+            snapshots: post.snapshots.clone(),
             evidence: post.evidence.clone(),
         });
     let (value, ty, keep) = prune(
@@ -713,6 +725,7 @@ pub(super) fn trim_certificate_models(
             .map(|(t, _)| t)
             .collect(),
         evidence: arguments.evidence,
+        snapshots: arguments.snapshots,
     });
     definition.value = value;
     definition.r#type = ty;

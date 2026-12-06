@@ -381,13 +381,20 @@ impl Derivation<'_> {
             supplied.push(arg.as_ref());
             head = r#fn;
         }
-        let arity =
-            supplied.len() + contract.models.len() + contract.evidence.len() + entries.len() + 3;
+        let arity = supplied.len()
+            + contract.models.len()
+            + contract.snapshots.len()
+            + contract.evidence.len()
+            + entries.len()
+            + 3;
         if let Some(early) = yield_predicate(head, arity) {
             let mut images = Vec::with_capacity(arity);
             images.extend(supplied.into_iter().rev().cloned());
             for ty in &contract.models {
                 images.push(shift(&self.declarations.model(&self.models, ty)?, 0)?);
+            }
+            for ty in &contract.snapshots {
+                images.push(shift(&self.declarations.snapshot(&self.evidence, ty)?, 0)?);
             }
             for bound in &contract.evidence {
                 images.push(shift(

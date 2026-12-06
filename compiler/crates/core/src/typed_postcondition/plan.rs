@@ -195,7 +195,7 @@ impl Trace {
                 boundary,
                 locals,
                 models: models.iter().map(|(n, t)| (n.clone(), t.clone())).collect(),
-                evidence: evidence.clone(),
+                evidence: evidence.witnesses.clone(),
                 entry_inputs: self
                     .input_names
                     .iter()

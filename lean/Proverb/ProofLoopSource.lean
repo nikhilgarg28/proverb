@@ -104,7 +104,7 @@ def Context.initial (env : Lean.Environment) (definitions : List ProofKernel.Def
   unless point.boundary == {path := [],phase := .before} do
     throw "loop source: initial context is not the function-entry boundary"
   unless point.telescope.all (fun binder => match binder.origin with
-    | .ordinary (.model _) | .ordinary (.logicalEvidence _) | .ordinary (.parameter _ _) => true
+    | .ordinary (.model _) | .ordinary (.snapshotType _) | .ordinary (.logicalEvidence _) | .ordinary (.parameter _ _) => true
     | _ => false) do throw "loop source: initial context contains non-entry premises"
   checkPoint env definitions point
   return {point}

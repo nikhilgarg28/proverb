@@ -383,6 +383,8 @@ impl Linkage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProofArguments {
     pub models: Vec<Ty>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snapshots: Vec<Ty>,
     pub evidence: Vec<TraitApplication>,
 }
 
@@ -417,6 +419,9 @@ pub struct TypedPostcondition {
     /// Retained and substituted with declaration identity through specialization.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<Ty>,
+    /// Snapshot carriers applied between the raw models and logical witnesses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snapshots: Vec<Ty>,
     /// Full trait applications supplying checked logical witnesses. Model type
     /// equality never substitutes for declaration/application identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -238,6 +238,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
         for source in [
             include_str!("../../crates/elab/tests/loop-call-requirement.prvb"),
             include_str!("../../crates/elab/tests/loop-mutable-finals.prvb"),
+            include_str!("../../crates/elab/tests/runtime-model-snapshot-bound.prvb"),
             r#"
                 fn overwrite<T: Copy>(out: &mut T, value: T) { out = value; }
                 fn capture<T: Copy>(entry: T, next: T) -> T {

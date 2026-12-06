@@ -1693,3 +1693,10 @@ that arm. The source test reads the restored parent after the match joins
 and after the arm leaves a loop by `break` or `continue`.
 Typed final guarantees combining an updated payload with a replacement
 root still need proof support.
+
+A typed runtime requirement can quantify over `Snap<T>` with a `T: Model`
+bound. Its proof arguments keep the raw model type, snapshot type and
+checked Model witness distinct. The source test forwards the quantified
+proof through a generic runtime function and a loop. Two implementations
+with the same associated model still require proofs over their own
+snapshot types. Public capture of abstract runtime values remains open.

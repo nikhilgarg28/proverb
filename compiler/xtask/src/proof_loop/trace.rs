@@ -80,6 +80,7 @@ impl Paths {
         s: &PointState,
         f: &FnDecl,
         parameters: &[TypeParameter],
+        snapshot_parameters: &[String],
         entry_count: usize,
     ) -> Result<Vec<Value>, String> {
         let has_entry_ranges = f.typed_postcondition.as_ref().is_some_and(|post| {
@@ -96,11 +97,13 @@ impl Paths {
                     .sum::<usize>()
         });
         let parameter_end = entry_count - usize::from(has_entry_ranges) - snapshot_count;
+        let types_end = parameters.len() + snapshot_parameters.len();
         s.binders.iter().map(|b|{
             let path=||self.path(&b.path);
             let origin=match &b.origin {
                 Origin::Entry(i) if *i<parameters.len()=>json!({"kind":"model","name":parameters[*i].name}),
-                Origin::Entry(i) if *i<parameter_end-f.params.len()=>json!({"kind":"evidence","application":s.evidence[*i-parameters.len()].0}),
+                Origin::Entry(i) if *i<types_end=>json!({"kind":"snapshot_type","name":snapshot_parameters[*i-parameters.len()]}),
+                Origin::Entry(i) if *i<parameter_end-f.params.len()=>json!({"kind":"evidence","application":s.evidence[*i-types_end].0}),
                 Origin::Entry(i) if *i == parameter_end && has_entry_ranges=>json!({"kind":"entryRanges"}),
                 Origin::Entry(i) if *i >= parameter_end=>json!({"kind":"entrySnapshot"}),
                 Origin::Entry(i)=>{let p=&f.params[*i-(parameter_end-f.params.len())];json!({"kind":"parameter","name":p.name,"type":p.ty})},
@@ -166,7 +169,15 @@ pub(super) fn rust(
         None,
     )?;
     let paths = Paths::new(f)?;
-    let telescope = |s| paths.telescope(s, f, parameters, plan.entry_domains.len());
+    let telescope = |s| {
+        paths.telescope(
+            s,
+            f,
+            parameters,
+            &plan.snapshot_parameters,
+            plan.entry_domains.len(),
+        )
+    };
     let points=plan.report.points.iter().map(|p|Ok(json!({"path":paths.path(&p.boundary.path)?,"phase":match p.boundary.phase{Phase::Before=>"before",Phase::After=>"after"},"state":paths.state(&p.state,f),"telescope":telescope(&p.state)?,"goal":p.goal}))).collect::<Result<Vec<_>,String>>()?;
     let loops=plan.report.loops.iter().map(|p|Ok(json!({"path":paths.path(&p.path)?,"label":p.label,"state":paths.state(&p.state,f),"telescope":telescope(&p.state)?,"carried":p.carried,"invariant_type":p.invariant_type,"entry_goal":p.entry_goal,"head_goal":p.head_goal}))).collect::<Result<Vec<_>,String>>()?;
     let jumps=plan.report.jumps.iter().map(|p|Ok(json!({"path":paths.path(&p.path)?,"target_path":paths.path(&p.target_path)?,"label":p.label,"kind":match p.kind{trace::JumpKind::Continue=>"continue",trace::JumpKind::Break=>"break"},"actual_values":p.values,"state":paths.state(&p.state,f),"telescope":telescope(&p.state)?,"goal":p.goal}))).collect::<Result<Vec<_>,String>>()?;

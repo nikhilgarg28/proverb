@@ -295,6 +295,7 @@ fn typed_certificates_require_the_typed_source_policy() {
         call_final_range_variants: vec![],
         requirement: None,
         models: vec![],
+        snapshots: vec![],
         evidence: vec![],
         proof_arguments: None,
         condition: lam(

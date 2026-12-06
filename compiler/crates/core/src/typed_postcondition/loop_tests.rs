@@ -204,6 +204,7 @@ fn fixture(generic: bool) -> (crate::Program, FnDecl, Vec<TypeParameter>) {
             requirement: None,
             models,
             evidence: vec![],
+            snapshots: vec![],
             proof_arguments: None,
             condition,
             proof: c("True.intro"),

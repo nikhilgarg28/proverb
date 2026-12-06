@@ -2,6 +2,24 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn a_runtime_contract_uses_the_snapshot_type_of_its_model_bound() {
+    let source = include_str!("runtime-model-snapshot-bound.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace(
+        "forward<Lamp>(lamp, reflexivity<Lamp>())",
+        "forward<Lamp>(lamp, reflexivity<Byte>())",
+    );
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("reflexivity<Byte>()"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn generic_structural_models_use_the_associated_field_model() {
     let source = include_str!("generic-structural-model.prvb");
     let (checked, diagnostics) = elaborate(source);

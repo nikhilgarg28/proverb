@@ -2325,6 +2325,13 @@ fn composed_enum_models_erase_in_each_profile() {
 }
 
 #[test]
+fn runtime_model_witness_snapshot_types_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/runtime-model-snapshot-bound.prvb"
+    ));
+}
+
+#[test]
 fn generic_structural_models_erase_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/generic-structural-model.prvb"

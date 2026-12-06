@@ -45,15 +45,23 @@ private partial def needsSnapshotParameter (name : String) : Ty → Bool
   | .apply _ arguments _ => arguments.any (needsSnapshotParameter name)
   | _ => false
 
+private def snapshotBoundReceivers (p : Program) (bounds : List TraitApplication) : List Ty :=
+  bounds.filterMap fun bound =>
+    if p.traits.any (fun tr => tr.name == bound.name && tr.logicalSelfSnapshot) then
+      some bound.receiver
+    else none
+
+def boundSnapshotParameters (p : Program) (parameters : List TypeParameter)
+    (bounds : List TraitApplication) : List TypeParameter :=
+  let receivers := snapshotBoundReceivers p bounds
+  parameters.filter fun parameter => receivers.any (needsSnapshotParameter parameter.name)
+
 /-- A generic implementation quantifies the snapshot types appearing in its
 receiver, including type arguments kept by a phantom declaration. -/
 private def implementationSnapshotParameters (p : Program) (trait : TraitDecl)
     (impl : ImplDecl) : List TypeParameter :=
   let receivers := (if trait.logicalSelfSnapshot then [impl.application.receiver] else []) ++
-    impl.bounds.filterMap fun bound =>
-      if p.traits.any (fun tr => tr.name == bound.name && tr.logicalSelfSnapshot) then
-        some bound.receiver
-      else none
+    snapshotBoundReceivers p impl.bounds
   impl.parameters.filter fun parameter => receivers.any (needsSnapshotParameter parameter.name)
 
 structure Scope where
@@ -112,7 +120,7 @@ private def useWitness (depth : Nat) : WitnessRef → ProofKernel.Term
 /-- Build a checked let DAG. Repeated applications refer to an earlier binding;
 cloning a memoized tree would still expand a diamond exponentially. -/
 private partial def selectWitness (p : Program) (context : Generics.Scope)
-    (models : Models) (evidence : Evidence) (active : List TraitApplication)
+    (models snapshots : Models) (evidence : Evidence) (active : List TraitApplication)
     (application : TraitApplication) (state : WitnessState) : Except String (WitnessRef × WitnessState) := do
   if let some (_,term) := evidence.find? (·.1 == application) then return (.outer term,state)
   if let some (_,term) := state.memo.find? (·.1 == application) then return (term,state)
@@ -133,7 +141,7 @@ private partial def selectWitness (p : Program) (context : Generics.Scope)
     let some tr := p.traits.find? (·.name == bound.name) | continue
     if tr.logicalInterface.isNone then continue
     let applied := Generics.substApplication m.types m.indices bound
-    let (value,next) ← selectWitness p context models evidence (application::active) applied state
+    let (value,next) ← selectWitness p context models snapshots evidence (application::active) applied state
     state := next
     arguments := arguments ++ [value]
   let some tr := p.traits.find? (·.name == application.name) | throw "unknown logical witness trait"
@@ -143,19 +151,25 @@ private partial def selectWitness (p : Program) (context : Generics.Scope)
     term := .app term (shifted state.nodes.length (← modelUsing models ty p))
   for parameter in implementationSnapshotParameters p tr d do
     let some ty := m.types.lookup parameter.name | throw "undetermined logical witness snapshot parameter"
-    term := .app term (shifted state.nodes.length (← RuntimeModel.snapshotType p ty))
+    term := .app term (shifted state.nodes.length (← RuntimeModel.snapshotTypeIn p snapshots ty))
   term := (arguments.map (useWitness state.nodes.length)).foldl ProofKernel.Term.app term
   if d.parameters.isEmpty && arguments.isEmpty then return (.outer witness,state)
   let some interface := tr.logicalInterface | throw "logical witness has no interface"
-  let type ← instantiatedUsing p (fun ty => return shifted state.nodes.length (← modelUsing models ty p)) tr application interface
+  let type ← instantiatedWith (fun ty => return shifted state.nodes.length (← modelUsing models ty p))
+    (fun ty => return shifted state.nodes.length (← RuntimeModel.snapshotTypeIn p snapshots ty))
+    tr application interface
   let result := WitnessRef.node state.nodes.length
   return (result,{nodes := state.nodes ++ [{type,value := term}],memo := (application,result)::state.memo})
 
-def selected (p : Program) (context : Generics.Scope) (models : Models)
+def selectedIn (p : Program) (context : Generics.Scope) (models snapshots : Models)
     (evidence : Evidence) (application : TraitApplication) : Except String ProofKernel.Term := do
   validateQueries p
-  let (result,state) ← selectWitness p context models evidence [] application {}
+  let (result,state) ← selectWitness p context models snapshots evidence [] application {}
   return state.nodes.foldr (fun n body => .letE n.type n.value body) (useWitness state.nodes.length result)
+
+def selected (p : Program) (context : Generics.Scope) (models : Models)
+    (evidence : Evidence) (application : TraitApplication) : Except String ProofKernel.Term :=
+  selectedIn p context models [] evidence application
 
 def check (env : Lean.Environment) (p : Program) : Except String Unit := do
   for t in p.traits do

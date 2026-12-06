@@ -80,18 +80,31 @@ private def shiftModels (n : Nat) (models : Models) : Models :=
   models.map fun (x,t) => (x,shift n t)
 private def applyModels (p : Program) (models : Models) (arguments : List Ty) (term : LTerm) : Except String LTerm := do
   return (← arguments.mapM (modelType p models)).foldl ProofKernel.Term.app term
-abbrev Evidence := List (TraitApplication × LTerm)
-private def shiftEvidence (n : Nat) (evidence : Evidence) : Evidence :=
-  evidence.map fun (a,t) => (a,shift n t)
+structure Evidence where
+  snapshots : Models := []
+  witnesses : LogicalWitness.Evidence := []
+  deriving BEq, Inhabited, Repr
+
+def Evidence.ofScope (scope : LogicalWitness.Scope) : Evidence :=
+  {snapshots := scope.snapshots, witnesses := scope.evidence}
+
+def shiftEvidence (n : Nat) (evidence : Evidence) : Evidence :=
+  {snapshots := shiftModels n evidence.snapshots,
+   witnesses := evidence.witnesses.map fun (a,t) => (a,shift n t)}
 
 
 private def applyEvidence (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence)
     (post : Proverb.TypedPostcondition) (term : LTerm) : Except String LTerm := do
   let term ← applyModels p models post.models term
-  return (← post.evidence.mapM (LogicalWitness.selected p context models evidence)).foldl ProofKernel.Term.app term
+  let snapshots ← post.snapshots.mapM (RuntimeModel.snapshotTypeIn p evidence.snapshots)
+  let term := snapshots.foldl ProofKernel.Term.app term
+  let witnesses ← post.evidence.mapM (LogicalWitness.selectedIn p context models evidence.snapshots evidence.witnesses)
+  return witnesses.foldl ProofKernel.Term.app term
 
 private abbrev Scope := LogicalWitness.Scope
-private def scope := LogicalWitness.scope
+def contractArguments (p : Program) (parameters : List TypeParameter) (bounds : List TraitApplication) :
+    Except String LogicalWitness.Scope :=
+  LogicalWitness.scope p parameters bounds (LogicalWitness.boundSnapshotParameters p parameters bounds)
 
 private def shiftLocals (locals : Locals) : Locals :=
   locals.map fun (x,v) => (x,v.map (shift 1))
@@ -357,10 +370,11 @@ private def exclusiveCall (p : Program) (context : Generics.Scope) (models : Mod
     | .app fn arg => supplied (arg::args) fn
     | t => (t,args)
   let (head,closed) := supplied [] contract.condition
-  let early ← (yieldPredicate (closed.length + contract.models.length + contract.evidence.length + entries.length + 3) head).mapM fun term => do
+  let early ← (yieldPredicate (closed.length + contract.models.length + contract.snapshots.length + contract.evidence.length + entries.length + 3) head).mapM fun term => do
     let ms ← contract.models.mapM (modelType p models)
-    let es ← contract.evidence.mapM (LogicalWitness.selected p context models evidence)
-    let inputs := (ms ++ es ++ entries ++ [parentEntry]).map (shift 1)
+    let ss ← contract.snapshots.mapM (RuntimeModel.snapshotTypeIn p evidence.snapshots)
+    let es ← contract.evidence.mapM (LogicalWitness.selectedIn p context models evidence.snapshots evidence.witnesses)
+    let inputs := (ms ++ ss ++ es ++ entries ++ [parentEntry]).map (shift 1)
     RuntimeModel.substitute (closed ++ inputs ++ [.bound 0,.bound 0]) term
   return (⟨parent, shift 1 (entries.foldl .app predicate), .bound 0⟩, ← modelType p models f.ret, required, early)
 
@@ -731,7 +745,7 @@ private def contractScope (p : Program) (f : FnDecl) (parameters : List TypePara
     throw "typed postcondition: resources or mixed contracts are not represented"
   unless (f.params.map (·.name)).eraseDups.length == f.params.length do
     throw "typed postcondition: duplicate parameter"
-  let scope ← scope p parameters bounds
+  let scope ← contractArguments p parameters bounds
   let domains ← f.params.zipIdx.mapM fun (parameter,i) => modelType p (shiftModels i scope.models) parameter.ty
   let resultType ← modelType p (shiftModels f.params.length scope.models) f.ret
   return (scope,domains,resultType)
@@ -870,7 +884,7 @@ def checkRequirement (env : Lean.Environment) (definitions : List ProofKernel.De
   if let some predicate := post.requirement then
     let (scope,domains,_) ← contractScope p f parameters bounds
     let signature := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi (.sort 0))
-    let predicate ← applyEvidence p {parameters,bounds} scope.models scope.evidence post predicate
+    let predicate ← applyEvidence p {parameters,bounds} scope.models (Evidence.ofScope scope) post predicate
     ProofKernel.check env {definitions, term := scope.domains.foldr ProofKernel.Term.lam predicate, type := signature}
 
 /-- Check a required trait predicate as a signature, without assuming a proof
@@ -885,7 +899,7 @@ def checkDeclaration (env : Lean.Environment) (p : Program) (f : FnDecl)
   let _ ← entrySnapshotDomains p models f post range.isSome
   let type := scope.domains.foldr ProofKernel.Term.pi
     (domains.foldr ProofKernel.Term.pi (← resultPredicate p f scope resultType))
-  let condition ← applyEvidence p {parameters,bounds} scope.models scope.evidence post post.condition
+  let condition ← applyEvidence p {parameters,bounds} scope.models (Evidence.ofScope scope) post post.condition
   let term := scope.domains.foldr ProofKernel.Term.lam condition
   ProofKernel.check env {definitions := p.logicalDefinitions,term,type}
 
@@ -897,7 +911,7 @@ def obligation (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostc
   let p := {program with fns := functions,genericFns}
   let (scope,domains,resultType) ← contractScope p f parameters bounds
   let boundModels := shiftModels f.params.length scope.models
-  let boundEvidence := shiftEvidence f.params.length scope.evidence
+  let boundEvidence := shiftEvidence f.params.length (Evidence.ofScope scope)
   let some code := f.body | throw "typed postcondition: a checked body is required"
   let values := f.params.zipIdx |>.map fun (p,i) => (p.name,some (ProofKernel.Term.bound (f.params.length - 1 - i)))
   let inputs := values.map (fun (_,v) => v.getD (c "False"))
@@ -922,13 +936,13 @@ def check (env : Lean.Environment) (definitions : List ProofKernel.Definition)
   let (conditionType,goal) ← obligation functions f post parameters genericFns program bounds
   let p := {program with fns := functions,genericFns}
   checkRequirement env definitions p f parameters bounds post
-  let scope ← scope p parameters bounds
+  let scope ← contractArguments p parameters bounds
   let close (t : LTerm) := scope.domains.foldr ProofKernel.Term.lam t
-  let condition ← applyEvidence p {parameters,bounds} scope.models scope.evidence post post.condition
+  let condition ← applyEvidence p {parameters,bounds} scope.models (Evidence.ofScope scope) post post.condition
   let proofPost := match post.proofArguments with
     | none => post
-    | some a => {post with models := a.models, evidence := a.evidence}
-  let proof ← applyEvidence p {parameters,bounds} scope.models scope.evidence proofPost post.proof
+    | some a => {post with models := a.models, snapshots := a.snapshots, evidence := a.evidence}
+  let proof ← applyEvidence p {parameters,bounds} scope.models (Evidence.ofScope scope) proofPost post.proof
   ProofKernel.check env {definitions,term := close condition,type := conditionType}
   -- The closed obligation must itself be a proposition, independently of the
   -- certificate. This is stronger than accepting an arbitrary typed value.
@@ -952,6 +966,7 @@ structure Boundary where
 
 inductive BinderOrigin where
   | model (name : String)
+  | snapshotType (name : String)
   | logicalEvidence (application : TraitApplication)
   | parameter (name : String) (ty : Ty)
   | entrySnapshot
@@ -1303,6 +1318,7 @@ def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedP
   let p := {program with fns := functions,genericFns}
   let (scope,domains,_) ← contractScope p f parameters bounds
   let names := parameters.map (fun p => BinderOrigin.model p.name) ++
+    scope.snapshots.map (fun (name,_) => BinderOrigin.snapshotType name) ++
     scope.evidence.map (fun (a,_) => BinderOrigin.logicalEvidence a) ++
     f.params.map (fun p => BinderOrigin.parameter p.name p.ty)
   let allDomains := scope.domains ++ domains
@@ -1313,7 +1329,7 @@ def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedP
   let s : PointState := {
     telescope
     models := shiftModels f.params.length scope.models
-    evidence := shiftEvidence f.params.length scope.evidence
+    evidence := shiftEvidence f.params.length (Evidence.ofScope scope)
     entryInputs := locals.map (fun l => (l.name,l.value.get!))
     locals
     readable := f.params.map (·.name)}

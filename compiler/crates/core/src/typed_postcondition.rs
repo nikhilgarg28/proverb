@@ -47,7 +47,20 @@ struct Local {
     value: Option<Term>,
 }
 type Locals = HashMap<String, Local>;
-type Evidence = Vec<(crate::TraitApplication, Term)>;
+#[derive(Clone, Default)]
+struct Evidence {
+    snapshots: Models,
+    witnesses: crate::logical_witness::Evidence,
+}
+
+impl From<&Scope> for Evidence {
+    fn from(scope: &Scope) -> Self {
+        Self {
+            snapshots: scope.snapshots.clone(),
+            witnesses: scope.evidence.clone(),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct Declarations<'a> {
@@ -70,13 +83,16 @@ impl Declarations<'_> {
     fn model(&self, models: &Models, ty: &Ty) -> Result<Term> {
         crate::runtime_model::model_type(self.program, models, ty)
     }
+    fn snapshot(&self, evidence: &Evidence, ty: &Ty) -> Result<Term> {
+        crate::runtime_model::snapshot_type_in(self.program, &evidence.snapshots, ty)
+    }
     fn witness(
         &self,
         models: &Models,
         evidence: &Evidence,
         application: &crate::TraitApplication,
     ) -> Result<Term> {
-        if let Some((_, value)) = evidence.iter().find(|(a, _)| a == application) {
+        if let Some((_, value)) = evidence.witnesses.iter().find(|(a, _)| a == application) {
             return Ok(value.clone());
         }
         let p = self
@@ -87,7 +103,14 @@ impl Declarations<'_> {
             bounds: self.bounds.to_vec(),
             ..Default::default()
         };
-        crate::logical_witness::selected(p, &scope, models, evidence, application)
+        crate::logical_witness::selected(
+            p,
+            &scope,
+            models,
+            &evidence.snapshots,
+            &evidence.witnesses,
+            application,
+        )
     }
     fn apply(
         &self,
@@ -96,7 +119,14 @@ impl Declarations<'_> {
         post: &TypedPostcondition,
         term: &Term,
     ) -> Result<Term> {
-        self.apply_arguments(models, evidence, &post.models, &post.evidence, term)
+        self.apply_arguments(
+            models,
+            evidence,
+            &post.models,
+            &post.snapshots,
+            &post.evidence,
+            term,
+        )
     }
     fn requirement(
         &self,
@@ -118,11 +148,15 @@ impl Declarations<'_> {
         models: &Models,
         evidence: &Evidence,
         arguments: &[Ty],
+        snapshots: &[Ty],
         bounds: &[crate::TraitApplication],
         term: &Term,
     ) -> Result<Term> {
         let initial = arguments.iter().try_fold(term.clone(), |f, ty| {
             Ok::<_, String>(app(f, self.model(models, ty)?))
+        })?;
+        let initial = snapshots.iter().try_fold(initial, |f, ty| {
+            Ok::<_, String>(app(f, self.snapshot(evidence, ty)?))
         })?;
         bounds.iter().try_fold(initial, |term, a| {
             Ok(app(term, self.witness(models, evidence, a)?))
@@ -130,10 +164,14 @@ impl Declarations<'_> {
     }
 }
 fn shift_evidence(evidence: &Evidence) -> Result<Evidence> {
-    evidence
-        .iter()
-        .map(|(a, t)| Ok((a.clone(), shift(t, 0)?)))
-        .collect()
+    Ok(Evidence {
+        snapshots: shift_models(&evidence.snapshots)?,
+        witnesses: evidence
+            .witnesses
+            .iter()
+            .map(|(a, t)| Ok((a.clone(), shift(t, 0)?)))
+            .collect::<Result<_>>()?,
+    })
 }
 fn c(name: &str) -> Term {
     Term::Constant {
@@ -1234,7 +1272,7 @@ pub fn instantiated_predicate_in(
         declarations.program,
     )?;
     Ok(scope.close(
-        declarations.apply(&scope.models, &scope.evidence, post, predicate)?,
+        declarations.apply(&scope.models, &Evidence::from(&scope), post, predicate)?,
         true,
     ))
 }
@@ -1256,18 +1294,22 @@ fn instantiated_terms_scoped(
         bounds,
         declarations.program,
     )?;
+    let evidence = Evidence::from(&scope);
     Ok((
         scope.close(
-            declarations.apply(&scope.models, &scope.evidence, post, &post.condition)?,
+            declarations.apply(&scope.models, &evidence, post, &post.condition)?,
             true,
         ),
         scope.close(
             declarations.apply_arguments(
                 &scope.models,
-                &scope.evidence,
+                &evidence,
                 post.proof_arguments
                     .as_ref()
                     .map_or(&post.models, |a| &a.models),
+                post.proof_arguments
+                    .as_ref()
+                    .map_or(&post.snapshots, |a| &a.snapshots),
                 post.proof_arguments
                     .as_ref()
                     .map_or(&post.evidence, |a| &a.evidence),
@@ -1441,7 +1483,7 @@ pub fn requirement_terms_in(
         .into_iter()
         .rev()
         .fold(Term::Sort { level: 0 }, |body, domain| pi(domain, body));
-    let predicate = declarations.apply(&scope.models, &scope.evidence, post, predicate)?;
+    let predicate = declarations.apply(&scope.models, &Evidence::from(&scope), post, predicate)?;
     Ok(Some((
         scope.close(predicate, true),
         scope.close(signature, false),
@@ -1482,7 +1524,12 @@ pub fn declaration_terms_in(
             .fold(result_predicate, |body, domain| pi(domain.clone(), body)),
         false,
     );
-    let condition = declarations.apply(&scope.models, &scope.evidence, post, &post.condition)?;
+    let condition = declarations.apply(
+        &scope.models,
+        &Evidence::from(&scope),
+        post,
+        &post.condition,
+    )?;
     Ok((scope.close(condition, true), type_))
 }
 
@@ -1838,7 +1885,7 @@ fn obligation_scoped(
     let bounds = declarations.bounds;
     let (scope, domains, result_predicate, models) =
         contract_scope(declarations, function, parameters, bounds)?;
-    let mut evidence = scope.evidence.clone();
+    let mut evidence = Evidence::from(&scope);
     for _ in &function.params {
         evidence = shift_evidence(&evidence)?;
     }
@@ -2055,7 +2102,11 @@ pub(crate) fn discharge_evidence(
     program: &crate::Program,
     post: &TypedPostcondition,
 ) -> Result<TypedPostcondition> {
-    if post.models.is_empty() && post.evidence.is_empty() && post.proof_arguments.is_none() {
+    if post.models.is_empty()
+        && post.snapshots.is_empty()
+        && post.evidence.is_empty()
+        && post.proof_arguments.is_none()
+    {
         return Ok(post.clone());
     }
     let (condition, proof) = instantiated_terms_in(program, &[], &[], post)?;
@@ -2076,11 +2127,12 @@ pub(crate) fn discharge_evidence(
         call_final_range_variants: post.call_final_range_variants.clone(),
         requirement: Declarations::from(program).requirement(
             &Models::new(),
-            &Evidence::new(),
+            &Evidence::default(),
             post,
             &[],
         )?,
         models: vec![],
+        snapshots: vec![],
         evidence: vec![],
         proof_arguments: None,
         condition,

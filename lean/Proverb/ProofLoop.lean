@@ -32,8 +32,7 @@ def model (models : LogicalWitness.Models) (ty : Ty) (program : Program := {}) :
 
 def shiftModels (n : Nat) (models : LogicalWitness.Models) : LogicalWitness.Models :=
   models.map fun (name,term) => (name,shift n term)
-def shiftEvidence (n : Nat) (evidence : LogicalWitness.Evidence) : LogicalWitness.Evidence :=
-  evidence.map fun (application,term) => (application,shift n term)
+def shiftEvidence := TypedPostcondition.shiftEvidence
 
 structure State where
   sharedPayloads : List String := []
@@ -44,7 +43,7 @@ structure State where
   callRanges : TypedPostcondition.CallRanges := {}
   callSnapshots : TypedPostcondition.CallSnapshots := []
   models : LogicalWitness.Models := []
-  evidence : LogicalWitness.Evidence := []
+  evidence : TypedPostcondition.Evidence := {}
   /-- Frozen function input captures, distinct from mutable current places. -/
   entryInputs : List (String × Term) := []
   deriving BEq, Inhabited
@@ -551,7 +550,7 @@ def obligation (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : Lis
     entryInputs := (f.params.map (·.name)).zip inputs
     resultType := f.ret,finalNames := (f.params.filter (·.mode == .mut)).map (·.name)
     models := shiftModels domains.length scope.models
-    evidence := shiftEvidence domains.length scope.evidence}
+    evidence := shiftEvidence domains.length (TypedPostcondition.Evidence.ofScope scope)}
   let condition ← TypedPostcondition.predicateInScope program {parameters,bounds} state.models state.evidence post post.condition
   let close (term : Term) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi term)
   let required ← TypedPostcondition.requirementAt program {parameters,bounds} state.models state.evidence post inputs
@@ -577,12 +576,13 @@ def check (env : Lean.Environment) (definitions : List ProofKernel.Definition)
   let (conditionType,goal) ← obligation f post functions parameters genericFns program bounds
   let program := {program with fns := functions,genericFns}
   TypedPostcondition.checkRequirement env definitions program f parameters bounds post
-  let scope ← LogicalWitness.scope program parameters bounds
-  let condition ← TypedPostcondition.predicateInScope program {parameters,bounds} scope.models scope.evidence post post.condition
+  let scope ← TypedPostcondition.contractArguments program parameters bounds
+  let evidence := TypedPostcondition.Evidence.ofScope scope
+  let condition ← TypedPostcondition.predicateInScope program {parameters,bounds} scope.models evidence post post.condition
   let proofPost := match post.proofArguments with
     | none => post
-    | some arguments => {post with models := arguments.models,evidence := arguments.evidence}
-  let proof ← TypedPostcondition.predicateInScope program {parameters,bounds} scope.models scope.evidence proofPost post.proof
+    | some arguments => {post with models := arguments.models,snapshots := arguments.snapshots,evidence := arguments.evidence}
+  let proof ← TypedPostcondition.predicateInScope program {parameters,bounds} scope.models evidence proofPost post.proof
   let close (term : Term) := scope.domains.foldr ProofKernel.Term.lam term
   ProofKernel.check env {definitions,term := close condition,type := conditionType}
   ProofKernel.check env {definitions,term := goal,type := .sort 0}

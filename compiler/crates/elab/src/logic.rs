@@ -2899,6 +2899,21 @@ fn postcondition(
         cx.runtime_models.push((receiver, cx.parameters.len()));
         cx.parameters.push((u32::MAX, Term::Sort { level: 1 }));
     }
+    let snapshot_parameters = proverb_core::logical_witness::bound_snapshot_parameters(
+        &program.generics.traits,
+        generic,
+        bounds,
+    );
+    for (parameter, source) in generic.iter().zip(type_parameters()) {
+        if snapshot_parameters.contains(&parameter) {
+            let receiver = if f.trait_owner.is_some() && source.name == "Self" {
+                Receiver::SelfType
+            } else {
+                Receiver::Local(source.decl)
+            };
+            cx.bind_snapshot(receiver);
+        }
+    }
     let mut evidence = vec![];
     for bound in bounds {
         let Some(tr) = cx
@@ -3093,6 +3108,10 @@ fn postcondition(
             proof_arguments: None,
             evidence,
             models: generic.iter().map(|p| Ty::Param(p.name.clone())).collect(),
+            snapshots: snapshot_parameters
+                .iter()
+                .map(|p| Ty::Param(p.name.clone()))
+                .collect(),
             condition,
             proof: c("True.intro"),
         }

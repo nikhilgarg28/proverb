@@ -808,6 +808,7 @@ structure Param where
 its public predicate and cannot add caller obligations. -/
 structure ProofArguments where
   models : List Ty := []
+  snapshots : List Ty := []
   evidence : List TraitApplication := []
   deriving Repr, Inhabited
 
@@ -862,6 +863,8 @@ structure TypedPostcondition where
   /-- Types whose logical models instantiate the closed predicate/certificate.
   Substitution retains these arguments through specialization. -/
   models : List Ty := []
+  /-- Types whose snapshot carriers precede the logical witnesses. -/
+  snapshots : List Ty := []
   /-- Full trait applications whose checked logical witnesses instantiate the
   predicate/certificate. Model-type equality never identifies these witnesses. -/
   evidence : List TraitApplication := []

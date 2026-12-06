@@ -217,7 +217,7 @@ impl Engine<'_> {
                 .collect::<BTreeMap<_, _>>(),
             local_order: state.order.clone(),
             models: d.models.clone().into_iter().collect(),
-            evidence: d.evidence.clone(),
+            evidence: d.evidence.witnesses.clone(),
             entry_inputs: self
                 .input_names
                 .iter()
@@ -798,6 +798,7 @@ impl Engine<'_> {
 pub struct Plan {
     pub condition_type: Term,
     pub entry_domains: Vec<Term>,
+    pub snapshot_parameters: Vec<String>,
     pub report: Report,
 }
 impl Plan {
@@ -837,7 +838,7 @@ pub fn derive(
         .body
         .as_ref()
         .ok_or("proof loop trace: missing function body")?;
-    let mut evidence = scope.evidence.clone();
+    let mut evidence = Evidence::from(&scope);
     for _ in &function.params {
         evidence = shift_evidence(&evidence)?;
     }
@@ -960,6 +961,11 @@ pub fn derive(
     let plan = Plan {
         condition_type,
         entry_domains,
+        snapshot_parameters: parameters
+            .iter()
+            .filter(|parameter| scope.snapshots.contains_key(&parameter.name))
+            .map(|parameter| parameter.name.clone())
+            .collect(),
         report,
     };
     if plan.erased()? != plan.report.goal {

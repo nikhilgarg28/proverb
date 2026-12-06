@@ -236,9 +236,11 @@ def fnDecl (f : FnDecl) : String := jobj ([
     (if p.callFinalRangeFields.isEmpty then [] else [("call_final_range_fields",(Lean.toJson p.callFinalRangeFields).compress)]) ++
     (if p.callFinalRangeVariants.isEmpty then [] else [("call_final_range_variants",(Lean.toJson p.callFinalRangeVariants).compress)]) ++
     (if p.models.isEmpty then [] else [("models",jarr (p.models.map ty))]) ++
+    (if p.snapshots.isEmpty then [] else [("snapshots",jarr (p.snapshots.map ty))]) ++
     (if p.evidence.isEmpty then [] else [("evidence",jarr (p.evidence.map application))]) ++
-    (p.proofArguments.toList.map fun a => ("proof_arguments",jobj [
-      ("models",jarr (a.models.map ty)),("evidence",jarr (a.evidence.map application))]))))) ++
+    (p.proofArguments.toList.map fun a => ("proof_arguments",jobj (
+      [("models",jarr (a.models.map ty)),("evidence",jarr (a.evidence.map application))] ++
+      (if a.snapshots.isEmpty then [] else [("snapshots",jarr (a.snapshots.map ty))]))))))) ++
   (if f.linkage == .internal then [] else [("linkage", linkage f.linkage)]))
 
 def typeParameter (a : TypeParameter) : String := jobj [
@@ -551,6 +553,8 @@ def main (args : List String) : IO UInt32 := do
       exportEntrySnapshots "fieldless-linear-match" n file Litmus.generatedFieldlessLinearMatch
   | ["nested-terminal-write", n, file] =>
       exportEntrySnapshots "nested-terminal-write" n file Litmus.generatedNestedTerminalWrite
+  | ["runtime-snapshot-bound", n, file] =>
+      exportEntrySnapshots "runtime-snapshot-bound" n file LogicalWitnessLitmus.generatedRuntimeSnapshotBound
   | ["generic-receiver-snapshot", n, file] =>
       exportEntrySnapshots "generic-receiver-snapshot" n file LogicalWitnessLitmus.generatedReceiverSnapshot
   | ["mutable-call-snapshot", n, file] =>

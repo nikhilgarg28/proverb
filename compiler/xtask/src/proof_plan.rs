@@ -79,6 +79,7 @@ pub(super) fn post(ty: &Ty, same: bool) -> TypedPostcondition {
         call_final_range_variants: vec![],
         requirement: None,
         models: vec![],
+        snapshots: vec![],
         evidence: vec![],
         proof_arguments: None,
         condition: lam(m.clone(), lam(m, predicate)),

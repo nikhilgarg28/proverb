@@ -50,6 +50,7 @@ private def ordinaryOrigin (origin : TypedPostcondition.BinderOrigin) : Json :=
   let tagged (kind : String) (fields : List (String × Json)) := Json.mkObj (("kind",.str kind)::fields)
   match origin with
   | .model name => tagged "model" [("name",.str name)]
+  | .snapshotType name => tagged "snapshot_type" [("name",.str name)]
   | .logicalEvidence application => tagged "evidence" [("application",writeApplication application)]
   | .parameter name ty => tagged "parameter" [("name",.str name),("type",writeTy ty)]
   | .callFinal site name ty => tagged "callFinal" [("path",path site),("name",.str name),("type",writeTy ty)]
@@ -85,7 +86,7 @@ private def state (s : Proverb.ProofLoop.State) : Except String Json := do
     return Json.mkObj [("name",.str name),("type",writeTy ty),("value",toJson value),("readable",.bool value.isSome)]
   return Json.mkObj [("locals",toJson locals),("result_type",writeTy s.resultType),
     ("models",toJson (s.models.map fun (name,term) => toJson [Json.str name,toJson term])),
-    ("evidence",toJson (s.evidence.map fun (application,proof) => toJson [writeApplication application,toJson proof])),
+    ("evidence",toJson (s.evidence.witnesses.map fun (application,proof) => toJson [writeApplication application,toJson proof])),
     ("entry_inputs",toJson (s.entryInputs.map fun (name,term) => toJson [Json.str name,toJson term]))]
 private def writeTrace (trace : Proverb.ProofLoopTrace.Report) : Except String Json := do
   let points ← trace.points.mapM fun point => do

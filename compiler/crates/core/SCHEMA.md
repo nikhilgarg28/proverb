@@ -186,8 +186,14 @@ This also preserves parameters used only as phantom arguments.
 
 A function may contain `typed_postcondition` with optional `models` (an array
 of runtime types, empty by default) and `condition` and `proof`, both
-using the explicit proof-term schema from `PROOF_KERNEL.md`. The condition is a
-closed predicate of the entry parameter models, the final model of each mutable
+using the explicit proof-term schema from `PROOF_KERNEL.md`. Optional `snapshots`
+lists the runtime types whose structural snapshot types are applied after the
+raw model types and before the logical `evidence`. Each array keeps its argument
+order through specialization. A separate `proof_arguments` telescope may also
+list `snapshots` for the body certificate. These are types. The private
+`entry_snapshot_groups` below supply values.
+
+The condition is a closed predicate of the entry parameter models, the final model of each mutable
 parameter in declaration order, and the result model. At return the final
 models are read from the current parameters. At a direct call the checker
 captures the inputs, introduces fresh final models for the mutable actuals,

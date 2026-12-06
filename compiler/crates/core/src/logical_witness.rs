@@ -119,24 +119,48 @@ fn mentions_snapshot_parameter(ty: &Ty, name: &str) -> bool {
     }
 }
 
-fn implementation_snapshot_parameters<'a>(
+fn snapshot_bound_receivers<'a>(
+    traits: &[TraitDecl],
+    bounds: &'a [TraitApplication],
+) -> Vec<&'a Ty> {
+    bounds
+        .iter()
+        .filter(|bound| {
+            traits
+                .iter()
+                .any(|trait_| trait_.name == bound.name && trait_.logical_self_snapshot)
+        })
+        .map(|bound| &bound.receiver)
+        .collect()
+}
+
+pub fn bound_snapshot_parameters<'a>(
+    traits: &[TraitDecl],
+    parameters: &'a [TypeParameter],
+    bounds: &[TraitApplication],
+) -> Vec<&'a TypeParameter> {
+    if parameters.is_empty() {
+        return vec![];
+    }
+    let receivers = snapshot_bound_receivers(traits, bounds);
+    parameters
+        .iter()
+        .filter(|parameter| {
+            receivers
+                .iter()
+                .any(|ty| mentions_snapshot_parameter(ty, &parameter.name))
+        })
+        .collect()
+}
+
+pub fn implementation_snapshot_parameters<'a>(
     program: &Program,
     declaration: &TraitDecl,
     implementation: &'a crate::ImplDecl,
 ) -> Vec<&'a TypeParameter> {
-    let mut receivers = Vec::new();
+    let mut receivers = snapshot_bound_receivers(&program.generics.traits, &implementation.bounds);
     if declaration.logical_self_snapshot {
         receivers.push(&implementation.application.receiver);
-    }
-    for bound in &implementation.bounds {
-        if program
-            .generics
-            .traits
-            .iter()
-            .any(|trait_| trait_.name == bound.name && trait_.logical_self_snapshot)
-        {
-            receivers.push(&bound.receiver);
-        }
     }
     implementation
         .parameters
@@ -153,7 +177,7 @@ fn implementation_snapshot_parameters<'a>(
 /// Bounds are deduplicated in the declaration, never after substitution.
 pub struct Scope {
     pub models: Models,
-    snapshots: Models,
+    pub snapshots: Models,
     pub evidence: Evidence,
     pub domains: Vec<Term>,
 }
@@ -171,7 +195,13 @@ impl Scope {
         bounds: &[TraitApplication],
         program: Option<&Program>,
     ) -> Result<Self> {
-        Self::with_snapshot_parameters(traits, parameters, bounds, program, &[])
+        Self::with_snapshot_parameters(
+            traits,
+            parameters,
+            bounds,
+            program,
+            &bound_snapshot_parameters(traits, parameters, bounds),
+        )
     }
 
     fn with_snapshot_parameters(
@@ -292,6 +322,7 @@ pub(crate) fn selected(
     p: &Program,
     context: &GenericScope,
     models: &Models,
+    snapshots: &Models,
     evidence: &Evidence,
     application: &TraitApplication,
 ) -> Result<Term> {
@@ -300,6 +331,7 @@ pub(crate) fn selected(
         environment: Environment<'p>,
         context: &'a GenericScope,
         models: &'a Models,
+        snapshots: &'a Models,
         evidence: &'a Evidence,
         nodes: Vec<WitnessNode>,
         memo: Vec<(TraitApplication, WitnessRef)>,
@@ -385,8 +417,11 @@ pub(crate) fn selected(
                     .types
                     .get(&parameter.name)
                     .ok_or("undetermined logical witness snapshot parameter")?;
-                let snapshot =
-                    crate::runtime_model::snapshot_type(Some(self.environment.program), ty)?;
+                let snapshot = crate::runtime_model::snapshot_type_in(
+                    Some(self.environment.program),
+                    self.snapshots,
+                    ty,
+                )?;
                 term = app(term, shifted_by(&snapshot, self.nodes.len())?);
             }
             for argument in &arguments {
@@ -397,8 +432,7 @@ pub(crate) fn selected(
                 .logical_interface
                 .as_ref()
                 .ok_or("logical witness has no interface")?;
-            let ty = instantiated_with(
-                Some(self.environment.program),
+            let ty = instantiated_with_snapshot(
                 tr,
                 application,
                 interface,
@@ -407,6 +441,16 @@ pub(crate) fn selected(
                         &crate::runtime_model::model_type(
                             Some(self.environment.program),
                             self.models,
+                            ty,
+                        )?,
+                        self.nodes.len(),
+                    )
+                },
+                |ty| {
+                    shifted_by(
+                        &crate::runtime_model::snapshot_type_in(
+                            Some(self.environment.program),
+                            self.snapshots,
                             ty,
                         )?,
                         self.nodes.len(),
@@ -423,6 +467,7 @@ pub(crate) fn selected(
         environment: Environment::new(p),
         context,
         models,
+        snapshots,
         evidence,
         nodes: vec![],
         memo: vec![],

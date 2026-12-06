@@ -281,14 +281,17 @@ def derive (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : List Fn
     finalNames := (f.params.filter (·.mode == .mut)).map (·.name)
     callRanges := ← TypedPostcondition.callRanges post
     entryInputs := (f.params.map (·.name)).zip inputs
-    models := shiftModels domains.length scope.models,evidence := shiftEvidence domains.length scope.evidence}
+    models := shiftModels domains.length scope.models
+    evidence := TypedPostcondition.shiftEvidence domains.length (TypedPostcondition.Evidence.ofScope scope)}
   let genericBinders := parameters.zipIdx |>.map fun (p,index) =>
     ({origin := .ordinary (.model p.name),domain := scope.domains[index]!} : Binder)
+  let snapshotBinders := scope.snapshots.zipIdx |>.map fun ((name,_),index) =>
+    ({origin := .ordinary (.snapshotType name),domain := scope.domains[parameters.length+index]!} : Binder)
   let evidenceBinders := scope.evidence.zipIdx |>.map fun ((application,_),index) =>
-    ({origin := .ordinary (.logicalEvidence application),domain := scope.domains[parameters.length+index]!} : Binder)
+    ({origin := .ordinary (.logicalEvidence application),domain := scope.domains[parameters.length+snapshotBinders.length+index]!} : Binder)
   let inputsBinders := (f.params.zip domains).map fun (p,domain) =>
     ({origin := .ordinary (.parameter p.name p.ty),domain} : Binder)
-  let telescope := genericBinders ++ evidenceBinders ++ inputsBinders
+  let telescope := genericBinders ++ snapshotBinders ++ evidenceBinders ++ inputsBinders
   let condition ← TypedPostcondition.predicateInScope program {parameters,bounds} state.models state.evidence post post.condition
   let range ← TypedPostcondition.entryRangePremise program state.models f post
   let snapshots ← TypedPostcondition.entrySnapshots program state.models f post range.isSome

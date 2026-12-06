@@ -87,6 +87,7 @@ fn later_branches_compose_every_predecessor_without_losing_old_captures() {
         call_final_range_variants: vec![],
         requirement: None,
         models: vec![],
+        snapshots: vec![],
         evidence: vec![],
         proof_arguments: None,
         condition: lam(c("Bool"), lam(c("Bool"), lam(c("Nat"), c("True")))),

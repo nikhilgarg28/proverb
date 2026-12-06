@@ -213,7 +213,7 @@ impl Trace {
                 .iter()
                 .map(|(n, t)| (n.clone(), t.clone()))
                 .collect(),
-            evidence: view.evidence.clone(),
+            evidence: view.evidence.witnesses.clone(),
             entry_inputs: view
                 .names
                 .iter()

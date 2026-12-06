@@ -233,11 +233,13 @@ impl Substitution {
                 call_final_range_variants: p.call_final_range_variants.clone(),
                 requirement: p.requirement.clone(),
                 models: p.models.iter().map(|t| self.ty(t)).collect(),
+                snapshots: p.snapshots.iter().map(|t| self.ty(t)).collect(),
                 evidence: p.evidence.iter().map(|a| self.application(a)).collect(),
                 condition: p.condition.clone(),
                 proof: p.proof.clone(),
                 proof_arguments: p.proof_arguments.as_ref().map(|a| ProofArguments {
                     models: a.models.iter().map(|t| self.ty(t)).collect(),
+                    snapshots: a.snapshots.iter().map(|t| self.ty(t)).collect(),
                     evidence: a.evidence.iter().map(|b| self.application(b)).collect(),
                 }),
             }),

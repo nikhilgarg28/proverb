@@ -651,7 +651,65 @@ def generatedGenericStructuralModel (seed : Nat) : Program × Bool :=
   | .ok program => (program,!rawResult)
   | .error message => (panic! message,true)
 
-def tests : List Test := genericEnumModelTests ++ genericRecordModelTests ++ composedEnumTests ++ composedRecordTests ++ modelBoundTests ++ genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ customCaptureTests ++ [
+private def runtimeSnapshotBound (swapSnapshots : Bool) (wrongCall := false)
+    (firstWidth := 8) (secondWidth := 16) : Except String Program := do
+  let t := Ty.param "T"
+  let u := Ty.param "U"
+  let parameters : List TypeParameter := [{name := "T"},{name := "U"}]
+  let bounds := [modeling t,modeling u]
+  let bool := c "Bool"
+  let truth := c "Bool.true"
+  let eq ty a b := [ty,a,b].foldl app (.constant "Eq" [1])
+  let trueWitness (width : Nat) : LTerm :=
+    let snapshot := unsignedSnapshot width
+    [.sort 1,modelArrow snapshot,bool,.lam snapshot truth].foldl app (.constant "PSigma.mk" [2,1])
+  let program : Program := {
+    traits := [{name := "Model",logicalSelfSnapshot := true,logicalInterface := some carrierInterface}]
+    impls := [firstWidth,secondWidth].map fun width => {
+      name := s!"model-u{width}",application := modeling (.int width),logicalWitness := some (trueWitness width)}}
+  let scope ← LogicalWitness.scope program parameters bounds parameters
+  let some (_,raw) := scope.models.find? (·.1 == "T") | throw "missing raw model"
+  let some (_,snapshot) := scope.snapshots.find? (·.1 == "T") | throw "missing snapshot"
+  let close (body : LTerm) := scope.domains.foldr ProofKernel.Term.lam (.lam raw body)
+  let modeled := converted 5 (.bound 3) (.bound 0)
+  let required : LTerm := .pi (RuntimeModel.shift 1 snapshot) (eq (carrier 5 (.bound 3)) modeled modeled)
+  let keep : GenericFnDecl := {parameters,bounds,definition := {
+    name := "keep",params := [{name := "x",mode := .val,ty := t}],ret := t,
+    body := some (.ret (mv "x") []),typedPostcondition := some {
+      models := [t,u],snapshots := if swapSnapshots then [u,t] else [t,u],evidence := bounds,
+      requirement := some (close required),
+      condition := close (.lam (RuntimeModel.shift 1 raw) (c "True")),
+      proof := close (.lam required (c "True.intro"))}}}
+  let concreteSnapshot := unsignedSnapshot (if wrongCall then secondWidth else firstWidth)
+  let premise : LTerm := .pi concreteSnapshot (eq bool truth truth)
+  let first : LTerm := .lam concreteSnapshot ([bool,truth].foldl app (.constant "Eq.refl" [1]))
+  let continuation : LTerm := .pi (c "Nat") (.pi (c "True") (c "True"))
+  let rest : LTerm := .lam (c "Nat") (.lam (c "True") (.bound 0))
+  let main := {main with
+    body := some (blk [letv "r" (.int firstWidth) (.instance (.function "keep" [.int firstWidth,.int secondWidth] [])
+      [.val (.integer firstWidth false 7)] [] []), .ret (.nat 42) []]),
+    typedPostcondition := some {
+      condition := .lam (c "Nat") (c "True")
+      proof := [premise,continuation,first,rest].foldl app (c "And.intro")}}
+  return {program with genericFns := [keep],fns := [main]}
+
+def generatedRuntimeSnapshotBound (seed : Nat) : Program × Bool :=
+  let mode := seed % 3
+  let firstWidth := if seed / 3 % 2 == 0 then 8 else 32
+  let secondWidth := if seed / 6 % 2 == 0 then 16 else 64
+  match runtimeSnapshotBound (mode == 1) (mode == 2) firstWidth secondWidth with
+  | .ok program => (program,mode == 0)
+  | .error message => (panic! message,true)
+
+private def runtimeSnapshotBoundTests : List Test :=
+  [("a runtime contract uses the snapshot type of its model witness",0),
+   ("a runtime contract cannot swap the snapshots of different model witnesses",1),
+   ("a runtime call cannot supply a proof for a different snapshot width",2)].map fun (name,mode) =>
+    let (prog,accept) := generatedRuntimeSnapshotBound mode
+    {name,rule := "core.check.generic-logic",prog,accept,
+     run := if accept then some (.returned "42") else none}
+
+def tests : List Test := runtimeSnapshotBoundTests ++ genericEnumModelTests ++ genericRecordModelTests ++ composedEnumTests ++ composedRecordTests ++ modelBoundTests ++ genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ customCaptureTests ++ [
   {name := "logical equivalence may relate distinct values",rule := "logic.eq.equiv",
     accept := true,prog := coarseRelation false,run := some (.returned "42")},
   {name := "logical equivalence cannot substitute for identity",rule := "logic.eq.equiv",
