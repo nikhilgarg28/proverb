@@ -864,7 +864,12 @@ pub(crate) fn cranelift_objects(
             }
             return Ok((path, true, 0, 0, timings, None));
         }
-        let stencils = cache.map(|cache| NativeStencils { cache, module });
+        let stencils = cache.map(|cache| NativeStencils {
+            cache,
+            module: module_id.map_or(module, |id| {
+                usize::from_le_bytes(id[..size_of::<usize>()].try_into().unwrap())
+            }),
+        });
         let output = backend
             .emit_part(
                 entry,

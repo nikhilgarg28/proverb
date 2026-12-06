@@ -276,3 +276,9 @@ The linker assigns uninitialized COFF contributions aligned addresses after the 
 ## Binding native object receipts to their input
 
 A native module receipt now includes its input key alongside its output digest under the checksum. Copying a valid sibling receipt into the wrong slot produces a miss and a normal build repairs it. The CLI regression also installs a correctly checksummed mapping that deliberately names the wrong object for that input. Independent recompilation detects the disagreement and preserves the last runnable executable. The same mapping codec serves whole-frontend artifacts.
+
+## Native stencil identity across insertions
+
+Development module archives for Cranelift stencils now use the logical module identity. Inside each archive a qualified function name and its emitted role select the slot. Hash prefixes select storage buckets and Cranelift's full key validates each result. An insertion changing module and function ordinals can therefore reuse machine code while reassembling every object. Anonymous names and frontend artifacts with ordinal references still need separate work.
+
+In the CLI fixture, inserting a module before an existing one and adding a helper inside the existing module rebuilt all three objects. Four of eight native jobs reused their stencils. The new executable returned 31, and independent recompilation checked the object bytes. All 71 driver integration tests, 49 warm/clean edit scenarios and the standalone Linux native suite passed.

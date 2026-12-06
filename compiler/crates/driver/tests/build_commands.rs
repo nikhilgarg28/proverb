@@ -3854,3 +3854,38 @@ fn module_receipts_bind_input_keys_and_verify_the_recorded_object() {
         Some(7)
     );
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn native_stencils_survive_module_and_function_insertion() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"stencils\"\n");
+    w.write(
+        "src/main.prvb",
+        "mod tail; fn main() -> u32 { tail::value() }",
+    );
+    let tail = "fn a() -> u32 { 2u32 } fn b() -> u32 { 4u32 } fn c() -> u32 { 8u32 }";
+    w.write(
+        "src/tail.prvb",
+        format!("{tail} pub fn value() -> u32 {{ a() + b() + c() }}"),
+    );
+    let args = ["run", "--verify-incremental", "--timings"];
+    let cold = w.run(&args);
+    assert_eq!(cold.status.code(), Some(14), "{}", text(&cold));
+
+    w.write(
+        "src/main.prvb",
+        "mod first; mod tail; fn main() -> u32 { first::one() + tail::value() }",
+    );
+    w.write("src/first.prvb", "pub fn one() -> u32 { 1u32 }");
+    w.write("src/tail.prvb", format!("fn extra() -> u32 {{ 16u32 }} {tail} pub fn value() -> u32 {{ extra() + a() + b() + c() }}"));
+    let edited = w.run(&args);
+    assert_eq!(edited.status.code(), Some(31), "{}", text(&edited));
+    assert_eq!(reuse_counts(&edited, "native-object").0, 0);
+    assert!(
+        reuse_counts(&edited, "native-functions").0 >= 3,
+        "{}",
+        text(&edited)
+    );
+}

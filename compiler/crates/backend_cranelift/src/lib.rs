@@ -75,12 +75,22 @@ enum Kind {
     Entry(usize),
 }
 impl Kind {
-    fn cache_slot(self) -> usize {
-        match self {
-            Self::Core(id) | Self::Trusted(id) => id * 3,
-            Self::Export(id) => id * 3 + 1,
-            Self::Entry(id) => id * 3 + 2,
-        }
+    fn cache_slot(self, program: &Program) -> usize {
+        let (id, role) = match self {
+            Self::Core(id) | Self::Trusted(id) => (id, 0),
+            Self::Export(id) => (id, 1),
+            Self::Entry(id) => (id, 2),
+        };
+        // This is a bucket selector. Cranelift's full compilation key still
+        // validates the entry, including after a collision.
+        let mut hash = blake3::Hasher::new_derive_key("Proverb native stencil slot v1");
+        hash.update(&[role]);
+        hash.update(program.functions[id].name.as_bytes());
+        usize::from_le_bytes(
+            hash.finalize().as_bytes()[..size_of::<usize>()]
+                .try_into()
+                .unwrap(),
+        )
     }
 }
 struct Job {
@@ -682,7 +692,7 @@ fn emit_impl(
             context
                 .compile_with_cache(
                     module.isa(),
-                    &mut Stencils(cache, job.kind.cache_slot()),
+                    &mut Stencils(cache, job.kind.cache_slot(p)),
                     &mut Default::default(),
                 )
                 .map(|(_, reused)| reused)
