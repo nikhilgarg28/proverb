@@ -541,11 +541,13 @@ fields and ordinary bounded snapshots for its concrete fields. The projection
 has to compute to the original field of the same entry value. A saved
 snapshot keeps its identity after a write. Constructed records and known
 enum constructors can combine abstract entry snapshots with concrete field
-snapshots. Their field types,
-nominal declaration and variant come from the structural representation.
-An opaque enum variant or fresh abstract payload still needs capture
-evidence. Public runtime contracts and logical member telescopes do
-not yet carry that evidence.
+snapshots. Their field types, nominal declaration and variant come from the
+structural representation. An incoming generic enum can be captured before
+its tag is known. The proof eliminates the actual entry model and calls
+payload witnesses under the selected constructor's equation. The witnesses
+are bound to the original parameter, variant and field path. Fresh abstract
+results, payloads extracted in a separate runtime match, public runtime
+contracts and logical member telescopes still need capture evidence.
 
 ### Declared proposition proofs
 

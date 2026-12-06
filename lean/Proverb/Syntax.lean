@@ -834,20 +834,29 @@ instance : Lean.ToJson EnumRangeField where
 structure EntrySnapshotPlace where
   parameter : Nat
   path : List Nat := []
+  variant : Option Nat := none
   deriving BEq, Repr, Inhabited
 
 instance : Lean.FromJson EntrySnapshotPlace where
   fromJson? j := do
     match j with
-    | .arr _ =>
+    | .arr a =>
+      if a.size == 3 then
+        let parameter ← a[0]!.getNat?
+        let variant ← a[1]!.getNat?
+        let path ← Lean.fromJson? (α := List Nat) a[2]!
+        if path.isEmpty then throw "an entry snapshot payload needs a path"
+        return ⟨parameter,path,some variant⟩
       let (parameter, path) ← Lean.fromJson? (α := Nat × List Nat) j
       if path.isEmpty then throw "an entry snapshot field needs a path"
-      return ⟨parameter,path⟩
-    | _ => return ⟨← j.getNat?,[]⟩
+      return ⟨parameter,path,none⟩
+    | _ => return ⟨← j.getNat?,[],none⟩
 
 instance : Lean.ToJson EntrySnapshotPlace where
   toJson place :=
-    if place.path.isEmpty then Lean.toJson place.parameter else Lean.toJson (place.parameter,place.path)
+    match place.variant with
+    | some v => .arr #[Lean.toJson place.parameter,Lean.toJson v,Lean.toJson place.path]
+    | none => if place.path.isEmpty then Lean.toJson place.parameter else Lean.toJson (place.parameter,place.path)
 
 structure TypedPostcondition where
   /-- Types whose logical models instantiate the closed predicate/certificate.

@@ -192,15 +192,19 @@ carrier, mode and index independently of the typed proof obligation. Omission re
 storage or changes the function-pointer eligibility rule.
 
 The optional `entry_snapshot_groups` selects abstract entry snapshot binders
-for the private body proof. A place is a zero-based formal position, or
-`[formal, [field, ...]]` with a nonempty path of zero-based record fields.
-The checker resolves each path against the physical record declarations,
-including records materialized by specialization.
+for the private body proof. A place is a zero-based formal position,
+`[formal, [field, ...]]` for a record field, or
+`[formal, variant, [field, ...]]` for a field of an enum payload. The latter
+two forms have nonempty paths. The checker resolves the zero-based positions
+against physical declarations, including layouts materialized by specialization.
 Each nonempty group lists distinct places of one type, ordered by formal and
-lexicographic path. Groups are ordered by their first place, and each place
+variant position, then by lexicographic path. Positions without a variant
+sort before variant positions. Groups are ordered by their first place, and each place
 may occur once. After the entry models and their range premise, each group
 binds an arbitrary snapshot type and a separate value of that type per
-selected place. The checker proves the body
+selected place. A variant field instead binds a function taking the variant's
+raw field models and the equation that its constructor describes the actual
+entry value. The result is the selected field's snapshot. The checker proves the body
 obligation for every assignment to these binders. They do not extend the
 callable predicate, and specialization preserves the grouping even when
 different type parameters instantiate to the same runtime type.

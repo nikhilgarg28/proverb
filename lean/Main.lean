@@ -20,6 +20,8 @@ def main : IO UInt32 := do
   IO.println s!"generated generic certificates: 1000; expectations agree: {certificates}"
   let entryRecordSnapshots := TypedPostconditionLitmus.generatedEntryRecordSnapshotChecks env 100
   IO.println s!"generated entry record snapshots: 100; expectations agree: {entryRecordSnapshots}"
+  let entryEnumSnapshots := TypedPostconditionLitmus.generatedEntryEnumSnapshotChecks env 100
+  IO.println s!"generated entry enum snapshots: 100; expectations agree: {entryEnumSnapshots}"
   let evidence := LogicalEvidenceLitmus.generatedChecks env 1000
   IO.println s!"generated logical-evidence certificates: 1000; expectations agree: {evidence}"
   let members := MemberCertificateLitmus.generatedChecks env 1000
@@ -38,4 +40,4 @@ def main : IO UInt32 := do
   IO.println s!"generated enum loop certificates: 1000; expectations agree: {enumLoops}"
   let integers := IntegerModel.edgeTests && IntegerModel.matrixTests
   IO.println s!"integer contract edge/width matrix: {integers}"
-  pure (if bad.isEmpty && t.unsound.isEmpty && integers && signedModels && aggregateModels && enumModels && enumMatches && enumLoops && witnesses && genericWitnesses && certificates && entryRecordSnapshots && evidence && members && comparisons then 0 else 1)
+  pure (if bad.isEmpty && t.unsound.isEmpty && integers && signedModels && aggregateModels && enumModels && enumMatches && enumLoops && witnesses && genericWitnesses && certificates && entryRecordSnapshots && entryEnumSnapshots && evidence && members && comparisons then 0 else 1)

@@ -5,7 +5,7 @@
 use crate::logical_witness::Scope;
 use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::runtime_model::{
-    conjoin_ranges, enum_range, integer_range_at_path, snapshot_field_type,
+    self, conjoin_ranges, enum_range, integer_range_at_path, snapshot_field_type,
 };
 use crate::syntax::{FnDecl, Mode, Operand, Place, Stmt, Ty, TypeParameter, TypedPostcondition};
 use std::collections::HashMap;
@@ -1447,8 +1447,14 @@ pub fn declaration_terms_in(
     };
     let (scope, domains, result_predicate, models) =
         contract_scope(declarations, function, parameters, bounds)?;
-    entry_range_premise(Some(program), &models, &function.params, post)?;
-    entry_snapshot_domains(Some(program), &function.params, post)?;
+    let range = entry_range_premise(Some(program), &models, &function.params, post)?;
+    entry_snapshot_domains(
+        Some(program),
+        &models,
+        &function.params,
+        post,
+        range.is_some(),
+    )?;
     let type_ = scope.close(
         domains
             .iter()
@@ -1507,11 +1513,14 @@ pub fn entry_range_premise(
 }
 
 /// A private certificate must hold for arbitrary entry snapshots. Only
-/// argument positions and their shared type determine the telescope.
+/// selected places and their shared types determine the telescope. A variant
+/// field can be observed only under its actual entry constructor equation.
 pub fn entry_snapshot_domains(
     program: Option<&crate::Program>,
+    models: &Models,
     params: &[crate::Param],
     post: &TypedPostcondition,
+    after_range: bool,
 ) -> Result<Vec<Term>> {
     if post.entry_snapshot_groups.is_empty() {
         return Ok(vec![]);
@@ -1534,25 +1543,35 @@ pub fn entry_snapshot_domains(
         let mut group_type = None;
         domains.push(Term::Sort { level: 1 });
         for (index, place) in group.iter().enumerate() {
-            let (parameter, path) = place.position();
-            if !seen.insert((parameter, path)) {
+            let (position, variant, path) = place.position();
+            if !seen.insert(place.position()) {
                 return Err("typed postcondition: duplicate entry snapshot".into());
             }
             let parameter = params
-                .get(parameter as usize)
+                .get(position as usize)
                 .ok_or("typed postcondition: unknown entry snapshot parameter")?;
             let field_type;
             let ty = match place {
                 crate::EntrySnapshotPlace::Parameter(_) => &parameter.ty,
-                crate::EntrySnapshotPlace::Field(..) => {
-                    if path.is_empty() {
-                        return Err("typed postcondition: empty entry snapshot field path".into());
-                    }
+                crate::EntrySnapshotPlace::Field(..)
+                | crate::EntrySnapshotPlace::VariantField(..) => {
+                    let (field, rest) = path
+                        .split_first()
+                        .ok_or("typed postcondition: empty entry snapshot field path")?;
                     let program = program
                         .ok_or("typed postcondition: entry snapshot needs a record declaration")?;
-                    field_type = path.iter().try_fold(parameter.ty.clone(), |ty, field| {
-                        snapshot_field_type(program, &ty, *field)
-                    })?;
+                    let first = match variant {
+                        Some(variant) => runtime_model::snapshot_payload_type(
+                            program,
+                            &parameter.ty,
+                            variant,
+                            *field,
+                        )?,
+                        None => snapshot_field_type(program, &parameter.ty, *field)?,
+                    };
+                    field_type = rest
+                        .iter()
+                        .try_fold(first, |ty, field| snapshot_field_type(program, &ty, *field))?;
                     &field_type
                 }
             };
@@ -1561,9 +1580,40 @@ pub fn entry_snapshot_domains(
             } else if group_type.as_ref() != Some(ty) {
                 return Err("typed postcondition: entry snapshots have different types".into());
             }
-            domains.push(Term::Bound {
+            let carrier = Term::Bound {
                 index: index as u32,
-            });
+            };
+            let domain = if let Some(variant) = variant {
+                let program = program
+                    .ok_or("typed postcondition: entry snapshot needs an enum declaration")?;
+                let depth = (domains.len() + usize::from(after_range)) as u32;
+                let models = models
+                    .iter()
+                    .map(|(name, term)| Ok((name.clone(), runtime_model::shift(term, depth, 0)?)))
+                    .collect::<Result<Models>>()?;
+                let (shape, variants) = runtime_model::enum_model(program, &models, &parameter.ty)?;
+                let field_types = &variants[variant as usize];
+                let count = field_types.len() as u32;
+                let root = Term::Bound {
+                    index: params.len() as u32 - 1 - position + depth,
+                };
+                let observed =
+                    runtime_model::enum_elimination::Observed::new(&variants, &shape.origin, root)?;
+                let fields = (0..count)
+                    .rev()
+                    .map(|index| Term::Bound { index })
+                    .collect::<Vec<_>>();
+                let (guard, _) = observed.branch(variant as usize, &fields)?;
+                field_types.iter().enumerate().rev().try_fold(
+                    pi(guard, runtime_model::shift(&carrier, count + 1, 0)?),
+                    |body, (index, field)| {
+                        Ok::<_, String>(pi(runtime_model::shift(field, index as u32, 0)?, body))
+                    },
+                )?
+            } else {
+                carrier
+            };
+            domains.push(domain);
         }
     }
     Ok(domains)
@@ -1689,7 +1739,13 @@ fn obligation_scoped(
         &function.params,
         post,
     )?;
-    let snapshots = entry_snapshot_domains(declarations.program, &function.params, post)?;
+    let snapshots = entry_snapshot_domains(
+        declarations.program,
+        &derivation.models,
+        &function.params,
+        post,
+        entry_range.is_some(),
+    )?;
     for _ in 0..(usize::from(entry_range.is_some()) + snapshots.len()) {
         derivation = derivation.shifted()?;
         locals = shifted(&locals)?;

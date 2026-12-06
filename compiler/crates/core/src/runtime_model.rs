@@ -388,6 +388,19 @@ pub fn snapshot_field_type(program: &Program, ty: &Ty, field: u32) -> Result<Ty>
         .ok_or_else(|| "unknown entry snapshot field".into())
 }
 
+pub fn snapshot_payload_type(program: &Program, ty: &Ty, variant: u32, field: u32) -> Result<Ty> {
+    let (shape, _) = enum_shape(program, ty)?;
+    let (_, fields) = shape
+        .variants
+        .into_iter()
+        .nth(variant as usize)
+        .ok_or("unknown entry snapshot variant")?;
+    fields
+        .into_iter()
+        .nth(field as usize)
+        .ok_or_else(|| "unknown entry snapshot payload field".into())
+}
+
 fn visit_record_leaves(
     program: &Program,
     ty: &Ty,
@@ -426,6 +439,27 @@ pub fn record_parameter_fields(program: &Program, ty: &Ty) -> Vec<(Vec<u32>, Str
             fields.push((path.to_vec(), name.clone()));
         }
     });
+    fields
+}
+
+pub fn enum_parameter_fields(program: &Program, ty: &Ty) -> Vec<(u32, Vec<u32>, String)> {
+    let Ok((shape, _)) = enum_shape(program, ty) else {
+        return vec![];
+    };
+    if !shape.snapshot_complete {
+        return vec![];
+    }
+    let mut fields = vec![];
+    for (variant, (_, payload)) in shape.variants.iter().enumerate() {
+        for (index, field) in payload.iter().enumerate() {
+            let mut path = vec![index as u32];
+            visit_record_leaves(program, field, &mut vec![], &mut path, &mut |ty, path| {
+                if let Ty::Param(name) = ty {
+                    fields.push((variant as u32, path.to_vec(), name.clone()));
+                }
+            });
+        }
+    }
     fields
 }
 

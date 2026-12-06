@@ -1189,6 +1189,8 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
     let certificates = diff_evidence(root, &exporter, fuzz.min(1000), "certificate");
     let entry_record_snapshots =
         diff_evidence(root, &exporter, fuzz.min(1000), "entry-record-snapshot");
+    let entry_enum_snapshots =
+        diff_evidence(root, &exporter, fuzz.min(1000), "entry-enum-snapshot");
     let evidence = diff_evidence(root, &exporter, fuzz.min(1000), "evidence");
     let members = diff_evidence(root, &exporter, fuzz.min(1000), "member-certificate");
     let comparisons = diff_evidence(root, &exporter, fuzz.min(1000), "comparison-certificate");
@@ -1245,6 +1247,7 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         && generic_witnesses
         && certificates
         && entry_record_snapshots
+        && entry_enum_snapshots
         && comparisons
         && signed_models
         && aggregate_models

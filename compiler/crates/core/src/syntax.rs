@@ -19,13 +19,15 @@ pub enum Mode {
 pub enum EntrySnapshotPlace {
     Parameter(u32),
     Field(u32, Vec<u32>),
+    VariantField(u32, u32, Vec<u32>),
 }
 
 impl EntrySnapshotPlace {
-    pub fn position(&self) -> (u32, &[u32]) {
+    pub fn position(&self) -> (u32, Option<u32>, &[u32]) {
         match self {
-            Self::Parameter(parameter) => (*parameter, &[]),
-            Self::Field(parameter, fields) => (*parameter, fields),
+            Self::Parameter(parameter) => (*parameter, None, &[]),
+            Self::Field(parameter, fields) => (*parameter, None, fields),
+            Self::VariantField(parameter, variant, fields) => (*parameter, Some(*variant), fields),
         }
     }
 }

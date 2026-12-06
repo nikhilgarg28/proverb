@@ -435,6 +435,22 @@ def searchLine (seed : Nat) : String :=
 
 end Export
 
+private def exportEntrySnapshots (kind n file : String) (generate : Nat → Program × Bool) : IO UInt32 := do
+  let some count := n.toNat? | do IO.eprintln s!"{kind}: the count is not a number"; pure 1
+  Lean.initSearchPath (← Lean.findSysroot)
+  let env ← Lean.importModules #[{module := `Init}] {}
+  let h ← IO.FS.Handle.mk file .write
+  for seed in [0:count] do
+    let (p,expected) := generate seed
+    let (v,e) := Export.verdict (checkProgram p (some env))
+    if (v == "accept") != expected then
+      IO.eprintln s!"{kind} seed {seed} disagrees with its planted expectation"
+      return 1
+    h.putStrLn (Export.jobj [("seed",toString seed),("verdict",Export.jstr v),
+      ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
+  IO.println s!"wrote {count} generated {kind} cases to {file}"
+  pure 0
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["litmus", dir] =>
@@ -500,20 +516,9 @@ def main (args : List String) : IO UInt32 := do
       IO.println s!"wrote {count} generated generic certificates to {file}"
       pure 0
   | ["entry-record-snapshot", n, file] =>
-      let some count := n.toNat? | do IO.eprintln "entry-record-snapshot: the count is not a number"; pure 1
-      Lean.initSearchPath (← Lean.findSysroot)
-      let env ← Lean.importModules #[{module := `Init}] {}
-      let h ← IO.FS.Handle.mk file .write
-      for seed in [0:count] do
-        let (p,expected) := TypedPostconditionLitmus.generatedEntryRecordSnapshot seed
-        let (v,e) := Export.verdict (checkProgram p (some env))
-        if (v == "accept") != expected then
-          IO.eprintln s!"entry-record-snapshot seed {seed} disagrees with its planted expectation"
-          return 1
-        h.putStrLn (Export.jobj [("seed",toString seed),("verdict",Export.jstr v),
-          ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
-      IO.println s!"wrote {count} generated entry record snapshots to {file}"
-      pure 0
+      exportEntrySnapshots "entry-record-snapshot" n file TypedPostconditionLitmus.generatedEntryRecordSnapshot
+  | ["entry-enum-snapshot", n, file] =>
+      exportEntrySnapshots "entry-enum-snapshot" n file TypedPostconditionLitmus.generatedEntryEnumSnapshot
   | ["comparison-certificate", n, file] =>
       let some count := n.toNat? | do IO.eprintln "comparison-certificate: the count is not a number"; pure 1
       Lean.initSearchPath (← Lean.findSysroot)

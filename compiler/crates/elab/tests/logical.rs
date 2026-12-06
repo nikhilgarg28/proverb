@@ -372,6 +372,28 @@ fn abstract_record_entry_snapshots_select_the_exact_field_and_version() {
 }
 
 #[test]
+fn abstract_enum_entry_snapshots_require_the_actual_entry_value() {
+    let source = include_str!("abstract-enum-entry-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace("=== retained)", "=== other_image)");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+
+    let (_, diagnostics) = elaborate(
+        "enum Packet<T> { Full(T), Empty }
+         fn stale<T>(slot: &mut Packet<T>) {
+             let before = snap!(slot);
+             slot = Packet::Empty;
+             prove(snap!(slot) === before);
+         }",
+    );
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
 fn constructed_generic_snapshots_require_evidence_for_the_current_payload() {
     let (_, diagnostics) = elaborate(
         "struct Row<T> { item: T }

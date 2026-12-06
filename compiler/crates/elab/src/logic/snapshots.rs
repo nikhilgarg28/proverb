@@ -19,11 +19,35 @@ struct SnapshotScope {
     receivers: crate::HashMap<String, Receiver>,
 }
 
+impl SnapshotScope {
+    fn shifted(&self, depth: u32) -> Self {
+        let shift = |models: &runtime_model::Models| {
+            models
+                .iter()
+                .map(|(name, ty)| (name.clone(), traits::shifted(ty, depth, 0)))
+                .collect()
+        };
+        Self {
+            models: shift(&self.models),
+            snapshots: shift(&self.snapshots),
+            receivers: self.receivers.clone(),
+        }
+    }
+}
+
 pub(super) struct EntrySnapshotField {
     receiver: Receiver,
     model_projection: Term,
-    /// The projection was recorded immediately before extending the telescope.
-    snapshot: usize,
+    image: Term,
+    depth: usize,
+}
+
+#[derive(Clone)]
+pub(super) struct EntryEnumSnapshot {
+    variant: usize,
+    path: Vec<u32>,
+    receiver: Receiver,
+    binder: usize,
 }
 
 fn has_abstract_payload(ty: &Ty) -> bool {
@@ -442,20 +466,20 @@ impl Context<'_> {
                 index: (self.parameters.len() - 1 - snapshot) as u32,
             });
         }
-        if !matches!(value, Term::Bound { .. })
-            && let Some(field) = self.entry_snapshot_fields.iter().find(|field| {
-                &field.receiver == receiver
-                    && field.snapshot < self.parameters.len()
-                    && traits::shifted(
-                        &field.model_projection,
-                        (self.parameters.len() - field.snapshot) as u32,
-                        0,
-                    ) == value
-            })
-        {
-            return Ok(Term::Bound {
-                index: (self.parameters.len() - 1 - field.snapshot) as u32,
-            });
+        if let Some(field) = self.entry_snapshot_fields.iter().find(|field| {
+            &field.receiver == receiver
+                && field.depth <= self.parameters.len()
+                && traits::shifted(
+                    &field.model_projection,
+                    (self.parameters.len() - field.depth) as u32,
+                    0,
+                ) == value
+        }) {
+            return Ok(traits::shifted(
+                &field.image,
+                (self.parameters.len() - field.depth) as u32,
+                0,
+            ));
         }
         Err(unsupported(
             place,
@@ -501,7 +525,13 @@ impl Context<'_> {
             if !has_abstract_payload(&parameter.ty) {
                 continue;
             }
-            for (path, name) in runtime_model::record_parameter_fields(program, &parameter.ty) {
+            let record_places = runtime_model::record_parameter_fields(program, &parameter.ty)
+                .into_iter()
+                .map(|(path, name)| (None, path, name));
+            let enum_places = runtime_model::enum_parameter_fields(program, &parameter.ty)
+                .into_iter()
+                .map(|(variant, path, name)| (Some(variant), path, name));
+            for (variant, path, name) in record_places.chain(enum_places) {
                 let Some(receiver @ Receiver::Local(declaration)) = receivers.get(name.as_str())
                 else {
                     continue;
@@ -509,7 +539,9 @@ impl Context<'_> {
                 if !requested.contains(declaration) {
                     continue;
                 }
-                let entry = if path.is_empty() {
+                let entry = if let Some(variant) = variant {
+                    EntrySnapshotPlace::VariantField(index as u32, variant, path)
+                } else if path.is_empty() {
                     EntrySnapshotPlace::Parameter(index as u32)
                 } else {
                     EntrySnapshotPlace::Field(index as u32, path)
@@ -522,10 +554,25 @@ impl Context<'_> {
             }
         }
         post.entry_snapshot_groups = groups.iter().map(|(_, members)| members.clone()).collect();
+        let model_depth = entry_model_start + function.params.len();
+        let models = generic
+            .iter()
+            .zip(&self.runtime_models)
+            .map(|(parameter, (_, binder))| {
+                (
+                    parameter.name.clone(),
+                    Term::Bound {
+                        index: (model_depth - 1 - binder) as u32,
+                    },
+                )
+            })
+            .collect();
         let domains = proverb_core::typed_postcondition::entry_snapshot_domains(
             Some(program),
+            &models,
             &function.params,
             post,
+            self.parameters.len() > model_depth,
         )
         .map_err(|e| Box::new(codes::core_rejected(body.span(), &e)))?;
         let mut domains = domains.into_iter();
@@ -535,10 +582,20 @@ impl Context<'_> {
             self.parameters
                 .push((u32::MAX, domains.next().expect("snapshot carrier")));
             for place in group {
-                let (index, path) = place.position();
+                let (index, variant, path) = place.position();
                 let entry = entry_model_start + index as usize;
                 let snapshot = self.parameters.len();
-                if path.is_empty() {
+                if let Some(variant) = variant {
+                    self.entry_enum_snapshots
+                        .entry(entry)
+                        .or_default()
+                        .push(EntryEnumSnapshot {
+                            variant: variant as usize,
+                            path: path.to_vec(),
+                            receiver: receiver.clone(),
+                            binder: snapshot,
+                        });
+                } else if path.is_empty() {
                     self.entry_snapshot_values
                         .insert(entry, (receiver.clone(), snapshot));
                 } else {
@@ -554,8 +611,9 @@ impl Context<'_> {
                         })?;
                     self.entry_snapshot_fields.push(EntrySnapshotField {
                         receiver: receiver.clone(),
-                        model_projection,
-                        snapshot,
+                        model_projection: traits::shifted(&model_projection, 1, 0),
+                        image: Term::Bound { index: 0 },
+                        depth: snapshot + 1,
                     });
                 }
                 self.parameters
@@ -577,17 +635,31 @@ impl Context<'_> {
         for (&name, receiver) in receivers {
             models.insert(name.to_owned(), self.model(receiver)?);
         }
-        let mut parent = ty.clone();
-        let mut value = Term::Bound {
+        let value = Term::Bound {
             index: (self.parameters.len() - 1 - entry) as u32,
         };
+        let value = Self::record_projection(program, &models, ty, value, path)?;
+        self.comparison_form(&value)
+    }
+
+    fn record_projection(
+        program: &proverb_core::Program,
+        models: &runtime_model::Models,
+        ty: &Ty,
+        mut value: Term,
+        path: &[u32],
+    ) -> Option<Term> {
+        if path.is_empty() {
+            return Some(value);
+        }
+        let mut parent = ty.clone();
         for index in path.iter().map(|index| *index as usize) {
-            let (shape, types) = runtime_model::struct_model(program, &models, &parent).ok()?;
+            let (shape, types) = runtime_model::struct_model(program, models, &parent).ok()?;
             let (tail, _) = runtime_model::marker(&shape.origin).ok()?;
             value = runtime_model::project(&types, &tail, value, index).ok()?;
             parent = shape.fields.get(index)?.1.clone();
         }
-        self.comparison_form(&value)
+        Some(value)
     }
 
     fn snapshot_value(
@@ -691,6 +763,15 @@ impl Context<'_> {
             .map_err(|_| diagnostic())
         };
         let representation = self.comparison_form(&value).ok_or_else(diagnostic)?;
+        let entry_witnesses = match &representation {
+            Term::Bound { index } if scope.is_some() => self
+                .parameters
+                .len()
+                .checked_sub(*index as usize + 1)
+                .and_then(|entry| self.entry_enum_snapshots.get(&entry))
+                .cloned(),
+            _ => None,
+        };
         let captured = if let Some((variant, fields)) =
             known_enum_payload(&representation, &shape.variants)
         {
@@ -701,19 +782,20 @@ impl Context<'_> {
                 .map(|(ty, field)| self.snapshot_value(place, ty, field.clone(), scope))
                 .collect::<Result<Vec<_>>>()?;
             pack(variant, &values, 0)?
-        } else if scope.is_some() {
+        } else if scope.is_some() && entry_witnesses.is_none() {
             return Err(unsupported(
                 place,
                 "an abstract enum snapshot without a known constructor",
             ));
-        } else if let Some(guarded) =
-            self.guarded_enum_snapshot(place, ty, &snapshot, &value, &pack)
+        } else if scope.is_none()
+            && let Some(guarded) = self.guarded_enum_snapshot(place, ty, &snapshot, &value, &pack)
         {
             guarded?
         } else {
-            let (model, types) =
-                runtime_model::enum_model(&self.traits.model_program, &Default::default(), ty)
-                    .map_err(|_| diagnostic())?;
+            let empty = Default::default();
+            let models = scope.map_or(&empty, |scope| &scope.models);
+            let (model, types) = runtime_model::enum_model(&self.traits.model_program, models, ty)
+                .map_err(|_| diagnostic())?;
             let subject = runtime_model::enum_elimination::Observed::new(
                 &types,
                 &model.origin,
@@ -722,6 +804,7 @@ impl Context<'_> {
             .map_err(|_| diagnostic())?;
             let parameters = self.parameters.len();
             let locals = self.local_values.len();
+            let entry_fields = self.entry_snapshot_fields.len();
             let mut premises = self.visible_proof_parameters();
             premises.extend(
                 self.local_values.iter().map(|(_, value, depth)| {
@@ -745,6 +828,44 @@ impl Context<'_> {
                         .map_err(|_| diagnostic())?;
                     self.parameters.push((u32::MAX, guard));
                     let depth = count + 1;
+                    let branch_scope = scope.map(|scope| scope.shifted(depth));
+                    let arguments = arguments
+                        .iter()
+                        .map(|term| traits::shifted(term, 1, 0))
+                        .collect::<Vec<_>>();
+                    if let (Some(witnesses), Some(scope)) = (&entry_witnesses, &branch_scope) {
+                        for witness in witnesses
+                            .iter()
+                            .filter(|witness| witness.variant == variant)
+                        {
+                            let (field, path) =
+                                witness.path.split_first().ok_or_else(diagnostic)?;
+                            let field = *field as usize;
+                            let projection = Self::record_projection(
+                                &self.traits.model_program,
+                                &scope.models,
+                                &shape.variants[variant].1[field],
+                                arguments[field].clone(),
+                                path,
+                            )
+                            .ok_or_else(diagnostic)?;
+                            let model_projection =
+                                self.comparison_form(&projection).ok_or_else(diagnostic)?;
+                            let function = Term::Bound {
+                                index: (self.parameters.len() - 1 - witness.binder) as u32,
+                            };
+                            let image = apps(
+                                function,
+                                arguments.iter().cloned().chain([Term::Bound { index: 0 }]),
+                            );
+                            self.entry_snapshot_fields.push(EntrySnapshotField {
+                                receiver: witness.receiver.clone(),
+                                model_projection,
+                                image,
+                                depth: self.parameters.len(),
+                            });
+                        }
+                    }
                     if fields != &variants[variant] {
                         let rule = opening::Rewrite {
                             left: traits::shifted(&representation, depth, 0),
@@ -767,18 +888,20 @@ impl Context<'_> {
                         .iter()
                         .zip(arguments)
                         .map(|(ty, field)| {
-                            self.snapshot_value(place, ty, traits::shifted(&field, 1, 0), None)
+                            self.snapshot_value(place, ty, field, branch_scope.as_ref())
                         })
                         .collect::<Result<Vec<_>>>()?;
                     let captured = pack(variant, &values, depth)?;
                     handlers.push(self.close_from(parameters, captured, true));
                     self.parameters.truncate(parameters);
                     self.local_values.truncate(locals);
+                    self.entry_snapshot_fields.truncate(entry_fields);
                 }
                 Ok(handlers)
             })();
             self.parameters.truncate(parameters);
             self.local_values.truncate(locals);
+            self.entry_snapshot_fields.truncate(entry_fields);
             subject
                 .finish(1, &snapshot, &handlers?)
                 .map_err(|_| diagnostic())?

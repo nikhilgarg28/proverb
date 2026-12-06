@@ -1476,3 +1476,11 @@ entry parameter. Rust and Lean validate the paths, their types and uniqueness.
 The tests distinguish two same-type arguments and sibling fields, and show a
 whole-record replacement using its new snapshot without invalidating the saved
 one. Opaque generic enums and snapshot evidence across calls remain open.
+
+An incoming generic enum can now be captured before a runtime match. A
+private body certificate binds abstract payload snapshots under equations
+for their actual entry argument and variant. Capture uses the observed tag
+and applies the witnesses only in the corresponding constructor. The source
+case follows the entry value through a move, checks all three variants and
+rejects substitution of a different formal. Payloads captured independently
+after runtime matching and snapshots across public calls remain open.

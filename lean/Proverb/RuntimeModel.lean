@@ -55,6 +55,12 @@ def snapshotFieldType (p : Program) (ty : Ty) (field : Nat) : Except String Ty :
   let some (_,ty) := record.fields[field]? | throw "unknown entry snapshot field"
   return ty
 
+def snapshotPayloadType (p : Program) (ty : Ty) (variant : Nat) (field : Nat) : Except String Ty := do
+  let (shape,_) ← enumShape p ty
+  let some (_,fields) := shape.variants[variant]? | throw "unknown entry snapshot variant"
+  let some ty := fields[field]? | throw "unknown entry snapshot payload field"
+  return ty
+
 def integerSnapshot (width : Nat) (signed : Bool) : Term × Term :=
   let domain := c (if signed then "Int" else "Nat")
   let magnitude := if signed then
