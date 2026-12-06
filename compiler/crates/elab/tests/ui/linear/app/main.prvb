@@ -8,7 +8,7 @@ fn mint(row: u32) -> Ticket {
 }
 
 fn redeem(t: Ticket) -> u32 {
-    match t {
+    match { t } {
         Ticket::Seat(row) => row,
         Ticket::Standing => 0,
     }

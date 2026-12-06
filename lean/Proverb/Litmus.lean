@@ -320,7 +320,31 @@ def pairProgram (body : List Stmt) : Program := { base with
   structs := base.structs ++ [{ name := "Pair", fields := [("a", u32), ("b", u32)], copy := true, plain := true }],
   fns := base.fns ++ [bump, mainFn u32 body] }
 
-def loweringTests : List Test := [
+private def fieldlessLinearMatch (abandon explicit : Bool) (value := 42) : Program :=
+  let ty := Ty.named "LinearTicket"
+  let consume := .caseE (mv "ticket")
+    (.cons "Standing" [] (.ret (.nat value) []) (.cons "Seat" ["kept"] (.ret (mv "kept") []) .nil))
+  let standing := if abandon then .ret (.nat value) [] else consume
+  let inspect := .casePlace .moveBound (.loc "ticket")
+    (.cons "Standing" [] standing (.cons "Seat" ["row"] (.ret (mv "row") []) .nil))
+  { enums := [{name := "LinearTicket",variants := [("Standing",[]),("Seat",[u32])]}],
+    fns := [mainFn u32 [letv "ticket" ty (.enum "LinearTicket" "Standing" []),
+      if explicit then consume else inspect]] }
+
+def generatedFieldlessLinearMatch (seed : Nat) : Program × Bool :=
+  let abandon := seed % 3 == 1
+  let explicit := seed % 3 == 2
+  (fieldlessLinearMatch abandon explicit (seed / 3 + 1), !abandon)
+
+private def fieldlessLinearTests : List Test := [
+  { name := "a fieldless constructor arm keeps its explicitly linear place", rule := "core.check.case",
+    accept := true, prog := fieldlessLinearMatch false false, run := some (.returned "42") },
+  { name := "a fieldless constructor arm cannot abandon its explicitly linear place", rule := "core.check.case",
+    accept := false, prog := fieldlessLinearMatch true false },
+  { name := "an explicit whole enum move can consume a fieldless linear value", rule := "core.check.case",
+    accept := true, prog := fieldlessLinearMatch false true, run := some (.returned "42") }]
+
+def loweringTests : List Test := fieldlessLinearTests ++ [
   { name := "a struct literal and a borrowed field", rule := "core.check.call", accept := true,
     run := some (.returned "5"), prog := pairProgram [
       letv "pair" (.named "Pair") (.struct "Pair" [("a", .nat 4), ("b", .nat 9)]),

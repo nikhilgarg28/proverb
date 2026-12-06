@@ -133,13 +133,6 @@ pub(super) fn tag_arm(arm: Node<'_>) -> bool {
     arm_pattern(arm).is_some_and(tag_pattern)
 }
 
-/// The legacy path for a named fieldless arm is covered by the existing
-/// Ticket acceptance fixture; its consumption rule is under owner review.
-pub(super) fn names_fieldless_variant(arm: Node<'_>) -> bool {
-    arm_pattern(arm)
-        .is_some_and(|pat| pat.kind() != K::WildPat && pat.children().all(|child| child.is_token()))
-}
-
 impl<'a> Lw<'a> {
     fn pattern_test(&self, pattern: Node<'_>) -> Option<(Discriminant, usize)> {
         if pattern.kind() == K::LitPat {

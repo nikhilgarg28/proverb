@@ -54,9 +54,6 @@ impl<'a> Lw<'a> {
         for arm in arms() {
             let pattern = arm_pattern(arm).ok_or_else(unsupported)?;
             if arm.child(K::If).is_none() {
-                if names_fieldless_variant(arm) {
-                    return Err(unsupported());
-                }
                 // Only commute a guard past an ordinary arm for a different
                 // constructor. Keep ordinary arms in their original order.
                 let named = arm.child(K::Ident).is_some();

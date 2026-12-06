@@ -38,7 +38,7 @@ fn repeat<T: Copy>(first: T, second: T) -> T {
         let result = replace(&mut slot, second);
         let image = snap!(slot);
         prove(snap!(slot) === image);
-        match result {
+        match { result } {
             Replaced::Old(old) => {
                 let returned = snap!(old);
                 prove(snap!(old) === returned);

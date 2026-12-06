@@ -6,7 +6,7 @@ enum Event { Ready(Sample<u32>), Empty }
 
 fn inspect<T>(p: Packet, event: Event, order: Comparison, extra: T) -> u32 {
     let prior = p.reading;
-    match event {
+    match { event } {
         Event::Ready(reading) => match order {
             Comparison::Greater => reading.value,
             _ => prior.value,

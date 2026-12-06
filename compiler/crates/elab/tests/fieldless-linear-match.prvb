@@ -1,0 +1,45 @@
+#[derive(!Discard)]
+enum Ticket { Seat(u32), Standing }
+#[derive(!Discard)]
+enum Envelope { Held(Ticket), Empty }
+
+fn keep(ticket: Ticket) -> Ticket {
+    match ticket {
+        Ticket::Seat(row) => Ticket::Seat(row),
+        Ticket::Standing => ticket,
+    }
+}
+
+fn keep_guarded(ticket: Ticket, passes: bool) -> Ticket {
+    match ticket {
+        Ticket::Seat(row) if passes => Ticket::Seat(row),
+        Ticket::Seat(row) => Ticket::Seat(row),
+        Ticket::Standing => ticket,
+    }
+}
+
+fn keep_nested(envelope: Envelope) -> Envelope {
+    match envelope {
+        Envelope::Held(Ticket::Seat(_)) => envelope,
+        Envelope::Held(Ticket::Standing) => envelope,
+        Envelope::Empty => envelope,
+    }
+}
+
+fn redeem(ticket: Ticket) -> u32 {
+    match { ticket } {
+        Ticket::Seat(row) => row,
+        Ticket::Standing => 42,
+    }
+}
+
+fn main() -> u32 {
+    let envelope = keep_nested(Envelope::Held(keep(Ticket::Standing)));
+    let standing = match { envelope } {
+        Envelope::Held(ticket) => redeem(keep_guarded(ticket, true)),
+        Envelope::Empty => 0,
+    };
+    let fallback = redeem(keep_guarded(Ticket::Seat(42), false));
+    let selected = redeem(keep_guarded(Ticket::Seat(42), true));
+    if standing == 42 && fallback == 42 { selected } else { 0 }
+}

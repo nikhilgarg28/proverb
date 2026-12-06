@@ -15,7 +15,7 @@ fn take<T: ?Discard>(input: Packet<T>) -> Packet<T> {
             prove(snap!(moved) === before);
             Packet::Write(moved)
         },
-        Packet::Empty => Packet::Empty,
+        Packet::Empty => input,
     }
 }
 

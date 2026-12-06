@@ -547,6 +547,8 @@ def main (args : List String) : IO UInt32 := do
       exportEntrySnapshots "generic-structural-model" n file LogicalWitnessLitmus.generatedGenericStructuralModel
   | ["nested-mutable-guard", n, file] =>
       exportEntrySnapshots "nested-mutable-guard" n file Litmus.generatedNestedMutableGuard
+  | ["fieldless-linear-match", n, file] =>
+      exportEntrySnapshots "fieldless-linear-match" n file Litmus.generatedFieldlessLinearMatch
   | ["generic-receiver-snapshot", n, file] =>
       exportEntrySnapshots "generic-receiver-snapshot" n file LogicalWitnessLitmus.generatedReceiverSnapshot
   | ["mutable-call-snapshot", n, file] =>

@@ -87,6 +87,28 @@ fn model_of_a_bound_parameter_uses_its_associated_type() {
 }
 
 #[test]
+fn a_fieldless_constructor_does_not_move_a_linear_place() {
+    let source = include_str!("fieldless-linear-match.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let abandon = source.replace("match { ticket } {", "match ticket {");
+    let resolved = resolve(PackageSource::from_example(&abandon));
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let core = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(core.diags.is_empty(), "{}", core.render(&resolved));
+    let (_, diagnostic) = proverb_elab::check_core(&resolved, &core).unwrap();
+    assert!(
+        diagnostic
+            .message
+            .contains("redeem: at return, ticket still holds a value that cannot be discarded"),
+        "{diagnostic:?}"
+    );
+}
+
+#[test]
 fn a_failed_nested_mutable_guard_keeps_the_updated_payload() {
     let source = include_str!("nested-mutable-payload-guard.prvb");
     let (checked, diagnostics) = elaborate(source);
