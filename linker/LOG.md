@@ -594,3 +594,19 @@ Each row interleaves 31 wall-clock samples per mode and uses 15 separate phase s
 | BLAKE3, 1,026 objects | 23.92 | 15.91 | 27.61 | 34.75 | 34.20 | 13.81 |
 
 Cache-free clean links now meet the Wild threshold on both fixtures. The ordinary seeded path still exceeds Wild's clean time. Edited links retain 96 of 98 and 1,024 of 1,026 objects' linked bytes respectively. They still read and parse every input, rebuild the global layout, resolve bindings, audit the full image and write generation metadata. In the Cranelift repeat, relocation and copying were only 0.19 ms while object loading, placement, symbols and audit totaled about 6 ms of phase medians. In the larger run, predecessor and object loading alone took about 10 ms and placement took another 6 ms. The next experiment needs audited inventories for retained modules with a digest-addressed input path. Ordinary file inputs still need content validation. Compare both paths with the same Wild baseline and force symbol movements and bad receipts under the independent audit.
+
+## Replay payload-only edits from an audited image
+
+The two Cranelift edits changed loadable payloads and preserved the objects' fixed bytes. Both scaled BLAKE3 edits grew a section and changed the ELF tables. For the first case, a full audit can establish an immutable recipe of input and image spans. The decoder bounds spans and excludes ELF and section headers, metadata tables and relocation fields from writes. A separate audit receipt binds the recipe and ordered inputs to the predecessor's actual image digest, entry point and linker identity. A replay changes only certified payload positions. `--audit` takes the full path. The Lean overlay theorem relates this byte substitution to rendering with unchanged metadata. ELF decoding and BLAKE3 identity are checked by the Rust implementation and comparison tests.
+
+The benchmark checks byte equality between replay and full audit from the same predecessor before timing. The native suite exercises a streamed edit with both object files offline, an undo from the patched image, a complete post-edit audit and recovery from a damaged recipe. Recipe recording currently requires the compiler's import index on at least one input. An early version recorded recipes for every audited BLAKE3 fallback and added about 3 ms to the warm link without any hits.
+
+These are medians in milliseconds from 31 interleaved runs with Wild 0.11.0 and the prior linker, plus 13 separate phase runs.
+
+| Workload | Proverb clean | Wild clean | Prior two-object edit | Two-object edit | Edited target |
+|---|---:|---:|---:|---:|---:|
+| Cranelift, ordinary object paths | 5.65 | 6.28 | 9.99 | 3.52 | 3.14 |
+| Cranelift, digest-addressed paths | 5.53 | 6.36 | 9.56 | 2.72 | 3.18 |
+| BLAKE3, 1,026 objects | 16.05 | 28.98 | 34.74 | 34.73 | 14.49 |
+
+The addressed Cranelift case qualified in two runs at 2.68 and 2.72 ms. Digest-addressed replay can omit the 96 retained object reads. The ordinary object path still checks the current contents of every file. Starting its bounded readers at 64 hashed inputs reduced that phase from 1.28 ms to 0.65 ms in successive runs. In BLAKE3, the entry's text grows from 87 to 88 bytes within a 128-byte slot and its final relocation moves from offset 42 to 43. The marker grows from six to seven bytes within a 16-byte slot. A path for these edits needs to verify the new sections fit their retained slots, that the old per-segment file bounds and exported addresses still hold, and that each edited relocation encodes its current binding. Only then can it reuse the rest of the audited image.

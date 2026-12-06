@@ -136,6 +136,21 @@ theorem copyFrom_matches_render {Inputs : Type} {n : Nat}
     rw [audited i, sameInputs]
   simp [copyFrom, readable, payload]
 
+-- The decoder certifies a partial map from output positions to input bytes.
+-- The remaining output bytes are fixed by the unchanged link metadata.
+def overlay (sources : Nat → Option Nat) (before input : Nat → UInt8) (i : Nat) : UInt8 :=
+  match sources i with
+  | some j => input j
+  | none => before i
+
+theorem overlay_matches_render {sources : Nat → Option Nat}
+    {oldInput newInput fixed previous : Nat → UInt8}
+    (audited : previous = overlay sources fixed oldInput) :
+    overlay sources previous newInput = overlay sources fixed newInput := by
+  subst previous
+  funext i
+  cases h : sources i <;> simp [overlay, h]
+
 -- Reclassification is permitted only when there are no live owners.
 def reclassify (live : List Nat) (newWidth : Nat) : Option Nat :=
   if live.isEmpty && newWidth > 0 then some newWidth else none

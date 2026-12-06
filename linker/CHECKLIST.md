@@ -102,9 +102,11 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Measure one versus multiple available cores. Profile the placement and stub checks separately and interleave old and new linkers to test changes to those phases on both object workloads.
 - [x] Compare clean phase timings against Wild and remove redundant ELF symbol bookkeeping and wide-integer conversion work. Verify the fixed-width relocation check against wide arithmetic and Lean.
 - [x] Match Wild's cache-free clean-link median from the same objects on both the Cranelift and scaled BLAKE3 fixtures. Report the clean cost of seeding state separately.
+- [x] Patch payload-only ELF edits using a recipe bound to an independently audited predecessor. Compare with a full audit and exercise digest-addressed replay with retained objects offline and damaged recipes.
 - [ ] Make unchanged modules cheap in placement and independent verification. Rerun the two-edit benchmark against the best measured clean linker while preserving deterministic output and corruption detection.
   - [ ] Reuse audited module inventories by object digest. Compare ordinary and content-addressed object lists and count unchanged object bytes read, hashed and parsed on both paths.
   - [ ] Reuse the independently checked facts for retained sections. Exercise a moved caller, moved data, changed symbol resolution and corrupt predecessor state against the full audit.
+  - [ ] Reuse an audited layout when a changed section grows within its virtual extent. Independently reapply moved relocation sites and verify the old loader mappings, definitions and external bindings. Qualify this path on the scaled BLAKE3 fixture.
   - [ ] Measure publication on filesystems with and without cloning. Compare sequential publication with overlap only if the remaining wait is material.
   - [ ] Qualify with a two-object edited-link median at or below half Wild's clean median on both fixtures. Keep mold in the broader comparison when available.
 - [ ] Driver policy and qualification: time clean/incremental/platform paths, copy vs clone, startup, teardown, bytes and disk usage on growing applications, branch switches, proof-only edits and filtered tests. Log fallback rate and reasons. Tune selection with hysteresis and promote defaults only on qualifying targets.

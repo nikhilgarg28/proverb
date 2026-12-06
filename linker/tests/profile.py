@@ -163,16 +163,46 @@ _start:
 def profile(args, work):
     make_workload = proverb_workload if args.proverb else blake3_workload
     baseline, edited, validate, workload = make_workload(args, work)
+    cache_flags = []
+    cached_baseline, cached_edited = baseline, edited
+    if args.b3sum:
+        blobs = work / "object-blobs"
+        blobs.mkdir()
+        addressed = {}
+        for path in dict.fromkeys([*baseline, *edited]):
+            digest = subprocess.check_output([args.b3sum, path], text=True).split()[0]
+            assert re.fullmatch(r"[a-f0-9]{64}", digest)
+            blob = blobs / f"{digest}.o"
+            if not blob.exists():
+                os.link(path, blob)
+            addressed[path] = blob
+        cache_flags = ["--content-addressed"]
+        cached_baseline = [addressed[path] for path in baseline]
+        cached_edited = [addressed[path] for path in edited]
     competitors = {name: path for name, path in
                    (("mold", args.mold), ("wild", args.wild), ("ld.lld", shutil.which("ld.lld"))) if path}
     cache = work / "seed-state"
     previous = work / "seed"
-    subprocess.run([args.linker, "--cache-dir", cache, "-o", previous, *baseline], check=True)
+    subprocess.run([args.linker, *cache_flags, "--cache-dir", cache, "-o", previous,
+                    *cached_baseline], check=True)
+    # The full audit must agree before measuring a faster edit of this generation.
+    with tempfile.TemporaryDirectory(dir=work) as directory:
+        trial = Path(directory)
+        outputs = []
+        for mode in ([], ["--audit"]):
+            state = trial / f"state-{len(outputs)}"
+            image = trial / f"image-{len(outputs)}"
+            shutil.copytree(cache, state, copy_function=os.link)
+            subprocess.run([args.linker, *mode, *cache_flags, "--cache-dir", state,
+                            "--previous", previous, "-o", image, *cached_edited], check=True)
+            validate(image, True)
+            outputs.append(image.read_bytes())
+        assert outputs[0] == outputs[1], "edited link disagrees with the full audit"
     reference_cache = work / "reference-state"
     reference = work / "reference-seed"
     if args.reference_linker:
-        subprocess.run([args.reference_linker, "--cache-dir", reference_cache,
-                        "-o", reference, *baseline], check=True)
+        subprocess.run([args.reference_linker, *cache_flags, "--cache-dir", reference_cache,
+                        "-o", reference, *cached_baseline], check=True)
     native = ("proverb-clean", "proverb-audit", "proverb-seed", "proverb-edit", "proverb-noop")
     if args.reference_linker:
         native += ("reference-clean", "reference-edit")
@@ -188,12 +218,12 @@ def profile(args, work):
             # Hard-link the immutable seed files. Candidate links publish new
             # files into this private directory, so samples share no edit state.
             shutil.copytree(reference_cache if reference_run else cache, state, copy_function=os.link)
-            return [args.reference_linker if reference_run else args.linker, "--cache-dir", state,
+            return [args.reference_linker if reference_run else args.linker, *cache_flags, "--cache-dir", state,
                     "--previous", reference if reference_run else previous], (
-                baseline if mode == "proverb-noop" else edited
+                cached_baseline if mode == "proverb-noop" else cached_edited
             )
         if mode == "proverb-seed":
-            return [args.linker, "--cache-dir", directory / "state"], edited
+            return [args.linker, *cache_flags, "--cache-dir", directory / "state"], cached_edited
         if mode == "reference-clean":
             return [args.reference_linker], edited
         return [args.linker, *(["--audit"] if mode == "proverb-audit" else [])], edited
@@ -216,6 +246,7 @@ def profile(args, work):
     phases = {}
     publication = {}
     reuse = {}
+    overlay = {}
     for mode in native:
         times = {}
         for _ in range(args.phase_samples):
@@ -233,6 +264,9 @@ def profile(args, work):
                 match = re.search(r"reused (\d+) of (\d+) objects", result.stderr)
                 if match:
                     reuse[mode] = {"reused": int(match[1]), "total": int(match[2])}
+                match = re.search(r"patched (\d+) of (\d+) objects in audited image", result.stderr)
+                if match:
+                    overlay[mode] = {"patched": int(match[1]), "total": int(match[2])}
                 validate(image, mode != "proverb-noop")
         phases[mode] = {name: statistics.median(rows) for name, rows in times.items()}
 
@@ -272,13 +306,13 @@ def profile(args, work):
           "linker_versions": {name: subprocess.check_output([path, "--version"], text=True).splitlines()[0]
                               for name, path in competitors.items()},
           "samples": args.samples, "phase_samples": args.phase_samples,
-          "input_objects": len(edited), "edited_objects": 2,
+          "input_objects": len(edited), "edited_objects": 2, "content_addressed": bool(args.b3sum),
           "input_bytes": sum(path.stat().st_size for path in edited),
           "fresh_link_ms": link_ms, "qualification": qualification,
           "wild_qualification": wild_qualification,
           "exec_to_exit_ms": {k: statistics.median(v) for k, v in launch.items()},
           "executable_bytes": sizes, "phases_ms": phases, "publication": publication,
-          "module_reuse": reuse}, indent=2))
+          "module_reuse": reuse, "overlay_replay": overlay}, indent=2))
     return qualification, wild_qualification
 
 
@@ -294,6 +328,7 @@ if __name__ == "__main__":
     parser.add_argument("--wild", default=shutil.which("wild"))
     parser.add_argument("--wild-phases", action="store_true",
                         help="record Wild's nested --time phases separately from wall timings")
+    parser.add_argument("--b3sum", help="use this tool to name cached input paths by BLAKE3 digest")
     parser.add_argument("--reference-linker", help="interleave a prior Proverb linker on clean and edited inputs")
     parser.add_argument("--require-2x", action="store_true",
                         help="fail unless both modern linkers were measured and the edit meets the 2x target")

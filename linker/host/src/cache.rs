@@ -10,12 +10,22 @@ use std::{
 pub const IMAGE_RECEIPT_PREFIX: &str = "image-v1-";
 
 pub fn image_receipt_digest(path: &Path, key: &blake3::Hash) -> Option<blake3::Hash> {
+    Some(image_receipt(path, key)?.0)
+}
+
+fn image_receipt(path: &Path, key: &blake3::Hash) -> Option<(blake3::Hash, Option<blake3::Hash>)> {
     let record = fs::read(path).ok()?;
-    let (digest, checksum) = record.split_at_checked(32)?;
-    if checksum != blake3::keyed_hash(key.as_bytes(), digest).as_bytes() {
+    let (body, checksum) = record.split_at_checked(record.len().checked_sub(32)?)?;
+    if !matches!(body.len(), 32 | 64)
+        || checksum != blake3::keyed_hash(key.as_bytes(), body).as_bytes()
+    {
         return None;
     }
-    Some(blake3::Hash::from_bytes(digest.try_into().ok()?))
+    let digest = blake3::Hash::from_bytes(body[..32].try_into().ok()?);
+    let overlay = <[u8; 32]>::try_from(&body[32..])
+        .ok()
+        .map(blake3::Hash::from_bytes);
+    Some((digest, overlay))
 }
 
 pub struct Cache {
@@ -60,6 +70,26 @@ impl Cache {
         self.image_digest(key).as_ref() == Some(digest)
     }
 
+    pub fn matches_overlay(
+        &self,
+        key: &blake3::Hash,
+        digest: &blake3::Hash,
+        overlay: &blake3::Hash,
+    ) -> bool {
+        let key = Self::overlay_key(key, digest);
+        image_receipt(
+            &self.directory.join(format!("overlay-receipt-v1-{key}")),
+            &key,
+        ) == Some((*digest, Some(*overlay)))
+    }
+
+    fn overlay_key(request: &blake3::Hash, image: &blake3::Hash) -> blake3::Hash {
+        let mut hash = blake3::Hasher::new_derive_key("Proverb audited code overlay v1");
+        hash.update(request.as_bytes());
+        hash.update(image.as_bytes());
+        hash.finalize()
+    }
+
     fn generation(&self, digest: &blake3::Hash) -> PathBuf {
         self.directory.join(format!("generation-{digest}"))
     }
@@ -86,6 +116,7 @@ impl Cache {
         image: &[u8],
         digest: &blake3::Hash,
         candidate: &File,
+        overlay: Option<blake3::Hash>,
     ) -> std::io::Result<()> {
         let guard = File::open(&self.directory)?;
         guard.lock_shared()?;
@@ -99,11 +130,29 @@ impl Cache {
             }
             copy.persist(&path)?;
         }
+        let write_receipt =
+            |path: PathBuf, key: &blake3::Hash, overlay: Option<blake3::Hash>| -> io::Result<()> {
+                let mut tmp = tempfile::NamedTempFile::new_in(&self.directory)?;
+                let mut body = Vec::with_capacity(64);
+                body.extend_from_slice(digest.as_bytes());
+                if let Some(overlay) = overlay {
+                    body.extend_from_slice(overlay.as_bytes());
+                }
+                tmp.write_all(&body)?;
+                tmp.write_all(blake3::keyed_hash(key.as_bytes(), &body).as_bytes())?;
+                tmp.persist(path)?;
+                Ok(())
+            };
         for key in std::iter::once(key).chain(history) {
-            let mut tmp = tempfile::NamedTempFile::new_in(&self.directory)?;
-            tmp.write_all(digest.as_bytes())?;
-            tmp.write_all(blake3::keyed_hash(key.as_bytes(), digest.as_bytes()).as_bytes())?;
-            tmp.persist(self.image_receipt(key))?;
+            write_receipt(self.image_receipt(key), key, None)?;
+        }
+        if let Some(overlay) = overlay {
+            let key = Self::overlay_key(key, digest);
+            write_receipt(
+                self.directory.join(format!("overlay-receipt-v1-{key}")),
+                &key,
+                Some(overlay),
+            )?;
         }
         Ok(())
     }

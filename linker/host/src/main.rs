@@ -5,6 +5,7 @@ mod delta;
 mod macho_image;
 mod macho_pages;
 mod macho_unwind;
+mod overlay;
 mod pe_image;
 mod placement;
 mod publish;
@@ -126,7 +127,8 @@ fn read_objects(
     };
     // Parallel file reads help large object lists. Keep the small path
     // allocation-light and limit worker creation for interactive builds.
-    let workers = if requests.len() < 128 {
+    let parallel_min = if digest_inputs { 64 } else { 128 };
+    let workers = if requests.len() < parallel_min {
         1
     } else {
         std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
@@ -191,15 +193,21 @@ struct Generation {
     stubs: Vec<String>,
     section_bytes: std::collections::BTreeMap<[u8; 32], u64>,
     module_extents: cache::ModuleIndex,
+    recipe: Option<overlay::Recipe>,
 }
 
 impl Generation {
-    fn load(dir: &Path, key: &blake3::Hash, size: usize) -> Self {
+    fn load(cache: &cache::Cache, key: &blake3::Hash, entry: &str, size: usize) -> Self {
+        let dir = cache.directory();
+        let anchor = overlay::State::load(dir, key)
+            .filter(|state| state.certified(cache, key, entry))
+            .map_or(*key, |state| state.anchor);
         Self {
-            layout: placement::load(dir, key).unwrap_or_default(),
-            stubs: stubs::previous(dir, key),
+            layout: placement::load(dir, &anchor).unwrap_or_default(),
+            stubs: stubs::previous(dir, &anchor),
             section_bytes: Default::default(),
             module_extents: cache::ModuleIndex::load(dir, key, size).unwrap_or_default(),
+            recipe: None,
         }
     }
 
@@ -209,6 +217,36 @@ impl Generation {
         delta::save_sections(dir, key, &self.section_bytes)?;
         self.module_extents.save(dir, key)?;
         Ok(())
+    }
+}
+
+enum LinkMetadata {
+    Full(Generation),
+    Overlay(overlay::State),
+}
+
+impl LinkMetadata {
+    fn save(
+        &self,
+        dir: &Path,
+        generation: &blake3::Hash,
+        ids: &[blake3::Hash],
+    ) -> Result<Option<blake3::Hash>> {
+        match self {
+            Self::Overlay(state) => Ok(Some(state.save(dir, generation)?)),
+            Self::Full(plan) => {
+                plan.save(dir, generation)?;
+                let Some(recipe) = &plan.recipe else {
+                    return Ok(None);
+                };
+                let state = overlay::State {
+                    anchor: *generation,
+                    recipe: recipe.save(dir)?,
+                    inputs: ids.to_vec(),
+                };
+                Ok(Some(state.save(dir, generation)?))
+            }
+        }
     }
 }
 
@@ -687,6 +725,15 @@ fn link(
         Default::default()
     };
     profile.mark("section_index");
+    let recipe = if cache.is_some()
+        && matches!(audit, Audit::Output)
+        && import_indexes.iter().any(Option::is_some)
+    {
+        overlay::Recipe::record(inputs, &files, &sections)
+    } else {
+        None
+    };
+    profile.mark("overlay_recipe");
     Ok((
         image,
         reused,
@@ -695,6 +742,7 @@ fn link(
             stubs: names,
             section_bytes,
             module_extents,
+            recipe,
         },
     ))
 }
@@ -834,7 +882,7 @@ fn run() -> Result<()> {
         Default::default()
     };
     profile.mark("delta");
-    let mut load_inputs = || -> Result<_> {
+    let load_inputs = |changed: &mut std::collections::BTreeMap<usize, Vec<u8>>| -> Result<_> {
         let mut inputs = Vec::with_capacity(paths.len() + usize::from(compiler_main));
         let mut digests = (cache.is_some() || content_addressed).then(Vec::new);
         if let Some(bytes) = startup {
@@ -866,12 +914,12 @@ fn run() -> Result<()> {
         if output.is_some() || fallback.is_some() {
             return Err("--check-image takes no output or fallback".into());
         }
-        let (inputs, digests) = load_inputs()?;
+        let (inputs, digests) = load_inputs(&mut changed)?;
         profile.mark("objects");
         let candidate = fs::read(path)?;
         let plan = cache
             .as_ref()
-            .map(|c| Generation::load(c.directory(), &blake3::hash(&candidate), candidate.len()))
+            .map(|c| Generation::load(c, &blake3::hash(&candidate), &entry, candidate.len()))
             .unwrap_or_default();
         link(
             &inputs,
@@ -906,7 +954,7 @@ fn run() -> Result<()> {
         let ids = if let Some(ids) = &expected {
             ids
         } else {
-            let (_, digests) = loaded.insert(load_inputs()?);
+            let (_, digests) = loaded.insert(load_inputs(&mut changed)?);
             profile.mark("objects");
             digests.as_ref().expect("opened cache has object digests")
         };
@@ -939,43 +987,121 @@ fn run() -> Result<()> {
             return Ok(());
         }
     }
-    let (inputs, digests) = match loaded {
-        Some(loaded) => loaded,
-        None => {
-            let loaded = load_inputs()?;
-            profile.mark("objects");
-            loaded
+    let ordered = expected
+        .as_deref()
+        .or_else(|| loaded.as_ref()?.1.as_deref());
+    let replay = if !audit_image
+        && let Some(((cache, ids), (digest, base))) = cache
+            .as_ref()
+            .zip(ordered)
+            .zip(base_digest.as_ref().zip(base.as_deref()))
+    {
+        overlay::State::load(cache.directory(), digest).and_then(|mut state| {
+            if ids.len() != state.inputs.len() || !state.certified(cache, digest, &entry) {
+                return None;
+            }
+            let (image, count) = if let Some((inputs, _)) = &loaded {
+                state.apply(
+                    cache.directory(),
+                    base,
+                    |i| inputs.get(i).map(Vec::as_slice),
+                    ids,
+                )?
+            } else {
+                // Digest-addressed builds request contents, and the certified
+                // predecessor supplies the retained inputs without opening them.
+                let mut edits = HashMap::new();
+                for (index, id) in ids
+                    .iter()
+                    .enumerate()
+                    .filter(|&(i, id)| id != &state.inputs[i])
+                {
+                    let bytes = if let Some(file) = index.checked_sub(usize::from(compiler_main)) {
+                        if let Some(streamed) = changed.get(&file) {
+                            streamed.clone()
+                        } else {
+                            fs::read(paths.get(file)?).ok()?
+                        }
+                    } else {
+                        startup?.to_vec()
+                    };
+                    if blake3::hash(&bytes) != *id {
+                        return None;
+                    }
+                    edits.insert(index, bytes);
+                }
+                state.apply(
+                    cache.directory(),
+                    base,
+                    |i| edits.get(&i).map(Vec::as_slice),
+                    ids,
+                )?
+            };
+            state.inputs = ids.to_vec();
+            Some((image, count, state))
+        })
+    } else {
+        None
+    };
+    profile.mark("overlay");
+    let total = paths.len() + usize::from(compiler_main);
+    let (linked, digests) = if let Some((image, count, state)) = replay {
+        if stats {
+            eprintln!("patched {count} of {total} objects in audited image");
         }
+        let ids = Some(state.inputs.clone());
+        (
+            Ok((image, total - count, LinkMetadata::Overlay(state))),
+            ids,
+        )
+    } else {
+        let (inputs, digests) = match loaded {
+            Some(loaded) => loaded,
+            None => {
+                let loaded = load_inputs(&mut changed)?;
+                profile.mark("objects");
+                loaded
+            }
+        };
+        let plan = cache
+            .as_ref()
+            .zip(base_digest.as_ref().zip(base.as_deref()))
+            .map(|(c, (digest, bytes))| Generation::load(c, digest, &entry, bytes.len()))
+            .unwrap_or_default();
+        profile.mark("sidecar_load");
+        let cached = cache.as_ref().zip(digests.as_deref());
+        let linked = link(
+            &inputs,
+            &entry,
+            cached,
+            if audit_image || cached.is_some() {
+                Audit::Output
+            } else {
+                Audit::Optional
+            },
+            base.as_deref(),
+            &plan,
+            &mut profile,
+        )
+        .map(|(image, reused, metadata)| (image, reused, LinkMetadata::Full(metadata)));
+        (linked, digests)
     };
     let cached = cache.as_ref().zip(digests.as_deref());
     let receipt = cached.map(|(cache, digests)| (cache, cache.image_key(&entry, digests)));
-    let plan = cache
-        .as_ref()
-        .zip(base_digest.as_ref().zip(base.as_deref()))
-        .map(|(c, (digest, bytes))| Generation::load(c.directory(), digest, bytes.len()))
-        .unwrap_or_default();
-    profile.mark("sidecar_load");
-    // Every whole-image receipt attests to an independent audit.
-    match link(
-        &inputs,
-        &entry,
-        cached,
-        if audit_image || receipt.is_some() {
-            Audit::Output
-        } else {
-            Audit::Optional
-        },
-        base.as_deref(),
-        &plan,
-        &mut profile,
-    ) {
+    match linked {
         Ok((bytes, reused, plan)) => {
             let generation = receipt.map(|_| blake3::hash(&bytes));
-            if let Some((cache, digest)) = cache.as_ref().zip(generation.as_ref())
-                && let Err(e) = plan.save(cache.directory(), digest)
-            {
-                eprintln!("placement cache write: {e}");
-            }
+            let overlay = cached
+                .zip(generation.as_ref())
+                .and_then(|((cache, ids), digest)| {
+                    match plan.save(cache.directory(), digest, ids) {
+                        Ok(overlay) => overlay,
+                        Err(error) => {
+                            eprintln!("placement cache write: {error}");
+                            None
+                        }
+                    }
+                });
             profile.mark("sidecar_write");
             let publication = publish::write_image(tmp.as_file_mut(), previous.as_deref(), &bytes)?;
             profile.mark("publication");
@@ -986,13 +1112,14 @@ fn run() -> Result<()> {
                     &bytes,
                     digest,
                     tmp.as_file(),
+                    overlay,
                 )
             {
                 eprintln!("executable receipt write: {error}");
             }
             profile.mark("history_write");
             if stats {
-                eprintln!("reused {reused} of {} objects", inputs.len());
+                eprintln!("reused {reused} of {total} objects");
                 report_publication(&publication, bytes.len());
             }
         }
@@ -1137,8 +1264,14 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
     let image = link(&inputs, entry).map_err(|e| Unsupported(e.to_string()))?;
     let publication = publish::write_image(pending.as_file_mut(), previous, &image)?;
     if let Some((cache, key)) = request
-        && let Err(error) =
-            cache.remember_image(&key, None, &image, &blake3::hash(&image), pending.as_file())
+        && let Err(error) = cache.remember_image(
+            &key,
+            None,
+            &image,
+            &blake3::hash(&image),
+            pending.as_file(),
+            None,
+        )
     {
         eprintln!("executable receipt write: {error}");
     }

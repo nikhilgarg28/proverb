@@ -448,6 +448,46 @@ def compiler_import_index(compiler, linker, work):
     reference = root / "from-objects"
     run(*common, "--previous", base, "-o", reference, *current)
     assert subprocess.run([reference]).returncode == 29
+    # The addressed replay can use the validated predecessor for its retained
+    # object while the changed object arrives in the compiler's delta frame.
+    overlay_cache = root / "overlay-cache"
+    overlay_base = root / "overlay-base"
+    overlay_flags = [linker, "--proverb-main", "--content-addressed", "--cache-dir", overlay_cache]
+    run(*overlay_flags, "-o", overlay_base, *objects)
+    corrupt_cache = root / "corrupt-overlay"
+    shutil.copytree(overlay_cache, corrupt_cache)
+    recipe, = corrupt_cache.glob("overlay-recipe-v1-*")
+    data = bytearray(recipe.read_bytes())
+    data[-1] ^= 1
+    recipe.write_bytes(data)
+    repaired = run(*[corrupt_cache if flag == overlay_cache else flag for flag in overlay_flags],
+                   "--previous", overlay_base, "--stats", "-o", replay, *current,
+                   capture_output=True)
+    assert b"objects in audited image" not in repaired.stderr, repaired.stderr
+    assert replay.read_bytes() == reference.read_bytes()
+    retained_offline = importer.with_suffix(".retained-offline")
+    edited_offline = changed.with_suffix(".edited-offline")
+    overlay_generation, = overlay_cache.glob("overlay-state-v1-*")
+    frame = bytes.fromhex(overlay_generation.name.removeprefix("overlay-state-v1-"))
+    body = changed.read_bytes()
+    frame += struct.pack("<QQ", current.index(changed), len(body)) + body
+    importer.rename(retained_offline)
+    changed.rename(edited_offline)
+    try:
+        patched = run(*overlay_flags, "--object-delta-v1", "--previous", overlay_base,
+                      "--stats", "-o", replay, *current, input=frame, capture_output=True)
+        assert b"patched 1 of 3 objects in audited image" in patched.stderr, patched.stderr
+        assert replay.read_bytes() == reference.read_bytes()
+    finally:
+        retained_offline.replace(importer)
+        edited_offline.replace(changed)
+    run(*overlay_flags, "--check-image", replay, *current)
+    undo = root / "overlay-undo"
+    chained = run(*overlay_flags, "--previous", replay, "--stats", "-o", undo, *objects,
+                  capture_output=True)
+    assert b"patched 1 of 3 objects in audited image" in chained.stderr, chained.stderr
+    assert undo.read_bytes() == overlay_base.read_bytes()
+
     delta = [*common, "--content-addressed", "--object-delta-v1", "--previous", base, "--stats",
              "-o", replay, *current]
     body = changed.read_bytes()
