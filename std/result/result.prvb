@@ -1,6 +1,15 @@
 // `Result`: a value, or an error (`types.class.discard.param`).
+//
+// The API follows Rust's `Result`, adapted as `Option` is
+// (std/option/option.prvb): extraction is proved rather than panicking
+// (`unwrap`, `unwrap_err`; no `expect`), there is no `Result<&T, &E>`
+// (`&` is a call mode, not a type), and a method that may drop a payload
+// it was given needs that payload's type to be `Discard`.
 
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
+use std::option::Option;
+use std::clone::Clone;
+use std::ops::{Try, Branch, TryView};
 
 pub enum Result<T: ?Discard, E: ?Discard> {
     Ok(T),
@@ -8,25 +17,230 @@ pub enum Result<T: ?Discard, E: ?Discard> {
 }
 
 impl<T: ?Discard, E: ?Discard> Result<T, E> {
+    // -- Querying the variant ----------------------------------------------
+
     pub fn is_ok(&self) -> (r: bool)
         gives(@(r <==> match self { Ok(_) => true, Err(_) => false }))
-    { .. }
+    {
+        match &self { Ok(_) => true, Err(_) => false }
+    }
 
     pub fn is_err(&self) -> (r: bool)
         gives(@(r <==> match self { Ok(_) => false, Err(_) => true }))
-    { .. }
+    {
+        match &self { Ok(_) => false, Err(_) => true }
+    }
 
-    // proved: the precondition is about the shape of the value (`ops.split`)
+    pub fn is_ok_and(&self, f: |&T| -> bool) -> (r: bool)
+        gives(@(match self { Ok(_) => true, Err(_) => !r }))
+    {
+        match &self { Ok(x) => f(&x), Err(_) => false }
+    }
+
+    pub fn is_err_and(&self, f: |&E| -> bool) -> (r: bool)
+        gives(@(match self { Ok(_) => !r, Err(_) => true }))
+    {
+        match &self { Ok(_) => false, Err(e) => f(&e) }
+    }
+
+    // -- Extracting a payload (proved) ---------------------------------------
+
     pub fn unwrap(self) -> (x: T)
-        needs(@(self.is_ok()))
-        gives(@(self === Ok(x)))
-    { .. }
+        needs(@(match self { Ok(_) => true, Err(_) => false }))
+        gives(@(self === Result<T, E>::Ok(x)))
+    {
+        match self { Ok(x) => x, Err(_) => unreachable(_) }
+    }
+
+    pub fn unwrap_err(self) -> (e: E)
+        needs(@(match self { Ok(_) => false, Err(_) => true }))
+        gives(@(self === Result<T, E>::Err(e)))
+    {
+        match self { Ok(_) => unreachable(_), Err(e) => e }
+    }
+
+    // the value inside, as a place
+    pub fn get(&self) -> (r: &T)
+        needs(@(match self { Ok(_) => true, Err(_) => false }))
+        gives(@(self === Result<T, E>::Ok(r)))
+    {
+        match &self { Ok(x) => x, Err(_) => unreachable(_) }
+    }
+
+    // the error inside, as a place
+    pub fn get_err(&self) -> (r: &E)
+        needs(@(match self { Ok(_) => false, Err(_) => true }))
+        gives(@(self === Result<T, E>::Err(r)))
+    {
+        match &self { Ok(_) => unreachable(_), Err(e) => e }
+    }
+
+    pub fn unwrap_or_else(self, f: |E| -> T) -> (x: T)
+        gives(@(match self { Ok(y) => x === y, Err(_) => true }))
+    {
+        match self { Ok(x) => x, Err(e) => f(e) }
+    }
 
     // the value, or an abort: for a type bound to the system allocator
     // (`mem.alloc.failure`)
     pub fn or_abort(self) -> (x: T)
-        gives(@(self === Ok(x)))
+        gives(@(self === Result<T, E>::Ok(x)))
     { .. }
+
+    // -- Transforming a payload ------------------------------------------------
+
+    pub fn map<U: ?Discard>(self, f: |T| -> U) -> (r: Result<U, E>)
+        gives(@(match self { Ok(_) => match r { Ok(_) => true, Err(_) => false }, Err(e) => r === Result<U, E>::Err(e) }))
+    {
+        match self { Ok(x) => Ok(f(x)), Err(e) => Err(e) }
+    }
+
+    pub fn map_err<F: ?Discard>(self, f: |E| -> F) -> (r: Result<T, F>)
+        gives(@(match self { Ok(x) => r === Result<T, F>::Ok(x), Err(_) => match r { Ok(_) => false, Err(_) => true } }))
+    {
+        match self { Ok(x) => Ok(x), Err(e) => Err(f(e)) }
+    }
+
+    pub fn map_or_else<U: ?Discard>(self, default: |E| -> U, f: |T| -> U) -> U {
+        match self { Ok(x) => f(x), Err(e) => default(e) }
+    }
+
+    pub fn inspect(self, f: |&T|) -> (r: Result<T, E>)
+        gives(@(r === self))
+    {
+        match &self { Ok(x) => f(&x), Err(_) => {} }
+        self
+    }
+
+    pub fn inspect_err(self, f: |&E|) -> (r: Result<T, E>)
+        gives(@(r === self))
+    {
+        match &self { Ok(_) => {}, Err(e) => f(&e) }
+        self
+    }
+
+    pub fn and_then<U: ?Discard>(self, f: |T| -> Result<U, E>) -> (r: Result<U, E>)
+        gives(@(match self { Ok(_) => true, Err(e) => r === Result<U, E>::Err(e) }))
+    {
+        match self { Ok(x) => f(x), Err(e) => Err(e) }
+    }
+
+    pub fn or_else<F: ?Discard>(self, f: |E| -> Result<T, F>) -> (r: Result<T, F>)
+        gives(@(match self { Ok(x) => r === Result<T, F>::Ok(x), Err(_) => true }))
+    {
+        match self { Ok(x) => Ok(x), Err(e) => f(e) }
+    }
+}
+
+// Methods that may drop a payload: those payload types are `Discard`.
+impl<T, E> Result<T, E> {
+    pub fn ok(self) -> (r: Option<T>)
+        gives(@(match self { Ok(x) => r === Option<T>::Some(x), Err(_) => r === Option<T>::None }))
+    {
+        match self { Ok(x) => Some(x), Err(_) => None }
+    }
+
+    pub fn err(self) -> (r: Option<E>)
+        gives(@(match self { Ok(_) => r === Option<E>::None, Err(e) => r === Option<E>::Some(e) }))
+    {
+        match self { Ok(_) => None, Err(e) => Some(e) }
+    }
+
+    pub fn unwrap_or(self, default: T) -> (x: T)
+        gives(@(match self { Ok(y) => x === y, Err(_) => x === default }))
+    {
+        match self { Ok(x) => x, Err(_) => default }
+    }
+
+    pub fn map_or<U>(self, default: U, f: |T| -> U) -> U {
+        match self { Ok(x) => f(x), Err(_) => default }
+    }
+
+    pub fn and<U>(self, other: Result<U, E>) -> (r: Result<U, E>)
+        gives(@(match self { Ok(_) => r === other, Err(e) => r === Result<U, E>::Err(e) }))
+    {
+        match self { Ok(_) => other, Err(e) => Err(e) }
+    }
+
+    pub fn or<F>(self, other: Result<T, F>) -> (r: Result<T, F>)
+        gives(@(match self { Ok(x) => r === Result<T, F>::Ok(x), Err(_) => r === other }))
+    {
+        match self { Ok(x) => Ok(x), Err(_) => other }
+    }
+}
+
+impl<T: ?Discard, E: ?Discard> Result<Result<T, E>, E> {
+    pub fn flatten(self) -> (r: Result<T, E>)
+        gives(@(match self { Ok(inner) => r === inner, Err(e) => r === Result<T, E>::Err(e) }))
+    {
+        match self { Ok(inner) => inner, Err(e) => Err(e) }
+    }
+}
+
+impl<T: ?Discard, E: ?Discard> Result<Option<T>, E> {
+    pub fn transpose(self) -> (r: Option<Result<T, E>>)
+        gives(@(match self {
+            Ok(Some(x)) => r === Option<Result<T, E>>::Some(Result<T, E>::Ok(x)),
+            Ok(None) => r === Option<Result<T, E>>::None,
+            Err(e) => r === Option<Result<T, E>>::Some(Result<T, E>::Err(e)),
+        }))
+    {
+        match self {
+            Ok(inner) => match inner { Some(x) => Some(Ok(x)), None => None },
+            Err(e) => Some(Err(e)),
+        }
+    }
+}
+
+// -- `?` (proposed, RFC 0002; `ops.try.standard`) ------------------------------
+
+// What `?` leaves with when a result is `Err(e)`: it owns `e`, under a type
+// of its own, so that an error is never taken for an absence.
+pub struct ResultResidual<E: ?Discard> {
+    pub error: E,
+}
+
+impl<T: ?Discard, E: ?Discard> Try for Result<T, E> {
+    type Output = T;
+    type Residual = ResultResidual<E>;
+
+    logic fn view(s: Snap<Self>) -> TryView<Snap<T>, Snap<ResultResidual<E>>> {
+        match s {
+            Ok(x) => TryView::Continue(x),
+            Err(e) => TryView::Break(ResultResidual { error: e }),
+        }
+    }
+
+    fn branch(self) -> Branch<T, ResultResidual<E>> {
+        match self {
+            Ok(x) => Branch::Continue(x),
+            Err(e) => Branch::Break(ResultResidual { error: e }),
+        }
+    }
+
+    fn from_output(x: T) -> Self { Ok(x) }
+
+    fn from_residual(r: ResultResidual<E>) -> Self {
+        let ResultResidual { error } = r;
+        Err(error)
+    }
+}
+
+impl<T: ?Discard, E: ?Discard> Result<T, E> {
+    // The mapping `view` makes, for clients that cannot unfold it
+    // (`ops.try.standard`).
+    pub logic fn try_view(s: Snap<Self>) -> @(Self::view(s) === match s {
+        Ok(x) => TryView::Continue(x),
+        Err(e) => TryView::Break(ResultResidual { error: e }),
+    }) { _ }
+}
+
+impl<T: Clone, E: Clone> Clone for Result<T, E> {
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self))
+    {
+        match &self { Ok(x) => Ok(x.clone()), Err(e) => Err(e.clone()) }
+    }
 }
 
 impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEq for Result<T, E> {
