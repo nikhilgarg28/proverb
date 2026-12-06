@@ -162,6 +162,11 @@ impl TestArtifacts<'_> {
         let linker = crate::build::dev_linker();
         let paths = std::env::var_os("PATH")?;
         let path = find_tool(&linker, &paths)?;
+        encode(&mut hash, &path.as_os_str().as_encoded_bytes());
+        encode(
+            &mut hash,
+            &std::env::current_dir().ok()?.as_os_str().as_encoded_bytes(),
+        );
         hash.update(hash_file(&path)?.as_bytes());
         let env: std::collections::BTreeMap<_, _> = std::env::vars_os().collect();
         for (key, value) in env {
@@ -391,13 +396,29 @@ fn tool_environment(cc: &OsStr) -> Vec<(OsString, OsString)> {
 }
 
 fn find_tool(name: &OsStr, paths: &OsStr) -> Option<PathBuf> {
+    let executable = |path: &Path| {
+        let Ok(meta) = path.metadata() else {
+            return false;
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            meta.is_file() && meta.permissions().mode() & 0o111 != 0
+        }
+        #[cfg(not(unix))]
+        {
+            meta.is_file()
+        }
+    };
     let path = Path::new(name);
     if path.components().count() > 1 || path.is_absolute() {
-        fs::canonicalize(path).ok()
+        executable(path)
+            .then(|| fs::canonicalize(path).ok())
+            .flatten()
     } else {
         std::env::split_paths(paths)
             .map(|dir| dir.join(path))
-            .find(|path| path.is_file())
+            .find(|path| executable(path))
             .and_then(|path| fs::canonicalize(path).ok())
     }
 }

@@ -715,6 +715,13 @@ def compiler_test_abort(compiler, linker, work):
 #[test] fn a_fails() { assert(false); }
 #[test] fn b_runs_after_failure() { assert(true); }
 """)
+    shadow = root / "shadow-bin"
+    installed = root / "bin"
+    shadow.mkdir()
+    installed.mkdir()
+    (shadow / "proverb-link").write_text("regular file without execute permission")
+    selected_linker = installed / "proverb-link"
+    selected_linker.symlink_to(Path(linker).resolve())
     modes = [
         ("auto", Path(linker).resolve(), False),
         ("auto", root / "missing-linker", True),
@@ -725,6 +732,9 @@ def compiler_test_abort(compiler, linker, work):
     for index, (mode, program, fallback) in enumerate(modes):
         # Vary the input so cache hits cannot hide an untested link route.
         env = dict(os.environ, PROVERB_LINK=str(program))
+        if index == 0:
+            env["PROVERB_LINK"] = "proverb-link"
+            env["PATH"] = os.pathsep.join((str(shadow), str(installed), os.environ["PATH"]))
         source.write_text(original.replace("assert(true);", f"assert({index}u32 == {index}u32);"))
 
         def run_tests(*selection):
@@ -759,6 +769,13 @@ def compiler_test_abort(compiler, linker, work):
             rebuilt = run_tests()
             assert rebuilt.returncode == 1, (rebuilt.stdout, rebuilt.stderr)
             assert "test-native-link" in rebuilt.stderr, rebuilt.stderr
+            selected_linker.unlink()
+            selected_linker.write_text("#!/bin/sh\necho replacement linker >&2\nexit 2\n")
+            selected_linker.chmod(0o700)
+            fallback_after_change = run_tests()
+            assert fallback_after_change.returncode == 1, fallback_after_change.stderr
+            assert "dev linker fallback: replacement linker" in fallback_after_change.stderr
+
 
 
 
