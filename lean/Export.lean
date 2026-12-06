@@ -266,6 +266,7 @@ def genericEnum (d : GenericEnumDecl) : String := jobj [
   ("bounds",jarr (d.bounds.map application)),("linear",jbool d.linear),("definition",enumDecl d.definition)]
 
 def traitDecl (d : TraitDecl) : String := jobj (
+  (if d.resource then [("resource",jbool true)] else []) ++
   (if d.logicalModels.isEmpty then [] else [("logical_models",strs d.logicalModels)]) ++
   (if d.logicalSelfSnapshot then [("logical_self_snapshot",jbool true)] else []) ++
   (d.logicalInterface.toList.map fun t => ("logical_interface", (Lean.toJson t).compress)) ++ [
