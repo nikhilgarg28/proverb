@@ -1,0 +1,16 @@
+{
+  "question": "Can a function make a root permission that it was not given?",
+  "spec": [
+    "perm.root"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn stop() -> ! needs(&Abort) { abort!() }\n\n// Abort is not a struct and no rule creates one.\nfn sneak() {\n    let a = Abort { };\n    stop() # (&a)\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Abort cannot be constructed"
+  }
+}

@@ -4,6 +4,48 @@
 - **Status:** open
 - **Rules:** `logic.match.refine`, `logic.version`, `logic.unreachable`, `fn.accessor.restore`, `ops.for.iter`, `gen.std.iter`, `ops.using`, `life.rules`, `mod.std.trusted`
 
+## Foundational RFC milestones
+
+The owner put these six milestones ahead of the existing library ranking.
+The ranking below remains the backlog for the original compiler work. A
+checkpoint reports the completed behavior, validation and remaining gaps.
+
+1. **Reconcile the contracts and scope designs.** Refresh #46 and combine
+   the live scope design from #35 and #58. Fix contract types before lookup
+   and require `Fungible`. Keep complete positional and sparse named `#`
+   passing and binding. A `()` entry remains present. A mutable tuple is
+   one borrow of an actual tuple place. Use the `using expr [as pattern]`
+   form and enter grouped scope operands in order. Record unsettled
+   boundaries and prepare boundary examples before design acceptance.
+2. **Build general permission contracts.** Validate `Resource` laws and
+   `Fungible` evidence, carry generic `Token` operations through Core, and
+   transfer permissions through contracts, fields and ordinary signatures.
+   Reuse applicable #86 code. Verify exact determination, explicit
+   arguments, lookup and borrowing in the independent checkers and source.
+3. **Build generic `using`.** Select `Scope`, `Lend` and `LendMut` by
+   declaration. Check both call-scoped authority borrows and the exact
+   pinned token at each exit. Verify a non-lifetime executable scope
+   before migrating the standard lending path.
+4. **Build lawful `Try` and local propagation.** Review RFC 0002 against
+   the #78 client. Use the checked scope cleanup path when `?` crosses
+   scopes. Check linear ownership and residual conversion on each exit.
+5. **Add roots and allocator integration.** Grant `Abort`, `Heap` and
+   `Globals` at the executable entry. Check the authority of ordinary
+   calls. Stage designated foreign entries separately and defer `Host`.
+   Use #100 as the allocator client and settle how it names `SYS`.
+6. **Finish arithmetic evidence and migrate the operators.** Refresh
+   F23, coordinate with #95, then check one executable assurance
+   operation in both profiles before migrating bare operations and casts.
+   Check that proved operations erase tests, asserted ones execute them,
+   and development builds use the planned generic dictionaries.
+
+Tasks 3 and 5 can proceed after the contract foundation in task 2. Task 4
+uses the cleanup path from task 3. The proof and migration audit for task 6
+can proceed before the operator switch. Follow the independent Lean model
+with Rust, source, litmus and executable checks. Use Cranelift while
+iterating and the full backend/profile matrix at publication for changes
+affecting Core, erasure or lowering. Keep the paused #98 work separate.
+
 ## Work and acceptance
 
 **Current priority.** Implement typed logical inputs and results for primitive `Token<R>` steps
@@ -1361,3 +1403,10 @@ field of the same integer type cannot supply the proof. The source
 fixture checks a borrowed generic record and two instantiations of the
 caller without a written range requirement. Abstract fields, opaque enum
 payloads and arbitrary values produced after entry still need evidence.
+
+### 2026-12-06, owner prioritizes the foundational RFCs
+
+The owner approved the six milestones above and asked for progress at each
+completion. The final corrections keep `()` as a real contract entry and
+allow an ordinary mutable borrow of a tuple place whose components satisfy
+the contract requirements. Variadic authority is deferred.

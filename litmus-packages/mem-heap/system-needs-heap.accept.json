@@ -1,0 +1,12 @@
+{
+  "question": "Does a container take its allocator at each call, with the system allocator's need taken from scope?",
+  "spec": [
+    "mem.alloc.heap"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::alloc::{System, SYS};\nuse std::vec::{Vec};\n\nfn main() -> u32 needs(Heap) {\n    let mut sys = System;                   // no size; inert without &Heap\n    let mut v: Vec<SYS, u8> = Vec::new();\n    match v.push(&mut sys, 7u8) {           // needs &System::Needs, which is &Heap\n        Ok(_) => {}\n        Err(_) => {}\n    }\n    v.clear();\n    v.deinit(&mut sys);\n    0u32\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}

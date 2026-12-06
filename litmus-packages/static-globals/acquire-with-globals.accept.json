@@ -1,0 +1,12 @@
+{
+  "question": "Is acquire accepted in a function that borrows Globals?",
+  "spec": [
+    "static.mut.globals"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::{cell_mut};\n\nstatic mut COUNT: u32 = 0;\n\nfn tick() needs(&Globals) {\n    match COUNT.acquire() {\n        Some(p) => {\n            *cell_mut(p) = 1;\n            COUNT.release(p);\n        }\n        None => {}\n    }\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}

@@ -290,3 +290,20 @@ remainder and the owner's clarification that logical `Int` has no fixed
 bit size. Replaced the pending edge-case note with the accepted behavior
 for the later contracts/core reconciliation. No implementation or change
 to RFC 0003's assurance policy is made here.
+
+
+### 2026-12-06, refreshed F23 candidate inventory
+
+At main `06b8361a`, the tracked decided source corpus contains 364
+examples. A lexer pass over their source identified 93 candidate files
+across arithmetic, conversions, assertion and abort, allocation,
+acquisition and entry. Thirteen source examples have parser errors,
+including deliberately rejected syntax, and need separate classification.
+The tracked Core corpus contains 1,024 JSON cases, 482 accepted and 542
+rejected. Generated files outside that tracked set are excluded.
+
+The pass also counts tokens in logical expressions and declaration syntax.
+A candidate can retain its verdict as written, need an explicit proof or
+authority, or already fail for a different reason. Before switching
+operators, rerun against the checked proof and authority path, classify
+these outcomes and preserve the reason of each unrelated rejection.

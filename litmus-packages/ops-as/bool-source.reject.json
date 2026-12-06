@@ -1,0 +1,16 @@
+{
+  "question": "Does as convert a bool to an integer?",
+  "spec": [
+    "ops.as.value"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn bit(b: bool) -> u8 {\n    b as u8\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`as` converts between integer types"
+  }
+}

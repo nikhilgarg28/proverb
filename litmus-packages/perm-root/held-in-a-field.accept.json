@@ -1,0 +1,12 @@
+{
+  "question": "May a root permission be moved into a field?",
+  "spec": [
+    "perm.root"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct CanStop { authority: Abort, id: u32 }\nfn wrap() -> CanStop needs(a: Abort) { CanStop { authority: a, id: 0u32 } }\nfn main() -> u32 needs(Abort) { let stopped = wrap(); stopped.id }\n"
+  }
+}

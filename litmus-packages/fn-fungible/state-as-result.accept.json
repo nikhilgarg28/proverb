@@ -1,0 +1,12 @@
+{
+  "question": "May a permission that is not `Fungible` be an ordinary result, with a proposition about its state in `gives`?",
+  "spec": [
+    "fn.contract.fungible"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::perm::{Loc, Resource, Token};\n\n#[derive(Logical)]\nstruct Credits { n: Nat }\n\nimpl Resource for Credits { .. }\n\n#[derive(Logical)]\nstruct Budget(pool: Loc<Credits>) {\n    left: Nat,\n    tok: Token<Credits>(pool, Credits { n: left }),\n}\n\n// Budget is not Fungible, so it is a result and the caller binds it.\nlogic fn grant(pool: Loc<Credits>, k: Nat) -> (b: Budget(pool))\n    gives(@(b.left === k))\n{ .. }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}
