@@ -4,10 +4,12 @@
 use super::environment::{Environment, Scope};
 use super::substitute::{Substitution, abstract_indices, index_variables};
 use super::{calls, declarations, matching, termination};
+use crate::intern::FxMap;
 use crate::syntax::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Result<T> = std::result::Result<T, String>;
+const CHECKED_NAME_PREFIX: &str = "$checked generic ";
 #[derive(Clone)]
 pub(crate) struct Prepared {
     pub program: Program,
@@ -23,18 +25,23 @@ pub(crate) struct Prepared {
 struct Builder<'p> {
     env: Environment<'p>,
     out: Prepared,
-    names: BTreeSet<String>,
+    reserved: &'p BTreeSet<usize>,
     serial: usize,
     shapes: Vec<(Ty, String)>,
     projections: Vec<(Ty, String)>,
+    /// A private unit sees ordinary callees through their declarations.
+    ordinary: Option<&'p FxMap<&'p str, &'p FnDecl>>,
+    imported: BTreeSet<&'p str>,
+    /// Every builder lowers bodies in exactly one evidence context.
+    instances: FxMap<CallTarget, String>,
 }
 impl Builder<'_> {
     fn fresh(&mut self) -> String {
         loop {
-            let n = format!("$checked generic {}", self.serial);
+            let serial = self.serial;
             self.serial += 1;
-            if self.names.insert(n.clone()) {
-                return n;
+            if !self.reserved.contains(&serial) {
+                return format!("{CHECKED_NAME_PREFIX}{serial}");
             }
         }
     }
@@ -222,7 +229,7 @@ impl Builder<'_> {
         })
     }
     fn signature(&mut self, scope: &Scope, rename: &Substitution, f: &FnDecl) -> Result<FnDecl> {
-        let mut f = f.clone();
+        let mut f = Substitution::default().signature(f);
         for p in f.params.iter_mut().chain(&mut f.needs) {
             p.ty = self.ty(scope, rename, &p.ty)?;
         }
@@ -232,31 +239,42 @@ impl Builder<'_> {
         f.ret = self.ty(scope, rename, &f.ret)?;
         Ok(f)
     }
+
+    fn import_ordinary(&mut self, scope: &Scope, rename: &Substitution, name: &str) -> Result<()> {
+        let Some(declaration) = self
+            .ordinary
+            .and_then(|ordinary| ordinary.get(name))
+            .copied()
+        else {
+            return Ok(());
+        };
+        if self.imported.insert(&declaration.name) {
+            let mut header = self.signature(scope, rename, declaration)?;
+            // The ordinary unit checks publication and the exported definition.
+            if matches!(header.linkage, Linkage::Export(_)) {
+                header.linkage = Linkage::C;
+            }
+            self.out.program.fns.push(header);
+        }
+        Ok(())
+    }
     fn call(
         &mut self,
         scope: &Scope,
         rename: &Substitution,
         target: &CallTarget,
     ) -> Result<String> {
+        if let Some(name) = self.instances.get(target) {
+            return Ok(name.clone());
+        }
         let resolved = calls::resolve(&mut self.env, scope, target)?;
         if resolved.logical {
             return Err("logical functions have no runtime entry".into());
         }
         let mut f = self.signature(scope, rename, &resolved.signature)?;
-        f.body = None;
         // Repeated addresses in the same evidence context have one identity;
         // distinct ordinary instances retain distinct identities.
         let identity = rename.target(target);
-        if let Some((name, _, _)) = self.out.calls.iter().find(|(name, t, _)| {
-            *t == identity
-                && self.out.program.fn_(name).is_some_and(|old| {
-                    let mut f = f.clone();
-                    f.name = name.clone();
-                    *old == f
-                })
-        }) {
-            return Ok(name.clone());
-        }
         let name = self.fresh();
         f.name = name.clone();
         let original = match &resolved.origin {
@@ -271,11 +289,16 @@ impl Builder<'_> {
         self.preserve_scope_role(&original, &name);
         self.out.program.fns.push(f);
         self.out.calls.push((name.clone(), identity, resolved));
+        self.instances.insert(target.clone(), name.clone());
         Ok(name)
     }
     fn operand(&mut self, scope: &Scope, rename: &Substitution, o: &Operand) -> Result<Operand> {
         Ok(match o {
             Operand::FnInstance(t) => Operand::FnAddr(self.call(scope, rename, t)?),
+            Operand::FnAddr(name) => {
+                self.import_ordinary(scope, rename, name)?;
+                o.clone()
+            }
             _ => o.clone(),
         })
     }
@@ -328,12 +351,15 @@ impl Builder<'_> {
                 self.operand(scope, rename, a)?,
                 self.operand(scope, rename, b)?,
             ),
-            RVal::Call(n, args, ls, gs) => RVal::Call(
-                n.clone(),
-                self.args(scope, rename, args)?,
-                ls.clone(),
-                gs.clone(),
-            ),
+            RVal::Call(n, args, ls, gs) => {
+                self.import_ordinary(scope, rename, n)?;
+                RVal::Call(
+                    n.clone(),
+                    self.args(scope, rename, args)?,
+                    ls.clone(),
+                    gs.clone(),
+                )
+            }
             RVal::CallPtr(o, args) => RVal::CallPtr(
                 self.operand(scope, rename, o)?,
                 self.args(scope, rename, args)?,
@@ -405,13 +431,20 @@ impl Builder<'_> {
             Stmt::Store(n, o, k) => {
                 Stmt::Store(n.clone(), self.operand(scope, rename, o)?, k.clone())
             }
-            Stmt::HoldCall(x, n, args, ls, gs) => Stmt::HoldCall(
-                x.clone(),
-                n.clone(),
-                self.args(scope, rename, args)?,
-                ls.clone(),
-                gs.clone(),
-            ),
+            Stmt::Step(name, ..) => {
+                self.import_ordinary(scope, rename, name)?;
+                s.clone()
+            }
+            Stmt::HoldCall(x, n, args, ls, gs) => {
+                self.import_ordinary(scope, rename, n)?;
+                Stmt::HoldCall(
+                    x.clone(),
+                    n.clone(),
+                    self.args(scope, rename, args)?,
+                    ls.clone(),
+                    gs.clone(),
+                )
+            }
             Stmt::HoldCallInstance(name, target, args, needs, gives) => Stmt::HoldCall(
                 name.clone(),
                 self.call(scope, rename, target)?,
@@ -419,6 +452,19 @@ impl Builder<'_> {
                 needs.clone(),
                 gives.clone(),
             ),
+            Stmt::Enter(_, enter, _, _) => {
+                self.import_ordinary(scope, rename, enter)?;
+                if let Some((_, exit)) = self
+                    .env
+                    .program
+                    .scopes
+                    .iter()
+                    .find(|(start, _)| start == enter)
+                {
+                    self.import_ordinary(scope, rename, exit)?;
+                }
+                s.clone()
+            }
             Stmt::EnterInstance(value, enter, exit, place, binds) => {
                 calls::check_scope_pair(self.env.program, enter, exit)?;
                 let begin = self.call(scope, rename, enter)?;
@@ -452,19 +498,6 @@ impl Builder<'_> {
             self.out
                 .abstract_types
                 .push(TypeParameter { name, ..p.clone() });
-        }
-        // All signatures used by this body are interpreted in its declared
-        // evidence context. Other bodies get their own independent unit.
-        for declared in &self.env.program.fns {
-            let mut header = self.signature(&scope, &rename, declared)?;
-            header.body = None;
-            // The ordinary unit checks the exported definition and its body.
-            // This private callee header retains foreign signature rules but
-            // is not a second request to publish a bodyless export.
-            if matches!(header.linkage, Linkage::Export(_)) {
-                header.linkage = Linkage::C;
-            }
-            self.out.program.fns.push(header);
         }
         let mut f = self.signature(&scope, &rename, &m.definition)?;
         f.name = self.fresh();
@@ -506,33 +539,36 @@ pub(crate) fn prepare(program: &Program) -> Result<Vec<Prepared>> {
     termination::check(program)?;
     super::instantiation::check(program)?;
     declarations::check(program)?;
-    let mut names = BTreeSet::new();
-    fn strings(v: serde_json::Value, names: &mut BTreeSet<String>) {
-        match v {
-            serde_json::Value::String(s) => {
-                names.insert(s);
-            }
-            serde_json::Value::Array(xs) => {
-                for v in xs {
-                    strings(v, names);
-                }
-            }
-            serde_json::Value::Object(xs) => {
-                for (n, v) in xs {
-                    names.insert(n);
-                    strings(v, names);
-                }
-            }
-            _ => {}
-        }
+    // Generated names use only unescaped ASCII. Reserve occurrences of that
+    // spelling anywhere in the serialized input without building a JSON tree
+    // or retaining unrelated identifiers.
+    let serialized = serde_json::to_vec(program).map_err(|e| e.to_string())?;
+    let reserved = serialized
+        .split(|byte| *byte == b'"')
+        .filter_map(|part| {
+            let suffix = part.strip_prefix(CHECKED_NAME_PREFIX.as_bytes())?;
+            std::str::from_utf8(suffix).ok()?.parse().ok()
+        })
+        .collect();
+    drop(serialized);
+    let mut ordinary = FxMap::default();
+    for declaration in &program.fns {
+        ordinary
+            .entry(declaration.name.as_str())
+            .or_insert(declaration);
     }
-    strings(
-        serde_json::to_value(program).map_err(|e| e.to_string())?,
-        &mut names,
-    );
-    let mut prepared = program.clone();
-    prepared.generics = GenericDeclarations::default();
-    prepared.fns.clear();
+    let prepared = Program {
+        logical_definitions: program.logical_definitions.clone(),
+        generics: GenericDeclarations::default(),
+        target: program.target,
+        type_exports: program.type_exports.clone(),
+        structs: program.structs.clone(),
+        enums: program.enums.clone(),
+        perms: program.perms.clone(),
+        fns: vec![],
+        scopes: program.scopes.clone(),
+        statics: program.statics.clone(),
+    };
     let mut base = Builder {
         env: Environment::new(program),
         out: Prepared {
@@ -543,10 +579,13 @@ pub(crate) fn prepare(program: &Program) -> Result<Vec<Prepared>> {
             calls: vec![],
             bodies: vec![],
         },
-        names,
+        reserved: &reserved,
         serial: 0,
         shapes: vec![],
         projections: vec![],
+        ordinary: None,
+        imported: BTreeSet::new(),
+        instances: FxMap::default(),
     };
     let scope = Scope::default();
     let rename = Substitution::default();
@@ -568,18 +607,21 @@ pub(crate) fn prepare(program: &Program) -> Result<Vec<Prepared>> {
     }
     // Each abstract body starts with the same closed declarations and shape
     // identities. Its abstract parameters and call evidence stay private.
-    let new_builder = || Builder {
+    let new_builder = |ordinary| Builder {
         env: Environment::new(program),
         out: base.out.clone(),
-        names: base.names.clone(),
+        reserved: base.reserved,
         serial: base.serial,
         shapes: base.shapes.clone(),
         projections: base.projections.clone(),
+        ordinary,
+        imported: BTreeSet::new(),
+        instances: FxMap::default(),
     };
-    let mut b = new_builder();
-    for (index, f) in program.fns.iter().enumerate() {
-        let mut f = b.signature(&scope, &rename, f)?;
-        f.body = f
+    let mut b = new_builder(None);
+    for (index, definition) in program.fns.iter().enumerate() {
+        let mut f = b.signature(&scope, &rename, definition)?;
+        f.body = definition
             .body
             .as_ref()
             .map(|s| b.statement(&scope, &rename, s))
@@ -593,7 +635,7 @@ pub(crate) fn prepare(program: &Program) -> Result<Vec<Prepared>> {
     let mut units = vec![b.out];
     let mut body = |parent: &Scope, m: &GenericFnDecl, original: &str, source| -> Result<()> {
         if m.definition.body.is_some() {
-            let mut b = new_builder();
+            let mut b = new_builder(Some(&ordinary));
             b.body(parent, m, original)?;
             b.out.bodies.push((source, b.out.program.fns.len() - 1));
             units.push(b.out);
@@ -631,4 +673,49 @@ pub(crate) fn prepare(program: &Program) -> Result<Vec<Prepared>> {
         }
     }
     Ok(units)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_template_prepares_each_used_signature_once() {
+        let function = |name: &str, body| {
+            json!({
+                "name": name, "params": [], "lparams": [], "needs": [], "needs_p": [],
+                "ret": "Unit", "gives": [], "gives_p": [], "body": body
+            })
+        };
+        let ret = json!({"Ret": ["Unit", []]});
+        let ordinary = json!({"Call": ["used", [], [], []]});
+        let instance = json!({"Instance": [{"Function": ["callee", [], []]}, [], [], []]});
+        let statements = |first, second| {
+            json!({"Block": [
+                {"Var": ["a", "Unit"]}, {"Assign": [{"Loc": "a"}, first]},
+                {"Var": ["b", "Unit"]}, {"Assign": [{"Loc": "b"}, second]},
+                ret
+            ]})
+        };
+        let program = serde_json::from_value(json!({
+            "structs": [], "enums": [], "perms": [],
+            "fns": [function("used", ret.clone()), function("$checked generic 0", ret.clone())],
+            "generics": {"functions": [
+                {"definition": function("callee", statements(ordinary.clone(), ordinary))},
+                {"definition": function("caller", statements(instance.clone(), instance))}
+            ]}
+        }))
+        .unwrap();
+        crate::check_program(&program).unwrap();
+        let units = prepare(&program).unwrap();
+        let callee = &units[1];
+        assert_eq!(callee.program.fns.len(), 2);
+        assert_eq!(callee.program.fns[0].name, "used");
+        assert!(callee.program.fns[0].body.is_none());
+        assert_ne!(callee.program.fns[1].name, "$checked generic 0");
+        let caller = &units[2];
+        assert_eq!(caller.program.fns.len(), 2);
+        assert_eq!(caller.calls.len(), 1);
+    }
 }

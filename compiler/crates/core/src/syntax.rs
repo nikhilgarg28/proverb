@@ -24,7 +24,7 @@ pub enum CaseAccess {
 }
 
 /// A logical term.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Term {
     Var(String),
     Nat(u64),
@@ -37,7 +37,7 @@ pub enum Term {
     App(Box<Term>, Box<Term>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Ty {
     /// Bound ordinary parameter; never a forgeable empty struct.
     Param(String),
@@ -506,7 +506,7 @@ fn default_discard() -> bool {
     true
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TraitApplication {
     pub name: String,
     pub receiver: Ty,
@@ -516,7 +516,7 @@ pub struct TraitApplication {
     pub indices: Vec<Term>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CallTarget {
     Function(String, Vec<Ty>, Vec<Term>),
     Member(Box<TraitApplication>, String, Vec<Ty>, Vec<Term>),

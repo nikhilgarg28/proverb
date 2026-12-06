@@ -3211,54 +3211,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .world
             .organized_modules
             .contains_key(&resolved.world.file(self.file).module);
-        let mut missing_trait = None;
+        let receiver_matches = |implementation: &crate::items::ImplSig| {
+            receiver.is_none_or(|r| {
+                crate::coherence::receiver_may_match(sigs, &self.tys, implementation.self_ty, r)
+            })
+        };
+        let trait_hidden =
+            |trait_id| {
+                organized
+                    && !resolved.trait_in_scope(self.file, at.span(), trait_id)
+                    && !self.f.bounds.iter().any(|bound| {
+                        bound.interface == trait_id && receiver == Some(bound.receiver)
+                    })
+            };
         let mut found = vec![];
-        for &iid in sigs.impls_of.get(&adt).into_iter().flatten() {
+        for &(iid, method) in sigs
+            .adt_methods
+            .get(&adt)
+            .and_then(|methods| methods.get(name))
+            .into_iter()
+            .flatten()
+        {
             let implementation = &sigs.impls[iid.0 as usize];
-            if receiver.is_some_and(|r| {
-                !crate::coherence::receiver_may_match(sigs, &self.tys, implementation.self_ty, r)
-            }) {
-                continue;
-            }
-            if organized
-                && let Some((Def::Item(trait_id), _)) = &implementation.interface
-                && !resolved.trait_in_scope(self.file, at.span(), *trait_id)
-                && !self
-                    .f
-                    .bounds
-                    .iter()
-                    .any(|bound| bound.interface == *trait_id && receiver == Some(bound.receiver))
-            {
-                if sigs.traits.get(trait_id).is_some_and(|tr| {
-                    tr.methods
-                        .iter()
-                        .any(|f| sigs.fns[f.0 as usize].name == name)
-                }) {
-                    missing_trait.get_or_insert(*trait_id);
-                }
+            if !receiver_matches(implementation) {
                 continue;
             }
             if let Some((Def::Item(trait_id), _)) = &implementation.interface
-                && implementation.interface_args.is_some()
-                && let Some(tr) = sigs.traits.get(trait_id)
+                && trait_hidden(*trait_id)
             {
-                // The public declaration supplies the signature on concrete
-                // calls too. This includes inherited default bodies.
-                found.extend(
-                    tr.methods
-                        .iter()
-                        .filter(|f| sigs.fns[f.0 as usize].name == name)
-                        .map(|f| (*f, Some(iid))),
-                );
-            } else {
-                found.extend(
-                    implementation
-                        .methods
-                        .iter()
-                        .filter(|f| sigs.fns[f.0 as usize].name == name)
-                        .map(|f| (*f, None)),
-                );
+                continue;
             }
+            found.push(method);
         }
         let a = &sigs.adts[&adt];
         if organized {
@@ -3282,6 +3265,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         match found.as_slice() {
             [] => {
+                // Recover the missing-import diagnostic even for an incomplete
+                // implementation whose public methods were unavailable to index.
+                let missing_trait = organized
+                    .then(|| {
+                        sigs.impls_of
+                            .get(&adt)
+                            .into_iter()
+                            .flatten()
+                            .find_map(|iid| {
+                                let implementation = &sigs.impls[iid.0 as usize];
+                                let Some((Def::Item(trait_id), _)) = &implementation.interface
+                                else {
+                                    return None;
+                                };
+                                (receiver_matches(implementation)
+                                    && trait_hidden(*trait_id)
+                                    && sigs.traits.get(trait_id).is_some_and(|tr| {
+                                        tr.methods
+                                            .iter()
+                                            .any(|f| sigs.fns[f.0 as usize].name == name)
+                                    }))
+                                .then_some(*trait_id)
+                            })
+                    })
+                    .flatten();
                 if let Some(id) = missing_trait {
                     let tr = resolved.world.item(id);
                     let d = Diagnostic::new(
