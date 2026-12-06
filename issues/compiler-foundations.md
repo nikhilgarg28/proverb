@@ -735,3 +735,14 @@ every valid path witness replays, and that a successful result on a
 readable input reads the selected capture at the returned address with
 the original key. This check runs in the reference model. Source selector
 lowering and a first-class projected reference in Core remain open.
+
+Both frontend type checkers now distinguish a result borrowed from a
+method's returned place from a field of its owned temporary. If
+`owned(&self) -> Packet`, returning `&p.owned().value` as a place rejects.
+Changing the method to yield `&Packet` allows its field to be forwarded by
+shared borrow. Forwarding an exclusive result requires a mutable place on
+each returning arm. Selected method modes are available during lightweight
+type checking as well as when the frontend retains the typed body. This
+checks result shape and mutability. Proving that a local or alias
+originates in a permitted caller root, and executing an ordinary accessor
+body through Core, remain separate obligations.

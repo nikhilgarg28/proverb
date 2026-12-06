@@ -323,6 +323,16 @@ fn name_binding_litmus_frontend_verdicts() {
 }
 
 #[test]
+fn accessor_result_modes_agree_without_body_retention() {
+    let source = include_str!("ui/accessor-result/app/main.prvb");
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let lightweight = check(&resolved, 1);
+    let detailed = check_with_locals(&resolved, 1);
+    assert_eq!(lightweight.render(&resolved), detailed.render(&resolved));
+}
+
+#[test]
 fn generic_call_requirements_are_checked_with_and_without_body_retention() {
     let source = include_str!("ui/generic-requirements/app/main.prvb");
     let resolved = resolve(PackageSource::from_example(source));

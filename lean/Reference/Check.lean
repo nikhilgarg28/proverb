@@ -43,6 +43,8 @@ structure BSt where
   vkinds : Array VKind := #[]
   locals : Std.HashMap Nat Local := {}
   exprs : Array (Nat × Ty) := #[]
+  /-- Selected call modes in an accessor body, used when it yields a place. -/
+  resultModes : Std.HashMap Nat Mode := {}
   /-- Literal and negation checks wait for all uses to fix inferred types. -/
   literals : Array (Nat × Ty × Nat × Bool) := #[]
   negations : Array (Nat × Ty) := #[]
@@ -346,6 +348,15 @@ def traitArguments (w : World) (sc : TyScope) (key : String) (qualifier : Nat)
   return some arguments
 
 
+def rememberCallMode (n : Nat) (mode : Mode) : B Unit := do
+  if (← read).sig.retMode != .val then
+    modify fun st => {st with resultModes := st.resultModes.insert n mode}
+
+partial def resultBase (f : SFile) (n : Nat) : Nat :=
+  if ["FieldExpr", "IndexExpr", "ParenExpr", "WithPerms"].contains (f.kind n) then
+    resultBase f (f.nodes n)[0]!
+  else n
+
 mutual
 
 /-- An expression against what it is expected to be. -/
@@ -354,6 +365,10 @@ partial def expr (n : Nat) (exp : Option Ty) : B Ty := do
   modify fun s => { s with result := false }
   let t ← exprInner n exp res
   let t ← resolvedType t
+  if res && (← read).sig.retMode != .val && t != .never && t != .error then
+    if ["PathExpr", "CallExpr", "MethodCall", "FieldExpr", "IndexExpr", "WithPerms", "Lit",
+        "StructExpr", "ArrayExpr", "RepeatExpr", "BinExpr", "PrefixExpr", "CastExpr"].contains ((← file).kind n) then
+      checkYieldedPlace n ((← read).sig.retMode == .mut)
   -- what is expected of an expression whose type is not known takes that
   if t == .unknown then
     if let some e := exp then let _ ← unify e .unknown
@@ -490,8 +505,12 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   | "MatchExpr" => matchExpr n exp res
   | "RefExpr" =>
     if res && (← read).sig.retMode != .val then
-      -- an accessor yields the place it borrows
-      exprR parts[0]! exp false
+      let place := parts[0]!
+      let t ← exprR place exp false
+      let mode := if f.has n "Mut" then Mode.mut else .shr
+      checkYieldedPlace place (mode == .mut && mode == (← read).sig.retMode)
+      if mode != (← read).sig.retMode then report "P0202" n
+      return t
     else
       -- a borrow is not a value (`values.second-class`)
       report "P0211" n
@@ -931,6 +950,28 @@ partial def placeRoot (n : Nat) : B (Option (Option Nat)) := do
     return some none
   | _ => return none
 
+/-- A single explicit result borrow yields a place. Its type and the
+origin of the place are separate obligations. -/
+partial def borrowableResult (n : Nat) : B Bool := do
+  let f ← file
+  match f.kind n with
+  | "PathExpr" => return true
+  | "MethodCall" | "CallExpr" =>
+    match (← get).resultModes[n]? with
+    | some mode => return mode != .val
+    | none => return (← placeRoot n).isSome
+  | "Lit" => return (f.child n "Str").any fun tok =>
+      (f.text tok).startsWith "\"" || (f.text tok).startsWith "r\""
+  | "PrefixExpr" => return f.has n "Star"
+  | _ => return false
+
+partial def checkYieldedPlace (place : Nat) (mutable : Bool) : B Unit := do
+  let base := resultBase (← file) place
+  if !(← borrowableResult base) then report "P0220" place
+  else if mutable then
+    if (← get).resultModes[base]? == some .shr then report "P0210" place
+    else changeable place place
+
 /-- A place changed: assigned, or borrowed by `&mut`. It is changed only
 through `mut` or `&mut` (`values.local`, `P0210`). -/
 partial def changeable (place : Nat) (at_ : Nat) : B Unit := do
@@ -1000,6 +1041,7 @@ partial def unknownArgs (n : Nat) : B Unit := do
 
 partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
     (application : Array Ty := #[]) : B Ty := do
+  rememberCallMode n s.retMode
   let vs ← callTypes n s
   for (v,t) in vs.toList.zip application.toList do let _ ← unify v t
   let ps := s.params.map fun p => (p.mode, p.ty.subst vs)
@@ -1262,6 +1304,7 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
   let f ← file
   let w := (← read).w
   let sig := w.fns[choice.1]!
+  rememberCallMode n sig.retMode
   let tok := (f.child n "Ident").getD n
   checkVisibility sig.vis sig.visFile tok
   if sig.receiver.isNone then
@@ -1319,6 +1362,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
       return .error
     let (i,bound) := candidates[0]!
     let sig := w.fns[i]!
+    rememberCallMode n sig.retMode
     checkVisibility sig.vis sig.visFile tok
     if sig.receiver.isNone then
       unknownArgs n

@@ -1,0 +1,23 @@
+struct Packet { value: u32 }
+
+fn shared(p: &Packet) -> &u32 { &p.value }
+fn exclusive(p: &mut Packet) -> &mut u32 { &mut p.value }
+fn wrong_mode(p: &mut Packet) -> &u32 { &mut p.value }
+fn shared_parent(p: &Packet) -> &mut u32 { &mut p.value }
+fn temporary() -> &u32 { &(1u32 + 2u32) }
+
+impl Packet {
+    fn owned(&self) -> Packet { Packet { value: self.value } }
+    fn view(&self) -> &Packet { &self }
+    fn edit(&mut self) -> &mut Packet { &mut self }
+}
+fn forwarded(p: &Packet) -> &u32 { &p.view().value }
+fn forwarded_mut(p: &mut Packet) -> &mut u32 { &mut p.edit().value }
+fn temporary_method(p: &Packet) -> &Packet { &p.owned() }
+fn temporary_field(p: &Packet) -> &u32 { &p.owned().value }
+fn shared_method(p: &Packet) -> &mut u32 { &mut p.view().value }
+fn implicit_temporary(p: &Packet) -> &u32 { p.owned().value }
+fn implicit_exclusive(p: &mut Packet) -> &mut u32 { p.edit().value }
+fn branch(p: &mut Packet, first: bool) -> &mut u32 {
+    if first { p.edit().value } else { p.view().value }
+}

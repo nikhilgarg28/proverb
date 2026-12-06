@@ -1550,26 +1550,42 @@ impl<'c, 'r> Fcx<'c, 'r> {
     // ---- places ----------------------------------------------------------
 
     /// The local a place expression is rooted in.
-    fn root(&self, mut e: Node<'r>) -> Option<(u32, &Local)> {
-        loop {
-            match e.kind() {
-                K::PathExpr => {
-                    let names = segments(e);
-                    if names.len() != 1 {
-                        return None;
-                    }
-                    let def = self.cx.reader.def(self.file, names[0].index())?;
-                    if let Def::Local(l) = def {
-                        return self.locals.get(&l.decl).map(|loc| (l.decl, loc));
-                    }
-                    return None;
-                }
-                K::FieldExpr | K::IndexExpr | K::ParenExpr | K::WithPerms => {
-                    e = first_expr(e)?;
-                }
-                _ => return None,
-            }
+    fn root(&self, e: Node<'r>) -> Option<(u32, &Local)> {
+        let base = Self::place_base(e);
+        if base.kind() != K::PathExpr {
+            return None;
         }
+        let names = segments(base);
+        let [name] = names.as_slice() else {
+            return None;
+        };
+        let Def::Local(local) = self.cx.reader.def(self.file, name.index())? else {
+            return None;
+        };
+        self.locals.get(&local.decl).map(|l| (local.decl, l))
+    }
+
+    fn place_base(mut base: Node<'r>) -> Node<'r> {
+        while matches!(
+            base.kind(),
+            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::WithPerms
+        ) && let Some(inner) = first_expr(base)
+        {
+            base = inner;
+        }
+        base
+    }
+
+    fn selected_mode(&self, base: Node<'r>) -> Option<Mode> {
+        if !matches!(base.kind(), K::CallExpr | K::MethodCall) {
+            return None;
+        }
+        let (_, selected, _) = self
+            .calls
+            .iter()
+            .rev()
+            .find(|(node, _, _)| *node == base.index())?;
+        Some(self.cx.sigs.fns[selected.0 as usize].ret_mode)
     }
 
     /// Whether an expression is a place (`values.place`). A call is one if
@@ -1632,22 +1648,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ));
             return;
         }
-        let mut base = place;
-        while matches!(
-            base.kind(),
-            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::WithPerms
-        ) && let Some(inner) = first_expr(base)
-        {
-            base = inner;
-        }
-        if matches!(base.kind(), K::MethodCall | K::CallExpr)
-            && let Some((_, selected, _)) = self
-                .calls
-                .iter()
-                .rev()
-                .find(|(node, _, _)| *node == base.index())
-            && self.cx.sigs.fns[selected.0 as usize].ret_mode == Mode::Shr
-        {
+        let base = Self::place_base(place);
+        if self.selected_mode(base) == Some(Mode::Shr) {
             self.report(Diagnostic::new(
                 codes::NOT_MUTABLE,
                 format!(
@@ -1708,8 +1710,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// An expression against what it is expected to be.
     fn check(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        let result = self.result;
         let t = self.check_inner(n, exp);
         let t = self.resolved_type(t);
+        if result
+            && self.f.ret_mode != Mode::Val
+            && matches!(
+                n.kind(),
+                K::PathExpr
+                    | K::CallExpr
+                    | K::MethodCall
+                    | K::FieldExpr
+                    | K::IndexExpr
+                    | K::WithPerms
+                    | K::Lit
+                    | K::StructExpr
+                    | K::ArrayExpr
+                    | K::RepeatExpr
+                    | K::BinExpr
+                    | K::PrefixExpr
+                    | K::CastExpr
+            )
+            && !matches!(self.kind(t), Kind::Error | Kind::Never)
+        {
+            self.check_yielded_place(n, self.f.ret_mode == Mode::Mut);
+        }
         if self.cx.locals {
             self.exprs.push((n.index(), t));
         }
@@ -1786,6 +1811,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    fn check_yielded_place(&mut self, place: Node<'r>, mutable: bool) {
+        // A projection of an owned call result still points into the temporary.
+        // Resolve the call before consulting the selected declaration's mode.
+        let base = Self::place_base(place);
+        if !self.is_place(base) || self.selected_mode(base) == Some(Mode::Val) {
+            self.report(
+                Diagnostic::new(
+                    codes::NOT_A_PLACE,
+                    "only a place can be borrowed",
+                    place.span(),
+                    "a value, not a place",
+                )
+                .note("an accessor yields a place: a parameter it borrows, a part of one, or what another accessor yields"),
+            );
+            return;
+        }
+        if mutable {
+            self.require_mutable(place, "borrowed by `&mut`");
+        }
+    }
+
     /// `&p` or `&mut p` as an accessor's result: the place it yields.
     fn returned_borrow(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let written = if n.child(K::Mut).is_some() {
@@ -1796,18 +1842,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(place) = first_expr(n) else {
             return self.unknown();
         };
-        if !self.is_place(place) {
-            self.report(
-                Diagnostic::new(
-                    codes::NOT_A_PLACE,
-                    "only a place can be borrowed",
-                    place.span(),
-                    "a value, not a place",
-                )
-                .note("an accessor yields a place: a parameter it borrows, a part of one, or what another accessor yields"),
-            );
-        }
         let t = self.check(place, exp);
+        self.check_yielded_place(place, written == Mode::Mut && written == self.f.ret_mode);
         let mode = self.f.ret_mode;
         if written != mode {
             let start = n.span().start;
@@ -1832,8 +1868,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if mode == Mode::Mut { "&mut " } else { "&" },
             );
             self.report(d);
-        } else if written == Mode::Mut {
-            self.require_mutable(place, "borrowed by `&mut`");
         }
         t
     }
@@ -3067,7 +3101,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
         }
-        if self.cx.locals || !f.generics.is_empty() {
+        if self.cx.locals || !f.generics.is_empty() || self.f.ret_mode != Mode::Val {
             self.calls.push((n.index(), fid, targs.clone()));
         }
         self.tys.subst(f.ret, &targs)
