@@ -366,3 +366,14 @@ entry. Release specializes and checks the step before erasing it.
 Source forwarding through an abstract type parameter is tested with
 `Alive`. This path does not yet carry typed pure step operands or
 instantiate a checked `Resource` witness for the primitive token rules.
+
+### 2026-12-06, Resource bounds on erased steps
+
+When a source resource step declares a `Resource` bound, elaboration
+retains the interface and its implementations in generic Core. The
+existing logical witness supplies the laws of the represented carrier.
+Core rejects an implementation with the witness removed, and checks
+both a call using a concrete carrier and an erased helper forwarding an
+abstract carrier bound. Source forwarding executes through C, Cranelift
+and LLVM in both build profiles. Primitive token operations still need
+typed logical inputs and results tied to the selected witness.
