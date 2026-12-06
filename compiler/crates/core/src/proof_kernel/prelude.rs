@@ -40,6 +40,9 @@ fn cu(n: &'static str, u: u32) -> T {
 fn app(f: T, a: T) -> T {
     T::App(Box::new(f), Box::new(a))
 }
+fn lam(n: &'static str, a: T, b: T) -> T {
+    T::Lam(n, Box::new(a), Box::new(b))
+}
 fn apps(f: T, args: impl IntoIterator<Item = T>) -> T {
     args.into_iter().fold(f, app)
 }
@@ -83,17 +86,16 @@ fn close(t: &T, ctx: &mut Vec<&'static str>) -> Term {
     }
 }
 
-/// The dependent witness family used when checking primitive resource rules.
-/// The field order is part of the checked Core representation.
-pub(crate) fn resource_interface() -> Term {
-    let lam = |name, domain, body| T::Lam(name, Box::new(domain), Box::new(body));
+type ResourceField = (&'static str, u32, u32, T);
+
+fn resource_fields() -> [ResourceField; 8] {
     let carrier = || v("R");
     let over_a = |body| pi("a", carrier(), body);
     let over_ab = |body| over_a(pi("b", carrier(), body));
     let join = |left, right| apps(v("join"), [left, right]);
     let valid = |value| app(v("valid"), value);
     let eq = |left, right| apps(cu("Eq", 1), [carrier(), left, right]);
-    let fields = [
+    [
         ("join", 1, 1, arrow(carrier(), arrow(carrier(), carrier()))),
         ("valid", 1, 1, arrow(carrier(), T::Sort(0))),
         ("empty", 1, 1, carrier()),
@@ -124,16 +126,58 @@ pub(crate) fn resource_interface() -> Term {
             over_ab(arrow(valid(join(v("a"), v("b"))), valid(v("a")))),
         ),
         ("valid_empty", 0, 0, valid(v("empty"))),
-    ];
-    let witness = fields
-        .into_iter()
+    ]
+}
+
+fn resource_witness_type(fields: &[ResourceField]) -> T {
+    fields
+        .iter()
         .rev()
         .fold(c("True"), |rest, (name, u, v, ty)| {
             apps(
-                T::C("PSigma", vec![u, v]),
-                [ty.clone(), lam(name, ty, rest)],
+                T::C("PSigma", vec![*u, *v]),
+                [ty.clone(), lam(name, ty.clone(), rest)],
             )
-        });
+        })
+}
+
+/// The dependent witness family used when checking primitive resource rules.
+/// The field order is part of the checked Core representation.
+pub(crate) fn resource_interface() -> Term {
+    let witness = resource_witness_type(&resource_fields());
+    close(&lam("R", T::Sort(1), witness), &mut Vec::new())
+}
+
+pub(crate) fn resource_validity() -> Term {
+    let fields = resource_fields();
+    let join_type = &fields[0].3;
+    let valid_type = &fields[1].3;
+    let join_tail = lam(
+        "join",
+        join_type.clone(),
+        resource_witness_type(&fields[1..]),
+    );
+    let join = apps(
+        T::C("PSigma.fst", vec![1, 1]),
+        [join_type.clone(), join_tail.clone(), v("witness")],
+    );
+    let rest = apps(
+        T::C("PSigma.snd", vec![1, 1]),
+        [join_type.clone(), join_tail, v("witness")],
+    );
+    let valid_tail = lam(
+        "valid",
+        valid_type.clone(),
+        resource_witness_type(&fields[2..]),
+    );
+    // The types of the law fields mention the witness's join operation.
+    let valid_tail = app(lam("join", join_type.clone(), valid_tail), join);
+    let valid = apps(
+        T::C("PSigma.fst", vec![1, 1]),
+        [valid_type.clone(), valid_tail, rest],
+    );
+    let result = lam("value", v("R"), app(valid, v("value")));
+    let witness = lam("witness", resource_witness_type(&fields), result);
     close(&lam("R", T::Sort(1), witness), &mut Vec::new())
 }
 pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {

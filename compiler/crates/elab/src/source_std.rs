@@ -174,11 +174,12 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                     if !selected.logical_traits.insert(id) {
                         continue;
                     }
-                    // Pure logical calls use the proof environment. A
-                    // resource-step instance also needs the trait in Core so
-                    // its ordinary generic bound is checked there.
+                    // Pure logical calls use the proof environment. Ordinary
+                    // and resource-step instances need the trait in Core to
+                    // check their generic bounds.
                     if !sigs.fns.iter().any(|f| {
-                        f.resource_step && f.bounds.iter().any(|bound| bound.interface == id)
+                        (!f.logic || f.resource_step)
+                            && f.bounds.iter().any(|bound| bound.interface == id)
                     }) {
                         continue;
                     }
