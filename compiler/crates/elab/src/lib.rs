@@ -1078,7 +1078,11 @@ fn run(
             continue;
         }
 
-        if let Some(span) = proverb_types::unsupported_supertrait(resolved, tr) {
+        if let Some(span) = proverb_types::unsupported_supertrait(
+            resolved,
+            tr,
+            source_std.logical_traits.contains(&id),
+        ) {
             diags.push((
                 tr.file,
                 codes::not_yet(
@@ -1250,9 +1254,9 @@ fn run(
             ));
             continue;
         };
-        // The pure resource interface and its law witnesses are checked in
-        // the logical environment. It has no runtime dispatch table.
-        if source_std.logical_traits.contains(tr) {
+        // Pure logical calls can use a witness from the logical environment.
+        // Resource-step bounds additionally need the implementation in Core.
+        if source_std.logical_traits.contains(tr) && !source_std.traits.contains(tr) {
             continue;
         }
         let Some(name) = names.items.get(tr) else {

@@ -171,8 +171,17 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
             }
             Dependency::Trait(id) => {
                 if w.is_std_item(id, "perm", "Resource") {
-                    selected.logical_traits.insert(id);
-                    continue;
+                    if !selected.logical_traits.insert(id) {
+                        continue;
+                    }
+                    // Pure logical calls use the proof environment. A
+                    // resource-step instance also needs the trait in Core so
+                    // its ordinary generic bound is checked there.
+                    if !sigs.fns.iter().any(|f| {
+                        f.resource_step && f.bounds.iter().any(|bound| bound.interface == id)
+                    }) {
+                        continue;
+                    }
                 }
                 if !selected.traits.insert(id) {
                     continue;

@@ -807,18 +807,19 @@ fn match_arms_track_ownership_of_outer_permissions() {
 
 #[test]
 fn erased_steps_retain_generic_arguments_through_elaboration() {
-    let source = r#"
+    let source = String::from(include_str!("resource-laws.prvb"))
+        + r#"
         use std::lifetime::{Alive, Lifetime};
-        logic fn transfer<T: Copy, k: Lifetime>(own: Alive(k)) -> Alive(k) { own }
-        logic fn forward<T: Copy, k: Lifetime>(own: Alive(k)) -> Alive(k) {
-            transfer<T, k>(own)
+        logic fn transfer<R: ?Discard + Resource, k: Lifetime>(own: Alive(k)) -> Alive(k) { own }
+        logic fn forward<R: ?Discard + Resource, k: Lifetime>(own: Alive(k)) -> Alive(k) {
+            transfer<R, k>(own)
         }
         fn run<k: Lifetime>() -> u32 needs(own: Alive(k)) gives(Alive(k)) {
-            let returned = forward<u32, k>(own);
+            let returned = forward<Piece, k>(own);
             42
         }
     "#;
-    let (lowered, diagnostics) = elaborate(source);
+    let (lowered, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     assert!(
         lowered
@@ -832,6 +833,19 @@ fn erased_steps_retain_generic_arguments_through_elaboration() {
             })
     );
     proverb_core::check_program(&lowered.program).unwrap();
+    let mut missing_evidence = lowered.program;
+    let implementation = missing_evidence
+        .generics
+        .impls
+        .iter_mut()
+        .find(|implementation| implementation.application.name.ends_with("::Resource"))
+        .expect("Resource implementation in Core");
+    assert!(implementation.logical_witness.take().is_some());
+    let error = proverb_core::check_program(&missing_evidence).unwrap_err();
+    assert!(
+        error.contains("missing the trait's logical witness"),
+        "{error}"
+    );
 }
 
 #[test]

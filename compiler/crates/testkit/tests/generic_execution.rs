@@ -98,14 +98,17 @@ fn owned_permission_transfers_execute_in_all_profiles() {
 #[test]
 fn source_permission_transfer_survives_erasure() {
     use proverb_core::{Arg, CallTarget, LArg, Operand, Place, RVal, Stmt, Term, Ty};
-    let source = r#"
+    let source = String::from(include_str!("../../elab/tests/resource-laws.prvb"))
+        + r#"
         use std::lifetime::{Alive, Lifetime};
         #[derive(!Discard)]
         struct Envelope<k: Lifetime> { data: u32, permission: Alive(k) }
 
-        logic fn pass<T, k: Lifetime>(permission: Alive(k)) -> Alive(k) { permission }
-        logic fn forward<T, k: Lifetime>(permission: Alive(k)) -> Alive(k) {
-            pass<T, k>(permission)
+        logic fn pass<R: ?Discard + Resource, k: Lifetime>(permission: Alive(k)) -> Alive(k) {
+            permission
+        }
+        logic fn forward<R: ?Discard + Resource, k: Lifetime>(permission: Alive(k)) -> Alive(k) {
+            pass<R, k>(permission)
         }
         fn pack<k: Lifetime>(data: u32, permission: Alive(k)) -> Envelope<k> {
             Envelope { data, permission }
@@ -115,7 +118,7 @@ fn source_permission_transfer_survives_erasure() {
             loop {
                 match data {
                     42 if data == 42u32 => {
-                        let carried = forward<u32, k>(permission);
+                        let carried = forward<Piece, k>(permission);
                         let envelope = pack(data, carried);
                         let Envelope { data: answer, permission: returned } = envelope;
                         return answer;
@@ -126,9 +129,8 @@ fn source_permission_transfer_survives_erasure() {
             }
             data
         }
-        fn main() -> u32 { 0 }
     "#;
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = proverb_types::check_with_locals(&resolved, 1);
     assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
