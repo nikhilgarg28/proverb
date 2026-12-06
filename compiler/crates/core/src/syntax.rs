@@ -417,6 +417,12 @@ pub struct TypedPostcondition {
     /// Call destinations whose new result models supply selected enum ranges.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub call_result_range_variants: Vec<(String, EnumRangePaths)>,
+    /// Selected integer paths in the final model of each whole mutable call argument.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_final_range_fields: Vec<(String, Vec<Vec<u32>>)>,
+    /// Selected paths for each variant in a final mutable argument model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_final_range_variants: Vec<(String, EnumRangePaths)>,
     /// Parameter entry models, mutable parameter finals, then the result model.
     /// An exclusive accessor also binds the final model of its yielded place.
     pub condition: crate::proof_kernel::Term,

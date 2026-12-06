@@ -139,7 +139,7 @@ impl Derivation<'_> {
         let final_count = outputs.len();
         outputs.push((destination, &callee.ret));
         let mut binders = Vec::with_capacity(outputs.len() + usize::from(guarantee.is_some()));
-        for (index, (place, ty)) in outputs.into_iter().enumerate() {
+        for (index, (place, ty)) in outputs.iter().copied().enumerate() {
             let domain = loops::shifts(&self.declarations.model(&self.models, ty)?, index)?;
             let origin = if index == final_count {
                 control::Origin::CallResult(place.to_owned())
@@ -151,40 +151,7 @@ impl Derivation<'_> {
                 guarantee = Some(app(shift(&predicate, 0)?, Term::Bound { index: 0 }));
             }
         }
-        // The returned value is the most recent model binder. Any mutable
-        // arguments have already received their separate, final model binders.
-        let fields = CallResultRanges::select(self.call_result_ranges.fields, destination);
-        let variants = CallResultRanges::select(self.call_result_ranges.variants, destination);
-        if fields.is_some() || variants.is_some() {
-            let program = self.declarations.program;
-            let models = self
-                .models
-                .iter()
-                .map(|(name, model)| Ok((name.clone(), loops::shifts(model, binders.len())?)))
-                .collect::<Result<Models>>()?;
-            let fields = fields.into_iter().flatten().map(|path| {
-                range_at_path(
-                    program,
-                    &models,
-                    destination_type,
-                    Term::Bound { index: 0 },
-                    path,
-                )
-            });
-            let variants = variants.into_iter().map(|positions| {
-                let p = program
-                    .ok_or("typed postcondition: a call result range needs a declaration")?;
-                enum_entry_range(
-                    p,
-                    &models,
-                    destination_type,
-                    Term::Bound { index: 0 },
-                    positions,
-                )
-            });
-            guarantee =
-                conjoin_ranges(guarantee.into_iter().map(Ok).chain(fields).chain(variants))?;
-        }
+        guarantee = self.call_output_facts(&outputs, guarantee)?;
         if let Some(fact) = guarantee {
             binders.push((control::Origin::CallGuarantee, fact));
         }
@@ -192,6 +159,61 @@ impl Derivation<'_> {
             requirement: required,
             binders,
         })
+    }
+
+    fn call_output_facts(
+        &self,
+        outputs: &[(&str, &Ty)],
+        mut guarantee: Option<Term>,
+    ) -> Result<Option<Term>> {
+        let ranges = self.call_ranges;
+        if ranges.result.is_empty() && ranges.finals.is_empty() {
+            return Ok(guarantee);
+        }
+
+        // The outputs are in mutable formal order, with the return value last.
+        // Every range is expressed under all output binders.
+        let count = outputs.len();
+        let mut selected = outputs
+            .iter()
+            .copied()
+            .enumerate()
+            .filter_map(|(i, (name, ty))| {
+                let paths = if i + 1 == count {
+                    ranges.result
+                } else {
+                    ranges.finals
+                };
+                let fields = CallOutputRanges::select(paths.fields, name);
+                let variants = CallOutputRanges::select(paths.variants, name);
+                (fields.is_some() || variants.is_some()).then_some((i, ty, fields, variants))
+            })
+            .peekable();
+        if selected.peek().is_none() {
+            return Ok(guarantee);
+        }
+
+        let program = self.declarations.program;
+        let models = self
+            .models
+            .iter()
+            .map(|(name, model)| Ok((name.clone(), loops::shifts(model, count)?)))
+            .collect::<Result<Models>>()?;
+        for (i, ty, fields, variants) in selected {
+            let index = u32::try_from(count - 1 - i).map_err(|_| "too many call outputs")?;
+            let fields = fields
+                .into_iter()
+                .flatten()
+                .map(|path| range_at_path(program, &models, ty, Term::Bound { index }, path));
+            let variants = variants.into_iter().map(|positions| {
+                let p = program
+                    .ok_or("typed postcondition: a call output range needs a declaration")?;
+                enum_entry_range(p, &models, ty, Term::Bound { index }, positions)
+            });
+            guarantee =
+                conjoin_ranges(guarantee.into_iter().map(Ok).chain(fields).chain(variants))?;
+        }
+        Ok(guarantee)
     }
 
     pub(super) fn begin_accessor(

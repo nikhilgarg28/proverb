@@ -2845,6 +2845,8 @@ fn postcondition(
                 .collect(),
             call_result_range_fields: vec![],
             call_result_range_variants: vec![],
+            call_final_range_fields: vec![],
+            call_final_range_variants: vec![],
             entry_range_variants: core
                 .params
                 .iter()
@@ -2900,7 +2902,7 @@ fn postcondition(
         .child(K::Block)
         .is_some_and(|block| any_descendant(block, &mut |node| node.kind() == K::SnapExpr))
     {
-        runtime::call_result_ranges(core, &cx.traits.model_program, &mut post);
+        runtime::call_ranges(core, &cx.traits.model_program, &mut post);
     }
     if let Some(range) = proverb_core::typed_postcondition::entry_range_premise(
         Some(program),

@@ -268,14 +268,15 @@ fn body_statements(function: &proverb_core::FnDecl) -> impl Iterator<Item = &pro
     })
 }
 
-/// Select concrete paths once, before specialization can change a result type's shape.
-pub(super) fn call_result_ranges(
+/// Select concrete paths before specialization can change an output type's shape.
+pub(super) fn call_ranges(
     function: &proverb_core::FnDecl,
     program: &proverb_core::Program,
     post: &mut proverb_core::TypedPostcondition,
 ) {
-    use proverb_core::{Place, RVal, Stmt, Ty, runtime_model};
+    use proverb_core::{Arg, Place, RVal, Stmt, Ty};
     let mut destinations = BTreeSet::new();
+    let mut finals = BTreeSet::new();
     let mut types = function
         .params
         .iter()
@@ -289,29 +290,58 @@ pub(super) fn call_result_ranges(
             ) => {
                 types.insert(name.as_str(), ty);
             }
-            Stmt::Assign(Place::Loc(name), RVal::Call(..) | RVal::Instance(..)) => {
+            Stmt::Assign(
+                Place::Loc(name),
+                RVal::Call(_, args, ..) | RVal::Instance(_, args, ..),
+            ) => {
                 destinations.insert(name.as_str());
+                finals.extend(args.iter().filter_map(|arg| match arg {
+                    Arg::Mut(Place::Loc(name)) => Some(name.as_str()),
+                    _ => None,
+                }));
             }
             _ => {}
         }
     }
-    post.call_result_range_fields.clear();
-    post.call_result_range_variants.clear();
-    for name in destinations {
+    select_call_ranges(
+        program,
+        &types,
+        destinations,
+        &mut post.call_result_range_fields,
+        &mut post.call_result_range_variants,
+    );
+    select_call_ranges(
+        program,
+        &types,
+        finals,
+        &mut post.call_final_range_fields,
+        &mut post.call_final_range_variants,
+    );
+}
+
+fn select_call_ranges(
+    program: &proverb_core::Program,
+    types: &HashMap<&str, &proverb_core::Ty>,
+    places: BTreeSet<&str>,
+    fields: &mut Vec<(String, Vec<Vec<u32>>)>,
+    variants: &mut Vec<(String, proverb_core::EnumRangePaths)>,
+) {
+    use proverb_core::{Ty, runtime_model};
+    fields.clear();
+    variants.clear();
+    for name in places {
         let Some(ty) = types.get(name) else { continue };
         match ty {
             Ty::Int(_) | Ty::SInt(_) | Ty::TargetInt(..) => {
-                post.call_result_range_fields
-                    .push((name.to_owned(), vec![vec![]]));
+                fields.push((name.to_owned(), vec![vec![]]));
             }
             Ty::Named(_) | Ty::Apply(..) => {
                 if let Some(positions) = runtime_model::enum_integer_fields(program, ty) {
-                    post.call_result_range_variants
-                        .push((name.to_owned(), positions));
+                    variants.push((name.to_owned(), positions));
                 } else {
                     let paths = runtime_model::record_integer_fields(program, ty);
                     if !paths.is_empty() {
-                        post.call_result_range_fields.push((name.to_owned(), paths));
+                        fields.push((name.to_owned(), paths));
                     }
                 }
             }
@@ -540,6 +570,8 @@ pub(super) fn canonicalize(
     expected.entry_range_variants = actual.entry_range_variants.clone();
     expected.call_result_range_fields = actual.call_result_range_fields.clone();
     expected.call_result_range_variants = actual.call_result_range_variants.clone();
+    expected.call_final_range_fields = actual.call_final_range_fields.clone();
+    expected.call_final_range_variants = actual.call_final_range_variants.clone();
     expected.proof_arguments =
         Some(
             actual

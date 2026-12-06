@@ -76,6 +76,8 @@ fn later_branches_compose_every_predecessor_without_losing_old_captures() {
         entry_range_variants: vec![],
         call_result_range_fields: vec![],
         call_result_range_variants: vec![],
+        call_final_range_fields: vec![],
+        call_final_range_variants: vec![],
         requirement: None,
         models: vec![],
         evidence: vec![],

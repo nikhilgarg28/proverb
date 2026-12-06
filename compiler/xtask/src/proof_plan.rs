@@ -68,6 +68,8 @@ pub(super) fn post(ty: &Ty, same: bool) -> TypedPostcondition {
         entry_range_variants: vec![],
         call_result_range_fields: vec![],
         call_result_range_variants: vec![],
+        call_final_range_fields: vec![],
+        call_final_range_variants: vec![],
         requirement: None,
         models: vec![],
         evidence: vec![],

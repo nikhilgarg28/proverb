@@ -409,43 +409,59 @@ private def variantRange (program : Program) (models : RuntimeModel.Models) (ty 
   let payload ← RuntimeModel.project [EnumModel.payloadType variants] (RuntimeModel.marker shape.origin).1 root 0
   EnumModel.selectProposition variants handlers payload
 
-structure CallResultRanges where
+structure CallOutputRanges where
   fields : List (String × List (List Nat)) := []
   variants : List (String × List (List EnumRangeField)) := []
   deriving BEq, Inhabited
 
+private def CallOutputRanges.isEmpty (ranges : CallOutputRanges) : Bool :=
+  ranges.fields.isEmpty && ranges.variants.isEmpty
+
+structure CallRanges where
+  result : CallOutputRanges := {}
+  finals : CallOutputRanges := {}
+  deriving BEq, Inhabited
+
 private structure BodyContract where
   finalNames : List String
-  resultRanges : CallResultRanges
+  ranges : CallRanges
 
-def callResultRanges (post : Proverb.TypedPostcondition) : Except String CallResultRanges := do
-  for names in [post.callResultRangeFields.map Prod.fst, post.callResultRangeVariants.map Prod.fst] do
+private def validateCallRanges (ranges : CallOutputRanges) : Except String CallOutputRanges := do
+  for names in [ranges.fields.map Prod.fst, ranges.variants.map Prod.fst] do
     unless names == names.mergeSort && names == names.eraseDups do
       throw "typed postcondition: call range destinations must be strictly increasing"
-  for (_,paths) in post.callResultRangeFields do
+  for (_,paths) in ranges.fields do
     unless !paths.isEmpty && paths == paths.mergeSort (fun a b => a == b || a.lex b) &&
         paths == paths.eraseDups do
       throw "typed postcondition: call range selection must be nonempty with strictly increasing paths"
-  return {fields := post.callResultRangeFields, variants := post.callResultRangeVariants}
+  return ranges
+
+def callRanges (post : Proverb.TypedPostcondition) : Except String CallRanges := do
+  let result ← validateCallRanges ⟨post.callResultRangeFields, post.callResultRangeVariants⟩
+  let finals ← validateCallRanges ⟨post.callFinalRangeFields, post.callFinalRangeVariants⟩
+  return {result,finals}
 
 private def bodyContract (f : FnDecl) (post : Proverb.TypedPostcondition) :
     Except String BodyContract := do
-  return {finalNames := (finalParameters f).map (·.name), resultRanges := ← callResultRanges post}
+  return {finalNames := (finalParameters f).map (·.name), ranges := ← callRanges post}
 
 def callFacts (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence)
-    (ranges : CallResultRanges) (callee : FnDecl) (destination : String)
-    (arguments : List LTerm) (outputCount : Nat) : Except String (Option LTerm) := do
+    (ranges : CallRanges) (callee : FnDecl) (arguments : List LTerm)
+    (outputs : List CallOutput) : Except String (Option LTerm) := do
+  let outputCount := outputs.length
   let guarantee ← callee.typedPostcondition.mapM fun post =>
     callGuarantee p context models evidence post arguments outputCount
-  let fieldPaths := ranges.fields.lookup destination
-  let variantPaths := ranges.variants.lookup destination
-  if fieldPaths.isNone && variantPaths.isNone then return guarantee
-  let resultModels := shiftModels outputCount models
-  let fields ← fieldPaths.getD [] |>.mapM fun path =>
-    rangeAtPath p resultModels callee.ret (.bound 0) path
-  let variant ← variantPaths.mapM fun positions =>
-    variantRange p resultModels callee.ret (.bound 0) positions
-  return conjoinRanges (guarantee.toList ++ fields ++ variant.toList)
+  if ranges.result.isEmpty && ranges.finals.isEmpty then return guarantee
+  let outputModels := shiftModels outputCount models
+  let facts ← outputs.zipIdx.flatMapM fun (output,i) => do
+    let selection := if i + 1 == outputCount then ranges.result else ranges.finals
+    let root := ProofKernel.Term.bound (outputCount - 1 - i)
+    let fields ← (selection.fields.lookup output.place).getD [] |>.mapM fun path =>
+      rangeAtPath p outputModels output.ty root path
+    let variant ← (selection.variants.lookup output.place).mapM fun positions =>
+      variantRange p outputModels output.ty root positions
+    return fields ++ variant.toList
+  return conjoinRanges (guarantee.toList ++ facts)
 
 def callRequirement (p : Program) (context : Generics.Scope) (models : Models)
     (evidence : Evidence) (callee : FnDecl) (arguments : List LTerm) :
@@ -549,7 +565,7 @@ private partial def body (holds : HoldModels) (contract : BodyContract) (p : Pro
     let next := outputs.foldl (fun ls out =>
       (out.place,some (ProofKernel.Term.bound 0))::(shiftLocals ls).filter (fun q => q.1 != out.place)) locals
     let bind (goal : LTerm) := outputs.foldr (fun out g => ProofKernel.Term.pi out.domain g) goal
-    let some fact ← callFacts p context models evidence contract.resultRanges callee x arguments n | do
+    let some fact ← callFacts p context models evidence contract.ranges callee arguments outputs | do
       return bind (← body (holds.lift n) contract p context (shiftModels n models) (shiftEvidence n evidence) types next
         (inputs.map (shift n)) (shift n post) rest)
     let goal ← body (holds.lift (n+1)) contract p context (shiftModels (n+1) models) (shiftEvidence (n+1) evidence)
@@ -981,7 +997,7 @@ private partial def planBody (contract : BodyContract) (control : Bool) (p : Pro
           domain := out.domain} : PlanBinder)
         let next := (outputs.zip binders).foldl (fun state (out,binder) =>
           (state.enter binder).assign out.place (some (.bound 0))) consumed
-        match ← callFacts p context s.models s.evidence contract.resultRanges callee x arguments outputs.length with
+        match ← callFacts p context s.models s.evidence contract.ranges callee arguments outputs with
         | none => pure (binders.foldr Plan.intro (← after next (shift outputs.length post)))
         | some domain =>
           let fact : PlanBinder := {origin := .callGuarantee path, domain}

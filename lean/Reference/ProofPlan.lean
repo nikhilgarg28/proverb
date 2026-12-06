@@ -224,7 +224,7 @@ private def proofArguments (j : Json) : Except String ProofArguments := do
   fields j ["models","evidence"]
   return {models := ← items ty j "models",evidence := ← items application j "evidence"}
 private def postcondition (j : Json) : Except String Proverb.TypedPostcondition := do
-  fields j ["models","evidence","condition","proof","proof_arguments","requirement","entry_range_parameters","entry_range_fields","entry_range_variants","call_result_range_fields","call_result_range_variants"]
+  fields j ["models","evidence","condition","proof","proof_arguments","requirement","entry_range_parameters","entry_range_fields","entry_range_variants","call_result_range_fields","call_result_range_variants","call_final_range_fields","call_final_range_variants"]
   return {
     models := ← items ty j "models"
     evidence := ← items application j "evidence"
@@ -236,6 +236,8 @@ private def postcondition (j : Json) : Except String Proverb.TypedPostcondition 
     entryRangeVariants := ← items fromJson? j "entry_range_variants"
     callResultRangeFields := ← items fromJson? j "call_result_range_fields"
     callResultRangeVariants := ← items fromJson? j "call_result_range_variants"
+    callFinalRangeFields := ← items fromJson? j "call_final_range_fields"
+    callFinalRangeVariants := ← items fromJson? j "call_final_range_variants"
     proofArguments := ← optional proofArguments (field j "proof_arguments")}
 private def intrinsic (j : Json) : Except String Intrinsic := do
   match ← j.getStr? with

@@ -1394,3 +1394,14 @@ record with signed and unsigned fields, 32-bit and 64-bit pointer widths,
 and rejection of tighter bounds that hold only on the input. Core
 rejects using a wider scalar or a sibling field to establish the requested
 range. Capture of opaque mutable finals and abstract payloads remains open.
+
+After an ordinary call, typed bodies can capture a whole mutable argument
+whose new value is opaque. Rust and Lean derive scalar, record-field and
+active enum ranges from the mutable formal types. The facts refer to
+the final models in formal order and coexist with the callee's written
+guarantees. Reversed local declaration order does not change which output
+receives each range. A narrower range proved before mutation, a wider
+mutable sibling's range and the returned value's range cannot stand in
+for evidence about the selected final. This covers post-call captures.
+Capturing an integer snapshot of a symbolic final directly inside a
+contract and projected mutable arguments remain separate work.

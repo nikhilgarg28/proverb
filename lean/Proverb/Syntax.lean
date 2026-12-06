@@ -857,6 +857,10 @@ structure TypedPostcondition where
   callResultRangeFields : List (String × List (List Nat)) := []
   /-- A call destination and the selected integer field paths for each returned variant. -/
   callResultRangeVariants : List (String × List (List EnumRangeField)) := []
+  /-- Selected integer paths in the final model of each whole mutable call argument. -/
+  callFinalRangeFields : List (String × List (List Nat)) := []
+  /-- Selected paths for each variant in a final mutable argument model. -/
+  callFinalRangeVariants : List (String × List (List EnumRangeField)) := []
   deriving Repr, Inhabited
 
 /-- A function. `needs` and `gives` list permissions; `needsP` and `givesP`

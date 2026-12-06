@@ -474,7 +474,42 @@ private def callFieldRangeTests : List Test :=
         accept := false, prog := {shape with fns := [recordMake,checked row rowModel field [0,0]]}}
     ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ [
+private def callFinalRangeTests : List Test :=
+  let byte := Ty.int 8
+  let wide := Ty.int 16
+  let natType := c "Nat"
+  let fill : FnDecl := {
+    name := "fill",ret := byte
+    params := [{name := "n",mode := .mut,ty := byte},{name := "w",mode := .mut,ty := wide}]
+    body := some (blk [
+      .drop (.loc "n"), .assign (.loc "n") (.use (.integer 8 false 42)),
+      .drop (.loc "w"), .assign (.loc "w") (.use (.integer 16 false 256)),
+      .ret (.integer 8 false 1) []])}
+  let (_,range) := RuntimeModel.integerSnapshot 8 false
+  let checked (finals results : List (String × List (List Nat))) : FnDecl := {
+    name := "checked",ret := byte
+    body := some (blk [
+      letv "wide" wide (.use (.integer 16 false 0)),
+      letv "byte" byte (.use (.integer 8 false 0)),
+      letv "result" byte (.call "fill" [.mut (.loc "byte"),.mut (.loc "wide")] [] []),
+      .ret (mv "byte") []])
+    typedPostcondition := some {
+      condition := .lam natType (.app range (.bound 0))
+      proof := .lam natType (.lam natType (.lam natType (.lam (.app range (.bound 2)) (.bound 0))))
+      callFinalRangeFields := finals
+      callResultRangeFields := results}}
+  [
+    {name := "typed ranges follow the mutable final in formal order", rule := "logic.capture",
+      accept := true, run := some (.returned "42"),
+      prog := {fns := [fill,checked [("byte",[[]])] [],
+        mainFn byte [letv "n" byte (.call "checked" [] [] []), .ret (mv "n") []]]}},
+    {name := "a wider mutable final cannot establish a byte final range", rule := "logic.capture",
+      accept := false, prog := {fns := [fill,checked [("wide",[[]])] []]}},
+    {name := "a call result cannot establish a mutable final range", rule := "logic.capture",
+      accept := false, prog := {fns := [fill,checked [] [("result",[[]])]]}}
+  ]
+
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

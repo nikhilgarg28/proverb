@@ -284,6 +284,8 @@ fn typed_certificates_require_the_typed_source_policy() {
         entry_range_variants: vec![],
         call_result_range_fields: vec![],
         call_result_range_variants: vec![],
+        call_final_range_fields: vec![],
+        call_final_range_variants: vec![],
         requirement: None,
         models: vec![],
         evidence: vec![],

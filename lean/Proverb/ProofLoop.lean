@@ -41,7 +41,7 @@ structure State where
   locals : List (String × Option Term)
   resultType : Ty
   finalNames : List String := []
-  callResultRanges : TypedPostcondition.CallResultRanges := {}
+  callRanges : TypedPostcondition.CallRanges := {}
   models : LogicalWitness.Models := []
   evidence : LogicalWitness.Evidence := []
   /-- Frozen function input captures, distinct from mutable current places. -/
@@ -404,7 +404,7 @@ def callTransition (p : Program) (context : Generics.Scope) (state : State) (dst
   for output in outputs do
     next := (next.shift 1).assign output.place (some (.bound 0))
   let guarantee ← TypedPostcondition.callFacts p context state.models state.evidence
-    state.callResultRanges callee dst arguments outputs.length
+    state.callRanges callee arguments outputs
   let requirement ← TypedPostcondition.callRequirement p context state.models state.evidence callee arguments
   if guarantee.isSome then next := next.shift 1
   return ⟨next,outputs,guarantee,requirement⟩
@@ -542,7 +542,7 @@ def obligation (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : Lis
   let state : State := {
     types := f.params.map fun p => (p.name,p.ty)
     locals := (f.params.map (·.name)).zip (inputs.map some)
-    callResultRanges := ← TypedPostcondition.callResultRanges post
+    callRanges := ← TypedPostcondition.callRanges post
     entryInputs := (f.params.map (·.name)).zip inputs
     resultType := f.ret,finalNames := (f.params.filter (·.mode == .mut)).map (·.name)
     models := shiftModels domains.length scope.models

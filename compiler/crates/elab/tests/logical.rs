@@ -169,6 +169,44 @@ fn opaque_call_result_ranges_use_the_selected_target_width() {
 }
 
 #[test]
+fn mutable_call_final_ranges_follow_the_current_places_in_formal_order() {
+    let source = include_str!("opaque-mutable-final-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let looped = r#"logic fn same(x: Snap<u8>) -> @(x === x) { _ }
+fn overwrite(value: &mut u8) { value = 255u8; }
+
+fn main() -> u32 {
+    let mut byte = 0u8;
+    loop {
+        overwrite(&mut byte);
+        let saved = snap!(byte);
+        prove(saved === saved) by same(saved);
+        break;
+    }
+    42
+}
+"#;
+    let (checked, diagnostics) = elaborate(looped);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    for invalid in ["byte <= 1", "word <= 255"] {
+        let source = source.replace(
+            "    prove(answer === 42);",
+            &format!("    prove({invalid});"),
+        );
+        let (_, diagnostics) = elaborate(&source);
+        assert!(
+            diagnostics.contains("P0312") && diagnostics.contains(invalid),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
 fn concrete_parameter_ranges_are_available_in_typed_bodies() {
     let source = include_str!("scalar-entry-snapshot.prvb");
     let resolved = resolve(PackageSource::from_example(source));
