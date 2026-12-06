@@ -175,6 +175,52 @@ impl Context<'_> {
         Some(value.substitute(&substitutions))
     }
 
+    pub(super) fn structural_components_use_declared_models(&self, receiver: &Receiver) -> bool {
+        fn visit(
+            cx: &Context<'_>,
+            receiver: &Receiver,
+            seen: &mut Vec<proverb_resolve::ItemId>,
+            component: bool,
+        ) -> bool {
+            if component && cx.traits.has_declared_model(receiver) {
+                return true;
+            }
+            let (id, arguments) = match receiver {
+                Receiver::Item(id) => (*id, &[][..]),
+                Receiver::Applied(id, arguments) => (*id, arguments.as_slice()),
+                _ => return false,
+            };
+            if seen.contains(&id) {
+                return false;
+            }
+            let Some(adt) = cx.checked.sigs.adts.get(&id) else {
+                return false;
+            };
+            seen.push(id);
+            let fields = adt
+                .fields
+                .iter()
+                .filter_map(|field| cx.field_receiver(receiver, &field.name));
+            let payloads = adt
+                .variants
+                .iter()
+                .enumerate()
+                .flat_map(|(variant, declaration)| {
+                    (0..declaration.payload.len())
+                        .filter_map(move |field| cx.payload_receiver(receiver, variant, field))
+                });
+            let modeled = arguments
+                .iter()
+                .cloned()
+                .chain(fields)
+                .chain(payloads)
+                .any(|child| visit(cx, &child, seen, true));
+            seen.pop();
+            modeled
+        }
+        self.traits.has_declared_models() && visit(self, receiver, &mut Vec::new(), false)
+    }
+
     pub(super) fn model_value_receiver(&self, expression: Node<'_>) -> Option<Receiver> {
         match expression.kind() {
             K::ParenExpr | K::ExprStmt => self.model_value_receiver(one(expression).ok()?),
@@ -345,8 +391,10 @@ impl Context<'_> {
             .find(|n| n.kind() == K::Ident)
             .ok_or_else(|| unsupported(expression, "this model field"))?;
         let snapshot = self.snapshot_value_receiver(base);
+        let runtime = self.declared_model_receiver(base);
         let receiver = snapshot
             .clone()
+            .or_else(|| runtime.clone())
             .or_else(|| self.model_value_receiver(base))
             .ok_or_else(|| unsupported(base, "this model field's source type"))?;
         let adt_id = match &receiver {
@@ -382,7 +430,11 @@ impl Context<'_> {
                 .help("use a public operation or prove a fact about the whole model"),
             ));
         }
-        let value = self.expr(base)?;
+        let value = if runtime.is_some() {
+            self.raw_capture_value(base)?
+        } else {
+            self.expr(base)?
+        };
         if snapshot.is_some() {
             return self
                 .traits

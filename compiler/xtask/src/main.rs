@@ -1208,6 +1208,8 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         fuzz.min(1000),
         "conditional-receiver-snapshot",
     );
+    let custom_model_captures =
+        diff_evidence(root, &exporter, fuzz.min(1000), "custom-model-capture");
     let evidence = diff_evidence(root, &exporter, fuzz.min(1000), "evidence");
     let members = diff_evidence(root, &exporter, fuzz.min(1000), "member-certificate");
     let comparisons = diff_evidence(root, &exporter, fuzz.min(1000), "comparison-certificate");
@@ -1272,6 +1274,7 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         && mutable_call_snapshots
         && generic_receiver_snapshots
         && conditional_receiver_snapshots
+        && custom_model_captures
         && comparisons
         && signed_models
         && aggregate_models

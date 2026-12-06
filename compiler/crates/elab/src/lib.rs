@@ -767,8 +767,10 @@ fn run(
         ));
     }
     // each function on its own, on whichever thread takes it
+    let custom_models = logic::ModelCaptureHeads::new(resolved, checked);
     let mut typed_contracts = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
-        emit_function(i).then(|| logic::typed_postcondition(resolved, checked, FnId(i as u32)))
+        emit_function(i)
+            .then(|| logic::typed_postcondition(resolved, checked, FnId(i as u32), &custom_models))
     });
     // Every call must satisfy a typed requirement. A caller proving its own
     // guarantee can also need the typed guarantee of a callee. Propagation is

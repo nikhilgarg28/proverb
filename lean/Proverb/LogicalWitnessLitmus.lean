@@ -423,7 +423,45 @@ private def conditionalReceiverSnapshotTests : List Test :=
     let (prog,accept) := generatedConditionalReceiverSnapshot seed
     {name,rule := "types.logical.snapshot",accept,prog,run := if accept then some (.returned "42") else none}
 
-def tests : List Test := genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ [
+private def customCapture (replace : Bool) (fields := ["lit","blink"]) (selected := 0) : Except String Program := do
+  let ty := Ty.named "Light"
+  let bool := c "Bool"
+  let shape : ModelOrigin := {name := "Light"}
+  let (tail,_) := RuntimeModel.marker shape
+  let types := fields.map fun _ => bool
+  let raw := RuntimeModel.productType types tail
+  let field ← RuntimeModel.project types tail (.bound 0) selected
+  let model : ProofKernel.Definition := {
+    name := "light_model",type := .pi raw bool,value := .lam raw field,opaqueBody := true}
+  let capture := app (c model.name)
+  let condition := [bool,capture (.bound 0),capture (.bound 2)].foldl app (.constant "Eq" [1])
+  let proof := [bool,capture (.bound 1)].foldl app (.constant "Eq.refl" [1])
+  let (ret,drop) := if replace then ("other","input") else ("input","other")
+  let preserve : FnDecl := {
+    name := "preserve",ret := ty,params := [⟨"input",.val,ty⟩,⟨"other",.val,ty⟩],
+    body := some (blk [.drop (.loc drop),.ret (mv ret) []]),
+    typedPostcondition := some {
+      condition := .lam raw (.lam raw (.lam raw condition)),
+      proof := .lam raw (.lam raw proof)}}
+  return {
+    structs := [{name := "Light",plain := true,fields := fields.map fun name => (name,.bool)}]
+    logicalDefinitions := [model]
+    fns := [main,preserve]}
+
+def generatedCustomCapture (seed : Nat) : Program × Bool :=
+  let width := seed % 5 + 2
+  let fields := (List.range width).map fun i => s!"bit{i}"
+  let replace := seed % 2 == 1
+  ((customCapture replace fields (seed / 5 % width)).toOption.getD {}, !replace)
+
+private def customCaptureTests : List Test :=
+  [("a custom model capture follows the returned value",false),
+   ("a custom model capture cannot reuse another value",true)].map fun (name,replace) =>
+    let prog := (customCapture replace).toOption.getD {}
+    {name,rule := "types.logical.model.replace",accept := !replace,prog,
+     run := if replace then none else some (.returned "42")}
+
+def tests : List Test := genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ customCaptureTests ++ [
   {name := "logical equivalence may relate distinct values",rule := "logic.eq.equiv",
     accept := true,prog := coarseRelation false,run := some (.returned "42")},
   {name := "logical equivalence cannot substitute for identity",rule := "logic.eq.equiv",

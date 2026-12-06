@@ -1599,3 +1599,13 @@ custom models automatically at capture sites remains open.
 The frontend coverage index now records one fewer unsupported declaration
 for each of the existing optional-equality and variant-order cases. Their
 library comparison implementations remain open.
+
+Concrete runtime capture now calls the selected standard `Model` witness
+over the actual value's snapshot. `ModelOf<T>` selects its logical `M`.
+Explicit and bare captures agree in entry requirements, result guarantees
+and mutable finals. `snap!` still exposes the original bounded fields, and
+direct field paths select the place before reading its model. A wrong return
+cannot reuse a different value's capture. Lean checks the emitted Core with
+ordinary logical application and no new trust rule. Structural composition
+with custom-modeled fields and abstract runtime Model captures still need
+implementation.

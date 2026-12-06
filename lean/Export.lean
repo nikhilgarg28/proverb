@@ -535,6 +535,8 @@ def main (args : List String) : IO UInt32 := do
       exportEntrySnapshots "call-variant-snapshot" n file TypedPostconditionLitmus.generatedCallVariantSnapshot
   | ["conditional-receiver-snapshot", n, file] =>
       exportEntrySnapshots "conditional-receiver-snapshot" n file LogicalWitnessLitmus.generatedConditionalReceiverSnapshot
+  | ["custom-model-capture", n, file] =>
+      exportEntrySnapshots "custom-model-capture" n file LogicalWitnessLitmus.generatedCustomCapture
   | ["generic-receiver-snapshot", n, file] =>
       exportEntrySnapshots "generic-receiver-snapshot" n file LogicalWitnessLitmus.generatedReceiverSnapshot
   | ["mutable-call-snapshot", n, file] =>

@@ -2,6 +2,32 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn captures_select_the_declared_model_and_keep_the_raw_snapshot() {
+    let source = include_str!("custom-model-capture.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replacen("    other;\n    input", "    input;\n    other", 1);
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let no_snapshot = source.replace("snap!(output).blink", "model!(output).blink");
+    let (_, diagnostics) = elaborate(&no_snapshot);
+    assert!(diagnostics.contains("P0300"), "{diagnostics}");
+
+    let composite = format!(
+        "{source}\nstruct Wrapped {{ inner: Light }}\n\
+         fn observe_wrapped(x: Wrapped) {{ prove(model!(x) === model!(x)); }}"
+    );
+    let (_, diagnostics) = elaborate(&composite);
+    assert!(
+        diagnostics.contains("a structural model with a custom component model"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn logical_equivalence_selects_the_standard_relation_without_using_identity() {
     let source = include_str!("logical-equivalence.prvb");
     let (checked, diagnostics) = elaborate(source);

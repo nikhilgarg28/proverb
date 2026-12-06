@@ -75,6 +75,9 @@ pub(super) struct Traits {
     model_names: crate::HashMap<ItemId, String>,
     pub interfaces: std::collections::HashMap<ItemId, Interface>,
     partial_equiv: Option<(ItemId, usize)>,
+    standard_model: Option<ItemId>,
+    model_declarations: Vec<(Receiver, usize)>,
+    model_implementations: Vec<usize>,
     pub implementations: Vec<Implementation>,
     pub tasks: BTreeMap<u32, Task>,
     proposition_tasks: crate::HashMap<ItemId, u32>,
@@ -736,6 +739,26 @@ impl Traits {
             model_names: names.items.clone(),
             interfaces: Default::default(),
             partial_equiv: None,
+            standard_model: None,
+            model_declarations: checked
+                .sigs
+                .impls
+                .iter()
+                .enumerate()
+                .filter_map(|(i, imp)| {
+                    let (Def::Item(id), _) = imp.interface.as_ref()? else {
+                        return None;
+                    };
+                    resolved
+                        .world
+                        .is_std_item(*id, "logical", "Model")
+                        .then(|| {
+                            Receiver::from_type(checked, imp.self_ty, &imp.generics)
+                                .map(|receiver| (receiver, i))
+                        })?
+                })
+                .collect(),
+            model_implementations: Vec::new(),
             implementations: vec![],
             tasks: Default::default(),
             proposition_tasks: Default::default(),
@@ -919,6 +942,8 @@ impl Traits {
                     .position(|m| m.name == "equiv")
             {
                 result.partial_equiv = Some((id, member));
+            } else if resolved.world.is_std_item(id, "logical", "Model") {
+                result.standard_model = Some(id);
             }
         }
 
@@ -1018,6 +1043,16 @@ impl Traits {
             let mut bounds = vec![];
             for bound in &imp.bounds {
                 if !result.interfaces.contains_key(&bound.interface) {
+                    if result.standard_model == Some(*tr) {
+                        diags.push((
+                            imp.file,
+                            *unsupported(
+                                resolved.world.file(imp.file).parsed.tree.node(imp.node),
+                                "this declared model's implementation bound",
+                            ),
+                        ));
+                        continue 'implementations;
+                    }
                     continue;
                 }
                 let Some(receiver) = Receiver::from_type(checked, bound.receiver, &imp.generics)
@@ -1200,6 +1235,11 @@ impl Traits {
                     name: format!("$source logical witness {i}"),
                 },
             );
+            if result.standard_model == Some(*tr) {
+                result
+                    .model_implementations
+                    .push(result.implementations.len());
+            }
             result.implementations.push(Implementation {
                 source: i,
                 trait_id: *tr,
@@ -1878,6 +1918,58 @@ impl Traits {
             projection(&members, *member, value)
         }))
     }
+    fn declared_model_implementation(&self, receiver: &Receiver) -> Option<&Implementation> {
+        self.model_implementations.iter().find_map(|&position| {
+            let implementation = &self.implementations[position];
+            implementation
+                .receiver
+                .matches(receiver, &implementation.parameters, &mut BTreeMap::new())
+                .then_some(implementation)
+        })
+    }
+
+    pub(super) fn has_declared_models(&self) -> bool {
+        !self.model_declarations.is_empty()
+    }
+
+    pub(super) fn has_declared_model(&self, receiver: &Receiver) -> bool {
+        self.declared_model_implementation(receiver).is_some()
+    }
+
+    pub(super) fn declared_model_member(
+        &self,
+        cx: &Context<'_>,
+        receiver: &Receiver,
+        member: &str,
+        at: Node<'_>,
+    ) -> Result<Option<Term>> {
+        let Some(implementation) = self.declared_model_implementation(receiver) else {
+            if self.model_declarations.iter().any(|(candidate, i)| {
+                candidate.matches(
+                    receiver,
+                    &cx.checked.sigs.impls[*i].generics,
+                    &mut BTreeMap::new(),
+                )
+            }) {
+                return Err(unsupported(
+                    at,
+                    "a declared model before its implementation is available",
+                ));
+            }
+            return Ok(None);
+        };
+        let interface = &self.interfaces[&implementation.trait_id];
+        let index = interface
+            .members
+            .iter()
+            .position(|m| m.name == member)
+            .ok_or_else(|| unsupported(at, "this member of the standard Model interface"))?;
+        let arguments = self.implementation_arguments(cx, implementation, receiver, at)?;
+        Ok(Some(
+            self.member_value(&implementation.members[index], &arguments),
+        ))
+    }
+
     pub(super) fn equivalence(
         &self,
         cx: &Context<'_>,
@@ -2212,21 +2304,36 @@ impl Traits {
             n: Node<'_>,
             names: &std::collections::HashMap<&str, u32>,
             out: &mut BTreeSet<u32>,
+            in_proof: bool,
         ) {
             if matches!(n.kind(), K::PathExpr | K::PathType | K::QualifiedExpr)
                 && let Ok(t) = cx.expr(n)
             {
                 refs(&t, names, out);
             }
+            let in_proof =
+                in_proof || matches!(n.kind(), K::ProofType | K::ProveExpr | K::RewriteStmt);
+            if in_proof
+                && let Some(receiver) = cx.declared_model_receiver(n)
+                && let Ok(Some(model)) = cx.traits.declared_model_member(cx, &receiver, "model", n)
+            {
+                refs(&model, names, out);
+            }
             for child in n.children().filter(|n| !n.is_token()) {
-                walk(cx, child, names, out);
+                walk(
+                    cx,
+                    child,
+                    names,
+                    out,
+                    in_proof && !matches!(n.kind(), K::FieldExpr | K::SnapExpr),
+                );
             }
         }
         if include_body {
-            walk(&mut cx, node, task_names, &mut deps);
+            walk(&mut cx, node, task_names, &mut deps, false);
         } else {
             for child in children(node).into_iter().filter(|n| n.kind() != K::Block) {
-                walk(&mut cx, child, task_names, &mut deps);
+                walk(&mut cx, child, task_names, &mut deps, false);
             }
         }
         deps

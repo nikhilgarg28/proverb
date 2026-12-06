@@ -486,6 +486,11 @@ impl Context<'_> {
         let Some(Def::Local(local)) = name else {
             return Err(unsupported(place, "a snapshot without a local place"));
         };
+        if self.model_values.contains_key(&local.decl)
+            || self.snapshot_values.contains_key(&local.decl)
+        {
+            return Ok(SnapshotSource::LogicalValue);
+        }
         let scope = self
             .scope()
             .ok_or_else(|| unsupported(place, "a snapshot outside a function"))?;
@@ -513,6 +518,10 @@ impl Context<'_> {
                 return Ok(SnapshotSource::LogicalValue);
             }
             Receiver::from_type(self.checked, param.ty, &scope.generics)
+        } else if scope.receiver.is_some_and(|(_, decl)| decl == local.decl) {
+            scope
+                .self_ty
+                .and_then(|ty| Receiver::from_type(self.checked, ty, &scope.generics))
         } else {
             self.runtime_receiver(place)
         };
@@ -523,9 +532,19 @@ impl Context<'_> {
     /// A contract model is symbolic. Collect the concrete integer bounds here
     /// before checking the proposition under their common evidence binder.
     pub(super) fn contract_snapshot_ranges(&mut self, node: Node<'_>, ranges: &mut Vec<Term>) {
-        if node.kind() == K::SnapExpr
-            && let Ok(place) = one(node)
+        let explicit_snapshot = node.kind() == K::SnapExpr;
+        let place = if explicit_snapshot {
+            one(node).ok()
+        } else if !self.traits.has_declared_models() {
+            None
+        } else if capture_form(self.resolved, self.file, node) == Some("model") {
+            model_argument(node).ok()
+        } else {
+            Some(node)
+        };
+        if let Some(place) = place
             && let Ok(SnapshotSource::Runtime(receiver)) = self.snapshot_source(place)
+            && (explicit_snapshot || self.traits.has_declared_model(&receiver))
             && let Some(ty) = self.traits.snapshot_receiver_type(&receiver)
         {
             let paths = match &ty {
@@ -537,7 +556,7 @@ impl Context<'_> {
             };
             let variants = runtime_model::enum_integer_fields(&self.traits.model_program, &ty);
             if (!paths.is_empty() || variants.is_some())
-                && let Ok(value) = self.expr(place)
+                && let Ok(value) = self.raw_capture_value(place)
             {
                 let program = &self.traits.model_program;
                 let models = Default::default();
@@ -568,24 +587,63 @@ impl Context<'_> {
         }
     }
 
+    pub(super) fn declared_model_receiver(&self, place: Node<'_>) -> Option<Receiver> {
+        if self.traits.has_declared_models()
+            && self.scope().is_some_and(|function| !function.logic)
+            && let Ok(SnapshotSource::Runtime(receiver)) = self.snapshot_source(place)
+        {
+            Some(receiver)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn apply_declared_model(&mut self, place: Node<'_>, raw: Term) -> Result<Term> {
+        if let Some(receiver) = self.declared_model_receiver(place) {
+            if let Some(conversion) = self
+                .traits
+                .declared_model_member(self, &receiver, "model", place)?
+            {
+                return Ok(app(
+                    conversion,
+                    self.snapshot_of_runtime_value(place, &receiver, raw)?,
+                ));
+            }
+            if self.structural_components_use_declared_models(&receiver) {
+                return Err(unsupported(
+                    place,
+                    "a structural model with a custom component model",
+                ));
+            }
+        }
+        Ok(raw)
+    }
+
     pub(super) fn snapshot_read(&mut self, at: Node<'_>) -> Result<Term> {
         let place = one(at)?;
         let receiver = match self.snapshot_source(place)? {
             SnapshotSource::LogicalValue => return self.expr(place),
             SnapshotSource::Runtime(receiver) => receiver,
         };
+        let raw = self.raw_capture_value(place)?;
+        self.snapshot_of_runtime_value(place, &receiver, raw)
+    }
+
+    fn snapshot_of_runtime_value(
+        &mut self,
+        place: Node<'_>,
+        receiver: &Receiver,
+        value: Term,
+    ) -> Result<Term> {
         if matches!(receiver, Receiver::Local(_)) {
-            let value = self.expr(place)?;
-            return self.abstract_snapshot(place, &receiver, value);
+            return self.abstract_snapshot(place, receiver, value);
         }
-        if let Some(ty) = self.traits.snapshot_receiver_type(&receiver) {
-            let value = self.expr(place)?;
+        if let Some(ty) = self.traits.snapshot_receiver_type(receiver) {
             return self.snapshot_value(place, &ty, value, None);
         }
         let (ty, scope) = self
-            .scoped_snapshot(&receiver)
+            .scoped_snapshot(receiver)
             .ok_or_else(|| unsupported(place, "a snapshot of this place type"))?;
-        let value = self.expr(place)?;
         self.snapshot_value(place, &ty, value, Some(&scope))
     }
 

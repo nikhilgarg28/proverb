@@ -2303,6 +2303,11 @@ fn logical_equivalence_witnesses_erase_in_each_profile() {
 }
 
 #[test]
+fn custom_models_erase_in_each_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/custom-model-capture.prvb"));
+}
+
+#[test]
 fn conditional_logical_snapshot_witnesses_erase_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/snapshot-bearing-trait-bound.prvb"

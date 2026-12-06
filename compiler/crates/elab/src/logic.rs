@@ -835,6 +835,18 @@ impl<'a> Context<'a> {
             };
             let receiver = self.traits.receiver(self, *argument)?;
             self.model_requirements(&receiver, *argument)?;
+            if let Some(carrier) = self
+                .traits
+                .declared_model_member(self, &receiver, "M", *argument)?
+            {
+                return Ok(carrier);
+            }
+            if self.structural_components_use_declared_models(&receiver) {
+                return Err(unsupported(
+                    *argument,
+                    "a structural model with a custom component model",
+                ));
+            }
             return self.model(&receiver).ok_or_else(|| {
                 unsupported(
                     *argument,
@@ -1241,20 +1253,36 @@ impl<'a> Context<'a> {
         ))
     }
 
+    fn raw_capture_value(&mut self, place: Node<'_>) -> Result<Term> {
+        match place.kind() {
+            K::PathExpr => self.path(place),
+            K::FieldExpr => self.model_field(place),
+            K::ParenExpr => self.raw_capture_value(one(place)?),
+            K::FinalExpr | K::CallExpr
+                if capture_form(self.resolved, self.file, place) == Some("final") =>
+            {
+                self.final_read(final_operand(place)?)
+            }
+            _ => self.expr(place),
+        }
+    }
+
     fn expr(&mut self, n: Node<'_>) -> Result<Term> {
         match n.kind() {
-            K::PathExpr | K::PathType => self.path(n),
+            K::PathExpr | K::FieldExpr | K::FinalExpr => {
+                let raw = self.raw_capture_value(n)?;
+                self.apply_declared_model(n, raw)
+            }
+            K::PathType => self.path(n),
             K::QualifiedExpr => self
                 .traits
                 .method(self, n)?
                 .ok_or_else(|| unsupported(n, "this qualified logical member")),
             K::ParenExpr | K::ExprStmt => self.expr(one(n)?),
-            K::FieldExpr => self.model_field(n),
             K::IfExpr => self.logical_conditional(n, None),
             K::MatchExpr => self.logical_match(n, None),
             K::UnfoldExpr => self.unfold(one(n)?),
             K::ModelExpr => self.read_model(n),
-            K::FinalExpr => self.final_read(one(n)?),
             K::SnapExpr => self.snapshot_read(n),
             K::Block => self.inferred_block(n),
             K::ClosureExpr => self.logical_closure(n, None),
@@ -1311,7 +1339,8 @@ impl<'a> Context<'a> {
                     .find(|n| n.kind() != K::Args)
                     .ok_or_else(|| unsupported(n, "this logical call"))?;
                 if capture_builtin(self.resolved, self.file, target) == Some("final") {
-                    return self.final_read(final_operand(n)?);
+                    let raw = self.final_read(final_operand(n)?)?;
+                    return self.apply_declared_model(n, raw);
                 }
                 if capture_builtin(self.resolved, self.file, target) == Some("model") {
                     return self.read_model(n);
@@ -1762,9 +1791,100 @@ pub(super) fn consumes_guarantee(decl: Node<'_>) -> bool {
             .is_some_and(|block| any_descendant(block, &mut |node| node.kind() == K::ProveExpr))
 }
 
+/// Source heads that may change the meaning of a capture. Construct this
+/// before choosing between the typed and legacy contract paths.
+#[derive(Default)]
+pub(crate) struct ModelCaptureHeads {
+    adts: std::collections::HashSet<proverb_resolve::ItemId>,
+    other: std::collections::HashSet<proverb_types::Kind>,
+    generic: bool,
+}
+
+impl ModelCaptureHeads {
+    pub(crate) fn new(resolved: &Resolved, checked: &Checked) -> Self {
+        use proverb_types::{Kind, ty::Store};
+        let mut heads = Self::default();
+        for implementation in &checked.sigs.impls {
+            if let Some((Def::Item(id), _)) = implementation.interface
+                && resolved.world.is_std_item(id, "logical", "Model")
+            {
+                match checked.sigs.interner.kind(implementation.self_ty) {
+                    Kind::Adt(id, _) => {
+                        heads.adts.insert(id);
+                    }
+                    Kind::Param(_) => heads.generic = true,
+                    kind => {
+                        heads.other.insert(kind);
+                    }
+                }
+            }
+        }
+        if !heads.is_empty() {
+            let interner = &checked.sigs.interner;
+            loop {
+                let added = checked
+                    .sigs
+                    .adts
+                    .iter()
+                    .filter_map(|(&id, adt)| {
+                        (!heads.adts.contains(&id)
+                            && adt
+                                .fields
+                                .iter()
+                                .filter(|f| !f.logical)
+                                .map(|f| f.ty)
+                                .chain(adt.variants.iter().flat_map(|v| v.payload.iter().copied()))
+                                .any(|ty| {
+                                    heads.includes(
+                                        ty,
+                                        |ty| interner.kind(ty),
+                                        |list| interner.global_list(list),
+                                    )
+                                }))
+                        .then_some(id)
+                    })
+                    .collect::<Vec<_>>();
+                if added.is_empty() {
+                    break;
+                }
+                heads.adts.extend(added);
+            }
+        }
+        heads
+    }
+
+    fn is_empty(&self) -> bool {
+        !self.generic && self.adts.is_empty() && self.other.is_empty()
+    }
+
+    fn includes<'a>(
+        &self,
+        ty: proverb_types::Ty,
+        kind: impl Fn(proverb_types::Ty) -> proverb_types::Kind + Copy,
+        list: impl Fn(proverb_types::ty::List) -> &'a [proverb_types::Ty] + Copy,
+    ) -> bool {
+        use proverb_types::Kind;
+        self.generic
+            || match kind(ty) {
+                Kind::Adt(id, args) => {
+                    self.adts.contains(&id)
+                        || list(args).iter().any(|ty| self.includes(*ty, kind, list))
+                }
+                Kind::Tuple(args) => list(args).iter().any(|ty| self.includes(*ty, kind, list)),
+                Kind::Array(inner, _) | Kind::Slice(inner) => self.includes(inner, kind, list),
+                other => self.other.contains(&other),
+            }
+    }
+}
+
 /// Logical calls, explicit proof code and model-typed capture equalities select
 /// the typed path for the complete guarantee. Failure never falls back to search.
-pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: FnId) -> bool {
+pub(crate) fn typed_postcondition(
+    resolved: &Resolved,
+    checked: &Checked,
+    id: FnId,
+    custom_models: &ModelCaptureHeads,
+) -> bool {
     use proverb_types::ty::Store;
     let f = &checked.sigs.fns[id.0 as usize];
     if f.logic {
@@ -1830,6 +1950,16 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         view.as_ref()
             .map_or_else(|| checked.sigs.interner.kind(ty), |view| view.kind(ty))
     };
+    let list = |id| {
+        view.as_ref().map_or_else(
+            || checked.sigs.interner.global_list(id),
+            |view| view.list(id),
+        )
+    };
+    let custom_capture = |n: Node<'_>| {
+        !custom_models.is_empty()
+            && capture_ty(n, false).is_some_and(|ty| custom_models.includes(ty, kind, list))
+    };
     let model_leaf = |mut ty| {
         let mut shared = false;
         while let proverb_types::Kind::Adt(item, args) = kind(ty)
@@ -1867,14 +1997,18 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         };
         let (left, left_shared) = model_leaf(left);
         let (right, right_shared) = model_leaf(right);
-        (left_shared || right_shared) && left == right
+        (left_shared || right_shared)
+            && left == right
+            && (custom_models.is_empty() || !custom_models.includes(left, kind, list))
     };
     let is_false = |def| {
         matches!(def, Def::Planned(i)
         if proverb_resolve::names::PLANNED[i as usize].0 == "False")
     };
     let logical_use = |n: Node<'_>| {
-        if typed_formula(n, resolved, f.file, &shared_model_eq) {
+        if typed_formula(n, resolved, f.file, &shared_model_eq)
+            || (!custom_models.is_empty() && any_descendant(n, &mut |n| custom_capture(n)))
+        {
             return true;
         }
         let span = n.span();
@@ -1980,6 +2114,7 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
             || f.self_ty.is_some_and(requires_model);
         any_descendant(clause, &mut |n| {
             matches!(n.kind(), K::SnapExpr | K::FinalExpr | K::MatchExpr)
+                || custom_capture(n)
                 || n.kind() == K::BinExpr
                     && has_model
                     && n.child(K::EqEqEq).is_some()
@@ -2071,6 +2206,17 @@ pub(crate) fn elaborate(
     let previous_errors = diags.len();
     let previous_definitions = program.logical_definitions.len();
     let mut traits = Traits::new(resolved, checked, names, program, diags);
+    let mut custom_models = None;
+    let mut needs_typed = |id: FnId| {
+        typed_contracts[id.0 as usize].unwrap_or_else(|| {
+            typed_postcondition(
+                resolved,
+                checked,
+                id,
+                custom_models.get_or_insert_with(|| ModelCaptureHeads::new(resolved, checked)),
+            )
+        })
+    };
     // Candidate identities are available to obligation construction. Their
     // definitions still have to be admitted in dependency order, and the core
     // independently checks every witness. Failed source exposes no annotation.
@@ -2082,12 +2228,7 @@ pub(crate) fn elaborate(
         if f.logic || !names.fns.contains_key(&id) {
             continue;
         }
-        if typed_contracts[i].unwrap_or_else(|| typed_postcondition(resolved, checked, id))
-            || runtime::declared_member(checked, id).is_some_and(|declared| {
-                typed_contracts[declared.0 as usize]
-                    .unwrap_or_else(|| typed_postcondition(resolved, checked, declared))
-            })
-        {
+        if needs_typed(id) || runtime::declared_member(checked, id).is_some_and(&mut needs_typed) {
             // Most runtime functions do not carry typed proof code. Avoid a
             // program-wide declaration search for each such ordinary function.
             let Some(target) = runtime::Target::find(checked, names, program, id) else {
@@ -2986,7 +3127,16 @@ fn postcondition(
     let snapshot_body = decl
         .child(K::Block)
         .filter(|block| any_descendant(*block, &mut |node| node.kind() == K::SnapExpr));
-    if snapshot_body.is_some() {
+    let reads_custom_model = cx.traits.has_declared_models()
+        && decl.child(K::Block).is_some_and(|block| {
+            any_descendant(block, &mut |place| {
+                matches!(place.kind(), K::PathExpr | K::FieldExpr)
+                    && cx
+                        .declared_model_receiver(place)
+                        .is_some_and(|receiver| cx.traits.has_declared_model(&receiver))
+            })
+        });
+    if snapshot_body.is_some() || reads_custom_model {
         runtime::call_ranges(core, &cx.traits.model_program, &mut post);
     }
     if let Some(range) = proverb_core::typed_postcondition::entry_range_premise(
