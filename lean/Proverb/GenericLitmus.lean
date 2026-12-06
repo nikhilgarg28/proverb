@@ -766,6 +766,21 @@ private def permissionBranch (test : PermissionBranchCase) : Program :=
   { base with fns := base.fns.map fun f =>
     if f.name == "caller" then { f with body := some body } else f }
 
+private inductive PermissionLoopCase
+  | preserve | differentBackedge | differentExits
+
+private def permissionLoop (test : PermissionLoopCase) : Program :=
+  let transfer := .step "relay" [.own "p"] ["replacement"]
+  let branch (yes no : Stmt) := Stmt.caseE (.bool true) (.cons "true" [] yes (.cons "false" [] no .nil))
+  let iteration := match test with
+    | .preserve => branch (.brk "L") (.cont "L")
+    | .differentBackedge => branch (.brk "L") (blk [transfer, .cont "L"])
+    | .differentExits => branch (.brk "L") (blk [transfer, .brk "L"])
+  let body := blk [.loop "L" iteration, .ret .unit ["p"]]
+  let base := permissionTransfer .runtimeRoundTrip
+  { base with fns := base.fns.map fun f =>
+    if f.name == "caller" then { f with body := some body } else f }
+
 def tests : List Test := ([32,64].flatMap fun width => [
   {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
     prog := targetIdentity width false true,run := some (.returned "42")},
@@ -935,6 +950,12 @@ def tests : List Test := ([32,64].flatMap fun width => [
     accept := true, prog := permissionBranch .survivingArm, run := some (.returned "42") },
   { name := "continuing arms cannot disagree on the live permission", rule := "core.check.join",
     accept := false, prog := permissionBranch .disagree },
+  { name := "a loop can preserve ownership across its backedge and exit", rule := "core.check.loop",
+    accept := true, prog := permissionLoop .preserve, run := some (.returned "42") },
+  { name := "a loop backedge cannot replace a live permission binding", rule := "core.check.loop",
+    accept := false, prog := permissionLoop .differentBackedge },
+  { name := "loop exits cannot disagree on the live permission", rule := "core.check.loop",
+    accept := false, prog := permissionLoop .differentExits },
   { name := "an owned permission crosses a call in an aggregate field", rule := "perm.fields",
     accept := true, prog := permissionFieldRoundTrip false, run := some (.returned "42") },
   { name := "a shared aggregate cannot be consumed to extract its permission", rule := "core.check.take",
