@@ -284,7 +284,14 @@ pub fn exact_signature(
     let scope = member_scope(parent, actual);
     let e = env.normalize_signature(&scope, &subst.function(e))?;
     let a = env.normalize_signature(&scope, a)?;
-    let same_typed_contract = match (&e.typed_postcondition, &a.typed_postcondition) {
+    let same_typed_contract = match (
+        e.typed_postcondition
+            .as_ref()
+            .and_then(|post| post.public_contract()),
+        a.typed_postcondition
+            .as_ref()
+            .and_then(|post| post.public_contract()),
+    ) {
         (Some(e), Some(a)) => {
             e.models == a.models
                 && e.evidence == a.evidence

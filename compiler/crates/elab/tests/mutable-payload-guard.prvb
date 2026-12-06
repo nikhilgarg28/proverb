@@ -1,0 +1,41 @@
+enum Slot<T> { Here(T), Empty }
+struct Ticket { n: u32 }
+
+fn update(slot: &mut Slot<u32>, passes: bool) -> u32 {
+    match &mut slot {
+        Slot::Here(value) if { value = 42u32; passes } => { let known = prove(value === 42); value },
+        Slot::Here(later) => { let known = prove(later === 42); later },
+        Slot::Empty => 0,
+    }
+}
+
+fn replace<T>(slot: &mut Slot<T>, new: T, passes: bool) -> u32 {
+    match &mut slot {
+        Slot::Here(value) if { value = new; passes } => 1,
+        Slot::Here(later) => 2,
+        Slot::Empty => 0,
+    }
+}
+
+fn clear_fallback(slot: &mut Slot<u32>, keep: bool) -> u32 {
+    let result = match &mut slot {
+        Slot::Here(value) if { value = 42u32; keep } => { let known = prove(value === 42); value },
+        _ => { slot = Slot::Empty; 0 },
+    };
+    result
+}
+
+fn main() -> u32 {
+    let mut scalar = Slot::Here(7u32);
+    let no = update(&mut scalar, false);
+    let yes = update(&mut scalar, true);
+    let kept = clear_fallback(&mut scalar, true);
+    let cleared = clear_fallback(&mut scalar, false);
+    let empty = match scalar { Slot::Here(_) => false, Slot::Empty => true };
+    let mut slot = Slot::Here(Ticket { n: 7 });
+    let replaced = replace(&mut slot, Ticket { n: 42 }, false);
+    match slot {
+        Slot::Here(ticket) => if no == 42 && yes == 42 && kept == 42 && cleared == 0 && empty && replaced == 2 { ticket.n } else { 0 },
+        Slot::Empty => 0,
+    }
+}

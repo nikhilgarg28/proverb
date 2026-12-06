@@ -83,18 +83,33 @@ impl Paths {
         entry_count: usize,
     ) -> Result<Vec<Value>, String> {
         let has_entry_ranges = f.typed_postcondition.as_ref().is_some_and(|post| {
-            !post.entry_range_parameters.is_empty() || !post.entry_range_fields.is_empty()
+            !post.entry_range_parameters.is_empty()
+                || !post.entry_range_fields.is_empty()
+                || !post.entry_range_variants.is_empty()
         });
-        let parameter_end = entry_count - usize::from(has_entry_ranges);
+        let snapshot_count = f.typed_postcondition.as_ref().map_or(0, |post| {
+            post.call_result_snapshot_types.len()
+                + post
+                    .entry_snapshot_groups
+                    .iter()
+                    .map(|group| 1 + group.len())
+                    .sum::<usize>()
+        });
+        let parameter_end = entry_count - usize::from(has_entry_ranges) - snapshot_count;
         s.binders.iter().map(|b|{
             let path=||self.path(&b.path);
             let origin=match &b.origin {
                 Origin::Entry(i) if *i<parameters.len()=>json!({"kind":"model","name":parameters[*i].name}),
                 Origin::Entry(i) if *i<parameter_end-f.params.len()=>json!({"kind":"evidence","application":s.evidence[*i-parameters.len()].0}),
                 Origin::Entry(i) if *i == parameter_end && has_entry_ranges=>json!({"kind":"entryRanges"}),
+                Origin::Entry(i) if *i >= parameter_end=>json!({"kind":"entrySnapshot"}),
                 Origin::Entry(i)=>{let p=&f.params[*i-(parameter_end-f.params.len())];json!({"kind":"parameter","name":p.name,"type":p.ty})},
                 Origin::CallFinal(name)=>json!({"kind":"callFinal","path":path()?,"name":name,"type":self.types.get(name).ok_or("trace comparison: missing call result type")?}),
                 Origin::CallResult(name)=>json!({"kind":"callResult","path":path()?,"name":name,"type":self.types.get(name).ok_or("trace comparison: missing call result type")?}),
+                Origin::CallFinalSnapshot(name)=>json!({"kind":"callFinalSnapshot","path":path()?,"name":name}),
+                Origin::CallSnapshot(name)=>json!({"kind":"callSnapshot","path":path()?,"name":name}),
+                Origin::CallFieldSnapshot(name,_,fields)=>json!({"kind":"callFieldSnapshot","path":path()?,"name":name,"fields":fields}),
+                Origin::CallVariantSnapshot(name,_,variant,fields)=>json!({"kind":"callVariantSnapshot","path":path()?,"name":name,"variant":variant,"fields":fields}),
                 Origin::EntryRequirement=>json!({"kind":"entryRequirement"}),
                 Origin::CallGuarantee=>json!({"kind":"callGuarantee","path":path()?}),
                 Origin::ComparisonResult(name)=>json!({"kind":"comparisonResult","path":path()?,"name":name}),

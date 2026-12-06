@@ -1,0 +1,49 @@
+use std::logical::ModelOf;
+
+struct Row<T> { item: T }
+enum Packet<T> { Read(Row<T>), Empty }
+
+logic fn payload<T>(s: Snap<Packet<T>>, fallback: Snap<T>) -> Snap<T> {
+    match s {
+        Packet::Read(row) => row.item,
+        Packet::Empty => fallback,
+    }
+}
+
+logic fn forward<T>(s: Snap<Packet<T>>, fallback: Snap<T>) -> Snap<T> {
+    payload<T>(s, fallback)
+}
+
+logic fn keep_both<T>(s: Snap<T>, model: ModelOf<T>) -> @(model === model) {
+    _
+}
+
+logic fn mentions_snapshot<T>() -> Prop {
+    let identity = |s: Snap<T>| s;
+    0 === 0
+}
+
+logic fn through_call<T>() -> Prop {
+    mentions_snapshot<T>()
+}
+
+fn main() -> (r: u32) gives(@(r === 42)) {
+    let input = 42u8;
+    let other = 255u8;
+    let data = Packet::Read(Row { item: input });
+    let empty: Packet<u8> = Packet::Empty;
+    let witness = snap!(input);
+    let fallback = snap!(other);
+    let content = snap!(data);
+    let missing = snap!(empty);
+    prove(payload<u8>(content, fallback) === witness) by unfold!(payload<u8>(content, fallback));
+    prove(payload<u8>(missing, fallback) === fallback) by unfold!(payload<u8>(missing, fallback));
+    prove(forward<u8>(content, fallback) === payload<u8>(content, fallback)) by unfold!(forward<u8>(content, fallback));
+    let flag = true;
+    let flag_packet = Packet::Read(Row { item: flag });
+    prove(payload<bool>(snap!(flag_packet), false) === true)
+        by unfold!(payload<bool>(snap!(flag_packet), false));
+    prove(through_call<u8>() === mentions_snapshot<u8>()) by unfold!(through_call<u8>());
+    prove(input === input) by keep_both<u8>(witness, input);
+    42
+}

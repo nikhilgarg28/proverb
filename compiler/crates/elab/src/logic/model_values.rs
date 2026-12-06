@@ -1,6 +1,50 @@
 //! Source provenance for structural model values. This is declaration metadata,
 //! not proof evidence: the projected term still checks against the actual model.
 use super::*;
+use proverb_core::runtime_model;
+
+/// The logical type exposed at source and its conversion from Core's captured value.
+pub(super) struct ModelShape {
+    pub(super) ty: Term,
+    pub(super) conversion: ModelConversion,
+}
+
+pub(super) enum ModelConversion {
+    Identity,
+    Declared(Receiver, Term),
+    Record(RecordModel),
+    Enum(EnumModel),
+}
+
+pub(super) struct RecordModel {
+    pub(super) tail_type: Term,
+    pub(super) tail_value: Term,
+    pub(super) raw_types: Vec<Term>,
+    pub(super) names: Vec<String>,
+    pub(super) fields: Vec<ModelShape>,
+}
+
+pub(super) struct EnumModel {
+    pub(super) runtime_ty: proverb_core::Ty,
+    pub(super) shape: runtime_model::EnumShape,
+    pub(super) raw_types: Vec<Vec<Term>>,
+    pub(super) variants: Vec<Vec<ModelShape>>,
+}
+
+impl EnumModel {
+    pub(super) fn types(&self) -> Vec<Vec<Term>> {
+        self.variants
+            .iter()
+            .map(|fields| fields.iter().map(|field| field.ty.clone()).collect())
+            .collect()
+    }
+}
+
+impl RecordModel {
+    pub(super) fn types(&self) -> Vec<Term> {
+        self.fields.iter().map(|field| field.ty.clone()).collect()
+    }
+}
 
 impl Context<'_> {
     /// Model and snapshot annotations retain the source type's generic requirements.
@@ -175,6 +219,197 @@ impl Context<'_> {
         Some(value.substitute(&substitutions))
     }
 
+    pub(super) fn structural_components_use_declared_models(&self, receiver: &Receiver) -> bool {
+        fn visit(
+            cx: &Context<'_>,
+            receiver: &Receiver,
+            seen: &mut Vec<proverb_resolve::ItemId>,
+            component: bool,
+        ) -> bool {
+            if component
+                && (cx.traits.has_declared_model(receiver)
+                    || cx.traits.model_bound(cx, receiver).is_some())
+            {
+                return true;
+            }
+            let (id, arguments) = match receiver {
+                Receiver::Item(id) => (*id, &[][..]),
+                Receiver::Applied(id, arguments) => (*id, arguments.as_slice()),
+                _ => return false,
+            };
+            if seen.contains(&id) {
+                return false;
+            }
+            let Some(adt) = cx.checked.sigs.adts.get(&id) else {
+                return false;
+            };
+            seen.push(id);
+            let fields = adt
+                .fields
+                .iter()
+                .filter_map(|field| cx.field_receiver(receiver, &field.name));
+            let payloads = adt
+                .variants
+                .iter()
+                .enumerate()
+                .flat_map(|(variant, declaration)| {
+                    (0..declaration.payload.len())
+                        .filter_map(move |field| cx.payload_receiver(receiver, variant, field))
+                });
+            let modeled = arguments
+                .iter()
+                .cloned()
+                .chain(fields)
+                .chain(payloads)
+                .any(|child| visit(cx, &child, seen, true));
+            seen.pop();
+            modeled
+        }
+        (self.traits.has_declared_models() || !self.witness_parameters.is_empty())
+            && visit(self, receiver, &mut Vec::new(), false)
+    }
+
+    pub(super) fn uses_declared_model(&self, receiver: &Receiver) -> bool {
+        self.traits.has_declared_model(receiver)
+            || self.traits.model_bound(self, receiver).is_some()
+            || self.structural_components_use_declared_models(receiver)
+    }
+
+    pub(super) fn source_model_shape(
+        &self,
+        receiver: &Receiver,
+        at: Node<'_>,
+        raw: Option<&Term>,
+    ) -> Result<ModelShape> {
+        if let Some(ty) = self.traits.declared_model_member(self, receiver, "M", at)? {
+            let model = self
+                .traits
+                .declared_model_member(self, receiver, "model", at)?
+                .ok_or_else(|| unsupported(at, "this declared model conversion"))?;
+            return Ok(ModelShape {
+                ty,
+                conversion: ModelConversion::Declared(receiver.clone(), model),
+            });
+        }
+        if !self.structural_components_use_declared_models(receiver) {
+            let ty = raw
+                .cloned()
+                .or_else(|| self.model(receiver))
+                .ok_or_else(|| unsupported(at, "this model type's logical representation"))?;
+            return Ok(ModelShape {
+                ty,
+                conversion: ModelConversion::Identity,
+            });
+        }
+        let unsupported_record =
+            || unsupported(at, "a structural model with a custom component model");
+        let (ty, models) = self
+            .traits
+            .snapshot_receiver_type(receiver)
+            .map(|ty| (ty, Default::default()))
+            .or_else(|| {
+                self.traits
+                    .representation_inputs(receiver, &self.model_carriers())
+            })
+            .ok_or_else(unsupported_record)?;
+        let program = &self.traits.model_program;
+        let is_enum = match receiver {
+            Receiver::Item(id) | Receiver::Applied(id, _) => self
+                .checked
+                .sigs
+                .adts
+                .get(id)
+                .is_some_and(|declaration| declaration.kind == proverb_types::AdtKind::Enum),
+            _ => false,
+        };
+        if is_enum {
+            let (shape, raw_types) = runtime_model::enum_model(program, &models, &ty)
+                .map_err(|_| unsupported_record())?;
+            let mut variants = Vec::with_capacity(raw_types.len());
+            for (variant, fields) in raw_types.iter().enumerate() {
+                let mut modeled = Vec::with_capacity(fields.len());
+                for (field, raw) in fields.iter().enumerate() {
+                    let receiver = self
+                        .payload_receiver(receiver, variant, field)
+                        .ok_or_else(unsupported_record)?;
+                    modeled.push(self.source_model_shape(&receiver, at, Some(raw))?);
+                }
+                variants.push(modeled);
+            }
+            let model = EnumModel {
+                runtime_ty: ty,
+                shape,
+                raw_types,
+                variants,
+            };
+            let payload = runtime_model::enum_payload_type(&model.types())
+                .map_err(|_| unsupported_record())?;
+            let (tail, _) =
+                runtime_model::marker(&model.shape.origin).map_err(|_| unsupported_record())?;
+            let ty =
+                runtime_model::product_type(&[payload], tail).map_err(|_| unsupported_record())?;
+            return Ok(ModelShape {
+                ty,
+                conversion: ModelConversion::Enum(model),
+            });
+        }
+        let (shape, raw_types) =
+            runtime_model::struct_model(program, &models, &ty).map_err(|_| unsupported_record())?;
+        // Preserve the record's nominal origin when changing its field types.
+        let (tail_type, tail_value) =
+            runtime_model::marker(&shape.origin).map_err(|_| unsupported_record())?;
+        let mut fields = Vec::with_capacity(raw_types.len());
+        let mut names = Vec::with_capacity(raw_types.len());
+        for ((name, _), raw) in shape.fields.into_iter().zip(&raw_types) {
+            let field = self
+                .field_receiver(receiver, &name)
+                .ok_or_else(unsupported_record)?;
+            fields.push(self.source_model_shape(&field, at, Some(raw))?);
+            names.push(name);
+        }
+        let record = RecordModel {
+            tail_type,
+            tail_value,
+            raw_types,
+            names,
+            fields,
+        };
+        let ty = runtime_model::product_type(&record.types(), record.tail_type.clone())
+            .map_err(|_| unsupported_record())?;
+        Ok(ModelShape {
+            ty,
+            conversion: ModelConversion::Record(record),
+        })
+    }
+
+    pub(super) fn source_enum_model(
+        &self,
+        receiver: &Receiver,
+        at: Node<'_>,
+        available: &[(Receiver, Term)],
+    ) -> Result<(runtime_model::EnumShape, Vec<Vec<Term>>)> {
+        if self.traits.has_declared_model(receiver)
+            || self.traits.model_bound(self, receiver).is_some()
+        {
+            return Err(unsupported(
+                at,
+                "a structural variant of an enum with a declared model",
+            ));
+        }
+        if self.structural_components_use_declared_models(receiver) {
+            if let ModelConversion::Enum(model) =
+                self.source_model_shape(receiver, at, None)?.conversion
+            {
+                let variants = model.types();
+                return Ok((model.shape, variants));
+            }
+            return Err(unsupported(at, "this declared enum model"));
+        }
+        self.traits
+            .enum_model(receiver, available)
+            .ok_or_else(|| unsupported(at, "this logical enum representation"))
+    }
+
     pub(super) fn model_value_receiver(&self, expression: Node<'_>) -> Option<Receiver> {
         match expression.kind() {
             K::ParenExpr | K::ExprStmt => self.model_value_receiver(one(expression).ok()?),
@@ -230,8 +465,16 @@ impl Context<'_> {
                 })
                 .then_some(first)
             }
-            K::ModelExpr => self.model_value_receiver(model_argument(expression).ok()?),
-            K::FinalExpr => self.model_value_receiver(final_operand(expression).ok()?),
+            K::ModelExpr => {
+                let place = model_argument(expression).ok()?;
+                self.declared_model_receiver(place)
+                    .or_else(|| self.model_value_receiver(place))
+            }
+            K::FinalExpr => {
+                let place = final_operand(expression).ok()?;
+                self.declared_model_receiver(place)
+                    .or_else(|| self.model_value_receiver(place))
+            }
             K::CallExpr => self.call_model_receiver(expression),
             _ => self.runtime_receiver(expression),
         }
@@ -240,8 +483,18 @@ impl Context<'_> {
     fn call_model_receiver(&self, call: Node<'_>) -> Option<Receiver> {
         let target = children(call).into_iter().find(|n| n.kind() != K::Args)?;
         match capture_builtin(self.resolved, self.file, target) {
-            Some("model") => return self.model_value_receiver(model_argument(call).ok()?),
-            Some("final") => return self.model_value_receiver(final_operand(call).ok()?),
+            Some("model") => {
+                let place = model_argument(call).ok()?;
+                return self
+                    .declared_model_receiver(place)
+                    .or_else(|| self.model_value_receiver(place));
+            }
+            Some("final") => {
+                let place = final_operand(call).ok()?;
+                return self
+                    .declared_model_receiver(place)
+                    .or_else(|| self.model_value_receiver(place));
+            }
             _ => {}
         }
         if target.kind() != K::PathExpr {
@@ -345,8 +598,10 @@ impl Context<'_> {
             .find(|n| n.kind() == K::Ident)
             .ok_or_else(|| unsupported(expression, "this model field"))?;
         let snapshot = self.snapshot_value_receiver(base);
+        let runtime = self.declared_model_receiver(base);
         let receiver = snapshot
             .clone()
+            .or_else(|| runtime.clone())
             .or_else(|| self.model_value_receiver(base))
             .ok_or_else(|| unsupported(base, "this model field's source type"))?;
         let adt_id = match &receiver {
@@ -382,25 +637,37 @@ impl Context<'_> {
                 .help("use a public operation or prove a fact about the whole model"),
             ));
         }
-        let value = self.expr(base)?;
+        let value = if runtime.is_some() {
+            self.raw_capture_value(base)?
+        } else {
+            self.expr(base)?
+        };
         if snapshot.is_some() {
             return self
                 .traits
-                .snapshot_field(&receiver, value, name.text(self.text))
+                .snapshot_field(
+                    &receiver,
+                    &self.snapshot_carriers(),
+                    value,
+                    name.text(self.text),
+                )
                 .ok_or_else(|| unsupported(expression, "this snapshot field"));
         }
-        let available = self
-            .runtime_models
-            .iter()
-            .map(|(r, position)| {
-                (
-                    r.clone(),
-                    Term::Bound {
-                        index: (self.parameters.len() - 1 - position) as u32,
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
+        if runtime.is_none()
+            && self.structural_components_use_declared_models(&receiver)
+            && let ModelConversion::Record(record) = self
+                .source_model_shape(&receiver, expression, None)?
+                .conversion
+        {
+            let index = record
+                .names
+                .iter()
+                .position(|field| field == name.text(self.text))
+                .ok_or_else(|| unsupported(expression, "this structural model field"))?;
+            return runtime_model::project(&record.types(), &record.tail_type, value, index)
+                .map_err(|_| unsupported(expression, "this structural model field"));
+        }
+        let available = self.model_carriers();
         self.traits
             .field_model(&receiver, &available, value, name.text(self.text))
             .ok_or_else(|| unsupported(expression, "this structural model field"))

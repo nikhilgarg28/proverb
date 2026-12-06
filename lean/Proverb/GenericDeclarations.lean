@@ -44,7 +44,8 @@ private def signatureNames (f : FnDecl) : List String :=
 private def parameterShape (p : Param) : Mode × Ty := (p.mode,p.ty)
 
 private def typedContract (f : FnDecl) :=
-  f.typedPostcondition.map fun post => (post.models,post.evidence,post.requirement,post.condition)
+  (f.typedPostcondition.bind TypedPostcondition.publicContract).map fun post =>
+    (post.models,post.evidence,post.requirement,post.condition)
 
 /-- G2 compares the declared contract, not an implication between contracts.
 Only declaration substitution, associated normalization, and consistent binder

@@ -755,7 +755,8 @@ private def FlowState.advanceRuntime (flow : FlowState) (env : Lean.Environment)
     id := first.id,boundary := first.boundary,source := {oldView with facts := retained}}}
   for (origin,index) in shape.zipIdx do
     match origin with
-    | .callFinal .. | .callResult .. | .callGuarantee .. | .comparisonResult .. | .comparisonFacts .. =>
+    | .callFinal .. | .callResult .. | .callSnapshot .. | .callFieldSnapshot .. | .callVariantSnapshot .. |
+      .callFinalSnapshot .. | .callGuarantee .. | .comparisonResult .. | .comparisonFacts .. =>
       if enumArm then throw "proof join: match entry includes an unrelated runtime binder"
     | .enumPayload .. | .enumGuard .. =>
       unless enumArm do throw "proof join: match entry requires explicit arm transport"

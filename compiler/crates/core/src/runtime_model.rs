@@ -2,7 +2,7 @@
 //! arguments are ordinary checked terms; no axiom or runtime storage is added.
 use crate::generics::substitute::Substitution;
 use crate::proof_kernel::{CheckedLogicEnv, Term};
-use crate::{ModelOrigin, Program, Ty};
+use crate::{EnumRangeField, ModelOrigin, Program, Ty};
 use num_bigint::BigUint;
 use std::collections::HashMap;
 pub mod enum_elimination;
@@ -376,44 +376,143 @@ pub fn model_type(program: Option<&Program>, models: &Models, ty: &Ty) -> Result
     derive::<false>(program, models, ty, &[], &[])
 }
 
+pub fn snapshot_field_type(program: &Program, ty: &Ty, field: u32) -> Result<Ty> {
+    // A specialized record has a model origin but still has the declared
+    // physical field types. This selects one field for a private binder.
+    let (record, _) = shape(program, ty)?;
+    record
+        .fields
+        .into_iter()
+        .nth(field as usize)
+        .map(|(_, ty)| ty)
+        .ok_or_else(|| "unknown entry snapshot field".into())
+}
+
+pub fn snapshot_payload_type(program: &Program, ty: &Ty, variant: u32, field: u32) -> Result<Ty> {
+    let (shape, _) = enum_shape(program, ty)?;
+    let (_, fields) = shape
+        .variants
+        .into_iter()
+        .nth(variant as usize)
+        .ok_or("unknown entry snapshot variant")?;
+    fields
+        .into_iter()
+        .nth(field as usize)
+        .ok_or_else(|| "unknown entry snapshot payload field".into())
+}
+
+fn visit_record_leaves(
+    program: &Program,
+    ty: &Ty,
+    active: &mut Vec<String>,
+    path: &mut Vec<u32>,
+    leaf: &mut impl FnMut(&Ty, &[u32]),
+) {
+    let (Ty::Named(name) | Ty::Apply(name, ..)) = ty else {
+        leaf(ty, path);
+        return;
+    };
+    if active.contains(name) {
+        return;
+    }
+    let Ok((record, _)) = shape(program, ty) else {
+        return;
+    };
+    if !record.snapshot_complete {
+        return;
+    }
+    active.push(name.clone());
+    for (index, (_, field)) in record.fields.iter().enumerate() {
+        path.push(index as u32);
+        visit_record_leaves(program, field, active, path, leaf);
+        path.pop();
+    }
+    active.pop();
+}
+
+/// Select abstract type parameters behind transparent record fields. Enum
+/// payloads depend on the active tag and need separate evidence.
+pub fn record_parameter_fields(program: &Program, ty: &Ty) -> Vec<(Vec<u32>, String)> {
+    let mut fields = vec![];
+    visit_record_leaves(program, ty, &mut vec![], &mut vec![], &mut |ty, path| {
+        if let Ty::Param(name) = ty {
+            fields.push((path.to_vec(), name.clone()));
+        }
+    });
+    fields
+}
+
+pub fn enum_parameter_fields(program: &Program, ty: &Ty) -> Vec<(u32, Vec<u32>, String)> {
+    let Ok((shape, _)) = enum_shape(program, ty) else {
+        return vec![];
+    };
+    if !shape.snapshot_complete {
+        return vec![];
+    }
+    let mut fields = vec![];
+    for (variant, (_, payload)) in shape.variants.iter().enumerate() {
+        for (index, field) in payload.iter().enumerate() {
+            let mut path = vec![index as u32];
+            visit_record_leaves(program, field, &mut vec![], &mut path, &mut |ty, path| {
+                if let Ty::Param(name) = ty {
+                    fields.push((variant as u32, path.to_vec(), name.clone()));
+                }
+            });
+        }
+    }
+    fields
+}
+
 /// Enumerate concrete integer paths through structurally represented records.
 /// The certificate stores only paths. Its checker resolves them against the
 /// actual declaration again, including after specialization.
 pub fn record_integer_fields(program: &Program, ty: &Ty) -> Vec<Vec<u32>> {
-    fn visit(
-        program: &Program,
-        ty: &Ty,
-        active: &mut Vec<String>,
-        path: &mut Vec<u32>,
-        result: &mut Vec<Vec<u32>>,
-    ) {
-        match ty {
-            Ty::Int(_) | Ty::SInt(_) | Ty::TargetInt(..) if !path.is_empty() => {
-                result.push(path.clone());
-            }
-            Ty::Named(name) | Ty::Apply(name, ..) if !active.contains(name) => {
-                let Ok((record, _)) = shape(program, ty) else {
-                    return;
-                };
-                if !record.snapshot_complete {
-                    return;
-                }
-                active.push(name.clone());
-                for (i, (_, field)) in record.fields.iter().enumerate() {
-                    path.push(i as u32);
-                    visit(program, field, active, path, result);
-                    path.pop();
-                }
-                active.pop();
-            }
-            _ => {}
+    let mut fields = vec![];
+    visit_record_leaves(program, ty, &mut vec![], &mut vec![], &mut |ty, path| {
+        if !path.is_empty() && matches!(ty, Ty::Int(_) | Ty::SInt(_) | Ty::TargetInt(..)) {
+            fields.push(path.to_vec());
         }
-    }
-
-    let mut result = vec![];
-    visit(program, ty, &mut vec![], &mut vec![], &mut result);
-    result
+    });
+    fields
 }
+fn integer_range(ty: &Ty, value: Term) -> Result<Term> {
+    let (width, signed) = match ty {
+        Ty::Int(w) => (*w, false),
+        Ty::SInt(w) => (*w, true),
+        Ty::TargetInt(w @ (32 | 64), signed) => (*w, *signed),
+        Ty::TargetInt(..) => return Err("invalid target snapshot width".into()),
+        _ => return Err("typed postcondition: entry range requires a concrete integer".into()),
+    };
+    let (_, range) = integer_snapshot(width, signed)?;
+    Ok(app(range, value))
+}
+
+/// Derive the physical integer range of a scalar or a selected record field.
+pub fn integer_range_at_path(
+    program: Option<&crate::Program>,
+    models: &Models,
+    ty: &Ty,
+    mut value: Term,
+    path: &[u32],
+) -> Result<Term> {
+    let mut projected_type;
+    let mut ty = ty;
+    for field in path {
+        let p = program.ok_or("typed postcondition: an entry range field needs a declaration")?;
+        let (record, types) = struct_model(p, models, ty)?;
+        let field = *field as usize;
+        projected_type = record
+            .fields
+            .into_iter()
+            .nth(field)
+            .ok_or("typed postcondition: unknown entry range field")?
+            .1;
+        ty = &projected_type;
+        value = project(&types, &marker(&record.origin)?.0, value, field)?;
+    }
+    integer_range(ty, value)
+}
+
 /// The scalar snapshot preserves the mathematical value and checked range.
 pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
     if !matches!(width, 8 | 16 | 32 | 64 | 128) {
@@ -447,7 +546,13 @@ pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
 }
 
 pub fn snapshot_type(program: Option<&Program>, ty: &Ty) -> Result<Term> {
-    derive::<true>(program, &Models::new(), ty, &[], &[])
+    snapshot_type_in(program, &Models::new(), ty)
+}
+
+/// The supplied carriers belong to snapshot parameters of a pure logical
+/// telescope. They are independent of the runtime model parameters.
+pub fn snapshot_type_in(program: Option<&Program>, snapshots: &Models, ty: &Ty) -> Result<Term> {
+    derive::<true>(program, snapshots, ty, &[], &[])
 }
 
 fn scalar_snapshot(ty: &Ty) -> Result<Term> {
@@ -538,11 +643,14 @@ fn derive<const SNAPSHOT: bool>(
                 .collect::<Result<Vec<_>>>()?;
             product_type(&fields, marker(&shape.origin)?.0)
         }
+        Ty::Param(name) => models.get(name).cloned().ok_or_else(|| {
+            if SNAPSHOT {
+                "runtime model: missing abstract snapshot".into()
+            } else {
+                "runtime model: missing abstract model".into()
+            }
+        }),
         ty if SNAPSHOT => scalar_snapshot(ty),
-        Ty::Param(name) => models
-            .get(name)
-            .cloned()
-            .ok_or_else(|| "runtime model: missing abstract model".into()),
         Ty::Int(_) | Ty::TargetInt(_, false) | Ty::Char => Ok(c("Nat", &[])),
         Ty::SInt(_) | Ty::TargetInt(_, true) => Ok(c("Int", &[])),
         Ty::Bool => Ok(c("Bool", &[])),
@@ -559,7 +667,15 @@ pub fn struct_model(
 }
 
 pub fn struct_snapshot(program: &Program, ty: &Ty) -> Result<(StructShape, Vec<Term>)> {
-    struct_representation::<true>(program, &Models::new(), ty)
+    struct_snapshot_in(program, &Models::new(), ty)
+}
+
+pub fn struct_snapshot_in(
+    program: &Program,
+    snapshots: &Models,
+    ty: &Ty,
+) -> Result<(StructShape, Vec<Term>)> {
+    struct_representation::<true>(program, snapshots, ty)
 }
 
 fn struct_representation<const SNAPSHOT: bool>(
@@ -596,7 +712,170 @@ pub fn enum_model(
 }
 
 pub fn enum_snapshot(program: &Program, ty: &Ty) -> Result<(EnumShape, Vec<Vec<Term>>)> {
-    enum_representation::<true>(program, &Models::new(), ty)
+    enum_snapshot_in(program, &Models::new(), ty)
+}
+
+pub fn enum_snapshot_in(
+    program: &Program,
+    snapshots: &Models,
+    ty: &Ty,
+) -> Result<(EnumShape, Vec<Vec<Term>>)> {
+    enum_representation::<true>(program, snapshots, ty)
+}
+
+/// Collect integer paths in each variant, in declaration order. Specialization
+/// keeps the paths selected for the declaration's original physical types.
+pub fn enum_integer_fields(program: &Program, ty: &Ty) -> Option<Vec<Vec<EnumRangeField>>> {
+    let (shape, _) = enum_shape(program, ty).ok()?;
+    if !shape.snapshot_complete {
+        return None;
+    }
+    let positions: Vec<Vec<EnumRangeField>> = shape
+        .variants
+        .iter()
+        .map(|(_, fields)| {
+            let mut positions = Vec::new();
+            for (i, field) in fields.iter().enumerate() {
+                let i = i as u32;
+                match field {
+                    Ty::Int(_) | Ty::SInt(_) | Ty::TargetInt(..) => {
+                        positions.push(EnumRangeField::Direct(i));
+                    }
+                    Ty::Named(_) | Ty::Apply(..) => {
+                        positions.extend(record_integer_fields(program, field).into_iter().map(
+                            |path| EnumRangeField::Nested(std::iter::once(i).chain(path).collect()),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            positions
+        })
+        .collect();
+    positions
+        .iter()
+        .any(|variant| !variant.is_empty())
+        .then_some(positions)
+}
+
+/// Select the physical range proposition for the actual modeled constructor.
+pub fn enum_range(
+    p: &Program,
+    models: &Models,
+    ty: &Ty,
+    root: Term,
+    positions: &[Vec<EnumRangeField>],
+) -> Result<Term> {
+    let (shape, variants) = enum_model(p, models, ty)?;
+    let handlers = enum_range_handlers(p, models, &shape, &variants, positions)?;
+    let payload_type = enum_payload_type(&variants)?;
+    let payload = project(
+        std::slice::from_ref(&payload_type),
+        &marker(&shape.origin)?.0,
+        root,
+        0,
+    )?;
+    enum_payload_range(&variants, &handlers, payload)
+}
+
+/// Build one range predicate per modeled variant.
+pub fn enum_range_handlers(
+    p: &Program,
+    models: &Models,
+    shape: &EnumShape,
+    variants: &[Vec<Term>],
+    positions: &[Vec<EnumRangeField>],
+) -> Result<Vec<Term>> {
+    if positions.len() != variants.len() || positions.iter().all(Vec::is_empty) {
+        return Err("typed postcondition: entry range requires positions for every variant".into());
+    }
+    shape
+        .variants
+        .iter()
+        .zip(variants)
+        .zip(positions)
+        .map(|(((_, fields), domains), indices)| -> Result<Term> {
+            if indices
+                .windows(2)
+                .any(|pair| pair[0].path() >= pair[1].path())
+            {
+                return Err(
+                    "typed postcondition: entry range positions must be strictly increasing".into(),
+                );
+            }
+            let payload_models = indices
+                .iter()
+                .any(|field| matches!(field, EnumRangeField::Nested(_)))
+                .then(|| {
+                    models
+                        .iter()
+                        .map(|(name, term)| {
+                            Ok((name.clone(), shift(term, domains.len() as u32, 0)?))
+                        })
+                        .collect::<Result<Models>>()
+                })
+                .transpose()?;
+            let facts = indices.iter().map(|field| {
+                let (i, path) = match field {
+                    EnumRangeField::Direct(i) => (*i, [].as_slice()),
+                    EnumRangeField::Nested(positions) => match positions.as_slice() {
+                        [i, rest @ ..] if !rest.is_empty() => (*i, rest),
+                        _ => {
+                            return Err(
+                                "typed postcondition: nested entry range needs a record field"
+                                    .into(),
+                            );
+                        }
+                    },
+                };
+                let ty = fields
+                    .get(i as usize)
+                    .ok_or("typed postcondition: unknown entry range payload")?;
+                let index = (domains.len() - 1 - i as usize) as u32;
+                integer_range_at_path(
+                    Some(p),
+                    payload_models.as_ref().unwrap_or(models),
+                    ty,
+                    Term::Bound { index },
+                    path,
+                )
+            });
+            let body = conjoin_ranges(facts)?.unwrap_or_else(|| c("True", &[]));
+            domains
+                .iter()
+                .enumerate()
+                .rev()
+                .try_fold(body, |body, (i, domain)| {
+                    Ok(lam(shift(domain, i as u32, 0)?, body))
+                })
+        })
+        .collect()
+}
+
+/// Form the range proposition for a payload under the model's discriminator.
+pub fn enum_payload_range(
+    variants: &[Vec<Term>],
+    handlers: &[Term],
+    payload: Term,
+) -> Result<Term> {
+    enum_elimination::eliminate(
+        1,
+        variants,
+        &lam(enum_payload_type(variants)?, Term::Sort { level: 0 }),
+        handlers,
+        payload,
+    )
+}
+
+pub(crate) fn conjoin_ranges(
+    mut facts: impl Iterator<Item = Result<Term>>,
+) -> Result<Option<Term>> {
+    let Some(first) = facts.next().transpose()? else {
+        return Ok(None);
+    };
+    facts
+        .try_fold(first, |prior, fact| Ok(apps(c("And", &[]), [prior, fact?])))
+        .map(Some)
 }
 
 fn enum_representation<const SNAPSHOT: bool>(

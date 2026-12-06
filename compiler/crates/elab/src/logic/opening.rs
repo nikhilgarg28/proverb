@@ -133,7 +133,7 @@ impl Rewrite {
     /// Eq.rec over `left = right` with motive `P(b) -> P(left)` transports
     /// a result of the opened type back to its original opaque type. Its base
     /// case is identity; no equality is assumed by the transport builder.
-    fn fold(&self, goal: &Term, proof: Term, sort: u32) -> Term {
+    pub(super) fn fold(&self, goal: &Term, proof: Term, sort: u32) -> Term {
         let variable = Term::Bound { index: 1 };
         let original = shifted(goal, 2, 0);
         let changed = replace(&original, &shifted(&self.left, 2, 0), &variable, 0);

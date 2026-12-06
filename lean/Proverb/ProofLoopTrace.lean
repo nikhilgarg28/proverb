@@ -161,8 +161,11 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
         let outputBinders := step.outputs.zipIdx.map fun (out,i) => ({
           origin := .ordinary (if i+1 == step.outputs.length then .callResult path out.place out.ty else .callFinal path out.place out.ty)
           domain := out.domain} : Binder)
-        let binders := outputBinders ++ step.guarantee.toList.map fun fact =>
-          ({origin := .ordinary (.callGuarantee path),domain := fact} : Binder)
+        let facts : List Binder := step.guarantee.toList.map fun domain =>
+          ⟨.ordinary (.callGuarantee path),domain⟩
+        let snapshots : List Binder := step.snapshots.map fun (output,domain) =>
+          ⟨.ordinary (TypedPostcondition.callSnapshotOrigin path output),domain⟩
+        let binders := outputBinders ++ facts ++ snapshots
         let n := binders.length
         let report ← after step.state (telescope ++ binders) (inputs.map (shift n)) (shift n post) (shiftFrames n frames)
         let tail := report.introduce (binders.map (·.domain))
@@ -276,6 +279,7 @@ def derive (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : List Fn
     types := f.params.map fun p => (p.name,p.ty)
     locals := (f.params.map (·.name)).zip (inputs.map some),resultType := f.ret
     finalNames := (f.params.filter (·.mode == .mut)).map (·.name)
+    callRanges := ← TypedPostcondition.callRanges post
     entryInputs := (f.params.map (·.name)).zip inputs
     models := shiftModels domains.length scope.models,evidence := shiftEvidence domains.length scope.evidence}
   let genericBinders := parameters.zipIdx |>.map fun (p,index) =>
@@ -286,10 +290,16 @@ def derive (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : List Fn
     ({origin := .ordinary (.parameter p.name p.ty),domain} : Binder)
   let telescope := genericBinders ++ evidenceBinders ++ inputsBinders
   let condition ← TypedPostcondition.predicateInScope program {parameters,bounds} state.models state.evidence post post.condition
-  let (state,telescope,inputs,condition) := match ← TypedPostcondition.entryRangePremise program state.models f post with
+  let range ← TypedPostcondition.entryRangePremise program state.models f post
+  let snapshots ← TypedPostcondition.entrySnapshots program state.models f post range.isSome
+  let (state,telescope,inputs,condition) := match range with
     | none => (state,telescope,inputs,condition)
     | some domain => (state.shift 1,telescope ++ [({origin := .ordinary .entryRanges,domain} : Binder)],
         inputs.map (shift 1),shift 1 condition)
+  let telescope := telescope ++ snapshots.domains.map (fun domain => ({origin := .ordinary .entrySnapshot,domain} : Binder))
+  let state := {state.shift snapshots.domains.length with callSnapshots := snapshots.results}
+  let inputs := inputs.map (shift snapshots.domains.length)
+  let condition := shift snapshots.domains.length condition
   let required ← TypedPostcondition.requirementAt program {parameters,bounds} state.models state.evidence post inputs
   let report ← match required with
     | none => analyze requested program {parameters,bounds} state telescope inputs condition [] [([],some code)]

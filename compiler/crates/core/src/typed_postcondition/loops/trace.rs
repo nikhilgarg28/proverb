@@ -869,6 +869,8 @@ pub fn derive(
     }
     let mut d = Derivation {
         function_params: &function.params,
+        call_ranges: CallRanges::new(post)?,
+        call_snapshots: CallSnapshots::default(),
         functions: &program.fns,
         generic_functions: &program.generics.functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,
@@ -877,11 +879,19 @@ pub fn derive(
         declarations,
     };
     let range = entry_range_premise(Some(program), &d.models, &function.params, post)?;
+    let (snapshots, carriers) = entry_snapshots(
+        Some(program),
+        &d.models,
+        &function.params,
+        post,
+        range.is_some(),
+    )?;
     let entry_domains = scope
         .domains
         .iter()
         .chain(&domains)
         .chain(&range)
+        .chain(&snapshots)
         .cloned()
         .collect::<Vec<_>>();
     let mut binders = entry_domains
@@ -897,11 +907,19 @@ pub fn derive(
         locals,
         order: names.clone(),
     };
-    if range.is_some() {
+    for _ in 0..(usize::from(range.is_some()) + snapshots.len()) {
         d = d.shifted()?;
         state = state.shifted(1)?;
         inputs = inputs.iter().map(|v| shift(v, 0)).collect::<Result<_>>()?;
     }
+    d.call_snapshots = CallSnapshots {
+        selections: &post.call_result_snapshots,
+        fields: &post.call_result_snapshot_fields,
+        variants: &post.call_result_snapshot_variants,
+        finals: &post.call_final_snapshots,
+        carriers: &carriers,
+        depth: 0,
+    };
     let required = declarations.requirement(&d.models, &d.evidence, post, &inputs)?;
     if let Some(premise) = &required {
         binders.push(Binder {

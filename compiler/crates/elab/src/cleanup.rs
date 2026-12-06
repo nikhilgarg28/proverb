@@ -407,6 +407,12 @@ impl Cleanup<'_> {
                 out.push(s.clone());
                 (c::Stmt::Block(out), true)
             }
+            c::Stmt::Release(n) => {
+                if let Some(&i) = self.ids.get(n) {
+                    self.set(i, Value::Empty);
+                }
+                (s.clone(), true)
+            }
             c::Stmt::Drop(p) => {
                 self.consume(p);
                 (s.clone(), true)

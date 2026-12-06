@@ -20,6 +20,24 @@ enum Dependency {
     Implementation(ImplId),
 }
 
+pub(crate) fn has_logical_self_bound(
+    resolved: &Resolved,
+    file: FileId,
+    declaration: proverb_syntax::Node<'_>,
+) -> bool {
+    declaration.child(K::Bounds).is_some_and(|bounds| {
+        bounds.children().filter(|node| node.kind() == K::Bound).any(|bound| {
+            bound.child(K::PathType)
+                .and_then(|path| path.children().filter(|node| node.kind() == K::PathSeg).last())
+                .and_then(|segment| segment.child(K::Ident))
+                .is_some_and(|token| {
+                    matches!(crate::logic::resolved_at(resolved, file, token.index()), Some(Def::Builtin(index))
+                        if proverb_resolve::names::BUILTIN[index as usize].0 == "Logical")
+                })
+        })
+    })
+}
+
 pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
     let sigs = &checked.sigs;
     let mut selected = Selection {
@@ -170,18 +188,26 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                 )
             }
             Dependency::Trait(id) => {
-                if w.is_std_item(id, "perm", "Resource") {
-                    selected.logical_traits.insert(id);
-                    continue;
-                }
-                if !selected.traits.insert(id) {
-                    continue;
-                }
-                if let Some(tr) = sigs.traits.get(&id) {
-                    pending.extend(tr.methods.iter().copied().map(Dependency::Function));
-                }
                 let item = w.item(id);
-                (item.file, w.file(item.file).parsed.tree.node(item.node))
+                let declaration = w.file(item.file).parsed.tree.node(item.node);
+                let pure_logical = sigs.traits.get(&id).is_some_and(|trait_| {
+                    trait_.methods.iter().all(|f| sigs.fns[f.0 as usize].logic)
+                        && trait_.associated.iter().all(|member| member.logical)
+                        && has_logical_self_bound(resolved, item.file, declaration)
+                });
+                if pure_logical {
+                    if !selected.logical_traits.insert(id) {
+                        continue;
+                    }
+                } else {
+                    if !selected.traits.insert(id) {
+                        continue;
+                    }
+                    if let Some(tr) = sigs.traits.get(&id) {
+                        pending.extend(tr.methods.iter().copied().map(Dependency::Function));
+                    }
+                }
+                (item.file, declaration)
             }
             Dependency::TypeDeclaration(id) => {
                 let item = w.item(id);

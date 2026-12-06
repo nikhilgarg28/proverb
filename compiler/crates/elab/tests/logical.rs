@@ -2,36 +2,824 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
-fn opaque_enum_snapshots_need_evidence_for_each_payload() {
+fn generic_structural_models_use_the_associated_field_model() {
+    let source = include_str!("generic-structural-model.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let raw_field = source.replace("-> ModelOf<T> { row.item }", "-> Snap<T> { row.item }");
+    let (_, diagnostics) = elaborate(&raw_field);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("row.item"),
+        "{diagnostics}"
+    );
+
+    let wrong_variant = source.replace("    Choice<T>::Here(item)\n}", "    Choice<T>::Empty\n}");
+    let (_, diagnostics) = elaborate(&wrong_variant);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("unfold!(present<T>(item))"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn structural_enums_compose_the_model_of_the_selected_payload() {
+    let source = include_str!("enum-model-composition.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong_tag = source.replace("{ Choice::Here(input) }", "{ input; Choice::Empty }");
+    let (_, diagnostics) = elaborate(&wrong_tag);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let raw_payload = source.replace("Choice::Here(lit) => lit", "Choice::Here(lit) => lit.blink");
+    let (_, diagnostics) = elaborate(&raw_payload);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("lit.blink"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn structural_records_compose_their_fields_declared_models() {
+    let source = include_str!("record-model-composition.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace("    other;\n    input", "    input;\n    other");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let raw = source.replace("-> bool { p.lamp }", "-> Snap<Light> { p.lamp }");
+    let (_, diagnostics) = elaborate(&raw);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+
+#[test]
+fn model_of_a_bound_parameter_uses_its_associated_type() {
+    let source = include_str!("model-bound-alias.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace(
+        "-> ModelOf<T> { <T as View>::model(s) }",
+        "-> Snap<T> { <T as View>::model(s) }",
+    );
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("<T as View>::model(s)"),
+        "{diagnostics}"
+    );
+
+    let associated = include_str!("snapshot-bearing-trait-bound.prvb")
+        .replace(
+            "use std::logical::Model;",
+            "use std::logical::{Model, ModelOf};",
+        )
+        .replace("<B as Model>::M", "ModelOf<B>");
+    let (checked, diagnostics) = elaborate(&associated);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+}
+
+#[test]
+fn a_terminal_nested_arm_can_replace_its_mutable_scrutinee() {
+    let source = include_str!("nested-mutable-terminal-fallback.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let overlap = source.replacen("Boxed::Item(_)) =>", "Boxed::Item(held)) =>", 1);
+    let (_, diagnostics) = elaborate(&overlap);
+    assert!(
+        diagnostics.contains("P0307") && diagnostics.contains("while `held`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn a_fieldless_constructor_does_not_move_a_linear_place() {
+    let source = include_str!("fieldless-linear-match.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let abandon = source.replace("match { ticket } {", "match ticket {");
+    let resolved = resolve(PackageSource::from_example(&abandon));
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let core = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(core.diags.is_empty(), "{}", core.render(&resolved));
+    let (_, diagnostic) = proverb_elab::check_core(&resolved, &core).unwrap();
+    assert!(
+        diagnostic
+            .message
+            .contains("redeem: at return, ticket still holds a value that cannot be discarded"),
+        "{diagnostic:?}"
+    );
+}
+
+#[test]
+fn a_failed_nested_mutable_guard_keeps_the_updated_payload() {
+    let source = include_str!("nested-mutable-payload-guard.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let early = source.replace(
+        "value = 42u32; accept",
+        "value = 42u32; if accept { return value; } false",
+    );
+    let (_, diagnostics) = elaborate(&early);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+
+    let stale = source.replace("prove(current === 42)", "prove(current === 7)");
+    let resolved = resolve(PackageSource::from_example(&stale));
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let core = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(core.diags.is_empty(), "{}", core.render(&resolved));
+    let (_, diagnostic) = proverb_elab::check_core(&resolved, &core).unwrap();
+    assert_eq!(diagnostic.code, proverb_elab::codes::PROOF_NOT_FOUND);
+    assert_eq!(
+        diagnostic.primary.span.start as usize,
+        stale.find("(current === 7)").unwrap()
+    );
+
+    let overlap = source.replace("prove(current === 42);", "x = Outer::Empty;");
+    let (_, diagnostics) = elaborate(&overlap);
+    assert!(
+        diagnostics.contains("P0307") && diagnostics.contains("while `current`"),
+        "{diagnostics}"
+    );
+    assert!(!diagnostics.contains("$match payload"), "{diagnostics}");
+}
+
+#[test]
+fn a_nested_mutable_payload_restores_each_enclosing_enum() {
+    let source = include_str!("nested-mutable-payload.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let stale = source.replace("prove(value === 42)", "prove(value === 7)");
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("value === 7"),
+        "{diagnostics}"
+    );
+
+    let overlap = source.replace("value = 42u32;", "x = Outer::Empty; value = 42u32;");
+    let (_, diagnostics) = elaborate(&overlap);
+    assert!(
+        diagnostics.contains("P0307") && diagnostics.contains("while `value`"),
+        "{diagnostics}"
+    );
+    assert!(!diagnostics.contains("$match payload"), "{diagnostics}");
+}
+
+#[test]
+fn a_failed_mutable_payload_guard_preserves_the_edit_for_the_next_arm() {
+    let source = include_str!("mutable-payload-guard.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let early_return = source.replace(
+        "value = 42u32; passes",
+        "value = 42u32; if passes { return value; } false",
+    );
+    let (_, diagnostics) = elaborate(&early_return);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+
+    let stale = source.replace("prove(later === 42)", "prove(later === 7)");
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("later === 7"),
+        "{diagnostics}"
+    );
+
+    let overlap = source.replace(
+        "value = 42u32; passes",
+        "slot = Slot::Empty; value = 42u32; passes",
+    );
+    let (_, diagnostics) = elaborate(&overlap);
+    assert!(
+        diagnostics.contains("P0307") && diagnostics.contains("while `value`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn captures_select_the_declared_model_and_keep_the_raw_snapshot() {
+    let source = include_str!("custom-model-capture.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replacen("    other;\n    input", "    input;\n    other", 1);
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let no_snapshot = source.replace("snap!(output).blink", "model!(output).blink");
+    let (_, diagnostics) = elaborate(&no_snapshot);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("model!(output).blink"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn logical_equivalence_selects_the_standard_relation_without_using_identity() {
+    let source = include_str!("logical-equivalence.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace("-> @(a == b) { h }", "-> @(a === b) { h }");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+
+    let other_width = source.replace(
+        "bounded_uses_identity(a: Snap<u8>, b: Snap<u8>",
+        "bounded_uses_identity(a: Snap<u8>, b: Snap<u16>",
+    );
+    let (_, diagnostics) = elaborate(&other_width);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+
+#[test]
+fn conditional_logical_witnesses_receive_the_bound_snapshot_type() {
+    let source = include_str!("snapshot-bearing-trait-bound.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace("as Model>::model(s.second)", "as Model>::model(s.first)");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("s.first"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn generic_logical_witnesses_use_the_receiver_snapshot_parameters() {
+    let source = include_str!("generic-receiver-snapshot-witness.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace("-> Out { s.second }", "-> Out { s.first }");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("s.first"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn opaque_enum_snapshots_use_the_actual_entry_payload_ranges() {
     let source = include_str!("opaque-enum-snapshot.prvb");
     let (checked, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&checked.program).unwrap();
 
-    for variant in ["Read", "Write"] {
-        let weak = source.replace(
-            &format!("Packet::{variant}(byte) => byte <= 255"),
-            &format!("Packet::{variant}(byte) => byte <= 256"),
-        );
-        let (_, diagnostics) = elaborate(&weak);
-        assert!(
-            diagnostics.contains("snapshot without range evidence"),
-            "{variant}: {diagnostics}"
-        );
-    }
-    let unrelated = source
-        .replace(
-            "fn snapshot(packet: &Packet<u8>) needs(@(match packet",
-            "fn snapshot(packet: &Packet<u8>, other: &Packet<u8>) needs(@(match other",
-        )
-        .replace("snapshot(&read);", "snapshot(&read, &read);")
-        .replace("snapshot(&write);", "snapshot(&write, &write);")
-        .replace("snapshot(&empty);", "snapshot(&empty, &empty);");
-    let (_, diagnostics) = elaborate(&unrelated);
+    let looping = source.replace(
+        "    let saved = snap!(packet);\n    prove(is_write(saved) === is_write(saved));",
+        "    loop {\n        let saved = snap!(packet);\n\
+         prove(is_write(saved) === is_write(saved));\n        break;\n    }",
+    );
+    let (checked, diagnostics) = elaborate(&looping);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let narrower = source.replace(
+        "    let saved = snap!(packet);",
+        "    prove(match packet { Packet::Read(byte) => byte <= 254, _ => true === true });\n\
+         let saved = snap!(packet);",
+    );
+    let (_, diagnostics) = elaborate(&narrower);
     assert!(
-        diagnostics.contains("snapshot without range evidence"),
+        diagnostics.contains("byte <= 254") && !diagnostics.contains("without range evidence"),
         "{diagnostics}"
     );
+}
+
+#[test]
+fn opaque_enum_snapshots_use_the_selected_target_width_for_payloads() {
+    let template = include_str!("opaque-enum-snapshot.prvb")
+        .replace("Packet<u8>", "Packet<usize>")
+        .replace("Write(i8)", "Write(isize)");
+    for (width, max, min) in [
+        (32, "4294967295usize", "-2147483648isize"),
+        (64, "18446744073709551615usize", "-9223372036854775808isize"),
+    ] {
+        let source = template.replace("255u8", max).replace("-128i8", min);
+        let resolved = resolve(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let target = proverb_target::Target {
+            pointer_width: proverb_target::PointerWidth::from_bits(width).unwrap(),
+            ..proverb_target::Target::host()
+        };
+        let checked = proverb_types::check_for_target(&resolved, 1, true, target);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let core = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(core.diags.is_empty(), "{}", core.render(&resolved));
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
+fn opaque_enum_snapshots_use_nested_record_field_ranges() {
+    let source = include_str!("nested-enum-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let narrower = source.replace(
+        "    let saved = snap!(packet);",
+        "    prove(match packet { Packet::Read(row, _) => row.item.code <= 254, _ => true === true });\n\
+         let saved = snap!(packet);",
+    );
+    let (_, diagnostics) = elaborate(&narrower);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("row.item.code <= 254"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn opaque_enum_call_results_have_ranges_for_the_actual_returned_model() {
+    let source = include_str!("opaque-enum-call-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let direct = include_str!("opaque-enum-snapshot.prvb");
+    let result = direct
+        .replace(
+            "fn snapshot<T>(tag: T, packet: &Packet<u8>) {",
+            "fn opaque(packet: Packet<u8>) -> Packet<u8> { packet }\n\
+             fn snapshot<T>(tag: T, input: Packet<u8>) {\n    let packet = opaque(input);",
+        )
+        .replace(", &", ", ");
+    let (checked, diagnostics) = elaborate(&result);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let looped = source
+        .replacen("    let mut status = false;", "    loop {\n    let mut status = false;", 1)
+        .replace(
+            "    let packet = select(input, take_input, &mut status);",
+            "    let fresh: Packet<Row<Leaf>> = Packet::Empty;\n    let packet = select(fresh, take_input, &mut status);",
+        )
+        .replace(
+            "    prove(read_code(saved, fallback) === read_code(saved, fallback));",
+            "    prove(read_code(saved, fallback) === read_code(saved, fallback));\n    break;\n    }\n    input;",
+        );
+    let (checked, diagnostics) = elaborate(&looped);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let narrower = source
+        .replace(
+            "take_input: bool) {",
+            "take_input: bool) needs(@(match input { Packet::Read(row, _) => row.item.code <= 254, _ => true === true })) {",
+        )
+        .replace(
+            "    prove(status === true);",
+            "    prove(match packet { Packet::Read(row, _) => row.item.code <= 254, _ => true === true });",
+        );
+    let (_, diagnostics) = elaborate(&narrower);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("row.item.code <= 254"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn opaque_scalar_and_record_results_have_ranges_for_the_actual_returned_value() {
+    let source = include_str!("opaque-field-call-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    for (binding, goal) in [
+        ("bounded", "byte <= 254"),
+        ("saved", "row.item.code <= 254"),
+    ] {
+        let narrower = source
+            .replace(
+                "row_input: Row<Leaf>, use_input: bool) {",
+                "row_input: Row<Leaf>, use_input: bool) needs(@(byte_input <= 254), @(row_input.item.code <= 254)) {",
+            )
+            .replace(
+                &format!("    let {binding} = snap!("),
+                &format!("    prove({goal});\n    let {binding} = snap!("),
+            );
+        let (_, diagnostics) = elaborate(&narrower);
+        assert!(
+            diagnostics.contains("P0312") && diagnostics.contains(goal),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn opaque_call_result_ranges_use_the_selected_target_width() {
+    let template = include_str!("opaque-field-call-snapshot.prvb").replace("u8", "usize");
+    for (width, max) in [(32, "4294967295usize"), (64, "18446744073709551615usize")] {
+        let source = template.replace("255usize", max);
+        let resolved = resolve(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let target = proverb_target::Target {
+            pointer_width: proverb_target::PointerWidth::from_bits(width).unwrap(),
+            ..proverb_target::Target::host()
+        };
+        let checked = proverb_types::check_for_target(&resolved, 1, true, target);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let core = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(core.diags.is_empty(), "{}", core.render(&resolved));
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
+fn mutable_call_final_ranges_follow_the_current_places_in_formal_order() {
+    let source = include_str!("opaque-mutable-final-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let looped = r#"logic fn same(x: Snap<u8>) -> @(x === x) { _ }
+fn overwrite(value: &mut u8) { value = 255u8; }
+
+fn main() -> u32 {
+    let mut byte = 0u8;
+    loop {
+        overwrite(&mut byte);
+        let saved = snap!(byte);
+        prove(saved === saved) by same(saved);
+        break;
+    }
+    42
+}
+"#;
+    let (checked, diagnostics) = elaborate(looped);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    for invalid in ["byte <= 1", "word <= 255"] {
+        let source = source.replace(
+            "    prove(answer === 42);",
+            &format!("    prove({invalid});"),
+        );
+        let (_, diagnostics) = elaborate(&source);
+        assert!(
+            diagnostics.contains("P0312") && diagnostics.contains(invalid),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn scalar_snapshot_contracts_preserve_entry_final_and_return_identity() {
+    let source = include_str!("scalar-snapshot-contract.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let signed = source.replace("u8", "i8").replace("255i8", "-128i8");
+    let (checked, diagnostics) = elaborate(&signed);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    for (width, max) in [(32, "4294967295usize"), (64, "18446744073709551615usize")] {
+        let target_source = source.replace("u8", "usize").replace("255usize", max);
+        let resolved = resolve(PackageSource::from_example(&target_source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let target = proverb_target::Target {
+            pointer_width: proverb_target::PointerWidth::from_bits(width).unwrap(),
+            ..proverb_target::Target::host()
+        };
+        let checked = proverb_types::check_for_target(&resolved, 1, true, target);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let core = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert!(core.diags.is_empty(), "{}", core.render(&resolved));
+        proverb_core::check_program(&core.program).unwrap();
+    }
+
+    let wrong_input = source.replace("keep(&mut byte, value);", "keep(&mut byte, 0u8);");
+    let (_, diagnostics) = elaborate(&wrong_input);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let changed = source.replace(
+        "gives(@(snap!(final!(out)) === snap!(out))) {}",
+        "gives(@(snap!(final!(out)) === snap!(out))) { out = 255u8; }",
+    );
+    let (_, diagnostics) = elaborate(&changed);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn record_snapshot_contracts_keep_nested_field_identity() {
+    let source = include_str!("record-snapshot-contract.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let mutates = source.replace(
+        "gives(@(snap!(final!(out)) === snap!(out))) {}",
+        "gives(@(snap!(final!(out)) === snap!(out))) { out.item = Leaf { code: 255u8, bias: -128i8 }; }",
+    );
+    let (_, diagnostics) = elaborate(&mutates);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let wrong_input = source.replace(
+        "keep(&mut current, &row);",
+        "let other = Row { item: Leaf { code: 0u8, bias: 0i8 }, valid: true }; keep(&mut current, &other);",
+    );
+    let (_, diagnostics) = elaborate(&wrong_input);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn enum_snapshot_contracts_check_the_selected_variant_and_payload() {
+    let source = include_str!("enum-snapshot-contract.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    for changed in [
+        source.replace(
+            "gives(@(snap!(final!(packet)) === snap!(packet))) {}",
+            "gives(@(snap!(final!(packet)) === snap!(packet))) { packet = Packet::Empty; }",
+        ),
+        source.replace(
+            "let expected = Packet::Read(42u8);",
+            "let expected = Packet::Read(7u8);",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&changed);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn abstract_entry_snapshots_follow_the_selected_value() {
+    let (checked, diagnostics) = elaborate(include_str!("abstract-entry-snapshot.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let (_, diagnostics) = elaborate("fn bad<T>(a: &T, b: &T) { prove(snap!(a) === snap!(b)); }");
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let (_, diagnostics) = elaborate(
+        "fn bad<T>(value: &mut T, replacement: T) {
+             let before = snap!(value);
+             value = replacement;
+             prove(snap!(value) === before);
+         }",
+    );
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn constructed_generic_snapshots_preserve_payloads_and_tags() {
+    let source = include_str!("constructed-generic-snapshots.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong_payload = source.replace(
+        "prove(item<T>(row_image) === original)",
+        "prove(item<T>(row_image) === replacement)",
+    );
+    let (_, diagnostics) = elaborate(&wrong_payload);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+
+    let wrong_tag = source.replace(
+        "let mut packet = Packet::Read(row);",
+        "let mut packet = Packet::Write(row);",
+    );
+    let (_, diagnostics) = elaborate(&wrong_tag);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+
+#[test]
+fn abstract_record_entry_snapshots_select_the_exact_field_and_version() {
+    let source = include_str!("abstract-record-entry-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    for (from, to, code) in [
+        (
+            "let selected = snap!(input.row.item);",
+            "let selected = snap!(other.row.item);",
+            "P0200",
+        ),
+        (
+            "let selected = snap!(input.row.item);",
+            "let selected = snap!(input.row.other);",
+            "P0200",
+        ),
+        (
+            "prove(snap!(slot.row.item) === replacement);",
+            "prove(snap!(slot.row.item) === before);",
+            "P0312",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&source.replace(from, to));
+        assert!(diagnostics.contains(code), "{diagnostics}");
+    }
+}
+
+#[test]
+fn abstract_enum_entry_snapshots_require_the_actual_entry_value() {
+    let source = include_str!("abstract-enum-entry-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace("=== retained)", "=== other_image)");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+
+    let (_, diagnostics) = elaborate(
+        "enum Packet<T> { Full(T), Empty }
+         fn stale<T>(slot: &mut Packet<T>) {
+             let before = snap!(slot);
+             slot = Packet::Empty;
+             prove(snap!(slot) === before);
+         }",
+    );
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn matched_enum_snapshots_follow_the_selected_payload() {
+    let source = include_str!("matched-enum-payload-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let sibling = source.replace(
+        "snap!(carried.left) === before",
+        "snap!(carried.right) === before",
+    );
+    let (_, diagnostics) = elaborate(&sibling);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let nested = "enum Packet<T> { Read(T), Empty }
+        fn compare<T>(first: &Packet<T>, second: &Packet<T>) {
+            match &first {
+                Packet::Read(outer) => {
+                    let saved = snap!(outer);
+                    match &second {
+                        Packet::Read(inner) => { prove(snap!(outer) === saved); },
+                        Packet::Empty => {},
+                    };
+                },
+                Packet::Empty => {},
+            };
+        }";
+    let (_, diagnostics) = elaborate(nested);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let wrong_argument = nested.replace("snap!(outer) === saved", "snap!(inner) === saved");
+    let (_, diagnostics) = elaborate(&wrong_argument);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn generic_call_snapshots_follow_the_actual_result_version() {
+    let source = include_str!("generic-call-snapshots.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    for prior in ["earlier", "before"] {
+        let wrong = source.replace(
+            "prove(snap!(row.item) === captured);",
+            &format!("prove(snap!(row.item) === {prior});"),
+        );
+        let (_, diagnostics) = elaborate(&wrong);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+    let wrong = source.replace(
+        "prove(snap!(result) === image);",
+        "prove(snap!(result) === saved);",
+    );
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn generic_record_call_snapshots_use_exact_field_provenance() {
+    let source = include_str!("generic-record-call-snapshots.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace(
+        "snap!(moved.row.left) === saved",
+        "snap!(moved.row.right) === saved",
+    );
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let another_call = source
+        .replace(
+            "fn keep<T: ?Discard>",
+            "fn relay<T: ?Discard>(packet: Packet<T>) -> Packet<T> { packet }\n\nfn keep<T: ?Discard>",
+        )
+        .replace("let moved = packet;", "let moved = relay(packet);")
+        .replace(
+            "prove(snap!(moved) === previous);",
+            "let now = snap!(moved); prove(snap!(moved) === now);",
+        );
+    let (_, diagnostics) = elaborate(&another_call);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn generic_enum_call_snapshots_follow_actual_constructor_payloads() {
+    let source = include_str!("generic-enum-call-snapshots.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let another_call = source.replace("let carried = packet;", "let carried = relay(packet);");
+    let (_, diagnostics) = elaborate(&another_call);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn conditional_mutable_payload_overwrites_restore_the_parent() {
+    let source = include_str!("conditional-mutable-payload-overwrite.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let stale = source.replace("=== final_value", "=== entry");
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn abstract_mutable_call_finals_are_distinct_from_entry_siblings_and_return() {
+    let source = include_str!("abstract-mutable-final-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    for unrelated in ["before", "other", "old_first"] {
+        let wrong = source.replace(
+            "prove(snap!(a) === after);",
+            &format!("prove(snap!(a) === {unrelated});"),
+        );
+        let (_, diagnostics) = elaborate(&wrong);
+        assert!(diagnostics.contains("P0312"), "{unrelated}: {diagnostics}");
+    }
+
+    let wrong = source.replace(
+        "prove(snap!(old) === returned);",
+        "prove(snap!(old) === image);",
+    );
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn typed_trait_body_proofs_leave_an_absent_contract_absent() {
+    let source = include_str!("private-trait-body-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace("snap!(value) === image", "snap!(other) === image");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn opaque_enum_call_results_can_have_fieldless_variants() {
+    let (_, diagnostics) = elaborate(
+        "enum Packet<T> { Read(T), Empty }
+         fn relay<T>(p: Packet<T>) -> Packet<T> { p }
+         fn capture<T>(x: T) -> Packet<T> {
+             let opaque = relay(Packet::Read(x));
+             let image = snap!(opaque);
+             prove(snap!(opaque) === image);
+             opaque
+         }",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics}");
 }
 
 #[test]
@@ -2797,6 +3585,23 @@ fn snapshots_retain_their_source_type_and_range_in_logical_signatures() {
     ] {
         let (core, diagnostics) = elaborate(source);
         assert!(!core.diags.is_empty(), "accepted {source}: {diagnostics}");
+    }
+}
+
+#[test]
+fn generic_snapshot_observers_use_a_distinct_carrier() {
+    let source = include_str!("generic-snapshot-observer.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    for invalid in [
+        "use std::logical::ModelOf; logic fn bad<T>(value: ModelOf<T>) -> Snap<T> { value }",
+        "logic fn bad<T, U>(value: Snap<T>) -> Snap<U> { value }",
+    ] {
+        let (core, diagnostics) = elaborate(invalid);
+        assert_eq!(core.diags.len(), 1, "{invalid}: {diagnostics}");
+        assert_eq!(core.diags[0].1.code, proverb_types::codes::MISMATCH);
     }
 }
 

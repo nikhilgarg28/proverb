@@ -1,0 +1,50 @@
+struct Leaf { code: u8 }
+struct Row<T> { item: T, enabled: bool }
+enum Packet<T> { Empty, Read(T, u16), Write(u8) }
+
+logic fn read_code(packet: Snap<Packet<Row<Leaf>>>, fallback: Snap<u8>) -> Snap<u8> {
+    match packet {
+        Packet::Read(row, _) => row.item.code,
+        _ => fallback,
+    }
+}
+
+fn select(input: Packet<Row<Leaf>>, take_input: bool, status: &mut bool) -> Packet<Row<Leaf>>
+    gives(@(final!(status) === true)) {
+    status = true;
+    if take_input {
+        input
+    } else {
+        input;
+        Packet::Read(Row { item: Leaf { code: 255u8 }, enabled: false }, 65535u16)
+    }
+}
+
+fn capture<T>(tag: T, input: Packet<Row<Leaf>>, take_input: bool) {
+    tag;
+    let mut status = false;
+    let packet = select(input, take_input, &mut status);
+    prove(status === true);
+    let saved = snap!(packet);
+    let default_code = 0u8;
+    let fallback = snap!(default_code);
+    prove(read_code(saved, fallback) === read_code(saved, fallback));
+}
+
+fn main() -> u32 {
+    let write: Packet<Row<Leaf>> = Packet::Write(0u8);
+    let empty: Packet<Row<Leaf>> = Packet::Empty;
+    capture(true, write, true);
+    capture(42u8, empty, false);
+
+    let mut status = false;
+    let packet = select(Packet::Empty, false, &mut status);
+    if status {
+        match packet {
+            Packet::Read(_, word) => if word == 65535u16 { 42 } else { 0 },
+            _ => 0,
+        }
+    } else {
+        0
+    }
+}

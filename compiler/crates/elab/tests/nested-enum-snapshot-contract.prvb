@@ -1,0 +1,14 @@
+struct Row<T> { item: T, enabled: bool }
+enum Packet<T> { Read(T), Empty }
+
+fn keep(packet: &mut Packet<Row<i8>>)
+    gives(@(snap!(final!(packet)) === snap!(packet))) {}
+
+fn main() -> u32 {
+    let mut packet = Packet::Read(Row { item: -128i8, enabled: true });
+    keep(&mut packet);
+    match packet {
+        Packet::Read(row) => if row.item == -128i8 { 42 } else { 0 },
+        Packet::Empty => 0,
+    }
+}

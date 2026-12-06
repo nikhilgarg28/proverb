@@ -34,4 +34,33 @@ def payloadValue : List (List Term) → Nat → List Term → Except String Term
     return apps (.constant "PSigma.mk" [1,1]) [c "Bool",family first (payloadType rest),
       c "Bool.true",← payloadValue rest index values]
 
+/-- Select a proposition from the payload constructor. The empty alternative
+is eliminated by its stored proof of False. -/
+def selectProposition (variants : List (List Term)) (handlers : List Term)
+    (payload : Term) : Except String Term := do
+  match variants,handlers with
+  | [],[] =>
+    let impossible := apps (.constant "PSigma.fst" [0,1])
+      [c "False",.lam (c "False") unit,payload]
+    return apps (.constant "False.elim" [1]) [.sort 0,impossible]
+  | fields::rest,firstHandler::otherHandlers =>
+    let first := RuntimeModel.productType fields unit
+    let tail := payloadType rest
+    let choices := family first tail
+    let output : Term := .lam (c "Bool")
+      (.pi (.app (RuntimeModel.shift 1 choices) (.bound 0)) (.sort 0))
+    let liftedFields := fields.map (RuntimeModel.shift 1)
+    let arguments ← (List.range fields.length).mapM
+      (RuntimeModel.project liftedFields unit (.bound 0))
+    let firstBranch : Term := .lam first (apps (RuntimeModel.shift 1 firstHandler) arguments)
+    let liftedRest := rest.map (List.map (RuntimeModel.shift 1))
+    let liftedHandlers := otherHandlers.map (RuntimeModel.shift 1)
+    let tag := apps (.constant "PSigma.fst" [1,1]) [c "Bool",choices,payload]
+    let data := apps (.constant "PSigma.snd" [1,1]) [c "Bool",choices,payload]
+    let fallback ← selectProposition liftedRest liftedHandlers (.bound 0)
+    return apps (.constant "Bool.rec" [1]) [output,firstBranch,.lam tail fallback,tag,data]
+  | _,_ => throw "enum model: one range handler per variant is required"
+termination_by variants.length
+decreasing_by simp
+
 end Proverb.EnumModel

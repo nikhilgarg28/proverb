@@ -13,7 +13,7 @@ fn fallback<T>(x: Slot<T>, d: T) -> (r: T)
 
 fn flatten<T: ?Discard>(x: Slot<Slot<T>>) -> (r: Slot<T>)
     gives(@(match x { Slot::Full(v) => r === v, Slot::Empty => r === Slot<T>::Empty })) {
-    match x { Slot::Full(v) => v, Slot::Empty => Slot::Empty }
+    match { x } { Slot::Full(v) => v, Slot::Empty => Slot::Empty }
 }
 
 fn ok_or<T: ?Discard, E>(x: Slot<T>, e: E) -> (r: Outcome<T,E>)
@@ -21,7 +21,7 @@ fn ok_or<T: ?Discard, E>(x: Slot<T>, e: E) -> (r: Outcome<T,E>)
         Slot::Full(v) => r === Outcome<T,E>::Value(v),
         Slot::Empty => r === Outcome<T,E>::Error(e)
     })) {
-    match x { Slot::Full(v) => Outcome::Value(v), Slot::Empty => Outcome::Error(e) }
+    match { x } { Slot::Full(v) => Outcome::Value(v), Slot::Empty => Outcome::Error(e) }
 }
 
 fn extract<T: ?Discard>(x: Slot<T>) -> (r: T)

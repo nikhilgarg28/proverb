@@ -1,0 +1,55 @@
+struct Leaf { code: u8, bias: i8 }
+struct Row<T> { item: T }
+enum Packet { Empty, Read(u8) }
+
+logic fn same(x: Snap<u8>) -> @(x === x) { _ }
+logic fn observe(row: Snap<Row<Leaf>>) -> Snap<u8> { row.item.code }
+logic fn has_byte(packet: Snap<Packet>) -> bool {
+    match packet { Packet::Empty => false, Packet::Read(_) => true }
+}
+
+fn overwrite(byte: &mut u8, word: &mut u16, row: &mut Row<Leaf>, packet: &mut Packet,
+             choose_max: bool) -> (r: u32)
+    gives(@(r === 42), @(final!(word) === 256)) {
+    word = 256u16;
+    if choose_max {
+        byte = 255u8;
+        row = Row { item: Leaf { code: 255u8, bias: -128i8 } };
+        packet = Packet::Read(255u8);
+    } else {
+        byte = 0u8;
+        row = Row { item: Leaf { code: 0u8, bias: 127i8 } };
+        packet = Packet::Empty;
+    }
+    42
+}
+
+fn capture<T>(tag: T, choose_max: bool) -> u32 {
+    tag;
+    let mut packet = Packet::Empty;
+    let mut row = Row { item: Leaf { code: 1u8, bias: 0i8 } };
+    let mut word = 2u16;
+    let mut byte = 1u8;
+    let initial = snap!(byte);
+    prove(byte <= 1);
+    let answer = overwrite(&mut byte, &mut word, &mut row, &mut packet, choose_max);
+    prove(answer === 42);
+    prove(word === 256);
+    let bounded = snap!(byte);
+    let word_snapshot = snap!(word);
+    let row_snapshot = snap!(row);
+    let packet_snapshot = snap!(packet);
+    prove(initial === initial) by same(initial);
+    prove(bounded === bounded) by same(bounded);
+    prove(word_snapshot === word_snapshot);
+    prove(observe(row_snapshot) === observe(row_snapshot));
+    prove(has_byte(packet_snapshot) === has_byte(packet_snapshot));
+
+    if word == 256u16 && byte == 255u8 { answer } else { 0 }
+}
+
+fn main() -> u32 {
+    let yes = capture(true, true);
+    let no = capture(3u8, false);
+    if yes == 42 && no == 0 { 42 } else { 0 }
+}

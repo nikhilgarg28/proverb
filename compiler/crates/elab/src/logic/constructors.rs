@@ -66,22 +66,8 @@ impl Context<'_> {
             .get(&id)
             .ok_or_else(|| unsupported(path, "construction of a declared proposition proof"))?;
         self.model_requirements(&receiver, path)?;
-        let available = self
-            .runtime_models
-            .iter()
-            .map(|(r, position)| {
-                (
-                    r.clone(),
-                    Term::Bound {
-                        index: (self.parameters.len() - 1 - position) as u32,
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
-        let (shape, variants) = self
-            .traits
-            .enum_model(&receiver, &available)
-            .ok_or_else(|| unsupported(path, "this logical enum constructor's model"))?;
+        let available = self.model_carriers();
+        let (shape, variants) = self.source_enum_model(&receiver, path, &available)?;
         let fields = &variants[variant];
         if fields.len() != args.len() {
             return Err(Box::new(
@@ -116,9 +102,7 @@ impl Context<'_> {
             marker,
         )
         .map_err(|_| unsupported(path, "this logical enum constructor"))?;
-        let expected = self
-            .model(&receiver)
-            .ok_or_else(|| unsupported(path, "this logical enum model"))?;
+        let expected = self.source_model_shape(&receiver, path, None)?.ty;
         if !self.check(value.clone(), expected) {
             return Err(self.mismatch(path));
         }

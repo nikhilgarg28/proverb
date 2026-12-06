@@ -4929,13 +4929,12 @@ impl<'a> Lw<'a> {
         }
         let nested = arms().any(|arm| self.nested_tag_arm(arm));
         if nested && place && !self.tys.copy(sty) {
-            let fieldless = arms().any(match_enum::names_fieldless_variant);
-            let inspect = !fieldless && arms().all(|arm| self.nonbinding_arm(arm));
-            if !inspect && (fieldless || arms().any(|arm| arm.child(K::If).is_some())) {
+            let inspect = arms().all(|arm| self.nonbinding_arm(arm));
+            if !inspect && arms().any(|arm| arm.child(K::If).is_some()) {
                 return Err(ny(
                     scrut.span(),
                     "here",
-                    "inspecting nested constructors in a non-Copy place with guarded or fieldless arms",
+                    "inspecting nested constructors in a non-Copy place with guarded binding arms",
                 ));
             }
             let place = self.borrowed_argument_place(scrut, Mode::Shr)?;
@@ -4972,11 +4971,7 @@ impl<'a> Lw<'a> {
                 returning,
             );
         }
-        if place
-            && !self.tys.copy(sty)
-            && arms().any(match_enum::tag_arm)
-            && !arms().any(match_enum::names_fieldless_variant)
-        {
+        if place && !self.tys.copy(sty) && arms().any(match_enum::tag_arm) {
             let place = self.borrowed_argument_place(scrut, Mode::Shr)?;
             return self.ordered_enum_match(
                 e,

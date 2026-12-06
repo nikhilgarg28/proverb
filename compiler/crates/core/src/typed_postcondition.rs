@@ -4,6 +4,9 @@
 //! It complements normal ownership/type checks; unsupported bodies fail closed.
 use crate::logical_witness::Scope;
 use crate::proof_kernel::{CheckedLogicEnv, Term};
+use crate::runtime_model::{
+    self, conjoin_ranges, enum_range, integer_range_at_path, snapshot_field_type,
+};
 use crate::syntax::{FnDecl, Mode, Operand, Place, Stmt, Ty, TypeParameter, TypedPostcondition};
 use std::collections::HashMap;
 mod calls;
@@ -351,6 +354,8 @@ fn comparison_facts(op: &str, ty: &Ty, left: Term, right: Term, result: Term) ->
 #[derive(Clone)]
 struct Derivation<'a> {
     function_params: &'a [crate::Param],
+    call_ranges: CallRanges<'a>,
+    call_snapshots: CallSnapshots<'a>,
     functions: &'a [FnDecl],
     generic_functions: &'a [crate::GenericFnDecl],
     post: Term,
@@ -580,6 +585,8 @@ impl Derivation<'_> {
     fn shifted(&self) -> Result<Self> {
         Ok(Self {
             function_params: self.function_params,
+            call_ranges: self.call_ranges,
+            call_snapshots: self.call_snapshots.shifted(),
             functions: self.functions,
             generic_functions: self.generic_functions,
             post: shift(&self.post, 0)?,
@@ -804,7 +811,11 @@ impl Derivation<'_> {
                             .continue_call::<TRACE>(locals, inputs, transition, rest, trace);
                     }
                     if callee.ret_mode != Mode::Shr
-                        || callee.typed_postcondition.is_none()
+                        || callee
+                            .typed_postcondition
+                            .as_ref()
+                            .and_then(TypedPostcondition::public_contract)
+                            .is_none()
                         || callee.params.iter().any(|p| p.mode == Mode::Mut)
                     {
                         return Err("typed hold-call requires a contracted shared accessor".into());
@@ -1399,11 +1410,25 @@ pub fn requirement_terms_in(
     parameters: &[TypeParameter],
     bounds: &[crate::TraitApplication],
 ) -> Result<Option<(Term, Term)>> {
-    let Some((post, predicate)) = function
-        .typed_postcondition
-        .as_ref()
-        .and_then(|post| Some((post, post.requirement.as_ref()?)))
-    else {
+    let Some(post) = function.typed_postcondition.as_ref() else {
+        return Ok(None);
+    };
+    if post.body_only {
+        // Specialization applies the closed model arguments. The kernel
+        // checks the full type, while this test checks the predicate head.
+        let mut conclusion = &post.condition;
+        loop {
+            conclusion = match conclusion {
+                Term::Lam { body, .. } => body,
+                Term::App { r#fn, .. } => r#fn,
+                _ => break,
+            };
+        }
+        if function.body.is_none() || post.requirement.is_some() || *conclusion != c("True") {
+            return Err("a private body certificate cannot supply a public contract".into());
+        }
+    }
+    let Some(predicate) = post.requirement.as_ref() else {
         return Ok(None);
     };
     let declarations = Declarations {
@@ -1442,7 +1467,14 @@ pub fn declaration_terms_in(
     };
     let (scope, domains, result_predicate, models) =
         contract_scope(declarations, function, parameters, bounds)?;
-    entry_range_premise(Some(program), &models, &function.params, post)?;
+    let range = entry_range_premise(Some(program), &models, &function.params, post)?;
+    entry_snapshot_domains(
+        Some(program),
+        &models,
+        &function.params,
+        post,
+        range.is_some(),
+    )?;
     let type_ = scope.close(
         domains
             .iter()
@@ -1454,7 +1486,7 @@ pub fn declaration_terms_in(
     Ok((scope.close(condition, true), type_))
 }
 
-/// Derive entry facts from the actual runtime parameter types. A certificate
+/// Derive entry facts from actual runtime parameter types. A certificate
 /// can select integer positions but cannot specify their ranges.
 pub fn entry_range_premise(
     program: Option<&crate::Program>,
@@ -1462,11 +1494,12 @@ pub fn entry_range_premise(
     params: &[crate::Param],
     post: &TypedPostcondition,
 ) -> Result<Option<Term>> {
-    use crate::runtime_model::{marker, project, struct_model};
     let positions = &post.entry_range_parameters;
     let fields = &post.entry_range_fields;
+    let variants = &post.entry_range_variants;
     if positions.windows(2).any(|pair| pair[0] >= pair[1])
         || fields.windows(2).any(|pair| pair[0] >= pair[1])
+        || variants.windows(2).any(|pair| pair[0].0 >= pair[1].0)
     {
         return Err(
             "typed postcondition: entry range positions must be strictly increasing".into(),
@@ -1479,44 +1512,318 @@ pub fn entry_range_premise(
         .iter()
         .map(|i| (*i, [].as_slice()))
         .chain(fields.iter().map(|(i, path)| (*i, path.as_slice())));
-    let mut facts = subjects.map(|(position, path)| -> Result<Term> {
+    let parameter_model = |position: u32| -> Result<(&Ty, Term)> {
         let i = position as usize;
         let parameter = params
             .get(i)
             .ok_or("typed postcondition: unknown entry range parameter")?;
         let index =
             u32::try_from(params.len() - 1 - i).map_err(|_| "too many runtime parameters")?;
-        let mut ty = parameter.ty.clone();
-        let mut value = Term::Bound { index };
-        for field in path {
-            let p =
-                program.ok_or("typed postcondition: an entry range field needs a declaration")?;
-            let (record, types) = struct_model(p, models, &ty)?;
-            let field = *field as usize;
-            ty = record
-                .fields
-                .get(field)
-                .ok_or("typed postcondition: unknown entry range field")?
-                .1
-                .clone();
-            value = project(&types, &marker(&record.origin)?.0, value, field)?;
-        }
-        let (width, signed) = match ty {
-            Ty::Int(w) => (w, false),
-            Ty::SInt(w) => (w, true),
-            Ty::TargetInt(w @ (32 | 64), signed) => (w, signed),
-            Ty::TargetInt(..) => return Err("invalid target snapshot width".into()),
-            _ => return Err("typed postcondition: entry range requires a concrete integer".into()),
-        };
-        let (_, range) = crate::runtime_model::integer_snapshot(width, signed)?;
-        Ok(app(range, value))
-    });
-    let Some(first) = facts.next().transpose()? else {
-        return Ok(None);
+        Ok((&parameter.ty, Term::Bound { index }))
     };
-    facts
-        .try_fold(first, |prior, fact| Ok(conjunction(prior, fact?)))
-        .map(Some)
+    let facts = subjects.map(|(position, path)| {
+        let (ty, value) = parameter_model(position)?;
+        integer_range_at_path(program, models, ty, value, path)
+    });
+    conjoin_ranges(facts.chain(variants.iter().map(|(position, fields)| {
+        let p = program.ok_or("typed postcondition: an entry range variant needs a declaration")?;
+        let (ty, root) = parameter_model(*position)?;
+        enum_range(p, models, ty, root, fields)
+    })))
+}
+
+/// A private certificate must hold for arbitrary entry snapshots. Only
+/// selected places and their shared types determine the telescope. A variant
+/// field can be observed only under its actual entry constructor equation.
+pub fn entry_snapshot_domains(
+    program: Option<&crate::Program>,
+    models: &Models,
+    params: &[crate::Param],
+    post: &TypedPostcondition,
+    after_range: bool,
+) -> Result<Vec<Term>> {
+    Ok(entry_snapshots(program, models, params, post, after_range)?.0)
+}
+
+type SnapshotCarrier = (Ty, usize);
+
+fn enum_snapshot_domain(
+    program: &crate::Program,
+    models: &Models,
+    ty: &Ty,
+    variant: u32,
+    root: Term,
+    carrier: Term,
+) -> Result<Term> {
+    let (shape, variants) = runtime_model::enum_model(program, models, ty)?;
+    let field_types = variants
+        .get(variant as usize)
+        .ok_or("typed postcondition: unknown snapshot variant")?;
+    let count = field_types.len() as u32;
+    let observed = runtime_model::enum_elimination::Observed::new(&variants, &shape.origin, root)?;
+    let fields = (0..count)
+        .rev()
+        .map(|index| Term::Bound { index })
+        .collect::<Vec<_>>();
+    let (guard, _) = observed.branch(variant as usize, &fields)?;
+    field_types.iter().enumerate().rev().try_fold(
+        pi(guard, runtime_model::shift(&carrier, count + 1, 0)?),
+        |body, (index, field)| {
+            Ok::<_, String>(pi(runtime_model::shift(field, index as u32, 0)?, body))
+        },
+    )
+}
+
+fn valid_snapshot_paths(paths: &crate::CallSnapshotPaths) -> bool {
+    !paths.is_empty()
+        && paths.iter().all(|(path, _)| !path.is_empty())
+        && paths.windows(2).all(|pair| pair[0].0 < pair[1].0)
+}
+
+fn entry_snapshots(
+    program: Option<&crate::Program>,
+    models: &Models,
+    params: &[crate::Param],
+    post: &TypedPostcondition,
+    after_range: bool,
+) -> Result<(Vec<Term>, Vec<SnapshotCarrier>)> {
+    let selections = &post.call_result_snapshots;
+    let fields = &post.call_result_snapshot_fields;
+    let variants = &post.call_result_snapshot_variants;
+    let finals = &post.call_final_snapshots;
+    if finals.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+        return Err(
+            "typed postcondition: mutable call snapshot places must be strictly increasing".into(),
+        );
+    }
+    if selections.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+        return Err(
+            "typed postcondition: call snapshot destinations must be strictly increasing".into(),
+        );
+    }
+    if fields.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+        || fields.iter().any(|(_, paths)| !valid_snapshot_paths(paths))
+    {
+        return Err("typed postcondition: call field snapshots require increasing destinations and nonempty paths".into());
+    }
+    if variants.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+        || variants.iter().any(|(_, tags)| {
+            tags.is_empty()
+                || tags.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+                || tags.iter().any(|(_, paths)| !valid_snapshot_paths(paths))
+        })
+    {
+        return Err("typed postcondition: call payload snapshots require increasing variants and nonempty paths".into());
+    }
+    let groups = selections
+        .iter()
+        .chain(finals)
+        .map(|(_, group)| group)
+        .chain(
+            fields
+                .iter()
+                .flat_map(|(_, paths)| paths.iter().map(|(_, group)| group)),
+        )
+        .chain(variants.iter().flat_map(|(_, cases)| {
+            cases
+                .iter()
+                .flat_map(|(_, paths)| paths.iter().map(|(_, group)| group))
+        }));
+    if groups.into_iter().any(|group| {
+        *group as usize >= post.entry_snapshot_groups.len() + post.call_result_snapshot_types.len()
+    }) {
+        return Err("typed postcondition: unknown call snapshot group".into());
+    }
+    let mut domains = Vec::new();
+    let mut carriers = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut previous = None;
+    for group in &post.entry_snapshot_groups {
+        let first = group
+            .first()
+            .ok_or("typed postcondition: empty entry snapshot group")?;
+        if previous.is_some_and(|position| position >= first.position())
+            || group
+                .windows(2)
+                .any(|pair| pair[0].position() >= pair[1].position())
+        {
+            return Err("typed postcondition: unordered entry snapshots".into());
+        }
+        previous = Some(first.position());
+        let mut group_type = None;
+        let position = domains.len();
+        domains.push(Term::Sort { level: 1 });
+        for (index, place) in group.iter().enumerate() {
+            let (position, variant, path) = place.position();
+            if !seen.insert(place.position()) {
+                return Err("typed postcondition: duplicate entry snapshot".into());
+            }
+            let parameter = params
+                .get(position as usize)
+                .ok_or("typed postcondition: unknown entry snapshot parameter")?;
+            let field_type;
+            let ty = match place {
+                crate::EntrySnapshotPlace::Parameter(_) => &parameter.ty,
+                crate::EntrySnapshotPlace::Field(..)
+                | crate::EntrySnapshotPlace::VariantField(..) => {
+                    let (field, rest) = path
+                        .split_first()
+                        .ok_or("typed postcondition: empty entry snapshot field path")?;
+                    let program = program
+                        .ok_or("typed postcondition: entry snapshot needs a record declaration")?;
+                    let first = match variant {
+                        Some(variant) => runtime_model::snapshot_payload_type(
+                            program,
+                            &parameter.ty,
+                            variant,
+                            *field,
+                        )?,
+                        None => snapshot_field_type(program, &parameter.ty, *field)?,
+                    };
+                    field_type = rest
+                        .iter()
+                        .try_fold(first, |ty, field| snapshot_field_type(program, &ty, *field))?;
+                    &field_type
+                }
+            };
+            if index == 0 {
+                group_type = Some(ty.clone());
+            } else if group_type.as_ref() != Some(ty) {
+                return Err("typed postcondition: entry snapshots have different types".into());
+            }
+            let carrier = Term::Bound {
+                index: index as u32,
+            };
+            let domain = if let Some(variant) = variant {
+                let program = program
+                    .ok_or("typed postcondition: entry snapshot needs an enum declaration")?;
+                let depth = (domains.len() + usize::from(after_range)) as u32;
+                let models = models
+                    .iter()
+                    .map(|(name, term)| Ok((name.clone(), runtime_model::shift(term, depth, 0)?)))
+                    .collect::<Result<Models>>()?;
+                let root = Term::Bound {
+                    index: params.len() as u32 - 1 - position + depth,
+                };
+                enum_snapshot_domain(program, &models, &parameter.ty, variant, root, carrier)?
+            } else {
+                carrier
+            };
+            domains.push(domain);
+        }
+        if !selections.is_empty()
+            || !fields.is_empty()
+            || !variants.is_empty()
+            || !finals.is_empty()
+        {
+            carriers.push((group_type.expect("nonempty group"), position));
+        }
+    }
+    for ty in &post.call_result_snapshot_types {
+        runtime_model::model_type(program, models, ty)?;
+        carriers.push((ty.clone(), domains.len()));
+        domains.push(Term::Sort { level: 1 });
+    }
+    for (_, index) in &mut carriers {
+        *index = domains.len() - 1 - *index;
+    }
+    Ok((domains, carriers))
+}
+
+#[derive(Clone, Copy, Default)]
+struct CallSnapshots<'a> {
+    selections: &'a [(String, u32)],
+    fields: &'a [(String, crate::CallSnapshotPaths)],
+    variants: &'a [(String, crate::CallVariantSnapshotPaths)],
+    finals: &'a [(String, u32)],
+    carriers: &'a [SnapshotCarrier],
+    depth: usize,
+}
+
+impl CallSnapshots<'_> {
+    fn shifted(self) -> Self {
+        Self {
+            depth: self.depth + 1,
+            ..self
+        }
+    }
+
+    fn domain(self, group: u32, output: &Ty, mode: Mode, bound: usize) -> Result<Term> {
+        let (ty, index) = &self.carriers[group as usize];
+        if output != ty || mode == Mode::Shr {
+            return Err(match mode {
+                Mode::Mut => "typed postcondition: a mutable call snapshot has the wrong type",
+                _ => "typed postcondition: call snapshot has the wrong result type or mode",
+            }
+            .into());
+        }
+        let index = u32::try_from(index + self.depth + bound)
+            .map_err(|_| "typed postcondition: call snapshot binder overflow")?;
+        Ok(Term::Bound { index })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CallOutputRanges<'a> {
+    fields: &'a [(String, Vec<Vec<u32>>)],
+    variants: &'a [(String, crate::EnumRangePaths)],
+}
+
+impl<'a> CallOutputRanges<'a> {
+    fn new(
+        fields: &'a [(String, Vec<Vec<u32>>)],
+        variants: &'a [(String, crate::EnumRangePaths)],
+    ) -> Result<Self> {
+        if fields.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+            || variants.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+        {
+            return Err(
+                "typed postcondition: call range destinations must be strictly increasing".into(),
+            );
+        }
+        if fields
+            .iter()
+            .any(|(_, paths)| paths.is_empty() || paths.windows(2).any(|pair| pair[0] >= pair[1]))
+        {
+            return Err(
+                "typed postcondition: call range selection must be nonempty with strictly increasing paths"
+                    .into(),
+            );
+        }
+        Ok(Self { fields, variants })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.fields.is_empty() && self.variants.is_empty()
+    }
+
+    fn select<T>(entries: &'a [(String, T)], destination: &str) -> Option<&'a T> {
+        let position = entries
+            .binary_search_by(|(name, _)| name.as_str().cmp(destination))
+            .ok()?;
+        Some(&entries[position].1)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CallRanges<'a> {
+    result: CallOutputRanges<'a>,
+    finals: CallOutputRanges<'a>,
+}
+
+impl<'a> CallRanges<'a> {
+    fn new(post: &'a TypedPostcondition) -> Result<Self> {
+        Ok(Self {
+            result: CallOutputRanges::new(
+                &post.call_result_range_fields,
+                &post.call_result_range_variants,
+            )?,
+            finals: CallOutputRanges::new(
+                &post.call_final_range_fields,
+                &post.call_final_range_variants,
+            )?,
+        })
+    }
 }
 
 fn obligation_scoped(
@@ -1562,6 +1869,8 @@ fn obligation_scoped(
     }
     let mut derivation = Derivation {
         function_params: &function.params,
+        call_ranges: CallRanges::new(post)?,
+        call_snapshots: CallSnapshots::default(),
         functions,
         generic_functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,
@@ -1575,7 +1884,14 @@ fn obligation_scoped(
         &function.params,
         post,
     )?;
-    if entry_range.is_some() {
+    let (snapshots, carriers) = entry_snapshots(
+        declarations.program,
+        &derivation.models,
+        &function.params,
+        post,
+        entry_range.is_some(),
+    )?;
+    for _ in 0..(usize::from(entry_range.is_some()) + snapshots.len()) {
         derivation = derivation.shifted()?;
         locals = shifted(&locals)?;
         inputs = inputs
@@ -1583,6 +1899,14 @@ fn obligation_scoped(
             .map(|term| shift(term, 0))
             .collect::<Result<_>>()?;
     }
+    derivation.call_snapshots = CallSnapshots {
+        selections: &post.call_result_snapshots,
+        fields: &post.call_result_snapshot_fields,
+        variants: &post.call_result_snapshot_variants,
+        finals: &post.call_final_snapshots,
+        carriers: &carriers,
+        depth: 0,
+    };
     let entry_premise =
         declarations.requirement(&derivation.models, &derivation.evidence, post, &inputs)?;
     let goal = if let Some(trace) = trace.as_mut() {
@@ -1592,6 +1916,7 @@ fn obligation_scoped(
                 .iter()
                 .chain(&domains)
                 .chain(&entry_range)
+                .chain(&snapshots)
                 .cloned()
                 .collect(),
         );
@@ -1635,6 +1960,10 @@ fn obligation_scoped(
             false,
         )
     };
+    let goal = snapshots
+        .into_iter()
+        .rev()
+        .fold(goal, |body, domain| pi(domain, body));
     let goal = match entry_range {
         Some(premise) => pi(premise, goal),
         None => goal,
@@ -1731,8 +2060,20 @@ pub(crate) fn discharge_evidence(
     }
     let (condition, proof) = instantiated_terms_in(program, &[], &[], post)?;
     Ok(TypedPostcondition {
+        body_only: post.body_only,
         entry_range_parameters: post.entry_range_parameters.clone(),
         entry_range_fields: post.entry_range_fields.clone(),
+        entry_range_variants: post.entry_range_variants.clone(),
+        entry_snapshot_groups: post.entry_snapshot_groups.clone(),
+        call_result_snapshot_types: post.call_result_snapshot_types.clone(),
+        call_result_snapshots: post.call_result_snapshots.clone(),
+        call_result_snapshot_fields: post.call_result_snapshot_fields.clone(),
+        call_result_snapshot_variants: post.call_result_snapshot_variants.clone(),
+        call_final_snapshots: post.call_final_snapshots.clone(),
+        call_result_range_fields: post.call_result_range_fields.clone(),
+        call_result_range_variants: post.call_result_range_variants.clone(),
+        call_final_range_fields: post.call_final_range_fields.clone(),
+        call_final_range_variants: post.call_final_range_variants.clone(),
         requirement: Declarations::from(program).requirement(
             &Models::new(),
             &Evidence::new(),

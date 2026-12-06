@@ -1187,6 +1187,42 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
     let witnesses = diff_evidence(root, &exporter, fuzz.min(1000), "witness");
     let generic_witnesses = diff_evidence(root, &exporter, fuzz.min(1000), "generic-witness");
     let certificates = diff_evidence(root, &exporter, fuzz.min(1000), "certificate");
+    let entry_record_snapshots =
+        diff_evidence(root, &exporter, fuzz.min(1000), "entry-record-snapshot");
+    let entry_enum_snapshots =
+        diff_evidence(root, &exporter, fuzz.min(1000), "entry-enum-snapshot");
+    let matched_entry_snapshots =
+        diff_evidence(root, &exporter, fuzz.min(1000), "matched-entry-snapshot");
+    let call_snapshots = diff_evidence(root, &exporter, fuzz.min(1000), "call-snapshot");
+    let call_field_snapshots =
+        diff_evidence(root, &exporter, fuzz.min(1000), "call-field-snapshot");
+    let call_variant_snapshots =
+        diff_evidence(root, &exporter, fuzz.min(1000), "call-variant-snapshot");
+    let mutable_call_snapshots =
+        diff_evidence(root, &exporter, fuzz.min(1000), "mutable-call-snapshot");
+    let generic_receiver_snapshots =
+        diff_evidence(root, &exporter, fuzz.min(1000), "generic-receiver-snapshot");
+    let conditional_receiver_snapshots = diff_evidence(
+        root,
+        &exporter,
+        fuzz.min(1000),
+        "conditional-receiver-snapshot",
+    );
+    let custom_model_captures =
+        diff_evidence(root, &exporter, fuzz.min(1000), "custom-model-capture");
+    let bound_model_aliases = diff_evidence(root, &exporter, fuzz.min(1000), "bound-model-alias");
+    let composed_record_models =
+        diff_evidence(root, &exporter, fuzz.min(1000), "composed-record-model");
+    let composed_enum_models =
+        diff_evidence(root, &exporter, fuzz.min(1000), "composed-enum-model");
+    let generic_structural_models =
+        diff_evidence(root, &exporter, fuzz.min(1000), "generic-structural-model");
+    let nested_mutable_guards =
+        diff_evidence(root, &exporter, fuzz.min(1000), "nested-mutable-guard");
+    let fieldless_linear_matches =
+        diff_evidence(root, &exporter, fuzz.min(1000), "fieldless-linear-match");
+    let nested_terminal_writes =
+        diff_evidence(root, &exporter, fuzz.min(1000), "nested-terminal-write");
     let evidence = diff_evidence(root, &exporter, fuzz.min(1000), "evidence");
     let members = diff_evidence(root, &exporter, fuzz.min(1000), "member-certificate");
     let comparisons = diff_evidence(root, &exporter, fuzz.min(1000), "comparison-certificate");
@@ -1242,6 +1278,23 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         && witnesses
         && generic_witnesses
         && certificates
+        && entry_record_snapshots
+        && entry_enum_snapshots
+        && matched_entry_snapshots
+        && call_snapshots
+        && call_field_snapshots
+        && call_variant_snapshots
+        && mutable_call_snapshots
+        && generic_receiver_snapshots
+        && conditional_receiver_snapshots
+        && custom_model_captures
+        && bound_model_aliases
+        && composed_record_models
+        && composed_enum_models
+        && generic_structural_models
+        && nested_mutable_guards
+        && fieldless_linear_matches
+        && nested_terminal_writes
         && comparisons
         && signed_models
         && aggregate_models

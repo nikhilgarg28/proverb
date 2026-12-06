@@ -109,7 +109,66 @@ private def callerRestoration (written : Nat) : Program := Id.run do
     letv "ignored" u32 (.call "overwrite" [.mut (.loc "p")] [] []),
     .caseE (mv "p") (.cons "Full" ["v"] (.ret (mv "v") []) .nil)]]}
 
+private def guardedPayload (overwriteParent : Bool) (entry := 7) (written := 42) : Program :=
+  let ty := Ty.named "Envelope"
+  let fallback := blk [
+    if overwriteParent then .drop (.loc "p") else .skip,
+    letv "answer" u32 (.use (cp "v")), .release "v", .ret (mv "answer") []]
+  {enums := [{name := "Envelope", plain := true, variants := [("Full",[u32]),("Empty",[])]}],
+   fns := [mainFn u32 [
+      letv "p" ty (.enum "Envelope" "Full" [.nat entry]),
+      .casePlace .mut (.loc "p") (.cons "Full" ["v"] (blk [
+        .drop (.loc "v"), .assign (.loc "v") (.use (.nat written)),
+        letv "guard" .bool (.use (.bool false)),
+        .caseE (cp "guard") (.cons "true" [] (blk [.release "v", .ret (.nat 0) []]) (.cons "false" [] fallback .nil))])
+        (.cons "Empty" [] (.ret (.nat 0) []) .nil))]]}
+
+private def clearAfterGuard (released : Bool) : Program :=
+  let ty := Ty.named "Envelope"
+  let clear := blk [.drop (.loc "p"), .assign (.loc "p") (.enum "Envelope" "Empty" [])]
+  {enums := [{name := "Envelope", plain := true, variants := [("Full",[u32]),("Empty",[])]}],
+   fns := [mainFn u32 [
+      letv "p" ty (.enum "Envelope" "Full" [.nat 7]),
+      letv "guard" .bool (.use (.bool false)),
+      .casePlace .mut (.loc "p") (.cons "Full" ["v"] (blk [
+        .drop (.loc "v"), .assign (.loc "v") (.use (.nat 31)),
+        .caseE (cp "guard") (.cons "true" [] (.release "v")
+          (.cons "false" [] (blk [if released then .release "v" else .skip,clear]) .nil))])
+        (.cons "Empty" [] clear .nil)),
+      .caseE (mv "p") (.cons "Full" ["n"] (.ret (mv "n") []) (.cons "Empty" [] (.ret (.nat 42) []) .nil))]]}
+
+private def nestedMutation (outerFirst : Bool) (entry := 7) (written := 42) : Program :=
+  let inner := Ty.named "Inner"
+  let outer := Ty.named "Outer"
+  let releases := if outerFirst then [Stmt.release "inner", .release "value"] else [.release "value", .release "inner"]
+  {enums := [{name := "Inner", plain := true, variants := [("Item",[u32]),("None",[])]},
+             {name := "Outer", plain := true, variants := [("Packed",[inner]),("Empty",[])]}],
+   fns := [mainFn u32 [
+     letv "original" inner (.enum "Inner" "Item" [.nat entry]),
+     letv "outer" outer (.enum "Outer" "Packed" [mv "original"]),
+     .casePlace .mut (.loc "outer") (.cons "Packed" ["inner"]
+       (.casePlace .mut (.loc "inner") (.cons "Item" ["value"]
+         (blk ([.drop (.loc "value"),.assign (.loc "value") (.use (.nat written))] ++ releases))
+         (.cons "None" [] (.release "inner") .nil)))
+       (.cons "Empty" [] .skip .nil)),
+     .caseE (mv "outer") (.cons "Packed" ["unpacked"]
+       (.caseE (mv "unpacked") (.cons "Item" ["value"] (.ret (mv "value") [])
+         (.cons "None" [] (.ret (.nat 0) []) .nil)))
+       (.cons "Empty" [] (.ret (.nat 0) []) .nil))]]}
+
 def tests : List Test := [
+  {name := "an exclusive nested payload restores both enum places", rule := "core.check.release",
+   accept := true, prog := nestedMutation false, run := some (.returned "42")},
+  {name := "a parent enum hold cannot be released before its child hold", rule := "core.check.release",
+   accept := false, prog := nestedMutation true},
+  {name := "a guard can release the payload before the wildcard replaces its parent", rule := "values.match.assign",
+   accept := true, prog := clearAfterGuard true, run := some (.returned "42")},
+  {name := "a wildcard cannot edit a parent with a remaining payload hold", rule := "core.check.release",
+   accept := false, prog := clearAfterGuard false},
+  {name := "a failed guard preserves its edit through a mutable payload alias", rule := "core.check.case",
+   accept := true, prog := guardedPayload false, run := some (.returned "42")},
+  {name := "a guard fallback cannot replace the parent of a held payload", rule := "core.check.case",
+   accept := false, prog := guardedPayload true},
   {name := "the caller proves an exclusive accessor guarantee after release", rule := "fn.accessor.final",
    accept := true, prog := callerRestoration 42, run := some (.returned "42")},
   {name := "a caller restoration certificate rejects a changed write through the view", rule := "fn.accessor.final",
@@ -127,7 +186,16 @@ def tests : List Test := [
   accept := fault == 0,prog := sample seed fault
   run := if fault == 0 then some (.returned (toString (seed*23%65536))) else none}
 
-def generated (seed : Nat) : Program × Bool := (sample (seed/8+19) (seed%8),seed%8 == 0)
+def generated (seed : Nat) : Program × Bool :=
+  let index := seed / 2
+  if seed % 2 == 0 then
+    (sample (index/8+19) (index%8),index%8 == 0)
+  else if index % 2 == 0 then
+    let overlap := index % 3 == 1
+    (guardedPayload overlap (index % 13) (index % 61 + 13), !overlap)
+  else
+    let outerFirst := index / 2 % 2 == 1
+    (nestedMutation outerFirst (index % 13) (index % 61 + 13), !outerFirst)
 def generatedChecks (env : Lean.Environment) (count : Nat) : Bool :=
   (List.range count).all fun seed =>
     let (p,expected) := generated seed

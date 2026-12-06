@@ -41,6 +41,8 @@ structure State where
   locals : List (String × Option Term)
   resultType : Ty
   finalNames : List String := []
+  callRanges : TypedPostcondition.CallRanges := {}
+  callSnapshots : TypedPostcondition.CallSnapshots := []
   models : LogicalWitness.Models := []
   evidence : LogicalWitness.Evidence := []
   /-- Frozen function input captures, distinct from mutable current places. -/
@@ -51,6 +53,7 @@ def State.shift (state : State) (n : Nat) : State :=
   {state with
     locals := state.locals.map fun (name,value) => (name,value.map (ProofLoop.shift n))
     models := shiftModels n state.models,evidence := shiftEvidence n state.evidence
+    callSnapshots := TypedPostcondition.shiftCallSnapshots n state.callSnapshots
     entryInputs := state.entryInputs.map fun (name,value) => (name,ProofLoop.shift n value)}
 
 def State.read (state : State) (operand : Operand) (program : Program := {}) : Except String Term :=
@@ -385,6 +388,7 @@ structure CallTransition where
   state : State
   outputs : List TypedPostcondition.CallOutput
   guarantee : Option Term
+  snapshots : List (TypedPostcondition.SnapshotOutput × Term)
   requirement : Option Term
 
 def callTransition (p : Program) (context : Generics.Scope) (state : State) (dst : String)
@@ -402,10 +406,13 @@ def callTransition (p : Program) (context : Generics.Scope) (state : State) (dst
     next ← next.consume operand p
   for output in outputs do
     next := (next.shift 1).assign output.place (some (.bound 0))
-  let some post := callee.typedPostcondition | return ⟨next,outputs,none,none⟩
-  let guarantee ← TypedPostcondition.callGuarantee p context state.models state.evidence post arguments outputs.length
-  let requirement ← TypedPostcondition.requirementAt p context state.models state.evidence post arguments
-  return ⟨next.shift 1,outputs,some guarantee,requirement⟩
+  let guarantee ← TypedPostcondition.callFacts p context state.models state.evidence
+    state.callRanges callee arguments outputs
+  let requirement ← TypedPostcondition.callRequirement p context state.models state.evidence callee arguments
+  let snapshots ← TypedPostcondition.callSnapshotDomains p state.models state.callSnapshots dst callee
+    outputs guarantee.toList.length
+  next := next.shift (guarantee.toList.length + snapshots.length)
+  return ⟨next,outputs,guarantee,snapshots,requirement⟩
 
 private partial def body (program : Program) (context : Generics.Scope) (state : State) (inputs : List Term) (post : Term)
     (frames : List Frame) : List Stmt → Except String Term
@@ -448,7 +455,7 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
     return .pi (c "Bool") (.pi fact goal)
   | .assign (.loc name) call :: rest => do
     let step ← callTransition program context state name call
-    let domains := step.outputs.map (·.domain) ++ step.guarantee.toList
+    let domains := step.outputs.map (·.domain) ++ step.guarantee.toList ++ step.snapshots.map Prod.snd
     let n := domains.length
     let tail ← body program context step.state (inputs.map (shift n)) (shift n post) (shiftFrames n frames) rest
     let goal := domains.foldr ProofKernel.Term.pi tail
@@ -540,16 +547,22 @@ def obligation (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : Lis
   let state : State := {
     types := f.params.map fun p => (p.name,p.ty)
     locals := (f.params.map (·.name)).zip (inputs.map some)
+    callRanges := ← TypedPostcondition.callRanges post
     entryInputs := (f.params.map (·.name)).zip inputs
     resultType := f.ret,finalNames := (f.params.filter (·.mode == .mut)).map (·.name)
     models := shiftModels domains.length scope.models
     evidence := shiftEvidence domains.length scope.evidence}
   let condition ← TypedPostcondition.predicateInScope program {parameters,bounds} state.models state.evidence post post.condition
-  let goal ← body program {parameters,bounds} state inputs condition [] [code]
   let close (term : Term) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi term)
   let required ← TypedPostcondition.requirementAt program {parameters,bounds} state.models state.evidence post inputs
-  let goal := required.elim goal (fun r => .pi r (shift 1 goal))
-  let goal := (← TypedPostcondition.entryRangePremise program state.models f post).elim goal (fun r => .pi r (shift 1 goal))
+  let range ← TypedPostcondition.entryRangePremise program state.models f post
+  let snapshots ← TypedPostcondition.entrySnapshots program state.models f post range.isSome
+  let count := snapshots.domains.length + range.toList.length
+  let state := {state.shift count with callSnapshots := snapshots.results}
+  let goal ← body program {parameters,bounds} state (inputs.map (shift count)) (shift count condition) [] [code]
+  let goal := required.elim goal (fun premise => .pi (shift count premise) (shift 1 goal))
+  let goal := snapshots.domains.foldr ProofKernel.Term.pi goal
+  let goal := range.elim goal (.pi · goal)
   return (close result,close goal)
 
 /-- Check this certificate after ordinary core admission has independently

@@ -6,8 +6,15 @@
 // `final` are declared by `mod.std.builtin` and have no source.
 
 pub trait Model {
-    type M;
+    type M: Logical;
     logic fn model(s: Snap<Self>) -> M;
+}
+
+pub trait PartialEquiv: Logical {
+    logic fn equiv(a: Self, b: Self) -> Prop;
+    logic fn sym(a: Self, b: Self, ab: @(Self::equiv(a, b))) -> @(Self::equiv(b, a));
+    logic fn trans(a: Self, b: Self, c: Self, ab: @(Self::equiv(a, b)), bc: @(Self::equiv(b, c)))
+        -> @(Self::equiv(a, c));
 }
 
 // The logic functions on `Nat` that state the results of the bit

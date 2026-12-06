@@ -175,6 +175,12 @@ fn signature(f: &FnDecl) -> Revision {
         lresults,
         ret_mode,
     } = f;
+    // Keep the existing encoding for declarations with no certificate or
+    // with a public contract. A body-only certificate has a distinct shape.
+    let certificate = match typed_postcondition {
+        Some(post) if post.body_only => None,
+        _ => Some(typed_postcondition.is_some()),
+    };
     let mut hash = blake3::Hasher::new();
     encode(
         &mut hash,
@@ -191,7 +197,7 @@ fn signature(f: &FnDecl) -> Revision {
             ret,
             gives,
             gives_p,
-            typed_postcondition.is_some(),
+            certificate,
             lresults,
             ret_mode,
         ),

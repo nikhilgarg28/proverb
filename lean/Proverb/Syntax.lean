@@ -811,6 +811,53 @@ structure ProofArguments where
   evidence : List TraitApplication := []
   deriving Repr, Inhabited
 
+/-- A direct variant payload position or a path through a record payload. -/
+inductive EnumRangeField where
+  | direct (position : Nat)
+  | nested (positions : List Nat)
+  deriving BEq, Repr, Inhabited
+
+def EnumRangeField.path : EnumRangeField → List Nat
+  | .direct i => [i]
+  | .nested positions => positions
+
+instance : Lean.FromJson EnumRangeField where
+  fromJson? j := match j with
+    | .arr _ => EnumRangeField.nested <$> Lean.fromJson? j
+    | _ => EnumRangeField.direct <$> j.getNat?
+
+instance : Lean.ToJson EnumRangeField where
+  toJson
+    | .direct i => Lean.toJson i
+    | .nested positions => Lean.toJson positions
+
+structure EntrySnapshotPlace where
+  parameter : Nat
+  path : List Nat := []
+  variant : Option Nat := none
+  deriving BEq, Repr, Inhabited
+
+instance : Lean.FromJson EntrySnapshotPlace where
+  fromJson? j := do
+    match j with
+    | .arr a =>
+      if a.size == 3 then
+        let parameter ← a[0]!.getNat?
+        let variant ← a[1]!.getNat?
+        let path ← Lean.fromJson? (α := List Nat) a[2]!
+        if path.isEmpty then throw "an entry snapshot payload needs a path"
+        return ⟨parameter,path,some variant⟩
+      let (parameter, path) ← Lean.fromJson? (α := Nat × List Nat) j
+      if path.isEmpty then throw "an entry snapshot field needs a path"
+      return ⟨parameter,path,none⟩
+    | _ => return ⟨← j.getNat?,[],none⟩
+
+instance : Lean.ToJson EntrySnapshotPlace where
+  toJson place :=
+    match place.variant with
+    | some v => .arr #[Lean.toJson place.parameter,Lean.toJson v,Lean.toJson place.path]
+    | none => if place.path.isEmpty then Lean.toJson place.parameter else Lean.toJson (place.parameter,place.path)
+
 structure TypedPostcondition where
   /-- Types whose logical models instantiate the closed predicate/certificate.
   Substitution retains these arguments through specialization. -/
@@ -822,6 +869,8 @@ structure TypedPostcondition where
   condition : ProofKernel.Term
   /-- Certificate for the obligation derived from this function's actual body. -/
   proof : ProofKernel.Term
+  /-- Only checks the body. The conclusion must be trivial and carries no public contract. -/
+  bodyOnly : Bool := false
   /-- None reuses the predicate arguments; some uses this private proof scope. -/
   proofArguments : Option ProofArguments := none
   /-- Closed predicate over entry parameter models, checked at every call. -/
@@ -831,7 +880,43 @@ structure TypedPostcondition where
   entryRangeParameters : List Nat := []
   /-- A parameter position and a nonempty path of physical record field positions. -/
   entryRangeFields : List (Nat × List Nat) := []
+  /-- A parameter position and selected integer field paths for each variant. -/
+  entryRangeVariants : List (Nat × List (List EnumRangeField)) := []
+  /-- Each group selects entry arguments or record fields of one type. A
+  body certificate quantifies over a snapshot type and values for those places. -/
+  entrySnapshotGroups : List (List EntrySnapshotPlace) := []
+  /-- Call output types whose private snapshot carriers follow the entry groups. -/
+  callResultSnapshotTypes : List Ty := []
+  /-- Owned call destinations and their private snapshot carrier positions. -/
+  callResultSnapshots : List (String × Nat) := []
+  /-- Nonempty physical record field paths and their private snapshot carriers. -/
+  callResultSnapshotFields : List (String × List (List Nat × Nat)) := []
+  /-- Selected variants and payload paths at owned call destinations. -/
+  callResultSnapshotVariants : List (String × List (Nat × List (List Nat × Nat))) := []
+  /-- Whole mutable arguments and their private snapshot carrier positions. -/
+  callFinalSnapshots : List (String × Nat) := []
+  /-- A call destination and its selected integer paths. The empty path selects the whole result. -/
+  callResultRangeFields : List (String × List (List Nat)) := []
+  /-- A call destination and the selected integer field paths for each returned variant. -/
+  callResultRangeVariants : List (String × List (List EnumRangeField)) := []
+  /-- Selected integer paths in the final model of each whole mutable call argument. -/
+  callFinalRangeFields : List (String × List (List Nat)) := []
+  /-- Selected paths for each variant in a final mutable argument model. -/
+  callFinalRangeVariants : List (String × List (List EnumRangeField)) := []
   deriving Repr, Inhabited
+
+namespace TypedPostcondition
+
+def publicContract (post : TypedPostcondition) : Option TypedPostcondition :=
+  if post.bodyOnly then none else some post
+
+def trivialBodyPredicate : ProofKernel.Term → Bool
+  | .lam _ body => trivialBodyPredicate body
+  | .app function _ => trivialBodyPredicate function
+  | .constant "True" [] => true
+  | _ => false
+
+end TypedPostcondition
 
 /-- A function. `needs` and `gives` list permissions; `needsP` and `givesP`
 list propositions. Each may mention parameter names and the logical

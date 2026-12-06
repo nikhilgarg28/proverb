@@ -213,8 +213,24 @@ impl Substitution {
                 .collect(),
             gives_p: f.gives_p.iter().map(|t| self.term(t)).collect(),
             typed_postcondition: f.typed_postcondition.as_ref().map(|p| TypedPostcondition {
+                body_only: p.body_only,
                 entry_range_parameters: p.entry_range_parameters.clone(),
                 entry_range_fields: p.entry_range_fields.clone(),
+                entry_range_variants: p.entry_range_variants.clone(),
+                entry_snapshot_groups: p.entry_snapshot_groups.clone(),
+                call_result_snapshot_types: p
+                    .call_result_snapshot_types
+                    .iter()
+                    .map(|t| self.ty(t))
+                    .collect(),
+                call_result_snapshots: p.call_result_snapshots.clone(),
+                call_result_snapshot_fields: p.call_result_snapshot_fields.clone(),
+                call_result_snapshot_variants: p.call_result_snapshot_variants.clone(),
+                call_final_snapshots: p.call_final_snapshots.clone(),
+                call_result_range_fields: p.call_result_range_fields.clone(),
+                call_result_range_variants: p.call_result_range_variants.clone(),
+                call_final_range_fields: p.call_final_range_fields.clone(),
+                call_final_range_variants: p.call_final_range_variants.clone(),
                 requirement: p.requirement.clone(),
                 models: p.models.iter().map(|t| self.ty(t)).collect(),
                 evidence: p.evidence.iter().map(|a| self.application(a)).collect(),

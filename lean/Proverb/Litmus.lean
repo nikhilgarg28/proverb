@@ -320,7 +320,31 @@ def pairProgram (body : List Stmt) : Program := { base with
   structs := base.structs ++ [{ name := "Pair", fields := [("a", u32), ("b", u32)], copy := true, plain := true }],
   fns := base.fns ++ [bump, mainFn u32 body] }
 
-def loweringTests : List Test := [
+private def fieldlessLinearMatch (abandon explicit : Bool) (value := 42) : Program :=
+  let ty := Ty.named "LinearTicket"
+  let consume := .caseE (mv "ticket")
+    (.cons "Standing" [] (.ret (.nat value) []) (.cons "Seat" ["kept"] (.ret (mv "kept") []) .nil))
+  let standing := if abandon then .ret (.nat value) [] else consume
+  let inspect := .casePlace .moveBound (.loc "ticket")
+    (.cons "Standing" [] standing (.cons "Seat" ["row"] (.ret (mv "row") []) .nil))
+  { enums := [{name := "LinearTicket",variants := [("Standing",[]),("Seat",[u32])]}],
+    fns := [mainFn u32 [letv "ticket" ty (.enum "LinearTicket" "Standing" []),
+      if explicit then consume else inspect]] }
+
+def generatedFieldlessLinearMatch (seed : Nat) : Program × Bool :=
+  let abandon := seed % 3 == 1
+  let explicit := seed % 3 == 2
+  (fieldlessLinearMatch abandon explicit (seed / 3 + 1), !abandon)
+
+private def fieldlessLinearTests : List Test := [
+  { name := "a fieldless constructor arm keeps its explicitly linear place", rule := "core.check.case",
+    accept := true, prog := fieldlessLinearMatch false false, run := some (.returned "42") },
+  { name := "a fieldless constructor arm cannot abandon its explicitly linear place", rule := "core.check.case",
+    accept := false, prog := fieldlessLinearMatch true false },
+  { name := "an explicit whole enum move can consume a fieldless linear value", rule := "core.check.case",
+    accept := true, prog := fieldlessLinearMatch false true, run := some (.returned "42") }]
+
+def loweringTests : List Test := fieldlessLinearTests ++ [
   { name := "a struct literal and a borrowed field", rule := "core.check.call", accept := true,
     run := some (.returned "5"), prog := pairProgram [
       letv "pair" (.named "Pair") (.struct "Pair" [("a", .nat 4), ("b", .nat 9)]),
@@ -603,7 +627,66 @@ private def editPair (body : List Stmt) : Program :=
       .casePlace .mut (.loc "p") (.cons "Pair" ["a","b"] (blk body) .nil),
       .caseE (mv "p") (.cons "Pair" ["x","y"] (.ret (mv "y") []) .nil) ]] }
 
-private def selectorTests : List Test := [
+private def guardedNestedPayload (releaseParentFirst : Bool) (guardPasses := false) (value := 42) : Program :=
+  let inner := Ty.named "GuardInner"
+  let outer := Ty.named "GuardOuter"
+  let releases := if releaseParentFirst then [.release "held", .release "item"]
+    else [.release "item", .release "held"]
+  let test := blk ([.drop (.loc "item"), .assign (.loc "item") (.use (.nat value)),
+    letv "passed" .bool (.use (.bool guardPasses)),
+    .caseE (cp "passed") (.cons "true" [] (.assign (.loc "answer") (.use (.nat 0)))
+      (.cons "false" [] (.assign (.loc "answer") (.use (cp "item"))) .nil)), .end_ "passed"] ++ releases)
+  let innerCase := .casePlace .mut (.loc "held")
+    (.cons "Full" ["item"] test (.cons "Empty" [] (blk [
+      .assign (.loc "answer") (.use (.nat 0)), .release "held"]) .nil))
+  { enums := [{name := "GuardInner",plain := true,variants := [("Full",[u32]),("Empty",[])]},
+      {name := "GuardOuter",plain := true,variants := [("Wrapped",[inner])]}],
+    fns := [mainFn u32 [letv "before" inner (.enum "GuardInner" "Full" [.nat 7]),
+      letv "parent" outer (.enum "GuardOuter" "Wrapped" [mv "before"]),
+      .var "answer" u32,
+      .casePlace .mut (.loc "parent") (.cons "Wrapped" ["held"] innerCase .nil),
+      .end_ "parent", .ret (mv "answer") []]] }
+
+def generatedNestedMutableGuard (seed : Nat) : Program × Bool :=
+  let releaseParentFirst := seed % 2 == 1
+  (guardedNestedPayload releaseParentFirst (seed / 2 % 2 == 1) (seed / 4 + 1), !releaseParentFirst)
+
+private def nestedTerminalWrite (keepParent : Bool) (guardPasses := false) : Program :=
+  let inner := Ty.named "TerminalInner"
+  let outer := Ty.named "TerminalOuter"
+  let replace := (if keepParent then [] else [.release "held"]) ++
+    [.drop (.loc "parent"), .assign (.loc "parent") (.enum "TerminalOuter" "Vacant" [])]
+  let guarded : Stmt := blk [letv "passed" .bool (.use (.bool guardPasses)),
+    .caseE (cp "passed") (.cons "true" [] (blk [.release "item", .release "held"])
+      (.cons "false" [] (blk ([.release "item"] ++ replace)) .nil)), .end_ "passed"]
+  let inside := .casePlace .mut (.loc "held")
+    (.cons "Full" ["item"] guarded (.cons "Empty" [] (.release "held") .nil))
+  let inspect := .casePlace .mut (.loc "parent")
+    (.cons "Wrapped" ["held"] inside (.cons "Vacant" [] .skip .nil))
+  let result := .caseE (mv "parent") (.cons "Wrapped" ["remaining"] (blk [
+    .end_ "remaining", .ret (.nat 0) []]) (.cons "Vacant" [] (.ret (.nat 42) []) .nil))
+  {enums := [{name := "TerminalInner",plain := true,variants := [("Full",[u32]),("Empty",[])]},
+    {name := "TerminalOuter",plain := true,variants := [("Wrapped",[inner]),("Vacant",[])]}],
+    fns := [mainFn u32 [letv "before" inner (.enum "TerminalInner" "Full" [.nat 7]),
+      letv "parent" outer (.enum "TerminalOuter" "Wrapped" [mv "before"]), inspect,result]]}
+
+def generatedNestedTerminalWrite (seed : Nat) : Program × Bool :=
+  let keepParent := seed % 2 == 1
+  (nestedTerminalWrite keepParent (seed / 2 % 2 == 1), !keepParent)
+
+private def nestedTerminalWriteTests : List Test := [
+  {name := "a terminal nested fallback can replace the root after releasing both holds", rule := "core.check.case",
+   prog := nestedTerminalWrite false, accept := true, run := some (.returned "42")},
+  {name := "releasing a nested payload alone does not allow replacing its root", rule := "core.check.hold",
+   prog := nestedTerminalWrite true, accept := false}]
+
+private def nestedPayloadGuardTests : List Test := nestedTerminalWriteTests ++ [
+  {name := "a failed nested mutable guard retains the updated payload for the next arm", rule := "core.check.case",
+   prog := guardedNestedPayload false, accept := true, run := some (.returned "42")},
+  {name := "a nested mutable guard must end the child hold before its parent", rule := "core.check.release",
+   prog := guardedNestedPayload true, accept := false}]
+
+private def selectorTests : List Test := nestedPayloadGuardTests ++ [
   {name := "an exclusive accessor updates its unary payload in place", rule := "core.check.accessor-def",
    accept := true, run := some (.returned "42"), prog := exclusivePayloadSelector .mut "v"},
   {name := "an exclusive payload accessor requires an exclusive parent", rule := "core.check.accessor-def",

@@ -1,0 +1,61 @@
+logic fn keep<T>(value: Snap<T>) -> Snap<T> { value }
+
+fn inspect<T, U>(x: &T, y: &T, other: &U, byte: u8, read_x: bool) {
+    let before = snap!(x);
+    let second = snap!(y);
+    let third = snap!(other);
+    let bounded = snap!(byte);
+    if read_x {
+        prove(keep<T>(snap!(x)) === before) by unfold!(keep<T>(snap!(x)));
+    } else {
+        prove(keep<T>(snap!(y)) === second) by unfold!(keep<T>(snap!(y)));
+    }
+    prove(keep<U>(snap!(other)) === third) by unfold!(keep<U>(snap!(other)));
+}
+
+fn inspect_loop<T>(x: &T, mut run: bool) {
+    let before = snap!(x);
+    while run {
+        prove(keep<T>(snap!(x)) === before) by unfold!(keep<T>(snap!(x)));
+        run = false;
+    }
+}
+
+fn retain_after_write<T>(x: &mut T, replacement: T, stage: bool) {
+    let before = snap!(x);
+    let incoming = snap!(replacement);
+    if stage {
+        let staged = replacement;
+        x = staged;
+    } else {
+        x = replacement;
+    }
+    prove(snap!(x) === incoming);
+    prove(keep<T>(before) === before) by unfold!(keep<T>(before));
+}
+
+fn through_move<T: ?Discard>(value: T) -> T {
+    let held = value;
+    let captured = snap!(held);
+    prove(captured === snap!(held));
+    held
+}
+
+fn through_copy<T: Copy>(value: T) -> T {
+    let copied = value;
+    prove(snap!(copied) === snap!(value));
+    copied
+}
+
+fn main() -> u32 {
+    let mut a = through_move(42u8);
+    let b = 7u8;
+    let t = through_copy(true);
+    let f = false;
+    inspect(&a, &b, &t, 255u8, true);
+    inspect(&t, &f, &a, 0u8, false);
+    inspect(&a, &b, &b, 42u8, true);
+    inspect_loop(&a, true);
+    retain_after_write(&mut a, 7u8, true);
+    if a == 7u8 { 42 } else { 0 }
+}

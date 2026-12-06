@@ -74,6 +74,7 @@ pub struct Sig {
     pub gives: Vec<(Name, G<TyId>)>,
     pub gives_p: Vec<G<TermId>>,
     pub typed_postcondition: bool,
+    pub public_typed_contract: bool,
     pub requires_certificate: bool,
     pub checks_requirements: bool,
     /// for each of `gives_p`, whether it mentions a `final` value
@@ -100,7 +101,7 @@ impl Sig {
             || !self.needs_p.is_empty()
             || !self.gives.is_empty()
             || !self.gives_p.is_empty()
-            || self.typed_postcondition
+            || self.public_typed_contract
             || !self.lparams.is_empty()
             || !self.lresults.is_empty()
             || self.ret_mode != Mode::Val
@@ -378,6 +379,10 @@ impl<'p> Decls<'p> {
                         .collect(),
                     gives_p_final: f.gives_p.iter().map(has_final).collect(),
                     typed_postcondition: f.typed_postcondition.is_some(),
+                    public_typed_contract: f
+                        .typed_postcondition
+                        .as_ref()
+                        .is_some_and(|post| !post.body_only),
                     requires_certificate: f
                         .typed_postcondition
                         .as_ref()

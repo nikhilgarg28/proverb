@@ -1,0 +1,39 @@
+use std::logical::{Model as LogicalModel, ModelOf};
+
+struct Light { lit: bool, blink: u8 }
+
+fn preserve(input: Light, other: Light) -> (output: Light)
+    gives(@(output === input)) {
+    other;
+    input
+}
+
+logic fn observe(m: ModelOf<Light>) -> bool { m }
+
+fn read(input: Light, other: Light) -> (output: Light)
+    gives(@(model!(output) === model!(input)),
+          @(observe(output) === observe(<Light as LogicalModel>::model(snap!(input)))),
+          @(snap!(output).blink === snap!(input).blink),
+          @(output.blink === input.blink)) {
+    other;
+    input
+}
+
+fn require_same(a: &Light, b: &Light) needs(@(a === b)) {}
+
+fn require_lit(a: &Light, expected: bool) needs(@(a === expected)) {}
+
+fn restore(x: &mut Light) gives(@(final!(x) === x)) {}
+
+impl LogicalModel for Light {
+    type M = bool;
+    logic fn model(s: Snap<Self>) -> M { s.lit }
+}
+
+fn main() -> u32 {
+    let mut out = read(Light { lit: true, blink: 0u8 }, Light { lit: false, blink: 255u8 });
+    restore(&mut out);
+    require_same(&out, &out);
+    let kept = preserve(out, Light { lit: false, blink: 7u8 });
+    if kept.lit && kept.blink == 0u8 { 42 } else { 0 }
+}

@@ -1,0 +1,37 @@
+enum Packet<T: ?Discard> { Read(T), Write(T) }
+
+fn make<T: ?Discard>(item: T, write: bool) -> Packet<T> {
+    if write { Packet::Write(item) } else { Packet::Read(item) }
+}
+
+fn relay<T: ?Discard>(packet: Packet<T>) -> Packet<T> { packet }
+
+fn keep<T: ?Discard>(item: T, write: bool) -> T {
+    let packet = make(item, write);
+    let image = snap!(packet);
+    let carried = packet;
+    prove(snap!(carried) === image);
+    match carried {
+        Packet::Read(item) => {
+            let before = snap!(item);
+            let moved = item;
+            prove(snap!(moved) === before);
+            moved
+        },
+        Packet::Write(item) => {
+            let before = snap!(item);
+            let moved = item;
+            prove(snap!(moved) === before);
+            moved
+        },
+    }
+}
+
+#[derive(!Discard)]
+struct Ticket { seat: u32 }
+
+fn main() -> u32 {
+    let Ticket { seat: a } = keep(Ticket { seat: 40 }, false);
+    let Ticket { seat: b } = keep(Ticket { seat: 2 }, true);
+    if a == 40 && b == 2 { 42 } else { 0 }
+}

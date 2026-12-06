@@ -292,6 +292,12 @@ using another declaration still rejects. Written operators and separate
 guarantee entries retain their source structure. Concrete calls expose the
 trait's declared predicate, with the implementation proof rechecked against it.
 
+A function or trait implementation can check local typed proofs with a
+private body certificate. Its certificate concludes `True` and has no
+typed requirement. The caller and the trait signature comparison use
+only the public contract. Core checks every local obligation and retains
+function address eligibility according to the public signature.
+
 Runtime predicates are checked before runtime body certificates. Calls, including
 recursive and mutually recursive calls across files or through a trait default,
 use the callee's declared condition; every present runtime body must independently
@@ -514,18 +520,55 @@ by the Lean frontend reference.
 
 ### Explicit model capture
 
-The builtin `model(x)` and imports of that declaration select the same
+The builtin `model!(x)` and imports of that declaration select the same
 current model as an implicit read of `x`. Typed proof expressions and
 represented postconditions support locals, parameters, results and visible
 struct fields, including abstract generic models. Scalar arithmetic contracts
-also support explicit capture, including `model(final(x))` for their supported
+also support explicit capture, including `model!(final!(x))` for their supported
 mutable parameters. A capture does not consume its place. Proofs keep the
 values they read, and a fresh capture requires a readable place.
 
 The compiler diagnoses extra arguments and a computed value in place of a
-binding. Other projections, standalone model bindings in runtime bodies,
-custom models, and explicit snapshots still require implementation. A user
-function named `model` follows ordinary call rules.
+binding. A user function named `model` follows ordinary call rules.
+
+`snap!(x)` captures represented concrete scalar and aggregate values from
+checked field and variant information. A standalone generic logical
+function can accept and return `Snap<T>`, project a field or match a variant
+of an aggregate snapshot containing `T`, and forward the snapshot type
+through logical calls. Elaboration binds its carrier separately from
+`ModelOf<T>` and uses the structural snapshot type at each concrete call.
+These operations erase. A runtime body can capture an entry value of
+abstract type wherever the current model still identifies that value,
+including after a move, copy or assignment. Its private certificate
+quantifies over the snapshot carrier and a distinct entry snapshot for each
+argument or represented record field of the requested type. A capture of an
+incoming generic record uses the actual entry projections for its abstract
+fields and ordinary bounded snapshots for its concrete fields. The projection
+has to compute to the original field of the same entry value. A saved
+snapshot keeps its identity after a write. Constructed records and known
+enum constructors can combine abstract entry snapshots with concrete field
+snapshots. Their field types, nominal declaration and variant come from the
+structural representation. An incoming generic enum can be captured before
+its tag is known. The proof eliminates the actual entry model and calls
+payload witnesses under the selected constructor's equation. The witnesses
+are bound to the original parameter, variant and field path. A runtime match
+on that entry value also exposes those witnesses to captures of its bound
+payload fields. The proof transports the actual constructor equation to the
+witness and follows the payload's current symbolic value through a move. A
+sibling or another match's payload has its own witness. An ordinary owned
+call result of abstract type `T` gets an independent snapshot. A body can
+introduce a private `Snap<T>` carrier for a factory result even when it has
+no argument of type `T`. Captures follow the result through moves and into
+constructed aggregates. Opaque record results get a snapshot for each
+selected abstract field. The proof follows the actual call result and
+the physical field path, including through nested records. A contract
+that relates two models supplies no equality between their snapshots.
+An opaque enum result supplies its payload snapshots under the equation
+for the returned value's actual constructor. The same witnesses support
+capturing the whole enum before matching and its payload after matching.
+This covers nested record fields in a root enum payload. Nested enum
+payloads, abstract mutable finals, public runtime contracts and logical
+member telescopes still need capture evidence.
 
 ### Declared proposition proofs
 
