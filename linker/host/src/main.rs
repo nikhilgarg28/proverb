@@ -630,11 +630,12 @@ fn run() -> Result<()> {
         return Err("driver startup requires _start and delegates fallback to the driver".into());
     }
     if let Some(target) = target {
+        let target = target.to_str().ok_or("invalid target name")?;
         if compiler_main
-            || delta_input
             || check_image.is_some()
             || fallback.is_some()
             || audit_image
+            || (delta_input && target != "aarch64-apple-darwin")
         {
             return Err(Box::new(Unsupported(
                 "unsupported clean target link options".into(),
@@ -645,11 +646,12 @@ fn run() -> Result<()> {
             paths: &paths,
             entry: &entry,
             output: &output.ok_or("missing output")?,
-            target: target.to_str().ok_or("invalid target name")?,
+            target,
             cache: cache.as_ref(),
             previous: previous.as_deref(),
             stats,
             content_addressed,
+            delta: delta_input.then_some(section_delta),
         });
     }
     let mut profile = Profile(stats.then(Instant::now));
@@ -994,6 +996,7 @@ struct CleanTarget<'a> {
     previous: Option<&'a Path>,
     stats: bool,
     content_addressed: bool,
+    delta: Option<bool>,
 }
 
 fn clean_target(request: CleanTarget<'_>) -> Result<()> {
@@ -1006,7 +1009,11 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
         previous,
         stats,
         content_addressed,
+        delta,
     } = request;
+    if delta.is_some() && !content_addressed {
+        return Err("object deltas require content-addressed build inputs".into());
+    }
     let link = match target {
         "aarch64-apple-darwin" => macho_image::link,
         "x86_64-pc-windows-msvc" => pe_image::link,
@@ -1065,18 +1072,34 @@ fn clean_target(request: CleanTarget<'_>) -> Result<()> {
         }
         return commit_output(pending, output);
     }
-    let inputs = match loaded {
-        Some(inputs) => inputs,
-        None => load_inputs()?,
-    };
-    if content_addressed
-        && inputs
+    let inputs = if content_addressed {
+        let mut streamed = if let Some(sections) = delta {
+            let base = previous.and_then(|p| fs::read(p).ok());
+            let base_id = base.as_deref().map(publish::image_digest);
+            delta::read(base.as_deref().zip(base_id.as_ref()), &ids, sections).unwrap_or_default()
+        } else {
+            Default::default()
+        };
+        let mut requests: Vec<_> = paths
             .iter()
             .zip(&ids)
-            .any(|(bytes, id)| blake3::hash(bytes) != *id)
-    {
-        return Err("object bytes disagree with requested digest".into());
-    }
+            .enumerate()
+            .map(|(i, (path, id))| ObjectInput {
+                path,
+                expected: Some(*id),
+                streamed: streamed.remove(&i),
+            })
+            .collect();
+        read_objects(&mut requests, true)?
+            .into_iter()
+            .map(|(bytes, _)| bytes)
+            .collect()
+    } else {
+        match loaded {
+            Some(inputs) => inputs,
+            None => load_inputs()?,
+        }
+    };
     let image = link(&inputs, entry).map_err(|e| Unsupported(e.to_string()))?;
     let publication = publish::write_image(pending.as_file_mut(), previous, &image)?;
     if let Some((cache, key)) = request
@@ -1257,6 +1280,7 @@ mod target_cache_tests {
                     previous: Some(&output),
                     stats: false,
                     content_addressed: true,
+                    delta: None,
                 })
             };
             render(entry, target).unwrap();
