@@ -1158,3 +1158,11 @@ and payload while the linear parent is still live. Both inspection and the
 later move use the same source binding name in their respective Core
 branches. A proof naming another constructor rejects. After selection,
 reading the consumed parent in a fresh proposition rejects as well.
+
+Unguarded arms can appear between flat immutable binding guards for other
+variants. A Desk arm between two Mail guards transfers its ticket directly;
+neither Mail guard runs on Desk. An unguarded pattern covering the guarded
+tag remains a barrier. The regression checks the order and effects for
+both tags and a failed pair of Mail guards.
+The named-evidence client also uses the proof object after transferring
+the payload. A fresh read of its consumed parent still rejects.

@@ -6435,7 +6435,7 @@ fn guarded_place_evidence_names_the_tested_parent_and_payload() {
     );
     let (_, errors) = elaborate(&wrong);
     assert!(errors.contains("P0200"), "{errors}");
-    let moved = source.replace("prove(n === n)", "prove(t === Ticket::Seat(n)) by h");
+    let moved = source.replace("prove(h === h)", "prove(t === Ticket::Seat(n)) by h");
     let (_, errors) = elaborate(&moved);
     assert!(errors.contains("P0303"), "{errors}");
 }

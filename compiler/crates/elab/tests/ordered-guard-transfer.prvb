@@ -10,6 +10,7 @@ fn inspect<T: ?Discard>(t: &T, take: bool) -> bool { take }
 fn collect<T: ?Discard>(d: Delivery<T>, first: bool, second: bool, seen: &mut u32) -> T {
     match d {
         Delivery::Mail(a) if { seen = if seen == 0 { 1 } else { 99 }; inspect(&a, first) } => { seen = if seen == 1 { 11 } else { 99 }; a },
+        Delivery::Desk(ticket) => { seen = 33; ticket },
         Delivery::Mail(b) if {
             let previous = seen;
             seen = 2;
@@ -29,6 +30,6 @@ fn main() -> u32 {
     let a = trial(Delivery::Mail(Ticket { seat: 7 }), true, true, 11);
     let b = trial(Delivery::Mail(Ticket { seat: 42 }), false, true, 22);
     let c = trial(Delivery::Mail(Ticket { seat: 9 }), false, false, 2);
-    let d = trial(Delivery::Desk(Ticket { seat: 3 }), true, true, 0);
+    let d = trial(Delivery::Desk(Ticket { seat: 3 }), true, true, 33);
     if a == 7 && c == 9 && d == 3 { b } else { 0 }
 }

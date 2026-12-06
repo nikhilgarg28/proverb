@@ -4,7 +4,7 @@ fn redeem(t: Ticket) -> u32 { match t { Ticket::Seat(n) => n, Ticket::Row(n) => 
 fn collect(t: Ticket, go: bool) -> u32 {
     match t {
         h: Ticket::Seat(n) if { prove(t === Ticket::Seat(n)) by h; go } => {
-            prove(n === n);
+            prove(h === h);
             n
         },
         _ => redeem(t)

@@ -22,11 +22,30 @@ impl<'a> Lw<'a> {
         let variants = &self.checked.sigs.adts[&owner].variants;
         let mut guarded = vec![vec![]; variants.len()];
         let arms = || expr.children().filter(|n| n.kind() == K::MatchArm);
-        let mut prefix = 0;
+        let mut suffix = Vec::new();
+        let mut covered = vec![false; variants.len()];
         let mut guard_names = Vec::new();
-        for arm in arms().take_while(|arm| arm.child(K::If).is_some()) {
+        for arm in arms() {
             let pattern = arm_pattern(arm).ok_or_else(unsupported)?;
+            if arm.child(K::If).is_none() {
+                if names_fieldless_variant(arm) || arm.child(K::Ident).is_some() {
+                    return Err(unsupported());
+                }
+                // Only commute a guard past an ordinary arm for a different
+                // constructor. Keep ordinary arms in their original order.
+                if pattern.kind() == K::WildPat {
+                    covered.fill(true);
+                } else {
+                    let (_, tag) = self.payload_tag(pattern).ok_or_else(unsupported)?;
+                    covered[tag] = true;
+                }
+                suffix.push(arm);
+                continue;
+            }
             let (_, tag) = self.payload_tag(pattern).ok_or_else(unsupported)?;
+            if covered[tag] {
+                return Err(unsupported());
+            }
             let [guard, body] = exprs(arm)[..] else {
                 return Err(unsupported());
             };
@@ -48,18 +67,8 @@ impl<'a> Lw<'a> {
                 guard,
                 body,
             });
-            prefix += 1;
         }
-        let suffix_arms = || arms().skip(prefix);
-        if prefix == 0
-            || suffix_arms().any(|arm| {
-                arm.child(K::If).is_some()
-                    || names_fieldless_variant(arm)
-                    || arm.child(K::Ident).is_some()
-            })
-        {
-            return Err(unsupported());
-        }
+        let suffix_arms = || suffix.iter().copied();
         // One matching guard per tag needs just its Boolean result. When a
         // tag has alternatives, zero means fall through; a successful
         // guard records the unique syntax node of its selected body.
@@ -108,8 +117,8 @@ impl<'a> Lw<'a> {
         let before = self.deferred.clone();
         let opened = self.opened.clone();
         let subject = || Subject::MoveBound(parent.clone(), Some((ty, expr.span())));
-        let suffix = self.plan_enum_arms(expr, subject(), owner, arguments, suffix_arms())?;
-        let mut paths = suffix.paths.clone();
+        let fallthrough = self.plan_enum_arms(expr, subject(), owner, arguments, suffix_arms())?;
+        let mut paths = fallthrough.paths.clone();
         for ((path, guards), slots) in paths.iter_mut().zip(guarded).zip(payload_names) {
             if guards.is_empty() {
                 continue;
@@ -155,7 +164,7 @@ impl<'a> Lw<'a> {
             )?
         } else {
             self.open();
-            let ended = !self.emit_dispatch(expr, suffix, dst, returning)?;
+            let ended = !self.emit_dispatch(expr, fallthrough, dst, returning)?;
             (self.end_branch(ended), ended)
         };
         self.join_match_paths(yes_state, yes_open, !continues, ended, expr.span())?;
