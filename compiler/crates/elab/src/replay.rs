@@ -8,6 +8,8 @@ use proverb_types::{
 };
 use serde::{Deserialize, Serialize};
 
+mod proof_nodes;
+
 pub(crate) fn lowered_key(
     revision: Revision,
     id: FnId,
@@ -46,18 +48,16 @@ pub(crate) fn lowered_key(
 
 #[derive(Serialize)]
 struct WriteLowered<'a> {
-    node: u32,
+    node_count: u32,
     span_len: u32,
-    end: u32,
     typed: bool,
     function: &'a LoweredFunction,
 }
 
 #[derive(Deserialize)]
 struct ReadLowered {
-    node: u32,
+    node_count: u32,
     span_len: u32,
-    end: u32,
     typed: bool,
     function: LoweredFunction,
 }
@@ -69,9 +69,7 @@ pub(crate) fn encode_lowered(
 ) -> Option<Vec<u8>> {
     let node = decl.index();
     let end = decl.end_index();
-    // Typed proof events still refer to absolute syntax node IDs. All byte
-    // spans, and ordinary runtime location markers, can move with the item.
-    let relative = function.proofs.events.is_empty();
+    let node_count = end.checked_sub(node)?;
     let span = decl.span();
     if function
         .proofs
@@ -81,26 +79,35 @@ pub(crate) fn encode_lowered(
     {
         return None;
     }
+    let mut normalized_proofs = None;
+    if !function.proofs.events.is_empty() {
+        let mut plan = function.proofs.clone();
+        proof_nodes::relocate(&mut plan, node, 0, node_count)?;
+        normalized_proofs = Some(plan);
+    }
     let mut markers = None;
-    if relative && let Some(original) = &function.source_scopes {
+    if let Some(original) = &function.source_scopes {
         let mut normalized = original.clone();
-        normalized.relocate_locations(node, 0, end.checked_sub(node)?)?;
+        normalized.relocate_locations(node, 0, node_count)?;
         markers = function.source_scopes.replace(normalized);
     }
+    let saved_proofs = normalized_proofs.map(|plan| std::mem::replace(&mut function.proofs, plan));
     for (_, origin) in &mut function.proofs.origins {
         origin.start -= span.start;
         origin.end -= span.start;
     }
     let bytes = rmp_serde::to_vec_named(&WriteLowered {
-        node: if relative { 0 } else { node },
+        node_count,
         span_len: span.end - span.start,
-        end: if relative { end - node } else { end },
         typed,
         function,
     });
     for (_, origin) in &mut function.proofs.origins {
         origin.start += span.start;
         origin.end += span.start;
+    }
+    if let Some(saved) = saved_proofs {
+        function.proofs = saved;
     }
     if markers.is_some() {
         function.source_scopes = markers;
@@ -119,17 +126,19 @@ fn read_at(
     current_end: u32,
 ) -> Option<(bool, LoweredFunction)> {
     let ReadLowered {
-        end: _,
-        node,
+        node_count,
         span_len,
         typed,
         mut function,
     } = rmp_serde::from_slice(bytes).ok()?;
     // Typed proof metadata contains both source nodes and byte spans.
     if span.end.checked_sub(span.start)? != span_len
-        || (!function.proofs.events.is_empty() && current_node != node)
+        || current_end.checked_sub(current_node)? != node_count
     {
         return None;
+    }
+    if !function.proofs.events.is_empty() {
+        proof_nodes::relocate(&mut function.proofs, 0, current_node, node_count)?;
     }
     for (_, origin) in &mut function.proofs.origins {
         if origin.start > origin.end || origin.end > span_len {
@@ -139,7 +148,7 @@ fn read_at(
         origin.end += span.start;
     }
     if let Some(markers) = &mut function.source_scopes {
-        markers.relocate_locations(node, current_node, current_end)?;
+        markers.relocate_locations(0, current_node, current_end)?;
     }
     Some((typed, function))
 }
@@ -152,9 +161,9 @@ pub fn lowered_replay_agrees(stored: &[u8], fresh: &[u8]) -> bool {
     };
     let Some((typed, function)) = read_at(
         stored,
-        current.node,
+        0,
         proverb_syntax::Span::new(0, current.span_len),
-        current.end,
+        current.node_count,
     ) else {
         return true;
     };

@@ -292,3 +292,9 @@ A separate experiment reused a Rayon pool across resolution, typing, elaboration
 ## Reusing typed proof lowerings after a line edit
 
 The lowering cache records proof statement byte spans relative to the function. The decoder checks their bounds and restores their positions before proof planning. Typed proof events still use source-tree node IDs, so moving a declaration to a different node requires fresh lowering. The regression edits a different runtime body while inserting a line above a function with a typed return guarantee and a rewrite. Previously both functions were lowered again. Now only the edited body is lowered, and the verification pass compares the replay against fresh lowering and core checking. All 71 driver integration tests and 49 warm/clean edit scenarios passed.
+
+## Replaying proofs after syntax nodes shift
+
+Typed lowering archives now encode syntax references as offsets inside the function. Replaying a plan reconstructs statement, capture, pattern and loop nodes, scope owners, local bindings and call witnesses at their current positions. The bounds check runs on encoding and decoding. Source-scope zero retains its root meaning, while branch numbers and lowered-control paths remain local to the same body.
+
+In three existing generic proof fixtures, growing an earlier function previously reused one of four lowerings, four of eleven, and two of ten. The new decoder reused three, ten and nine respectively. Shrinking the earlier function again produced the same hit counts. All six edits agreed with fresh compilation. The driver suite now repeats both edit directions for the generic certificate and overwrite fixtures. The Linux driver suite passed all 72 tests and all 49 warm/clean edit scenarios agreed.

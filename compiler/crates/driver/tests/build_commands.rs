@@ -3903,3 +3903,27 @@ fn native_stencils_survive_module_and_function_insertion() {
         text(&edited)
     );
 }
+
+#[test]
+fn shifted_generic_proof_plans_match_fresh_compilation() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"proof_nodes\"\n");
+    for fixture in [
+        include_str!("../../elab/tests/generic-concrete-certificates.prvb"),
+        include_str!("../../elab/tests/generic-overwrite.prvb"),
+    ] {
+        let check = |prefix| {
+            w.write(
+                "src/lib.prvb",
+                format!("fn earlier() -> u32 {{ {prefix} }}\n{fixture}"),
+            );
+            success(w.run(&["check", "--verify-incremental", "--timings"]))
+        };
+        let cold = reuse_counts(&check("0u32"), "lowered-body");
+        let total = cold.0 + cold.1;
+        for body in ["let z = 0u32; z", "(0u32)"] {
+            assert_reuse(&check(body), "lowered-body", total - 1, 1);
+        }
+    }
+}
