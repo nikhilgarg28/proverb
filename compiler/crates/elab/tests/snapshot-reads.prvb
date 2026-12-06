@@ -1,10 +1,10 @@
 logic fn byte_identity(x: Snap<u8>) -> @(x === x) { _ }
 fn mirror(x: bool) -> (r: bool) gives(@(snap!(r) === snap!(x))) { x }
-fn in_range(n: u8) -> u8 needs(@(n <= 255)) {
+fn in_range(n: u8) -> (r: u8) needs(@(n <= 255)) gives(@(r === n)) {
     let h = byte_identity(snap!(n));
     n
 }
-fn selected() -> u8 {
+fn selected() -> (r: u8) gives(@(r === 42)) {
     let mut n: u8 = 17;
     let h = byte_identity(snap!(n));
     n = 42;
