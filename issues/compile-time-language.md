@@ -63,4 +63,5 @@ to remove it.
 Section 2 added after measuring name lookup (`spikes/name-lookup-costs/`).
 The owner asked for the implementation findings to be filed and chose not
 to take up always-binding pattern names now
-([pattern-names-always-bind](pattern-names-always-bind.md)). G1 is open.
+([pattern-names-always-bind](pattern-names-always-bind.md)). The owner
+chose G1: glob imports are removed, enum-variant globs included.

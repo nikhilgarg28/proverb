@@ -393,7 +393,7 @@ a path are lookups in tables. Glob imports are the exception:
 | `use crate::libN::*` for 50 modules | 112 ms |
 | a facade of `pub use crate::libN::*`, imported by `use crate::facade::*` | 510 ms |
 
-#### G1: no glob imports (open)
+#### G1: no glob imports
 
 A glob makes every unqualified name not found locally a search of every
 globbed module, with shadowing and ambiguity rules, and it is why the
@@ -516,7 +516,7 @@ is rejected as expected. `unreachable(_)` is not yet translated.
 ## Unresolved questions
 
 The decisions are in `issues/compile-time-language.md`. In discussion the
-owner agreed with H1 to H9 as written, and dropped cited facts. What
+owner agreed with H1 to H9 and G1 as written, and dropped cited facts. What
 remains open:
 
 - **H5:** the budget's number, set by measurement.
@@ -524,7 +524,6 @@ remains open:
   after H3 and H5 are measured.
 - **H4:** whether the soundness proof can be written when `linear` is
   built, or the interim certificate rule is needed.
-- **G1:** whether to remove glob imports, including enum-variant globs.
 
 Cited facts (`prove!(goal) by linear(h1, h2)`), and names for the facts
 that branches, loop exits, `match` arms and `&&` give, are left to a later
