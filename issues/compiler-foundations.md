@@ -1519,3 +1519,11 @@ synthetic predicate is compared with the trait's absent guarantee even
 though the source signatures match. Keep these private certificates out
 of the public contract comparison while checking their bodies in both Core
 checkers.
+
+Local typed proofs in a function without a written proof contract now
+use a private certificate. Both Core checkers verify the body and require
+the certificate's conclusion to be trivial. Exact trait signature checks
+still compare the public requirements and guarantees. An ordinary call
+gets no fact from a private certificate, and a function pointer remains
+eligible when the public signature permits it. Changing the certificate
+to a public contract invalidates cached checks of address-taking callers.

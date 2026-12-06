@@ -457,10 +457,19 @@ pub struct TypedPostcondition {
     pub condition: crate::proof_kernel::Term,
     /// Proof of the obligation derived independently from the actual body.
     pub proof: crate::proof_kernel::Term,
+    /// A certificate that checks the body and provides no public contract.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub body_only: bool,
     /// None reuses the predicate arguments. Every instantiated proof is still
     /// checked against the obligation derived from the actual runtime body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof_arguments: Option<ProofArguments>,
+}
+
+impl TypedPostcondition {
+    pub fn public_contract(&self) -> Option<&Self> {
+        (!self.body_only).then_some(self)
+    }
 }
 
 /// A function. `body: None` is a trusted primitive, never a typed certificate.

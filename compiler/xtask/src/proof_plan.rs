@@ -67,6 +67,7 @@ pub(super) fn post(ty: &Ty, same: bool) -> TypedPostcondition {
         entry_range_fields: vec![],
         entry_range_variants: vec![],
         entry_snapshot_groups: vec![],
+        body_only: false,
         call_result_snapshot_types: vec![],
         call_result_snapshots: vec![],
         call_result_range_fields: vec![],

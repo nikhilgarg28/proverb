@@ -457,10 +457,15 @@ pub(super) fn canonicalize(
         .note("substituting Self and renaming parameters must retain the declared contract's structure")
         .help("use the trait's declared guarantee; expose stronger guarantees through a separate ordinary method"))
     };
-    let (Some(actual), Some(mut expected)) = (
-        function.typed_postcondition.as_ref(),
-        expected.definition.typed_postcondition,
-    ) else {
+    let actual = function.typed_postcondition.as_ref().ok_or_else(mismatch)?;
+    let expected = expected
+        .definition
+        .typed_postcondition
+        .filter(|post| !post.body_only);
+    if actual.body_only && expected.is_none() {
+        return Ok(());
+    }
+    let Some(mut expected) = expected.filter(|_| !actual.body_only) else {
         return Err(mismatch());
     };
     let context = proverb_core::generics::calls::member_scope(

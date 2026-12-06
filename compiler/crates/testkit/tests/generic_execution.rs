@@ -2284,6 +2284,13 @@ fn generic_call_snapshots_erase_in_each_profile() {
 }
 
 #[test]
+fn typed_proofs_in_a_trait_body_need_no_written_contract() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/private-trait-body-snapshot.prvb"
+    ));
+}
+
+#[test]
 fn integer_snapshot_contracts_erase_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/scalar-snapshot-contract.prvb"

@@ -119,7 +119,10 @@ impl Derivation<'_> {
             };
             arguments.push(value);
         }
-        let contract = callee.typed_postcondition.as_ref();
+        let contract = callee
+            .typed_postcondition
+            .as_ref()
+            .and_then(TypedPostcondition::public_contract);
         let required = match contract {
             Some(post) => {
                 self.declarations
@@ -267,6 +270,7 @@ impl Derivation<'_> {
         let contract = callee
             .typed_postcondition
             .as_ref()
+            .and_then(TypedPostcondition::public_contract)
             .ok_or("typed exclusive accessor requires a contract")?;
         let requirement =
             self.declarations

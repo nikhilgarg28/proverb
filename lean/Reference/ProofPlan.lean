@@ -224,12 +224,13 @@ private def proofArguments (j : Json) : Except String ProofArguments := do
   fields j ["models","evidence"]
   return {models := ← items ty j "models",evidence := ← items application j "evidence"}
 private def postcondition (j : Json) : Except String Proverb.TypedPostcondition := do
-  fields j ["models","evidence","condition","proof","proof_arguments","requirement","entry_range_parameters","entry_range_fields","entry_range_variants","entry_snapshot_groups","call_result_snapshot_types","call_result_snapshots","call_result_range_fields","call_result_range_variants","call_final_range_fields","call_final_range_variants"]
+  fields j ["models","evidence","condition","proof","body_only","proof_arguments","requirement","entry_range_parameters","entry_range_fields","entry_range_variants","entry_snapshot_groups","call_result_snapshot_types","call_result_snapshots","call_result_range_fields","call_result_range_variants","call_final_range_fields","call_final_range_variants"]
   return {
     models := ← items ty j "models"
     evidence := ← items application j "evidence"
     condition := ← fromJson? (← j.getObjVal? "condition")
     proof := ← fromJson? (← j.getObjVal? "proof")
+    bodyOnly := (← optional Json.getBool? (field j "body_only")).getD false
     requirement := ← optional fromJson? (field j "requirement")
     entryRangeParameters := ← items Json.getNat? j "entry_range_parameters"
     entryRangeFields := ← items fromJson? j "entry_range_fields"

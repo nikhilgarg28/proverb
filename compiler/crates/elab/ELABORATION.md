@@ -292,6 +292,12 @@ using another declaration still rejects. Written operators and separate
 guarantee entries retain their source structure. Concrete calls expose the
 trait's declared predicate, with the implementation proof rechecked against it.
 
+A function or trait implementation can check local typed proofs with a
+private body certificate. Its certificate concludes `True` and has no
+typed requirement. The caller and the trait signature comparison use
+only the public contract. Core checks every local obligation and retains
+function address eligibility according to the public signature.
+
 Runtime predicates are checked before runtime body certificates. Calls, including
 recursive and mutually recursive calls across files or through a trait default,
 use the callee's declared condition; every present runtime body must independently

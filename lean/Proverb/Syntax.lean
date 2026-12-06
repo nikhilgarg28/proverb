@@ -869,6 +869,8 @@ structure TypedPostcondition where
   condition : ProofKernel.Term
   /-- Certificate for the obligation derived from this function's actual body. -/
   proof : ProofKernel.Term
+  /-- Only checks the body. The conclusion must be trivial and carries no public contract. -/
+  bodyOnly : Bool := false
   /-- None reuses the predicate arguments; some uses this private proof scope. -/
   proofArguments : Option ProofArguments := none
   /-- Closed predicate over entry parameter models, checked at every call. -/
@@ -896,6 +898,19 @@ structure TypedPostcondition where
   /-- Selected paths for each variant in a final mutable argument model. -/
   callFinalRangeVariants : List (String × List (List EnumRangeField)) := []
   deriving Repr, Inhabited
+
+namespace TypedPostcondition
+
+def publicContract (post : TypedPostcondition) : Option TypedPostcondition :=
+  if post.bodyOnly then none else some post
+
+def trivialBodyPredicate : ProofKernel.Term → Bool
+  | .lam _ body => trivialBodyPredicate body
+  | .app function _ => trivialBodyPredicate function
+  | .constant "True" [] => true
+  | _ => false
+
+end TypedPostcondition
 
 /-- A function. `needs` and `gives` list permissions; `needsP` and `givesP`
 list propositions. Each may mention parameter names and the logical

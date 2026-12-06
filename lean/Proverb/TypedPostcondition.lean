@@ -191,7 +191,7 @@ private def heldCall? : Stmt → Option (String × RVal)
 
 private def sharedResultType (p : Program) (types : Types) (name : String) (call : RVal) : Except String Ty := do
   let (f,_) ← callee p call
-  unless f.retMode == .shr && f.typedPostcondition.isSome && f.params.all (·.mode != .mut) do
+  unless f.retMode == .shr && (f.typedPostcondition.bind publicContract).isSome && f.params.all (·.mode != .mut) do
     throw "typed hold-call requires a contracted shared accessor"
   if (types.lookup name).isSome then throw "typed hold shadows an existing place"
   pure f.ret
@@ -338,7 +338,7 @@ private def exclusiveCall (p : Program) (context : Generics.Scope) (models : Mod
     (types : Types) (locals : Locals) (alias : String) (f : FnDecl) (args : List Arg) :
     Except String (PendingRelease × LTerm × Option LTerm × Option LTerm) := do
   unless f.params.length == args.length do throw "typed exclusive accessor: wrong argument count"
-  let some contract := f.typedPostcondition | throw "typed exclusive accessor requires a contract"
+  let some contract := f.typedPostcondition.bind publicContract | throw "typed exclusive accessor requires a contract"
   unless representedContract f && f.retMode == .mut && (types.lookup alias).isNone do
     throw "invalid exclusive accessor signature or alias"
   let positions ← (f.params.zip args).filterMapM fun (formal,actual) => do
@@ -463,7 +463,7 @@ def callFacts (p : Program) (context : Generics.Scope) (models : Models) (eviden
     (ranges : CallRanges) (callee : FnDecl) (arguments : List LTerm)
     (outputs : List CallOutput) : Except String (Option LTerm) := do
   let outputCount := outputs.length
-  let guarantee ← callee.typedPostcondition.mapM fun post =>
+  let guarantee ← (callee.typedPostcondition.bind publicContract).mapM fun post =>
     callGuarantee p context models evidence post arguments outputCount
   if ranges.result.isEmpty && ranges.finals.isEmpty then return guarantee
   let outputModels := shiftModels outputCount models
@@ -480,7 +480,7 @@ def callFacts (p : Program) (context : Generics.Scope) (models : Models) (eviden
 def callRequirement (p : Program) (context : Generics.Scope) (models : Models)
     (evidence : Evidence) (callee : FnDecl) (arguments : List LTerm) :
     Except String (Option LTerm) :=
-  (callee.typedPostcondition.mapM fun post =>
+  ((callee.typedPostcondition.bind publicContract).mapM fun post =>
     requirementAt p context models evidence post arguments).map Option.join
 
 private structure HoldModels where
@@ -794,6 +794,9 @@ def entrySnapshotDomains (p : Program) (models : Models) (f : FnDecl)
 def checkRequirement (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (p : Program) (f : FnDecl) (parameters : List TypeParameter) (bounds : List TraitApplication)
     (post : Proverb.TypedPostcondition) : Except String Unit := do
+  if post.bodyOnly then
+    unless f.body.isSome && post.requirement.isNone && trivialBodyPredicate post.condition do
+      throw "a private body certificate cannot supply a public contract"
   if let some predicate := post.requirement then
     let (scope,domains,_) ← contractScope p f parameters bounds
     let signature := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi (.sort 0))

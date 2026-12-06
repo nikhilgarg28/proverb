@@ -2889,6 +2889,9 @@ fn postcondition(
         cx.parameters.truncate(entry_count);
         cx.final_parameters.clear();
         TypedPostcondition {
+            body_only: core.body.is_some()
+                && requirement.is_none()
+                && decl.child(K::Gives).is_none(),
             entry_range_parameters: core
                 .params
                 .iter()

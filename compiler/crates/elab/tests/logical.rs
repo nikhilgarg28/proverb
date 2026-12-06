@@ -439,6 +439,18 @@ fn generic_call_snapshots_follow_the_actual_result_version() {
 }
 
 #[test]
+fn typed_trait_body_proofs_leave_an_absent_contract_absent() {
+    let source = include_str!("private-trait-body-snapshot.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace("snap!(value) === image", "snap!(other) === image");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
 fn opaque_enum_call_results_require_constructor_snapshot_evidence() {
     let (_, diagnostics) = elaborate(
         "enum Packet<T> { Read(T), Empty }

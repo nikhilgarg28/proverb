@@ -220,6 +220,7 @@ def fnDecl (f : FnDecl) : String := jobj ([
   (f.typedPostcondition.toList.map fun p => ("typed_postcondition", jobj ([
     ("condition",(Lean.toJson p.condition).compress),
     ("proof",(Lean.toJson p.proof).compress)] ++
+    (if p.bodyOnly then [("body_only","true")] else []) ++
     (p.requirement.toList.map fun r => ("requirement",(Lean.toJson r).compress)) ++
     (if p.entryRangeParameters.isEmpty then [] else [("entry_range_parameters",jarr (p.entryRangeParameters.map toString))]) ++
     (if p.entryRangeFields.isEmpty then [] else [("entry_range_fields",(Lean.toJson p.entryRangeFields).compress)]) ++

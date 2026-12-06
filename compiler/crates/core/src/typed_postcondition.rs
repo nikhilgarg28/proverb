@@ -811,7 +811,11 @@ impl Derivation<'_> {
                             .continue_call::<TRACE>(locals, inputs, transition, rest, trace);
                     }
                     if callee.ret_mode != Mode::Shr
-                        || callee.typed_postcondition.is_none()
+                        || callee
+                            .typed_postcondition
+                            .as_ref()
+                            .and_then(TypedPostcondition::public_contract)
+                            .is_none()
                         || callee.params.iter().any(|p| p.mode == Mode::Mut)
                     {
                         return Err("typed hold-call requires a contracted shared accessor".into());
@@ -1406,11 +1410,25 @@ pub fn requirement_terms_in(
     parameters: &[TypeParameter],
     bounds: &[crate::TraitApplication],
 ) -> Result<Option<(Term, Term)>> {
-    let Some((post, predicate)) = function
-        .typed_postcondition
-        .as_ref()
-        .and_then(|post| Some((post, post.requirement.as_ref()?)))
-    else {
+    let Some(post) = function.typed_postcondition.as_ref() else {
+        return Ok(None);
+    };
+    if post.body_only {
+        // Specialization applies the closed model arguments. The kernel
+        // checks the full type, while this test checks the predicate head.
+        let mut conclusion = &post.condition;
+        loop {
+            conclusion = match conclusion {
+                Term::Lam { body, .. } => body,
+                Term::App { r#fn, .. } => r#fn,
+                _ => break,
+            };
+        }
+        if function.body.is_none() || post.requirement.is_some() || *conclusion != c("True") {
+            return Err("a private body certificate cannot supply a public contract".into());
+        }
+    }
+    let Some(predicate) = post.requirement.as_ref() else {
         return Ok(None);
     };
     let declarations = Declarations {
@@ -1979,6 +1997,7 @@ pub(crate) fn discharge_evidence(
     }
     let (condition, proof) = instantiated_terms_in(program, &[], &[], post)?;
     Ok(TypedPostcondition {
+        body_only: post.body_only,
         entry_range_parameters: post.entry_range_parameters.clone(),
         entry_range_fields: post.entry_range_fields.clone(),
         entry_range_variants: post.entry_range_variants.clone(),
