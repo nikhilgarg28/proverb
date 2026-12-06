@@ -20,7 +20,7 @@ core-semantics/plain-join-reinitialize.accept.prvb: core accepts
 core-semantics/plain-join-unused.accept.prvb: core accepts
 core-semantics/typed-integer-boundaries.accept.prvb: core accepts
 core-semantics/zero-sized-layout.accept.prvb: 1 left out
-fn-accessor/accessor-chooses-field.accept.prvb: 1 left out
+fn-accessor/accessor-chooses-field.accept.prvb: core accepts
 fn-accessor/accessor-no-yield-fact.reject.prvb: 2 left out
 fn-accessor/accessor-returns-local.reject.prvb: 1 left out
 fn-accessor/accessor-write-updates-model.accept.prvb: 1 left out

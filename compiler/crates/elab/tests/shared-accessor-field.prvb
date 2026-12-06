@@ -1,0 +1,18 @@
+struct Ticket { code: u32 }
+struct Packet { left: Ticket, right: Ticket }
+
+fn select(packet: &Packet, first: bool) -> &Ticket {
+    if first { packet.left } else { packet.right }
+}
+
+impl Packet {
+    fn right(&self) -> &Ticket { &self.right }
+}
+
+fn main() -> u32 {
+    let packet = Packet { left: Ticket { code: 7u32 }, right: Ticket { code: 42u32 } };
+    let a = &select(&packet, true);
+    let b = &select(&packet, false);
+    let c = &packet.right();
+    if a.code == 7u32 && b.code == c.code { c.code } else { 0u32 }
+}

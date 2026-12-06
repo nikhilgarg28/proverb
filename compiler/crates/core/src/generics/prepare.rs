@@ -399,6 +399,7 @@ impl Builder<'_> {
                 Stmt::CasePlace(*mode, p.clone(), self.case_arms(scope, rename, arms)?)
             }
             Stmt::Loop(n, b) => Stmt::Loop(n.clone(), Box::new(self.statement(scope, rename, b)?)),
+            Stmt::ReturnPlace(p, gs) => Stmt::ReturnPlace(p.clone(), gs.clone()),
             Stmt::Ret(o, gs) => Stmt::Ret(self.operand(scope, rename, o)?, gs.clone()),
             Stmt::Assert(o) => Stmt::Assert(self.operand(scope, rename, o)?),
             Stmt::Store(n, o, k) => {

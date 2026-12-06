@@ -5952,3 +5952,26 @@ fn selecting_a_generic_enum_from_a_shared_array_checks_bounds_and_class_descent(
     let error = proverb_core::check_program(&unchecked.program).unwrap_err();
     assert!(error.to_string().contains("bound"), "{error}");
 }
+
+#[test]
+fn shared_accessor_temporaries_live_as_long_as_their_dependent_borrow() {
+    let source = r#"
+        struct Pair { value: u32 }
+        fn identity(pair: &Pair) -> &Pair { pair }
+        fn field(pair: &Pair) -> &u32 { pair.value }
+        fn main() -> u32 {
+            let mut pair = Pair { value: 7u32 };
+            let old = field(&pair);
+            { let kept = &field(&identity(&pair)); let seen = kept; }
+            pair.value = 42u32;
+            if old == 7u32 { field(&pair) } else { 0u32 }
+        }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let conflicting = source.replace("let seen = kept;", "pair.value = 8u32; let seen = kept;");
+    let (_, diagnostics) = elaborate(&conflicting);
+    assert!(diagnostics.contains("is changed while"), "{diagnostics}");
+}

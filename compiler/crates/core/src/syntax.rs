@@ -262,6 +262,7 @@ pub enum Stmt {
     Brk(String),
     Cont(String),
     Ret(Operand, Vec<String>),
+    ReturnPlace(Place, Vec<String>),
     /// The body certificate proves False at this program point.
     EliminateFalse,
     Abort,

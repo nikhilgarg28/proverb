@@ -238,6 +238,7 @@ pub enum IStmt {
     Brk(Name),
     Cont(Name),
     Ret(IOperand, Run),
+    ReturnPlace(IPlace, Run),
     EliminateFalse,
     Abort,
     End(Name),
@@ -639,6 +640,7 @@ impl<'p> Lower<'_, 'p> {
                 let o = self.operand(o);
                 IStmt::Ret(o, self.names(gives))
             }
+            Stmt::ReturnPlace(p, gives) => IStmt::ReturnPlace(self.place(p), self.names(gives)),
             Stmt::EliminateFalse => IStmt::EliminateFalse,
             Stmt::Abort => IStmt::Abort,
             Stmt::End(x) => IStmt::End(self.name(x)),

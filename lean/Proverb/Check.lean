@@ -950,11 +950,9 @@ def localTerms (s : Sym) : List (String × Term) :=
       | .flat (.whole t) => some (x, t)
       | _ => none) ++ scopedLogical s
 
-/-- core.check.return. -/
-def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk Unit := do
-  if let some h := s.holds.head? then
-    err s!"at return, the hold {h.name} is still in force (core.check.hold.exit)" else
-  let (t, ty, s1) ← evalOp env s o
+/-- The same exit obligations apply to a returned value and a yielded place. -/
+private def finishReturn (env : Env) (s1 : Sym) (t : Term) (ty : Ty)
+    (gives : List String) : Chk Unit := do
   if ty != env.fn.ret then err "the returned value has the wrong type" else
   let m := ("result", t) :: env.paramTerms
   let rec give : List (String × Ty) → List String → Sym → Chk Sym
@@ -991,6 +989,23 @@ def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk 
     else pure ()
   for k in env.borrowed do
     if (s2.L.lookup k).isNone then err s!"at return, the borrowed permission {k} is gone"
+
+def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk Unit := do
+  if env.fn.retMode != .val then err "an accessor must return a place"
+  if let some h := s.holds.head? then
+    err s!"at return, the hold {h.name} is still in force (core.check.hold.exit)"
+  let (t, ty, s1) ← evalOp env s o
+  finishReturn env s1 t ty gives
+
+private def checkReturnedPlace (env : Env) (s : Sym) (p : Place) (gives : List String) :
+    Chk Unit := do
+  unless env.fn.retMode == .shr do err "a shared accessor result is required"
+  unless (match p with | .loc _ | .field .. => true | _ => false) && env.paramMode p.root == some .shr do
+    err "the returned place must be rooted in a shared parameter"
+  unless s.holds.isEmpty do err "passing an outstanding hold is not yet supported"
+  let ty ← placeTy env.prog s p
+  let .whole t ← readFC env.prog s p | err "the returned place is not whole"
+  finishReturn env s t ty gives
 
 /-- Check access at discriminator capture. No payload or lasting alias is created. -/
 def borrowedCaseDecl (env : Env) (s : Sym) (mode : Mode) (p : Place) : Chk EnumDecl := do
@@ -1281,6 +1296,9 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
   | .ret o gives, s, a => do
       checkReturn env s o gives
       pure (none, a)
+  | .returnPlace p gives, s, a => do
+      checkReturnedPlace env s p gives
+      pure (none, a)
   | .eliminateFalse, _, a =>
       if env.fn.typedPostcondition.isSome then pure (none, a)
       else err "elimination of False requires a checked body certificate"
@@ -1396,6 +1414,15 @@ def checkBoolArms (env : Env) (heads : List (String × Sym)) (c : Term) :
 
 end
 
+/-- Direct shared projections have no open edits, transferred holds or
+release-time obligations. More general bodies need restoration certificates. -/
+private def directProjection : Stmt → Bool
+  | .returnPlace .. => true
+  | .seq s .skip | .seq .skip s => directProjection s
+  | .caseE _ (.cons "true" [] yes (.cons "false" [] no .nil)) =>
+    directProjection yes && directProjection no
+  | _ => false
+
 /-- A function definition (core.syntax.functions). -/
 def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) : Chk Unit := do
   let f ← Generics.normalizeSignature prog genericScope f
@@ -1406,7 +1433,11 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) 
   match f.body with
   | none => pure ()
   | some body => do
-      if f.retMode != .val then err "an accessor with a body is outside this model" else
+      if f.retMode != .val && !(f.retMode == .shr && directProjection body && !f.ret.isUnsized &&
+          f.typedPostcondition.isNone && f.lresults.isEmpty &&
+          f.params.all (·.mode != .mut) && (f.params.map (·.name)).Nodup &&
+          f.needs.all (·.mode != .mut) && !f.givesP.any Term.hasFinal) then
+        err "this accessor body requires a restoration certificate" else
       if f.params.any (·.ty.isPerm) then err "a permission is not a runtime parameter" else
       let pt := (f.params ++ f.needs).map fun p => (p.name, Term.var ("#" ++ p.name))
       let g := f.params.map fun p => (p.name, p.ty, Content.flat (.whole (.var ("#" ++ p.name))))

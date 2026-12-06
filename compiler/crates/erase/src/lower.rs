@@ -192,6 +192,24 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
         }
     }
+    fn call_args(&mut self, params: &[c::Param], args: &[c::Arg]) -> Result<Vec<Arg>> {
+        if args.len() != params.len() {
+            return Err(Error::new("wrong runtime argument count"));
+        }
+        let mut lowered = Vec::new();
+        for (a, p) in args.iter().zip(params) {
+            if self.checked.ty(&p.ty)?.is_none() {
+                continue;
+            }
+            lowered.push(match a {
+                c::Arg::Val(o) => Arg::Value(self.operand(o)?),
+                c::Arg::Shr(p) => Arg::Shared(self.borrow_place(p)?),
+                c::Arg::Mut(p) => Arg::Mutable(self.borrow_place(p)?),
+            });
+        }
+        Ok(lowered)
+    }
+
     fn borrow_place(&mut self, p: &c::Place) -> Result<Place> {
         let (base, lo, hi) = match p {
             c::Place::Range(root, lo, hi) => {
@@ -409,20 +427,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                     }
                     return Ok((Value::Use(Operand::Unit), self.type_id(Type::Unit)?));
                 }
-                if args.len() != f.params.len() {
-                    return Err(Error::new("wrong runtime argument count"));
-                }
-                let mut lowered = Vec::new();
-                for (a, p) in args.iter().zip(&f.params) {
-                    if self.checked.ty(&p.ty)?.is_none() {
-                        continue;
-                    }
-                    lowered.push(match a {
-                        c::Arg::Val(o) => Arg::Value(self.operand(o)?),
-                        c::Arg::Shr(p) => Arg::Shared(self.borrow_place(p)?),
-                        c::Arg::Mut(p) => Arg::Mutable(self.borrow_place(p)?),
-                    });
-                }
+                let lowered = self.call_args(&f.params, args)?;
                 (
                     Value::Call(id, lowered),
                     self.checked
@@ -800,6 +805,19 @@ impl<'a, 'p> Lower<'a, 'p> {
                     (Stmt::Continue(id), false)
                 }
             }
+            c::Stmt::ReturnPlace(p, _) => {
+                let place = self.place(p)?;
+                let ty = self.pointer_type(self.place_ty(place));
+                let pointer = LocalId(self.locals.len());
+                self.locals.push(Local {
+                    name: "returned address".into(),
+                    ty,
+                });
+                self.pending.push(StmtId(self.statements.len()));
+                self.statements
+                    .push(Stmt::Assign(Place::Local(pointer), Value::Address(place)));
+                (Stmt::Return(Operand::Read(Place::Local(pointer))), false)
+            }
             c::Stmt::Ret(o, _) => (Stmt::Return(self.operand(o)?), false),
             c::Stmt::EliminateFalse => (Stmt::Unreachable, false),
             c::Stmt::Abort => (Stmt::Abort, false),
@@ -851,84 +869,102 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .source
                     .fn_(callee)
                     .ok_or_else(|| Error::new("unknown accessor"))?;
-                if let Some(mode) = f.intrinsic.and_then(c::Intrinsic::lifetime_accessor) {
+                if f.body.is_some() && f.ret_mode == c::Mode::Shr {
                     let pointee = self.checked.ty(&f.ret)?.ok_or_else(|| {
-                        Error::new("a reference accessor requires a runtime place")
+                        Error::new("a logical accessor result has no runtime address")
                     })?;
-                    let pointer_ty = self.pointer_type(pointee);
-                    let callee = self.checked.functions[callee.as_str()];
-                    let value = match (mode, args.as_slice()) {
-                        (c::Mode::Shr, [c::Arg::Val(reference)]) => {
-                            let reference = self.operand(reference)?;
-                            if let Operand::Read(Place::Local(local)) = reference {
-                                Value::Use(Operand::Read(Place::Field(local, 0)))
-                            } else {
-                                Value::Call(callee, vec![Arg::Value(reference)])
-                            }
-                        }
-                        (c::Mode::Mut, [c::Arg::Mut(reference)]) => {
-                            let reference = self.borrow_place(reference)?;
-                            if let Place::Local(local) = reference {
-                                Value::Use(Operand::Read(Place::Field(local, 0)))
-                            } else {
-                                Value::Call(callee, vec![Arg::Mutable(reference)])
-                            }
-                        }
-                        _ => return Err(Error::new("invalid reference accessor argument")),
-                    };
-                    let pointer = self.slot(name, pointer_ty);
-                    let statement = StmtId(self.statements.len());
-                    self.statements
-                        .push(Stmt::Assign(Place::Local(pointer), value));
+                    let ty = self.pointer_type(pointee);
+                    let arguments = self.call_args(&f.params, args)?;
+                    let pointer = self.slot(name, ty);
                     self.bind(name, Some(Binding::Alias(Place::Deref(pointer))));
-                    return Ok((statement, true));
-                }
-                if f.body.is_some() {
-                    return Err(Error::new("defined accessors are not implemented"));
-                }
-                let p = if (callee.starts_with("lend.") || callee.starts_with("lend_mut."))
-                    && args.len() == 1
-                {
-                    let name = f
-                        .ret
-                        .decl_name()
-                        .ok_or_else(|| Error::new("invalid model lending result"))?;
-                    if self.checked.model_view(name).is_none() {
-                        return Err(Error::new("invalid model lending result"));
-                    }
-                    let place = match &args[0] {
-                        c::Arg::Shr(p) | c::Arg::Mut(p) => self.place(p)?,
-                        _ => return Err(Error::new("invalid model lending binding")),
-                    };
-                    if self.checked.ty(&f.ret)? != Some(self.place_ty(place)) {
-                        return Err(Error::new("model lending binding changes runtime type"));
-                    }
-                    place
-                } else if (callee.starts_with("Ref.deref.") || callee.starts_with("RefMut.deref."))
-                    && args.len() == 1
-                {
-                    let c::Arg::Val(o) = &args[0] else {
-                        return Err(Error::new("invalid model deref binding"));
-                    };
-                    let o = self.operand(o)?;
-                    let ty = self.operand_ty(o);
-                    let Type::Pointer(target) = self.node(ty) else {
-                        return Err(Error::new("invalid model reference layout"));
-                    };
-                    if self.checked.ty(&f.ret)? != Some(*target) {
-                        return Err(Error::new("model dereference result has the wrong type"));
-                    }
-                    let id = self.slot(name, ty);
-                    let s = StmtId(self.statements.len());
-                    self.statements
-                        .push(Stmt::Assign(Place::Local(id), Value::Use(o)));
-                    self.bind(name, Some(Binding::Alias(Place::Deref(id))));
-                    return Ok((s, true));
+                    (
+                        Stmt::Assign(
+                            Place::Local(pointer),
+                            Value::Call(self.checked.functions[callee.as_str()], arguments),
+                        ),
+                        true,
+                    )
                 } else {
-                    return Err(Error::new("no runtime accessor binding was supplied"));
-                };
-                self.bind(name, Some(Binding::Alias(p)));
-                empty()
+                    if let Some(mode) = f.intrinsic.and_then(c::Intrinsic::lifetime_accessor) {
+                        let pointee = self.checked.ty(&f.ret)?.ok_or_else(|| {
+                            Error::new("a reference accessor requires a runtime place")
+                        })?;
+                        let pointer_ty = self.pointer_type(pointee);
+                        let callee = self.checked.functions[callee.as_str()];
+                        let value = match (mode, args.as_slice()) {
+                            (c::Mode::Shr, [c::Arg::Val(reference)]) => {
+                                let reference = self.operand(reference)?;
+                                if let Operand::Read(Place::Local(local)) = reference {
+                                    Value::Use(Operand::Read(Place::Field(local, 0)))
+                                } else {
+                                    Value::Call(callee, vec![Arg::Value(reference)])
+                                }
+                            }
+                            (c::Mode::Mut, [c::Arg::Mut(reference)]) => {
+                                let reference = self.borrow_place(reference)?;
+                                if let Place::Local(local) = reference {
+                                    Value::Use(Operand::Read(Place::Field(local, 0)))
+                                } else {
+                                    Value::Call(callee, vec![Arg::Mutable(reference)])
+                                }
+                            }
+                            _ => return Err(Error::new("invalid reference accessor argument")),
+                        };
+                        let pointer = self.slot(name, pointer_ty);
+                        let statement = StmtId(self.statements.len());
+                        self.statements
+                            .push(Stmt::Assign(Place::Local(pointer), value));
+                        self.bind(name, Some(Binding::Alias(Place::Deref(pointer))));
+                        return Ok((statement, true));
+                    }
+                    if f.body.is_some() {
+                        return Err(Error::new("defined accessors are not implemented"));
+                    }
+                    let p = if (callee.starts_with("lend.") || callee.starts_with("lend_mut."))
+                        && args.len() == 1
+                    {
+                        let name = f
+                            .ret
+                            .decl_name()
+                            .ok_or_else(|| Error::new("invalid model lending result"))?;
+                        if self.checked.model_view(name).is_none() {
+                            return Err(Error::new("invalid model lending result"));
+                        }
+                        let place = match &args[0] {
+                            c::Arg::Shr(p) | c::Arg::Mut(p) => self.place(p)?,
+                            _ => return Err(Error::new("invalid model lending binding")),
+                        };
+                        if self.checked.ty(&f.ret)? != Some(self.place_ty(place)) {
+                            return Err(Error::new("model lending binding changes runtime type"));
+                        }
+                        place
+                    } else if (callee.starts_with("Ref.deref.")
+                        || callee.starts_with("RefMut.deref."))
+                        && args.len() == 1
+                    {
+                        let c::Arg::Val(o) = &args[0] else {
+                            return Err(Error::new("invalid model deref binding"));
+                        };
+                        let o = self.operand(o)?;
+                        let ty = self.operand_ty(o);
+                        let Type::Pointer(target) = self.node(ty) else {
+                            return Err(Error::new("invalid model reference layout"));
+                        };
+                        if self.checked.ty(&f.ret)? != Some(*target) {
+                            return Err(Error::new("model dereference result has the wrong type"));
+                        }
+                        let id = self.slot(name, ty);
+                        let s = StmtId(self.statements.len());
+                        self.statements
+                            .push(Stmt::Assign(Place::Local(id), Value::Use(o)));
+                        self.bind(name, Some(Binding::Alias(Place::Deref(id))));
+                        return Ok((s, true));
+                    } else {
+                        return Err(Error::new("no runtime accessor binding was supplied"));
+                    };
+                    self.bind(name, Some(Binding::Alias(p)));
+                    empty()
+                }
             }
             c::Stmt::Enter(name, callee, held, _) => {
                 let f = self
@@ -1028,6 +1064,9 @@ pub(super) fn function<'p>(
     let mut result = checked
         .ty(&f.ret)?
         .ok_or_else(|| Error::new("logical runtime return"))?;
+    if f.body.is_some() && f.ret_mode == c::Mode::Shr {
+        result = l.pointer_type(result);
+    }
     let body = match f.intrinsic {
         None if f.resource_step => {
             // Ghost steps are erased at the call. Reserve the function index

@@ -544,7 +544,35 @@ private def sharedEnvelope (names : List String) (selected : Stmt) : Program :=
     with enums := base.enums ++ [{name := "Envelope", plain := true, variants := [("Empty", []), ("Pair", [u32, u32])]}] }
 
 /-- The forms of the core revision (design/core-contents.md). -/
-def holdTests : List Test := [
+private def sharedSelector : FnDecl := {
+  name := "select", params := [⟨"pair", .shr, .named "Pair"⟩, ⟨"left", .val, .bool⟩],
+  retMode := .shr, ret := u32,
+  body := some (.caseE (cp "left") (.cons "true" [] (.returnPlace (.field "pair" "a") [])
+    (.cons "false" [] (.returnPlace (.field "pair" "b") []) .nil))) }
+
+private def selectorProgram (selector : FnDecl) : Program := {
+  structs := [{name := "Pair", fields := [("a",u32),("b",u32)], plain := true}],
+  fns := [selector, mainFn u32 [
+    letv "p" (.named "Pair") (.struct "Pair" [("a", .nat 7), ("b", .nat 42)]),
+    .holdCall "held" "select" [.shr (.loc "p"), .val (.bool false)] [] [],
+    letv "value" u32 (.use (cp "held")), .release "held", .ret (mv "value") [] ]] }
+
+private def selectorTests : List Test := [
+  {name := "a shared accessor returns the selected field address", rule := "core.check.accessor-def",
+   accept := true, run := some (.returned "42"), prog := selectorProgram sharedSelector},
+  {name := "a shared accessor cannot return its by-value argument", rule := "core.check.accessor-def",
+   accept := false, prog := { fns := [{
+     name := "escape", params := [⟨"owned", .val, u32⟩], ret := u32, retMode := .shr, body := some (.returnPlace (.loc "owned") [])}] }},
+  {name := "a shared accessor must return a place of its declared type", rule := "core.check.accessor-def",
+   accept := false, prog := { fns := [{
+     name := "wrong", params := [⟨"p", .shr, u32⟩], ret := .bool, retMode := .shr, body := some (.returnPlace (.loc "p") [])}] }},
+  {name := "a shared accessor cannot return a copied operand", rule := "core.check.accessor-def",
+   accept := false, prog := selectorProgram {sharedSelector with body := some (.ret (.copy (.field "pair" "a")) [])}},
+  {name := "a value function cannot return a place", rule := "core.check.return",
+   accept := false, prog := {fns := [{
+      name := "plain", params := [⟨"p",.shr,u32⟩], ret := u32, body := some (.returnPlace (.loc "p") [])}]}} ]
+
+def holdTests : List Test := selectorTests ++ [
   {name := "a shared enum case reads the selected second field", rule := "core.check.case", accept := true,
    run := some (.returned "42"), prog := sharedEnvelope ["a", "b"] (blk [
      letv "answer" u32 (.use (cp "b")), .release "b", .release "a", .ret (mv "answer") []])},
