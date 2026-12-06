@@ -18,6 +18,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [ ] ELF storage: prove disjoint ownership, reclassification, alignment, bounded plan framing and safe reconstruction of permissions from serialized state. Mutate stale slots and overlapping placements.
 - [ ] ELF warm link: deterministic persistent section placement, indexed reverse dependencies, versioned generation-bound metadata, crash/concurrency tests, large sections and stub overflow. Force high-fanout code/data moves and reachability changes.
 - [ ] Compiler handoff: deterministic object index and compiler delta input. Compare each path byte-for-byte from the same base. Complete verifier mutation coverage of synthesized bytes, permissions and missing dependencies.
+- [x] W8 stage A on Linux x86-64: supply a native launcher and emit its relative dispatch table. Validate the nonce and numeric report through the existing process harness.
 - [ ] W8: emit native child launcher and selection table, qualify hosted filtered tests and standalone report-channel behavior. Move the launcher to std::test after the entry/report protocol and I/O trust boundary are settled.
 - [ ] W7: item-relative line positions, line tables by default, opt-in variable locations, split DWARF, Mach-O debug map and Windows PDB policy. Exercise backtraces and debugger launch.
 - [ ] Target qualification: early Apple Silicon clone/patch/sign/execute spike, Mach-O arm64 unwind/fixups/veneers and PE/COFF relocations, unwind and executable sharing. Test overlapping generations on each OS.

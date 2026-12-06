@@ -4,6 +4,19 @@ use std::fmt::Write;
 use std::path::PathBuf;
 
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
+        && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
+    {
+        let source = "src/test_start_x86_64.S";
+        println!("cargo::rerun-if-changed={source}");
+        let objects = cc::Build::new()
+            .cargo_metadata(false)
+            .debug(false)
+            .file(source)
+            .compile_intermediates();
+        let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        std::fs::copy(&objects[0], out.join("test-start.o")).unwrap();
+    }
     for name in [
         "ARCH",
         "OS",

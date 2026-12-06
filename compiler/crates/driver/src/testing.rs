@@ -811,6 +811,7 @@ fn build(
         let mut hash = blake3::Hasher::new();
         hash.update(&key);
         hash.update(options.backend.name().as_bytes());
+        hash.update(&[u8::from(options.auto_dev_linker)]);
         if options.backend == Backend::Cranelift {
             hash.update(
                 proverb_backend_cranelift::object_context(&native)
@@ -859,7 +860,17 @@ fn build(
         })
         .map_err(backend_error)?;
     let launcher = format!("{REPORT_ABI}{LAUNCHER}");
-    let mut objects = vec![artifacts.compile("test-launcher", &launcher, scratch, timings)?];
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let native_launcher = (options.backend == Backend::Cranelift)
+        .then_some(include_bytes!(concat!(env!("OUT_DIR"), "/test-start.o")).as_slice());
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let native_launcher: Option<&[u8]> = None;
+    let mut objects = vec![if let Some(bytes) = native_launcher {
+        timings.reuse("test-launcher", 1, 0);
+        scratch.write("test-launcher.o", bytes)?
+    } else {
+        artifacts.compile("test-launcher", &launcher, scratch, timings)?
+    }];
     if options.backend == Backend::Cranelift {
         objects.extend(cranelift_objects(
             &prepared, &native, None, loaded, scratch, timings,
@@ -909,9 +920,19 @@ fn build(
         source.push_str("};\n");
         objects.push(artifacts.compile("test-table", &source, scratch, timings)?);
     }
-    if options.auto_dev_linker && !options.release {
-        // This runner calls the host process API; a static bootstrap image cannot run it.
-        timings.add("dev-linker-hosted-runner", 0.0);
+    if options.auto_dev_linker && !options.release && native_launcher.is_some() {
+        let executable = scratch.path.join("test-native");
+        if timings.measure("test-native-link", || {
+            crate::build::try_dev_link(
+                Some("pv_test_start"),
+                objects.iter().cloned(),
+                &executable,
+                &executable,
+                loaded.cache.as_ref(),
+            )
+        })? {
+            return Ok((executable, tests.to_vec()));
+        }
     }
     let executable = artifacts.link(&objects, source_key, tests, scratch, timings)?;
     Ok((executable, tests.to_vec()))

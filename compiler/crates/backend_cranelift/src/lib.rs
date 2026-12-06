@@ -197,6 +197,80 @@ pub fn emit_address_table(
     count: &str,
     entries: &[&str],
 ) -> Result<Vec<u8>> {
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        use cranelift_object::object::{
+            self,
+            write::{Object, Relocation, StandardSection, Symbol, SymbolSection},
+        };
+        let mut object = Object::new(
+            object::BinaryFormat::Elf,
+            object::Architecture::X86_64,
+            object::Endianness::Little,
+        );
+        let section = object.section_id(StandardSection::ReadOnlyData);
+        let symbol = |name: &str, kind, scope, section, value, size| Symbol {
+            name: name.as_bytes().to_vec(),
+            value,
+            size,
+            kind,
+            scope,
+            weak: false,
+            section,
+            flags: object::SymbolFlags::None,
+        };
+        let count_pos =
+            object.append_section_data(section, &(entries.len() as u64).to_le_bytes(), 8);
+        object.add_symbol(symbol(
+            count,
+            object::SymbolKind::Data,
+            object::SymbolScope::Linkage,
+            SymbolSection::Section(section),
+            count_pos,
+            8,
+        ));
+        let size = entries
+            .len()
+            .checked_mul(4)
+            .ok_or("test table is too large")?;
+        let table_pos = object.append_section_data(section, &vec![0; size], 4);
+        object.add_symbol(symbol(
+            table,
+            object::SymbolKind::Data,
+            object::SymbolScope::Linkage,
+            SymbolSection::Section(section),
+            table_pos,
+            size as u64,
+        ));
+        for (index, name) in entries.iter().enumerate() {
+            let id = object.add_symbol(symbol(
+                name,
+                object::SymbolKind::Text,
+                object::SymbolScope::Unknown,
+                SymbolSection::Undefined,
+                0,
+                0,
+            ));
+            object
+                .add_relocation(
+                    section,
+                    Relocation {
+                        offset: table_pos + 4 * index as u64,
+                        symbol: id,
+                        addend: 0,
+                        flags: object::RelocationFlags::Elf {
+                            r_type: object::elf::R_X86_64_PC32,
+                        },
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        object.add_section(
+            Vec::new(),
+            b".note.GNU-stack".to_vec(),
+            object::SectionKind::Other,
+        );
+        return object.write().map_err(|e| e.to_string());
+    }
     let isa = native_isa(native)?;
     let width = isa.pointer_bytes() as usize;
     let mut module = ObjectModule::new(

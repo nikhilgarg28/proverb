@@ -32,7 +32,8 @@ pub(crate) fn backend_error(message: String) -> Failure {
 }
 // The optional standalone linker reports unsupported inputs with status 2.
 // Keep the normal host command and original objects for the fallback path.
-fn try_dev_link(
+pub(crate) fn try_dev_link(
+    entry: Option<&str>,
     objects: impl Iterator<Item = PathBuf>,
     output: &Path,
     previous: &Path,
@@ -43,8 +44,12 @@ fn try_dev_link(
     if let Some(cache) = cache {
         command.arg("--cache-dir").arg(cache.linked_modules());
     }
+    if let Some(entry) = entry {
+        command.arg("--entry").arg(entry);
+    } else {
+        command.arg("--proverb-main");
+    }
     let result = command
-        .arg("--proverb-main")
         .arg("--previous")
         .arg(previous)
         .arg("-o")
@@ -441,6 +446,7 @@ fn build(
                         && options.backend == Backend::Cranelift
                         && !options.release
                         && try_dev_link(
+                            None,
                             std::iter::once(object.clone()).chain(extra_objects.iter().cloned()),
                             &exe,
                             &output,
