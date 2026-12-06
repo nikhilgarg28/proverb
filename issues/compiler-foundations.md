@@ -1009,3 +1009,11 @@ Tag-only matches can also descend through additional generic enum
 wrappers before testing sibling payloads. The included client handles
 both an absent wrapper payload and a present pair. Removing the arm for
 the deeply nested Right/Right combination is a source coverage error.
+
+The Lean storage model now checks the selected tag and field index against
+the current parent for each exclusive payload edit. Its field-update theorem
+preserves the tag and every other field. The interpreter-state examples
+edit two siblings in either order inside a struct. A wrong tag, bad index,
+failed edit or write through the existing shared payload address rejects.
+This step covers storage updates. Source pattern binding, exclusive hold
+admission and typed proof restoration remain open.
