@@ -133,3 +133,7 @@ File-private declarations sharing a module and spelling now use a digest of the 
 Stub-order snapshots now also bind their checksum to the base image generation. The native nested-function fixture exercises two same-spelling declarations in sibling blocks, checking both symbols and execution after an unrelated edit.
 
 An exhausted forwarding table now compacts its historical order when the active set still fits. Any moved canonical address changes the receipt of a referring module. A live set beyond capacity still requests platform fallback. A small-limit unit test reaches both boundaries without allocating the production-size table.
+
+## Executing during publication
+
+Racing six linkers against repeated executions of the same output exposed ETXTBSY on Linux. The final rename made the new inode visible while the publisher still held a writable descriptor. The publisher now closes that descriptor before rename. The regression also interrupts a platform fallback after temporary output creation, confirms the old generation survives, validates the winner against its object, and restores the first image byte-for-byte. Both inputs have a text section larger than 1 MiB. Three consecutive runs passed after the fix.

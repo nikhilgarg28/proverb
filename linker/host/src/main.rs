@@ -685,7 +685,9 @@ fn report_publication(publication: &publish::Publication, size: usize) {
 
 fn commit_output(tmp: tempfile::NamedTempFile, out: &Path) -> Result<()> {
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700))?;
-    tmp.persist(out)?;
+    // Close the writable descriptor before the name becomes executable. A
+    // concurrent exec between rename and close would otherwise see ETXTBSY.
+    tmp.into_temp_path().persist(out)?;
     Ok(())
 }
 

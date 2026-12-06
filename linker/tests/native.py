@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import subprocess
 import struct
+import signal
+import time
 import tempfile
 
 
@@ -381,6 +383,57 @@ def audit_stub_generations(linker, work):
     assert result.returncode and b"padding" in result.stderr, result.stderr
 
 
+def competing_generations(linker, work):
+    root = work / "publication"
+    root.mkdir()
+    image = root / "image"
+    cache = root / "receipts"
+    def build_input(status):
+        source = root / f"exit-{status}.s"
+        source.write_text(f".text\n.globl _start\n_start:\nmov ${status},%edi\nmov $60,%eax\nsyscall\n"
+                          f".space 1048593, {status}\n")
+        obj = source.with_suffix(".o")
+        run("as", "-o", obj, source)
+        return obj
+
+    objects = {n: build_input(n) for n in (7, 19)}
+    args = [linker, "--audit", "--cache-dir", cache, "--previous", image, "-o", image]
+    run(*args, objects[7])
+    old = image.read_bytes()
+    # A blocked platform linker supplies a deterministic interruption point after
+    # private output creation. Kill the whole group before it can publish.
+    marker = root / "entered"
+    wrapper = root / "wait-linker"
+    wrapper.write_text('#!/bin/sh\necho ready > "$READY_FILE"\nexec sleep 120\n')
+    wrapper.chmod(0o700)
+    child = subprocess.Popen([*args, "--entry", "missing", "--fallback", wrapper, objects[7]],
+                             env=dict(os.environ, READY_FILE=str(marker)), start_new_session=True,
+                             stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 10
+        while not marker.exists():
+            assert child.poll() is None and time.monotonic() < deadline
+            time.sleep(0.01)
+    finally:
+        if child.poll() is None:
+            os.killpg(child.pid, signal.SIGKILL)
+        child.wait()
+    assert image.read_bytes() == old
+    # Every observed generation must be executable while writers share receipts
+    # and publish by rename. The last publisher can be either input.
+    children = [subprocess.Popen([*args, obj]) for obj in list(objects.values()) * 3]
+    try:
+        while any(child.poll() is None for child in children):
+            assert subprocess.run([image]).returncode in objects
+    finally:
+        codes = [child.wait() for child in children]
+    assert codes == [0] * len(children)
+    chosen = subprocess.run([image]).returncode
+    run(linker, "--check-image", image, "--cache-dir", cache, objects[chosen])
+    run(*args, objects[7])
+    assert image.read_bytes() == old
+
+
 def fanout(linker, work, data, count=24):
     directory = work / ("data-fanout" if data else "call-fanout")
     directory.mkdir()
@@ -428,6 +481,7 @@ if __name__ == "__main__":
         insert_dependency(args.compiler, args.linker, Path(directory))
         insert_compiler_module(args.compiler, args.linker, Path(directory))
         grow_earlier_module(args.linker, Path(directory))
+        competing_generations(args.linker, Path(directory))
         fanout(args.linker, Path(directory), data=False)
         fanout(args.linker, Path(directory), data=True)
         wrong_module_receipt(args.compiler, Path(directory))
