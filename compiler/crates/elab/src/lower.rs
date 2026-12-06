@@ -836,7 +836,6 @@ pub(crate) fn function(
             };
             if !Lw::shared_projection_signature(f)
                 || typed_contract
-                || decl.child(K::Needs).is_some()
                 || decl.child(K::Gives).is_some()
                 || matches!(ret, CTy::Slice(_) | CTy::Str)
             {
@@ -1504,6 +1503,45 @@ impl<'a> Lw<'a> {
                     self.operand(test)?,
                     Box::new(self.shared_projection_body(yes, at)?),
                     Box::new(self.shared_projection_body(no, at)?),
+                ))
+            }
+            K::IndexExpr => {
+                let parts = exprs(expr);
+                let [base, index] = parts.as_slice() else {
+                    return Err(unsupported());
+                };
+                if base.kind() != K::PathExpr
+                    || !matches!(
+                        self.tys.kind(self.ty_of(*base)?),
+                        Kind::Array(..) | Kind::Slice(_)
+                    )
+                    || !matches!(index.kind(), K::PathExpr | K::Lit)
+                {
+                    return Err(unsupported());
+                }
+                let Place::Loc(parent) = self.place(*base)? else {
+                    return Err(unsupported());
+                };
+                if !self.shared.contains(&parent)
+                    || !matches!(
+                        self.core_ty(self.ty_of(*index)?, index.span())?,
+                        CTy::TargetInt(_, false)
+                    )
+                {
+                    return Err(unsupported());
+                }
+                // Returning ends the frame. The address captures this index
+                // immediately, before the caller can change it.
+                let ix = match self.operand(*index)? {
+                    Operand::Copy(Place::Loc(name)) => Ix::Loc(name),
+                    Operand::TargetInteger(_, false, value) => {
+                        Ix::Lit(value.parse().map_err(|_| unsupported())?)
+                    }
+                    _ => return Err(unsupported()),
+                };
+                Ok(Stmt::ReturnPlace(
+                    Place::Elem(Root::Loc(parent), ix),
+                    vec![],
                 ))
             }
             K::PathExpr | K::FieldExpr => {

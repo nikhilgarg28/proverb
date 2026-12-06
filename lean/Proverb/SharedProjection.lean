@@ -24,6 +24,49 @@ theorem Path.origin (root : StorageAddress) (path : Path) :
     (path.address root).origin = root.origin := by
   induction path <;> simp_all [Path.address, StorageAddress.origin]
 
+/-- Number of projections above a storage root. Peel only the excess when
+the input view is itself a field, payload, element or range. -/
+private def depth : StorageAddress → Nat
+  | .root .. => 0
+  | .field p _ | .payload p _ _ | .elem p _ | .range p _ _ => depth p + 1
+
+private def suffix? (base : StorageAddress) : Nat → StorageAddress → Option Path
+  | 0, p => if p = base then some .here else none
+  | _ + 1, .root .. => none
+  | n + 1, .field p f => return .field (← suffix? base n p) f
+  | n + 1, .payload p tag i => return .payload (← suffix? base n p) tag i
+  | n + 1, .elem p i => return .elem (← suffix? base n p) i
+  | n + 1, .range p lo hi => return .range (← suffix? base n p) lo hi
+
+private theorem address_depth_le (base : StorageAddress) (p : Path) :
+    depth base ≤ depth (p.address base) := by
+  induction p <;> simp_all [Path.address, depth] <;> omega
+
+/-- Recover the path selected on this execution from the returned address. -/
+def Path.fromAddress? (base returned : StorageAddress) : Option Path :=
+  suffix? base (depth returned - depth base) returned
+
+theorem Path.fromAddress_address (base : StorageAddress) (p : Path) :
+    fromAddress? base (p.address base) = some p := by
+  unfold fromAddress?
+  induction p with
+  | here => simp [Path.address, suffix?]
+  | field p _ ih | payload p _ _ ih | elem p _ ih | range p _ _ ih =>
+    have h := address_depth_le base p
+    simp [Path.address, depth, Nat.succ_sub h, suffix?, ih]
+
+/-- On a successful interpreter lookup, an element really extends the
+complete address of the parameter. In particular this also holds when
+the parameter is a slice of another slice. -/
+theorem returnedElementPath {st : MState} {r : Root} {index : Ix}
+    (root : rootAddress st st.cur r = .ok base) (captured : ixNat st st.cur index = .ok i)
+    (evaluated : argPlace st (.elem r index) = .ok returned) :
+    Path.fromAddress? base returned = some (.elem .here i) := by
+  suffices same : returned = (Path.elem .here i).address base by
+    rw [same, Path.fromAddress_address]
+  cases base <;> simp_all [argPlace, addressOf, Path.address, Bind.bind, Except.bind, pure, Except.pure, stuck]
+  split at evaluated <;> simp_all
+
 /-- The witness concerns the selected value of this particular parent.
 In particular, knowing the field's type cannot select an inactive variant. -/
 inductive Selects (parent : Val) : Path → Val → Prop where
@@ -144,5 +187,23 @@ theorem View.projectAt_readable {view result : View key}
         exact ⟨address.symm, view.project_readable original evidence ready⟩
       · simp [View.projectAt?, address, selected, ready] at checked
   · simp [View.projectAt?, address] at checked
+
+/-- A selector can branch. Its actual result determines which path to
+validate against the original capture, without supplying a second path. -/
+def View.projectReturned? (view : View key) (returned : StorageAddress) : Option (View key) := do
+  let path ← Path.fromAddress? view.address returned
+  view.projectAt? path returned
+
+theorem View.projectReturned_selected (view : View key) (selection : Selects view.captured path v)
+    (ready : v.isEmpty = false) :
+    view.projectReturned? (path.address view.address) = some (view.project path selection ready) := by
+  simp [View.projectReturned?, Path.fromAddress_address, View.projectAt?, selection.replay, ready]
+
+theorem View.projectReturned_readable {view result : View key} (original : view.Readable world st)
+    (checked : view.projectReturned? returned = some result) :
+    result.address = returned ∧ result.Readable world st := by
+  cases found : Path.fromAddress? view.address returned with
+  | none => simp [View.projectReturned?, found] at checked
+  | some path => exact View.projectAt_readable original (by simpa [View.projectReturned?, found] using checked)
 
 end Proverb.SharedProjection

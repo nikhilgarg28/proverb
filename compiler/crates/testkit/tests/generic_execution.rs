@@ -518,6 +518,20 @@ fn a_shared_accessor_yields_the_chosen_move_only_field() {
 }
 
 #[test]
+fn a_shared_accessor_returns_the_element_chosen_before_the_caller_changes_its_index() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/shared-accessor-element.prvb"
+    ));
+}
+
+#[test]
+fn a_shared_accessor_uses_its_slice_offset_and_extent() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/shared-accessor-slice-element.prvb"
+    ));
+}
+
+#[test]
 fn checked_scalar_snapshot_reads_erase_in_both_profiles() {
     assert_source_returns_42(include_str!("../../elab/tests/snapshot-reads.prvb"));
 }

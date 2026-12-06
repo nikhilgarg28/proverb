@@ -5975,3 +5975,32 @@ fn shared_accessor_temporaries_live_as_long_as_their_dependent_borrow() {
     let (_, diagnostics) = elaborate(&conflicting);
     assert!(diagnostics.contains("is changed while"), "{diagnostics}");
 }
+
+#[test]
+fn shared_element_accessors_require_a_bound_in_the_body_and_at_the_call() {
+    let source = include_str!("shared-accessor-element.prvb");
+    let slice = include_str!("shared-accessor-slice-element.prvb");
+    for (bad, expected) in [
+        (
+            slice.replace("1usize..3usize", "1usize..2usize"),
+            "cannot prove",
+        ),
+        (
+            source.replace("@(index < 2usize)", "@(index < 3usize)"),
+            "in bounds",
+        ),
+        (
+            source.replace("index = 1usize", "index = 2usize"),
+            "cannot prove",
+        ),
+        (
+            source.replace("values[index]", "values[2usize]"),
+            "in bounds",
+        ),
+    ] {
+        let (core, diagnostics) = elaborate(&bad);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        let error = proverb_core::check_program(&core.program).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}

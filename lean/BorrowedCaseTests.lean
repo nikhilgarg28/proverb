@@ -78,6 +78,61 @@ example : ¬ projected.Readable (worldAt 6) state := by
   change LifetimeResource.Piece.live ∈ ([] : List LifetimeResource.Piece) at member
   cases member
 
+/-- Take the address from the Core call after its stack frame has gone away.
+Both possible inputs have the same type, contents and outer storage root. -/
+def returnedSelector : IO Unit := do
+  let pair := Ty.named "Pair"
+  let selector : FnDecl := {
+    name := "choose", params := [⟨"p", .shr, pair⟩, ⟨"first", .val, .bool⟩],
+    ret := u32, retMode := .shr,
+    body := some (.caseE (cp "first") (.cons "true" [] (.returnPlace (.field "p" "a") [])
+      (.cons "false" [] (.returnPlace (.field "p" "b") []) .nil))) }
+  let program : Program := {
+    structs := [{name := "Pair", plain := true, fields := [("a",u32),("b",u32)]}], fns := [selector] }
+  unless (checkProgram program).isOk do throw (IO.userError "the selector must check in Core")
+  let fields := Val.struct [("a", .int 7), ("b", .int 42)]
+  let outer := StorageAddress.root 0 (.loc "outer")
+  let parent : View 5 := ⟨.field outer "original", fields, rfl⟩
+  let sibling := StorageAddress.field outer "other"
+  let st := ({} : MState).bind "outer" (.own (.struct [("original",fields),("other",fields)]))
+  let st := (st.bind "input" (.ref parent.address)).bind "other" (.ref sibling)
+  for (first, field, expected) in [(true,"a",7),(false,"b",42)] do
+    let run : Run Bool := do
+      let args (subject : String) : List Arg := [.shr (.loc subject), .val (.bool first)]
+      let (.ref address, after) ← callFn program 100 "choose" (args "input") st | return false
+      let some result := parent.projectReturned? address | return false
+      let .int observed ← readCell after result.address | return false
+      let .int captured := result.captured | return false
+      let (.ref other, _) ← callFn program 100 "choose" (args "other") st | return false
+      return result.address == .field parent.address field && observed == expected &&
+        captured == expected && (parent.projectReturned? other).isNone &&
+        (parent.projectReturned? outer).isNone
+    unless run.toOption == some true do throw (IO.userError s!"wrong returned selector for {field}")
+
+/-- Model a Ref whose original extent is already a proper subslice. -/
+def returnedSliceElement : IO Unit := do
+  let selector : FnDecl := {
+    name := "at", params := [⟨"s", .shr, .slice u32⟩, ⟨"i", .val, u32⟩], ret := u32, retMode := .shr,
+    needsP := [Term.mk2 "lt" (.var "i") (.app (.const "len") (.var "s"))],
+    body := some (.returnPlace (.elem (.loc "s") (.loc "i")) []) }
+  let p : Program := { fns := [selector] }
+  unless (checkProgram p).isOk do throw (IO.userError s!"slice selector: {repr (checkProgram p)}")
+  let root := StorageAddress.root 0 (.loc "data")
+  let st := ({} : MState).bind "data" (.own (.arr [.int 42,.int 1,.int 42,.int 7]))
+  let run : Run Bool := do
+    let outer ← argPlace st (.range (.loc "data") (.lit 1) (.lit 4))
+    let st := st.bind "outer" (.ref outer)
+    let inner ← argPlace st (.range (.loc "outer") (.lit 1) (.lit 2))
+    let st := st.bind "inner" (.ref inner)
+    let view : View 5 := ⟨inner, .arr [.int 42], rfl⟩
+    let (.ref addr, st) ← callFn p 100 "at" [.shr (.loc "inner"), .val (.nat 0)] st | return false
+    let some projected := view.projectReturned? addr | return false
+    let .int found ← readCell st projected.address | return false
+    let outside := view.projectReturned? (.elem root 0)
+    let tooFar := argPlace st (.elem (.loc "inner") (.lit 1))
+    return found == 42 && outside.isNone && !tooFar.isOk
+  unless run.toOption == some true do throw (IO.userError "returned slice extent or storage changed")
+
 end ProjectTests
 
 private def dispatch (mode : Mode) (yes no : Stmt) (binds : List String := []) : Stmt :=
@@ -116,7 +171,9 @@ private def projectedPlaces : IO Unit := do
     let st := (st.bind "s" (.ref slice)).bind "i" (.own (.int 0))
     let idx ← argPlace st (.loc "i")
     let st := st.bind "idx" (.ref idx)
-    let cell ← argPlace st (.elem (.loc "s") (.loc "idx"))
+    let nested ← argPlace st (.range (.loc "s") (.lit 0) (.lit 1))
+    let st := st.bind "nested" (.ref nested)
+    let cell ← argPlace st (.elem (.loc "nested") (.loc "idx"))
     let st := st.bind "cell" (.ref cell)
     let st ← writePlace st (.loc "i") (.int 2)
     let st ← writePlace st (.loc "cell") (.int 42)
@@ -196,6 +253,8 @@ private def replaceOwned : IO Unit := do
   rejected "replacement abandons the original ticket" (replace false) "end r: it still holds a value that cannot be discarded"
 
 def main : IO Unit := do
+  ProjectTests.returnedSelector
+  ProjectTests.returnedSliceElement
   replaceOwned
   releaseAfterTag
   distinctPayloadOrigins
