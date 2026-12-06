@@ -18,10 +18,18 @@ fn valid(name: &str) -> bool {
     })
 }
 
-fn load(path: &Path) -> Result<Vec<String>> {
-    let text = fs::read_to_string(path)?;
+fn path(dir: &Path, generation: &blake3::Hash) -> std::path::PathBuf {
+    dir.join(format!("stubs-v3-{generation}"))
+}
+
+fn load(dir: &Path, generation: &blake3::Hash) -> Result<Vec<String>> {
+    let text = fs::read_to_string(path(dir, generation))?;
     let (hash, body) = text.split_once('\n').ok_or("missing stub index header")?;
-    if blake3::hash(body.as_bytes()).to_hex().as_str() != hash {
+    if blake3::keyed_hash(generation.as_bytes(), body.as_bytes())
+        .to_hex()
+        .as_str()
+        != hash
+    {
         return Err("stub index checksum mismatch".into());
     }
     let names: Vec<_> = body.lines().map(str::to_owned).collect();
@@ -35,15 +43,19 @@ fn load(path: &Path) -> Result<Vec<String>> {
 }
 
 pub fn previous(dir: &Path, generation: &blake3::Hash) -> Vec<String> {
-    load(&dir.join(format!("stubs-v2-{generation}"))).unwrap_or_default()
+    load(dir, generation).unwrap_or_default()
 }
 
 pub fn save(dir: &Path, generation: &blake3::Hash, names: &[String]) -> Result<()> {
     let body = names.join("\n");
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    writeln!(tmp, "{}", blake3::hash(body.as_bytes()))?;
+    writeln!(
+        tmp,
+        "{}",
+        blake3::keyed_hash(generation.as_bytes(), body.as_bytes())
+    )?;
     tmp.write_all(body.as_bytes())?;
-    tmp.persist(dir.join(format!("stubs-v2-{generation}")))?;
+    tmp.persist(path(dir, generation))?;
     Ok(())
 }
 
@@ -106,4 +118,21 @@ pub fn install(
         flags: 5,
     });
     Ok(bindings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generation_bound_stub_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = blake3::hash(b"first");
+        let second = blake3::hash(b"second");
+        let names = vec!["pv_dev_61".to_owned()];
+        save(dir.path(), &first, &names).unwrap();
+        assert_eq!(previous(dir.path(), &first), names);
+        fs::copy(path(dir.path(), &first), path(dir.path(), &second)).unwrap();
+        assert!(previous(dir.path(), &second).is_empty());
+    }
 }

@@ -216,7 +216,9 @@ pv_dev_61:
 def nested_function_identity(compiler, linker, work):
     original = """fn main() -> u32 {
         fn helper() -> u32 { fn leaf() -> u32 { 9u32 } leaf() }
-        helper()
+        let first = { fn pick() -> u32 { 1u32 } pick() };
+        let second = { fn pick() -> u32 { 2u32 } pick() };
+        if first == 1u32 { if second == 2u32 { helper() } else { 0u32 } } else { 0u32 }
     }"""
     for variant in ("original", "shifted", "warm-edit"):
         root = work / ("nested-original" if variant == "warm-edit" else f"nested-{variant}")
@@ -236,7 +238,8 @@ def nested_function_identity(compiler, linker, work):
             lines = subprocess.check_output(["nm", "--defined-only", obj], text=True).splitlines()
             names.update(bytes.fromhex(line.split()[-1][7:]).decode()
                          for line in lines if " T pv_dev_" in line)
-        assert {"main::$local::helper#0", "main::$local::helper#0::$local::leaf#0"} <= names, names
+        assert {"main::$local::helper#0", "main::$local::helper#0::$local::leaf#0",
+                "main::$local::pick#0", "main::$local::pick#1"} <= names, names
 
 
 def insert_dependency(compiler, linker, work):
