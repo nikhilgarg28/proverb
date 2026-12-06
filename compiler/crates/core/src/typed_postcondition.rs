@@ -1542,10 +1542,9 @@ fn entry_snapshots(
             "typed postcondition: call snapshot destinations must be strictly increasing".into(),
         );
     }
-    if selections
-        .iter()
-        .any(|(_, group)| *group as usize >= post.entry_snapshot_groups.len())
-    {
+    if selections.iter().any(|(_, group)| {
+        *group as usize >= post.entry_snapshot_groups.len() + post.call_result_snapshot_types.len()
+    }) {
         return Err("typed postcondition: unknown call snapshot group".into());
     }
     let mut domains = Vec::new();
@@ -1643,6 +1642,11 @@ fn entry_snapshots(
         if !selections.is_empty() {
             carriers.push((group_type.expect("nonempty group"), position));
         }
+    }
+    for ty in &post.call_result_snapshot_types {
+        runtime_model::model_type(program, models, ty)?;
+        carriers.push((ty.clone(), domains.len()));
+        domains.push(Term::Sort { level: 1 });
     }
     for (_, index) in &mut carriers {
         *index = domains.len() - 1 - *index;
@@ -1979,6 +1983,7 @@ pub(crate) fn discharge_evidence(
         entry_range_fields: post.entry_range_fields.clone(),
         entry_range_variants: post.entry_range_variants.clone(),
         entry_snapshot_groups: post.entry_snapshot_groups.clone(),
+        call_result_snapshot_types: post.call_result_snapshot_types.clone(),
         call_result_snapshots: post.call_result_snapshots.clone(),
         call_result_range_fields: post.call_result_range_fields.clone(),
         call_result_range_variants: post.call_result_range_variants.clone(),

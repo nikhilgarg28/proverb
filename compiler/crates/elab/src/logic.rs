@@ -2928,6 +2928,7 @@ fn postcondition(
                 })
                 .collect(),
             entry_snapshot_groups: vec![],
+            call_result_snapshot_types: vec![],
             call_result_snapshots: vec![],
             requirement,
             proof_arguments: None,

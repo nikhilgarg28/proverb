@@ -224,6 +224,7 @@ def fnDecl (f : FnDecl) : String := jobj ([
     (if p.entryRangeParameters.isEmpty then [] else [("entry_range_parameters",jarr (p.entryRangeParameters.map toString))]) ++
     (if p.entryRangeFields.isEmpty then [] else [("entry_range_fields",(Lean.toJson p.entryRangeFields).compress)]) ++
     (if p.entrySnapshotGroups.isEmpty then [] else [("entry_snapshot_groups",(Lean.toJson p.entrySnapshotGroups).compress)]) ++
+    (if p.callResultSnapshotTypes.isEmpty then [] else [("call_result_snapshot_types",jarr (p.callResultSnapshotTypes.map ty))]) ++
     (if p.callResultSnapshots.isEmpty then [] else [("call_result_snapshots",(Lean.toJson p.callResultSnapshots).compress)]) ++
     (if p.entryRangeVariants.isEmpty then [] else [("entry_range_variants",(Lean.toJson p.entryRangeVariants).compress)]) ++
     (if p.callResultRangeFields.isEmpty then [] else [("call_result_range_fields",(Lean.toJson p.callResultRangeFields).compress)]) ++

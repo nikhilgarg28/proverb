@@ -882,11 +882,11 @@ private def matchedEntrySnapshotTests : List Test :=
     let program := if accept then {program with fns := [mainFn u32 [.ret (.nat 42) []]]} else program
     {name,rule := "logic.capture",prog := program,accept,run := if accept then some (.returned "42") else none}
 
-private def callSnapshotProgram (fault count : Nat) : Program := Id.run do
+private def callSnapshotProgram (fault count : Nat) (hasEntry : Bool := true) : Program := Id.run do
   let parameter := Ty.param "T"
   let call (input : String) : RVal :=
     .instance (.function "genericIdentity" [parameter] []) [.val (mv input)] [] []
-  let mut domains : List LTerm := [.sort 1, .bound 0, .sort 1, .bound 0]
+  let mut domains : List LTerm := [.sort 1, .bound 0, .sort 1] ++ (if hasEntry then [.bound 0] else [])
   let mut instructions := []
   let mut selections := []
   let mut latestPlace := "x"
@@ -895,7 +895,8 @@ private def callSnapshotProgram (fault count : Nat) : Program := Id.run do
     let n := domains.length
     instructions := instructions ++ [letv destination parameter (call latestPlace)]
     selections := selections ++ [(destination,if fault == 3 && i + 1 == count then 1 else 0)]
-    domains := domains ++ [.bound (n-1),recursiveEq (.bound n) (.bound 0) (.bound 3),.bound (n-1)]
+    let prior := if i == 0 then n-1 else 3
+    domains := domains ++ [.bound (n-1),recursiveEq (.bound n) (.bound 0) (.bound prior),.bound (n-1)]
     latestPlace := destination
   let carrier : LTerm := .bound (domains.length - 3)
   let latest : LTerm := .bound 0
@@ -906,7 +907,8 @@ private def callSnapshotProgram (fault count : Nat) : Program := Id.run do
       body := some (blk (instructions ++ [.ret (mv latestPlace) []])),
       typedPostcondition := some {
         models := [parameter],
-        entrySnapshotGroups := [[⟨0,[],none⟩]],
+        entrySnapshotGroups := if hasEntry then [[⟨0,[],none⟩]] else [],
+        callResultSnapshotTypes := if hasEntry then [] else [parameter],
         callResultSnapshots := selections,
         condition := .lam (.sort 1) (.lam (.bound 0) (.lam (.bound 1) (c "True"))),
         proof := domains.foldr ProofKernel.Term.lam assertion}}}
@@ -927,21 +929,32 @@ private def mismatchedCallSnapshotType : Program :=
   {fns := [value],genericFns := [checked]}
 
 def generatedCallSnapshot (seed : Nat) : Program × Bool :=
-  let fault := seed % 5
-  (if fault == 4 then mismatchedCallSnapshotType else callSnapshotProgram fault (2 + seed / 5 % 6),fault == 0)
+  let fault := seed % 8
+  let count := 2 + seed / 8 % 6
+  let program := if fault == 4 then mismatchedCallSnapshotType
+    else if fault == 7 then
+      let generic := callSnapshotProgram 0 count false
+      let closed := Generics.substFn [("T",u32)] [] generic.genericFns[1]!.definition
+      {generic with genericFns := generic.genericFns.take 1,fns := [closed]}
+    else if fault >= 5 then callSnapshotProgram (fault-5) count false
+    else callSnapshotProgram fault count
+  (program,fault == 0 || fault == 5 || fault == 7)
 
 private def callSnapshotTests : List Test :=
-  let main := mainFn u32 [
-    letv "result" u32 (.instance (.function "keepReturn" [u32] []) [.val (.nat 42)] [] []),
-    .ret (mv "result") []]
   ["a call result has independent snapshot evidence",
    "equal models cannot transfer an earlier call's snapshot",
    "a call result cannot reuse an entry snapshot",
    "a call result cannot select an absent snapshot group",
-   "a call result cannot select the snapshot carrier of a different type"].zipIdx |>.map fun (name,fault) =>
+   "a call result cannot select the snapshot carrier of a different type",
+   "a call result can use a private carrier introduced for its type",
+   "calls sharing a private result carrier still have independent snapshots",
+   "a result-only snapshot carrier is substituted with the whole signature"].zipIdx |>.map fun (name,fault) =>
     let (program,accept) := generatedCallSnapshot fault
+    let call : RVal := if fault == 7 then .call "keepReturn" [.val (.nat 42)] [] []
+      else .instance (.function "keepReturn" [u32] []) [.val (.nat 42)] [] []
+    let main := mainFn u32 [letv "result" u32 call,.ret (mv "result") []]
     {name,rule := "logic.capture",accept,
-      prog := if accept then {program with fns := [main]} else program,
+      prog := if accept then {program with fns := program.fns ++ [main]} else program,
       run := if accept then some (.returned "42") else none}
 
 private def constructedAbstractSnapshotTests : List Test :=

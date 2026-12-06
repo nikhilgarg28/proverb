@@ -775,6 +775,10 @@ def entrySnapshots (p : Program) (models : Models) (f : FnDecl)
         let domain := arguments.foldr ProofKernel.Term.pi (.pi equation (.bound (index+count+1)))
         domains := domains ++ [domain]
       else domains := domains ++ [.bound index]
+  for ty in post.callResultSnapshotTypes do
+    discard <| modelType p models ty
+    carriers := carriers ++ [(ty,domains.length)]
+    domains := domains ++ [.sort 1]
   let destinations := post.callResultSnapshots.map Prod.fst
   unless destinations == destinations.mergeSort && destinations == destinations.eraseDups do
     throw "typed postcondition: call snapshot destinations must be strictly increasing"

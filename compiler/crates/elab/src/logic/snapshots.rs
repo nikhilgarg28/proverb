@@ -89,21 +89,20 @@ fn requested_snapshot_parameters(
     }
 }
 
-fn call_snapshot_destinations(
+fn select_call_snapshots(
     function: &proverb_core::FnDecl,
     receivers: &crate::HashMap<&str, Receiver>,
     groups: &[(Receiver, Vec<EntrySnapshotPlace>)],
-) -> Vec<(String, u32)> {
+    requested: &std::collections::BTreeSet<u32>,
+    post: &mut proverb_core::TypedPostcondition,
+) {
     use proverb_core::{Place, RVal, Stmt};
-    if groups.is_empty() {
-        return vec![];
-    }
     let mut types = crate::HashMap::default();
     let mut destinations = std::collections::BTreeSet::new();
     for statement in runtime::body_statements(function) {
         match statement {
-            Stmt::Var(name, Ty::Param(ty)) => {
-                types.insert(name.as_str(), ty.as_str());
+            Stmt::Var(name, ty @ Ty::Param(parameter)) => {
+                types.insert(name.as_str(), (parameter.as_str(), ty));
             }
             Stmt::Assign(Place::Loc(name), RVal::Call(..) | RVal::Instance(..)) => {
                 destinations.insert(name.as_str());
@@ -111,14 +110,35 @@ fn call_snapshot_destinations(
             _ => {}
         }
     }
-    destinations
+    let result_types = &mut post.call_result_snapshot_types;
+    result_types.clear();
+    post.call_result_snapshots = destinations
         .into_iter()
         .filter_map(|name| {
-            let receiver = receivers.get(types.get(name)?)?;
-            let group = groups.iter().position(|(r, _)| r == receiver)?;
+            let &(parameter, ty) = types.get(name)?;
+            let receiver @ Receiver::Local(declaration) = receivers.get(parameter)? else {
+                return None;
+            };
+            if !requested.contains(declaration) {
+                return None;
+            }
+            let group = groups
+                .iter()
+                .position(|(r, _)| r == receiver)
+                .unwrap_or_else(|| {
+                    groups.len()
+                        + result_types
+                            .iter()
+                            .position(|t| t == ty)
+                            .unwrap_or_else(|| {
+                                let index = result_types.len();
+                                result_types.push(ty.clone());
+                                index
+                            })
+                });
             Some((name.to_owned(), group as u32))
         })
-        .collect()
+        .collect();
 }
 
 fn product_pair(value: &Term) -> Option<(&Term, &Term)> {
@@ -707,7 +727,7 @@ impl Context<'_> {
         generic: &[proverb_core::TypeParameter],
         entry_model_start: usize,
     ) -> Result<()> {
-        if !function.params.iter().any(|p| has_abstract_payload(&p.ty)) {
+        if generic.is_empty() {
             return Ok(());
         }
         let mut requested = std::collections::BTreeSet::new();
@@ -766,7 +786,7 @@ impl Context<'_> {
             }
         }
         post.entry_snapshot_groups = groups.iter().map(|(_, members)| members.clone()).collect();
-        post.call_result_snapshots = call_snapshot_destinations(function, &receivers, &groups);
+        select_call_snapshots(function, &receivers, &groups, &requested, post);
         let model_depth = entry_model_start + function.params.len();
         let models = generic
             .iter()
@@ -836,6 +856,15 @@ impl Context<'_> {
                 self.parameters
                     .push((u32::MAX, domains.next().expect("entry snapshot value")));
             }
+        }
+        for ty in &post.call_result_snapshot_types {
+            let Ty::Param(name) = ty else {
+                unreachable!("the elaborator selects result carriers for abstract parameters")
+            };
+            self.snapshot_parameters
+                .push((receivers[name.as_str()].clone(), self.parameters.len()));
+            self.parameters
+                .push((u32::MAX, domains.next().expect("result snapshot carrier")));
         }
         if !self.entry_enum_snapshots.is_empty() {
             self.entry_enum_models = Some((model_depth, models));

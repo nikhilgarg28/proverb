@@ -550,12 +550,13 @@ on that entry value also exposes those witnesses to captures of its bound
 payload fields. The proof transports the actual constructor equation to the
 witness and follows the payload's current symbolic value through a move. A
 sibling or another match's payload has its own witness. An ordinary owned
-call result of type `T` gets an independent snapshot when the body
-certificate already has a private `Snap<T>` carrier. Captures follow that
-result through moves and into constructed aggregates. A contract that
-relates two models supplies no equality between their snapshots. Call
-results without a carrier from entry, opaque aggregate results, public
-runtime contracts and logical member telescopes still need capture evidence.
+call result of abstract type `T` gets an independent snapshot. A body can
+introduce a private `Snap<T>` carrier for a factory result even when it has
+no argument of type `T`. Captures follow the result through moves and into
+constructed aggregates. A contract that relates two models supplies no
+equality between their snapshots. Opaque aggregate results, abstract
+mutable finals, public runtime contracts and logical member telescopes
+still need capture evidence.
 
 ### Declared proposition proofs
 

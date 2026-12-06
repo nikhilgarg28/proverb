@@ -29,6 +29,21 @@ fn keep_in_loop<T>(input: T) -> T {
     value
 }
 
+trait Factory { fn make() -> Self; }
+impl Factory for u32 { fn make() -> u32 { 42 } }
+
+fn capture_factory_results<T: Factory, U: Factory>() -> T {
+    let first = <T as Factory>::make();
+    let saved = snap!(first);
+    let result = <T as Factory>::make();
+    let image = snap!(result);
+    let other = <U as Factory>::make();
+    let other_image = snap!(other);
+    prove(snap!(result) === image);
+    prove(snap!(other) === other_image);
+    result
+}
+
 #[derive(!Discard)]
 struct Ticket { seat: u32 }
 
@@ -36,5 +51,5 @@ fn main() -> u32 {
     let row = keep(Ticket { seat: 42 });
     let Row { item } = row;
     let Ticket { seat } = item;
-    keep_in_loop(seat)
+    if capture_factory_results<u32, u32>() == 42 { keep_in_loop(seat) } else { 0 }
 }

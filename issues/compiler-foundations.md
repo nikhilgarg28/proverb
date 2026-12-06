@@ -1505,3 +1505,17 @@ learning equality of the two models does not transfer the earlier snapshot.
 Both Core checkers validate the selected carrier against the result type.
 Results without an entry carrier, opaque aggregate results, abstract
 mutable call finals and public snapshot contracts remain open.
+
+A result may now introduce a private snapshot carrier even when there is
+no entry place of its type. A generic factory can return an abstract value
+that the caller captures locally. Each abstract type has its own carrier,
+including when release specializes two distinct type parameters to the
+same concrete type. Repeated calls that share a carrier still have separate
+snapshots for their actual results.
+
+A trait implementation with no written guarantee still rejects when a
+local snapshot requires a typed body certificate. The implementation's
+synthetic predicate is compared with the trait's absent guarantee even
+though the source signatures match. Keep these private certificates out
+of the public contract comparison while checking their bodies in both Core
+checkers.

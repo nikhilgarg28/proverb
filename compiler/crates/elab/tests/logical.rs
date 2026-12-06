@@ -306,19 +306,6 @@ fn abstract_entry_snapshots_follow_the_selected_value() {
          }",
     );
     assert!(diagnostics.contains("P0312"), "{diagnostics}");
-
-    let (_, diagnostics) = elaborate(
-        "trait Factory { fn make() -> Self; }
-         fn capture<T: Factory>() -> T {
-             let returned = <T as Factory>::make();
-             let captured = snap!(returned);
-             returned
-         }",
-    );
-    assert!(
-        diagnostics.contains("a snapshot of an abstract value without evidence for this version"),
-        "{diagnostics}"
-    );
 }
 
 #[test]
@@ -443,6 +430,12 @@ fn generic_call_snapshots_follow_the_actual_result_version() {
         let (_, diagnostics) = elaborate(&wrong);
         assert!(diagnostics.contains("P0312"), "{diagnostics}");
     }
+    let wrong = source.replace(
+        "prove(snap!(result) === image);",
+        "prove(snap!(result) === saved);",
+    );
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
 }
 
 #[test]
