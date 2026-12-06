@@ -40,6 +40,13 @@ are added as each idea is discussed.
 | C1′: gating in signatures | Nothing inside a signature is gated; configuration decides only whether an item exists | Keep: a signature differs per configuration and so does everything that depends on it |
 | C2: one public surface | Deferred | Shares signatures across targets and features; forbids feature-gated public API |
 
+### Unused declarations
+
+| Decision | Recommendation | Alternative / consequence |
+|---|---|---|
+| U1: unused imports | An error; re-exports count as used | A warning: dependency edges that nothing uses stay in the recorded dependencies |
+| U2: unused parameters, `needs` entries, locals | Warnings unless named with `_` | Nothing: an unused `needs` entry costs every caller an obligation |
+
 Cited facts (`prove!(goal) by linear(h1, h2)`) and names for anonymous
 facts are not part of this RFC.
 
@@ -92,3 +99,10 @@ qualify names.
 Section 5 records that nothing about an item is read off another body
 already. The owner kept automatic deref at a dot as it is and set aside a
 budget for compile-time evaluation for now.
+
+### 2026-12-06, unused declarations
+
+After comparing with Go and Zig, the owner chose U1 (unused imports are
+errors) and U2 (warnings for unused parameters, `needs` entries and locals
+unless named with `_`). Section 7 added. The implementation findings from
+that comparison are added to RFC 0013.

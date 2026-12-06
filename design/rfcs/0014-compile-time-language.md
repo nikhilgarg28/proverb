@@ -527,6 +527,49 @@ the remaining gap is the implementation's program-wide keys (RFC 0013, W2).
 Automatic deref at a dot (`ops.deref.dot`) was also considered under name
 lookup and is kept as it is: it costs one failed member lookup per layer.
 
+### 7. Unused declarations
+
+Go and Zig reject unused imports, and Rust warns on unused parameters and
+locals. Each unused name is an edge or an obligation that costs something
+and does nothing.
+
+#### U1: an unused import is an error
+
+`mod.use.unused`: a named import whose binding is not used in its scope is
+an error, and so is an anonymous trait import through which no method is
+resolved. A re-export counts as used. Configuration is applied first, so
+an import used only by test code is gated with it:
+
+```
+use crate::math::add;                 // rejected if nothing uses `add`
+pub use crate::math::add;             // accepted: a re-export
+
+#[cfg(test)]
+use crate::math::add;                 // the import of a test-only use
+#[test]
+fn adds() { assert(add(1, 2) == 3); }
+```
+
+Every import is then a real dependency. Under RFC 0013's per-item keys an
+import edge that nothing uses can still make a module's lookups depend on
+another module; rejecting it keeps the recorded dependencies exactly the
+ones the code has. The fix is mechanical, so the compiler suggests it.
+
+#### U2: unused parameters, `needs` entries and locals are warnings
+
+A parameter, an entry of `needs` and a local that the body does not use is
+warned about, unless its name begins with `_`. An entry of `needs` is used
+when a proof found or written in the body refers to it, or when its
+permission is used, passed on or returned; with H1 and H4 the elaborator
+knows which facts each proof refers to. An unused `needs` entry costs every
+caller an obligation to prove or a permission to supply, and puts a fact in
+scope for every hole of the body. An unnamed entry is silenced by naming it
+`_h: @(..)`.
+
+These are warnings, not errors, so code under construction still builds.
+They are diagnostics rather than rules of acceptance, and are specified with
+the diagnostics, not in a chapter of the language.
+
 ## Rules
 
 | Rule | Examples |
@@ -535,6 +578,7 @@ lookup and is kept as it is: it costs one failed member lookup per layer.
 | `logic.hole.linear` | `litmus-packages/proof-search/relevant-chain.accept.json`, `litmus-packages/proof-search/unreachable-sees-every-fact.accept.json`, `litmus-packages/proof-search/three-distinct-bits.accept.json`, `litmus-packages/proof-search/large-constants.accept.json`, `litmus-packages/proof-search/unrelated-contradiction.reject.json`, `litmus-packages/proof-search/two-distinct-bits.reject.json` |
 | `logic.hole.narrow` | `litmus-packages/proof-search/law-by-name.accept.json`, `litmus-packages/proof-search/law-by-hole.reject.json` |
 | `cfg.placement` | `litmus-packages/configuration-signatures/whole-items.accept.json`, `litmus-packages/configuration-signatures/gated-parameter.reject.json`, `litmus-packages/configuration-signatures/gated-field.reject.json` |
+| `mod.use.unused` | `litmus-packages/unused-imports/used.accept.json`, `litmus-packages/unused-imports/re-export.accept.json`, `litmus-packages/unused-imports/unused.reject.json`, `litmus-packages/unused-imports/used-only-in-tests.reject.json` |
 
 With the compiler at `1bbdbd7`, `relevant-chain` and `law-by-name` are
 accepted as expected; `unrelated-contradiction` and `law-by-hole` are
@@ -603,14 +647,16 @@ is rejected as expected. `unreachable(_)` is not yet translated.
 ## Unresolved questions
 
 The decisions are in `issues/compile-time-language.md`. In discussion the
-owner agreed with H1 to H9, G1 and C1′ as written, deferred C2 and M2, and dropped cited facts. What
-remains open:
+owner agreed with H1 to H9, G1, C1′, U1 and U2 as written, deferred C2 and
+M2, and dropped cited facts. What remains open:
 
 - **H5:** the budget's number, set by measurement.
 - **H8:** the threshold for storing, and whether to build the store at all,
   after H3 and H5 are measured.
 - **H4:** whether the soundness proof can be written when `linear` is
   built, or the interim certificate rule is needed.
+- **U2:** where unused-name warnings are specified, with the diagnostics
+  (`design/diagnostics.md`).
 
 Cited facts (`prove!(goal) by linear(h1, h2)`), and names for the facts
 that branches, loop exits, `match` arms and `&&` give, are left to a later

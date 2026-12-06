@@ -1,0 +1,13 @@
+{
+  "question": "Is a public re-export accepted when nothing in its module uses it?",
+  "spec": [
+    "mod.use.unused"
+  ],
+  "rfc": "0014",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "mod math;\npub use crate::math::add;\n",
+    "app/math.prvb": "pub fn add(a: u32, b: u32) -> u32 { a + b }\n"
+  }
+}

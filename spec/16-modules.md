@@ -259,6 +259,14 @@ in the same scope and namespace, including an identical repeated import.
 A collision in either imported namespace rejects the import. An explicit
 binding may shadow an implicit prelude binding.
 
+r[mod.use.unused]
+A named import whose binding is not used in its scope is an error. An
+anonymous trait import, `use path as _;`, through which no method is
+resolved is an error too. An import with a visibility modifier re-exports
+and counts as used. Configuration is applied first: a binding used only in
+code that configuration removes is unused, and its import is gated with
+that code. This is a proposed revision under RFC 0014.
+
 r[mod.prelude]
 A fixed set of standard names is usable in every file without an import.
 The table records the current compiler inventory. The proposed RFC 0006

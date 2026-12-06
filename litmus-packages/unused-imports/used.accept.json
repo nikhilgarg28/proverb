@@ -1,0 +1,13 @@
+{
+  "question": "Is an import that is used accepted?",
+  "spec": [
+    "mod.use.unused"
+  ],
+  "rfc": "0014",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "mod math;\nuse crate::math::add;\n\nfn f() -> u32 { add(1, 2) }\n",
+    "app/math.prvb": "pub fn add(a: u32, b: u32) -> u32 { a + b }\n"
+  }
+}
