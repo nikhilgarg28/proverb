@@ -23,11 +23,7 @@ fn tree(hash: &mut blake3::Hasher, path: &Path) {
     }
 }
 
-pub fn emit(domain: &str, variable: &str, extra: &[&str]) {
-    emit_with_sources(domain, variable, &["src"], extra)
-}
-
-pub fn emit_with_sources(domain: &str, variable: &str, sources: &[&str], extra: &[&str]) {
+pub fn emit(domain: &str, variable: &str, sources: &[&str], extra: &[&str]) {
     // Custom code generators or rustc flags may add inputs outside the crate.
     // Use the executing tool identity for those builds.
     for name in [

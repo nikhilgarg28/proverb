@@ -89,6 +89,11 @@ def check(root):
     before = revision(root)
     edits = {
         root / "crates/backend_cranelift/src/lib.rs": {"NATIVE"},
+        root / "crates/driver/src/native_inputs.rs": {"NATIVE"},
+        root / "crates/driver/src/build.rs": {"NATIVE"},
+        root / "crates/driver/src/link_delta.rs": set(),
+        root / "crates/driver/src/pipeline.rs": {"FRONTEND"},
+        root / "crates/driver/src/dependency_trust.rs": {"FRONTEND"},
         root / "crates/types/src/lib.rs": {"TYPED", "LOWERED", "FRONTEND"},
         root / "crates/elab/src/lib.rs": {"LOWERED", "FRONTEND"},
         root / "crates/package/src/lib.rs": {"FRONTEND"},

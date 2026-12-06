@@ -100,14 +100,14 @@ fn frontend_revision() {
         "../std/build.rs",
         "../../../std",
     ];
-    stage_revision::emit_with_sources(
+    stage_revision::emit(
         "Proverb module signatures and typed bodies v1",
         "PROVERB_TYPED_REVISION",
         &["src/cache.rs"],
         &inputs,
     );
     inputs.extend(["../elab/src", "../elab/Cargo.toml"]);
-    stage_revision::emit_with_sources(
+    stage_revision::emit(
         "Proverb lowered bodies and source proofs v1",
         "PROVERB_LOWERED_REVISION",
         &["src/cache.rs"],
@@ -117,12 +117,22 @@ fn frontend_revision() {
     stage_revision::emit(
         "Proverb selected frontend snapshot v1",
         "PROVERB_FRONTEND_REVISION",
+        &[
+            "src/build_options.rs",
+            "src/cache.rs",
+            "src/dependency_trust.rs",
+            "src/manifest.rs",
+            "src/manifest",
+            "src/package_graph.rs",
+            "src/pipeline.rs",
+            "src/testing.rs",
+        ],
         &inputs,
     );
 }
 
 fn native_revision() {
-    stage_revision::emit_with_sources(
+    stage_revision::emit(
         "Proverb Cranelift object and stencil v1",
         "PROVERB_NATIVE_REVISION",
         &[

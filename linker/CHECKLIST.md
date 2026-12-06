@@ -30,6 +30,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Version Cranelift objects and function stencils by native implementation inputs. Verify native object reuse after replacing the driver and test independent frontend and backend invalidation.
 - [x] Use the frontend revision for module signature, typed body, lowered body and source proof archives. Verify that a function edit after replacing the driver reuses the other body and that the archived storage trace still replays.
 - [x] Give typed archives and elaboration archives separate revisions. Verify that changing elaboration preserves type artifacts, and package-selection changes invalidate the whole frontend snapshot.
+- [x] Scope whole-frontend revisions to frontend driver sources. Verify that native object and link-delta changes preserve the frontend, and that pipeline and trust changes invalidate it.
 - [ ] W11a: version each stage by its implementing crates, schema, toolchain and dependencies. Change one implementing crate and verify only that stage and affected consumers miss.
 - [x] Retain whole-frontend outputs across input revisions in a local hash-addressed blob store. Verify A → B → A → B frontend hits and recovery from a damaged blob.
 - [x] Retain parsed source across edits, version test discovery by its existing input key, and reuse a previously built filtered executable after switching test selections. Exercise undo, focused tests and suite reuse through the CLI.
