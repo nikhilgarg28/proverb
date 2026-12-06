@@ -95,6 +95,7 @@ impl Paths {
                     .iter()
                     .map(|group| 1 + group.len())
                     .sum::<usize>()
+                - post.known_snapshot_groups.len()
         });
         let parameter_end = entry_count - usize::from(has_entry_ranges) - snapshot_count;
         let types_end = parameters.len() + snapshot_parameters.len();

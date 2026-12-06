@@ -709,7 +709,52 @@ private def runtimeSnapshotBoundTests : List Test :=
     {name,rule := "core.check.generic-logic",prog,accept,
      run := if accept then some (.returned "42") else none}
 
-def tests : List Test := runtimeSnapshotBoundTests ++ genericEnumModelTests ++ genericRecordModelTests ++ composedEnumTests ++ composedRecordTests ++ modelBoundTests ++ genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ customCaptureTests ++ [
+private def boundEntrySnapshot (fault firstWidth secondWidth : Nat) : Except String Program := do
+  let t := Ty.param "T"
+  let u := Ty.param "U"
+  let parameters : List TypeParameter := [{name := "T"},{name := "U"}]
+  let bounds := [modeling t,modeling u]
+  let program ← runtimeSnapshotBound false false firstWidth secondWidth
+  let scope ← LogicalWitness.scope program parameters bounds parameters
+  let entries : List LTerm := [.bound 5,.bound 5]
+  let inputSnapshot : LTerm := .bound 5
+  let value := converted 6 (.bound 4) (.bound 0)
+  let model := carrier 6 (.bound 4)
+  let eq := [model,value,value].foldl app (.constant "Eq" [1])
+  let reflexive := [model,value].foldl app (.constant "Eq.refl" [1])
+  let checked : GenericFnDecl := {parameters,bounds,definition := {
+    name := "inspect",params := [⟨"x",.val,t⟩,⟨"y",.val,u⟩],ret := t,
+    body := some (blk [.drop (.loc "y"),.ret (mv "x") []]),typedPostcondition := some {
+      models := [t,u],snapshots := [t,u],evidence := bounds,
+      entrySnapshotGroups := [[⟨if fault == 1 then 1 else 0,[],none⟩]],
+      knownSnapshotGroups := if fault == 2 then [0,1] else [0],
+      bodyOnly := true,
+      condition := (scope.domains ++ entries ++ [ProofKernel.Term.bound 7]).foldr ProofKernel.Term.lam (c "True"),
+      proof := (scope.domains ++ entries ++ [inputSnapshot]).foldr ProofKernel.Term.lam
+        (.letE eq reflexive (c "True.intro"))}}}
+  let main := {main with body := some (blk [
+    letv "result" (.int firstWidth) (.instance (.function "inspect" [.int firstWidth,.int secondWidth] [])
+      [.val (.integer firstWidth false 42),.val (.integer secondWidth false 0)] [] []),
+    .ret (.nat 42) []])}
+  return {program with genericFns := [checked],fns := [main]}
+
+def generatedBoundEntrySnapshot (seed : Nat) : Program × Bool :=
+  let fault := seed % 3
+  let first := if seed / 3 % 2 == 0 then 8 else 32
+  let second := if seed / 6 % 2 == 0 then 16 else 64
+  match boundEntrySnapshot fault first second with
+  | .ok program => (program,fault == 0)
+  | .error message => (panic! message,true)
+
+private def boundEntrySnapshotTests : List Test :=
+  [("a captured generic snapshot uses its Model receiver's snapshot type",0),
+   ("a captured generic snapshot cannot use a different Model receiver's type",1),
+   ("a known snapshot group must select a declared group",2)].map fun (name,mode) =>
+    let (prog,accept) := generatedBoundEntrySnapshot mode
+    {name,rule := "core.check.generic-logic",prog,accept,
+      run := if accept then some (.returned "42") else none}
+
+def tests : List Test := boundEntrySnapshotTests ++ runtimeSnapshotBoundTests ++ genericEnumModelTests ++ genericRecordModelTests ++ composedEnumTests ++ composedRecordTests ++ modelBoundTests ++ genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ customCaptureTests ++ [
   {name := "logical equivalence may relate distinct values",rule := "logic.eq.equiv",
     accept := true,prog := coarseRelation false,run := some (.returned "42")},
   {name := "logical equivalence cannot substitute for identity",rule := "logic.eq.equiv",

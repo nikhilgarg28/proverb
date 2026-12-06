@@ -883,6 +883,7 @@ pub fn derive(
     let (snapshots, carriers) = entry_snapshots(
         Some(program),
         &d.models,
+        &d.evidence.snapshots,
         &function.params,
         post,
         range.is_some(),

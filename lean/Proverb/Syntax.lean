@@ -890,6 +890,9 @@ structure TypedPostcondition where
   entrySnapshotGroups : List (List EntrySnapshotPlace) := []
   /-- Call output types whose private snapshot carriers follow the entry groups. -/
   callResultSnapshotTypes : List Ty := []
+  /-- Groups using the receiver's declared structural snapshot type. Their
+  values reuse that type instead of introducing another arbitrary carrier. -/
+  knownSnapshotGroups : List Nat := []
   /-- Owned call destinations and their private snapshot carrier positions. -/
   callResultSnapshots : List (String × Nat) := []
   /-- Nonempty physical record field paths and their private snapshot carriers. -/

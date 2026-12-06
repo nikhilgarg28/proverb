@@ -1510,9 +1510,24 @@ pub fn declaration_terms_in(
     let (scope, domains, result_predicate, models) =
         contract_scope(declarations, function, parameters, bounds)?;
     let range = entry_range_premise(Some(program), &models, &function.params, post)?;
+    let snapshot_types = if post.known_snapshot_groups.is_empty() {
+        Models::new()
+    } else {
+        scope
+            .snapshots
+            .iter()
+            .map(|(name, term)| {
+                Ok((
+                    name.clone(),
+                    runtime_model::shift(term, function.params.len() as u32, 0)?,
+                ))
+            })
+            .collect::<Result<_>>()?
+    };
     entry_snapshot_domains(
         Some(program),
         &models,
+        &snapshot_types,
         &function.params,
         post,
         range.is_some(),
@@ -1585,14 +1600,31 @@ pub fn entry_range_premise(
 pub fn entry_snapshot_domains(
     program: Option<&crate::Program>,
     models: &Models,
+    snapshot_types: &Models,
     params: &[crate::Param],
     post: &TypedPostcondition,
     after_range: bool,
 ) -> Result<Vec<Term>> {
-    Ok(entry_snapshots(program, models, params, post, after_range)?.0)
+    Ok(entry_snapshots(program, models, snapshot_types, params, post, after_range)?.0)
 }
 
-type SnapshotCarrier = (Ty, usize);
+type SnapshotCarrier = (Ty, Term);
+
+fn snapshot_group_carrier(
+    program: Option<&crate::Program>,
+    snapshot_types: &Models,
+    ty: &Ty,
+    known: bool,
+    after_range: bool,
+    domains: &mut Vec<Term>,
+) -> Result<(usize, Term)> {
+    if known {
+        let ty = runtime_model::snapshot_type_in(program, snapshot_types, ty)?;
+        return Ok((0, runtime_model::shift(&ty, u32::from(after_range), 0)?));
+    }
+    domains.push(Term::Sort { level: 1 });
+    Ok((domains.len(), Term::Bound { index: 0 }))
+}
 
 fn enum_snapshot_domain(
     program: &crate::Program,
@@ -1630,6 +1662,7 @@ fn valid_snapshot_paths(paths: &crate::CallSnapshotPaths) -> bool {
 fn entry_snapshots(
     program: Option<&crate::Program>,
     models: &Models,
+    snapshot_types: &Models,
     params: &[crate::Param],
     post: &TypedPostcondition,
     after_range: bool,
@@ -1676,16 +1709,25 @@ fn entry_snapshots(
                 .iter()
                 .flat_map(|(_, paths)| paths.iter().map(|(_, group)| group))
         }));
-    if groups.into_iter().any(|group| {
-        *group as usize >= post.entry_snapshot_groups.len() + post.call_result_snapshot_types.len()
-    }) {
+    let group_count = post.entry_snapshot_groups.len() + post.call_result_snapshot_types.len();
+    if groups
+        .into_iter()
+        .any(|group| *group as usize >= group_count)
+    {
         return Err("typed postcondition: unknown call snapshot group".into());
     }
+    let known = &post.known_snapshot_groups;
+    if known.windows(2).any(|pair| pair[0] >= pair[1])
+        || known.iter().any(|group| *group as usize >= group_count)
+    {
+        return Err("typed postcondition: invalid known snapshot group positions".into());
+    }
+    let uses_known = |group| known.binary_search(&(group as u32)).is_ok();
     let mut domains = Vec::new();
     let mut carriers = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut previous = None;
-    for group in &post.entry_snapshot_groups {
+    for (group_index, group) in post.entry_snapshot_groups.iter().enumerate() {
         let first = group
             .first()
             .ok_or("typed postcondition: empty entry snapshot group")?;
@@ -1697,10 +1739,8 @@ fn entry_snapshots(
             return Err("typed postcondition: unordered entry snapshots".into());
         }
         previous = Some(first.position());
-        let mut group_type = None;
-        let position = domains.len();
-        domains.push(Term::Sort { level: 1 });
-        for (index, place) in group.iter().enumerate() {
+        let mut group_carrier: Option<(Ty, usize, Term)> = None;
+        for place in group {
             let (position, variant, path) = place.position();
             if !seen.insert(place.position()) {
                 return Err("typed postcondition: duplicate entry snapshot".into());
@@ -1733,14 +1773,22 @@ fn entry_snapshots(
                     &field_type
                 }
             };
-            if index == 0 {
-                group_type = Some(ty.clone());
-            } else if group_type.as_ref() != Some(ty) {
+            if group_carrier.is_none() {
+                let (depth, carrier) = snapshot_group_carrier(
+                    program,
+                    snapshot_types,
+                    ty,
+                    uses_known(group_index),
+                    after_range,
+                    &mut domains,
+                )?;
+                group_carrier = Some((ty.clone(), depth, carrier));
+            }
+            let (group_type, depth, carrier) = group_carrier.as_ref().expect("group has a carrier");
+            if group_type != ty {
                 return Err("typed postcondition: entry snapshots have different types".into());
             }
-            let carrier = Term::Bound {
-                index: index as u32,
-            };
+            let carrier = runtime_model::shift(carrier, (domains.len() - depth) as u32, 0)?;
             let domain = if let Some(variant) = variant {
                 let program = program
                     .ok_or("typed postcondition: entry snapshot needs an enum declaration")?;
@@ -1763,17 +1811,30 @@ fn entry_snapshots(
             || !variants.is_empty()
             || !finals.is_empty()
         {
-            carriers.push((group_type.expect("nonempty group"), position));
+            carriers.push(group_carrier.expect("nonempty group"));
         }
     }
-    for ty in &post.call_result_snapshot_types {
+    for (index, ty) in post.call_result_snapshot_types.iter().enumerate() {
         runtime_model::model_type(program, models, ty)?;
-        carriers.push((ty.clone(), domains.len()));
-        domains.push(Term::Sort { level: 1 });
+        let (depth, carrier) = snapshot_group_carrier(
+            program,
+            snapshot_types,
+            ty,
+            uses_known(post.entry_snapshot_groups.len() + index),
+            after_range,
+            &mut domains,
+        )?;
+        carriers.push((ty.clone(), depth, carrier));
     }
-    for (_, index) in &mut carriers {
-        *index = domains.len() - 1 - *index;
-    }
+    let carriers = carriers
+        .into_iter()
+        .map(|(ty, depth, carrier)| {
+            Ok((
+                ty,
+                runtime_model::shift(&carrier, (domains.len() - depth) as u32, 0)?,
+            ))
+        })
+        .collect::<Result<_>>()?;
     Ok((domains, carriers))
 }
 
@@ -1796,7 +1857,7 @@ impl CallSnapshots<'_> {
     }
 
     fn domain(self, group: u32, output: &Ty, mode: Mode, bound: usize) -> Result<Term> {
-        let (ty, index) = &self.carriers[group as usize];
+        let (ty, carrier) = &self.carriers[group as usize];
         if output != ty || mode == Mode::Shr {
             return Err(match mode {
                 Mode::Mut => "typed postcondition: a mutable call snapshot has the wrong type",
@@ -1804,9 +1865,9 @@ impl CallSnapshots<'_> {
             }
             .into());
         }
-        let index = u32::try_from(index + self.depth + bound)
+        let depth = u32::try_from(self.depth + bound)
             .map_err(|_| "typed postcondition: call snapshot binder overflow")?;
-        Ok(Term::Bound { index })
+        runtime_model::shift(carrier, depth, 0)
     }
 }
 
@@ -1934,6 +1995,7 @@ fn obligation_scoped(
     let (snapshots, carriers) = entry_snapshots(
         declarations.program,
         &derivation.models,
+        &derivation.evidence.snapshots,
         &function.params,
         post,
         entry_range.is_some(),
@@ -2117,6 +2179,7 @@ pub(crate) fn discharge_evidence(
         entry_range_variants: post.entry_range_variants.clone(),
         entry_snapshot_groups: post.entry_snapshot_groups.clone(),
         call_result_snapshot_types: post.call_result_snapshot_types.clone(),
+        known_snapshot_groups: post.known_snapshot_groups.clone(),
         call_result_snapshots: post.call_result_snapshots.clone(),
         call_result_snapshot_fields: post.call_result_snapshot_fields.clone(),
         call_result_snapshot_variants: post.call_result_snapshot_variants.clone(),

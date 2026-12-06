@@ -555,7 +555,7 @@ def obligation (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : Lis
   let close (term : Term) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi term)
   let required ← TypedPostcondition.requirementAt program {parameters,bounds} state.models state.evidence post inputs
   let range ← TypedPostcondition.entryRangePremise program state.models f post
-  let snapshots ← TypedPostcondition.entrySnapshots program state.models f post range.isSome
+  let snapshots ← TypedPostcondition.entrySnapshots program state.models state.evidence.snapshots f post range.isSome
   let count := snapshots.domains.length + range.toList.length
   let state := {state.shift count with callSnapshots := snapshots.results}
   let goal ← body program {parameters,bounds} state (inputs.map (shift count)) (shift count condition) [] [code]

@@ -223,6 +223,7 @@ impl Substitution {
                     .iter()
                     .map(|t| self.ty(t))
                     .collect(),
+                known_snapshot_groups: p.known_snapshot_groups.clone(),
                 call_result_snapshots: p.call_result_snapshots.clone(),
                 call_result_snapshot_fields: p.call_result_snapshot_fields.clone(),
                 call_result_snapshot_variants: p.call_result_snapshot_variants.clone(),

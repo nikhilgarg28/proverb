@@ -795,12 +795,25 @@ structure EntrySnapshots where
   domains : List LTerm := []
   results : CallSnapshots := []
 
+private def snapshotCarrier (p : Program) (types : Models) (known : Bool)
+    (afterRange : Bool) (ty : Ty) (domains : List LTerm) :
+    Except String ((Nat × LTerm) × List LTerm) := do
+  if known then
+    let carrier ← RuntimeModel.snapshotTypeIn p types ty
+    return ((0,shift (if afterRange then 1 else 0) carrier),domains)
+  let extended := domains ++ [.sort 1]
+  return ((extended.length,.bound 0),extended)
+
 /-- A private proof checks for every assignment of snapshots to the selected
     entry places and call results. The public predicate sees neither. -/
-def entrySnapshots (p : Program) (models : Models) (f : FnDecl)
+def entrySnapshots (p : Program) (models types : Models) (f : FnDecl)
     (post : Proverb.TypedPostcondition) (afterRange : Bool) :
     Except String EntrySnapshots := do
   let groups := post.entrySnapshotGroups
+  let known := post.knownSnapshotGroups
+  unless known == known.mergeSort && known == known.eraseDups &&
+      known.all (· < groups.length + post.callResultSnapshotTypes.length) do
+    throw "typed postcondition: invalid known snapshot group positions"
   let positions := groups.flatten
   let first := groups.filterMap List.head?
   let ordered (a b : EntrySnapshotPlace) :=
@@ -814,26 +827,29 @@ def entrySnapshots (p : Program) (models : Models) (f : FnDecl)
     snapshotPlaceType p parameter.ty place.variant place.path
   let mut domains := []
   let mut carriers := []
-  for group in groups do
+  for (group,groupIndex) in groups.zipIdx do
     let first :: rest := group | throw "typed postcondition: empty entry snapshot group"
     unless group == group.mergeSort ordered do throw "typed postcondition: unordered entry snapshots"
     let ty ← placeType first
     for place in rest do
       unless (← placeType place) == ty do throw "typed postcondition: entry snapshots have different types"
-    carriers := carriers ++ [(ty, domains.length)]
-    domains := domains ++ [.sort 1]
-    for (place,index) in group.zipIdx do
+    let ((depth,carrier),extended) ← snapshotCarrier p types (known.contains groupIndex) afterRange ty domains
+    domains := extended
+    carriers := carriers ++ [(ty, depth, carrier)]
+    for place in group do
+      let domain := shift (domains.length - depth) carrier
       if let some variant := place.variant then
         let parameter := f.params[place.parameter]!
         let offset := domains.length + (if afterRange then 1 else 0)
         let raw : LTerm := .bound (f.params.length - 1 - place.parameter + offset)
-        let domain ← enumSnapshotDomain p (shiftModels offset models) parameter.ty variant raw (.bound index)
-        domains := domains ++ [domain]
-      else domains := domains ++ [.bound index]
-  for ty in post.callResultSnapshotTypes do
+        let selected ← enumSnapshotDomain p (shiftModels offset models) parameter.ty variant raw domain
+        domains := domains ++ [selected]
+      else domains := domains ++ [domain]
+  for (ty,groupIndex) in post.callResultSnapshotTypes.zipIdx groups.length do
     discard <| modelType p models ty
-    carriers := carriers ++ [(ty,domains.length)]
-    domains := domains ++ [.sort 1]
+    let ((depth,carrier),extended) ← snapshotCarrier p types (known.contains groupIndex) afterRange ty domains
+    domains := extended
+    carriers := carriers ++ [(ty, depth, carrier)]
   let destinations := post.callResultSnapshots.map Prod.fst
   unless destinations == destinations.mergeSort && destinations == destinations.eraseDups do
     throw "typed postcondition: call snapshot destinations must be strictly increasing"
@@ -864,16 +880,16 @@ def entrySnapshots (p : Program) (models : Models) (f : FnDecl)
     (post.callResultSnapshotVariants.flatMap fun (name,variants) =>
       variants.flatMap fun (variant,fields) => fields.map fun (path,group) => (.result name (some variant) path,group))
   let results ← selections.mapM fun (output,group) => do
-    let some (ty,position) := carriers[group]? | throw "typed postcondition: unknown call snapshot group"
-    let carrier : LTerm := .bound (domains.length - 1 - position)
+    let some (ty,depth,carrier) := carriers[group]? | throw "typed postcondition: unknown call snapshot group"
+    let carrier := shift (domains.length - depth) carrier
     return match output with
     | .mutableFinal name => (name,{mutableFinal := true,fields := [],ty,carrier})
     | .result name variant fields => (name,{variant,fields,ty,carrier})
   return ⟨domains,results⟩
 
-def entrySnapshotDomains (p : Program) (models : Models) (f : FnDecl)
+def entrySnapshotDomains (p : Program) (models types : Models) (f : FnDecl)
     (post : Proverb.TypedPostcondition) (afterRange : Bool) : Except String (List LTerm) :=
-  return (← entrySnapshots p models f post afterRange).domains
+  return (← entrySnapshots p models types f post afterRange).domains
 
 def checkRequirement (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (p : Program) (f : FnDecl) (parameters : List TypeParameter) (bounds : List TraitApplication)
@@ -896,7 +912,7 @@ def checkDeclaration (env : Lean.Environment) (p : Program) (f : FnDecl)
   let (scope,domains,resultType) ← contractScope p f parameters bounds
   let models := shiftModels f.params.length scope.models
   let range ← entryRangePremise p models f post
-  let _ ← entrySnapshotDomains p models f post range.isSome
+  let _ ← entrySnapshotDomains p models (shiftModels f.params.length scope.snapshots) f post range.isSome
   let type := scope.domains.foldr ProofKernel.Term.pi
     (domains.foldr ProofKernel.Term.pi (← resultPredicate p f scope resultType))
   let condition ← applyEvidence p {parameters,bounds} scope.models (Evidence.ofScope scope) post post.condition
@@ -918,7 +934,7 @@ def obligation (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostc
   let condition ← applyEvidence p {parameters,bounds} boundModels boundEvidence post post.condition
   let required ← requirementAt p {parameters,bounds} boundModels boundEvidence post inputs
   let range ← entryRangePremise p boundModels f post
-  let snapshots ← entrySnapshots p boundModels f post range.isSome
+  let snapshots ← entrySnapshots p boundModels boundEvidence.snapshots f post range.isSome
   let count := snapshots.domains.length + range.toList.length
   let goal ← body {snapshots := snapshots.results} (← bodyContract f post) p {parameters,bounds}
     (shiftModels count boundModels) (shiftEvidence count boundEvidence) (f.params.map fun p => (p.name,p.ty))
@@ -1336,7 +1352,7 @@ def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedP
   let condition ← applyEvidence p {parameters,bounds} s.models s.evidence post post.condition
   let some code := f.body | throw "proof-site plan: a checked body is required"
   let range ← entryRangePremise p s.models f post
-  let snapshots ← entrySnapshots p s.models f post range.isSome
+  let snapshots ← entrySnapshots p s.models s.evidence.snapshots f post range.isSome
   let (s,condition) := match range with
     | none => (s,condition)
     | some domain => (s.enter {origin := .entryRanges,domain},shift 1 condition)

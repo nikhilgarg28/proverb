@@ -446,6 +446,10 @@ pub struct TypedPostcondition {
     /// Result types whose private snapshot carriers follow the entry groups.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub call_result_snapshot_types: Vec<Ty>,
+    /// Positions in entry groups followed by result types that reuse the
+    /// structural snapshot type instead of quantifying over a new carrier.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub known_snapshot_groups: Vec<u32>,
     /// Owned call destinations and their private snapshot carrier positions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub call_result_snapshots: Vec<(String, u32)>,

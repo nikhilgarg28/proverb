@@ -1163,9 +1163,19 @@ impl Context<'_> {
         }
         let mut requested = std::collections::BTreeSet::new();
         any_descendant(body, &mut |node| {
-            if node.kind() == K::SnapExpr
-                && let Ok(place) = one(node)
+            let snapshot = node.kind() == K::SnapExpr;
+            let place = if snapshot {
+                one(node)
+            } else if capture_form(self.resolved, self.file, node) == Some("model") {
+                model_argument(node)
+            } else {
+                return false;
+            };
+            if let Ok(place) = place
                 && let Ok(SnapshotSource::Runtime(receiver)) = self.snapshot_source(place)
+                && (snapshot
+                    || self.uses_declared_model(&receiver)
+                    || self.structural_components_use_declared_models(&receiver))
             {
                 requested_snapshot_parameters(&receiver, &mut requested);
             }
@@ -1219,6 +1229,35 @@ impl Context<'_> {
         post.entry_snapshot_groups = groups.iter().map(|(_, members)| members.clone()).collect();
         select_call_snapshots(function, &receivers, &groups, &requested, program, post);
         let model_depth = entry_model_start + function.params.len();
+        let known_types = generic
+            .iter()
+            .filter_map(|parameter| {
+                let receiver = receivers.get(parameter.name.as_str())?;
+                let (_, binder) = self
+                    .snapshot_parameters
+                    .iter()
+                    .find(|(r, _)| r == receiver)?;
+                Some((
+                    parameter.name.clone(),
+                    Term::Bound {
+                        index: (model_depth - 1 - binder) as u32,
+                    },
+                ))
+            })
+            .collect::<runtime_model::Models>();
+        let known_receiver =
+            |receiver: &Receiver| self.snapshot_parameters.iter().any(|(r, _)| r == receiver);
+        post.known_snapshot_groups = groups
+            .iter()
+            .map(|(receiver, _)| known_receiver(receiver))
+            .chain(
+                post.call_result_snapshot_types
+                    .iter()
+                    .map(|ty| matches!(ty, Ty::Param(name) if known_types.contains_key(name))),
+            )
+            .enumerate()
+            .filter_map(|(group, known)| known.then_some(group as u32))
+            .collect();
         let models = generic
             .iter()
             .zip(&self.runtime_models)
@@ -1234,17 +1273,22 @@ impl Context<'_> {
         let domains = proverb_core::typed_postcondition::entry_snapshot_domains(
             Some(program),
             &models,
+            &known_types,
             &function.params,
             post,
             self.parameters.len() > model_depth,
         )
         .map_err(|e| Box::new(codes::core_rejected(body.span(), &e)))?;
         let mut domains = domains.into_iter();
-        for (receiver, group) in groups {
-            self.snapshot_parameters
-                .push((receiver.clone(), self.parameters.len()));
-            self.parameters
-                .push((u32::MAX, domains.next().expect("snapshot carrier")));
+        let group_count = groups.len();
+        let known_groups = &post.known_snapshot_groups;
+        for (index, (receiver, group)) in groups.into_iter().enumerate() {
+            if known_groups.binary_search(&(index as u32)).is_err() {
+                self.snapshot_parameters
+                    .push((receiver.clone(), self.parameters.len()));
+                self.parameters
+                    .push((u32::MAX, domains.next().expect("snapshot carrier")));
+            }
             for place in group {
                 let (index, variant, path) = place.position();
                 let entry = entry_model_start + index as usize;
@@ -1288,7 +1332,13 @@ impl Context<'_> {
                     .push((u32::MAX, domains.next().expect("entry snapshot value")));
             }
         }
-        for ty in &post.call_result_snapshot_types {
+        for (index, ty) in post.call_result_snapshot_types.iter().enumerate() {
+            if known_groups
+                .binary_search(&((group_count + index) as u32))
+                .is_ok()
+            {
+                continue;
+            }
             let Ty::Param(name) = ty else {
                 unreachable!("the elaborator selects result carriers for abstract parameters")
             };

@@ -294,7 +294,7 @@ def derive (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : List Fn
   let telescope := genericBinders ++ snapshotBinders ++ evidenceBinders ++ inputsBinders
   let condition ← TypedPostcondition.predicateInScope program {parameters,bounds} state.models state.evidence post post.condition
   let range ← TypedPostcondition.entryRangePremise program state.models f post
-  let snapshots ← TypedPostcondition.entrySnapshots program state.models f post range.isSome
+  let snapshots ← TypedPostcondition.entrySnapshots program state.models state.evidence.snapshots f post range.isSome
   let (state,telescope,inputs,condition) := match range with
     | none => (state,telescope,inputs,condition)
     | some domain => (state.shift 1,telescope ++ [({origin := .ordinary .entryRanges,domain} : Binder)],

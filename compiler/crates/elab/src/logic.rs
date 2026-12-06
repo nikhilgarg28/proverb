@@ -1355,7 +1355,14 @@ impl<'a> Context<'a> {
                 let mut f = self.expr(target)?;
                 let args = n.child(K::Args).map(children).unwrap_or_default();
                 for argument in args {
-                    let ty = self.infer(f.clone(), target)?;
+                    let mut ty = self.infer(f.clone(), target)?;
+                    if !matches!(ty, Term::Pi { .. }) {
+                        // A proof input can have a quantified type underneath
+                        // the closed requirement's model and witness applications.
+                        ty = self
+                            .reduce_proof_type(&ty)
+                            .ok_or_else(|| self.mismatch(argument))?;
+                    }
                     let Term::Pi { domain, .. } = ty else {
                         return Err(self.mismatch(argument));
                     };
@@ -3100,6 +3107,7 @@ fn postcondition(
                 .collect(),
             entry_snapshot_groups: vec![],
             call_result_snapshot_types: vec![],
+            known_snapshot_groups: vec![],
             call_result_snapshots: vec![],
             call_result_snapshot_fields: vec![],
             call_result_snapshot_variants: vec![],
@@ -3147,10 +3155,13 @@ fn postcondition(
         core.typed_postcondition = Some(post);
         return Ok((definition, *level));
     }
-    let snapshot_body = decl
-        .child(K::Block)
-        .filter(|block| any_descendant(*block, &mut |node| node.kind() == K::SnapExpr));
-    let reads_custom_model = cx.traits.has_declared_models()
+    let snapshot_body = decl.child(K::Block).filter(|block| {
+        any_descendant(*block, &mut |node| {
+            node.kind() == K::SnapExpr || capture_form(cx.resolved, cx.file, node) == Some("model")
+        })
+    });
+    let reads_custom_model = snapshot_body.is_none()
+        && cx.traits.has_declared_models()
         && decl.child(K::Block).is_some_and(|block| {
             any_descendant(block, &mut |place| {
                 matches!(place.kind(), K::PathExpr | K::FieldExpr)

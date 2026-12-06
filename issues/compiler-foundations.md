@@ -1700,3 +1700,14 @@ checked Model witness distinct. The source test forwards the quantified
 proof through a generic runtime function and a loop. Two implementations
 with the same associated model still require proofs over their own
 snapshot types. Public capture of abstract runtime values remains open.
+
+Private runtime captures now use the selected Model receiver's snapshot
+type for actual argument values, enum payloads, owned results and mutable
+call finals. The proof can apply Model's operation to a named `snap!`
+value or read `model!` directly. A quantified proof supplied to the
+function can be instantiated with the captured snapshot or its model.
+The selected type survives specialization without an extra carrier.
+The proof still distinguishes entry snapshots from opaque results and
+later mutable finals. Public contracts on those actual abstract values
+and the associated equivalence bounds for the standard comparison
+traits remain open.

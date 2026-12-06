@@ -226,6 +226,7 @@ def fnDecl (f : FnDecl) : String := jobj ([
     (if p.entryRangeFields.isEmpty then [] else [("entry_range_fields",(Lean.toJson p.entryRangeFields).compress)]) ++
     (if p.entrySnapshotGroups.isEmpty then [] else [("entry_snapshot_groups",(Lean.toJson p.entrySnapshotGroups).compress)]) ++
     (if p.callResultSnapshotTypes.isEmpty then [] else [("call_result_snapshot_types",jarr (p.callResultSnapshotTypes.map ty))]) ++
+    (if p.knownSnapshotGroups.isEmpty then [] else [("known_snapshot_groups",(Lean.toJson p.knownSnapshotGroups).compress)]) ++
     (if p.callResultSnapshots.isEmpty then [] else [("call_result_snapshots",(Lean.toJson p.callResultSnapshots).compress)]) ++
     (if p.callResultSnapshotFields.isEmpty then [] else [("call_result_snapshot_fields",(Lean.toJson p.callResultSnapshotFields).compress)]) ++
     (if p.callResultSnapshotVariants.isEmpty then [] else [("call_result_snapshot_variants",(Lean.toJson p.callResultSnapshotVariants).compress)]) ++
@@ -555,6 +556,8 @@ def main (args : List String) : IO UInt32 := do
       exportEntrySnapshots "nested-terminal-write" n file Litmus.generatedNestedTerminalWrite
   | ["runtime-snapshot-bound", n, file] =>
       exportEntrySnapshots "runtime-snapshot-bound" n file LogicalWitnessLitmus.generatedRuntimeSnapshotBound
+  | ["bound-entry-snapshot", n, file] =>
+      exportEntrySnapshots "bound-entry-snapshot" n file LogicalWitnessLitmus.generatedBoundEntrySnapshot
   | ["generic-receiver-snapshot", n, file] =>
       exportEntrySnapshots "generic-receiver-snapshot" n file LogicalWitnessLitmus.generatedReceiverSnapshot
   | ["mutable-call-snapshot", n, file] =>

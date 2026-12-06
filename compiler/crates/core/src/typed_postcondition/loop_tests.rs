@@ -193,6 +193,7 @@ fn fixture(generic: bool) -> (crate::Program, FnDecl, Vec<TypeParameter>) {
             entry_snapshot_groups: vec![],
             body_only: false,
             call_result_snapshot_types: vec![],
+            known_snapshot_groups: vec![],
             call_result_snapshots: vec![],
             call_result_snapshot_fields: vec![],
             call_result_snapshot_variants: vec![],

@@ -2,6 +2,33 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn runtime_captures_use_the_declared_model_witness() {
+    let source = include_str!("runtime-model-snapshot-capture.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let outdated = source.replace(
+        "model!(input) === <T as View>::model(after)",
+        "snap!(input) === before",
+    );
+    let (_, diagnostics) = elaborate(&outdated);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("snap!(input) === before"),
+        "{diagnostics}"
+    );
+    let outdated = source.replace(
+        "model!(result) === <T as View>::model(after)",
+        "snap!(result) === before",
+    );
+    let (_, diagnostics) = elaborate(&outdated);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("snap!(result) === before"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn a_runtime_contract_uses_the_snapshot_type_of_its_model_bound() {
     let source = include_str!("runtime-model-snapshot-bound.prvb");
     let (checked, diagnostics) = elaborate(source);

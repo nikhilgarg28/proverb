@@ -226,6 +226,13 @@ obligation for every assignment to these binders. They do not extend the
 callable predicate, and specialization preserves the grouping even when
 different type parameters instantiate to the same runtime type.
 
+The optional `known_snapshot_groups` lists increasing positions in
+`entry_snapshot_groups` followed by `call_result_snapshot_types`. These
+groups use the physical type's structural snapshot carrier, including
+abstract snapshot types from the declared logical bounds. They introduce
+values of that type without another type binder. Specialization keeps the
+positions and reconstructs the concrete carriers from the substituted types.
+
 An optional `requirement` is a closed predicate of the entry parameter models.
 The certificate may assume it at entry. Each direct caller must prove the
 predicate at its actual arguments before it can use the result guarantee.
