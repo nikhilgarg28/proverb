@@ -596,9 +596,15 @@ fn run() -> Result<()> {
             {
                 eprintln!("placement cache write: {e}");
             }
-            publish::write_image(tmp.as_file_mut(), previous.as_deref(), &bytes)?;
+            let publication = publish::write_image(tmp.as_file_mut(), previous.as_deref(), &bytes)?;
             if stats {
                 eprintln!("reused {reused} of {} objects", inputs.len());
+                eprintln!(
+                    "publication cloned={} written={} image={}",
+                    publication.cloned,
+                    publication.written,
+                    bytes.len()
+                );
             }
         }
         Err(reason) if reason.is::<std::io::Error>() => return Err(reason),
