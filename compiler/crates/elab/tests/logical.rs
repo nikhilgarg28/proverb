@@ -6269,6 +6269,14 @@ fn mutable_payload_accessor_keeps_the_owner_exclusive_until_restored() {
             source.replace("let old = view;", "let duplicate = p; let old = view;"),
             "P0307",
         ),
+        (source.replace("Full(final(out))", "Full(out)"), "P0312"),
+        (
+            source.replace(
+                "p === Slot<T>::Full(out)",
+                "p === Slot<T>::Full(final(out))",
+            ),
+            "P0312",
+        ),
         (source.replace("view = next;", ""), "P0309"),
     ] {
         let (_, diagnostics) = elaborate(&change);

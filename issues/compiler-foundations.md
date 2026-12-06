@@ -1056,3 +1056,13 @@ interpreter address leaves the frame holding the same variant with the
 selected field replaced. The result holds for any replacement value and
 field index. Connecting the source yield and release predicates to these
 storage facts in the typed Core checkers remains open.
+
+For a generic exclusive accessor returning a unary variant payload, the
+typed predicate now distinguishes four values: the parent at entry, the
+parent at release, the field at yield, and the field at release. Lean and
+Rust independently derive a body obligation quantified over every final
+payload. They reconstruct the final parent from the active tag and that
+payload. The source ticket accessor proves both equations. Substituting the
+old field for the final one fails. An ordinary caller can execute it. Using
+its two guarantees in a caller's typed proof at their respective boundaries
+is still open.

@@ -69,7 +69,31 @@ private def unaryEdit (written : Nat) : Program := Id.run do
     letv "ignored" u32 (.call "edit" [.mut (.loc "p")] [] []),
     .caseE (mv "p") (.cons "Full" ["value"] (.ret (mv "value") []) .nil)]]}
 
+private def exclusiveContract (stale : Bool) : Program := Id.run do
+  let ty := Ty.named "Envelope"
+  let p : Program := {enums := [{name := "Envelope", plain := true, variants := [("Full",[u32])]}]}
+  let .ok model := RuntimeModel.type p [] ty | return p
+  let ctor := RuntimeModel.variantValue p [] ty "Full"
+  let .ok expected := ctor [.bound (if stale then 1 else 0)] | return p
+  let .ok observed := ctor [.bound 0] | return p
+  let nat := c "Nat"
+  let select : FnDecl := {
+    name := "select", params := [⟨"p", .mut, ty⟩], retMode := .mut, ret := u32
+    body := some (.casePlace .mut (.loc "p") (.cons "Full" ["v"] (.returnPlace (.loc "v") []) .nil))
+    typedPostcondition := some {
+      condition := .lam model (.lam model (.lam nat (.lam nat (eq model (.bound 2) expected))))
+      proof := .lam model (.lam nat (.lam (eq model (.bound 1) observed) (.lam nat (refl model observed))))}}
+  return {p with fns := [select, mainFn u32 [
+    letv "p" ty (.enum "Envelope" "Full" [.nat 7]),
+    .holdCall "view" "select" [.mut (.loc "p")] [] [],
+    .drop (.loc "view"), .assign (.loc "view") (.use (.nat 42)), .release "view",
+    .caseE (mv "p") (.cons "Full" ["v"] (.ret (mv "v") []) .nil)]]}
+
 def tests : List Test := [
+  {name := "a mutable accessor proves restoration for any final payload", rule := "fn.accessor.final",
+   accept := true, prog := exclusiveContract false, run := some (.returned "42")},
+  {name := "a mutable accessor cannot restore its entry payload after arbitrary caller writes", rule := "fn.accessor.final",
+   accept := false, prog := exclusiveContract true},
   {name := "a mutable enum payload proves its final enclosing variant", rule := "core.check.release",
    accept := true, prog := unaryEdit 42, run := some (.returned "42")},
   {name := "an old mutable payload certificate rejects a different write", rule := "core.check.release",

@@ -147,10 +147,14 @@ private def comparisonFacts (op : String) (ty : Ty) (a b result : LTerm) : Excep
 
 /-- The ordinary Core checker resolves borrowed permissions and checks their
     modes and indices. Borrowing them introduces no formula in the typed VC. -/
-def representedSignature (f : FnDecl) : Bool :=
+private def representedContract (f : FnDecl) : Bool :=
   f.lresults.isEmpty && f.needs.all (·.mode == .shr) &&
   f.needsP.isEmpty && f.gives.isEmpty && f.givesP.isEmpty && (f.retMode == .val ||
-    (f.retMode == .shr && f.typedPostcondition.isSome))
+    f.typedPostcondition.isSome)
+
+/-- Calls returning exclusive views need a delayed restoration transition. -/
+def representedSignature (f : FnDecl) : Bool :=
+  f.retMode != .mut && representedContract f
 
 private def borrowedArguments (args : List LArg) : Bool :=
   args.all fun arg => match arg with | .shr _ => true | _ => false
@@ -221,6 +225,23 @@ def returnGoal (p : Program) (models : Models) (types : Types) (locals : Locals)
     Except String LTerm := do
   let finals ← finalNames.mapM fun name => value locals (.copy (.loc name)) p models types
   return (inputs ++ finals ++ [← value locals result p models types]).foldl ProofKernel.Term.app post
+
+/-- The exclusive caller may leave any whole payload of the declared type.
+    At return, quantify over that future value and rebuild the parent model
+    using the tag identified by the active pattern. -/
+private def placeGoal (p : Program) (models : Models) (types : Types) (locals : Locals)
+    (payloads : List (String × (String × Ty × String))) (finalNames : List String)
+    (inputs : List LTerm) (post : LTerm) (place : Place) : Except String LTerm := do
+  if let .loc alias := place then
+    if let some (parent, ty, tag) := payloads.lookup alias then
+      unless finalNames == [parent] do throw "typed exclusive return: unexpected parent"
+      let some fieldTy := types.lookup alias | throw "typed exclusive return: missing payload type"
+      let initial ← value locals (.copy place) p models types
+      let rebuilt ← RuntimeModel.variantValue p (shiftModels 1 models) ty tag [.bound 0]
+      let entry := inputs.foldl ProofKernel.Term.app post
+      return .pi (← modelType p models fieldTy)
+        ([rebuilt,shift 1 initial,.bound 0].foldl ProofKernel.Term.app (shift 1 entry))
+  returnGoal p models types locals finalNames inputs post (.copy place)
 
 structure CallOutput where
   place : String
@@ -384,7 +405,7 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
       body holds finalNames p context models evidence types locals inputs post (.end_ x :: rest)
   | .end_ x :: rest => body {holds with shared := holds.shared.erase x} finalNames p context models evidence (types.filter (fun p => p.1 != x)) (locals.filter (fun p => p.1 != x)) inputs post rest
   | .eliminateFalse :: _ => pure (.constant "False" [])
-  | .returnPlace place [] :: _ => returnGoal p models types locals finalNames inputs post (.copy place)
+  | .returnPlace place [] :: _ => placeGoal p models types locals holds.payloads finalNames inputs post place
   | .ret o [] :: _ => returnGoal p models types locals finalNames inputs post o
   | subject@(.caseE ..) :: rest | subject@(.casePlace ..) :: rest => do
     let some (o,arms,access) := EnumBranch.observation subject | throw "typed match: missing case"
@@ -423,7 +444,7 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
 
 private def contractScope (p : Program) (f : FnDecl) (parameters : List TypeParameter)
     (bounds : List TraitApplication) : Except String (Scope × List LTerm × LTerm) := do
-  unless representedSignature f do
+  unless representedContract f do
     throw "typed postcondition: resources or mixed contracts are not represented"
   unless (f.params.map (·.name)).eraseDups.length == f.params.length do
     throw "typed postcondition: duplicate parameter"
@@ -433,12 +454,14 @@ private def contractScope (p : Program) (f : FnDecl) (parameters : List TypePara
   return (scope,domains,resultType)
 
 /-- The result predicate receives all entry models, then the final value of each
-mutable formal in declaration order, then the result. -/
+mutable formal in declaration order, then the result at yield. An exclusive
+accessor also receives the value left in its result at release. -/
 private def resultPredicate (p : Program) (f : FnDecl) (scope : Scope) (resultType : LTerm) :
     Except String LTerm := do
   let finals := finalParameters f
   let ds ← finals.zipIdx.mapM fun (param,i) => modelType p (shiftModels (f.params.length + i) scope.models) param.ty
-  return ds.foldr ProofKernel.Term.pi (.pi (shift finals.length resultType) (.sort 0))
+  let finalResult := if f.retMode == .mut then .pi (shift (finals.length+1) resultType) (.sort 0) else .sort 0
+  return ds.foldr ProofKernel.Term.pi (.pi (shift finals.length resultType) finalResult)
 
 def representedContractScope (program : Program) (f : FnDecl) (parameters : List TypeParameter)
     (bounds : List TraitApplication) : Except String (Scope × List LTerm × LTerm) := do
@@ -762,7 +785,7 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
       | .end_ x => after {s with sharedHolds := s.sharedHolds.erase x, locals := s.locals.filter (·.name != x),readable := s.readable.filter (· != x)} post
       | .eliminateFalse => pure (.goal (.constant "False" []))
       | .returnPlace place [] =>
-        pure (.goal (← returnGoal p s.models s.types s.symbols finalNames (s.entryInputs.map Prod.snd) post (.copy place)))
+        pure (.goal (← placeGoal p s.models s.types s.symbols s.exclusivePayloads finalNames (s.entryInputs.map Prod.snd) post place))
       | .ret o [] => do
         discard <| consumeOperand p s o
         pure (.goal (← returnGoal p s.models s.types s.symbols finalNames (s.entryInputs.map Prod.snd) post o))

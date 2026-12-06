@@ -2712,6 +2712,15 @@ fn postcondition(
             .ok_or_else(|| unsupported(result.unwrap_or(decl), "this runtime result snapshot"))?;
         cx.parameters
             .push((result.map_or(u32::MAX, |n| n.index()), result_ty));
+        if core.ret_mode == proverb_core::Mode::Mut {
+            let ty = model(&core.ret, cx.parameters.len())
+                .ok_or_else(|| unsupported(decl, "this accessor's final result snapshot"))?;
+            if let Some(name) = result {
+                cx.final_parameters
+                    .push((name.index(), cx.parameters.len()));
+            }
+            cx.parameters.push((u32::MAX, ty));
+        }
         let proposition = match decl.child(K::Gives) {
             Some(clause) => contract_proposition(cx, clause)?,
             None => c("True"),

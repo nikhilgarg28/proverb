@@ -1488,7 +1488,7 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) 
   | some body => do
       let direct := match f.retMode, f.params with
         | .mut, [param] => param.mode == .mut && exclusiveProjection param.name body &&
-            f.givesP.isEmpty && f.gives.isEmpty && f.needs.isEmpty && f.typedPostcondition.isNone
+            f.givesP.isEmpty && f.gives.isEmpty && f.needs.isEmpty
         | .shr, params => directProjection body && params.all (·.mode != .mut)
         | _, _ => false
       if f.retMode != .val && !(direct && !f.ret.isUnsized &&

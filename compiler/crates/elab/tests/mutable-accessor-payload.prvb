@@ -1,5 +1,7 @@
 enum Slot<T: ?Discard> { Full(T) }
-fn payload<T: ?Discard>(p: &mut Slot<T>) -> &mut T {
+fn payload<T: ?Discard>(p: &mut Slot<T>) -> (out: &mut T)
+    gives(@(p === Slot<T>::Full(out)),
+          @(final(p) === Slot<T>::Full(final(out)))) {
     match &mut p { Slot::Full(v) => v }
 }
 fn replace<T: ?Discard>(p: &mut Slot<T>, next: T) -> T {

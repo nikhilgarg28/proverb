@@ -3609,7 +3609,6 @@ impl<'p> Worker<'p> {
                         && f.gives_p.is_empty()
                         && f.gives.is_empty()
                         && f.needs.is_empty()
-                        && f.typed_postcondition.is_none()
                 }
                 (Mode::Shr, _) => {
                     direct_projection(body) && sig.params.iter().all(|p| p.mode != Mode::Mut)

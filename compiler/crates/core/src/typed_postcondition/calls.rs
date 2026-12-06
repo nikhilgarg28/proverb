@@ -29,6 +29,9 @@ impl Derivation<'_> {
         mut capture: impl FnMut(&Operand, &Ty) -> Result<Term>,
     ) -> Result<Transition> {
         let (callee, actuals) = self.callee(call)?;
+        if callee.ret_mode == Mode::Mut {
+            return Err("typed exclusive call requires a release-time contract".into());
+        }
         contract_shape(&callee)?;
         if destination_type != &callee.ret {
             return Err("typed postcondition: call result type mismatch".into());

@@ -368,6 +368,43 @@ impl Derivation<'_> {
         Ok(app(predicate, self.value(locals, operand)?))
     }
 
+    fn place_goal(&self, locals: &Locals, inputs: &[Term], place: &Place) -> Result<Term> {
+        let operand = Operand::Copy(place.clone());
+        if let Place::Loc(name) = place
+            && let Some(Local {
+                origin: LocalOrigin::EnumPayload { parent, variant },
+                ty,
+                ..
+            }) = locals.get(name)
+        {
+            let [formal] = self.function_params else {
+                return Err("typed exclusive return requires one mutable parent".into());
+            };
+            if formal.name != parent.as_ref() || formal.mode != Mode::Mut {
+                return Err("typed exclusive return: unexpected parent".into());
+            }
+            let program = self
+                .declarations
+                .program
+                .ok_or("typed exclusive return: missing declarations")?;
+            let final_value = Term::Bound { index: 0 };
+            let restored = crate::runtime_model::variant_value(
+                program,
+                &shift_models(&self.models)?,
+                &formal.ty,
+                variant,
+                std::slice::from_ref(&final_value),
+            )?;
+            let predicate = inputs.iter().cloned().fold(self.post.clone(), app);
+            let at_yield = self.value(locals, &operand)?;
+            let goal = [restored, shift(&at_yield, 0)?, final_value]
+                .into_iter()
+                .fold(shift(&predicate, 0)?, app);
+            return Ok(pi(self.declarations.model(&self.models, ty)?, goal));
+        }
+        self.return_goal(locals, inputs, &operand)
+    }
+
     fn value(&self, locals: &Locals, operand: &Operand) -> Result<Term> {
         value_in(self.declarations.program, &self.models, locals, operand)
     }
@@ -808,7 +845,7 @@ impl Derivation<'_> {
                 return Ok(goal);
             }
             Stmt::ReturnPlace(place, permissions) if permissions.is_empty() => {
-                let goal = self.return_goal(locals, inputs, &Operand::Copy(place.clone()))?;
+                let goal = self.place_goal(locals, inputs, place)?;
                 if TRACE {
                     trace.as_mut().expect("trace enabled").goal(goal.clone());
                 }
@@ -1263,10 +1300,15 @@ fn contract_scope(
         result_models = std::borrow::Cow::Owned(shift_models(&result_models)?);
     }
     let result_type = declarations.model(&result_models, &function.ret)?;
+    let proposition = if function.ret_mode == Mode::Mut {
+        pi(shift(&result_type, 0)?, Term::Sort { level: 0 })
+    } else {
+        Term::Sort { level: 0 }
+    };
     let result_predicate = final_models
         .into_iter()
         .rev()
-        .fold(pi(result_type, Term::Sort { level: 0 }), |body, domain| {
+        .fold(pi(result_type, proposition), |body, domain| {
             pi(domain, body)
         });
     let mut names = std::collections::HashSet::new();
@@ -1282,8 +1324,7 @@ fn contract_shape(function: &FnDecl) -> Result<()> {
         || !function.needs_p.is_empty()
         || !function.gives.is_empty()
         || !function.gives_p.is_empty()
-        || !(function.ret_mode == Mode::Val
-            || (function.ret_mode == Mode::Shr && function.typed_postcondition.is_some()))
+        || !(function.ret_mode == Mode::Val || function.typed_postcondition.is_some())
     {
         return Err("typed postcondition: resources or mixed contracts are not represented".into());
     }
