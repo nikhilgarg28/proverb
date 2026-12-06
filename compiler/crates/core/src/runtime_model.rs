@@ -414,6 +414,44 @@ pub fn record_integer_fields(program: &Program, ty: &Ty) -> Vec<Vec<u32>> {
     visit(program, ty, &mut vec![], &mut vec![], &mut result);
     result
 }
+fn integer_range(ty: &Ty, value: Term) -> Result<Term> {
+    let (width, signed) = match ty {
+        Ty::Int(w) => (*w, false),
+        Ty::SInt(w) => (*w, true),
+        Ty::TargetInt(w @ (32 | 64), signed) => (*w, *signed),
+        Ty::TargetInt(..) => return Err("invalid target snapshot width".into()),
+        _ => return Err("typed postcondition: entry range requires a concrete integer".into()),
+    };
+    let (_, range) = integer_snapshot(width, signed)?;
+    Ok(app(range, value))
+}
+
+/// Derive the physical integer range of a scalar or a selected record field.
+pub fn integer_range_at_path(
+    program: Option<&crate::Program>,
+    models: &Models,
+    ty: &Ty,
+    mut value: Term,
+    path: &[u32],
+) -> Result<Term> {
+    let mut projected_type;
+    let mut ty = ty;
+    for field in path {
+        let p = program.ok_or("typed postcondition: an entry range field needs a declaration")?;
+        let (record, types) = struct_model(p, models, ty)?;
+        let field = *field as usize;
+        projected_type = record
+            .fields
+            .into_iter()
+            .nth(field)
+            .ok_or("typed postcondition: unknown entry range field")?
+            .1;
+        ty = &projected_type;
+        value = project(&types, &marker(&record.origin)?.0, value, field)?;
+    }
+    integer_range(ty, value)
+}
+
 /// The scalar snapshot preserves the mathematical value and checked range.
 pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
     if !matches!(width, 8 | 16 | 32 | 64 | 128) {

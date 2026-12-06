@@ -589,6 +589,14 @@ impl Context<'_> {
         keys: &[Option<Term>],
     ) -> Option<Term> {
         let key = self.rewrite_steps(goal)?.0;
+        if let Some(((proof, _), _)) = facts
+            .iter()
+            .zip(keys)
+            .find(|(_, old)| old.as_ref() == Some(&key))
+            && let Some(result) = self.convert(proof.clone(), goal)
+        {
+            return Some(result);
+        }
         for ((proof, _), old_key) in facts.iter().zip(keys) {
             if old_key
                 .as_ref()

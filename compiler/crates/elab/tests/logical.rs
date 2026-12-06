@@ -246,6 +246,28 @@ fn scalar_snapshot_contracts_preserve_entry_final_and_return_identity() {
 }
 
 #[test]
+fn record_snapshot_contracts_keep_nested_field_identity() {
+    let source = include_str!("record-snapshot-contract.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let mutates = source.replace(
+        "gives(@(snap!(final!(out)) === snap!(out))) {}",
+        "gives(@(snap!(final!(out)) === snap!(out))) { out.item = Leaf { code: 255u8, bias: -128i8 }; }",
+    );
+    let (_, diagnostics) = elaborate(&mutates);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+
+    let wrong_input = source.replace(
+        "keep(&mut current, &row);",
+        "let other = Row { item: Leaf { code: 0u8, bias: 0i8 }, valid: true }; keep(&mut current, &other);",
+    );
+    let (_, diagnostics) = elaborate(&wrong_input);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
 fn concrete_parameter_ranges_are_available_in_typed_bodies() {
     let source = include_str!("scalar-entry-snapshot.prvb");
     let resolved = resolve(PackageSource::from_example(source));

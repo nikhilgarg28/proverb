@@ -549,7 +549,67 @@ private def guardedSnapshotContracts : List Test :=
         .ret .unit []])]}}
   ]
 
-def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ [
+private def guardedRecordSnapshotContracts : List Test :=
+  let byte := Ty.int 8
+  let leaf := Ty.named "ContractLeaf"
+  let row := Ty.named "ContractRow"
+  let declarations : Program := {structs := [
+    {name := "ContractLeaf",plain := true,fields := [("byte",byte),("flag",.bool)]},
+    {name := "ContractRow",plain := true,fields := [("leaf",leaf)]}]}
+  let (_,range) := RuntimeModel.integerSnapshot 8 false
+  let projectFields (ty : Ty) (value : LTerm) (index : Nat) : Except String LTerm := do
+    let (shape,fields) ← RuntimeModel.structModel declarations [] ty
+    RuntimeModel.project fields (RuntimeModel.marker shape.origin).1 value index
+  let byteValue (value : LTerm) : Except String LTerm := do
+    projectFields leaf (← projectFields row value 0) 0
+  let rangeFor (value : LTerm) : Except String LTerm := do
+    return .app range (← byteValue value)
+  let capture (value evidence : LTerm) : Except String LTerm := do
+    let byteModel ← byteValue value
+    let flag ← projectFields leaf (← projectFields row value 0) 1
+    let byteType ← RuntimeModel.snapshotType declarations byte
+    let leafType ← RuntimeModel.snapshotType declarations leaf
+    let image := apps (.constant "PSigma.mk" [1,0]) [c "Nat",range,byteModel,evidence]
+    let (leafTail,leafMarker) := RuntimeModel.marker {name := "ContractLeaf"}
+    let (rowTail,rowMarker) := RuntimeModel.marker {name := "ContractRow"}
+    let leafImage ← RuntimeModel.productValue [byteType,c "Bool"] leafTail [image,flag] leafMarker
+    RuntimeModel.productValue [leafType] rowTail [leafImage] rowMarker
+  match do
+    let model ← RuntimeModel.type declarations [] row
+    let snapshot ← RuntimeModel.snapshotType declarations row
+    let guard := apps (c "And") [← rangeFor (.bound 2),← rangeFor (.bound 1)]
+    let entry ← rangeFor (.bound 3)
+    let final ← rangeFor (.bound 2)
+    let old ← capture (.bound 3) (apps (c "And.left") [entry,final,.bound 0])
+    let new ← capture (.bound 2) (apps (c "And.right") [entry,final,.bound 0])
+    let eq := apps (.constant "Eq" [1]) [snapshot,old,new]
+    let condition : LTerm := .lam model (.lam model (.lam (.constant "PUnit" [1]) (.pi guard eq)))
+    let oldRange ← rangeFor (.bound 0)
+    let proofPremise := apps (c "And") [oldRange,oldRange]
+    let oldRangeUnderProof ← rangeFor (.bound 1)
+    let agreed ← capture (.bound 1) (apps (c "And.left") [oldRangeUnderProof,oldRangeUnderProof,.bound 0])
+    let proof : LTerm := .lam model (.lam proofPremise (apps (.constant "Eq.refl" [1]) [snapshot,agreed]))
+    pure (condition,proof) with
+  | .error reason => panic! reason
+  | .ok (condition,proof) =>
+    let checked (body : Stmt) : FnDecl := {
+      name := "keep_record",params := [{name := "row",mode := .mut,ty := row}],ret := .unit,
+      body := some body,typedPostcondition := some {condition,proof}}
+    [
+      {name := "a contract relates whole entry and final record snapshots",rule := "logic.capture",
+        accept := true,run := some (.returned "42"),prog := {declarations with fns := [
+          checked (.ret .unit []),mainFn u32 [
+            letv "leaf" leaf (.struct "ContractLeaf" [("byte",.integer 8 false 42),("flag",.bool false)]),
+            letv "row" row (.struct "ContractRow" [("leaf",mv "leaf")]),
+            letv "unit" .unit (.call "keep_record" [.mut (.loc "row")] [] []),.ret (.nat 42) []]]}},
+      {name := "a record entry snapshot cannot certify a changed nested final field",rule := "logic.capture",
+        accept := false,prog := {declarations with fns := [checked (blk [
+          letv "leaf" leaf (.struct "ContractLeaf" [("byte",.integer 8 false 255),("flag",.bool false)]),
+          .drop (.loc "row"),.assign (.loc "row") (.struct "ContractRow" [("leaf",mv "leaf")]),
+          .ret .unit []])]}}
+    ]
+
+def tests : List Test := comparisonTests ++ representationTests ++ entryRangeTests ++ recordEntryRangeTests ++ variantEntryRangeTests ++ nestedVariantEntryRangeTests ++ callResultRangeTests ++ callFieldRangeTests ++ callFinalRangeTests ++ guardedSnapshotContracts ++ guardedRecordSnapshotContracts ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

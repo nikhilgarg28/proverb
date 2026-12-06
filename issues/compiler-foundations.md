@@ -1415,3 +1415,13 @@ cases check signed values and the selected pointer width, and reject an
 unmet snapshot requirement or a body that changes a promised final value.
 The evidence is represented in ordinary logic and erases. Whole aggregate
 snapshots inside contracts and abstract snapshot types remain open.
+
+Typed contracts can now capture whole records with represented nested
+integer fields. The same field-path builder derives ranges for symbolic
+contract captures and for entry and call evidence. A contract sees the
+entry, returned and final record models separately. The source regression
+checks signed and unsigned nested fields, rejects an unmet snapshot
+requirement and rejects a nested field write that breaks a preservation
+guarantee. Snapshot checking reuses exact range conjuncts already in scope
+before invoking general proof search. Contracts over enum captures with
+integer payloads and abstract snapshots remain open.

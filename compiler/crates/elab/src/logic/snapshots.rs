@@ -22,6 +22,31 @@ fn product_pair(value: &Term) -> Option<(&Term, &Term)> {
         .then_some((*first, *second))
 }
 
+fn exact_conjunct(ty: &Term, wanted: &Term, proof: Term) -> Option<Term> {
+    if ty == wanted {
+        return Some(proof);
+    }
+    let (Term::Constant { name, levels }, fields) = search::spine(ty) else {
+        return None;
+    };
+    let [left, right] = fields.as_slice() else {
+        return None;
+    };
+    if name != "And" || !levels.is_empty() {
+        return None;
+    }
+    for (projection, part) in [("And.left", *left), ("And.right", *right)] {
+        let projected = apps(
+            c(projection),
+            [(*left).clone(), (*right).clone(), proof.clone()],
+        );
+        if let Some(found) = exact_conjunct(part, wanted, projected) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 /// Read the canonical constructor of a checked model. The outer product
 /// contains the discriminated payload and a nominal marker. Each true
 /// discriminator advances one variant, while false selects its field product.
@@ -252,7 +277,7 @@ impl Context<'_> {
             .map(SnapshotSource::Runtime)
             .ok_or_else(|| unsupported(place, "a snapshot of this place type"))
     }
-    /// A contract model is symbolic. Collect the concrete scalar bounds here
+    /// A contract model is symbolic. Collect the concrete integer bounds here
     /// before checking the proposition under their common evidence binder.
     pub(super) fn contract_snapshot_ranges(&mut self, node: Node<'_>, ranges: &mut Vec<Term>) {
         if node.kind() == K::SnapExpr
@@ -260,19 +285,29 @@ impl Context<'_> {
             && let Ok(SnapshotSource::Runtime(receiver)) = self.snapshot_source(place)
             && let Some(ty) = self.traits.snapshot_receiver_type(&receiver)
         {
-            let integer = match ty {
-                Ty::Int(width) => Some((width, false)),
-                Ty::SInt(width) => Some((width, true)),
-                Ty::TargetInt(width @ (32 | 64), signed) => Some((width, signed)),
-                _ => None,
+            let paths = match &ty {
+                Ty::Int(_) | Ty::SInt(_) | Ty::TargetInt(..) => vec![vec![]],
+                Ty::Named(_) | Ty::Apply(..) => {
+                    runtime_model::record_integer_fields(&self.traits.model_program, &ty)
+                }
+                _ => vec![],
             };
-            if let Some((width, signed)) = integer
+            if !paths.is_empty()
                 && let Ok(value) = self.expr(place)
-                && let Ok((_, range)) = runtime_model::integer_snapshot(width, signed)
             {
-                let premise = app(range, value);
-                if !ranges.contains(&premise) {
-                    ranges.push(premise);
+                let program = &self.traits.model_program;
+                let models = Default::default();
+                for path in paths {
+                    if let Ok(premise) = runtime_model::integer_range_at_path(
+                        Some(program),
+                        &models,
+                        &ty,
+                        value.clone(),
+                        &path,
+                    ) && !ranges.contains(&premise)
+                    {
+                        ranges.push(premise);
+                    }
                 }
             }
             return;
@@ -315,18 +350,36 @@ impl Context<'_> {
         let (domain, family) = runtime_model::integer_snapshot(width, signed)
             .map_err(|_| unsupported(place, "a snapshot of this integer type"))?;
         let bound = app(family.clone(), value.clone());
-        let proof = self.proof(&bound).ok_or_else(|| {
-            let reason = if signed {
-                "a signed snapshot without range evidence for the current value"
-            } else {
-                "an unsigned snapshot without range evidence for the current value"
-            };
-            unsupported(place, reason)
-        })?;
+        let proof = self
+            .snapshot_range_fact(&bound)
+            .or_else(|| self.proof(&bound))
+            .ok_or_else(|| {
+                let reason = if signed {
+                    "a signed snapshot without range evidence for the current value"
+                } else {
+                    "an unsigned snapshot without range evidence for the current value"
+                };
+                unsupported(place, reason)
+            })?;
         Ok(apps(
             cu("PSigma.mk", vec![1, 0]),
             [domain, family, value, proof],
         ))
+    }
+
+    fn snapshot_range_fact(&mut self, bound: &Term) -> Option<Term> {
+        let wanted = runtime::substitute_binders(bound);
+        // Physical range binders already contain exact proofs for each
+        // field. Project those before invoking general proof search.
+        self.visible_proof_parameters()
+            .into_iter()
+            .find_map(|proof| {
+                if !matches!(proof, Term::Bound { .. }) {
+                    return None;
+                }
+                let ty = self.fact_type(&proof)?;
+                exact_conjunct(&ty, &wanted, proof)
+            })
     }
 
     fn enum_snapshot(

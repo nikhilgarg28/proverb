@@ -4,6 +4,7 @@
 //! It complements normal ownership/type checks; unsupported bodies fail closed.
 use crate::logical_witness::Scope;
 use crate::proof_kernel::{CheckedLogicEnv, Term};
+use crate::runtime_model::integer_range_at_path;
 use crate::syntax::{FnDecl, Mode, Operand, Place, Stmt, Ty, TypeParameter, TypedPostcondition};
 use std::collections::HashMap;
 mod calls;
@@ -1462,44 +1463,6 @@ pub fn declaration_terms_in(
     Ok((scope.close(condition, true), type_))
 }
 
-fn integer_range(ty: &Ty, value: Term) -> Result<Term> {
-    let (width, signed) = match ty {
-        Ty::Int(w) => (*w, false),
-        Ty::SInt(w) => (*w, true),
-        Ty::TargetInt(w @ (32 | 64), signed) => (*w, *signed),
-        Ty::TargetInt(..) => return Err("invalid target snapshot width".into()),
-        _ => return Err("typed postcondition: entry range requires a concrete integer".into()),
-    };
-    let (_, range) = crate::runtime_model::integer_snapshot(width, signed)?;
-    Ok(app(range, value))
-}
-
-fn range_at_path(
-    program: Option<&crate::Program>,
-    models: &Models,
-    ty: &Ty,
-    mut value: Term,
-    path: &[u32],
-) -> Result<Term> {
-    use crate::runtime_model::{marker, project, struct_model};
-    let mut projected_type;
-    let mut ty = ty;
-    for field in path {
-        let p = program.ok_or("typed postcondition: an entry range field needs a declaration")?;
-        let (record, types) = struct_model(p, models, ty)?;
-        let field = *field as usize;
-        projected_type = record
-            .fields
-            .into_iter()
-            .nth(field)
-            .ok_or("typed postcondition: unknown entry range field")?
-            .1;
-        ty = &projected_type;
-        value = project(&types, &marker(&record.origin)?.0, value, field)?;
-    }
-    integer_range(ty, value)
-}
-
 fn enum_entry_range(
     p: &crate::Program,
     models: &Models,
@@ -1558,7 +1521,7 @@ fn enum_entry_range(
                     .get(i as usize)
                     .ok_or("typed postcondition: unknown entry range payload")?;
                 let index = (domains.len() - 1 - i as usize) as u32;
-                range_at_path(
+                integer_range_at_path(
                     Some(p),
                     payload_models.as_ref().unwrap_or(models),
                     ty,
@@ -1638,7 +1601,7 @@ pub fn entry_range_premise(
     };
     let facts = subjects.map(|(position, path)| {
         let (ty, value) = parameter_model(position)?;
-        range_at_path(program, models, ty, value, path)
+        integer_range_at_path(program, models, ty, value, path)
     });
     conjoin_ranges(facts.chain(variants.iter().map(|(position, fields)| {
         let p = program.ok_or("typed postcondition: an entry range variant needs a declaration")?;

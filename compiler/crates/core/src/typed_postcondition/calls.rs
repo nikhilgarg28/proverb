@@ -201,10 +201,9 @@ impl Derivation<'_> {
             .collect::<Result<Models>>()?;
         for (i, ty, fields, variants) in selected {
             let index = u32::try_from(count - 1 - i).map_err(|_| "too many call outputs")?;
-            let fields = fields
-                .into_iter()
-                .flatten()
-                .map(|path| range_at_path(program, &models, ty, Term::Bound { index }, path));
+            let fields = fields.into_iter().flatten().map(|path| {
+                integer_range_at_path(program, &models, ty, Term::Bound { index }, path)
+            });
             let variants = variants.into_iter().map(|positions| {
                 let p = program
                     .ok_or("typed postcondition: a call output range needs a declaration")?;

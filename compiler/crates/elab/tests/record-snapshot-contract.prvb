@@ -1,0 +1,36 @@
+#[derive(Copy)]
+struct Leaf { code: u8, bias: i8 }
+#[derive(Copy)]
+struct Row<T: Copy> { item: T, valid: bool }
+
+fn keep(out: &mut Row<Leaf>, expected: &Row<Leaf>)
+    needs(@(snap!(out) === snap!(expected)))
+    gives(@(snap!(final!(out)) === snap!(out))) {}
+
+fn copy_row(row: Row<Leaf>) -> (copied: Row<Leaf>) gives(@(snap!(copied) === snap!(row))) {
+    row
+}
+
+fn check<T>(tag: T, row: Row<Leaf>) -> Row<Leaf> {
+    tag;
+    let mut current = row;
+    let before = snap!(current);
+    keep(&mut current, &row);
+    prove(snap!(current) === before);
+    let copied = copy_row(current);
+    prove(snap!(copied) === snap!(current));
+    copied
+}
+
+fn main() -> u32 {
+    let high = check(true, Row { item: Leaf { code: 255u8, bias: -128i8 }, valid: true });
+    let answer = check(2u16, Row { item: Leaf { code: 42u8, bias: 127i8 }, valid: false });
+    let high_leaf = high.item;
+    let answer_leaf = answer.item;
+    if high_leaf.code == 255u8 && high_leaf.bias == -128i8
+        && answer_leaf.code == 42u8 && answer_leaf.bias == 127i8 {
+        42
+    } else {
+        0
+    }
+}
