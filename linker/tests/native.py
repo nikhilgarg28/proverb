@@ -456,7 +456,7 @@ def compiler_import_index(compiler, linker, work):
     run(*overlay_flags, "-o", overlay_base, *objects)
     corrupt_cache = root / "corrupt-overlay"
     shutil.copytree(overlay_cache, corrupt_cache)
-    recipe, = corrupt_cache.glob("overlay-recipe-v1-*")
+    recipe, = corrupt_cache.glob("overlay-recipe-v2-*")
     data = bytearray(recipe.read_bytes())
     data[-1] ^= 1
     recipe.write_bytes(data)
@@ -622,6 +622,61 @@ def generation_collection(linker, work):
         link = run(linker, "--stats", "--cache-dir", cache, "-o", output, obj, capture_output=True)
         assert (b"reused audited executable" in link.stderr) == (i != 1)
         assert output.read_bytes() == image.read_bytes()
+
+
+def replay_section_growth(linker, work):
+    root = work / "replay-growth"
+    root.mkdir()
+
+    def assemble(name, code):
+        source = root / f"{name}.s"
+        output = source.with_suffix(".o")
+        source.write_text(".text\n" + code)
+        run("as", "-o", output, source)
+        return output
+
+    def entry(name, body):
+        return assemble(name, f".global _start\n_start: {body}\nmov %eax,%edi\nmov $60,%eax\nsyscall\n")
+
+    def body(name, before, instructions):
+        return assemble(name, f".global answer\n{before}\nanswer: {instructions}\nret\n")
+
+    caller = entry("caller", "call answer")
+    answer = body("answer", "", "mov $41,%eax")
+    tail = assemble("tail", ".global spare\nspare: mov $44,%eax\nret\n.space 96,0x90\n")
+    image = root / "initial"
+    cache = root / "seed"
+    run(linker, "--cache-dir", cache, "-o", image, caller, answer, tail)
+    assert subprocess.run([image]).returncode == 41
+
+    def edit(label, inputs, expected, should_patch, previous=image, state=cache):
+        copies = [root / (label + suffix) for suffix in ("-fast", "-full")]
+        outputs = []
+        for cache_copy, mode in zip(copies, ([], ["--audit"])):
+            shutil.copytree(state, cache_copy, copy_function=os.link)
+            output = cache_copy.with_suffix(".bin")
+            result = run(linker, *mode, "--cache-dir", cache_copy, "--previous", previous,
+                         "--stats", "-o", output, *inputs, capture_output=True)
+            if not mode:
+                assert (b"objects in audited image" in result.stderr) == should_patch, result.stderr
+            assert subprocess.run([output]).returncode == expected
+            outputs.append(output)
+        assert outputs[0].read_bytes() == outputs[1].read_bytes()
+        run(linker, "--cache-dir", copies[0], "--check-image", outputs[0], *inputs)
+        return outputs[0], copies[0]
+
+    grown_caller = entry("grown-caller", "nop\ncall answer")
+    grown_answer = body("grown-answer", "", "nop\nmov $42,%eax")
+    grown, grown_state = edit("grow", [grown_caller, grown_answer, tail], 42, True)
+    edit("shrink", [caller, answer, tail], 41, True, grown, grown_state)
+    moved = body("moved", "nop", "mov $43,%eax")
+    edit("move-export", [grown_caller, moved, tail], 43, False)
+    new_import = body("new-import", "", "call spare")
+    edit("new-import", [grown_caller, new_import, tail], 44, False)
+    larger = body("larger", "", ".space 32,0x90\nmov $45,%eax")
+    edit("outgrow-slot", [caller, larger, tail], 45, False)
+    mapping_end = assemble("mapping-end", ".global spare\nspare: mov $44,%eax\nret\n.space 97,0x90\n")
+    edit("changed-mapping-end", [caller, answer, mapping_end], 41, False)
 
 
 def grow_sibling_section(linker, work):
@@ -969,6 +1024,7 @@ if __name__ == "__main__":
         insert_compiler_module(args.compiler, args.linker, Path(directory))
         grow_earlier_module(args.linker, Path(directory))
         generation_collection(args.linker, Path(directory))
+        replay_section_growth(args.linker, Path(directory))
         grow_sibling_section(args.linker, Path(directory))
         standalone_reports(args.linker, Path(directory))
         compiler_test_abort(str(Path(args.compiler).resolve()), args.linker, Path(directory))

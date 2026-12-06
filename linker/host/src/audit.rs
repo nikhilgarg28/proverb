@@ -1,6 +1,6 @@
 //! Resolve the parsed object definitions independently and read the candidate
 //! executable. The producer supplies only placements. Proverb evaluates fields.
-use super::{Placements, Profile, Result, verify};
+use super::{Placements, Profile, Result, Segment, verify};
 use object::{Object, ObjectSection, ObjectSegment, ObjectSymbol};
 use std::collections::{BTreeMap, HashMap};
 
@@ -64,102 +64,15 @@ pub fn check(
         }
     }
     profile.mark("audit_stubs");
-    let check_object = |module: usize| -> Result<()> {
-        let file = &files[module];
-        let mut observed = std::collections::BTreeSet::new();
-        for source in file.sections() {
-            let object::SectionFlags::Elf { sh_flags, .. } = source.flags() else {
-                return Err("unexpected source format".into());
-            };
-            if sh_flags.0 & 2 == 0 || source.size() == 0 {
-                continue;
-            }
-            let placement = placements
-                .get(module, source.index())
-                .ok_or("loadable input left out")?;
-            let min_flags = 4
-                | if sh_flags.0 & 4 != 0 { 1 } else { 0 }
-                | if sh_flags.0 & 1 != 0 { 2 } else { 0 };
-            if placement.size as u64 != source.size()
-                || !placement.address.is_multiple_of(source.align().max(1))
-            {
-                return Err("input size or alignment disagrees with placement".into());
-            }
-            let actual = image
-                .segments()
-                .filter(|s| matches!(s.flags(), object::SegmentFlags::Elf { p_flags, .. } if p_flags.0 == min_flags))
-                .find_map(|s| {
-                    let displacement = placement.address.checked_sub(s.address())?;
-                    if s.file_range().0.checked_add(displacement)? != placement.offset as u64 {
-                        return None;
-                    }
-                    s.data_range(placement.address, source.size()).ok().flatten()
-                })
-                .ok_or("section outside expected file mapping or permissions")?;
-            let original = source.data()?;
-            let mut relocs: Vec<_> = source.relocations().collect();
-            relocs.sort_by_key(|r| r.0);
-            let mut cursor = 0;
-            for (off, r) in relocs {
-                if !matches!(
-                    r.flags(),
-                    object::RelocationFlags::Elf {
-                        r_type: object::elf::R_X86_64_PC32 | object::elf::R_X86_64_PLT32
-                    }
-                ) || r.has_implicit_addend()
-                {
-                    return Err("unsupported audited relocation".into());
-                }
-                let at = usize::try_from(off)?;
-                let end = at.checked_add(4).ok_or("field overflow")?;
-                if at < cursor || end > actual.len() || original[cursor..at] != actual[cursor..at] {
-                    return Err("unexpected instruction or data bytes".into());
-                }
-                let object::RelocationTarget::Symbol(id) = r.target() else {
-                    return Err("invalid relocation target".into());
-                };
-                let sym = file.symbol_by_index(id)?;
-                if indexes[module].is_some()
-                    && (sym.is_undefined() || super::stubs::is_canonical(sym.name()?))
-                {
-                    observed.insert(sym.name()?);
-                }
-                let target = if super::stubs::is_canonical(sym.name()?) {
-                    *slots
-                        .get(sym.name()?)
-                        .ok_or("canonical reference lacks a stub")?
-                } else if sym.is_local() {
-                    placements
-                        .get(module, sym.section_index().ok_or("local without section")?)
-                        .ok_or("local placement missing")?
-                        .address
-                        .checked_add(sym.address())
-                        .ok_or("local overflow")?
-                } else {
-                    *definitions.get(sym.name()?).ok_or("definition missing")?
-                };
-                let field = u32::from_le_bytes(actual[at..end].try_into()?);
-                if !matches!(
-                    r.flags(),
-                    object::RelocationFlags::Elf {
-                        r_type: object::elf::R_X86_64_PC32 | object::elf::R_X86_64_PLT32
-                    }
-                ) || !verify(target, r.addend(), placement.address + off, field)
-                {
-                    return Err("relocation disagrees with original binding".into());
-                }
-                cursor = end;
-            }
-            if original[cursor..] != actual[cursor..] {
-                return Err("unexplained bytes after final relocation".into());
-            }
-        }
-        if let Some(index) = &indexes[module]
-            && !observed.into_iter().eq(index.iter().copied())
-        {
-            return Err("compiler import index disagrees with object relocations".into());
-        }
-        Ok(())
+    let check_object = |module: usize| {
+        check_module(
+            &files[module],
+            &image,
+            |i| placements.get(module, i).copied(),
+            |name| definitions.get(name).copied(),
+            slots,
+            indexes[module].as_deref(),
+        )
     };
     let workers = if placements.section_count < 512 {
         1
@@ -193,6 +106,104 @@ pub fn check(
         })?;
     }
     profile.mark("audit_objects");
+    Ok(())
+}
+
+pub fn check_module(
+    file: &object::File<'_>,
+    image: &object::File<'_>,
+    placement: impl Fn(object::SectionIndex) -> Option<Segment>,
+    definition: impl Fn(&str) -> Option<u64>,
+    slots: &HashMap<String, u64>,
+    index: Option<&[&str]>,
+) -> Result<()> {
+    let mut observed = std::collections::BTreeSet::new();
+    for source in file.sections() {
+        let object::SectionFlags::Elf { sh_flags, .. } = source.flags() else {
+            return Err("unexpected source format".into());
+        };
+        if sh_flags.0 & 2 == 0 || source.size() == 0 {
+            continue;
+        }
+        let placed = placement(source.index()).ok_or("loadable input left out")?;
+        let min_flags =
+            4 | if sh_flags.0 & 4 != 0 { 1 } else { 0 } | if sh_flags.0 & 1 != 0 { 2 } else { 0 };
+        if placed.size as u64 != source.size()
+            || !placed.address.is_multiple_of(source.align().max(1))
+        {
+            return Err("input size or alignment disagrees with placement".into());
+        }
+        let actual = image
+            .segments()
+            .filter(|s| matches!(s.flags(), object::SegmentFlags::Elf { p_flags, .. } if p_flags.0 == min_flags))
+            .find_map(|s| {
+                let displacement = placed.address.checked_sub(s.address())?;
+                if s.file_range().0.checked_add(displacement)? != placed.offset as u64 {
+                    return None;
+                }
+                s.data_range(placed.address, source.size()).ok().flatten()
+            })
+            .ok_or("section outside expected file mapping or permissions")?;
+        let original = source.data()?;
+        let mut relocs: Vec<_> = source.relocations().collect();
+        relocs.sort_by_key(|r| r.0);
+        let mut cursor = 0;
+        for (off, r) in relocs {
+            if !matches!(
+                r.flags(),
+                object::RelocationFlags::Elf {
+                    r_type: object::elf::R_X86_64_PC32 | object::elf::R_X86_64_PLT32
+                }
+            ) || r.has_implicit_addend()
+            {
+                return Err("unsupported audited relocation".into());
+            }
+            let at = usize::try_from(off)?;
+            let end = at.checked_add(4).ok_or("field overflow")?;
+            if at < cursor || end > actual.len() || original[cursor..at] != actual[cursor..at] {
+                return Err("unexpected instruction or data bytes".into());
+            }
+            let object::RelocationTarget::Symbol(id) = r.target() else {
+                return Err("invalid relocation target".into());
+            };
+            let sym = file.symbol_by_index(id)?;
+            if index.is_some() && (sym.is_undefined() || super::stubs::is_canonical(sym.name()?)) {
+                observed.insert(sym.name()?);
+            }
+            let target = if super::stubs::is_canonical(sym.name()?) {
+                *slots
+                    .get(sym.name()?)
+                    .ok_or("canonical reference lacks a stub")?
+            } else if sym.is_local() {
+                placement(sym.section_index().ok_or("local without section")?)
+                    .ok_or("local placement missing")?
+                    .address
+                    .checked_add(sym.address())
+                    .ok_or("local overflow")?
+            } else {
+                definition(sym.name()?).ok_or("definition missing")?
+            };
+            let field = u32::from_le_bytes(actual[at..end].try_into()?);
+            if !matches!(
+                r.flags(),
+                object::RelocationFlags::Elf {
+                    r_type: object::elf::R_X86_64_PC32 | object::elf::R_X86_64_PLT32
+                }
+            ) || !verify(target, r.addend(), placed.address + off, field)
+            {
+                return Err("relocation disagrees with original binding".into());
+            }
+            cursor = end;
+        }
+        if original[cursor..] != actual[cursor..] {
+            return Err("unexplained bytes after final relocation".into());
+        }
+    }
+    if let Some(index) = index
+        && !observed.into_iter().eq(index.iter().copied())
+    {
+        return Err("compiler import index disagrees with object relocations".into());
+    }
     Ok(())
 }
 

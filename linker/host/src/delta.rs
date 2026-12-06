@@ -28,7 +28,7 @@ fn word(input: &mut impl Read) -> Option<u64> {
 }
 
 pub fn read(
-    base: Option<&[u8]>,
+    base: Option<(&[u8], &blake3::Hash)>,
     digests: &[blake3::Hash],
     sections: bool,
 ) -> Option<BTreeMap<usize, Vec<u8>>> {
@@ -37,13 +37,13 @@ pub fn read(
 
 fn decode(
     mut input: impl BufRead,
-    base: &[u8],
+    (base, base_digest): (&[u8], &blake3::Hash),
     digests: &[blake3::Hash],
     sections: bool,
 ) -> Option<BTreeMap<usize, Vec<u8>>> {
     let mut generation = [0; 32];
     input.read_exact(&mut generation).ok()?;
-    if blake3::hash(base).as_bytes() != &generation {
+    if base_digest.as_bytes() != &generation {
         return None;
     }
     let mut changed = BTreeMap::new();
@@ -102,9 +102,10 @@ mod tests {
     #[test]
     fn section_delta_checks_bounds_and_reconstructed_object_identity() {
         let base = b"abcd";
+        let base_digest = blake3::hash(base);
         let object = b"bcxy";
         let digests = [blake3::hash(object)];
-        let mut packet = blake3::hash(base).as_bytes().to_vec();
+        let mut packet = base_digest.as_bytes().to_vec();
         packet.extend(0u64.to_le_bytes());
         packet.extend(4u64.to_le_bytes());
         packet.push(1);
@@ -115,12 +116,12 @@ mod tests {
         packet.extend(2u64.to_le_bytes());
         packet.extend(b"xy");
         assert_eq!(
-            decode(packet.as_slice(), base, &digests, true).unwrap()[&0],
+            decode(packet.as_slice(), (base, &base_digest), &digests, true).unwrap()[&0],
             object
         );
         for pos in [0, 3, u64::MAX] {
             packet[offset..offset + 8].copy_from_slice(&pos.to_le_bytes());
-            assert!(decode(packet.as_slice(), base, &digests, true).is_none());
+            assert!(decode(packet.as_slice(), (base, &base_digest), &digests, true).is_none());
         }
     }
 }

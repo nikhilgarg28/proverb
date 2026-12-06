@@ -151,6 +151,24 @@ theorem overlay_matches_render {sources : Nat → Option Nat}
   funext i
   cases h : sources i <;> simp [overlay, h]
 
+-- A retained extent contains the new section followed by zero padding.
+-- The same write handles both growth and shrinkage within the extent.
+def slotPayload {size room : Nat} (payload : Fin size → UInt8) (i : Fin room) : UInt8 :=
+  if h : i.val < size then payload ⟨i.val, h⟩ else 0
+
+theorem retained_slot_padding {image written : Nat → UInt8} {limit start room size : Nat}
+    {payload : Fin size → UInt8}
+    (ok : patch image limit start room (slotPayload payload) = some written)
+    (i : Fin room) (tail : size ≤ i.val) : written (start + i.val) = 0 := by
+  rw [patch_writes ok i]
+  simp [slotPayload, Nat.not_lt_of_ge tail]
+
+theorem retained_slot_frame {image written : Nat → UInt8} {limit start room size i : Nat}
+    {payload : Fin size → UInt8}
+    (ok : patch image limit start room (slotPayload payload) = some written)
+    (outside : i < start ∨ start + room ≤ i) : written i = image i :=
+  patch_frame ok outside
+
 -- Reclassification is permitted only when there are no live owners.
 def reclassify (live : List Nat) (newWidth : Nat) : Option Nat :=
   if live.isEmpty && newWidth > 0 then some newWidth else none

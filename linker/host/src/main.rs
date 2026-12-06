@@ -2,6 +2,8 @@
 mod audit;
 mod cache;
 mod delta;
+mod elf;
+mod growth;
 mod macho_image;
 mod macho_pages;
 mod macho_unwind;
@@ -278,119 +280,18 @@ fn link(
     let mut section_slots = Vec::with_capacity(files.len());
     let mut seen = std::collections::BTreeSet::new();
     for (module, file) in files.iter().enumerate() {
-        let mut explicit_id = None;
-        let mut imports = None;
         let mut slots = 0;
-        if file.format() != object::BinaryFormat::Elf
-            || file.architecture() != object::Architecture::X86_64
-            || !file.is_little_endian()
-            || file.kind() != object::ObjectKind::Relocatable
-        {
-            return Err("expected Linux x86-64 relocatable ELF".into());
-        }
-        for section in file.sections() {
-            let object::SectionFlags::Elf {
-                sh_flags: flags,
-                sh_type,
-            } = section.flags()
-            else {
-                return Err("unknown section format".into());
-            };
-            let flags = flags.0;
-            let name = section.name()?;
-            if name == ".note.GNU-stack" && flags & 4 != 0 {
-                return Err("executable stack request".into());
-            }
-            if name == ".proverb.module.v1" {
-                if flags != 0
-                    || sh_type != object::elf::SHT_PROGBITS
-                    || section.relocations().next().is_some()
-                    || explicit_id.is_some()
-                {
-                    return Err("invalid module identity section".into());
-                }
-                explicit_id = Some(<[u8; 32]>::try_from(section.data()?)?);
-                continue;
-            }
-            if name == ".proverb.imports.v1" {
-                if flags != 0
-                    || sh_type != object::elf::SHT_PROGBITS
-                    || section.relocations().next().is_some()
-                    || imports.is_some()
-                {
-                    return Err("invalid import index section".into());
-                }
-                let data = section.data()?;
-                let names = if data.is_empty() {
-                    Vec::new()
-                } else {
-                    let body = data.strip_suffix(&[0]).ok_or("unterminated import index")?;
-                    body.split(|&b| b == 0)
-                        .map(std::str::from_utf8)
-                        .collect::<std::result::Result<Vec<_>, _>>()?
-                };
-                if names.iter().any(|s| s.is_empty()) || names.windows(2).any(|p| p[0] >= p[1]) {
-                    return Err("unordered import index".into());
-                }
-                imports = Some(names);
-                continue;
-            }
-            if flags & 2 == 0 {
-                let bookkeeping = matches!(
-                    sh_type,
-                    object::elf::SHT_SYMTAB | object::elf::SHT_STRTAB | object::elf::SHT_RELA
-                );
-                if !bookkeeping
-                    && name != ".comment"
-                    && !(name == ".note.GNU-stack" && section.size() == 0)
-                {
-                    return Err(format!("unsupported auxiliary section {name}").into());
-                }
-                continue;
-            }
-            if flags & !7 != 0 || section.align() > PAGE as u64 || flags & 5 == 5 {
-                return Err(format!("unsupported flags/alignment for {name}").into());
-            }
-            if !matches!(
-                section.kind(),
-                object::SectionKind::Text
-                    | object::SectionKind::ReadOnlyData
-                    | object::SectionKind::Data
-            ) {
-                if section.size() == 0 && section.kind() == object::SectionKind::UninitializedData {
-                    continue;
-                }
-                return Err(format!("unsupported loadable section {name}").into());
-            }
-            // Static metadata can have a read-only section type but needs special processing.
-            if ![".text", ".rodata", ".data"].iter().any(|root| {
-                name == *root
-                    || name
-                        .strip_prefix(*root)
-                        .is_some_and(|rest| rest.starts_with('.'))
-            }) {
-                return Err(format!("unsupported section {name}").into());
-            }
-            if section.size() == 0 {
-                continue;
-            }
-            let bytes = section.data()?;
-            if bytes.len() as u64 != section.size() || !section.align().max(1).is_power_of_two() {
-                return Err("invalid section size or alignment".into());
-            }
-            let protection =
-                4 | (if flags & 1 != 0 { 2 } else { 0 }) | (if flags & 4 != 0 { 1 } else { 0 });
-            let index = section.index();
-            slots = slots.max(index.0 + 1);
+        let (explicit_id, imports) = elf::inspect(file, |section| {
+            slots = slots.max(section.index.0 + 1);
             pending.push((
-                protection,
+                section.flags,
                 module,
-                index,
-                section.align().max(1) as usize,
-                bytes,
-                name,
+                section.index,
+                section.alignment,
+                section.bytes,
+                section.name,
             ));
-        }
+        })?;
         let id = explicit_id.unwrap_or_else(|| {
             let mut hash = blake3::Hasher::new_derive_key("Proverb unindexed input ordinal v1");
             hash.update(&(module as u64).to_le_bytes());
@@ -426,16 +327,8 @@ fn link(
             // A cache-free link only needs section positions in input order.
             [0; 32]
         };
-        let length = bytes.len();
-        let capacity = if length <= PAGE {
-            // Nonempty sections enter pending; the kernel accepts at most PAGE.
-            (unsafe { proverb_link_small_class(length as u32) }) as usize
-        } else {
-            length
-                .checked_next_multiple_of(PAGE)
-                .ok_or("section slot overflow")?
-        };
-        requests.push(((flags, key), capacity, capacity.min(PAGE).max(alignment)));
+        let (capacity, alignment) = placement::request(bytes.len(), alignment)?;
+        requests.push(((flags, key), capacity, alignment));
     }
     placement_profile.mark("placement_keys");
     let (plan, offsets) = if cache.is_some() {
@@ -491,49 +384,7 @@ fn link(
     profile.mark("placement");
     let mut globals = HashMap::new();
     for (module, file) in files.iter().enumerate() {
-        for sym in file.symbols() {
-            if let object::SymbolFlags::Elf { st_info, .. } = sym.flags()
-                && !matches!(
-                    st_info.st_type(),
-                    object::elf::STT_NOTYPE
-                        | object::elf::STT_FUNC
-                        | object::elf::STT_OBJECT
-                        | object::elf::STT_SECTION
-                        | object::elf::STT_FILE
-                )
-            {
-                return Err("unsupported symbol type".into());
-            }
-            if sym.is_global()
-                && sym.name()?.starts_with("pv_dev_")
-                && sym.name()?.ends_with(".body")
-            {
-                return Err("non-local reference or definition of a private function body".into());
-            }
-            if sym.is_common() || sym.is_weak() {
-                return Err("unsupported common or weak binding".into());
-            }
-            if !sym.is_global() || sym.is_undefined() {
-                continue;
-            }
-            let seg = sym
-                .section_index()
-                .and_then(|i| sections.get(module, i))
-                .ok_or("unsupported global definition")?;
-            if sym.address() > seg.size as u64 || sym.size() > seg.size as u64 - sym.address() {
-                return Err("symbol outside section".into());
-            }
-            let addr = seg.address + sym.address();
-            if globals
-                .insert(
-                    sym.name()?,
-                    (addr, seg.flags, sym.address() < seg.size as u64),
-                )
-                .is_some()
-            {
-                return Err("duplicate global definition".into());
-            }
-        }
+        elf::define(file, |i| sections.get(module, i).copied(), &mut globals)?;
     }
     let mut needed = std::collections::BTreeSet::new();
     let mut unindexed_imports = cache.is_some().then(|| vec![Vec::new(); files.len()]);
@@ -622,78 +473,14 @@ fn link(
             }
             module_extents.record(&key, &placements);
         }
-        for section in file.sections() {
-            let Some(seg) = sections.get(module, section.index()) else {
-                continue;
-            };
-            image[seg.offset..seg.offset + seg.size].copy_from_slice(section.data()?);
-            let mut sites = std::collections::BTreeSet::new();
-            for (offset, rel) in section.relocations() {
-                if !matches!(
-                    rel.flags(),
-                    object::RelocationFlags::Elf {
-                        r_type: object::elf::R_X86_64_PC32 | object::elf::R_X86_64_PLT32
-                    }
-                ) || rel.has_implicit_addend()
-                {
-                    let target = match rel.target() {
-                        object::RelocationTarget::Symbol(id) => file.symbol_by_index(id)?.name()?,
-                        _ => "<non-symbol>",
-                    };
-                    return Err(format!(
-                        "unsupported relocation {:?} in {} at {offset:#x} targeting {target}",
-                        rel.flags(),
-                        section.name()?
-                    )
-                    .into());
-                }
-                if offset
-                    .checked_add(4)
-                    .is_none_or(|end| end > seg.size as u64)
-                {
-                    return Err("relocation outside section".into());
-                }
-                if sites
-                    .range(offset.saturating_sub(3)..=offset + 3)
-                    .next()
-                    .is_some()
-                {
-                    return Err("overlapping relocations".into());
-                }
-                sites.insert(offset);
-                let object::RelocationTarget::Symbol(index) = rel.target() else {
-                    return Err("unsupported relocation target".into());
-                };
-                let symbol = file.symbol_by_index(index)?;
-                let target = if symbol.is_undefined() || needed.contains(symbol.name()?) {
-                    globals.get(symbol.name()?).ok_or("unresolved symbol")?.0
-                } else {
-                    let dst = symbol
-                        .section_index()
-                        .and_then(|i| sections.get(module, i))
-                        .ok_or("unplaced target")?;
-                    if symbol.address() > dst.size as u64 {
-                        return Err("target outside section".into());
-                    }
-                    dst.address + symbol.address()
-                };
-                let at = seg.offset + offset as usize;
-                let place = seg.address + offset;
-                let value = i32::try_from(
-                    i128::from(target) + i128::from(rel.addend()) - i128::from(place),
-                )?;
-                put32(&mut image, at, value as u32);
-                if !audit_required {
-                    let field = u32::from_le_bytes(image[at..at + 4].try_into()?);
-                    if !verify(target, rel.addend(), place, field) {
-                        return Err(std::io::Error::other(
-                            "Proverb rejected the relocation encoding",
-                        )
-                        .into());
-                    }
-                }
-            }
-        }
+        elf::relocate(
+            file,
+            |i| sections.get(module, i).copied(),
+            |name| needed.contains(name),
+            |name| globals.get(name).map(|value| value.0),
+            &mut image,
+            !audit_required,
+        )?;
     }
     profile.mark("relocate_and_copy");
     let previous_image_to_verify = match audit {
@@ -725,11 +512,17 @@ fn link(
         Default::default()
     };
     profile.mark("section_index");
-    let recipe = if cache.is_some()
-        && matches!(audit, Audit::Output)
-        && import_indexes.iter().any(Option::is_some)
-    {
-        overlay::Recipe::record(inputs, &files, &sections)
+    let recipe = if cache.is_some() && matches!(audit, Audit::Output) {
+        if import_indexes.iter().any(Option::is_some) {
+            overlay::Recipe::record(inputs, &files, &sections)
+        } else if names.is_empty() {
+            unindexed_imports.as_ref().and_then(|imports| {
+                growth::record(&files, &sections, &segments, &globals, imports)
+                    .map(overlay::Recipe::extents)
+            })
+        } else {
+            None
+        }
     } else {
         None
     };
@@ -862,26 +655,6 @@ fn run() -> Result<()> {
     } else {
         None
     };
-    let base = previous.as_ref().and_then(|path| fs::read(path).ok());
-    let base_digest = base.as_deref().map(blake3::hash);
-    profile.mark("predecessor");
-    let mut changed = if delta_input {
-        if !content_addressed || check_image.is_some() {
-            return Err("object deltas require content-addressed build inputs".into());
-        }
-        let ids = &expected.as_ref().unwrap()[usize::from(compiler_main)..];
-        let delta = delta::read(base.as_deref(), ids, section_delta);
-        if stats {
-            match &delta {
-                Some(objects) => eprintln!("accepted object delta: {} supplied", objects.len()),
-                None => eprintln!("ignored stale or invalid object delta"),
-            }
-        }
-        delta.unwrap_or_default()
-    } else {
-        Default::default()
-    };
-    profile.mark("delta");
     let load_inputs = |changed: &mut std::collections::BTreeMap<usize, Vec<u8>>| -> Result<_> {
         let mut inputs = Vec::with_capacity(paths.len() + usize::from(compiler_main));
         let mut digests = (cache.is_some() || content_addressed).then(Vec::new);
@@ -910,6 +683,33 @@ fn run() -> Result<()> {
         }
         Ok((inputs, digests))
     };
+    let mut predecessor_profile = Profile(profile.0.map(|_| Instant::now()));
+    let mut base = previous.as_ref().and_then(|path| fs::read(path).ok());
+    predecessor_profile.mark("predecessor_read");
+    let base_digest = base.as_deref().map(blake3::hash);
+    predecessor_profile.mark("predecessor_digest");
+    profile.mark("predecessor");
+    let mut changed = if delta_input {
+        if !content_addressed || check_image.is_some() {
+            return Err("object deltas require content-addressed build inputs".into());
+        }
+        let ids = &expected.as_ref().unwrap()[usize::from(compiler_main)..];
+        let delta = delta::read(
+            base.as_deref().zip(base_digest.as_ref()),
+            ids,
+            section_delta,
+        );
+        if stats {
+            match &delta {
+                Some(objects) => eprintln!("accepted object delta: {} supplied", objects.len()),
+                None => eprintln!("ignored stale or invalid object delta"),
+            }
+        }
+        delta.unwrap_or_default()
+    } else {
+        Default::default()
+    };
+    profile.mark("delta");
     if let Some(path) = check_image {
         if output.is_some() || fallback.is_some() {
             return Err("--check-image takes no output or fallback".into());
@@ -994,13 +794,13 @@ fn run() -> Result<()> {
         && let Some(((cache, ids), (digest, base))) = cache
             .as_ref()
             .zip(ordered)
-            .zip(base_digest.as_ref().zip(base.as_deref()))
+            .zip(base_digest.as_ref().zip(base.as_deref_mut()))
     {
         overlay::State::load(cache.directory(), digest).and_then(|mut state| {
             if ids.len() != state.inputs.len() || !state.certified(cache, digest, &entry) {
                 return None;
             }
-            let (image, count) = if let Some((inputs, _)) = &loaded {
+            let count = if let Some((inputs, _)) = &loaded {
                 state.apply(
                     cache.directory(),
                     base,
@@ -1038,17 +838,18 @@ fn run() -> Result<()> {
                 )?
             };
             state.inputs = ids.to_vec();
-            Some((image, count, state))
+            Some((count, state))
         })
     } else {
         None
     };
     profile.mark("overlay");
     let total = paths.len() + usize::from(compiler_main);
-    let (linked, digests) = if let Some((image, count, state)) = replay {
+    let (linked, digests) = if let Some((count, state)) = replay {
         if stats {
             eprintln!("patched {count} of {total} objects in audited image");
         }
+        let image = base.take().expect("replay has a predecessor image");
         let ids = Some(state.inputs.clone());
         (
             Ok((image, total - count, LinkMetadata::Overlay(state))),

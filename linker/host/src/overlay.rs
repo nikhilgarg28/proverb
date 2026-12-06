@@ -1,6 +1,6 @@
 //! A replay recipe from an independently audited ELF image. Bytes outside the
 //! recipe's source spans include all ELF metadata and every relocation field.
-use super::{Placements, cache::Cache};
+use super::{Placements, cache::Cache, growth};
 use object::{Object, ObjectSection};
 use std::{fs, io::Write, ops::Range, path::Path};
 
@@ -17,7 +17,12 @@ struct Module {
     patches: Vec<Patch>,
 }
 
-pub struct Recipe(Vec<Module>);
+pub struct Recipe(Kind);
+
+enum Kind {
+    Payload(Vec<Module>),
+    Extents(Vec<u8>),
+}
 
 fn fixed_bytes(bytes: &[u8], patches: &[Patch]) -> Option<blake3::Hash> {
     let mut cursor = 0;
@@ -114,24 +119,37 @@ impl Recipe {
                 patches,
             });
         }
-        Some(Self(modules))
+        Some(Self(Kind::Payload(modules)))
+    }
+
+    pub fn extents(bytes: Vec<u8>) -> Self {
+        Self(Kind::Extents(bytes))
     }
 
     pub fn save(&self, dir: &Path) -> std::io::Result<blake3::Hash> {
         let mut index = Vec::new();
-        for module in &self.0 {
-            index.extend_from_slice(module.fixed.as_bytes());
-            for n in [module.size, module.patches.len()] {
-                index.extend_from_slice(&(n as u64).to_le_bytes());
+        match &self.0 {
+            Kind::Extents(bytes) => {
+                index.push(1);
+                index.extend_from_slice(bytes);
             }
-            for patch in &module.patches {
-                for n in [patch.source.start, patch.source.end, patch.destination] {
-                    index.extend_from_slice(&(n as u64).to_le_bytes());
+            Kind::Payload(modules) => {
+                index.push(0);
+                for module in modules {
+                    index.extend_from_slice(module.fixed.as_bytes());
+                    for n in [module.size, module.patches.len()] {
+                        index.extend_from_slice(&(n as u64).to_le_bytes());
+                    }
+                    for patch in &module.patches {
+                        for n in [patch.source.start, patch.source.end, patch.destination] {
+                            index.extend_from_slice(&(n as u64).to_le_bytes());
+                        }
+                    }
                 }
             }
         }
         let hash = blake3::hash(&index);
-        save(dir, &format!("overlay-recipe-v1-{hash}"), &index)?;
+        save(dir, &format!("overlay-recipe-v2-{hash}"), &index)?;
         Ok(hash)
     }
 }
@@ -229,18 +247,23 @@ impl State {
     pub fn apply<'a>(
         &self,
         dir: &Path,
-        base: &[u8],
+        base: &mut [u8],
         input: impl Fn(usize) -> Option<&'a [u8]>,
         ids: &[blake3::Hash],
-    ) -> Option<(Vec<u8>, usize)> {
+    ) -> Option<usize> {
         if ids.len() != self.inputs.len() {
             return None;
         }
-        let index = read(dir, &format!("overlay-recipe-v1-{}", self.recipe))?;
+        let index = read(dir, &format!("overlay-recipe-v2-{}", self.recipe))?;
         if blake3::hash(&index) != self.recipe {
             return None;
         }
-        let mut rows = index.as_slice();
+        let (&kind, mut rows) = index.split_first()?;
+        match kind {
+            0 => (),
+            1 => return growth::apply(rows, base, input, &self.inputs, ids),
+            _ => return None,
+        }
         let mut writes = Vec::new();
         let mut edited = 0;
         for (index, id) in ids.iter().enumerate() {
@@ -280,10 +303,9 @@ impl State {
         if !rows.is_empty() || edited == 0 {
             return None;
         }
-        let mut image = base.to_vec();
         for (destination, source) in writes {
-            image[destination].copy_from_slice(source);
+            base[destination].copy_from_slice(source);
         }
-        Some((image, edited))
+        Some(edited)
     }
 }

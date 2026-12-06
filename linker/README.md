@@ -36,7 +36,7 @@ The x86-64 ELF writer preserves virtual extents by module identity, section spel
 
 The driver can request an ordered list of objects by their BLAKE3 digests. An exact match to an audited executable satisfies that request without opening its backing objects in the linker. The driver still validates cached module blobs before making the request. On a body edit it can stream newly emitted module objects from memory. Each stream names the previous executable by digest. In a changed object, whole sections of at least 32 bytes that match prior image bytes can refer to their base offsets. Other section data, relocations, symbols and object headers travel literally. Each reconstructed object must match the requested content digest. Missing base, damaged frame, or invalid order triggers the ordinary file path. An explicit audit rechecks the candidate against all current inputs. System linking continues to use the normal ELF objects.
 
-An audited ELF generation containing compiler-indexed objects can also retain a recipe that maps mutable input bytes to their output offsets. The recipe leaves headers, section metadata and relocation fields fixed. When an edited object matches its fixed bytes, the linker copies its changed payload into a fresh image from the verified predecessor. The predecessor's audit receipt binds the recipe and exact input digests to that image. Digest-addressed replay opens only edited objects or reads them from the delta stream. Shape changes or unavailable evidence use the full linker. `--audit` rebuilds and checks every object and mapping.
+An audited ELF generation can also retain a recipe bound to its exact input digests and image. For compiler-indexed objects, the linker copies edited payload bytes when headers, section metadata and relocation fields agree. For ordinal-identified objects without canonical stubs, the linker can also handle growth or shrinkage within an existing section slot. It preserves the executable's loader mappings and exported addresses, resolves imports against the recorded bindings, and independently verifies the changed sections and relocation sites. Digest-addressed replay opens only edited objects or reads them from the delta stream. Changes outside those conditions and unavailable evidence use the full linker. `--audit` rebuilds and checks every object and mapping.
 
 The driver stores link generations under `target/proverb-cache/linked-v1` by selected root target and configuration. This preserves state across driver replacements and changes to the dependency graph. The linker still checks its own revision, startup, entry and input objects before restoring an audited image.
 
@@ -57,8 +57,8 @@ Use `--require-wild-parity` to require a clean median at or below Wild's and a t
 Use `--b3sum /path/to/b3sum` to measure digest-addressed cached links on the same inputs. The benchmark checks byte equality with a full audit from the same predecessor before it records timings.
 
 ```sh
-python3 linker/tests/profile.py "$PROVERB_LINK" /path/to/BLAKE3/c --module-copies 256
-python3 linker/tests/profile.py "$PROVERB_LINK" --proverb "$PROVERB" --module-copies 96 --wild-phases --require-wild-parity
+python3 linker/tests/profile.py "$PROVERB_LINK" /path/to/BLAKE3/c --module-copies 1024 --b3sum b3sum --require-wild-parity
+python3 linker/tests/profile.py "$PROVERB_LINK" --proverb "$PROVERB" --module-copies 96 --b3sum b3sum --wild-phases --require-wild-parity
 python3 linker/tests/profile_tests.py "$PROVERB"
 ```
 

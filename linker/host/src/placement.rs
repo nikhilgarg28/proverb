@@ -13,6 +13,18 @@ pub struct Extent {
 }
 pub type Plan = BTreeMap<Key, Extent>;
 
+pub fn request(length: usize, alignment: usize) -> Result<(usize, usize)> {
+    let capacity = if length <= PAGE {
+        // Object inspection admits nonempty sections only.
+        (unsafe { crate::proverb_link_small_class(length as u32) }) as usize
+    } else {
+        length
+            .checked_next_multiple_of(PAGE)
+            .ok_or("section slot overflow")?
+    };
+    Ok((capacity, capacity.min(PAGE).max(alignment)))
+}
+
 fn reserve(free: &mut BTreeMap<usize, usize>, size: usize, alignment: usize) -> Result<Extent> {
     let (lo, hi, start) = free
         .iter()

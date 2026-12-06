@@ -610,3 +610,22 @@ These are medians in milliseconds from 31 interleaved runs with Wild 0.11.0 and 
 | BLAKE3, 1,026 objects | 16.05 | 28.98 | 34.74 | 34.73 | 14.49 |
 
 The addressed Cranelift case qualified in two runs at 2.68 and 2.72 ms. Digest-addressed replay can omit the 96 retained object reads. The ordinary object path still checks the current contents of every file. Starting its bounded readers at 64 hashed inputs reduced that phase from 1.28 ms to 0.65 ms in successive runs. In BLAKE3, the entry's text grows from 87 to 88 bytes within a 128-byte slot and its final relocation moves from offset 42 to 43. The marker grows from six to seven bytes within a 16-byte slot. A path for these edits needs to verify the new sections fit their retained slots, that the old per-segment file bounds and exported addresses still hold, and that each edited relocation encodes its current binding. Only then can it reuse the rest of the audited image.
+
+## Repair sections in the retained layout
+
+Ordinary ELF objects with ordinal identities and no canonical stubs now have an audited recipe for section geometry, exports, and resolved imports. Edited objects go through the same ELF validation as a full link. Replay keeps the size classes, alignment, executable mappings and exported addresses, and resolves each changed object's imports from the certified binding set. It clears each edited slot, relocates the new bytes and runs the independent module auditor against the candidate executable. If any edit fails, the linker restores the predecessor buffer and runs the full link. The benchmark compares the complete candidate bytes against a full audit from the same predecessor before timing.
+
+The native suite exercises a moved relocation, growth and shrinkage, export movement, a new import, growth beyond a slot, and a changed mapping end. The Lean model checks that a replacement's unfilled slot bytes become zero and that writes preserve bytes outside the slot.
+
+The first scaled BLAKE3 repair took 22.84 ms against 33.97 ms for the prior warm path and matched the full audit. Reusing the verified predecessor buffer cut the repair phase from 3.44 ms to about 0.4 ms. An experiment overlapped the predecessor read with the ordinary object reads. That combined phase took 11.82 ms, compared with about 10.24 ms for the sum of the serial phase medians in the paired run. The linker kept the serial order. Delta decoding now uses the digest already calculated for the predecessor buffer.
+
+These medians in milliseconds use 31 interleaved wall-clock samples and 13 separate phase samples against Wild 0.11.0. Both linkers receive the same object bytes and retain the same sections. Proverb's addressed runs use BLAKE3 names for the cached input files, as the driver does.
+
+| Workload | Wild clean | Proverb clean | Clean + cache seed | Prior edit | Proverb edit | 2× target |
+|---|---:|---:|---:|---:|---:|---:|
+| BLAKE3, 1,026 objects, ordinary paths | 27.55 | 16.29 | 38.26 | 35.29 | 19.42 | 13.78 |
+| BLAKE3, digest-addressed | 28.95 | 18.15 | 39.22 | 35.91 | 13.09 | 14.47 |
+| BLAKE3, digest-addressed repeat | 26.80 | 17.44 | 37.48 | 33.54 | 13.02 | 13.40 |
+| Cranelift, 98 objects, digest-addressed | 6.16 | 5.46 | 10.00 | 2.61 | 2.48 | 3.08 |
+
+The final build passed both benchmark gates again. BLAKE3 measured 17.72 ms clean and 13.20 ms edited against Wild's 27.14 ms clean. Cranelift measured 5.43 ms clean and 2.60 ms edited against Wild's 6.63 ms clean. The ordinary BLAKE3 path spent 5.51 ms reading and hashing cached objects whose current contents the caller had not identified. The addressed path opened the two changed objects and reused the audited evidence for the other 1,024. Cache seeding and ordinary-file edit validation remain separate costs.
