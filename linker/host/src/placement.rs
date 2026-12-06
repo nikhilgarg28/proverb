@@ -16,21 +16,27 @@ pub type Plan = BTreeMap<Key, Extent>;
 fn fit(requests: &[(Key, usize, usize)], previous: &Plan) -> Result<Plan> {
     let mut plan = Plan::new();
     for flags in [4, 5, 6] {
-        let mut occupied = BTreeMap::new();
+        let mut occupied = Vec::new();
+        let mut unplaced = Vec::new();
         for &(key, size, alignment) in requests.iter().filter(|r| r.0.0 == flags) {
             if let Some(old) = previous.get(&key)
                 && old.capacity >= size
                 && old.start % alignment == 0
             {
-                occupied.insert(old.start, old.start + old.capacity);
+                occupied.push((old.start, old.start + old.capacity));
                 plan.insert(key, *old);
+            } else {
+                unplaced.push((key, size, alignment));
             }
         }
-        // Build a sorted free list once. Consume aligned space only on new
-        // placements; a fully retained generation does no free-list searching.
+        // An arena with no new or growing extents needs no free list.
+        if unplaced.is_empty() {
+            continue;
+        }
+        occupied.sort_unstable();
         let mut free = BTreeMap::new();
         let mut cursor = 0;
-        for (&start, &end) in &occupied {
+        for (start, end) in occupied {
             if start > cursor {
                 free.insert(cursor, start);
             }
@@ -39,7 +45,7 @@ fn fit(requests: &[(Key, usize, usize)], previous: &Plan) -> Result<Plan> {
         if cursor < ARENA {
             free.insert(cursor, ARENA);
         }
-        for &(key, size, alignment) in requests.iter().filter(|r| r.0.0 == flags) {
+        for (key, size, alignment) in unplaced {
             if plan.contains_key(&key) {
                 continue;
             }

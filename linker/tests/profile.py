@@ -10,6 +10,7 @@ import re
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -20,7 +21,7 @@ def measure(command):
     return (time.perf_counter_ns() - start) / 1e6
 
 
-def profile(args, work):
+def blake3_workload(args, work):
     # Compress the empty BLAKE3 message and write its 32-byte digest to stdout.
     asm = work / "start.s"
     asm.write_text("""
@@ -81,41 +82,119 @@ zeros: .zero 64
             renames = [f"--redefine-sym={name}={name}_{index}" for name in names]
             subprocess.run(["objcopy", *renames, obj, copy], check=True)
             modules.append(copy)
-    competitors = {name: path for name, path in
-                   (("mold", args.mold), ("wild", args.wild), ("ld.lld", shutil.which("ld.lld"))) if path}
     baseline = [start, marker, *modules]
-    cache = work / "seed-state"
-    previous = work / "seed"
-    subprocess.run([args.linker, "--cache-dir", cache, "-o", previous, *baseline], check=True)
-
     # Change two independently linked modules. Both paths still execute the
     # marker and check the published BLAKE3 digest.
     edited_start = work / "edited.o"
     asm.write_text(asm.read_text().replace("call blake3_compress", "nop\n    call blake3_compress"))
     subprocess.run(["as", "-o", edited_start, asm], check=True)
     edited = [edited_start, edited_marker, *modules]
+
+    def validate(image, _edited):
+        digest = subprocess.check_output([image])
+        assert digest.hex() == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+
+    return baseline, edited, validate, {
+        "workload": "BLAKE3 portable compression, empty message",
+        "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+    }
+
+
+def proverb_workload(args, work):
+    scenarios = Path(__file__).resolve().parents[2] / "compiler" / "xtask" / "edit-scenarios"
+    sys.path.insert(0, str(scenarios))
+    from gen import generate, module_text
+
+    modules = args.module_copies
+    functions = 16
+    generate(work, modules, functions)
+    start = work / "start.o"
+    subprocess.run(["as", "-o", start, "-"], check=True, text=True, input="""
+.text
+.global _start
+_start:
+    call main
+    mov %eax, %edi
+    mov $231, %eax
+    syscall
+.section .note.GNU-stack,"",@progbits
+""")
+
+    def compile_objects(expected_status):
+        image = work / "compiled"
+        subprocess.run([args.proverb, "build", "--backend", "cranelift", "--dev-linker", "system",
+                        "-o", image], cwd=work, check=True, stdout=sys.stderr)
+        assert subprocess.run([image]).returncode == expected_status
+        return set(work.glob("target/proverb-cache/native-v1/*/module-objects/*.o"))
+
+    def by_module(paths):
+        identity = work / "module-id"
+        unused_object = work / "copy.o"
+        objects = {}
+        for path in paths:
+            subprocess.run(["objcopy", "--dump-section", f".proverb.module.v1={identity}",
+                            path, unused_object], check=True)
+            key = identity.read_bytes()
+            assert len(key) == 32 and key not in objects
+            objects[key] = path
+        return objects
+
+    before = compile_objects(1)
+    objects = by_module(before)
+    assert len(objects) == modules + 1
+    baseline = [start, *(objects[key] for key in sorted(objects))]
+    for module in (modules - 2, modules - 1):
+        (work / f"src/m{module}.prvb").write_text(module_text(module, functions, seed=9))
+    edited_modules = by_module(compile_objects(7) - before)
+    assert len(edited_modules) == 2 and edited_modules.keys() <= objects.keys()
+    objects.update(edited_modules)
+    edited = [start, *(objects[key] for key in sorted(objects))]
+
+    def validate(image, edited):
+        assert subprocess.run([image]).returncode == (7 if edited else 1)
+
+    return baseline, edited, validate, {
+        "workload": "Proverb modules compiled with Cranelift",
+        "source_modules": modules,
+        "functions_per_module": functions,
+    }
+
+
+def profile(args, work):
+    make_workload = proverb_workload if args.proverb else blake3_workload
+    baseline, edited, validate, workload = make_workload(args, work)
+    competitors = {name: path for name, path in
+                   (("mold", args.mold), ("wild", args.wild), ("ld.lld", shutil.which("ld.lld"))) if path}
+    cache = work / "seed-state"
+    previous = work / "seed"
+    subprocess.run([args.linker, "--cache-dir", cache, "-o", previous, *baseline], check=True)
+    reference_cache = work / "reference-state"
+    reference = work / "reference-seed"
+    if args.reference_linker:
+        subprocess.run([args.reference_linker, "--cache-dir", reference_cache,
+                        "-o", reference, *baseline], check=True)
     native = ("proverb-clean", "proverb-audit", "proverb-seed", "proverb-edit", "proverb-noop")
+    if args.reference_linker:
+        native += ("reference-edit",)
     modes = [*native, *competitors]
 
     def command(mode, directory):
         if mode in competitors:
             return [competitors[mode], "-static", "-pie", "--no-dynamic-linker", "--no-gc-sections",
                     "--strip-all"], edited
-        if mode in ("proverb-edit", "proverb-noop"):
+        if mode in ("proverb-edit", "proverb-noop", "reference-edit"):
             state = directory / "state"
+            reference_run = mode == "reference-edit"
             # Hard-link the immutable seed files. Candidate links publish new
             # files into this private directory, so samples share no edit state.
-            shutil.copytree(cache, state, copy_function=os.link)
-            return [args.linker, "--cache-dir", state, "--previous", previous], (
+            shutil.copytree(reference_cache if reference_run else cache, state, copy_function=os.link)
+            return [args.reference_linker if reference_run else args.linker, "--cache-dir", state,
+                    "--previous", reference if reference_run else previous], (
                 baseline if mode == "proverb-noop" else edited
             )
         if mode == "proverb-seed":
             return [args.linker, "--cache-dir", directory / "state"], edited
         return [args.linker, *(["--audit"] if mode == "proverb-audit" else [])], edited
-
-    def validate(image):
-        digest = subprocess.check_output([image])
-        assert digest.hex() == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
 
     samples = {name: [] for name in modes}
     launch = {name: [] for name in modes}
@@ -128,7 +207,7 @@ zeros: .zero 64
             flags, inputs = command(mode, Path(directory))
             samples[mode].append(measure([*flags, "-o", image, *inputs]))
             begin = time.perf_counter_ns()
-            validate(image)
+            validate(image, mode != "proverb-noop")
             launch[mode].append((time.perf_counter_ns() - begin) / 1e6)
             sizes[mode] = image.stat().st_size
 
@@ -152,11 +231,20 @@ zeros: .zero 64
                 match = re.search(r"reused (\d+) of (\d+) objects", result.stderr)
                 if match:
                     reuse[mode] = {"reused": int(match[1]), "total": int(match[2])}
-                validate(image)
+                validate(image, mode != "proverb-noop")
         phases[mode] = {name: statistics.median(rows) for name, rows in times.items()}
 
-    print(json.dumps({"workload": "BLAKE3 portable compression, empty message",
-          "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+    link_ms = {name: statistics.median(rows) for name, rows in samples.items()}
+    clean_paths = ["proverb-clean", *competitors]
+    fastest = min(clean_paths, key=link_ms.__getitem__)
+    baseline_ms = link_ms[fastest]
+    target_speedup = 2
+    speedup = baseline_ms / link_ms["proverb-edit"]
+    qualification = {"fastest_clean": fastest, "target_speedup": target_speedup,
+                     "target_ms": baseline_ms / target_speedup, "speedup": speedup,
+                     "both_modern_linkers_measured": {"mold", "wild"} <= competitors.keys(),
+                     "meets_target": speedup >= target_speedup}
+    print(json.dumps({**workload,
           "kernel": platform.release(), "cpu_count": len(os.sched_getaffinity(0)),
           "cc": subprocess.check_output(["cc", "--version"], text=True).splitlines()[0],
           "linker_versions": {name: subprocess.check_output([path, "--version"], text=True).splitlines()[0]
@@ -164,26 +252,38 @@ zeros: .zero 64
           "samples": args.samples, "phase_samples": args.phase_samples,
           "input_objects": len(edited), "edited_objects": 2,
           "input_bytes": sum(path.stat().st_size for path in edited),
-          "fresh_link_ms": {k: statistics.median(v) for k, v in samples.items()},
+          "fresh_link_ms": link_ms, "qualification": qualification,
           "exec_to_exit_ms": {k: statistics.median(v) for k, v in launch.items()},
           "executable_bytes": sizes, "phases_ms": phases, "publication": publication,
           "module_reuse": reuse}, indent=2))
+    return qualification["both_modern_linkers_measured"] and qualification["meets_target"]
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("linker")
-    parser.add_argument("blake3_c", help="c directory of the BLAKE3 source distribution")
+    parser.add_argument("blake3_c", nargs="?", help="c directory of the BLAKE3 source distribution")
+    parser.add_argument("--proverb", type=lambda path: Path(path).resolve(),
+                        help="compile a Proverb fixture instead of using BLAKE3")
     parser.add_argument("--samples", type=int, default=31)
     parser.add_argument("--phase-samples", type=int, default=9)
     parser.add_argument("--mold", default=shutil.which("mold"))
     parser.add_argument("--wild", default=shutil.which("wild"))
-    parser.add_argument("--module-copies", type=int, default=1,
-                        help="replicate the compression object with distinct symbol names")
+    parser.add_argument("--reference-linker", help="interleave a prior Proverb linker on edited inputs")
+    parser.add_argument("--require-2x", action="store_true",
+                        help="fail unless both modern linkers were measured and the edit meets the 2x target")
+    parser.add_argument("--module-copies", type=int,
+                        help="number of Proverb modules or copies of the compression object")
     args = parser.parse_args()
-    if args.module_copies < 1:
-        parser.error("--module-copies must be positive")
+    if bool(args.blake3_c) == bool(args.proverb):
+        parser.error("provide either blake3_c or --proverb")
+    if args.module_copies is None:
+        args.module_copies = 96 if args.proverb else 1
+    if args.module_copies < (2 if args.proverb else 1):
+        parser.error("--module-copies must be at least 2 for Proverb or 1 for BLAKE3")
     if args.samples < 1 or args.phase_samples < 0:
         parser.error("--samples must be positive and --phase-samples must be nonnegative")
     with tempfile.TemporaryDirectory() as directory:
-        profile(args, Path(directory))
+        qualified = profile(args, Path(directory))
+    if args.require_2x and not qualified:
+        raise SystemExit("edited link did not qualify for the 2x speedup target")

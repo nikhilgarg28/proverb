@@ -48,10 +48,13 @@ Run `proverb-link gc-generations CACHE_DIR MAX_BYTES [IMAGE ...]` outside the bu
 
 ## Measuring changes
 
-`tests/profile.py` takes the linker executable and the directory containing BLAKE3's portable C implementation. It changes two objects, compares exact-hit, edited and clean links, and validates the official digest after every execution. It finds mold and Wild on `PATH` or accepts explicit `--mold` and `--wild` paths. All clean competitors retain the same input sections. Use `--module-copies` to scale the workload. The phase report separately measures I/O, placement, audit, publication and cache maintenance. `tests/profile_tests.py` runs two actual Proverb test packages through the public CLI and records cold, unchanged and one-test-edit times.
+`tests/profile.py` changes two objects and compares exact-hit, edited and clean links. It uses BLAKE3's portable C implementation or compiles a multi-module Proverb fixture with Cranelift. Every sample runs the executable and checks the digest or exit status. It finds mold and Wild on `PATH` or accepts explicit `--mold` and `--wild` paths. All clean competitors retain the same input sections. Use `--module-copies` to scale either workload and `--reference-linker` to interleave edited links from two Proverb revisions. The phase report separates I/O, placement, audit, publication and cache maintenance. `tests/profile_tests.py` runs two Proverb test packages through the public CLI and records cold, unchanged and one-test-edit times.
+
+The edited-link target is a median at most half the fastest measured clean-link median on the same objects. Use `--require-2x` to enforce that target and require measurements from both mold and Wild. Keep the full independent audit and runtime checks in the comparison.
 
 ```sh
 python3 linker/tests/profile.py "$PROVERB_LINK" /path/to/BLAKE3/c --module-copies 256
+python3 linker/tests/profile.py "$PROVERB_LINK" --proverb "$PROVERB" --module-copies 96
 python3 linker/tests/profile_tests.py "$PROVERB"
 ```
 

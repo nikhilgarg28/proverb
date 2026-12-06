@@ -207,12 +207,12 @@ fn link(
     previous: &Generation,
     profile: &mut Profile,
 ) -> Result<(Vec<u8>, usize, Generation)> {
+    let mut placement_profile = Profile(profile.0.map(|_| Instant::now()));
     let mut reused = 0;
     let files: Vec<_> = inputs
         .iter()
         .map(|bytes| object::File::parse(bytes.as_slice()))
         .collect::<std::result::Result<_, _>>()?;
-    let mut sections = HashMap::<Location, Segment>::new();
     let mut segments = vec![Segment {
         offset: 0,
         address: 0,
@@ -345,6 +345,7 @@ fn link(
         module_ids.push(id);
         import_indexes.push(imports);
     }
+    placement_profile.mark("placement_inventory");
     // One load segment per protection class. Preserve module and object order
     // within each segment; group independent functions on the same pages.
     pending.sort_by_key(|&(flags, _, _, _, _)| flags);
@@ -352,11 +353,12 @@ fn link(
     // module and spelling, so inserting unrelated sections preserves identity.
     let mut occurrences = HashMap::new();
     let mut requests = Vec::with_capacity(pending.len());
+    let section_key = blake3::Hasher::new_derive_key("Proverb ELF placement section v1");
     for &(flags, module, index, alignment, bytes) in &pending {
         let section = files[module].section_by_index(index)?;
         let name = section.name()?;
         let ordinal = occurrences.entry((module, flags, name)).or_insert(0u64);
-        let mut hash = blake3::Hasher::new_derive_key("Proverb ELF placement section v1");
+        let mut hash = section_key.clone();
         hash.update(&module_ids[module]);
         hash.update(&ordinal.to_le_bytes());
         hash.update(name.as_bytes());
@@ -376,7 +378,10 @@ fn link(
             capacity.min(PAGE).max(alignment),
         ));
     }
+    placement_profile.mark("placement_keys");
     let plan = placement::allocate(&requests, &previous.layout)?;
+    placement_profile.mark("placement_allocate");
+    let mut sections = HashMap::<Location, Segment>::with_capacity(pending.len());
     let mut first = 0;
     for class in pending.chunk_by(|a, b| a.0 == b.0) {
         let flags = class[0].0;
@@ -392,9 +397,6 @@ fn link(
                 .checked_add(relative)
                 .ok_or("file offset overflow")?;
             let next = offset.checked_add(bytes.len()).ok_or("section overflow")?;
-            if image.len() < next {
-                image.resize(next, 0);
-            }
             sections.insert(
                 (module, index),
                 Segment {
@@ -406,6 +408,7 @@ fn link(
             );
             end = end.max(next);
         }
+        image.resize(end, 0);
         first += class.len();
         segments.push(Segment {
             offset: file_base,
@@ -414,6 +417,7 @@ fn link(
             flags,
         });
     }
+    placement_profile.mark("placement_image");
     profile.mark("placement");
     let mut globals = HashMap::new();
     for (module, file) in files.iter().enumerate() {

@@ -50,9 +50,11 @@ pub fn verify_pc32(symbol: i128, addend: i128, place: i128,
         (((value >> 24u32) & 255i128) == byte3)
 }
 
-// The current extern ABI accepts u32 parameters. Reconstruct wide operands
-// without relying on signed host arithmetic or an unchecked conversion.
+// The extern ABI passes each 64-bit argument as two unsigned words. The
+// upper words of addresses and small signed addends are usually zero or all ones.
 fn widen_word(word: u32) -> i128 {
+    if word == 0u32 { return 0i128; }
+    if word == 4294967295u32 { return 4294967295i128; }
     let mut wide = 0i128;
     let mut mask = 2147483648u32;
     while mask != 0u32 {
