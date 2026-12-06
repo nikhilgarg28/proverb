@@ -817,3 +817,9 @@ directions. This covers signatures and captures whose range can be proved
 from the current value. A live signed formal with an unknown value still
 needs range evidence at capture. Generic and aggregate snapshots, declared
 model equivalence and comparison dispatch remain open under item 3.
+
+On the built-in Nat, Int and Boolean logical carriers the elaborator uses
+sameness for equivalence and its logical negation for disequality. A
+generic logical parameter or opaque lifetime gets neither operation from
+the representation of its values. User-defined equivalence still needs the
+selected PartialEquiv evidence.

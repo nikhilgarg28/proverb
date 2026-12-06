@@ -1,4 +1,4 @@
-use std::logical::ModelOf;
+use std::logical::{False, ModelOf};
 
 logic fn same<A: Logical + Copy>(a:A,b:A)->Prop { a === b }
 fn keep<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
@@ -13,6 +13,8 @@ fn through<T: Copy>(x:T,again:bool)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
     prove(same<ModelOf<T>>(x,y)) by h;
     y
 }
+logic fn signed_equivalence(a:Int,b:Int,h:@(a == b))->@(a === b) { h }
+logic fn signed_distinct(a:Int,b:Int,h:@(a != b))->@((a === b) ==> False) { h }
 trait ModelIdentity {
     logic fn identity(value:ModelOf<Self>)->ModelOf<Self>;
     logic fn forward(value:ModelOf<Self>)->ModelOf<Self> { Self::identity(value) }

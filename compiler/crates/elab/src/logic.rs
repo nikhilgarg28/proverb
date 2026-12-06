@@ -1235,10 +1235,10 @@ impl<'a> Context<'a> {
                     "<" => Ok(apps(c("Nat.le"), [app(c("Nat.succ"), a), b])),
                     ">" => Ok(apps(c("Nat.le"), [app(c("Nat.succ"), b), a])),
                     ">=" => Ok(apps(c("Nat.le"), [b, a])),
-                    "===" | "==" => {
+                    "===" | "==" | "!=" => {
                         let ty = self.infer(a.clone(), es[0])?;
-                        if op == "=="
-                            && !matches!(&ty, Term::Constant {name,levels} if levels.is_empty() && matches!(name.as_str(), "Nat" | "Bool"))
+                        if op != "==="
+                            && !matches!(&ty, Term::Constant {name,levels} if levels.is_empty() && matches!(name.as_str(), "Nat" | "Int" | "Bool"))
                         {
                             return Err(unsupported(
                                 n,
@@ -1249,7 +1249,12 @@ impl<'a> Context<'a> {
                         let Term::Sort { level } = sort else {
                             return Err(self.mismatch(n));
                         };
-                        Ok(apps(cu("Eq", vec![level]), [ty, a, b]))
+                        let equality = apps(cu("Eq", vec![level]), [ty, a, b]);
+                        Ok(if op == "!=" {
+                            pi(equality, c("False"))
+                        } else {
+                            equality
+                        })
                     }
                     "&&" | "||" => Ok(apps(c(if op == "&&" { "And" } else { "Or" }), [a, b])),
                     "<==>" => {

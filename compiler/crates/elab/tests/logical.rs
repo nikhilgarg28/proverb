@@ -3978,6 +3978,39 @@ fn integer_max_uses_the_primitive_comparison_certificate() {
 }
 
 #[test]
+fn logical_equivalence_is_builtin_only_for_its_scalar_carriers() {
+    for carrier in ["Int", "Nat", "bool"] {
+        let source = format!(
+            "use std::logical::False;
+            logic fn same(a:{carrier},b:{carrier},h:@(a == b))->@(a === b) {{ h }}
+            logic fn distinct(a:{carrier},b:{carrier},h:@(a != b))->@((a === b) ==> False) {{ h }}"
+        );
+        let (core, diagnostics) = elaborate(&source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+        let (_, diagnostics) = elaborate(&source.replace("h:@(a != b)", "h:@(a == b)"));
+        assert!(
+            !diagnostics.is_empty(),
+            "equality used as disequality on {carrier}"
+        );
+    }
+    for op in ["==", "!="] {
+        for source in [
+            format!("logic fn bad<A:Logical + Copy>(x:A,y:A)->Prop {{ x {op} y }}"),
+            format!(
+                "use std::lifetime::Lifetime; logic fn bad(x:Lifetime,y:Lifetime)->Prop {{ x {op} y }}"
+            ),
+        ] {
+            let (_, diagnostics) = elaborate(&source);
+            assert!(
+                diagnostics.contains("declared equivalence"),
+                "{source}: {diagnostics}"
+            );
+        }
+    }
+}
+
+#[test]
 fn primitive_comparison_contracts_preserve_results_and_order() {
     let source = include_str!("primitive-comparison-contracts.prvb");
     let (core, diagnostics) = elaborate(source);
