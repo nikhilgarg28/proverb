@@ -27,6 +27,8 @@ pub fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
         .get(entry)
         .ok_or("missing Mach-O entry symbol")?;
     let prefix = text.resolve_branches()?;
+    text.unwind =
+        super::macho_unwind::encode(&mut text.unwind_rows, (TEXT_OFFSET + prefix).try_into()?)?;
     text.resolve_page_refs(prefix)?;
     let rebases = text.resolve_pointers(prefix)?;
     let image = executable(&text, &rebases, (start + prefix) as u64)?;
@@ -64,6 +66,8 @@ fn veneer(site: usize, target: usize) -> [u32; 3] {
 struct Text {
     code: Vec<u8>,
     definitions: BTreeMap<String, usize>,
+    unwind_rows: Vec<super::macho_unwind::Row>,
+    unwind: Vec<u8>,
     constants: Vec<u8>,
     constant_symbols: BTreeMap<String, usize>,
     data: Vec<u8>,
@@ -145,9 +149,12 @@ impl Text {
         Ok(prefix)
     }
 
-    fn data_start(&self) -> usize {
+    fn unwind_start(&self) -> usize {
         ((TEXT_OFFSET + self.code.len()).next_multiple_of(16) + self.constants.len())
-            .next_multiple_of(PAGE)
+            .next_multiple_of(4)
+    }
+    fn data_start(&self) -> usize {
+        (self.unwind_start() + self.unwind.len()).next_multiple_of(PAGE)
     }
 
     fn target_offset(&self, name: &str, prefix: usize) -> Result<usize> {
@@ -290,11 +297,13 @@ impl Text {
             }
         }
         let mut text = None;
+        let mut unwind = None;
         let mut constant = None;
         let mut data = None;
         for section in file.sections() {
             match (section.segment_name()?, section.name()?) {
                 (Some("__TEXT"), "__text") if text.is_none() => text = Some(section),
+                (Some("__LD"), "__compact_unwind") if unwind.is_none() => unwind = Some(section),
                 (Some("__TEXT"), "__const") if constant.is_none() => constant = Some(section),
                 (Some("__DATA"), "__data") if data.is_none() => data = Some(section),
                 _ => return Err("unsupported or duplicate Mach-O section".into()),
@@ -389,7 +398,18 @@ impl Text {
         }
         self.code.resize(base, 0);
         self.code.extend_from_slice(text.data()?);
+        if let Some(u) = &unwind {
+            self.unwind_rows
+                .extend(super::macho_unwind::read(&file, u, &text, base)?);
+        }
         for symbol in file.symbols() {
+            if !symbol.is_global()
+                && unwind
+                    .as_ref()
+                    .is_some_and(|u| symbol.section_index() == Some(u.index()))
+            {
+                continue;
+            }
             if symbol.is_weak() {
                 return Err("unsupported weak Mach-O symbol".into());
             }
@@ -544,7 +564,7 @@ fn executable(text: &Text, rebases: &[u8], entry: u64) -> Result<Vec<u8>> {
         0,
         text_end as u64,
         rx,
-        1 + u32::from(!constants.is_empty()),
+        1 + u32::from(!constants.is_empty()) + u32::from(!text.unwind.is_empty()),
     );
     enc.section_header(
         &mut commands,
@@ -573,6 +593,26 @@ fn executable(text: &Text, rebases: &[u8], entry: u64) -> Result<Vec<u8>> {
                 size: constants.len() as u64,
                 offset: const_start as u32,
                 align: 4,
+                reloff: 0,
+                nreloc: 0,
+                flags: m::S_REGULAR.into(),
+                reserved1: 0,
+                reserved2: 0,
+                reserved3: 0,
+            },
+        );
+    }
+    if !text.unwind.is_empty() {
+        let offset = text.unwind_start();
+        enc.section_header(
+            &mut commands,
+            &w::SectionHeader {
+                sectname: name(b"__unwind_info"),
+                segname: name(b"__TEXT"),
+                addr: BASE + offset as u64,
+                size: text.unwind.len() as u64,
+                offset: offset as u32,
+                align: 2,
                 reloff: 0,
                 nreloc: 0,
                 flags: m::S_REGULAR.into(),
@@ -653,6 +693,7 @@ fn executable(text: &Text, rebases: &[u8], entry: u64) -> Result<Vec<u8>> {
     identity.update(code);
     identity.update(&(constants.len() as u64).to_le_bytes());
     identity.update(constants);
+    identity.update(&text.unwind);
     identity.update(&text.data);
     identity.update(rebases);
     enc.load_command(
@@ -708,6 +749,8 @@ fn executable(text: &Text, rebases: &[u8], entry: u64) -> Result<Vec<u8>> {
     image.extend_from_slice(code);
     image.resize(const_start, 0);
     image.extend_from_slice(constants);
+    image.resize(text.unwind_start(), 0);
+    image.extend_from_slice(&text.unwind);
     image.resize(text_end, 0);
     image.extend_from_slice(&text.data);
     image.resize(data_end, 0);

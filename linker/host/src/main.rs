@@ -4,6 +4,7 @@ mod cache;
 mod delta;
 mod macho_image;
 mod macho_pages;
+mod macho_unwind;
 mod pe_image;
 mod placement;
 mod publish;
