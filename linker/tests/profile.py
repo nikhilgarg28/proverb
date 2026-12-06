@@ -58,11 +58,28 @@ zeros: .zero 64
     choices = {"proverb-link": [args.linker], **{
         name: [name, "-static"] for name in ("ld", "ld.lld", "mold") if shutil.which(name)
     }}
+    if "ld.lld" not in choices and shutil.which("rustc"):
+        sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
+        host = next(line.removeprefix("host: ") for line in
+                    subprocess.check_output(["rustc", "-vV"], text=True).splitlines()
+                    if line.startswith("host: "))
+        lld = sysroot / "lib" / "rustlib" / host / "bin" / "rust-lld"
+        if lld.is_file():
+            choices["rust-lld"] = [str(lld), "-flavor", "gnu", "-static"]
     # Seed the warm object's incremental receipts before timing.
     cache = work / "linked-modules"
     previous = work / "seed"
     subprocess.run([args.linker, "--cache-dir", cache, "-o", previous, start, obj], check=True)
     choices["proverb-link-warm"] = [args.linker, "--cache-dir", cache, "--previous", previous]
+    # Change the entry instruction stream while the real compression object
+    # stays identical. All samples start from the same immutable generation.
+    edited_start = work / "edited.o"
+    asm.write_text(asm.read_text().replace("call blake3_compress", "nop\n    call blake3_compress"))
+    subprocess.run(["as", "-o", edited_start, asm], check=True)
+    choices["proverb-link-edit"] = choices["proverb-link-warm"]
+    choices["proverb-link-seed"] = [args.linker]
+    # Each edit sample gets a fresh receipt directory cloned from the seed
+    # outside the timed window, so a previous sample cannot warm the edited entry.
     samples = {name: [] for name in choices}
     launch = {name: [] for name in choices}
     sizes = {}
@@ -70,7 +87,15 @@ zeros: .zero 64
     random.Random(42).shuffle(order)
     for i, name in enumerate(order):
         image = work / f"generation-{i}"
-        samples[name].append(measure([*choices[name], "-o", image, start, obj]))
+        entry = start if name == "proverb-link-warm" else edited_start
+        command = choices[name]
+        if name == "proverb-link-edit":
+            seed_copy = work / f"cache-{i}"
+            shutil.copytree(cache, seed_copy)
+            command = [args.linker, "--cache-dir", seed_copy, "--previous", previous]
+        elif name == "proverb-link-seed":
+            command = [args.linker, "--cache-dir", work / f"empty-cache-{i}"]
+        samples[name].append(measure([*command, "-o", image, entry, obj]))
         begin = time.perf_counter_ns()
         digest = subprocess.check_output([image])
         launch[name].append((time.perf_counter_ns() - begin) / 1e6)
