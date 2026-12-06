@@ -41,6 +41,7 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut areas: [Vec<u8>; 5] = Default::default();
     let mut has_pointers = false;
+    let mut bss = Vec::new();
     let mut placed = HashMap::new();
     for (module, file) in files.iter().enumerate() {
         if file.architecture() != object::Architecture::X86_64
@@ -70,7 +71,7 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
                 ".rdata" => 1,
                 ".pdata" => 2,
                 ".xdata" => 3,
-                ".data" => 4,
+                ".data" | ".bss" => 4,
                 _ => return Err(format!("unsupported COFF section {name}").into()),
             };
             let object::SectionFlags::Coff { characteristics } = section.flags() else {
@@ -79,6 +80,10 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
             let flags = characteristics.0 & !pe::IMAGE_SCN_ALIGN_MASK;
             let expected = if class == 0 {
                 pe::IMAGE_SCN_CNT_CODE | pe::IMAGE_SCN_MEM_READ | pe::IMAGE_SCN_MEM_EXECUTE
+            } else if name == ".bss" {
+                pe::IMAGE_SCN_CNT_UNINITIALIZED_DATA
+                    | pe::IMAGE_SCN_MEM_READ
+                    | pe::IMAGE_SCN_MEM_WRITE
             } else if class == 4 {
                 pe::IMAGE_SCN_CNT_INITIALIZED_DATA
                     | pe::IMAGE_SCN_MEM_READ
@@ -92,6 +97,23 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
             let align = usize::try_from(section.align())?;
             if !align.is_power_of_two() || align > 4096 {
                 return Err("unsupported COFF section alignment".into());
+            }
+            if name == ".bss" {
+                if !relocations.is_empty()
+                    || section
+                        .coff_section()
+                        .pointer_to_raw_data
+                        .get(object::LittleEndian)
+                        != 0
+                {
+                    return Err("COFF zero-fill contribution contains bytes or relocations".into());
+                }
+                bss.push((
+                    (module, section.index()),
+                    align,
+                    usize::try_from(section.size())?,
+                ));
+                continue;
             }
             if class == 2 && (section.size() % 12 != 0 || align > 4) {
                 return Err("expected a packed AMD64 runtime function table".into());
@@ -121,12 +143,32 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
     if areas[0].is_empty() {
         return Err("PE entry requires code".into());
     }
+    // The loader supplies zeroes after the initialized prefix. Assign offsets
+    // once all initialized input contributions have been laid out.
+    let mut data_size = areas[4].len();
+    for (key, align, len) in bss {
+        let offset = data_size.next_multiple_of(align);
+        data_size = offset
+            .checked_add(len)
+            .filter(|n| *n <= 256 << 20)
+            .ok_or("unsupported COFF zero-fill extent")?;
+        placed.insert(
+            key,
+            Contribution {
+                class: 4,
+                offset,
+                len,
+            },
+        );
+    }
     let mut image = Vec::new();
     let mut writer = Writer::new(true, 4096, 512, &mut image);
     writer.reserve_dos_header_and_stub();
     writer.reserve_nt_headers(16);
     writer.reserve_section_headers(
-        areas.iter().filter(|a| !a.is_empty()).count() as u16 + u16::from(has_pointers),
+        areas[..4].iter().filter(|a| !a.is_empty()).count() as u16
+            + u16::from(data_size != 0)
+            + u16::from(has_pointers),
     );
     let text = writer.reserve_text_section(areas[0].len() as u32);
     let rodata = if areas[1].is_empty() {
@@ -147,8 +189,8 @@ fn link(inputs: &[Vec<u8>], entry: &str) -> Result<Vec<u8>> {
     if !areas[3].is_empty() {
         ranges[3] = writer.reserve_xdata_section(areas[3].len() as u32);
     }
-    if !areas[4].is_empty() {
-        ranges[4] = writer.reserve_data_section(areas[4].len() as u32, areas[4].len() as u32);
+    if data_size != 0 {
+        ranges[4] = writer.reserve_data_section(data_size as u32, areas[4].len() as u32);
     }
     let mut fixups = BTreeSet::new();
     let address = |c: Contribution, offset: u64| -> Result<u32> {

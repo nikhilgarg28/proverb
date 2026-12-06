@@ -21,8 +21,8 @@ def sections(image):
     result = {}
     for i in range(count):
         name, length, rva, raw, pos = struct.unpack_from("<8sIIII", data, header + 24 + optional + 40*i)
-        assert length <= raw and pos + raw <= len(data)
-        result[name.rstrip(b"\0")] = (rva, data[pos:pos + length])
+        assert pos + raw <= len(data)
+        result[name.rstrip(b"\0")] = (rva, data[pos:pos + min(raw, length)].ljust(length, b"\0"))
     return entry, result
 
 
@@ -64,6 +64,16 @@ def check(linker, root, output):
         struct.pack_into("<i", raw, data_at + site, -15 + bias)
         answer.write_bytes(raw)
         compare()
+    zero = assemble("zero", ".bss\n.balign 32\n.globl zeros\nzeros: .space 65536\n")
+    read_zero = assemble("read-zero", ".text\n.globl entry\nentry: mov zeros@PLT(%rip),%eax\nret\n")
+    target_data = assemble("init", ".data\n.long 17\n")
+    for objects in ([read_zero, zero], [read_zero, zero, target_data]):
+        run(*args, *objects)
+        run(lld, "-flavor", "link", "/entry:entry", "/subsystem:console", "/nodefaultlib",
+            "/fixed", f"/out:{reference}", *objects)
+        assert sections(image) == sections(reference)
+        assert len(image.read_bytes()) < 4096
+    compare()
     good = image.read_bytes()
     for mutation in ("unsupported", "truncated", "unresolved"):
         bad = bytearray(raw)
@@ -91,6 +101,7 @@ first_end:
 second: sub $136,%rsp
 mov slot@PLT(%rip),%rax
 mov (%rax),%eax
+add zero_tail@PLT(%rip),%eax
 add $136,%rsp
 ret
 second_end:
@@ -114,7 +125,7 @@ slot: .quad datum
 .quad datum
 .long 42
 """)
-    target = assemble("target", ".data\n.globl datum\ndatum: .long 42\n")
+    target = assemble("target", ".data\n.globl datum\ndatum: .long 42\n.bss\n.balign 8\n.space 65528\n.globl zero_tail\nzero_tail: .space 8\n")
     raw = bytearray(table.read_bytes())
     section_count, = struct.unpack_from("<H", raw, 2)
     pdata = next(20+40*i for i in range(section_count) if raw[20+40*i:26+40*i] == b".pdata")

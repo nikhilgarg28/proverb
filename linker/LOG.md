@@ -268,3 +268,7 @@ The macOS 15 CI replay measured 1.98 ms cold, 0.62 ms unchanged and 1.27 ms for 
 ## Large Windows stack frames
 
 The COFF reader accepts both AMD64 ALLOC_LARGE encodings. The verifier consumes the immediate operand slots separately from prolog instructions and rejects missing, zero and misaligned sizes. Differential tests compare the complete unwind record against lld-link for both encodings. The executable sent to native Windows CI has a 40-byte caller and a 136-byte callee. The runtime test checks the recovered stack and return address from each frame. Frame-pointer records and exception handlers remain outside this subset.
+
+## Zero-filled Windows globals
+
+The linker assigns uninitialized COFF contributions aligned addresses after the last initialized writable byte. It reserves that virtual extent in the PE data section while writing just its initialized prefix. This works when every writable contribution is uninitialized and when a later object adds initialized data. Both cases agree with lld-link on entry, code, data RVAs and loaded section contents. Each 64 KiB zero-fill fixture occupies under 4 KiB on disk. The native execution fixture also reads the last zero-filled word and occupies 7,680 bytes including its unwind and relocation directories.
