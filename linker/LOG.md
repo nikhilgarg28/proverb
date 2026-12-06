@@ -382,3 +382,9 @@ Cranelift objects and function stencils share a native stage namespace. It cover
 The revision probe checks that editing one backend source invalidates the native stage while preserving the frontend snapshot, parser and checker revisions. Editing elaboration or the embedded integer template does the reverse for the two affected cache namespaces. The CLI fixture verifies an object hit with a replacement driver. Per-item source caches and other backends still use broader cache keys.
 
 Seven runs each of the repository's linker and code-organization test packages measured cold, unchanged, edited and focused test runs. Median wall times were 121.19, 34.59, 85.30 and 29.95 ms for the linker package and 81.64, 15.42, 49.50 and 14.75 ms for code organization. Both packages restored their hosted runner for every unchanged and focused sample. Every cold and edited sample used the system fallback because the native launcher has no runtime implementation for the backend's imported `abort`. These measurements leave hosted test qualification open.
+
+## Per-item source artifacts across driver replacements
+
+Module signatures, typed bodies, lowered bodies and source proof archives now share the frontend revision. The driver replacement test edits one of two functions after swapping the executable and checks that the unchanged function still reuses both its type and lowering artifacts. Archive locks live with their stage so that two compilers using the same snapshot format merge changes safely. The storage benchmark captures traces from the new namespace.
+
+The 49-case warm-versus-clean oracle passed again. In the five-sample Linux storage replay, the 1,093-entry body edit hit 1,091 entries. Packed storage took 1.40 ms cold, 0.97 ms unchanged and 0.85 ms for the body edit. LMDB took 3.88, 0.52 and 1.21 ms respectively. These are storage operations, with end-to-end timings reported separately above.

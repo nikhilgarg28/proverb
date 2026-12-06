@@ -340,7 +340,7 @@ impl TargetCache {
         if stage == "native-functions" {
             &self.native_directory
         } else {
-            &self.directory
+            &self.frontend_directory
         }
     }
 
@@ -377,7 +377,7 @@ impl TargetCache {
 
     pub fn publish_source_artifacts(&self) {
         let groups = std::mem::take(&mut *self.source.lock().unwrap());
-        for directory in [&self.directory, &self.native_directory] {
+        for directory in [&self.frontend_directory, &self.native_directory] {
             self.publish_archives(directory, &groups);
         }
     }

@@ -1855,7 +1855,8 @@ fn stage_artifacts_survive_replacement_of_the_driver() {
     let w = Workspace::new();
     w.write("Proverb.toml", "[package]\nname = \"syntax_identity\"\n");
     fs::create_dir(w.0.join("src")).unwrap();
-    w.write("src/lib.prvb", "pub fn f() -> u32 { 7u32 }");
+    let source = |n| format!("pub fn f() -> u32 {{ {n}u32 }}\npub fn g() -> u32 {{ 8u32 }}");
+    w.write("src/lib.prvb", source(7));
     let mut args = vec!["build", "--lib", "--emit", "obj", "--timings"];
     let native = backends().contains(&"cranelift");
     if native {
@@ -1864,22 +1865,34 @@ fn stage_artifacts_survive_replacement_of_the_driver() {
     assert_reuse(&success(w.run(&args)), "parse-files", 0, 1);
     let other = w.0.join("other-proverb");
     fs::copy(env!("CARGO_BIN_EXE_proverb"), &other).unwrap();
-    let second = success(
-        Command::new(other)
-            .args(&args)
-            .current_dir(&w.0)
-            .output()
-            .unwrap(),
-    );
+    let replaced = || {
+        success(
+            Command::new(&other)
+                .args(&args)
+                .current_dir(&w.0)
+                .output()
+                .unwrap(),
+        )
+    };
+    let second = replaced();
     assert_reuse(&second, "parse-files", 1, 0);
     if option_env!("PROVERB_FRONTEND_REVISION").is_some() {
         assert_reuse(&second, "frontend", 1, 0);
     }
     if proverb_core::check_memo::CACHE_REVISION.is_some() {
-        assert_reuse(&second, "core-check", 1, 0);
+        assert_reuse(&second, "core-check", 2, 0);
     }
     if native && option_env!("PROVERB_NATIVE_REVISION").is_some() {
         assert_reuse(&second, "native-object", 1, 0);
+    }
+    if option_env!("PROVERB_FRONTEND_REVISION").is_some() {
+        w.write("src/lib.prvb", source(9));
+        let edited = replaced();
+        assert_reuse(&edited, "frontend", 0, 1);
+        assert_reuse(&edited, "lowered-body", 1, 1);
+        let (hits, misses) = reuse_counts(&edited, "typed-body");
+        assert!(hits > 0, "{}", text(&edited));
+        assert_eq!(misses, 1, "{}", text(&edited));
     }
 }
 

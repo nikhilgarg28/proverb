@@ -32,7 +32,7 @@ def capture(compiler, traces):
             changed_encodings = {}
             with (traces / phase).open("wb") as out:
                 for stage in ("typed-body", "lowered-body", "module-signatures"):
-                    for path in sorted((root / "target/proverb-cache/v1").glob(f"*/{stage}/[0-9]*")):
+                    for path in sorted((root / "target/proverb-cache/frontend-v1").glob(f"*/{stage}/[0-9]*")):
                         payload = path.read_bytes()[:-32]  # archive-wide checksum trailer
                         pos = 0
                         newest = {}

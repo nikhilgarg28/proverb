@@ -23,6 +23,7 @@ This is the shared implementation order for [RFC 0012](https://github.com/nikhil
 - [x] Version local core-check receipts independently of the driver executable. Verify that parser changes preserve the checker revision, core and target changes invalidate it, and a replaced driver can reuse checked bodies.
 - [x] Version whole frontend snapshots and test-discovery records by their implementation and embedded standard library. Verify frontend reuse after replacing the driver and isolate backend-only edits.
 - [x] Version Cranelift objects and function stencils by native implementation inputs. Verify native object reuse after replacing the driver and test independent frontend and backend invalidation.
+- [x] Use the frontend revision for module signature, typed body, lowered body and source proof archives. Verify that a function edit after replacing the driver reuses the other body and that the archived storage trace still replays.
 - [ ] W11a: version each stage by its implementing crates, schema, toolchain and dependencies. Change one implementing crate and verify only that stage and affected consumers miss.
 - [x] Retain whole-frontend outputs across input revisions in a local hash-addressed blob store. Verify A → B → A → B frontend hits and recovery from a damaged blob.
 - [x] Retain parsed source across edits, version test discovery by its existing input key, and reuse a previously built filtered executable after switching test selections. Exercise undo, focused tests and suite reuse through the CLI.
