@@ -57,3 +57,24 @@ fn unbounded_wire_values_roundtrip_without_float_conversion() {
     assert!(!search::answer(&[], &app("eq", t, Term::Nat(1))).0);
     assert!(serde_json::from_str::<Term>(r#"{"BigNat":"-1"}"#).is_err());
 }
+#[test]
+fn linear_reasons_with_values_past_u64() {
+    let x = Term::Var("x".into());
+    let past = |n: &str| Term::BigNat(n.parse().unwrap());
+    let fact = app(
+        "lt",
+        x.clone(),
+        past("340282366920938463463374607431768211473"),
+    );
+    let proved = app(
+        "le",
+        x.clone(),
+        past("340282366920938463463374607431768211472"),
+    );
+    let not_proved = app("le", x, past("340282366920938463463374607431768211471"));
+    assert_eq!(
+        search::answer(std::slice::from_ref(&fact), &proved),
+        (true, true)
+    );
+    assert!(!search::answer(&[fact], &not_proved).0);
+}

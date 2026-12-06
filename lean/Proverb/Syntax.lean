@@ -241,14 +241,11 @@ solution in the integers. Sums, a product with a literal, and the
 comparisons `lt`, `le`, `eq`, `ne` under `not` are read as linear
 arithmetic; every other subterm is an atom, and the same term is the same
 atom. The procedure only ever answers "proved" when there is no solution,
-and it gives up, answering "not proved", past fixed limits. The compiler's
-`search::linear` is this procedure step for step and gives the same answer
-on every input. -/
+and it gives up, answering "not proved", past fixed limits on the number of
+inequalities and of case distinctions; numbers have no limit on their size.
+The compiler's `search::linear` is this procedure step for step and gives
+the same answer on every input. -/
 namespace Lin
-
-/-- No constant or coefficient may be larger than this in size. A problem
-in which one would be is not proved. -/
-def bound : Nat := 4611686018427387904  -- 2^62
 
 /-- The most inequalities a system may have, before and after an atom is
 eliminated. -/
@@ -288,9 +285,6 @@ def coeff (f : Form) (i : Nat) : Int := (f.ts.lookup i).getD 0
 
 def without (f : Form) (i : Nat) : Form := ⟨f.c, f.ts.filter (·.1 != i)⟩
 
-def within (f : Form) : Bool :=
-  f.c.natAbs ≤ bound && f.ts.all (fun (_, a) => a.natAbs ≤ bound)
-
 /-- The greatest common divisor of the coefficients; 0 if there are none. -/
 def gcd (f : Form) : Nat := f.ts.foldl (fun g (_, a) => Nat.gcd g a.natAbs) 0
 
@@ -324,37 +318,30 @@ def Ctx.atom (cx : Ctx) (t : Term) : Nat × Ctx × Bool :=
   | some i => (i, cx, false)
   | none => (cx.atoms.length, { cx with atoms := cx.atoms ++ [t] }, true)
 
-def checked (f : Form) (cx : Ctx) : Option (Form × Ctx) :=
-  if f.within then some (f, cx) else none
-
 /-- The linear form of a term. A literal is a constant; a sum is a sum; a
 product is linear if a side is a constant. A difference `a - b` is an atom
 of its own, since on the naturals it is `a - b` only where `b <= a`; that
 is recorded and used as a case distinction. Anything else is an atom. -/
-def lin : Term → Ctx → Option (Form × Ctx)
-  | .nat n, cx => checked (.const n) cx
+def lin : Term → Ctx → Form × Ctx
+  | .nat n, cx => (.const n, cx)
   | .app (.app (.const op) a) b, cx =>
       let whole := Term.app (.app (.const op) a) b
       if op == "add" || op == "mul" || op == "sub" then
-        match lin a cx with
-        | none => none
-        | some (fa, cx1) =>
-        match lin b cx1 with
-        | none => none
-        | some (fb, cx2) =>
-        if op == "add" then checked (fa.add fb) cx2
-        else if op == "mul" && fa.ts.isEmpty then checked (fb.scale fa.c) cx2
-        else if op == "mul" && fb.ts.isEmpty then checked (fa.scale fb.c) cx2
+        let (fa, cx1) := lin a cx
+        let (fb, cx2) := lin b cx1
+        if op == "add" then (fa.add fb, cx2)
+        else if op == "mul" && fa.ts.isEmpty then (fb.scale fa.c, cx2)
+        else if op == "mul" && fb.ts.isEmpty then (fa.scale fb.c, cx2)
         else
           let (i, cx3, new) := cx2.atom whole
-          some (.atom i,
+          (.atom i,
             if new && op == "sub" then { cx3 with subs := cx3.subs ++ [(i, fa, fb)] } else cx3)
       else
         let (i, cx1, _) := cx.atom whole
-        some (.atom i, cx1)
+        (.atom i, cx1)
   | t, cx =>
       let (i, cx1, _) := cx.atom t
-      some (.atom i, cx1)
+      (.atom i, cx1)
 
 /-- What is assumed: forms equal to zero, forms at most zero, forms other
 than zero, and propositions that are not arithmetic with whether each is
@@ -368,34 +355,29 @@ structure Prob where
   deriving Inhabited
 
 /-- Assume a proposition, or with `pos` false, its negation. -/
-def assume (pos : Bool) : Term → Prob → Option Prob
-  | .bool b, p => some (if b == pos then p else { p with les := p.les ++ [.const 1] })
+def assume (pos : Bool) : Term → Prob → Prob
+  | .bool b, p => if b == pos then p else { p with les := p.les ++ [.const 1] }
   | .app (.const "not") x, p => assume (!pos) x p
   | .app (.app (.const op) a) b, p =>
       let whole := Term.app (.app (.const op) a) b
       if op == "lt" || op == "le" || op == "eq" || op == "ne" then
-        match lin a p.cx with
-        | none => none
-        | some (fa, cx1) =>
-        match lin b cx1 with
-        | none => none
-        | some (fb, cx2) =>
+        let (fa, cx1) := lin a p.cx
+        let (fb, cx2) := lin b cx1
         let p := { p with cx := cx2 }
         let d := fa.sub fb
         let one := Form.const 1
-        let le (f : Form) := if f.within then some { p with les := p.les ++ [f] } else none
-        if !d.within then none
-        else if op == "lt" then (if pos then le (d.add one) else le (d.scale (-1)))
+        let le (f : Form) := { p with les := p.les ++ [f] }
+        if op == "lt" then (if pos then le (d.add one) else le (d.scale (-1)))
         else if op == "le" then (if pos then le d else le (one.sub d))
-        else if (op == "eq") == pos then some { p with eqs := p.eqs ++ [d] }
-        else some { p with nes := p.nes ++ [d] }
-      else some { p with props := p.props ++ [(whole, pos)] }
-  | t, p => some { p with props := p.props ++ [(t, pos)] }
+        else if (op == "eq") == pos then { p with eqs := p.eqs ++ [d] }
+        else { p with nes := p.nes ++ [d] }
+      else { p with props := p.props ++ [(whole, pos)] }
+  | t, p => { p with props := p.props ++ [(t, pos)] }
 
 /-- Remove the equalities. One with a coefficient of 1 or -1 is solved for
 the first such atom and substituted everywhere; any other becomes two
-inequalities. `error true`: there is no solution. `error false`: a number
-went past the bound. -/
+inequalities. `error true`: there is no solution. `error false`: out of
+fuel, which a call with one unit of fuel per equality never is. -/
 def elimEqs : Nat → List Form → List Form → Except Bool (List Form)
   | _, [], les => .ok les
   | 0, _, _ => .error false
@@ -407,10 +389,7 @@ def elimEqs : Nat → List Form → List Form → Except Bool (List Form)
       match e.ts.find? (fun (_, a) => a == 1 || a == -1) with
       | some (i, a) =>
           let sol := (e.without i).scale (-a)
-          let eqs' := eqs.map (Form.subst i sol)
-          let les' := les.map (Form.subst i sol)
-          if eqs'.all Form.within && les'.all Form.within then elimEqs fuel eqs' les'
-          else .error false
+          elimEqs fuel (eqs.map (Form.subst i sol)) (les.map (Form.subst i sol))
       | none => elimEqs fuel eqs (les ++ [e, e.scale (-1)])
 
 def dedup (fs : List Form) : List Form :=
@@ -436,7 +415,6 @@ def fm (natoms : Nat) : Nat → List Form → Bool
   | fuel + 1, les =>
       if les.length > maxRows then false else
       let les := dedup (les.map Form.tighten)
-      if !les.all Form.within then false else
       if les.any (fun f => f.ts.isEmpty && f.c > 0) then true else
       let les := les.filter (fun f => !f.ts.isEmpty)
       match choose natoms les with
@@ -471,8 +449,6 @@ def subSplit : Nat × Form × Form → Side × Side
       (([((Form.atom i).sub fa).add fb], [fb.sub fa]),
        ([], [(fa.sub fb).add (.const 1), Form.atom i]))
 
-def Side.within (s : Side) : Bool := s.1.all Form.within && s.2.all Form.within
-
 /-- Use the case distinctions: where one side of a distinction has no
 solution, the other holds and is assumed. This is repeated until there is
 no solution at all or nothing more is learnt. -/
@@ -493,14 +469,11 @@ def cases (natoms : Nat) : Nat → List Form → List Form → List (Side × Sid
 /-- Whether `q` follows from `known` by linear arithmetic. Both are taken
 as given: the caller has rewritten and evaluated them. -/
 def linear (known : List Term) (q : Term) : Bool :=
-  match (known.foldlM (fun p f => assume true f p) ({} : Prob)).bind (assume false q) with
-  | none => false
-  | some p =>
-      p.props.any (fun (t, b) => p.props.contains (t, !b)) ||
-      (let splits := ((p.nes.reverse.map neSplit) ++ (p.cx.subs.reverse.map subSplit)).take maxSplits
-       let n := p.cx.atoms.length
-       splits.all (fun (a, b) => a.within && b.within) &&
-       (unsat n p.eqs p.les || cases n splits.length p.eqs p.les splits))
+  let p := assume false q (known.foldl (fun p f => assume true f p) ({} : Prob))
+  p.props.any (fun (t, b) => p.props.contains (t, !b)) ||
+  (let splits := ((p.nes.reverse.map neSplit) ++ (p.cx.subs.reverse.map subSplit)).take maxSplits
+   let n := p.cx.atoms.length
+   unsat n p.eqs p.les || cases n splits.length p.eqs p.les splits)
 
 end Lin
 

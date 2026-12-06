@@ -359,8 +359,8 @@ def fuzzLine (seed : Nat) : String :=
     ("outcome", jstr (outcome (runMain p))), ("program", program p)]
 
 /-! Random questions for the proof search: some facts and a goal, built from
-a few variables, literals small and at the bound of `linear`, sums,
-differences, products, and one function the search knows nothing of. -/
+a few variables, small and large literals, sums, differences, products, and
+one function the search knows nothing of. -/
 
 def rnd (s n : Nat) : Nat × Nat :=
   let s := (s * 1103515245 + 12345) % 2147483648
@@ -368,17 +368,20 @@ def rnd (s n : Nat) : Nat × Nat :=
 
 def searchVars : List Term := ["a", "b", "c", "d"].map Term.var
 
-/-- With `big`, sometimes a literal at the bound of `linear` or past it. -/
+/-- With `big`, sometimes a large literal: about the largest `u64`, about the
+largest `i128`, where the compiler's arithmetic changes representation, or
+past the largest `u128`. -/
 def genLit (s : Nat) (big : Bool) : Term × Nat :=
   let (k, s) := rnd s 40
-  if big && k == 0 then (.nat 4611686018427387904, s)        -- the bound
-  else if big && k == 1 then (.nat 4611686018427387905, s)   -- past it
+  if big && k == 0 then (.nat (2^64 - 1), s)
+  else if big && k == 1 then (.nat (2^127 - 1), s)
+  else if big && k == 4 then (.nat (2^127), s)
   else if big && k == 2 then (.nat (2^128 + 17), s)
   else if k == 2 then (.nat 2147483648, s)
   else let (n, s) := rnd s 5; (.nat n, s)
 
 /-- Products and rewritten equalities include large literals, exercising
-unbounded evaluation as well as the independent limits of `linear`. -/
+unbounded evaluation and numbers of any size in `linear`. -/
 partial def genArith (s depth : Nat) (big : Bool) : Term × Nat :=
   let (k, s) := rnd s (if depth == 0 then 4 else 12)
   if k < 3 then let (i, s) := rnd s 4; (searchVars.getD i (.nat 0), s)
