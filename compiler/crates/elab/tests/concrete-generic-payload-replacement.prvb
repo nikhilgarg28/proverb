@@ -1,0 +1,21 @@
+struct Sample<T> { value: T }
+struct Record { value: Sample<Sample<u32>> }
+enum Event { Ready(Record), Empty }
+
+fn set(event: &mut Event) {
+    match &mut event {
+        Event::Ready(record) => {
+            record.value = Sample { value: Sample { value: 42 } };
+        },
+        Event::Empty => {},
+    };
+}
+
+fn main() -> u32 {
+    let mut event = Event::Ready(Record { value: Sample { value: Sample { value: 7 } } });
+    set(&mut event);
+    match &event {
+        Event::Ready(record) => record.value.value.value,
+        Event::Empty => 0,
+    }
+}

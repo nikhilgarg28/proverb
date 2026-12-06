@@ -1719,3 +1719,9 @@ model tests reject proofs that infer a fixed result or reuse the mutable
 argument's entry value. Closure captures remain open. The named-pointer
 source work exposed the assertion example tracked in
 [function-pointer-result-assertion.md](function-pointer-result-assertion.md).
+
+Elaboration checks concrete type arguments before deciding whether an
+aggregate field can be replaced without cleanup. A borrowed enum payload
+can replace a field of type `Sample<Sample<u32>>`. Abstract parameters,
+explicit linearity and custom `Drop` still prevent this no-cleanup path.
+The existing Rust and Lean Core checkers validate the emitted operations.
