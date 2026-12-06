@@ -161,6 +161,47 @@ _start:
     assert subprocess.run([image]).returncode == 42
 
 
+def compiler_executable_abort(compiler, linker, work):
+    import resource
+    import signal
+
+    root = work / "executable-abort"
+    (root / "src").mkdir(parents=True)
+    manifest = root / "Proverb.toml"
+    manifest.write_text('[package]\nname = "fatal"\n')
+    main = root / "src/main.prvb"
+    image = root / "image"
+    times = root / "timings.json"
+
+    def inherited_abort_mask():
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        signal.signal(signal.SIGABRT, signal.SIG_IGN)
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGABRT})
+
+    def fatal_result():
+        result = subprocess.run([image], capture_output=True, preexec_fn=inherited_abort_mask)
+        assert result.returncode == -signal.SIGABRT, result
+        return result.stderr
+
+    for body in ("abort!()", "assert(false)"):
+        main.write_text(f"fn main() {{ {body}; }}")
+        for selection, policy, tool, chosen in (
+            (["--manifest-path", manifest], "system", linker, None),
+            (["--manifest-path", manifest], "auto", linker, "proverb"),
+            (["--manifest-path", manifest], "auto", root / "missing-linker", "system"),
+            ([main], "auto", linker, "proverb"),
+        ):
+            run(compiler, "build", *selection, "--dev-linker", policy,
+                "--timings-json", times, "-o", image,
+                env=dict(os.environ, PROVERB_LINK=str(tool)), capture_output=True)
+            stages = json.loads(times.read_text())["stages"]
+            attempt = next((stage for stage in stages if stage["stage"] == "dev-link"), None)
+            assert (attempt and attempt["linker"]) == chosen, stages
+            message = fatal_result()
+            assert message == (b"proverb: explicit abort\n" if body == "abort!()"
+                               else b"proverb: assertion failed\n"), message
+
+
 def forced_move(linker, work):
     # Block the first generation in read(0) until the second has been published.
     entry = work / "wait.s"
@@ -278,8 +319,13 @@ def compiler_import_index(compiler, linker, work):
     manifest = root / "Proverb.toml"
     manifest.write_text('[package]\nname="indexed"\n')
     (root / "src/main.prvb").write_text("mod sibling; fn main() -> u32 { sibling::value() }")
-    (root / "src/sibling.prvb").write_text("pub fn value() -> u32 { 23u32 }")
-    run(compiler, "build", "--manifest-path", manifest, "-o", root / "system")
+    # Keep an independent text section large enough to reference from the
+    # previous image after changing just the entry's callee.
+    stable = "pub fn stable(x: u32) -> u32 { " + " else ".join(
+        f"if x == {i}u32 {{ {i + 3}u32 }}" for i in range(8)) + " else { x } }\n"
+    (root / "src/sibling.prvb").write_text(stable + "pub fn value() -> u32 { 23u32 }")
+    run(compiler, "build", "--manifest-path", manifest, "--dev-linker", "auto", "-o", root / "system",
+        env=dict(os.environ, PROVERB_LINK=str(root / "missing-linker")))
     assert subprocess.run([root / "system"]).returncode == 23
     objects = sorted(root.glob("target/proverb-cache/native-v1/*/module-objects/*.o"))
     stripped = []
@@ -356,7 +402,7 @@ def compiler_import_index(compiler, linker, work):
     run(*driver, env=env)
     driver_base = root / "driver-base"
     driver_base.write_bytes(destination.read_bytes())
-    (root / "src/sibling.prvb").write_text("pub fn value() -> u32 { 29u32 }")
+    (root / "src/sibling.prvb").write_text(stable + "pub fn value() -> u32 { 29u32 }")
     run(*driver, env=env)
     event = next(s for s in json.loads(metrics.read_text())["stages"] if s["stage"] == "dev-link")
     assert event["linker"] == "proverb" and event["delta_objects_sent"] == 1, event
@@ -840,6 +886,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         check(args.compiler, str(Path(args.linker).resolve()), Path(directory))
+        compiler_executable_abort(str(Path(args.compiler).resolve()), args.linker, Path(directory))
         audit_stub_generations(args.linker, Path(directory))
         nested_function_identity(args.compiler, args.linker, Path(directory))
         insert_dependency(args.compiler, args.linker, Path(directory))

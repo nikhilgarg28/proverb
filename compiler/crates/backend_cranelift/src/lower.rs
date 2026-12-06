@@ -413,14 +413,13 @@ impl Lower<'_, '_> {
         self.b.ins().symbol_value(types::I64, global)
     }
     fn abort(&mut self, message: usize) {
-        let (literal, length) = self.shared.messages[message];
-        let addr = self.data_address(literal, true);
         match self.shared.abort {
             super::Abort::Hosted {
                 fputs,
                 abort,
                 stderr,
             } => {
+                let addr = self.data_address(self.shared.messages[message].0, true);
                 let stderr = self.data_address(*stderr, false);
                 let stream = self
                     .b
@@ -429,9 +428,15 @@ impl Lower<'_, '_> {
                 self.raw_call(fputs, &[addr, stream]);
                 self.raw_call(abort, &[]);
             }
-            super::Abort::TestRunner(abort) => {
+            super::Abort::Direct(abort) => {
+                let (literal, length) = self.shared.messages[message];
+                let addr = self.data_address(literal, true);
                 let length = self.b.ins().iconst(types::I64, length as i64);
                 self.raw_call(abort, &[addr, length]);
+            }
+            super::Abort::DiagnosticIndex(abort) => {
+                let index = self.b.ins().iconst(types::I32, message as i64);
+                self.raw_call(abort, &[index]);
             }
         }
         self.b.ins().trap(ir::TrapCode::user(1).unwrap());

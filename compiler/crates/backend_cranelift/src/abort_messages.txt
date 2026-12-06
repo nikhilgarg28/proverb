@@ -1,0 +1,9 @@
+proverb: integer addition overflow
+proverb: integer subtraction overflow
+proverb: integer multiplication overflow
+proverb: assertion failed
+proverb: explicit abort
+proverb: allocation failed
+proverb: invalid enum tag
+proverb: core function reached its end
+proverb: integer division overflow

@@ -810,9 +810,14 @@ fn build(
             && !options.release
             && std::env::var_os("CI").is_none(),
         optimize: options.release,
-        test_runtime: cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        runtime: if cfg!(all(target_os = "linux", target_arch = "x86_64"))
             && options.auto_dev_linker
-            && !options.release,
+            && !options.release
+        {
+            proverb_backend_cranelift::Runtime::LinuxTest
+        } else {
+            proverb_backend_cranelift::Runtime::Hosted
+        },
         retain_ir: false,
     };
     let source_key = loaded.frontend_key.and_then(|key| {
@@ -829,7 +834,9 @@ fn build(
         }
         Some(*hash.finalize().as_bytes())
     });
-    let native_revision = if native.test_runtime && options.backend == Backend::Cranelift {
+    let native_revision = if native.runtime == proverb_backend_cranelift::Runtime::LinuxTest
+        && options.backend == Backend::Cranelift
+    {
         artifacts.native_runner_revision(source_key)
     } else {
         None

@@ -15,7 +15,7 @@ export PROVERB_LINK="$PWD/linker/host/target/release/proverb-link"
 python3 linker/tests/native.py "$PROVERB" "$PROVERB_LINK"
 ```
 
-Use `proverb build --dev-linker auto` or `proverb run --dev-linker auto` for an eligible native dev binary. The default is the system linker. The driver selects the system toolchain for release, C codegen and hosted test executables. A missing linker or unsupported input falls back. A verification disagreement fails the build before publication.
+Use `proverb build --dev-linker auto`, `proverb run --dev-linker auto` or `proverb test --dev-linker auto` for eligible Linux x86-64 development executables. The system linker is the default and handles release and C codegen. A missing linker or unsupported input uses the system path. A verification disagreement fails the build before publication.
 
 For a freestanding entry, give the standalone tool the ordered object files. An optional `--cache-dir` retains module receipts and canonical stub slots. `--previous` allows filesystem cloning. `--stats` reports receipt hits. Use the same cache for an audit of a generation built with persistent stub slots.
 
@@ -27,6 +27,8 @@ For a freestanding entry, give the standalone tool the ordered object files. An 
 ## Supported inputs and reuse
 
 The current writer supports static PIE, local and strong symbols, ordinary text, read-only and initialized data, and signed PC-relative 32-bit relocations. A small startup object calls the Proverb entry when invoked by the driver. Dynamic imports, archives, TLS, unwind/debug records, nonempty BSS and unknown section semantics use the platform link path. The standalone `--fallback LD` supports freestanding static links. The driver retains its original hosted link command.
+
+Compiler-generated fatal checks use a private direct call in the standalone executable. On Linux the startup object writes the shared diagnostic and raises `SIGABRT`. The hosted fallback links a small adapter for that same call. Its symbol includes the diagnostic table digest so a stale standalone linker falls back through ordinary symbol resolution.
 
 A module receipt depends on the original object bytes, the actual linker/verifier executable, the placement of its sections and the addresses of its imported or canonical symbols. Cache hits still undergo an independent image audit. One shared executable arena provides stable canonical addresses. Internal direct calls use a local body symbol. Candidate images publish by renaming a fresh inode on the destination filesystem. Existing processes can finish on the previous inode.
 

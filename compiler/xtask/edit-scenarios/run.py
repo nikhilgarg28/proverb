@@ -127,8 +127,13 @@ def run(args, directory):
                 results.append({"edit": scenario, "diagnostics": warm_errors, "store_bytes": store_bytes(warm)})
                 continue
             report, image = build(args.proverb, warm, env, features, args.verify_incremental, args.dev_linker)
-            _, reference = build(args.proverb, clean, env, features)
             selection = next((s for s in report["stages"] if s["stage"] == "dev-link"), {})
+            if selection.get("fallback_reason") is not None:
+                # Exercise the same object ABI with a forced system fallback.
+                reference_env = dict(env, PROVERB_LINK=str(clean / "missing-linker"))
+                _, reference = build(args.proverb, clean, reference_env, features, linker=args.dev_linker)
+            else:
+                _, reference = build(args.proverb, clean, env, features)
             # A native image can have a different layout on each valid history.
             # Verification mode audits its bytes in the linker. Independently
             # execute the clean system-linked reference for either policy.

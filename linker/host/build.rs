@@ -1,6 +1,9 @@
 // Bootstrap the independent relocation auditor with the existing compiler.
 use std::{env, path::PathBuf, process::Command};
 
+#[path = "../../compiler/abort_messages.rs"]
+mod abort_messages;
+
 fn run(command: &mut Command) {
     let status = command.status().expect("start linker bootstrap tool");
     assert!(status.success(), "{command:?} failed with {status}");
@@ -24,7 +27,14 @@ fn main() {
     assert_eq!(env::var("CARGO_CFG_TARGET_OS").unwrap(), "linux");
     assert_eq!(env::var("CARGO_CFG_TARGET_ARCH").unwrap(), "x86_64");
     println!("cargo:rerun-if-changed=src/start-x86_64.s");
+    println!("cargo:rerun-if-changed=../../compiler/abort_messages.rs");
+    println!(
+        "cargo:rerun-if-changed=../../compiler/crates/backend_cranelift/src/abort_messages.txt"
+    );
+    abort_messages::assemble(&out);
     run(Command::new("as")
+        .arg("-I")
+        .arg(&out)
         .args(["--64", "src/start-x86_64.s", "-o"])
         .arg(out.join("start.o")));
     let object = out.join("audit.o");

@@ -34,6 +34,7 @@ def check(root):
     for name in ("syntax", "core", "target_config"):
         shutil.copytree(ROOT / "compiler/crates" / name, root / "crates" / name)
     shutil.copy(ROOT / "compiler/stage_revision.rs", root)
+    shutil.copy(ROOT / "compiler/abort_messages.rs", root)
     shutil.copy(ROOT / "compiler/Cargo.lock", root)
     (root / "Cargo.toml").write_text('[workspace]\nresolver = "2"\nmembers = ["crates/*"]\n'
                                       '[workspace.package]\nedition = "2024"\npublish = false\n')

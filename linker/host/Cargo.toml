@@ -11,3 +11,6 @@ sha2 = "0.10"
 tempfile = "3"
 blake3 = "=1.8.9"
 rustix = { version = "1", features = ["fs"] }
+
+[build-dependencies]
+blake3 = "=1.8.9"

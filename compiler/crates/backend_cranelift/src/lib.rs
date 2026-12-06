@@ -26,10 +26,17 @@ use std::time::Instant;
 pub struct NativeOptions {
     pub skip_verifier: bool,
     pub optimize: bool,
-    /// Use the Linux test launcher's private runtime entry points.
-    pub test_runtime: bool,
+    pub runtime: Runtime,
     /// Retain textual Cranelift IR for diagnostics/profiling; off by default.
     pub retain_ir: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Runtime {
+    #[default]
+    Hosted,
+    LinuxExecutable,
+    LinuxTest,
 }
 pub struct Output {
     pub object: Vec<u8>,
@@ -105,7 +112,8 @@ enum Abort {
         abort: Decl,
         stderr: DataId,
     },
-    TestRunner(Decl),
+    Direct(Decl),
+    DiagnosticIndex(Decl),
 }
 
 struct Imports {
@@ -127,17 +135,7 @@ struct Shared<'a> {
     bindings: &'a BTreeMap<String, Binding>,
     target: cranelift_codegen::isa::TargetFrontendConfig,
 }
-const MESSAGES: &[&str] = &[
-    "proverb: integer addition overflow\n",
-    "proverb: integer subtraction overflow\n",
-    "proverb: integer multiplication overflow\n",
-    "proverb: assertion failed\n",
-    "proverb: explicit abort\n",
-    "proverb: allocation failed\n",
-    "proverb: invalid enum tag\n",
-    "proverb: core function reached its end\n",
-    "proverb: integer division overflow\n",
-];
+const MESSAGES: &str = include_str!("abort_messages.txt");
 
 pub fn emit(p: &Program, options: &Options, native: &NativeOptions) -> Result<Output> {
     emit_prepared(&Prepared::new(p, options)?, native)
@@ -273,7 +271,7 @@ fn isa_context(isa: &dyn cranelift_codegen::isa::TargetIsa, native: &NativeOptio
     for flag in isa.isa_flags() {
         writeln!(identity, "{flag}").unwrap();
     }
-    writeln!(identity, "test_runtime={}", native.test_runtime).unwrap();
+    writeln!(identity, "runtime={:?}", native.runtime).unwrap();
     identity
 }
 
@@ -407,14 +405,15 @@ pub fn emit_address_table(
 
 fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::TargetIsa>> {
     let mut flags = settings::builder();
+    let test_runtime = native.runtime == Runtime::LinuxTest;
     for (name, value) in [
         ("opt_level", if native.optimize { "speed" } else { "none" }),
         // Test modules use only nearby references. On x86-64 this emits
         // PC-relative LEA instead of routing private addresses through a GOT.
-        ("is_pic", if native.test_runtime { "false" } else { "true" }),
+        ("is_pic", if test_runtime { "false" } else { "true" }),
         (
             "use_colocated_libcalls",
-            if native.test_runtime { "true" } else { "false" },
+            if test_runtime { "true" } else { "false" },
         ),
         (
             "enable_verifier",
@@ -453,7 +452,8 @@ fn emit_impl(
         && part.is_some()
         && !native.optimize;
     let libc = cranelift_module::default_libcall_names();
-    let libcalls = if native.test_runtime {
+    let test_runtime = native.runtime == Runtime::LinuxTest;
+    let libcalls = if test_runtime {
         Box::new(move |call| match call {
             ir::LibCall::Memcpy | ir::LibCall::Memmove => "pv_test_memmove".into(),
             ir::LibCall::Memset => "pv_test_memset".into(),
@@ -586,7 +586,7 @@ fn emit_impl(
         let mut decl = declare(&mut module, name, abi, NativeLinkage::Import)?;
         // The standalone image supplies a nearby definition. If linking
         // hosted, the platform linker supplies a nearby PLT entry.
-        decl.local = native.test_runtime;
+        decl.local = test_runtime;
         Ok(decl)
     };
     use ir::types::{I32, I64, I128};
@@ -609,16 +609,24 @@ fn emit_impl(
         },
         external: BTreeMap::new(),
     };
-    let abort = if native.test_runtime {
-        Abort::TestRunner(imported("pv_test_abort", &[I64, I64], None)?)
-    } else {
-        Abort::Hosted {
+    let abort = match native.runtime {
+        Runtime::LinuxExecutable => {
+            let digest = blake3::hash(MESSAGES.as_bytes());
+            let mut diagnostic =
+                imported(&format!("__proverb$dev_abort_v1_{digest}"), &[I32], None)?;
+            // Both supported launchers define this hidden symbol in the
+            // executable. Emit a direct PC-relative call in PIC builds.
+            diagnostic.local = true;
+            Abort::DiagnosticIndex(diagnostic)
+        }
+        Runtime::LinuxTest => Abort::Direct(imported("pv_test_abort", &[I64, I64], None)?),
+        Runtime::Hosted => Abort::Hosted {
             fputs: imported("fputs", &[I64, I64], Some(I32))?,
             abort: imported("abort", &[], None)?,
             stderr: module
                 .declare_data("stderr", NativeLinkage::Import, false, false)
                 .map_err(|e| e.to_string())?,
-        }
+        },
     };
     for &id in prepared.called() {
         let f = &p.functions[id];
@@ -632,25 +640,27 @@ fn emit_impl(
                 Abi::c(p, f, layouts)?,
                 NativeLinkage::Import,
             )?;
-            decl.local = native.test_runtime;
+            decl.local = test_runtime;
             imports.external.insert(id, decl);
         }
     }
     let mut messages = Vec::new();
-    for message in MESSAGES {
-        let id = module
-            .declare_anonymous_data(false, false)
-            .map_err(|e| e.to_string())?;
-        let mut data = DataDescription::new();
-        data.define(
-            message
-                .bytes()
-                .chain([0])
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
-        );
-        module.define_data(id, &data).map_err(|e| e.to_string())?;
-        messages.push((id, message.len()));
+    if !matches!(abort, Abort::DiagnosticIndex(_)) {
+        for message in MESSAGES.split_inclusive('\n') {
+            let id = module
+                .declare_anonymous_data(false, false)
+                .map_err(|e| e.to_string())?;
+            let mut data = DataDescription::new();
+            data.define(
+                message
+                    .bytes()
+                    .chain([0])
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            );
+            module.define_data(id, &data).map_err(|e| e.to_string())?;
+            messages.push((id, message.len()));
+        }
     }
     let mut statics = Vec::new();
     let defines_statics = part.as_ref().is_none_or(|p| p.defines_statics);
@@ -719,7 +729,7 @@ fn emit_impl(
             job.decl.abi.sig.clone(),
         );
         lower::function(&mut context.func, &shared, job)?;
-        if native.test_runtime {
+        if test_runtime {
             for callee in context.func.dfg.ext_funcs.values_mut() {
                 if matches!(
                     callee.name,
@@ -758,7 +768,7 @@ fn emit_impl(
             .map(|r| {
                 let mut relocation = ModuleReloc::from_mach_reloc(r, &context.func, job.decl.id);
                 use cranelift_codegen::binemit::Reloc;
-                if native.test_runtime && relocation.kind == Reloc::X86CallPCRel4 {
+                if test_runtime && relocation.kind == Reloc::X86CallPCRel4 {
                     // A hosted fallback can route direct calls to functions
                     // supplied by shared libraries through the platform PLT.
                     // Address-taking relocations keep the data PC32 kind.

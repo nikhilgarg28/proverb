@@ -281,19 +281,26 @@ pub(crate) fn tool(command: &mut Command, stage: &str) -> Result<()> {
     Ok(())
 }
 
-fn cranelift_options(options: &Options) -> proverb_backend_cranelift::NativeOptions {
+fn cranelift_options(
+    options: &Options,
+    standalone: bool,
+) -> proverb_backend_cranelift::NativeOptions {
     proverb_backend_cranelift::NativeOptions {
         skip_verifier: !options.verify_codegen
             && !options.release
             && std::env::var_os("CI").is_none(),
         optimize: options.release,
-        test_runtime: false,
+        runtime: if standalone {
+            proverb_backend_cranelift::Runtime::LinuxExecutable
+        } else {
+            proverb_backend_cranelift::Runtime::Hosted
+        },
         retain_ir: options.emit == Emit::Clif,
     }
 }
 
 fn link_development_executable(
-    cache: &crate::cache::TargetCache,
+    cache: Option<&crate::cache::TargetCache>,
     options: &Options,
     inputs: LinkInputs<'_>,
     output: &Path,
@@ -309,14 +316,27 @@ fn link_development_executable(
             inputs,
             &exe,
             output,
-            Some(cache),
+            cache,
             options.verify_incremental,
             timings,
         )?
     {
         Ok(exe)
     } else {
-        crate::testing::artifacts::TestArtifacts::new(Some(cache), false)
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let hosted_objects;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let objects = if options.auto_dev_linker {
+            let shim = scratch.write(
+                "dev-abort.o",
+                include_bytes!(concat!(env!("OUT_DIR"), "/dev-abort.o")),
+            )?;
+            hosted_objects = objects.iter().cloned().chain([shim]).collect::<Vec<_>>();
+            &hosted_objects
+        } else {
+            objects
+        };
+        crate::testing::artifacts::TestArtifacts::new(cache, false)
             .program(objects, scratch, timings)
     }
 }
@@ -432,18 +452,22 @@ fn build(
     } else {
         None
     };
-    let development = loaded.cache.as_ref().filter(|_| {
-        options.mode != Mode::Check
-            && options.emit == Emit::Exe
-            && options.backend == Backend::Cranelift
-            && !options.release
-            && toolchain.is_none()
-    });
-    let cached_list = development
+    let development = options.mode != Mode::Check
+        && options.emit == Emit::Exe
+        && options.backend == Backend::Cranelift
+        && !options.release
+        && toolchain.is_none();
+    let standalone = development
+        && options.auto_dev_linker
+        && cfg!(all(target_os = "linux", target_arch = "x86_64"));
+    let native = cranelift_options(options, standalone);
+    let cached_list = loaded
+        .cache
+        .as_ref()
+        .filter(|_| development)
         .zip(loaded.frontend_key)
         .and_then(|(cache, frontend)| {
-            let isa =
-                proverb_backend_cranelift::object_context(&cranelift_options(options)).ok()?;
+            let isa = proverb_backend_cranelift::object_context(&native).ok()?;
             let key = cache.executable_objects_key(frontend, &isa);
             let objects =
                 timings.lookup("native-object-list-read", || cache.executable_objects(key));
@@ -458,7 +482,7 @@ fn build(
         timings.reuse("native-object-list", 1, 0);
         timings.reuse("native-object", objects.len(), 0);
         let result = link_development_executable(
-            cache,
+            Some(cache),
             options,
             LinkInputs {
                 paths: objects,
@@ -616,7 +640,6 @@ fn build(
                     })?
                 }
                 Backend::Cranelift => {
-                    let native = cranelift_options(options);
                     if options.emit == Emit::Exe && loaded.cache.is_some() {
                         let objects = cranelift_objects(
                             &prepared,
@@ -669,9 +692,9 @@ fn build(
             if options.emit == Emit::Exe && !pinned_exe {
                 let exe = scratch.path.join("program");
                 let objects: Vec<_> = std::iter::once(object).chain(extra_objects).collect();
-                if let Some(cache) = development {
+                if development && (standalone || loaded.cache.is_some()) {
                     link_development_executable(
-                        cache,
+                        loaded.cache.as_ref(),
                         options,
                         LinkInputs {
                             paths: &objects,
