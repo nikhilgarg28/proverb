@@ -813,6 +813,13 @@ impl Replay<'_, '_> {
                         self.shared[hole].goal = Some(goal.clone());
                         Recipe::Hole(hole)
                     } else {
+                        // A terminal obligation (including False at a diverging call)
+                        // uses the equations in this lexical source view.
+                        let (equations, conditions) =
+                            self.join_equations(&view, cx.parameters.len())?;
+                        cx.join_rewrites = equations;
+                        cx.join_conditions =
+                            (!conditions.is_empty()).then_some((cx.parameters.len(), conditions));
                         Recipe::Value(cx.proof(goal).ok_or_else(|| {
                             Box::new(codes::postcondition_proof(
                                 self.gives.span(),
@@ -1104,26 +1111,28 @@ impl Replay<'_, '_> {
     }
     fn join_equations(
         &self,
-        joined: &join::JoinedPoint,
+        view: &SourceContext,
+        depth: usize,
     ) -> Result<(Vec<opening::Rewrite>, Vec<Term>)> {
         let mut conditions = vec![];
         let mut equations = vec![];
-        for fact in &joined.point.source.facts {
-            if !matches!(fact.origin, FactOrigin::JoinValue(..)) {
+        for fact in &view.facts {
+            if !matches!(
+                fact.origin,
+                FactOrigin::JoinValue(..)
+                    | FactOrigin::Runtime {
+                        origin: proverb_core::typed_postcondition::control::Origin::EnumGuard(_),
+                        ..
+                    }
+            ) {
                 continue;
             }
             let (head, args) = spine(&fact.ty);
             if head != &cu("Eq", vec![1]) {
-                return Err(unsupported(
-                    self.block,
-                    "a malformed conditional value equation",
-                ));
+                return Err(unsupported(self.block, "a malformed control-flow equation"));
             }
             let [model, left, right] = args.as_slice() else {
-                return Err(unsupported(
-                    self.block,
-                    "a malformed conditional value equation",
-                ));
+                return Err(unsupported(self.block, "a malformed control-flow equation"));
             };
             if let Some(condition) = join::conditional_value_test(right)
                 && !conditions.contains(condition)
@@ -1136,7 +1145,7 @@ impl Replay<'_, '_> {
                 ty: model.clone(),
                 equation: fact.proof.clone(),
                 level: 1,
-                parameters: joined.point.state.domains.len(),
+                parameters: depth,
             });
         }
 
@@ -1382,9 +1391,10 @@ impl Replay<'_, '_> {
                 | ProofEvent::Export { .. }
                 | ProofEvent::CallProofs { .. }
                 | ProofEvent::Return => {
-                    let (equations, conditions) = self.join_equations(&current.joined)?;
+                    let (equations, conditions) =
+                        self.join_equations(&current.joined.point.source, depth)?;
                     cx.join_rewrites = equations;
-                    cx.join_conditions = Some((depth, conditions));
+                    cx.join_conditions = (!conditions.is_empty()).then_some((depth, conditions));
                     let checked = match sites[0].event {
                         ProofEvent::CaptureArgument(node) => self.capture_argument(cx, *node),
                         ProofEvent::Statement(node)

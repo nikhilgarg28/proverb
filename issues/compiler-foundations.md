@@ -887,3 +887,17 @@ compiler now translates exact logical disequality and propositional
 negation into a checked implication to False. A Slot<T> model can use
 evidence excluding the empty variant. Boolean negation computes by case
 analysis. Neither operation supplies evidence of the active tag by itself.
+
+The checked enum-arm equation now rewrites the captured scrutinee to its
+actual constructor and payload inside that arm. It is available at both
+ordinary returns and local obligations such as proving False for an
+unreachable call. The resulting proof terms use equality transport. A
+stand-alone client checked a borrowed observer, by-value fallback, flatten,
+conversion to a different enum and proved extraction with their contracts.
+A wrong Boolean return, wrong payload, wrong tag, weakened extraction
+requirement and empty caller each rejected. Fourteen separate Cranelift
+development clients called inherent methods shaped like the #78 examples,
+including the nested xor guarantee and extraction of the error payload;
+each returned 42. The library author's unpublished #78 tree remains a
+separate integration check. A contract on get, which returns a borrowed
+payload as a place, still encounters the accessor/result-place gap (P0300).

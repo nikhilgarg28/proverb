@@ -159,6 +159,7 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "primitive-comparison-contracts.prvb",
         "exact-disequality.prvb",
         "match-tag-requirement.prvb",
+        "enum-library-contracts.prvb",
         "generic-recursive-contracts.prvb",
         "generic-recursive-member.prvb",
         "generic-mutual-contracts.prvb",

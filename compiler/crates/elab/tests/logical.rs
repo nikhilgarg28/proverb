@@ -4011,6 +4011,37 @@ fn logical_equivalence_is_builtin_only_for_its_scalar_carriers() {
 }
 
 #[test]
+fn enum_library_contracts_use_the_selected_tag_and_payload() {
+    let source = include_str!("enum-library-contracts.prvb");
+    let (out, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&out.program).unwrap();
+    for bad in [
+        source.replace(
+            "match &x { Slot::Full(_) => true",
+            "match &x { Slot::Full(_) => false",
+        ),
+        source.replace(
+            "Slot::Full(v) => v, Slot::Empty => d",
+            "Slot::Full(_) => d, Slot::Empty => d",
+        ),
+        source.replace("=> r === Slot<T>::Empty", "=> r !== Slot<T>::Empty"),
+        source.replace(
+            "needs(@(match x { Slot::Full(_) => true, Slot::Empty => false }))",
+            "needs(@(match x { Slot::Full(_) => true, Slot::Empty => true }))",
+        ),
+        source.replace(
+            "let one: Slot<u32> = Slot::Full(42)",
+            "let one: Slot<u32> = Slot::Empty",
+        ),
+    ] {
+        assert_ne!(bad, source);
+        let (_, diagnostics) = elaborate(&bad);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}
+
+#[test]
 fn enum_tag_requirements_check_the_actual_and_forwarded_value() {
     let source = include_str!("match-tag-requirement.prvb");
     let (out, diagnostics) = elaborate(source);
