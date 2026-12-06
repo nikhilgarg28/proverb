@@ -806,6 +806,35 @@ fn match_arms_track_ownership_of_outer_permissions() {
 }
 
 #[test]
+fn erased_steps_retain_generic_arguments_through_elaboration() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+        logic fn transfer<T: Copy, k: Lifetime>(own: Alive(k)) -> Alive(k) { own }
+        logic fn forward<T: Copy, k: Lifetime>(own: Alive(k)) -> Alive(k) {
+            transfer<T, k>(own)
+        }
+        fn run<k: Lifetime>() -> u32 needs(own: Alive(k)) gives(Alive(k)) {
+            let returned = forward<u32, k>(own);
+            42
+        }
+    "#;
+    let (lowered, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    assert!(
+        lowered
+            .program
+            .generics
+            .functions
+            .iter()
+            .any(|declaration| {
+                declaration.definition.resource_step
+                    && declaration.definition.name.ends_with("forward")
+            })
+    );
+    proverb_core::check_program(&lowered.program).unwrap();
+}
+
+#[test]
 fn a_mutable_lending_scope_excludes_the_owner_and_forgets_the_old_value() {
     let source = r#"
         fn main() -> u32 {
