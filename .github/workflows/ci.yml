@@ -70,6 +70,12 @@ jobs:
       - name: Build Proverb
         working-directory: compiler
         run: cargo build --locked --package proverb-driver
+      - name: Capture compiler archive entries for the storage comparison
+        run: python3 linker/tests/store_bench.py capture compiler/target/debug/proverb "$RUNNER_TEMP/store-traces"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: store-traces
+          path: ${{ runner.temp }}/store-traces
       - name: Check parser cache compatibility across compiler edits
         run: python3 linker/tests/stage_identity.py
       - name: Bootstrap and exercise the native development linker
@@ -93,6 +99,31 @@ jobs:
           path: ${{ runner.temp }}/edit-scenarios.jsonl
       - name: Compare cold Linux C executables
         run: python3 .github/scripts/reproduce_linux_c.py compiler/target/debug/proverb
+
+  storage-comparison:
+    needs: reproducible-linux-c
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: store-traces
+          path: store-traces
+      - run: cargo build --release --locked --manifest-path linker/tests/store-bench/Cargo.toml
+      - name: Compare small artifact stores on the runner filesystem
+        shell: bash
+        run: |
+          set -o pipefail
+          python linker/tests/store_bench.py replay linker/tests/store-bench/target/release/proverb-store-bench store-traces | tee store-results.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: store-results-${{ matrix.os }}
+          path: store-results.json
 
   model:
     runs-on: ubuntu-latest

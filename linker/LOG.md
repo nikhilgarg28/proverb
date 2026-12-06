@@ -202,3 +202,21 @@ Nine repetitions of the public test command on each repository package measured 
 | code-organization | 58.09 | 14.22 | 43.94 | 14.11 |
 
 All 36 cold and edited runs fell back on an unresolved libc abort import. All 36 unchanged and filtered runs reused an existing runner. Emitted test objects also contain GOT-relative references to messages, stderr and functions. A working native entry alone does not qualify hosted linking. The profile script now reports selection outcomes alongside wall time.
+
+## Small artifact storage experiment
+
+The capture command compiles the 32-module edit sequence and extracts real typed bodies, lowered bodies and module signatures. Replay starts a fresh process per edit, opens one backend, looks up all entries, compares every hit byte-for-byte, inserts misses and closes the store. On a cold trace there are 1,093 entries, and a single body edit misses two. It measures storage time with trace decoding excluded. It replays archive snapshots, including retained old slots, rather than instrumenting the compiler's exact get/put order.
+
+Five samples on the local Linux overlay filesystem gave these median milliseconds.
+
+| Candidate | Cold | All hits | Body edit | Insert helper | Undo |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| File per entry | 29.79 | 5.44 | 4.66 | 111.73 | 5.18 |
+| Packed append-only segment | 1.45 | 1.06 | 0.96 | 1.71 | 1.34 |
+| LMDB | 2.91 | 0.44 | 1.11 | 2.95 | 0.65 |
+| redb | 6.82 | 2.69 | 2.71 | 7.71 | 3.43 |
+| SQLite WAL | 6.98 | 1.58 | 2.83 | 7.89 | 2.93 |
+
+Database candidates batch each snapshot in a transaction. Files use rename per miss. The packed prototype rebuilds its index on open and has a single writer. Its result excludes the cost of production concurrency and crash recovery. Candidates have different persistence defaults. Compare native filesystem results before choosing a production engine.
+
+On the signature edit, 14 lowered bodies had a changed serialized representation for the same input revision. The current encoding includes source positions and the existing verifier checks decoded functions at the requested location. The experiment keys the exact bytes as well as the input and reports these changes during capture. A production content store needs to preserve the distinction between an input revision and the digest of its stored bytes.
