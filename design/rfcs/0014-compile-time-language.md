@@ -33,8 +33,8 @@ For proof search the RFC proposes:
   reached.
 - **H8.** Certificates are stored in RFC 0013's build store, keyed by the
   goal and its relevant facts, and re-checked when reused.
-- **H9** and **H10**, open for decision: list the elaborator's structural
-  steps in the rule, and allow facts to be cited explicitly.
+- **H9.** The search may take shorter routes, but finds nothing that the
+  three steps of `logic.hole` would not find.
 
 It revises `logic.hole`, `logic.hole.linear` and `logic.hole.narrow`. It
 changes the recommendation for choices 3 and 4 of the open decision
@@ -179,8 +179,8 @@ differential tests, outside the checker.
 
 The three steps of `logic.hole` are unchanged. The first step, a known
 fact up to evaluation, does not rewrite with known equalities
-(`logic.eq.use`); `linear` treats equal atoms as equal. Whether that
-includes congruence is in H9.
+(`logic.eq.use`); `linear` applies them, so `p(x)` is `p(y)` for `linear`
+when `x == y` is known.
 
 #### H2: holes never apply trait laws
 
@@ -254,9 +254,11 @@ kernel needs the same. A certificate is a term that calls no procedure, so
 `logic.hole.store` applies to it.
 
 The soundness proof is checked like any other proof in the standard
-library. If the logic cannot yet state or prove it, the alternative is a
-certificate rule in the core with a Rust checker, recorded in
-`design/TRUST.md` until the proof exists.
+library. If the logic cannot yet state or prove it when `linear` is built,
+the core gets a certificate rule with a Rust checker in the meantime. The
+rule is recorded in `design/TRUST.md`, and
+`issues/linear-certificate-trusted-rule.md` tracks removing it once the
+proof can be written.
 
 #### H5: simplex with branch-and-bound
 
@@ -273,12 +275,6 @@ every machine, and the largest `u64` is no harder than 5. The procedure and
 the budget are defined in the Lean model, and the compiler's procedure is
 tested against it. The number is set by measurement: it is a fixed
 multiple of the most that any program in the repository's corpus needs.
-
-The alternative is to state in the specification only a floor (every
-problem with at most so many relevant facts and atoms is decided) and leave
-the procedure and the budget above it to the implementation. Then the
-algorithm can change without a language change, but a program that relies
-on more than the floor may stop compiling when it does.
 
 #### H6: case analysis
 
@@ -327,8 +323,8 @@ error: cannot prove `a == 7`
 ```
 
 When the budget is reached, the error says so, gives the number of
-relevant facts, and suggests an intermediate `prove!`, cited facts (H10)
-or a smaller function. When the goal fails with the relevant facts but all
+relevant facts, and suggests an intermediate `prove!` or a smaller
+function. When the goal fails with the relevant facts but all
 the facts in scope contradict each other, the error suggests
 `unreachable(_)`. That check runs only after a failure, so it costs nothing
 in a program that compiles.
@@ -362,40 +358,26 @@ and the benefit are measured after H3 and H5, before the store is built.
 A package could also ship its certificates, so that its dependents never
 search its holes. This is not proposed.
 
-#### H9: the elaborator's other steps (open)
+#### H9: shorter routes
 
-Besides the three steps of `logic.hole`, the elaborator's search uses
-structural steps:
+The elaborator's search does not run the three steps literally. It also
+takes a conjunct of a fact, proves each side of a goal `P && Q`, assumes
+`P` for a goal `P ==> Q`, applies a known `P ==> Q` to a `P` already in
+scope, uses `Eq.refl`, and stops at a known `False` or a Boolean
+contradiction. Each of these is a fast path: the first step or `linear`
+would find the same proof, because `linear` handles the propositional
+connectives and treats a proposition it does not decide as an atom.
 
-- a conjunct of a fact;
-- proving each side of a goal `P && Q`;
-- assuming `P` for a goal `P ==> Q`, and choosing a side of `P || Q`;
-- `Eq.refl`;
-- `False` and a Boolean contradiction among the facts;
-- weakening a known `<` to `<=`;
-- applying a known `P ==> Q` to a known `P`.
+`logic.hole` says so: the search may take a shorter route, but never finds
+a proof that the three steps would not. Two of today's routes fail that
+test and go: applying a trait law (H2), and a Boolean contradiction among
+facts unrelated to the goal (H3). Instantiating a quantifier already fails
+it under `logic.hole.narrow`.
 
-The core's search also rewrites with known equalities, which amounts to
-congruence (`p(x)` is `p(y)` when `x == y` is known).
-
-Recommendation: list the structural steps in `logic.hole` as part of the
-first step. Make applying a known implication explicit (`h(p)`), because
-it is a search over pairs of facts. Count how many programs in the corpus
-rely on implication and congruence before deciding them.
-
-#### H10: cited facts (open)
-
-```
-prove!(i + 1 <= n) by linear(hi, hn);   // linear sees only hi and hn
-```
-
-`by linear` already names one procedure (`logic.prove`); a list after it
-restricts the facts to those named, plus facts with no atoms. A block form
-would restrict the facts that every hole in the block sees. Facts from
-branches, loop exits, `match` arms and `&&` are anonymous today, so citing
-them needs a way to name them, such as `if h: i < n { … }`. The syntax is
-not settled. Recommendation: allow citations and never require them; the
-H7 report suggests them when the budget is reached.
+Listing the routes in the rule was considered. It would describe the
+implementation rather than the language, and each route is cheap: applying
+an implication is a lookup of its premise among the facts, not a search
+over pairs of facts.
 
 ## Rules
 
@@ -433,6 +415,12 @@ is rejected as expected. `unreachable(_)` is not yet translated.
 - **Require cited facts everywhere.** Most obligations are a known fact or
   one step of `linear`; citing for them costs text and gains little once
   relevance is in place.
+- **A floor in the specification instead of the procedure (H5).** The
+  specification would promise only that every problem with at most so many
+  relevant facts and atoms is decided, and leave the procedure and the
+  budget above that to the implementation. The algorithm could then change
+  without a language change, but a program that relies on more than the
+  floor could stop compiling when it does.
 - **Keep Fourier–Motzkin with larger limits.** Its growth is the reason
   for the limits.
 - **The Omega test.** Decides integer problems without branch-and-bound,
@@ -461,23 +449,23 @@ is rejected as expected. `unreachable(_)` is not yet translated.
   Coq, the basis of `lia` and `lra`.
 - Dafny, F* and Verus send the context to an SMT solver and let users hide
   definitions to control cost and stability. H3 limits the context by
-  default instead, and H10 lets the user narrow it further.
+  default instead.
 
 ## Unresolved questions
 
-The decisions are in `issues/compile-time-language.md`. H1, H2, H3, H4,
-H5, H6 and H8 are the owner's proposal. Open for decision:
+The decisions are in `issues/compile-time-language.md`. In discussion the
+owner agreed with H1 to H9 as written, and dropped cited facts. What
+remains open:
 
-- **H5:** the procedure and budget in the Lean model, or a floor in the
-  specification. Recommendation: the Lean model. The budget's number is
-  set by measurement.
+- **H5:** the budget's number, set by measurement.
 - **H8:** the threshold for storing, and whether to build the store at all,
   after H3 and H5 are measured.
-- **H9:** which structural steps are listed, and whether implication and
-  congruence stay implicit. Recommendation as above, after counting.
-- **H10:** syntax for citations and for naming anonymous facts.
-- **H4:** whether the soundness proof can be written in the logic now, or
-  the certificate rule is needed as a recorded trust in the meantime.
+- **H4:** whether the soundness proof can be written when `linear` is
+  built, or the interim certificate rule is needed.
+
+Cited facts (`prove!(goal) by linear(h1, h2)`), and names for the facts
+that branches, loop exits, `match` arms and `&&` give, are left to a later
+RFC.
 
 Implementation sequence, Lean model first:
 
@@ -489,9 +477,10 @@ Implementation sequence, Lean model first:
    becomes internal.
 3. In the elaborator: relevance by union-find, simplex with
    branch-and-bound and certificates, case splits, counterexamples; drop
-   trait-law application.
+   trait-law application, and remove any route that finds what the three
+   steps would not (H9).
 4. Migrate the corpus: count and fix the programs that relied on unrelated
-   contradictions, trait laws, implication or congruence.
+   contradictions or on trait laws applied by holes.
 5. Measure with `spikes/proof-search-costs/` and decide H8.
 
 Verification: the fixtures above; differential tests of the compiler's

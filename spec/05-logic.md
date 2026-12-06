@@ -270,8 +270,9 @@ core sees the program; the core receives the proof found and never searches
 ([core.sound.kernel](13-core.md)). The search tries exactly three things, in
 order, and nothing else: a fact already known at that point, up to
 evaluation; the procedure `compute`; the procedure `linear`, given the facts
-relevant to what is to be proved ([logic.hole.linear](#holes)). This is a
-proposed revision under RFC 0014.
+relevant to what is to be proved ([logic.hole.linear](#holes)). The search
+may take a shorter route, but never finds a proof that these three would
+not. This is a proposed revision under RFC 0014.
 
 r[logic.hole.linear]
 `linear` decides linear arithmetic over `Int` and `Nat` with the
