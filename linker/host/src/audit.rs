@@ -77,11 +77,22 @@ pub fn check(
             let min_flags = 4
                 | if sh_flags.0 & 4 != 0 { 1 } else { 0 }
                 | if sh_flags.0 & 1 != 0 { 2 } else { 0 };
+            if placement.size as u64 != source.size()
+                || !placement.address.is_multiple_of(source.align().max(1))
+            {
+                return Err("input size or alignment disagrees with placement".into());
+            }
             let actual = image
                 .segments()
                 .filter(|s| matches!(s.flags(), object::SegmentFlags::Elf { p_flags, .. } if p_flags.0 == min_flags))
-                .find_map(|s| s.data_range(placement.address, source.size()).ok().flatten())
-                .ok_or("section outside expected load permissions")?;
+                .find_map(|s| {
+                    let displacement = placement.address.checked_sub(s.address())?;
+                    if s.file_range().0.checked_add(displacement)? != placement.offset as u64 {
+                        return None;
+                    }
+                    s.data_range(placement.address, source.size()).ok().flatten()
+                })
+                .ok_or("section outside expected file mapping or permissions")?;
             let original = source.data()?;
             let mut relocs: Vec<_> = source.relocations().collect();
             relocs.sort_by_key(|r| r.0);
@@ -105,8 +116,10 @@ pub fn check(
                     return Err("invalid relocation target".into());
                 };
                 let sym = file.symbol_by_index(id)?;
-                let target = if let Some(&slot) = slots.get(sym.name()?) {
-                    slot
+                let target = if super::stubs::is_canonical(sym.name()?) {
+                    *slots
+                        .get(sym.name()?)
+                        .ok_or("canonical reference lacks a stub")?
                 } else if sym.is_local() {
                     placements
                         .get(&(module, sym.section_index().ok_or("local without section")?))
@@ -150,12 +163,32 @@ fn verify_mappings(
         return Err("unexpected output architecture or ELF type".into());
     }
     let endian = object::LittleEndian;
+    let headers = elf.elf_program_headers();
+    let header_end = 64 + headers.len() * 56;
+    if bytes.get(0..16) != Some(b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0")
+        || bytes.get(20..24) != Some(&1u32.to_le_bytes())
+        || bytes.get(32..40) != Some(&64u64.to_le_bytes())
+        || bytes.get(40..52) != Some(&[0; 12])
+        || bytes.get(52..56) != Some(&[64, 0, 56, 0])
+        || bytes.get(58..64) != Some(&[0; 6])
+        || header_end > super::PAGE
+    {
+        return Err("unexpected ELF header fields".into());
+    }
     let mut stack = false;
     let mut ends = (0, 0);
-    for ph in elf.elf_program_headers() {
+    for ph in headers {
         let flags = ph.p_flags(endian).0;
         if ph.p_type(endian) == object::elf::PT_GNU_STACK {
-            if stack || flags != 6 {
+            if stack
+                || flags != 6
+                || ph.p_offset(endian) != 0
+                || ph.p_vaddr(endian) != 0
+                || ph.p_paddr(endian) != 0
+                || ph.p_filesz(endian) != 0
+                || ph.p_memsz(endian) != 0
+                || ph.p_align(endian) != 16
+            {
                 return Err("invalid stack permissions".into());
             }
             stack = true;
@@ -173,6 +206,7 @@ fn verify_mappings(
             || addr % page != 0
             || offset < ends.0
             || addr < ends.1
+            || ph.p_paddr(endian) != addr
         {
             return Err("overlapping or misaligned load segments".into());
         }
@@ -186,6 +220,9 @@ fn verify_mappings(
         if ends.0 > bytes.len() as u64 {
             return Err("load segment outside file".into());
         }
+    }
+    if ends.0 != bytes.len() as u64 {
+        return Err("unexplained trailing bytes".into());
     }
     if !stack {
         return Err("missing stack permissions".into());
@@ -202,6 +239,60 @@ fn verify_mappings(
             return Err("overlapping placement or stub".into());
         }
         end = start.checked_add(size).ok_or("placement overflow")?;
+    }
+    // Verify every gap using the file mapping derived from the ELF headers.
+    // The stub mapping fills vacant slots and instruction tails with INT3.
+    let mut spans = vec![(0usize, header_end, 0u8)];
+    for s in placements.values() {
+        let end = s
+            .offset
+            .checked_add(s.size)
+            .ok_or("section file range overflow")?;
+        spans.push((s.offset, end, 0));
+    }
+    for ph in headers {
+        if ph.p_type(endian) != object::elf::PT_LOAD {
+            continue;
+        }
+        let address = ph.p_vaddr(endian);
+        let offset = usize::try_from(ph.p_offset(endian))?;
+        let size = usize::try_from(ph.p_filesz(endian))?;
+        let mut stub_offsets: Vec<_> = slots
+            .values()
+            .filter_map(|slot| {
+                let relative = usize::try_from(slot.checked_sub(address)?).ok()?;
+                (relative < size).then_some(relative)
+            })
+            .collect();
+        if stub_offsets.is_empty() {
+            continue;
+        }
+        stub_offsets.sort_unstable();
+        let mut cursor = 0;
+        for relative in stub_offsets {
+            if relative % 16 != 0 || relative < cursor || relative + 16 > size {
+                return Err("misaligned or overlapping canonical stub".into());
+            }
+            spans.push((offset + cursor, offset + relative, 0xcc));
+            spans.push((offset + relative, offset + relative + 5, 0));
+            cursor = relative + 5;
+        }
+        spans.push((offset + cursor, offset + size, 0xcc));
+    }
+    spans.sort_unstable();
+    let mut cursor = 0;
+    for (start, end, fill) in spans {
+        if start < cursor
+            || end > bytes.len()
+            || bytes[cursor..start].iter().any(|&b| b != 0)
+            || (fill != 0 && bytes[start..end].iter().any(|&b| b != fill))
+        {
+            return Err("invalid linker padding or file placement".into());
+        }
+        cursor = end;
+    }
+    if bytes[cursor..].iter().any(|&b| b != 0) {
+        return Err("invalid trailing linker padding".into());
     }
     Ok(())
 }

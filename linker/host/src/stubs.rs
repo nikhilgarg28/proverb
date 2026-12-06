@@ -79,6 +79,7 @@ pub fn install(
         .len()
         .checked_next_multiple_of(PAGE)
         .ok_or("stub offset overflow")?;
+    image.resize(offset, 0);
     image.resize(offset + STRIDE * names.len(), 0xcc);
     for (i, name) in names.iter().enumerate() {
         if !needed.contains(name.as_str()) {

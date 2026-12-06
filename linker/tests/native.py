@@ -55,6 +55,8 @@ _start:
     # A second mapping can bypass the intended permissions even when all
     # relocated fields still have the expected bytes.
     for name, change, message in [
+        ("header-padding", lambda b: b.__setitem__(4095, 1), b"padding"),
+        ("section-header", lambda b: b.__setitem__(50, 1), b"header fields"),
         ("writable-text", lambda b: struct.pack_into("<I", b, ph + 4, 7), b"permissions"),
         ("header-alias", lambda b: struct.pack_into("<Q", b, ph + 16, 0), b"overlapping"),
     ]:
@@ -242,6 +244,15 @@ def audit_stub_generations(linker, work):
     for exe, obj in generations:
         run(linker, "--cache-dir", cache, "--check-image", exe, obj)
         run(exe)
+    # A changed byte beyond the five-byte jump must fail the independent
+    # verifier even though execution of the stub never reaches it.
+    exe, obj = generations[0]
+    damaged = bytearray(exe.read_bytes())
+    damaged[-1] ^= 1
+    candidate = directory / "stub-tail"
+    candidate.write_bytes(damaged)
+    result = subprocess.run([linker, "--check-image", candidate, obj], capture_output=True)
+    assert result.returncode and b"padding" in result.stderr, result.stderr
 
 
 def fanout(linker, work, data, count=24):
