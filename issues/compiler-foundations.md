@@ -996,3 +996,11 @@ coverage for a combination. The type checker also handles these rows
 inside generic payloads. The independent Lean frontend agrees on the matching
 fixture at both target widths. Executing general nested patterns that test
 multiple fields still needs elaboration work.
+
+Execution now covers unnamed constructor tests on several sibling enum
+payloads. Guards run in source order on the captured tags, including when
+a failed guard replaces the original enum under an exclusive borrow. The
+stand-alone client checks all four combinations of two fieldless tags,
+and then reads the replacement through the original owner. The Lean Core
+checker accepts the generated program. Named equations across sibling
+tests, bound payloads on that path and deeper nesting remain open.

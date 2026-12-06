@@ -6212,3 +6212,19 @@ fn record_pattern_proofs_distinguish_an_entry_value_from_a_moved_parent() {
         assert!(!elab.diags.is_empty(), "{diagnostics}");
     }
 }
+
+#[test]
+fn sibling_tag_decisions_keep_the_missing_combination_and_shadowed_proof_checks() {
+    let source = include_str!("sibling-tag-match.prvb");
+    let incomplete = source.replace("Pair::Both(_, Side::Right) => 21,", "");
+    let resolved =
+        proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&incomplete));
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert!(checked.render(&resolved).contains("P0214"));
+    let shadowed = source.replace("Pair::Both(_, Side::Right) => 21,", "Pair::Both(_, Side::Right) => 21, Pair::Both(Side::Right, Side::Right) => { prove!(false); 1 },");
+    let (_, diagnostics) = elaborate(&shadowed);
+    assert!(
+        diagnostics.contains("a proof statement in unreachable source"),
+        "{diagnostics}"
+    );
+}

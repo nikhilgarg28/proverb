@@ -2030,3 +2030,8 @@ fn generic_exchange_and_swap_restore_linear_places() {
 fn consuming_a_generic_record_proves_the_extracted_field() {
     assert_source_returns_42(include_str!("../../elab/tests/typed-linear-destruct.prvb"));
 }
+
+#[test]
+fn sibling_tag_matches_keep_guard_order_across_payloads() {
+    assert_source_returns_42(include_str!("../../elab/tests/sibling-tag-match.prvb"));
+}

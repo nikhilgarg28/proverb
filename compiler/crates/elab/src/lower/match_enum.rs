@@ -2,6 +2,8 @@
 //! By-value matches bind each payload once. A tag-only borrowed match inspects the place.
 use super::*;
 use match_arms::Candidate;
+
+mod sibling_tags;
 use proverb_resolve::ItemId;
 
 #[derive(Clone, Default)]
@@ -11,6 +13,7 @@ struct VariantPath<'a> {
     keeps_whole_field: bool,
     retains_subject: bool,
     inner: Option<Box<TagBranches<'a>>>,
+    sibling: Option<(String, ItemId, Vec<VariantPath<'a>>)>,
 }
 
 #[derive(Clone)]
@@ -310,6 +313,21 @@ impl<'a> Lw<'a> {
         dst: Option<Place>,
         returning: bool,
     ) -> R<()> {
+        if let Some(paths) = self.sibling_tag_paths(expr, id, &subject)? {
+            self.settle();
+            self.emit_dispatch(
+                expr,
+                EnumDispatch {
+                    subject,
+                    owner: id,
+                    paths,
+                    names: None,
+                },
+                dst,
+                returning,
+            )?;
+            return Ok(());
+        }
         let adt = &self.checked.sigs.adts[&id];
         let shared = matches!(
             subject,
@@ -530,7 +548,25 @@ impl<'a> Lw<'a> {
                     .expect("open")
                     .extend(path.binds.iter().cloned());
             }
-            let ended = if let Some(inner) = path.inner {
+            let ended = if let Some((slot, owner, paths)) = path.sibling {
+                let mut holds = match &subject {
+                    Subject::InspectTags { holds, .. } => holds.clone(),
+                    _ => Vec::new(),
+                };
+                if share_fields {
+                    holds.extend(path.binds.iter().cloned());
+                }
+                let nested = EnumDispatch {
+                    subject: Subject::InspectTags {
+                        place: Place::Loc(slot),
+                        holds,
+                    },
+                    owner,
+                    paths,
+                    names: None,
+                };
+                !self.emit_dispatch(expr, nested, dst.clone(), returning)?
+            } else if let Some(inner) = path.inner {
                 let TagBranches {
                     field,
                     move_contents,
