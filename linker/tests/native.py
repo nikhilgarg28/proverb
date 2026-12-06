@@ -347,9 +347,32 @@ def grow_earlier_module(linker, work):
     link(16)
     assert b"reused 2 of 3" in link(8192)
     # Losing generation metadata discards only the placement optimization.
-    for metadata in cache.glob("placement-v3-*"):
+    for metadata in cache.glob("placement-v4-*"):
         metadata.write_bytes(b"interrupted write")
     link(8192)
+
+
+def grow_sibling_section(linker, work):
+    root = work / "section-growth"
+    root.mkdir()
+    entry = root / "caller.o"
+    src = root / "input.s"
+    src.write_text(".text\n.globl _start\n_start: mov datum(%rip),%edi\nmov $60,%eax\nsyscall\n")
+    run("as", "-o", entry, src)
+    data = root / "data.o"
+    cache = root / "cache"
+    previous = []
+    for generation, length in enumerate([8, 8192]):
+        src.write_text(f'.section .data.buffer,"aw"\n.space {length}\n'
+                       '.section .data.value,"aw"\n.globl datum\ndatum: .long 13\n')
+        run("as", "-o", data, src)
+        image = root / str(generation)
+        result = run(linker, "--audit", "--stats", "--cache-dir", cache, *previous, "-o", image,
+                     entry, data, capture_output=True)
+        assert subprocess.run([image]).returncode == 13
+        if previous:
+            assert b"reused 1 of 2" in result.stderr, result.stderr
+        previous = ["--previous", image]
 
 
 def audit_stub_generations(linker, work):
@@ -490,6 +513,7 @@ if __name__ == "__main__":
         insert_dependency(args.compiler, args.linker, Path(directory))
         insert_compiler_module(args.compiler, args.linker, Path(directory))
         grow_earlier_module(args.linker, Path(directory))
+        grow_sibling_section(args.linker, Path(directory))
         competing_generations(args.linker, Path(directory))
         fanout(args.linker, Path(directory), data=False)
         fanout(args.linker, Path(directory), data=True)

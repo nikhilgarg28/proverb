@@ -90,7 +90,7 @@ pub fn allocate(requests: &[(Key, usize, usize)], previous: &Plan) -> Result<Pla
 }
 
 fn path(dir: &Path, generation: &blake3::Hash) -> std::path::PathBuf {
-    dir.join(format!("placement-v3-{generation}"))
+    dir.join(format!("placement-v4-{generation}"))
 }
 
 pub fn load(dir: &Path, generation: &blake3::Hash) -> Option<Plan> {

@@ -238,67 +238,66 @@ fn link(
     // One load segment per protection class. Preserve module and object order
     // within each segment; group independent functions on the same pages.
     pending.sort_by_key(|&(flags, _, _, _, _)| flags);
-    let groups: Vec<_> = pending.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1).collect();
-    let mut requests = Vec::with_capacity(groups.len());
-    for &group in &groups {
-        let mut used = 0usize;
-        let mut max_align = 1;
-        for &(_, _, _, align, bytes) in group {
-            used = used
-                .checked_next_multiple_of(align)
-                .and_then(|n| n.checked_add(bytes.len()))
-                .ok_or("module size overflow")?;
-            max_align = max_align.max(align);
-        }
-        let capacity = if used <= PAGE {
-            // The verified kernel's precondition follows from the group size check.
-            (unsafe { proverb_link_small_class(used as u32) }) as usize
+    // Duplicate ELF section names are legal. Disambiguate only within a
+    // module and spelling, so inserting unrelated sections preserves identity.
+    let mut occurrences = HashMap::new();
+    let mut requests = Vec::with_capacity(pending.len());
+    for &(flags, module, index, alignment, bytes) in &pending {
+        let section = files[module].section_by_index(index)?;
+        let name = section.name()?;
+        let ordinal = occurrences.entry((module, flags, name)).or_insert(0u64);
+        let mut hash = blake3::Hasher::new_derive_key("Proverb ELF placement section v1");
+        hash.update(&module_ids[module]);
+        hash.update(&ordinal.to_le_bytes());
+        hash.update(name.as_bytes());
+        *ordinal += 1;
+        let length = bytes.len();
+        let capacity = if length <= PAGE {
+            // Nonempty sections enter pending; the kernel accepts at most PAGE.
+            (unsafe { proverb_link_small_class(length as u32) }) as usize
         } else {
-            used.checked_next_multiple_of(PAGE)
-                .ok_or("module slot overflow")?
+            length
+                .checked_next_multiple_of(PAGE)
+                .ok_or("section slot overflow")?
         };
         requests.push((
-            (group[0].0, module_ids[group[0].1]),
+            (flags, *hash.finalize().as_bytes()),
             capacity,
-            capacity.min(PAGE).max(max_align),
+            capacity.min(PAGE).max(alignment),
         ));
     }
     let plan = placement::allocate(&requests, &previous.layout)?;
-    for class in groups.chunk_by(|a, b| a[0].0 == b[0].0) {
-        let flags = class[0][0].0;
+    let mut first = 0;
+    for class in pending.chunk_by(|a, b| a.0 == b.0) {
+        let flags = class[0].0;
         let base = placement::base(flags);
         let file_base = image
             .len()
             .checked_next_multiple_of(PAGE)
             .ok_or("image too large")?;
         let mut end = file_base;
-        for &group in class {
-            let mut relative = plan[&(flags, module_ids[group[0].1])].start;
-            for &(_, module, index, align, bytes) in group {
-                relative = relative
-                    .checked_next_multiple_of(align)
-                    .ok_or("section overflow")?;
-                let offset = file_base
-                    .checked_add(relative)
-                    .ok_or("file offset overflow")?;
-                let next = offset.checked_add(bytes.len()).ok_or("section overflow")?;
-                if image.len() < next {
-                    image.resize(next, 0);
-                }
-                image[offset..next].copy_from_slice(bytes);
-                sections.insert(
-                    (module, index),
-                    Segment {
-                        offset,
-                        address: base + relative as u64,
-                        size: bytes.len(),
-                        flags,
-                    },
-                );
-                end = end.max(next);
-                relative += bytes.len();
+        for (&(_, module, index, _, bytes), &(key, _, _)) in class.iter().zip(&requests[first..]) {
+            let relative = plan[&key].start;
+            let offset = file_base
+                .checked_add(relative)
+                .ok_or("file offset overflow")?;
+            let next = offset.checked_add(bytes.len()).ok_or("section overflow")?;
+            if image.len() < next {
+                image.resize(next, 0);
             }
+            image[offset..next].copy_from_slice(bytes);
+            sections.insert(
+                (module, index),
+                Segment {
+                    offset,
+                    address: base + relative as u64,
+                    size: bytes.len(),
+                    flags,
+                },
+            );
+            end = end.max(next);
         }
+        first += class.len();
         segments.push(Segment {
             offset: file_base,
             address: base,
