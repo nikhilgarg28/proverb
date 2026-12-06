@@ -6452,6 +6452,19 @@ fn bound_runtime_models_keep_the_observed_value_in_logical_scope() {
 }
 
 #[test]
+fn a_generic_snapshot_contract_uses_the_callers_snapshot_type() {
+    let source = include_str!("generic-snapshot-contract.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong = source.replace("let h = diagonal<u32>();", "let h = diagonal<u8>();");
+    assert_ne!(wrong, source);
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(diagnostics.contains("error[P0312]"), "{diagnostics}");
+}
+
+#[test]
 fn equivalence_uses_the_declared_logical_model_type() {
     let source = include_str!("declared-model-equivalence.prvb");
     let (core, diagnostics) = elaborate(source);

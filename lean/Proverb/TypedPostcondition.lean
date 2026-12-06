@@ -102,9 +102,13 @@ private def applyEvidence (p : Program) (context : Generics.Scope) (models : Mod
   return witnesses.foldl ProofKernel.Term.app term
 
 private abbrev Scope := LogicalWitness.Scope
-def contractArguments (p : Program) (parameters : List TypeParameter) (bounds : List TraitApplication) :
-    Except String LogicalWitness.Scope :=
-  LogicalWitness.scope p parameters bounds (LogicalWitness.boundSnapshotParameters p parameters bounds)
+def contractArguments (p : Program) (parameters : List TypeParameter) (bounds : List TraitApplication)
+    (post : Proverb.TypedPostcondition) : Except String LogicalWitness.Scope := do
+  -- Snapshot carrier arguments quantify over the declared type parameters.
+  -- The predicate acquires no proofs from those binders. Calls still supply
+  -- the carriers derived from the substituted runtime types.
+  let requests := post.snapshots ++ post.proofArguments.toList.flatMap (·.snapshots)
+  LogicalWitness.scope p parameters bounds (LogicalWitness.boundSnapshotParameters p parameters bounds requests)
 
 private def shiftLocals (locals : Locals) : Locals :=
   locals.map fun (x,v) => (x,v.map (shift 1))
@@ -789,12 +793,13 @@ private partial def body (holds : HoldModels) (contract : BodyContract) (p : Pro
   | _ => .error "typed postcondition: this runtime statement is not represented"
 
 private def contractScope (p : Program) (f : FnDecl) (parameters : List TypeParameter)
-    (bounds : List TraitApplication) : Except String (Scope × List LTerm × LTerm) := do
+    (bounds : List TraitApplication) (post : Proverb.TypedPostcondition) :
+    Except String (Scope × List LTerm × LTerm) := do
   unless representedContract f do
     throw "typed postcondition: resources or mixed contracts are not represented"
   unless (f.params.map (·.name)).eraseDups.length == f.params.length do
     throw "typed postcondition: duplicate parameter"
-  let scope ← contractArguments p parameters bounds
+  let scope ← contractArguments p parameters bounds post
   let domains ← f.params.zipIdx.mapM fun (parameter,i) => modelType p (shiftModels i scope.models) parameter.ty
   let resultType ← modelType p (shiftModels f.params.length scope.models) f.ret
   return (scope,domains,resultType)
@@ -810,8 +815,9 @@ private def resultPredicate (p : Program) (f : FnDecl) (scope : Scope) (resultTy
   return ds.foldr ProofKernel.Term.pi (.pi (shift finals.length resultType) finalResult)
 
 def representedContractScope (program : Program) (f : FnDecl) (parameters : List TypeParameter)
-    (bounds : List TraitApplication) : Except String (Scope × List LTerm × LTerm) := do
-  let (scope,domains,result) ← contractScope program f parameters bounds
+    (bounds : List TraitApplication) (post : Proverb.TypedPostcondition) :
+    Except String (Scope × List LTerm × LTerm) := do
+  let (scope,domains,result) ← contractScope program f parameters bounds post
   return (scope,domains,← resultPredicate program f scope result)
 
 /-- Entry ranges follow from physical parameter types, including the
@@ -947,7 +953,7 @@ def checkRequirement (env : Lean.Environment) (definitions : List ProofKernel.De
     unless f.body.isSome && post.requirement.isNone && trivialBodyPredicate post.condition do
       throw "a private body certificate cannot supply a public contract"
   if let some predicate := post.requirement then
-    let (scope,domains,_) ← contractScope p f parameters bounds
+    let (scope,domains,_) ← contractScope p f parameters bounds post
     let signature := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi (.sort 0))
     let predicate ← applyEvidence p {parameters,bounds} scope.models (Evidence.ofScope scope) post predicate
     ProofKernel.check env {definitions, term := scope.domains.foldr ProofKernel.Term.lam predicate, type := signature}
@@ -958,7 +964,7 @@ def checkDeclaration (env : Lean.Environment) (p : Program) (f : FnDecl)
     (parameters : List TypeParameter) (bounds : List TraitApplication) : Except String Unit := do
   let some post := f.typedPostcondition | return ()
   checkRequirement env p.logicalDefinitions p f parameters bounds post
-  let (scope,domains,resultType) ← contractScope p f parameters bounds
+  let (scope,domains,resultType) ← contractScope p f parameters bounds post
   let models := shiftModels f.params.length scope.models
   let range ← entryRangePremise p models f post
   let _ ← entrySnapshotDomains p models (shiftModels f.params.length scope.snapshots) f post range.isSome
@@ -974,7 +980,7 @@ def obligation (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostc
     (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
     (program : Program := {}) (bounds : List TraitApplication := []) : Except String (LTerm × LTerm) := do
   let p := {program with fns := functions,genericFns}
-  let (scope,domains,resultType) ← contractScope p f parameters bounds
+  let (scope,domains,resultType) ← contractScope p f parameters bounds post
   let boundModels := shiftModels f.params.length scope.models
   let boundEvidence := shiftEvidence f.params.length (Evidence.ofScope scope)
   let some code := f.body | throw "typed postcondition: a checked body is required"
@@ -1001,7 +1007,7 @@ def check (env : Lean.Environment) (definitions : List ProofKernel.Definition)
   let (conditionType,goal) ← obligation functions f post parameters genericFns program bounds
   let p := {program with fns := functions,genericFns}
   checkRequirement env definitions p f parameters bounds post
-  let scope ← contractArguments p parameters bounds
+  let scope ← contractArguments p parameters bounds post
   let close (t : LTerm) := scope.domains.foldr ProofKernel.Term.lam t
   let condition ← applyEvidence p {parameters,bounds} scope.models (Evidence.ofScope scope) post post.condition
   let proofPost := match post.proofArguments with
@@ -1385,7 +1391,7 @@ def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedP
     (program : Program := {}) (bounds : List TraitApplication := [])
     (control : Bool := false) : Except String ObligationPlan := do
   let p := {program with fns := functions,genericFns}
-  let (scope,domains,_) ← contractScope p f parameters bounds
+  let (scope,domains,_) ← contractScope p f parameters bounds post
   let names := parameters.map (fun p => BinderOrigin.model p.name) ++
     scope.snapshots.map (fun (name,_) => BinderOrigin.snapshotType name) ++
     scope.evidence.map (fun (a,_) => BinderOrigin.logicalEvidence a) ++

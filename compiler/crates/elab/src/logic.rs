@@ -2030,6 +2030,10 @@ pub(crate) fn typed_postcondition(
         matches!(def, Def::Planned(i)
         if proverb_resolve::names::PLANNED[i as usize].0 == "False")
     };
+    let is_snapshot = |def| {
+        matches!(def, Def::Builtin(i)
+        if proverb_resolve::names::BUILTIN[i as usize].0 == "Snap")
+    };
     let logical_use = |n: Node<'_>| {
         if typed_formula(n, resolved, f.file, &shared_model_eq)
             || (!custom_models.is_empty() && any_descendant(n, &mut |n| custom_capture(n)))
@@ -2043,7 +2047,7 @@ pub(crate) fn typed_postcondition(
                 return false;
             }
             match u.def {
-                def if is_false(def) => true,
+                def if is_false(def) || is_snapshot(def) => true,
                 Def::Member => true,
                 Def::Item(item)
                     if resolved.world.item(item).kind == proverb_resolve::ItemKind::Prop =>
@@ -2198,7 +2202,7 @@ pub(crate) fn typed_postcondition(
         if at.start < span.start || at.end > span.end {
             return false;
         }
-        if is_false(u.def) {
+        if is_false(u.def) || is_snapshot(u.def) {
             return true;
         }
         let Def::Item(item) = u.def else {
@@ -2925,11 +2929,26 @@ fn postcondition(
         cx.runtime_models.push((receiver, cx.parameters.len()));
         cx.parameters.push((u32::MAX, Term::Sort { level: 1 }));
     }
-    let snapshot_parameters = proverb_core::logical_witness::bound_snapshot_parameters(
+    let bound_snapshots = proverb_core::logical_witness::bound_snapshot_parameters(
         &program.generics.traits,
         generic,
         bounds,
     );
+    let source_snapshot = |source: &proverb_types::Generic| {
+        decl.children()
+            .filter(|node| matches!(node.kind(), K::Needs | K::Gives | K::Params))
+            .any(|node| {
+                parameter_carriers(cx.resolved, cx.checked, cx.file, node, source.decl).snapshot
+            })
+    };
+    let snapshot_parameters = generic
+        .iter()
+        .zip(type_parameters())
+        .filter(|(parameter, source)| {
+            bound_snapshots.contains(parameter) || source_snapshot(source)
+        })
+        .map(|(parameter, _)| parameter)
+        .collect::<Vec<_>>();
     for (parameter, source) in generic.iter().zip(type_parameters()) {
         if snapshot_parameters.contains(&parameter) {
             let receiver = if f.trait_owner.is_some() && source.name == "Self" {

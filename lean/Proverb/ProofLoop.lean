@@ -569,7 +569,7 @@ def obligation (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : Lis
     (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
     (program : Program := {}) (bounds : List TraitApplication := []) : Except String (Term × Term) := do
   let program := {program with fns := functions,genericFns}
-  let (scope,domains,result) ← TypedPostcondition.representedContractScope program f parameters bounds
+  let (scope,domains,result) ← TypedPostcondition.representedContractScope program f parameters bounds post
   let some code := f.body | throw "proof loop: missing runtime body"
   let inputs := (List.range domains.length).map fun index => ProofKernel.Term.bound (domains.length - 1 - index)
   let state : State := {
@@ -605,7 +605,7 @@ def check (env : Lean.Environment) (definitions : List ProofKernel.Definition)
   let (conditionType,goal) ← obligation f post functions parameters genericFns program bounds
   let program := {program with fns := functions,genericFns}
   TypedPostcondition.checkRequirement env definitions program f parameters bounds post
-  let scope ← TypedPostcondition.contractArguments program parameters bounds
+  let scope ← TypedPostcondition.contractArguments program parameters bounds post
   let evidence := TypedPostcondition.Evidence.ofScope scope
   let condition ← TypedPostcondition.predicateInScope program {parameters,bounds} scope.models evidence post post.condition
   let proofPost := match post.proofArguments with

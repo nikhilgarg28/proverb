@@ -2438,6 +2438,13 @@ fn bound_runtime_models_erase_in_both_profiles() {
 }
 
 #[test]
+fn generic_snapshot_requirements_check_and_erase_at_both_widths() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-snapshot-contract.prvb"
+    ));
+}
+
+#[test]
 fn declared_model_equivalence_checks_and_erases_through_a_call() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/declared-model-equivalence.prvb"

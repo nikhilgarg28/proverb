@@ -1,0 +1,39 @@
+logic fn good<T>(s: Snap<T>) -> Prop { s === s }
+
+logic fn diagonal<T>() -> @(forall |s: Snap<T>| good<T>(s)) {
+    |s| {
+        rewrite good<T>(s) => (s === s) using unfold!(good<T>(s));
+        _
+    }
+}
+
+fn keep<T>(x: T) -> T
+    needs(@(forall |s: Snap<T>| good<T>(s)))
+{
+    x
+}
+
+fn retain<T>(x: T) -> T
+    gives(@(forall |s: Snap<T>| s === s))
+{
+    x
+}
+
+fn forward<T>(x: T) -> T
+    needs(@(forall |s: Snap<T>| good<T>(s)))
+{
+    let mut again = true;
+    while again {
+        let known = prove(forall |s: Snap<T>| good<T>(s));
+        again = false;
+    }
+    retain(keep(x))
+}
+
+fn main() -> u32 {
+    let h = diagonal<u32>();
+    let a = forward(42u32);
+    let q = diagonal<u8>();
+    let b = forward(7u8);
+    if b == 7u8 { a } else { 0 }
+}

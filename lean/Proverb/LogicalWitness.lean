@@ -52,8 +52,8 @@ private def snapshotBoundReceivers (p : Program) (bounds : List TraitApplication
     else none
 
 def boundSnapshotParameters (p : Program) (parameters : List TypeParameter)
-    (bounds : List TraitApplication) : List TypeParameter :=
-  let receivers := snapshotBoundReceivers p bounds
+    (bounds : List TraitApplication) (requests : List Ty := []) : List TypeParameter :=
+  let receivers := snapshotBoundReceivers p bounds ++ requests
   parameters.filter fun parameter => receivers.any (needsSnapshotParameter parameter.name)
 
 /-- A generic implementation quantifies the snapshot types appearing in its

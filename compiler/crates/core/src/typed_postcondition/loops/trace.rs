@@ -830,7 +830,7 @@ pub fn derive(
         bounds,
         ..program.into()
     };
-    let (scope, domains, _, models) = contract_scope(declarations, function, parameters, bounds)?;
+    let (scope, domains, _, models) = contract_scope(declarations, function, post)?;
     let code = function
         .body
         .as_ref()

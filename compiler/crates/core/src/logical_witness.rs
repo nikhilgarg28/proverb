@@ -139,6 +139,15 @@ pub fn bound_snapshot_parameters<'a>(
     parameters: &'a [TypeParameter],
     bounds: &[TraitApplication],
 ) -> Vec<&'a TypeParameter> {
+    snapshot_parameters(traits, parameters, bounds, &[])
+}
+
+fn snapshot_parameters<'a>(
+    traits: &[TraitDecl],
+    parameters: &'a [TypeParameter],
+    bounds: &[TraitApplication],
+    requested: &[&Ty],
+) -> Vec<&'a TypeParameter> {
     if parameters.is_empty() {
         return vec![];
     }
@@ -148,6 +157,7 @@ pub fn bound_snapshot_parameters<'a>(
         .filter(|parameter| {
             receivers
                 .iter()
+                .chain(requested)
                 .any(|ty| mentions_snapshot_parameter(ty, &parameter.name))
         })
         .collect()
@@ -187,20 +197,21 @@ impl Scope {
         parameters: &[TypeParameter],
         bounds: &[TraitApplication],
     ) -> Result<Self> {
-        Self::new_in(traits, parameters, bounds, None)
+        Self::new_in(traits, parameters, bounds, None, &[])
     }
     pub(crate) fn new_in(
         traits: &[TraitDecl],
         parameters: &[TypeParameter],
         bounds: &[TraitApplication],
         program: Option<&Program>,
+        requested_snapshots: &[&Ty],
     ) -> Result<Self> {
         Self::with_snapshot_parameters(
             traits,
             parameters,
             bounds,
             program,
-            &bound_snapshot_parameters(traits, parameters, bounds),
+            &snapshot_parameters(traits, parameters, bounds, requested_snapshots),
         )
     }
 

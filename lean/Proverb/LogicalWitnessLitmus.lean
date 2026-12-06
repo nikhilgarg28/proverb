@@ -709,6 +709,45 @@ private def runtimeSnapshotBoundTests : List Test :=
     {name,rule := "core.check.generic-logic",prog,accept,
      run := if accept then some (.returned "42") else none}
 
+def generatedRuntimeSnapshotArgument (seed : Nat) : Program × Bool := Id.run do
+  let fault := seed % 3
+  let first := if seed / 3 % 2 == 0 then 8 else 32
+  let second := if seed / 6 % 2 == 0 then 16 else 64
+  let t := Ty.param "T"
+  let u := Ty.param "U"
+  let parameters : List TypeParameter := [{name := "T"},{name := "U"}]
+  let eq ty a b := [ty,a,b].foldl app (.constant "Eq" [1])
+  let reflexive ty a := [ty,a].foldl app (.constant "Eq.refl" [1])
+  let close body := [.sort 1,.sort 1,.sort 1,.bound 2].foldr ProofKernel.Term.lam body
+  let genericRequirement : LTerm := .pi (.bound 1) (eq (.bound 2) (.bound 0) (.bound 0))
+  let keep : GenericFnDecl := {parameters,definition := {
+    name := "keep",params := [⟨"x",.val,t⟩],ret := t,body := some (.ret (mv "x") []),
+    typedPostcondition := some {
+      models := [t,u],snapshots := [if fault == 1 then .param "Missing" else t],
+      requirement := some (close genericRequirement),
+      condition := close (.lam (.bound 3) (c "True")),
+      proof := close (.lam genericRequirement (c "True.intro"))}}}
+  let snapshot := unsignedSnapshot (if fault == 2 then second else first)
+  let premise : LTerm := .pi snapshot (eq (RuntimeModel.shift 1 snapshot) (.bound 0) (.bound 0))
+  let witness : LTerm := .lam snapshot (reflexive (RuntimeModel.shift 1 snapshot) (.bound 0))
+  let continuation : LTerm := .pi (c "Nat") (.pi (c "True") (c "True"))
+  let rest : LTerm := .lam (c "Nat") (.lam (c "True") (.bound 0))
+  let call : RVal := .instance (.function "keep" [.int first,.int second] []) [.val (.integer first false 7)] [] []
+  let main := {main with
+    body := some (blk [letv "r" (.int first) call, .ret (.nat 42) []]),
+    typedPostcondition := some {
+      condition := .lam (c "Nat") (c "True"),
+      proof := [premise,continuation,witness,rest].foldl app (c "And.intro")}}
+  return ({genericFns := [keep],fns := [main]},fault == 0)
+
+private def runtimeSnapshotArgumentTests : List Test :=
+  [("a runtime contract can quantify over its generic snapshot carrier",0),
+   ("a runtime contract cannot request an undeclared snapshot carrier",1),
+   ("runtime calls supply the snapshot carrier of the actual type argument",2)].map fun (name,mode) =>
+    let (prog,accept) := generatedRuntimeSnapshotArgument mode
+    {name,rule := "core.check.generic-logic",prog,accept,
+     run := if accept then some (.returned "42") else none}
+
 private def boundEntrySnapshot (fault firstWidth secondWidth : Nat) : Except String Program := do
   let t := Ty.param "T"
   let u := Ty.param "U"
@@ -754,7 +793,7 @@ private def boundEntrySnapshotTests : List Test :=
     {name,rule := "core.check.generic-logic",prog,accept,
       run := if accept then some (.returned "42") else none}
 
-def tests : List Test := boundEntrySnapshotTests ++ runtimeSnapshotBoundTests ++ genericEnumModelTests ++ genericRecordModelTests ++ composedEnumTests ++ composedRecordTests ++ modelBoundTests ++ genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ customCaptureTests ++ [
+def tests : List Test := boundEntrySnapshotTests ++ runtimeSnapshotBoundTests ++ runtimeSnapshotArgumentTests ++ genericEnumModelTests ++ genericRecordModelTests ++ composedEnumTests ++ composedRecordTests ++ modelBoundTests ++ genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ customCaptureTests ++ [
   {name := "logical equivalence may relate distinct values",rule := "logic.eq.equiv",
     accept := true,prog := coarseRelation false,run := some (.returned "42")},
   {name := "logical equivalence cannot substitute for identity",rule := "logic.eq.equiv",

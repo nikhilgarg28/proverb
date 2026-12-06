@@ -1780,3 +1780,13 @@ promising that the models are the same value from equivalence alone.
 Contracts on an abstract instantiation of that generic record still
 need to carry the type argument's snapshot. Evidence for the associated
 model of an abstract `T: Model` still needs the trait's associated bound.
+
+A typed runtime requirement can quantify over `Snap<T>` without a
+`T: Model` bound. Both checkers quantify the requested type argument's
+snapshot carrier. Calls substitute the carrier derived from their actual
+type argument. A source regression discharges an opaque requirement at
+`u32` and `u8`, forwards it through a generic function with a loop, and
+rejects evidence for the wrong width. Quantifying over the carrier does
+not supply a snapshot value for a particular runtime place. Public
+contracts observing a `model!(place)` with an abstract component still
+need that versioned value at function entry and at calls.

@@ -1225,6 +1225,8 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         diff_evidence(root, &exporter, fuzz.min(1000), "nested-terminal-write");
     let runtime_snapshot_bounds =
         diff_evidence(root, &exporter, fuzz.min(1000), "runtime-snapshot-bound");
+    let runtime_snapshot_arguments =
+        diff_evidence(root, &exporter, fuzz.min(1000), "runtime-snapshot-argument");
     let bound_entry_snapshots =
         diff_evidence(root, &exporter, fuzz.min(1000), "bound-entry-snapshot");
     let indirect_calls =
@@ -1302,6 +1304,7 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         && fieldless_linear_matches
         && nested_terminal_writes
         && runtime_snapshot_bounds
+        && runtime_snapshot_arguments
         && bound_entry_snapshots
         && indirect_calls
         && comparisons

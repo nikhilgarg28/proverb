@@ -261,7 +261,7 @@ def derive (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : List Fn
     (program : Program := {}) (bounds : List TraitApplication := [])
     (requested : Option (List Boundary) := none) : Except String Result := do
   let program := {program with fns := functions,genericFns}
-  let (scope,domains,_) ← TypedPostcondition.representedContractScope program f parameters bounds
+  let (scope,domains,_) ← TypedPostcondition.representedContractScope program f parameters bounds post
   let some code := f.body | throw "proof loop trace: missing body"
   let inputs := (List.range domains.length).map fun index => ProofKernel.Term.bound (domains.length - 1 - index)
   let state : ProofLoop.State := {

@@ -1351,11 +1351,53 @@ pub fn instantiated_terms_in(
 ) -> Result<(Term, Term)> {
     instantiated_terms_scoped(program.into(), parameters, bounds, post)
 }
+
+fn argument_scope(
+    declarations: Declarations<'_>,
+    predicates: &[&TypedPostcondition],
+) -> Result<Scope> {
+    let requested = predicates
+        .iter()
+        .flat_map(|post| {
+            post.snapshots.iter().chain(
+                post.proof_arguments
+                    .iter()
+                    .flat_map(|arguments| &arguments.snapshots),
+            )
+        })
+        .collect::<Vec<_>>();
+    Scope::new_in(
+        declarations.traits,
+        declarations.parameters,
+        declarations.bounds,
+        declarations.program,
+        &requested,
+    )
+}
+
+/// Compare substituted public predicates in the same erased type scope.
+pub fn predicate_scope_in(
+    program: &crate::Program,
+    parameters: &[TypeParameter],
+    bounds: &[crate::TraitApplication],
+    predicates: &[&TypedPostcondition],
+) -> Result<Scope> {
+    argument_scope(
+        Declarations {
+            parameters,
+            bounds,
+            ..program.into()
+        },
+        predicates,
+    )
+}
+
 /// Instantiate a declaration's predicate without requesting a body certificate.
 pub fn instantiated_predicate_in(
     program: &crate::Program,
     parameters: &[TypeParameter],
     bounds: &[crate::TraitApplication],
+    scope: &Scope,
     post: &TypedPostcondition,
     predicate: &Term,
 ) -> Result<Term> {
@@ -1364,16 +1406,7 @@ pub fn instantiated_predicate_in(
         bounds,
         ..program.into()
     };
-    let scope = Scope::new_in(
-        declarations.traits,
-        parameters,
-        bounds,
-        declarations.program,
-    )?;
-    Ok(scope.close(
-        declarations.apply(&scope.models, &Evidence::from(&scope), post, predicate)?,
-        true,
-    ))
+    declarations.apply(&scope.models, &Evidence::from(scope), post, predicate)
 }
 
 fn instantiated_terms_scoped(
@@ -1387,12 +1420,7 @@ fn instantiated_terms_scoped(
         bounds,
         ..declarations
     };
-    let scope = Scope::new_in(
-        declarations.traits,
-        parameters,
-        bounds,
-        declarations.program,
-    )?;
+    let scope = argument_scope(declarations, &[post])?;
     let evidence = Evidence::from(&scope);
     Ok((
         scope.close(
@@ -1470,16 +1498,10 @@ pub fn obligation_in(
 fn contract_scope(
     declarations: Declarations<'_>,
     function: &FnDecl,
-    parameters: &[TypeParameter],
-    bounds: &[crate::TraitApplication],
+    post: &TypedPostcondition,
 ) -> Result<(Scope, Vec<Term>, Term, Models)> {
     contract_shape(function)?;
-    let scope = Scope::new_in(
-        declarations.traits,
-        parameters,
-        bounds,
-        declarations.program,
-    )?;
+    let scope = argument_scope(declarations, &[post])?;
     let mut models = scope.models.clone();
     let mut domains = Vec::new();
     for p in &function.params {
@@ -1577,7 +1599,7 @@ pub fn requirement_terms_in(
         bounds,
         ..program.into()
     };
-    let (scope, domains, _, _) = contract_scope(declarations, function, parameters, bounds)?;
+    let (scope, domains, _, _) = contract_scope(declarations, function, post)?;
     let signature = domains
         .into_iter()
         .rev()
@@ -1606,8 +1628,7 @@ pub fn declaration_terms_in(
         bounds,
         ..program.into()
     };
-    let (scope, domains, result_predicate, models) =
-        contract_scope(declarations, function, parameters, bounds)?;
+    let (scope, domains, result_predicate, models) = contract_scope(declarations, function, post)?;
     let range = entry_range_premise(Some(program), &models, &function.params, post)?;
     let snapshot_types = if post.known_snapshot_groups.is_empty() {
         Models::new()
@@ -2041,10 +2062,7 @@ fn obligation_scoped(
     declarations: Declarations<'_>,
     mut trace: Option<&mut plan::Trace>,
 ) -> Result<(Term, Term)> {
-    let parameters = declarations.parameters;
-    let bounds = declarations.bounds;
-    let (scope, domains, result_predicate, models) =
-        contract_scope(declarations, function, parameters, bounds)?;
+    let (scope, domains, result_predicate, models) = contract_scope(declarations, function, post)?;
     let mut evidence = Evidence::from(&scope);
     for _ in &function.params {
         evidence = shift_evidence(&evidence)?;

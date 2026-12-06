@@ -472,28 +472,23 @@ pub(super) fn canonicalize(
         &proverb_core::generics::declarations::impl_scope(implementation),
         member,
     );
-    let scope = proverb_core::logical_witness::Scope::new(
-        &program.generics.traits,
+    let scope = proverb_core::typed_postcondition::predicate_scope_in(
+        program,
         &context.parameters,
         &context.bounds,
+        &[actual, &expected],
     )
     .map_err(|_| unsupported(at, "this implementation's proof scope"))?;
     let instantiate = |post: &proverb_core::TypedPostcondition, term: &Term| {
-        let mut predicate = proverb_core::typed_postcondition::instantiated_predicate_in(
+        proverb_core::typed_postcondition::instantiated_predicate_in(
             program,
             &context.parameters,
             &context.bounds,
+            &scope,
             post,
             term,
         )
-        .map_err(|_| unsupported(at, "this instantiated trait predicate"))?;
-        for _ in &scope.domains {
-            let Term::Lam { body, .. } = predicate else {
-                return Err(mismatch());
-            };
-            predicate = *body;
-        }
-        Ok(predicate)
+        .map_err(|_| unsupported(at, "this instantiated trait predicate"))
     };
     // Resolve only compiler-built dictionary projections to their selected
     // source declarations. General definitional equality would also compute

@@ -556,6 +556,8 @@ def main (args : List String) : IO UInt32 := do
       exportEntrySnapshots "nested-terminal-write" n file Litmus.generatedNestedTerminalWrite
   | ["runtime-snapshot-bound", n, file] =>
       exportEntrySnapshots "runtime-snapshot-bound" n file LogicalWitnessLitmus.generatedRuntimeSnapshotBound
+  | ["runtime-snapshot-argument", n, file] =>
+      exportEntrySnapshots "runtime-snapshot-argument" n file LogicalWitnessLitmus.generatedRuntimeSnapshotArgument
   | ["bound-entry-snapshot", n, file] =>
       exportEntrySnapshots "bound-entry-snapshot" n file LogicalWitnessLitmus.generatedBoundEntrySnapshot
   | ["indirect-call-certificate", n, file] =>
