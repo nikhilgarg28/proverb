@@ -1,0 +1,11 @@
+[package]
+name = "proverb-link"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+object = { version = "=0.40.0", default-features = false, features = ["read_core", "elf", "std"] }
+tempfile = "3"
+blake3 = "=1.8.9"
+rustix = { version = "1", features = ["fs"] }

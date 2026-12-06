@@ -1,0 +1,558 @@
+//! Linux x86-64 static PIE linking and verified module reuse.
+mod audit;
+mod cache;
+mod publish;
+mod stubs;
+use object::{Object, ObjectSection, ObjectSymbol};
+use std::{
+    collections::HashMap,
+    env,
+    error::Error,
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Command, ExitCode},
+};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+const BASE: u64 = 0;
+const PAGE: usize = 4096;
+
+unsafe extern "C" {
+    fn proverb_link_small_class(bytes: u32) -> u32;
+    fn proverb_link_check_pc32(
+        sh: u32,
+        sl: u32,
+        ah: u32,
+        al: u32,
+        ph: u32,
+        pl: u32,
+        field: u32,
+    ) -> bool;
+}
+
+fn verify(symbol: u64, addend: i64, place: u64, field: u32) -> bool {
+    // The Proverb extern function accepts only scalar words and accesses no host memory.
+    unsafe {
+        proverb_link_check_pc32(
+            (symbol >> 32) as u32,
+            symbol as u32,
+            (addend >> 32) as u32,
+            addend as u32,
+            (place >> 32) as u32,
+            place as u32,
+            field,
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Segment {
+    offset: usize,
+    address: u64,
+    size: usize,
+    flags: u32,
+}
+type Location = (usize, object::SectionIndex);
+
+fn put16(bytes: &mut [u8], at: usize, value: u16) {
+    bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+}
+fn put32(bytes: &mut [u8], at: usize, value: u32) {
+    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+fn put64(bytes: &mut [u8], at: usize, value: u64) {
+    bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+}
+
+fn header(image: &mut [u8], entry: u64, segments: &[Segment]) {
+    image[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    put16(image, 16, 3); // static PIE, with image-relative relocations only
+    put16(image, 18, 62);
+    put32(image, 20, 1);
+    put64(image, 24, entry);
+    put64(image, 32, 64);
+    put16(image, 52, 64);
+    put16(image, 54, 56);
+    put16(image, 56, (segments.len() + 1) as u16);
+    for (index, seg) in segments.iter().enumerate() {
+        let ph = 64 + 56 * index;
+        put32(image, ph, 1);
+        put32(image, ph + 4, seg.flags);
+        put64(image, ph + 8, seg.offset as u64);
+        put64(image, ph + 16, seg.address);
+        put64(image, ph + 24, seg.address);
+        put64(image, ph + 32, seg.size as u64);
+        put64(image, ph + 40, seg.size as u64);
+        put64(image, ph + 48, PAGE as u64);
+    }
+    let stack = 64 + segments.len() * 56;
+    put32(image, stack, object::elf::PT_GNU_STACK.0);
+    put32(image, stack + 4, 6);
+    put64(image, stack + 48, 16);
+}
+
+fn link(
+    inputs: &[Vec<u8>],
+    entry: &str,
+    cache: Option<&cache::Cache>,
+    audit_image: bool,
+    previous_image_to_verify: Option<&[u8]>,
+) -> Result<(Vec<u8>, usize)> {
+    let mut reused = 0;
+    let files: Vec<_> = inputs
+        .iter()
+        .map(|bytes| object::File::parse(bytes.as_slice()))
+        .collect::<std::result::Result<_, _>>()?;
+    let mut sections = HashMap::<Location, Segment>::new();
+    let mut segments = vec![Segment {
+        offset: 0,
+        address: 0,
+        size: PAGE,
+        flags: 4,
+    }];
+    let mut image = vec![0; PAGE];
+    let mut pending = Vec::new();
+    for (module, file) in files.iter().enumerate() {
+        if file.format() != object::BinaryFormat::Elf
+            || file.architecture() != object::Architecture::X86_64
+            || !file.is_little_endian()
+            || file.kind() != object::ObjectKind::Relocatable
+        {
+            return Err("expected Linux x86-64 relocatable ELF".into());
+        }
+        for section in file.sections() {
+            let object::SectionFlags::Elf {
+                sh_flags: flags,
+                sh_type,
+            } = section.flags()
+            else {
+                return Err("unknown section format".into());
+            };
+            let flags = flags.0;
+            if section.name()? == ".note.GNU-stack" && flags & 4 != 0 {
+                return Err("executable stack request".into());
+            }
+            if flags & 2 == 0 {
+                let bookkeeping = matches!(
+                    sh_type,
+                    object::elf::SHT_SYMTAB | object::elf::SHT_STRTAB | object::elf::SHT_RELA
+                );
+                if !bookkeeping
+                    && section.name()? != ".comment"
+                    && !(section.name()? == ".note.GNU-stack" && section.size() == 0)
+                {
+                    return Err(format!("unsupported auxiliary section {}", section.name()?).into());
+                }
+                continue;
+            }
+            if flags & !7 != 0 || section.align() > PAGE as u64 || flags & 5 == 5 {
+                return Err(format!("unsupported flags/alignment for {}", section.name()?).into());
+            }
+            if !matches!(
+                section.kind(),
+                object::SectionKind::Text
+                    | object::SectionKind::ReadOnlyData
+                    | object::SectionKind::Data
+            ) {
+                if section.size() == 0 && section.kind() == object::SectionKind::UninitializedData {
+                    continue;
+                }
+                return Err(format!("unsupported loadable section {}", section.name()?).into());
+            }
+            // Static metadata can have a read-only section type but needs special processing.
+            let name = section.name()?;
+            if ![".text", ".rodata", ".data"].iter().any(|root| {
+                name == *root
+                    || name
+                        .strip_prefix(*root)
+                        .is_some_and(|rest| rest.starts_with('.'))
+            }) {
+                return Err(format!("unsupported section {name}").into());
+            }
+            if section.size() == 0 {
+                continue;
+            }
+            let bytes = section.data()?;
+            if bytes.len() as u64 != section.size() || !section.align().max(1).is_power_of_two() {
+                return Err("invalid section size or alignment".into());
+            }
+            let protection =
+                4 | (if flags & 1 != 0 { 2 } else { 0 }) | (if flags & 4 != 0 { 1 } else { 0 });
+            pending.push((
+                protection,
+                module,
+                section.index(),
+                section.align().max(1) as usize,
+                bytes,
+            ));
+        }
+    }
+    // One load segment per protection class. Preserve module and object order
+    // within each segment; group independent functions on the same pages.
+    pending.sort_by_key(|&(flags, _, _, _, _)| flags);
+    let mut reserved_end = image.len();
+    for group in pending.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
+        let flags = group[0].0;
+        let new_segment = segments.last().unwrap().flags != flags || segments.len() == 1;
+        let mut used = 0usize;
+        let mut max_align = 1;
+        for &(_, _, _, align, bytes) in group {
+            used = used
+                .checked_next_multiple_of(align)
+                .and_then(|n| n.checked_add(bytes.len()))
+                .ok_or("module size overflow")?;
+            max_align = max_align.max(align);
+        }
+        let capacity = if used <= PAGE {
+            // The verified kernel's precondition follows from the group size check.
+            (unsafe { proverb_link_small_class(used as u32) }) as usize
+        } else {
+            used.checked_next_multiple_of(PAGE)
+                .ok_or("module slot overflow")?
+        };
+        let alignment = if new_segment {
+            PAGE
+        } else {
+            capacity.min(PAGE).max(max_align)
+        };
+        let start = reserved_end
+            .checked_next_multiple_of(alignment)
+            .ok_or("image too large")?;
+        reserved_end = start.checked_add(capacity).ok_or("module slot overflow")?;
+        image.resize(start, 0);
+        for &(_, module, index, align, bytes) in group {
+            let offset = image
+                .len()
+                .checked_next_multiple_of(align)
+                .ok_or("section overflow")?;
+            image.resize(offset, 0);
+            image.extend_from_slice(bytes);
+            sections.insert(
+                (module, index),
+                Segment {
+                    offset,
+                    address: BASE + offset as u64,
+                    size: bytes.len(),
+                    flags,
+                },
+            );
+        }
+        if new_segment {
+            segments.push(Segment {
+                offset: start,
+                address: BASE + start as u64,
+                size: image.len() - start,
+                flags,
+            });
+        } else {
+            let segment = segments.last_mut().unwrap();
+            segment.size = image.len() - segment.offset;
+        }
+    }
+    let mut globals = HashMap::new();
+    for (module, file) in files.iter().enumerate() {
+        for sym in file.symbols() {
+            if let object::SymbolFlags::Elf { st_info, .. } = sym.flags()
+                && !matches!(
+                    st_info.st_type(),
+                    object::elf::STT_NOTYPE
+                        | object::elf::STT_FUNC
+                        | object::elf::STT_OBJECT
+                        | object::elf::STT_SECTION
+                        | object::elf::STT_FILE
+                )
+            {
+                return Err("unsupported symbol type".into());
+            }
+            if sym.is_global()
+                && sym.name()?.starts_with("pv_dev_")
+                && sym.name()?.ends_with(".body")
+            {
+                return Err("non-local reference or definition of a private function body".into());
+            }
+            if sym.is_common() || sym.is_weak() {
+                return Err("unsupported common or weak binding".into());
+            }
+            if !sym.is_global() || sym.is_undefined() {
+                continue;
+            }
+            let seg = sym
+                .section_index()
+                .and_then(|i| sections.get(&(module, i)))
+                .ok_or("unsupported global definition")?;
+            if sym.address() > seg.size as u64 || sym.size() > seg.size as u64 - sym.address() {
+                return Err("symbol outside section".into());
+            }
+            let addr = seg.address + sym.address();
+            if globals
+                .insert(
+                    sym.name()?,
+                    (addr, seg.flags, sym.address() < seg.size as u64),
+                )
+                .is_some()
+            {
+                return Err("duplicate global definition".into());
+            }
+        }
+    }
+    let mut needed = std::collections::BTreeSet::new();
+    for file in &files {
+        for section in file.sections() {
+            for (_, rel) in section.relocations() {
+                if let object::RelocationTarget::Symbol(id) = rel.target() {
+                    let symbol = file.symbol_by_index(id)?;
+                    let name = symbol.name()?;
+                    if stubs::is_canonical(name) {
+                        needed.insert(name);
+                    }
+                }
+            }
+        }
+    }
+    let slots = stubs::install(
+        &needed,
+        cache.map(|c| c.directory()),
+        &mut globals,
+        &mut image,
+        &mut segments,
+    )?;
+    if 64 + 56 * (segments.len() + 1) > PAGE {
+        return Err("program header reservation exhausted".into());
+    }
+    let &(start, flags, inside) = globals.get(entry).ok_or("missing entry")?;
+    if flags & 1 == 0 || !inside {
+        return Err("entry outside executable code".into());
+    }
+    for (module, file) in files.iter().enumerate() {
+        let placements = cache::ordered_sections(module, file, &sections);
+        let receipt = cache.and_then(|cache| {
+            cache
+                .key(&inputs[module], file, &placements, &globals)
+                .map(|key| (cache, key))
+        });
+        if let Some((cache, key)) = receipt
+            && cache.recover(key, &placements, &mut image)
+        {
+            reused += 1;
+            continue;
+        }
+        for section in file.sections() {
+            let Some(seg) = sections.get(&(module, section.index())) else {
+                continue;
+            };
+            let mut sites = std::collections::BTreeSet::new();
+            for (offset, rel) in section.relocations() {
+                if !matches!(
+                    rel.flags(),
+                    object::RelocationFlags::Elf {
+                        r_type: object::elf::R_X86_64_PC32 | object::elf::R_X86_64_PLT32
+                    }
+                ) || rel.has_implicit_addend()
+                {
+                    return Err("unsupported relocation".into());
+                }
+                if offset
+                    .checked_add(4)
+                    .is_none_or(|end| end > seg.size as u64)
+                {
+                    return Err("relocation outside section".into());
+                }
+                if sites
+                    .range(offset.saturating_sub(3)..=offset + 3)
+                    .next()
+                    .is_some()
+                {
+                    return Err("overlapping relocations".into());
+                }
+                sites.insert(offset);
+                let object::RelocationTarget::Symbol(index) = rel.target() else {
+                    return Err("unsupported relocation target".into());
+                };
+                let symbol = file.symbol_by_index(index)?;
+                let target = if symbol.is_undefined() || needed.contains(symbol.name()?) {
+                    globals.get(symbol.name()?).ok_or("unresolved symbol")?.0
+                } else {
+                    let dst = symbol
+                        .section_index()
+                        .and_then(|i| sections.get(&(module, i)))
+                        .ok_or("unplaced target")?;
+                    if symbol.address() > dst.size as u64 {
+                        return Err("target outside section".into());
+                    }
+                    dst.address + symbol.address()
+                };
+                let at = seg.offset + offset as usize;
+                let place = BASE + at as u64;
+                let value = i32::try_from(
+                    i128::from(target) + i128::from(rel.addend()) - i128::from(place),
+                )?;
+                put32(&mut image, at, value as u32);
+                let field = u32::from_le_bytes(image[at..at + 4].try_into()?);
+                if !verify(target, rel.addend(), place, field) {
+                    return Err(
+                        std::io::Error::other("Proverb rejected the relocation encoding").into(),
+                    );
+                }
+            }
+        }
+        if let Some((cache, key)) = receipt
+            && let Err(e) = cache.remember(key, &placements, &image)
+        {
+            eprintln!("module cache write: {e}");
+        }
+    }
+    header(&mut image, start, &segments);
+    if audit_image || reused != 0 {
+        audit::check(
+            inputs,
+            &sections,
+            &slots,
+            entry,
+            previous_image_to_verify.unwrap_or(&image),
+        )
+        .map_err(|e| std::io::Error::other(format!("independent image audit: {e}")))?;
+    }
+    if previous_image_to_verify.is_some_and(|old| old != image) {
+        return Err(
+            std::io::Error::other("image differs from reconstructed layout or bytes").into(),
+        );
+    }
+    Ok((image, reused))
+}
+
+#[derive(Debug)]
+struct Unsupported(String);
+
+impl std::fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl Error for Unsupported {}
+
+fn run() -> Result<()> {
+    let mut args = env::args_os().skip(1);
+    let mut compiler_main = false;
+    let mut cache_dir = None;
+    let mut previous = None;
+    let mut stats = false;
+    let mut audit_image = false;
+    let mut check_image = None;
+    let mut output = None;
+    let mut fallback = None;
+    let mut entry = String::from("_start");
+    let mut paths = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--cache-dir") => {
+                cache_dir = Some(PathBuf::from(args.next().ok_or("missing cache directory")?))
+            }
+            Some("--previous") => {
+                previous = Some(PathBuf::from(
+                    args.next().ok_or("missing previous executable")?,
+                ))
+            }
+            Some("--check-image") => {
+                check_image = Some(PathBuf::from(args.next().ok_or("missing image path")?))
+            }
+            Some("--audit") => audit_image = true,
+            Some("--stats") => stats = true,
+            Some("--proverb-main") => compiler_main = true,
+            Some("-o") => output = Some(PathBuf::from(args.next().ok_or("missing output path")?)),
+            Some("--entry") => {
+                entry = args
+                    .next()
+                    .ok_or("missing entry name")?
+                    .into_string()
+                    .map_err(|_| "invalid entry name")?
+            }
+            Some("--fallback") => fallback = Some(args.next().ok_or("missing platform linker")?),
+            Some(s) if s.starts_with('-') => return Err(format!("unknown option {s}").into()),
+            _ => paths.push(PathBuf::from(arg)),
+        }
+    }
+    if paths.is_empty() {
+        return Err("provide at least one object".into());
+    }
+    let mut inputs = paths
+        .iter()
+        .map(fs::read)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    if compiler_main {
+        if entry != "_start" || fallback.is_some() {
+            return Err(
+                "driver startup requires _start and delegates fallback to the driver".into(),
+            );
+        }
+        inputs.insert(
+            0,
+            include_bytes!(concat!(env!("OUT_DIR"), "/start.o")).to_vec(),
+        );
+    }
+    let cache = cache_dir.as_deref().and_then(cache::Cache::open);
+    if let Some(path) = check_image {
+        if output.is_some() || fallback.is_some() {
+            return Err("--check-image takes no output or fallback".into());
+        }
+        let candidate = fs::read(path)?;
+        link(&inputs, &entry, cache.as_ref(), true, Some(&candidate))?;
+        return Ok(());
+    }
+    let out =
+        output.ok_or("usage: proverb-link -o OUTPUT [--entry SYMBOL] [--fallback LD] OBJECT...")?;
+    if let Ok(actual) = out.canonicalize()
+        && paths
+            .iter()
+            .any(|p| p.canonicalize().is_ok_and(|p| p == actual))
+    {
+        return Err("output aliases an input".into());
+    }
+    let dir = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    match link(&inputs, &entry, cache.as_ref(), audit_image, None) {
+        Ok((bytes, reused)) => {
+            publish::write_image(tmp.as_file_mut(), previous.as_deref(), &bytes)?;
+            if stats {
+                eprintln!("reused {reused} of {} objects", inputs.len());
+            }
+        }
+        Err(reason) if reason.is::<std::io::Error>() => return Err(reason),
+        Err(reason) => {
+            let Some(ld) = fallback else {
+                return Err(Box::new(Unsupported(reason.to_string())));
+            };
+            eprintln!("system link: {reason}");
+            if !Command::new(ld)
+                .args(["-static", "-e", &entry])
+                .arg("-o")
+                .arg(tmp.path())
+                .args(&paths)
+                .status()?
+                .success()
+            {
+                return Err("system link failed".into());
+            }
+        }
+    }
+    fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700))?;
+    tmp.persist(out)?;
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("proverb-link: {e}");
+            if e.is::<Unsupported>() {
+                ExitCode::from(2)
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+    }
+}

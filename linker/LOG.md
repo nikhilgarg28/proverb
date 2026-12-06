@@ -1,0 +1,37 @@
+# Linker engineering log
+
+Add an entry when an attempted proof, target port, optimization or workload reveals a limitation. Record the operation, observed behavior, workaround, verification evidence and remaining obligation.
+
+## First Linux x86-64 build
+
+| Operation | Observation | Current treatment and next obligation |
+|---|---|---|
+| Write a patch to a caller-owned image | The single-byte writer's `final(destination) === value` postcondition checks. A conditional slice-wide frame contract and an arithmetic return contract did not elaborate in the forms tried. | Executable Proverb checks validate bounds, preflight the complete ordered plan and exercise unaffected neighboring bytes. A reusable byte-sequence model with range replacement, extensional equality and a disjoint-write lemma would support a whole-plan proof. That proof remains open. |
+| Convert the displacement to and from little-endian bytes | The checked extern interface accepts scalar words. The mixed-width conversions needed here were awkward to express in compilable source. | The oracle rebuilds a wide value from words and compares the result against the four emitted bytes. A checked integer conversion and endian reader/writer with round-trip laws would eliminate bit loops on the verification path. |
+| Forward a slice to a helper | Re-slicing the full mutable slice in the forwarding function produced P0312. | Passing the existing slice with `&mut image` compiled. Keep the forwarding example in the relocation test. |
+| Reuse bitmap slots | A partially occupied final bitmap word can otherwise allocate past the logical slot count. A freed slot can be claimed again. | Exercise the partial word and double release. The next proof should connect a live slot's linear ownership to a disjoint byte interval and permit changing its class only when empty. |
+| Reuse linked bytes | Object contents alone cannot distinguish a moved caller or an import bound at a different address. | Receipts include placements and external binding values. The audit independently resolves definitions and checks PC-relative fields with Proverb. Native tests damage both a receipt and an output relocation, and keep an old executable running while its callee moves in the new build. A missing-dependency mutation and a general reverse dependency index remain milestone work. |
+| Publish a new executable | File identity and the path of the current generation serve different purposes, especially when the earlier generation is still running. | Link into a fresh private inode and rename it after validation. A useful library model would expose an immutable snapshot, positioned reads and writes, independent clones and atomic name replacement. The byte kernel can already be exercised without any filesystem model. Crash durability, signed macOS generations and Windows sharing need separate target tests. |
+| Bootstrap the implementation | The current source kernel can enforce byte operations, while reading an object, managing an inode and invoking platform APIs require host support. | The Rust adapter bootstraps the Proverb crate as an ordinary native object. Its parser, ELF headers, process start and publication are outside the Proverb proof boundary. CI executes the generated binary and tests a verifier rejection. |
+
+## First performance baseline
+
+Linux x86-64, kernel 6.18.64, GCC 14.2, release-built linker. The BLAKE3 test interleaved 31 links per tool from two cached objects and checked the reference empty-input digest after every link. Startup below includes process launch, compression, writing the digest and exit. LLD was available via the Rust toolchain. Mold was unavailable.
+
+| BLAKE3 mode | Median link | Median launch through exit | Executable bytes |
+|---|---:|---:|---:|
+| Proverb clean | 1.13 ms | 0.27 ms | 19,557 |
+| Proverb warm, unchanged objects | 1.52 ms | 0.22 ms | 19,557 |
+| GNU ld, static | 2.40 ms | 0.27 ms | 13,352 |
+| LLD, static | 6.22 ms | 0.22 ms | 8,888 |
+
+The clean writer won on this small workload. Receipt lookup, whole-input processing and re-audit leave the warm path slower than our own clean link. The custom image also includes packing slack. This run establishes neither a large-image crossover nor a reason to enable automatic selection by default.
+
+Nine runs per test package measured the public CLI. On the current hosted runtime, these measurements include system linking. The edited case inserts a passing assertion into one test. Times are median wall-clock milliseconds.
+
+| Proverb package | Cold | Unchanged | One test edited | Link stage after edit |
+|---|---:|---:|---:|---:|
+| Linker kernel | 119.3 | 41.9 | 81.3 | 17.4 |
+| Code organization example | 82.8 | 26.7 | 52.2 | 16.1 |
+
+Next measure a supported multi-module application with high function and data fan-out, report bytes reprocessed and fallback frequency, and repeat the hosted test workload once that runner can use the custom linker.

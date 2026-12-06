@@ -1,0 +1,44 @@
+# Proverb development linker
+
+This independent package links a freestanding Linux x86-64 executable from ordinary relocatable ELF objects. The Proverb library operates on slices, slot bitmaps and integer addresses. A Rust host reads objects, places sections, resolves names, emits the ELF image and publishes the executable. The host uses the compiled Proverb library for size classes and independent relocation checks.
+
+## Build and run
+
+From the repository root on Linux x86-64, with Rust and GNU binutils installed, run the following. These paths assume Cargo's default target directories.
+
+```sh
+(cd compiler && cargo build --locked --release -p proverb-driver)
+export PROVERB="$PWD/compiler/target/release/proverb"
+cargo build --locked --release --manifest-path linker/host/Cargo.toml
+export PROVERB_LINK="$PWD/linker/host/target/release/proverb-link"
+"$PROVERB" test --manifest-path linker/Proverb.toml --lib
+python3 linker/tests/native.py "$PROVERB" "$PROVERB_LINK"
+```
+
+Use `proverb build --dev-linker auto` or `proverb run --dev-linker auto` for an eligible native dev binary. The default is the system linker. The driver selects the system toolchain for release, C codegen and hosted test executables. A missing linker or unsupported input falls back. A verification disagreement fails the build before publication.
+
+For a freestanding entry, give the standalone tool the ordered object files. An optional `--cache-dir` retains module receipts and canonical stub slots. `--previous` allows filesystem cloning. `--stats` reports receipt hits. Use the same cache for an audit of a generation built with persistent stub slots.
+
+```sh
+"$PROVERB_LINK" --audit --stats --cache-dir .link-state --previous demo -o demo start.o app.o
+"$PROVERB_LINK" --check-image demo --cache-dir .link-state start.o app.o
+```
+
+## Supported inputs and reuse
+
+The current writer supports static PIE, local and strong symbols, ordinary text, read-only and initialized data, and signed PC-relative 32-bit relocations. A small startup object calls the Proverb entry when invoked by the driver. Dynamic imports, archives, TLS, unwind/debug records, nonempty BSS and unknown section semantics use the platform link path. The standalone `--fallback LD` supports freestanding static links. The driver retains its original hosted link command.
+
+A module receipt depends on the original object bytes, the actual linker/verifier executable, the placement of its sections and the addresses of its imported or canonical symbols. Cache hits still undergo an independent image audit. One shared executable arena provides stable canonical addresses. Internal direct calls use a local body symbol. Candidate images publish by renaming a fresh inode on the destination filesystem. Existing processes can finish on the previous inode.
+
+The current writer recomputes placement and materializes the candidate image on each link. Receipts save relocation work. Slab bitmap operations are available in the library. The writer currently packs module extents by permission class and size rather than persisting a complete slab state across edits.
+
+## Measuring changes
+
+`tests/profile.py` takes the linker executable and the directory containing BLAKE3's portable C implementation. It measures identical cached input objects, validates the official digest after each execution, and reports medians for each available system linker. The C file is a benchmark input. `tests/profile_tests.py` runs two actual Proverb test packages through the public CLI and records cold, unchanged and one-test-edit times.
+
+```sh
+python3 linker/tests/profile.py "$PROVERB_LINK" /path/to/BLAKE3/c
+python3 linker/tests/profile_tests.py "$PROVERB"
+```
+
+The [engineering log](LOG.md) records measurements, proof coverage, encountered limitations and candidate library models. The [development linker RFC](https://github.com/nikhilgarg28/proverb/pull/90) defines the milestone exit criteria.
