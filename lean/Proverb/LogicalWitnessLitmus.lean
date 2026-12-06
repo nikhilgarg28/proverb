@@ -19,6 +19,34 @@ private def snapshotProgram (receiver : Ty) (width : Nat) (signed : Bool) (unbou
   { traits := [{name := "SnapshotBridge",logicalModels := ["Self"],logicalSelfSnapshot := true,logicalInterface := some family}]
     impls := [{name := "bridge",application := {name := "SnapshotBridge",receiver},logicalWitness := some convert}]
     fns := [main] }
+
+private def aggregateSnapshot (receiver : Ty) (snapshot : LTerm) : Program :=
+  let family : LTerm := .lam (.sort 1) (.pi (.bound 0) (.bound 1))
+  {traits := [{name := "Image",logicalSelfSnapshot := true,logicalInterface := some family}]
+   impls := [{name := "image",application := {name := "Image",receiver},logicalWitness := some (.lam snapshot (.bound 0))}]
+   fns := [main]}
+
+private def unsignedSnapshot (width : Nat) : LTerm :=
+  let (domain,range) := RuntimeModel.integerSnapshot width false
+  [domain,range].foldl app (.constant "PSigma" [1,0])
+
+private def recordSnapshot (actualWidth writtenWidth : Nat) : Program :=
+  let leaf := RuntimeModel.productType [unsignedSnapshot writtenWidth] (RuntimeModel.marker {name := "Leaf"}).1
+  let record := RuntimeModel.productType [leaf,c "Bool"] (RuntimeModel.marker {name := "Record"}).1
+  {aggregateSnapshot (.named "Record") record with
+    structs := [{name := "Leaf",fields := [("value",.int actualWidth)]},
+                {name := "Record",fields := [("leaf",.named "Leaf"),("flag",.bool)]}]}
+
+private def enumSnapshot (wrongTag : Bool := false) : Program :=
+  let payloads := if wrongTag then [[unsignedSnapshot 8],[]] else [[],[unsignedSnapshot 8]]
+  let snapshot := RuntimeModel.productType [EnumModel.payloadType payloads] (RuntimeModel.marker {name := "Choice"}).1
+  {aggregateSnapshot (.named "Choice") snapshot with
+    enums := [{name := "Choice",variants := [("Empty",[]),("Full",[.int 8])]}]}
+
+private def phantomSnapshot (writtenWidth : Nat) : Program :=
+  let snapshot := (RuntimeModel.marker {name := "Packet",arguments := [unsignedSnapshot writtenWidth]}).1
+  {aggregateSnapshot (.apply "Packet" [.int 8] []) snapshot with
+    genericStructs := [{parameters := [{name := "T"}],definition := {name := "Packet",fields := []}}]}
 private def program : Program := {
   traits := [{name := "Truth",logicalInterface := some interface}]
   impls := [{name := "truth-u32",application := {name := "Truth",receiver := u32},logicalWitness := some witness}]
@@ -198,6 +226,18 @@ private def genericWitnessTests : List Test := [
 ]
 
 def tests : List Test := genericWitnessTests ++ [
+  {name := "a record snapshot witness preserves nested field ranges",rule := "core.check.generic-logic",accept := true,
+    prog := recordSnapshot 8 8,run := some (.returned "42")},
+  {name := "a record snapshot cannot substitute a wider nested field",rule := "core.check.generic-logic",accept := false,
+    prog := recordSnapshot 8 16},
+  {name := "an enum snapshot witness preserves its ordered tags and payloads",rule := "core.check.generic-logic",accept := true,
+    prog := enumSnapshot,run := some (.returned "42")},
+  {name := "an enum snapshot cannot move a payload to another tag",rule := "core.check.generic-logic",accept := false,
+    prog := enumSnapshot true},
+  {name := "an applied snapshot witness retains unused type arguments",rule := "core.check.generic-logic",accept := true,
+    prog := phantomSnapshot 8,run := some (.returned "42")},
+  {name := "a snapshot cannot use an unrelated phantom argument",rule := "core.check.generic-logic",accept := false,
+    prog := phantomSnapshot 16},
   {name := "a snapshot witness uses the signed range of its receiver",rule := "core.check.generic-logic",accept := true,
     prog := snapshotProgram (.sint 8) 8 true,run := some (.returned "42")},
   {name := "a snapshot witness uses the width of its receiver",rule := "core.check.generic-logic",accept := false,
@@ -290,7 +330,11 @@ private def generatedFamily (seed : Nat) : Program × Bool := Id.run do
   return ({program with traits := [t],impls := [d]},mode == 0 || mode == 7)
 
 def generated (seed : Nat) : Program × Bool :=
-  if seed / 32 % 8 == 5 then
+  if seed / 32 % 8 == 6 then
+    let width := [8,16,32,64,128][seed / 4 % 5]!
+    let wrong := seed % 2 == 0
+    (recordSnapshot width (if wrong then (if width == 8 then 16 else 8) else width),!wrong)
+  else if seed / 32 % 8 == 5 then
     let width := [8,16,32,64,128][seed / 4 % 5]!
     let signed := seed / 4 % 2 == 0
     let mode := seed % 4

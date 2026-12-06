@@ -334,6 +334,7 @@ fn runtime_type(
     receiver: &Receiver,
     names: &crate::HashMap<ItemId, String>,
     available: &[(Receiver, Term)],
+    target: Option<proverb_target::Target>,
 ) -> Option<proverb_core::Ty> {
     use proverb_core::Ty;
     if let Some(index) = available.iter().position(|(r, _)| r == receiver) {
@@ -344,7 +345,7 @@ fn runtime_type(
         Receiver::Applied(id, args) => Ty::Apply(
             names.get(id)?.clone(),
             args.iter()
-                .map(|a| runtime_type(a, names, available))
+                .map(|a| runtime_type(a, names, available, target))
                 .collect::<Option<Vec<_>>>()?,
             vec![],
         ),
@@ -352,11 +353,9 @@ fn runtime_type(
             "bool" => Ty::Bool,
             "char" => Ty::Char,
             name => {
-                // The logical integer model is independent of the width;
-                // the runtime type lowering still owns target validation.
                 let signed = name.starts_with('i');
                 let width = match &name[1..] {
-                    "size" => 64,
+                    "size" => target?.pointer_width.bits(),
                     n => n.parse().ok()?,
                 };
                 if signed {
@@ -372,23 +371,27 @@ fn runtime_type(
     })
 }
 impl Traits {
+    pub(super) fn snapshot_receiver_type(&self, receiver: &Receiver) -> Option<proverb_core::Ty> {
+        runtime_type(receiver, &self.model_names, &[], self.model_program.target)
+    }
+
     pub(super) fn snapshot(&self, receiver: &Receiver) -> Option<Term> {
-        use proverb_core::Ty;
-        let Receiver::Builtin(i) = receiver else {
-            return None;
-        };
-        let name = proverb_resolve::names::BUILTIN[*i as usize].0;
-        if name == "bool" {
-            return proverb_core::runtime_model::snapshot_type(&Ty::Bool).ok();
-        }
-        let integer = proverb_types::IntTy::from_name(name)?;
-        let bits = integer.bits(self.model_program.target?);
-        let ty = if integer.signed() {
-            Ty::SInt(bits)
-        } else {
-            Ty::Int(bits)
-        };
-        proverb_core::runtime_model::snapshot_type(&ty).ok()
+        let ty = self.snapshot_receiver_type(receiver)?;
+        proverb_core::runtime_model::snapshot_type(Some(&self.model_program), &ty).ok()
+    }
+
+    pub(super) fn snapshot_field(
+        &self,
+        receiver: &Receiver,
+        value: Term,
+        field: &str,
+    ) -> Option<Term> {
+        let ty = self.snapshot_receiver_type(receiver)?;
+        let (shape, types) =
+            proverb_core::runtime_model::struct_snapshot(&self.model_program, &ty).ok()?;
+        let index = shape.fields.iter().position(|(name, _)| name == field)?;
+        let (tail, _) = proverb_core::runtime_model::marker(&shape.origin).ok()?;
+        proverb_core::runtime_model::project(&types, &tail, value, index).ok()
     }
 
     fn scoped_inputs(
@@ -408,7 +411,12 @@ impl Traits {
         receiver: &Receiver,
         available: &[(Receiver, Term)],
     ) -> Option<Term> {
-        let ty = runtime_type(receiver, &self.model_names, available)?;
+        let ty = runtime_type(
+            receiver,
+            &self.model_names,
+            available,
+            self.model_program.target,
+        )?;
         let models = available
             .iter()
             .enumerate()
@@ -423,7 +431,12 @@ impl Traits {
         value: Term,
         field: &str,
     ) -> Option<Term> {
-        let ty = runtime_type(receiver, &self.model_names, available)?;
+        let ty = runtime_type(
+            receiver,
+            &self.model_names,
+            available,
+            self.model_program.target,
+        )?;
         let models = available
             .iter()
             .enumerate()
@@ -470,7 +483,12 @@ impl Traits {
         receiver: &Receiver,
         available: &[(Receiver, Term)],
     ) -> Option<(proverb_core::runtime_model::EnumShape, Vec<Vec<Term>>)> {
-        let ty = runtime_type(receiver, &self.model_names, available)?;
+        let ty = runtime_type(
+            receiver,
+            &self.model_names,
+            available,
+            self.model_program.target,
+        )?;
         let models = available
             .iter()
             .enumerate()

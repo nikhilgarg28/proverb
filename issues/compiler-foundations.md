@@ -1287,3 +1287,13 @@ signedness cannot satisfy the interface. Target-sized receiver snapshots
 use the width selected for the build. Abstract snapshot inputs, aggregate
 snapshots and replacing the structural model at ordinary capture sites
 remain open.
+
+Aggregate snapshot types preserve record fields, enum tags and their
+payloads, and applied type arguments, including unused ones. A record
+capture builds every field snapshot from the model of the current value
+and checks the required numeric range evidence. A logical function can
+project snapshot fields with their bounded types and source visibility.
+The regression uses a nested record and checks a shared capture whose
+range evidence comes from its precondition. Reusing a proof after
+replacing the record rejects. Enum value capture, automatic nested range
+facts, erased ghost fields and abstract snapshot parameters remain open.

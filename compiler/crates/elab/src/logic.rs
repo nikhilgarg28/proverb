@@ -533,6 +533,8 @@ struct Context<'a> {
     /// it across scopes does not retain a value or a fact: expr still checks the
     /// live binding and every projection checks its actual kernel model.
     model_values: BTreeMap<u32, Receiver>,
+    /// Snapshot projections use the declaration's snapshot field types.
+    snapshot_values: BTreeMap<u32, Receiver>,
     runtime_values: BTreeMap<u32, sequence::RuntimeValue>,
     /// Mutable formals' result-model binders, present only while checking gives.
     final_parameters: Vec<(u32, usize)>,
@@ -584,6 +586,7 @@ impl<'a> Context<'a> {
             rewrites: vec![],
             local_values: vec![],
             model_values: BTreeMap::new(),
+            snapshot_values: BTreeMap::new(),
             runtime_values: BTreeMap::new(),
             final_parameters: vec![],
             visible_facts: None,

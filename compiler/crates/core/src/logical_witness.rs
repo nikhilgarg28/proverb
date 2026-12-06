@@ -18,9 +18,10 @@ fn model(ty: &Ty) -> Result<Term> {
 /// Apply exactly the models named by the declaration's telescope. The result
 /// is an unchecked candidate type; callers still admit it through the kernel.
 pub fn instantiated(t: &TraitDecl, a: &TraitApplication, interface: &Term) -> Result<Term> {
-    instantiated_with(t, a, interface, model)
+    instantiated_with(None, t, a, interface, model)
 }
 pub(crate) fn instantiated_with(
+    program: Option<&Program>,
     t: &TraitDecl,
     a: &TraitApplication,
     interface: &Term,
@@ -49,7 +50,10 @@ pub(crate) fn instantiated_with(
                 })
             })?;
     Ok(if t.logical_self_snapshot {
-        app(family, crate::runtime_model::snapshot_type(&a.receiver)?)
+        app(
+            family,
+            crate::runtime_model::snapshot_type(program, &a.receiver)?,
+        )
     } else {
         family
     })
@@ -143,7 +147,7 @@ impl Scope {
             let Some(interface) = &declaration.logical_interface else {
                 continue;
             };
-            let domain = instantiated_with(declaration, bound, interface, |ty| {
+            let domain = instantiated_with(program, declaration, bound, interface, |ty| {
                 crate::runtime_model::model_type(program, &scope.models, ty)
             })?;
             scope.domains.push(domain);
@@ -304,16 +308,22 @@ pub(crate) fn selected(
                 .logical_interface
                 .as_ref()
                 .ok_or("logical witness has no interface")?;
-            let ty = instantiated_with(tr, application, interface, |ty| {
-                shifted_by(
-                    &crate::runtime_model::model_type(
-                        Some(self.environment.program),
-                        self.models,
-                        ty,
-                    )?,
-                    self.nodes.len(),
-                )
-            })?;
+            let ty = instantiated_with(
+                Some(self.environment.program),
+                tr,
+                application,
+                interface,
+                |ty| {
+                    shifted_by(
+                        &crate::runtime_model::model_type(
+                            Some(self.environment.program),
+                            self.models,
+                            ty,
+                        )?,
+                        self.nodes.len(),
+                    )
+                },
+            )?;
             let value = WitnessRef::Node(self.nodes.len());
             self.nodes.push(WitnessNode { ty, value: term });
             self.memo.push((application.clone(), value.clone()));
@@ -360,7 +370,7 @@ pub fn implementation_type(p: &Program, d: &crate::ImplDecl) -> Result<Term> {
         .as_ref()
         .ok_or("no logical implementation interface")?;
     let scope = Scope::new_in(&p.generics.traits, &d.parameters, &d.bounds, Some(p))?;
-    let result = instantiated_with(declaration, &d.application, interface, |ty| {
+    let result = instantiated_with(Some(p), declaration, &d.application, interface, |ty| {
         crate::runtime_model::model_type(Some(p), &scope.models, ty)
     })?;
     Ok(scope.close(result, false))

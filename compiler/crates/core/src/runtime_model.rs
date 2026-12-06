@@ -169,10 +169,12 @@ pub fn project(fields: &[Term], tail: &Term, value: Term, index: usize) -> Resul
 pub struct StructShape {
     pub origin: ModelOrigin,
     pub fields: Vec<(String, Ty)>,
+    snapshot_complete: bool,
 }
 pub struct EnumShape {
     pub origin: ModelOrigin,
     pub variants: Vec<(String, Vec<Ty>)>,
+    snapshot_complete: bool,
 }
 fn enum_shape(program: &Program, ty: &Ty) -> Result<(EnumShape, Vec<Ty>)> {
     match ty {
@@ -192,6 +194,7 @@ fn enum_shape(program: &Program, ty: &Ty) -> Result<(EnumShape, Vec<Ty>)> {
                             arguments: vec![],
                         }),
                     variants: declaration.variants.clone(),
+                    snapshot_complete: declaration.model_origin.is_none(),
                 },
                 vec![],
             ))
@@ -235,6 +238,7 @@ fn enum_shape(program: &Program, ty: &Ty) -> Result<(EnumShape, Vec<Ty>)> {
                             )
                         })
                         .collect(),
+                    snapshot_complete: true,
                 },
                 arguments.clone(),
             ))
@@ -316,6 +320,10 @@ fn shape(program: &Program, ty: &Ty) -> Result<(StructShape, Vec<Ty>)> {
                             arguments: vec![],
                         }),
                     fields: declaration.fields.clone(),
+                    snapshot_complete: declaration.model_origin.is_none()
+                        && declaration.representation
+                            == crate::syntax::StructRepresentation::Ordinary
+                        && declaration.invariants.is_empty(),
                 },
                 vec![],
             ))
@@ -354,6 +362,9 @@ fn shape(program: &Program, ty: &Ty) -> Result<(StructShape, Vec<Ty>)> {
                         .iter()
                         .map(|(name, ty)| (name.clone(), substitution.ty(ty)))
                         .collect(),
+                    snapshot_complete: declaration.definition.representation
+                        == crate::syntax::StructRepresentation::Ordinary
+                        && declaration.definition.invariants.is_empty(),
                 },
                 arguments.clone(),
             ))
@@ -362,7 +373,7 @@ fn shape(program: &Program, ty: &Ty) -> Result<(StructShape, Vec<Ty>)> {
     }
 }
 pub fn model_type(program: Option<&Program>, models: &Models, ty: &Ty) -> Result<Term> {
-    derive(program, models, ty, &[], &[])
+    derive::<false>(program, models, ty, &[], &[])
 }
 /// The scalar snapshot preserves the mathematical value and checked range.
 pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
@@ -396,7 +407,11 @@ pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
     Ok((domain, range))
 }
 
-pub fn snapshot_type(ty: &Ty) -> Result<Term> {
+pub fn snapshot_type(program: Option<&Program>, ty: &Ty) -> Result<Term> {
+    derive::<true>(program, &Models::new(), ty, &[], &[])
+}
+
+fn scalar_snapshot(ty: &Ty) -> Result<Term> {
     let (width, signed) = match ty {
         Ty::Bool => return Ok(c("Bool", &[])),
         Ty::Unit => return Ok(c("PUnit", &[1])),
@@ -410,7 +425,7 @@ pub fn snapshot_type(ty: &Ty) -> Result<Term> {
     Ok(apps(c("PSigma", &[1, 0]), [domain, range]))
 }
 
-fn derive(
+fn derive<const SNAPSHOT: bool>(
     program: Option<&Program>,
     models: &Models,
     ty: &Ty,
@@ -421,14 +436,6 @@ fn derive(
         return Ok(model.clone());
     }
     match ty {
-        Ty::Param(name) => models
-            .get(name)
-            .cloned()
-            .ok_or_else(|| "runtime model: missing abstract model".into()),
-        Ty::Int(_) | Ty::TargetInt(_, false) | Ty::Char => Ok(c("Nat", &[])),
-        Ty::SInt(_) | Ty::TargetInt(_, true) => Ok(c("Int", &[])),
-        Ty::Bool => Ok(c("Bool", &[])),
-        Ty::Unit => Ok(c("PUnit", &[1])),
         Ty::Named(name) | Ty::Apply(name, _, _) => {
             if active.contains(name) {
                 return Err("runtime model: recursive aggregate models are not represented".into());
@@ -440,9 +447,12 @@ fn derive(
             };
             if is_enum {
                 let (mut shape, arguments) = enum_shape(p, ty)?;
+                if SNAPSHOT && !shape.snapshot_complete {
+                    return Err("an erased enum layout cannot determine its snapshot".into());
+                }
                 let args = arguments
                     .iter()
-                    .map(|arg| derive(program, models, arg, active, known))
+                    .map(|arg| derive::<SNAPSHOT>(program, models, arg, active, known))
                     .collect::<Result<Vec<_>>>()?;
                 let known = arguments
                     .into_iter()
@@ -459,16 +469,19 @@ fn derive(
                     .map(|(_, fields)| {
                         fields
                             .iter()
-                            .map(|ty| derive(program, models, ty, &active, &known))
+                            .map(|ty| derive::<SNAPSHOT>(program, models, ty, &active, &known))
                             .collect::<Result<Vec<_>>>()
                     })
                     .collect::<Result<Vec<_>>>()?;
                 return product_type(&[enum_payload_type(&variants)?], marker(&shape.origin)?.0);
             }
             let (mut shape, arguments) = shape(p, ty)?;
+            if SNAPSHOT && !shape.snapshot_complete {
+                return Err("this record declaration does not describe a complete snapshot".into());
+            }
             let args = arguments
                 .iter()
-                .map(|arg| derive(program, models, arg, active, known))
+                .map(|arg| derive::<SNAPSHOT>(program, models, arg, active, known))
                 .collect::<Result<Vec<_>>>()?;
             let known = arguments
                 .into_iter()
@@ -482,10 +495,19 @@ fn derive(
             let fields = shape
                 .fields
                 .iter()
-                .map(|(_, ty)| derive(program, models, ty, &active, &known))
+                .map(|(_, ty)| derive::<SNAPSHOT>(program, models, ty, &active, &known))
                 .collect::<Result<Vec<_>>>()?;
             product_type(&fields, marker(&shape.origin)?.0)
         }
+        ty if SNAPSHOT => scalar_snapshot(ty),
+        Ty::Param(name) => models
+            .get(name)
+            .cloned()
+            .ok_or_else(|| "runtime model: missing abstract model".into()),
+        Ty::Int(_) | Ty::TargetInt(_, false) | Ty::Char => Ok(c("Nat", &[])),
+        Ty::SInt(_) | Ty::TargetInt(_, true) => Ok(c("Int", &[])),
+        Ty::Bool => Ok(c("Bool", &[])),
+        Ty::Unit => Ok(c("PUnit", &[1])),
         _ => Err("runtime model: this runtime type is not represented".into()),
     }
 }
@@ -494,17 +516,35 @@ pub fn struct_model(
     models: &Models,
     ty: &Ty,
 ) -> Result<(StructShape, Vec<Term>)> {
+    struct_representation::<false>(program, models, ty)
+}
+
+pub fn struct_snapshot(program: &Program, ty: &Ty) -> Result<(StructShape, Vec<Term>)> {
+    struct_representation::<true>(program, &Models::new(), ty)
+}
+
+fn struct_representation<const SNAPSHOT: bool>(
+    program: &Program,
+    models: &Models,
+    ty: &Ty,
+) -> Result<(StructShape, Vec<Term>)> {
     let (mut shape, arguments) = shape(program, ty)?;
+    if SNAPSHOT && !shape.snapshot_complete {
+        return Err("this record declaration does not describe a complete snapshot".into());
+    }
     for argument in &arguments {
-        shape
-            .origin
-            .arguments
-            .push(model_type(Some(program), models, argument)?);
+        shape.origin.arguments.push(derive::<SNAPSHOT>(
+            Some(program),
+            models,
+            argument,
+            &[],
+            &[],
+        )?);
     }
     let fields = shape
         .fields
         .iter()
-        .map(|(_, ty)| model_type(Some(program), models, ty))
+        .map(|(_, ty)| derive::<SNAPSHOT>(Some(program), models, ty, &[], &[]))
         .collect::<Result<_>>()?;
     Ok((shape, fields))
 }

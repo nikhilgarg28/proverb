@@ -1,5 +1,6 @@
-//! Snapshot annotations and checked reads of scalar places.
+//! Snapshot annotations and checked reads of runtime places.
 use super::*;
+use proverb_core::{Ty, runtime_model};
 
 /// The finite certificate holds the model value and a proof of its range.
 fn integer_snapshot(integer: proverb_types::IntTy, target: proverb_target::Target) -> (Term, Term) {
@@ -13,6 +14,59 @@ enum SnapshotSource {
 }
 
 impl Context<'_> {
+    pub(super) fn declared_snapshot(&self, annotation: Node<'_>) -> Option<Receiver> {
+        if annotation.kind() != K::PathType {
+            return None;
+        }
+        let segment = annotation
+            .children()
+            .filter(|n| n.kind() == K::PathSeg)
+            .last()?;
+        let name = segment.child(K::Ident)?;
+        if !matches!(resolved_at(self.resolved, self.file, name.index()), Some(Def::Builtin(i))
+            if proverb_resolve::names::BUILTIN[i as usize].0 == "Snap")
+        {
+            return None;
+        }
+        let receiver = self
+            .traits
+            .receiver(self, one(segment.child(K::GenericArgs)?).ok()?)
+            .ok()?;
+        matches!(receiver, Receiver::Item(_) | Receiver::Applied(_, _)).then_some(receiver)
+    }
+
+    pub(super) fn snapshot_value_receiver(&self, expression: Node<'_>) -> Option<Receiver> {
+        match expression.kind() {
+            K::ParenExpr | K::ExprStmt => self.snapshot_value_receiver(one(expression).ok()?),
+            K::SnapExpr => {
+                let SnapshotSource::Runtime(receiver) =
+                    self.snapshot_source(one(expression).ok()?).ok()?
+                else {
+                    return None;
+                };
+                Some(receiver)
+            }
+            K::PathExpr => {
+                let token = one(expression).ok()?.child(K::Ident)?;
+                let Def::Local(local) = resolved_at(self.resolved, self.file, token.index())?
+                else {
+                    return None;
+                };
+                self.snapshot_values.get(&local.decl).cloned()
+            }
+            K::FieldExpr => {
+                let base = one(expression).ok()?;
+                let receiver = self.snapshot_value_receiver(base)?;
+                let name = expression
+                    .children()
+                    .skip_while(|n| n.kind() != K::Dot)
+                    .find(|n| n.kind() == K::Ident)?;
+                self.field_receiver(&receiver, name.text(self.text))
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn snapshot(&self, receiver: &Receiver) -> Option<Term> {
         if *receiver == Receiver::SelfType
             && let Some(position) = self.self_snapshot_parameter
@@ -137,24 +191,31 @@ impl Context<'_> {
     }
     pub(super) fn snapshot_read(&mut self, at: Node<'_>) -> Result<Term> {
         let place = one(at)?;
-        let i = match self.snapshot_source(place)? {
+        let receiver = match self.snapshot_source(place)? {
             SnapshotSource::LogicalValue => return self.expr(place),
-            SnapshotSource::Runtime(Receiver::Builtin(i)) => i,
-            SnapshotSource::Runtime(_) => {
-                return Err(unsupported(place, "a snapshot of this place type"));
-            }
+            SnapshotSource::Runtime(receiver) => receiver,
         };
+        let ty = self
+            .traits
+            .snapshot_receiver_type(&receiver)
+            .ok_or_else(|| unsupported(place, "a snapshot of this place type"))?;
         let value = self.expr(place)?;
-        let name = proverb_resolve::names::BUILTIN[i as usize].0;
-        if name == "bool" {
-            return Ok(value);
-        }
-        let integer = proverb_types::IntTy::from_name(name)
-            .ok_or_else(|| unsupported(place, "a snapshot capture of this scalar type"))?;
-        let (domain, family) = integer_snapshot(integer, self.checked.sigs.target);
+        self.snapshot_value(place, &ty, value)
+    }
+
+    fn snapshot_value(&mut self, place: Node<'_>, ty: &Ty, value: Term) -> Result<Term> {
+        let (width, signed) = match ty {
+            Ty::Bool | Ty::Unit => return Ok(value),
+            Ty::Int(width) => (*width, false),
+            Ty::SInt(width) => (*width, true),
+            Ty::Named(_) | Ty::Apply(_, _, _) => return self.record_snapshot(place, ty, value),
+            _ => return Err(unsupported(place, "a snapshot of this place type")),
+        };
+        let (domain, family) = runtime_model::integer_snapshot(width, signed)
+            .map_err(|_| unsupported(place, "a snapshot of this integer type"))?;
         let bound = app(family.clone(), value.clone());
         let proof = self.proof(&bound).ok_or_else(|| {
-            let reason = if integer.signed() {
+            let reason = if signed {
                 "a signed snapshot without range evidence for the current value"
             } else {
                 "an unsigned snapshot without range evidence for the current value"
@@ -165,6 +226,25 @@ impl Context<'_> {
             cu("PSigma.mk", vec![1, 0]),
             [domain, family, value, proof],
         ))
+    }
+
+    fn record_snapshot(&mut self, place: Node<'_>, ty: &Ty, value: Term) -> Result<Term> {
+        let program = &self.traits.model_program;
+        let diagnostic = || unsupported(place, "a snapshot capture of this aggregate type");
+        let (snapshot, types) =
+            runtime_model::struct_snapshot(program, ty).map_err(|_| diagnostic())?;
+        let (model, fields) = runtime_model::struct_model(program, &Default::default(), ty)
+            .map_err(|_| diagnostic())?;
+        let (model_tail, _) = runtime_model::marker(&model.origin).map_err(|_| diagnostic())?;
+        let mut values = Vec::with_capacity(fields.len());
+        for (index, (_, field_ty)) in snapshot.fields.iter().enumerate() {
+            let field = runtime_model::project(&fields, &model_tail, value.clone(), index)
+                .map_err(|_| diagnostic())?;
+            values.push(self.snapshot_value(place, field_ty, field)?);
+        }
+        let (tail_type, tail) =
+            runtime_model::marker(&snapshot.origin).map_err(|_| diagnostic())?;
+        runtime_model::product_value(&types, tail_type, &values, tail).map_err(|_| diagnostic())
     }
 
     /// Translate a snapshot annotation without going through the source type's
@@ -222,8 +302,9 @@ impl Context<'_> {
             Some(Def::Local(_)) if self.identity_snapshot_type(*arg) => {
                 return self.ty(*arg);
             }
-            Some(Def::SelfType) => {
+            Some(Def::SelfType | Def::Item(_)) => {
                 let receiver = self.traits.receiver(self, *arg)?;
+                self.model_requirements(&receiver, *arg)?;
                 return self
                     .snapshot(&receiver)
                     .ok_or_else(|| unsupported(*arg, "this receiver's structural snapshot"));

@@ -2,6 +2,74 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn record_snapshots_keep_field_ranges_and_the_version_captured() {
+    let source = include_str!("aggregate-snapshot-witness.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wider_field = source.replace(
+        "Snap<Row<Leaf>>) -> Snap<u8>",
+        "Snap<Row<Leaf>>) -> Snap<u16>",
+    );
+    let (_, diagnostics) = elaborate(&wider_field);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("s.item.code"),
+        "{diagnostics}"
+    );
+
+    let (_, diagnostics) = elaborate(&source.replace(" needs(@(row.item.code <= 255))", ""));
+    assert!(
+        diagnostics.contains("without range evidence"),
+        "{diagnostics}"
+    );
+
+    let stale = source
+        .replace("let row = Row", "let mut row = Row")
+        .replace(
+            "    42\n}",
+            r#"
+        let old = prove(snap!(row) === snap!(row));
+        let previous = Row { item: Leaf { code: 255u8 }, enabled: true };
+        row = Row { item: Leaf { code: 255u8 }, enabled: false };
+        prove(snap!(row) === snap!(previous)) by old;
+        42
+    }"#,
+        );
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("by old"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn record_snapshot_fields_keep_the_source_visibility() {
+    let source = "// file: library/store/row.prvb\n\
+        pub struct Row { secret: bool }\n\
+        // file: library/client.prvb\n\
+        use library::store::Row;\n\
+        logic fn reveal(s: Snap<Row>) -> bool { s.secret }";
+    let (_, diagnostics) = elaborate(source);
+    assert!(
+        diagnostics.contains("the field `secret` of `Row` is visible only in"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn snapshot_annotations_keep_source_type_requirements() {
+    let (_, diagnostics) = elaborate(
+        "struct Checked<T: Copy> { value: T } struct NonCopy { value: u8 }
+         logic fn bad(x: Snap<Checked<NonCopy>>) -> Snap<Checked<NonCopy>> { x }",
+    );
+    assert!(
+        diagnostics.contains("P0225") && diagnostics.contains("does not satisfy `Copy`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn snapshot_receiver_binders_preserve_width_signedness_and_range() {
     let source = include_str!("snapshot-self-witness.prvb");
     let (checked, diagnostics) = elaborate(source);

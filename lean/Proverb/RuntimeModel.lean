@@ -13,67 +13,42 @@ private def unit : Term := .constant "PUnit" [1]
 structure StructShape where
   origin : ModelOrigin
   fields : List (String × Ty)
+  snapshotComplete : Bool
 
 structure EnumShape where
   origin : ModelOrigin
   variants : List (String × List Ty)
+  snapshotComplete : Bool
 
 private def enumShape (p : Program) : Ty → Except String (EnumShape × List Ty)
   | .named name => do
     let some d := p.enums.find? (·.name == name) | throw "runtime model: unknown enum"
-    return ({origin := d.modelOrigin.getD {name},variants := d.variants},[])
+    return ({origin := d.modelOrigin.getD {name},variants := d.variants,snapshotComplete := d.modelOrigin.isNone},[])
   | .apply name arguments [] => do
     let some d := p.genericEnums.find? (·.definition.name == name)
       | throw "runtime model: this enum is not represented"
     unless d.indices.isEmpty && d.parameters.length == arguments.length && d.definition.modelOrigin.isNone do
       throw "runtime model: indexed or malformed enum application"
     let substitution := (d.parameters.map (·.name)).zip arguments
-    return ({origin := {name},variants := d.definition.variants.map fun (n,ts) =>
+    return ({origin := {name},snapshotComplete := true,variants := d.definition.variants.map fun (n,ts) =>
       (n,ts.map (Generics.subst substitution []))},arguments)
   | _ => throw "runtime model: this enum type is not represented"
 
 private def shape (p : Program) : Ty → Except String (StructShape × List Ty)
   | .named name => do
     let some d := p.structs.find? (·.name == name) | throw "runtime model: unknown struct"
-    return ({origin := d.modelOrigin.getD {name},fields := d.fields},[])
+    let complete := d.modelOrigin.isNone && !d.sharedReference && !d.mutableReference && d.invariants.isEmpty
+    return ({origin := d.modelOrigin.getD {name},fields := d.fields,snapshotComplete := complete},[])
   | .apply name arguments [] => do
     let some d := p.genericStructs.find? (·.definition.name == name)
       | throw "runtime model: this aggregate is not represented"
     unless d.indices.isEmpty && d.parameters.length == arguments.length && d.definition.modelOrigin.isNone do
       throw "runtime model: indexed or malformed struct application"
     let substitution := (d.parameters.map (·.name)).zip arguments
-    return ({origin := {name},fields := d.definition.fields.map fun (n,t) => (n,Generics.subst substitution [] t)},arguments)
+    let complete := !d.definition.sharedReference && !d.definition.mutableReference && d.definition.invariants.isEmpty
+    return ({origin := {name},snapshotComplete := complete,fields := d.definition.fields.map fun (n,t) =>
+      (n,Generics.subst substitution [] t)},arguments)
   | _ => throw "runtime model: this struct type is not represented"
-
-private partial def model (p : Program) (models : Models) (active : List String) (known : List (Ty × Term)) (ty : Ty) : Except String Term := do
-  if let some (_,term) := known.find? (·.1 == ty) then return term
-  match ty with
-  | .param name => match models.lookup name with
-    | some t => return t
-    | none => throw "runtime model: missing abstract model"
-  | .int _ | .targetInt _ false | .char => return c "Nat"
-  | .sint _ | .targetInt _ true => return c "Int"
-  | .bool => return c "Bool"
-  | .unit => return unit
-  | .named name | .apply name .. =>
-    if active.contains name then throw "runtime model: recursive aggregate models are not represented"
-    if (match ty with
-        | .named _ => p.enums.any (·.name == name)
-        | _ => p.genericEnums.any (·.definition.name == name)) then
-      let (s,arguments) ← enumShape p ty
-      let args ← arguments.mapM (model p models active known)
-      let origin := {s.origin with arguments := s.origin.arguments ++ args}
-      let variants ← s.variants.mapM fun (_,ts) => ts.mapM (model p models (name::active) (arguments.zip args ++ known))
-      return productType [EnumModel.payloadType variants] (marker origin).1
-    else
-      let (s,arguments) ← shape p ty
-      let args ← arguments.mapM (model p models active known)
-      let origin := {s.origin with arguments := s.origin.arguments ++ args}
-      let fields ← s.fields.mapM fun (_,t) => model p models (name::active) (arguments.zip args ++ known) t
-      return productType fields (marker origin).1
-  | _ => throw "runtime model: this runtime type is not represented"
-
-def type (p : Program) (models : Models) (ty : Ty) : Except String Term := model p models [] [] ty
 
 def integerSnapshot (width : Nat) (signed : Bool) : Term × Term :=
   let domain := c (if signed then "Int" else "Nat")
@@ -89,7 +64,7 @@ private def boundedSnapshot (width : Nat) (signed : Bool) : Except String Term :
   let (domain,range) := integerSnapshot width signed
   return [domain,range].foldl ProofKernel.Term.app (.constant "PSigma" [1,0])
 
-def snapshotType : Ty → Except String Term
+private def scalarSnapshot : Ty → Except String Term
   | .bool => pure (c "Bool")
   | .unit => pure unit
   | .int width => boundedSnapshot width false
@@ -97,6 +72,45 @@ def snapshotType : Ty → Except String Term
   | .targetInt width signed =>
     if width == 32 || width == 64 then boundedSnapshot width signed else throw "invalid target snapshot width"
   | _ => throw "this runtime snapshot type is not represented"
+
+private partial def derive (snapshot : Bool) (p : Program) (models : Models) (active : List String)
+    (known : List (Ty × Term)) (ty : Ty) : Except String Term := do
+  if let some (_,term) := known.find? (·.1 == ty) then return term
+  match ty with
+  | .named name | .apply name .. =>
+    if active.contains name then throw "runtime model: recursive aggregate models are not represented"
+    if (match ty with
+        | .named _ => p.enums.any (·.name == name)
+        | _ => p.genericEnums.any (·.definition.name == name)) then
+      let (s,arguments) ← enumShape p ty
+      if snapshot && !s.snapshotComplete then throw "an erased enum layout cannot determine its snapshot"
+      let args ← arguments.mapM (derive snapshot p models active known)
+      let origin := {s.origin with arguments := s.origin.arguments ++ args}
+      let variants ← s.variants.mapM fun (_,ts) => ts.mapM
+        (derive snapshot p models (name::active) (arguments.zip args ++ known))
+      return productType [EnumModel.payloadType variants] (marker origin).1
+    else
+      let (s,arguments) ← shape p ty
+      if snapshot && !s.snapshotComplete then throw "this record declaration does not describe a complete snapshot"
+      let args ← arguments.mapM (derive snapshot p models active known)
+      let origin := {s.origin with arguments := s.origin.arguments ++ args}
+      let fields ← s.fields.mapM fun (_,t) => derive snapshot p models (name::active) (arguments.zip args ++ known) t
+      return productType fields (marker origin).1
+  | t =>
+    if snapshot then return ← scalarSnapshot t
+    match t with
+    | .param name => match models.lookup name with
+      | some value => return value
+      | none => throw "runtime model: missing abstract model"
+    | .int _ | .targetInt _ false | .char => return c "Nat"
+    | .sint _ | .targetInt _ true => return c "Int"
+    | .bool => return c "Bool"
+    | .unit => return unit
+    | _ => throw "runtime model: this runtime type is not represented"
+
+def type (p : Program) (models : Models) (ty : Ty) : Except String Term := derive false p models [] [] ty
+
+def snapshotType (p : Program) (ty : Ty) : Except String Term := derive true p [] [] [] ty
 
 def structModel (p : Program) (models : Models) (ty : Ty) : Except String (StructShape × List Term) := do
   let (s,arguments) ← shape p ty

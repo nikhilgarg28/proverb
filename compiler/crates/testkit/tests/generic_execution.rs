@@ -2193,3 +2193,10 @@ fn logical_associated_types_erase_after_source_witnesses_are_checked() {
 fn scalar_receiver_snapshots_survive_source_checking_and_erase() {
     assert_source_returns_42(include_str!("../../elab/tests/snapshot-self-witness.prvb"));
 }
+
+#[test]
+fn record_snapshots_and_enum_snapshot_signatures_erase() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/aggregate-snapshot-witness.prvb"
+    ));
+}
