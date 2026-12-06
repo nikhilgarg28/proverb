@@ -834,15 +834,67 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }
     }
 
-    fn path(&mut self, n: Node<'r>) -> Ty {
-        // Logical indices must not collapse to an index-free source identity.
-        if n.child(K::ValueArgs).is_some() {
+    fn alive_type(&mut self, item: ItemId, use_site: Node<'r>) -> Ty {
+        let declaration = self.reader.resolved.world.item(item);
+        let tree = self.reader.tree(declaration.file);
+        let Some(parameter) = tree
+            .node(declaration.node)
+            .child(K::Params)
+            .and_then(|p| p.child(K::Param))
+            .and_then(|p| p.child(K::PathType))
+            .and_then(last_segment)
+        else {
+            return self.unknown();
+        };
+        let Some(Def::Item(lifetime)) = self.reader.def(declaration.file, parameter.index()) else {
+            return self.unknown();
+        };
+        if !self
+            .reader
+            .resolved
+            .world
+            .is_std_item(lifetime, "lifetime", "Lifetime")
+        {
             return self.unknown();
         }
+        let args: Vec<_> = use_site
+            .child(K::ValueArgs)
+            .into_iter()
+            .flat_map(|args| args.children())
+            .filter(|arg| !arg.is_token())
+            .collect();
+        let [key] = args.as_slice() else {
+            return self.error(Diagnostic::new(
+                codes::WRONG_COUNT,
+                "`Alive` takes exactly one lifetime key",
+                use_site.span(),
+                "one key is required",
+            ));
+        };
+        let key = self.index_argument(*key, lifetime);
+        let list = self.interner.mk_list(&[key]);
+        self.mk(Kind::Std(Std::Alive, list))
+    }
+
+    fn path(&mut self, n: Node<'r>) -> Ty {
         let Some(last) = last_segment(n) else {
             return self.unknown();
         };
         let def = self.reader.def(self.file, last.index());
+        if let Some(Def::Item(id)) = def
+            && self.reader.resolved.world.item(id).kind == ItemKind::Perm
+            && self
+                .reader
+                .resolved
+                .world
+                .is_std_item(id, "lifetime", "Alive")
+        {
+            return self.alive_type(id, n);
+        }
+        // Other value indices do not yet have a source type representation.
+        if n.child(K::ValueArgs).is_some() {
+            return self.unknown();
+        }
         let text = self.reader.text(self.file);
         match def {
             Some(Def::Builtin(i)) if BUILTIN[i as usize].1 == "prim" => {
@@ -2155,6 +2207,12 @@ fn function(
             },
         },
     };
+    let resource_step = resource_step
+        || logic
+            && (matches!(lower.interner.global_kind(ret), Kind::Std(Std::Alive, _))
+                || params
+                    .iter()
+                    .any(|p| matches!(lower.interner.global_kind(p.ty), Kind::Std(Std::Alive, _))));
     let bounds = lower.bounds();
     let id = FnId(sigs.fns.len() as u32);
     sigs.fns.push(FnSig {

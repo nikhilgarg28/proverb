@@ -125,7 +125,7 @@ ops-proved/index-by-test.accept.prvb: core accepts
 ops-split/divide-without-fact.reject.prvb: core rejects
 ops-split/index-without-fact.reject.prvb: core rejects
 ops-using/token-hidden-in-struct.reject.prvb: 3 left out
-ops-using/token-to-helper.reject.prvb: 3 left out
+ops-using/token-to-helper.reject.prvb: 1 left out
 ops-using/using-block-value.accept.prvb: 1 left out
 ops-using/using-early-return.accept.prvb: 1 left out
 ops-using/using-enter-called.reject.prvb: 1 left out

@@ -131,25 +131,28 @@ impl IntTy {
     }
 }
 
-/// The types of the standard library that are written out in the
-/// specification, and so known without a declaration.
+/// Standard types with compiler-recognized shape. `Alive` additionally
+/// requires the resolved declaration in the lifetime library.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Std {
     /// `Ptr<T>`: non-null, `Copy`, grants nothing (`types.ptr`), declared
     /// by rule in `std::mem` (`mod.std.builtin`)
     Ptr,
+    /// The canonical standard lifetime capability, with one logical key.
+    Alive,
 }
 
 impl Std {
     pub fn name(self) -> &'static str {
         match self {
             Std::Ptr => "Ptr",
+            Std::Alive => "Alive",
         }
     }
 
     pub fn params(self) -> usize {
         match self {
-            Std::Ptr => 1,
+            Std::Ptr | Std::Alive => 1,
         }
     }
 }

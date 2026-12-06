@@ -616,6 +616,7 @@ impl<'a> Lw<'a> {
                         shown: self.source_name(parent.root()),
                         at: expr.span(),
                         lifetime: None,
+                        borrowed_permission: None,
                         temporary: false,
                         guard_binding: false,
                     });
