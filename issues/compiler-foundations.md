@@ -823,3 +823,11 @@ sameness for equivalence and its logical negation for disequality. A
 generic logical parameter or opaque lifetime gets neither operation from
 the representation of its values. User-defined equivalence still needs the
 selected PartialEquiv evidence.
+
+The Rust and Lean type checkers now filter equality and ordering
+implementations by the applied receiver. For example, `PartialEq` for
+`Pair<T,T>` admits `Pair<U,U>` and supplies no comparison on
+`Pair<u32,bool>`. A fixed `PartialOrd` implementation likewise supplies
+ordering only on its matching receiver. This filter handles the ordinary
+type arguments represented by coherence. Checking every instantiated
+prerequisite and executing the selected comparison remain open.

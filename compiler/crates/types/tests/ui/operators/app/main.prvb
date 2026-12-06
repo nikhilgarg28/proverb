@@ -37,3 +37,19 @@ fn copy_arg<T: Copy>(a: T) -> T { a }
 fn missing_copy<T: CanCompare>(a: T) -> T { copy_arg(a) }
 fn missing_discard<T: CanCompare + ?Discard>(a: T) -> T { identity(a) }
 fn has_copy<T: CanCompare + Copy>(a: T) -> T { copy_arg(a) }
+
+struct Pair<L, R> { left: L, right: R }
+impl<T> CanCompare for Pair<T, T> {
+    fn eq(&self, other: &Self) -> bool { true }
+}
+fn matching<T>(a: Pair<T, T>, b: Pair<T, T>) -> bool { a == b }
+fn mixed(a: Pair<u32, bool>, b: Pair<u32, bool>) -> bool { a != b }
+fn independent<T, U>(a: Pair<T, U>, b: Pair<T, U>) -> bool { a == b }
+
+use std::cmp::{PartialOrd, Ordering};
+struct Wrapper<T> { value: T }
+impl PartialOrd for Wrapper<u32> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { None }
+}
+fn ranked(a: Wrapper<u32>, b: Wrapper<u32>) -> bool { a < b }
+fn unranked(a: Wrapper<bool>, b: Wrapper<bool>) -> bool { a >= b }

@@ -143,3 +143,30 @@ error[P0225]: `T` does not satisfy `Discard` required by `identity`
    |                                                           ^^^^^^^^^^^ `T` is not known to satisfy `Discard`
 help: use a type with `Discard` evidence, or change the function's declared requirements and check its body again
 
+error[P0206]: `!=` is not defined for `Pair<u32, bool>`
+  --> app/main.prvb:46:62
+   |
+46 | fn mixed(a: Pair<u32, bool>, b: Pair<u32, bool>) -> bool { a != b }
+   |                                                              ^^ `!=` on `Pair<u32, bool>`
+   |
+   = equality is defined on primitive types, and on types that implement `PartialEq`
+help: implement `PartialEq` for `Pair`
+
+error[P0206]: `==` is not defined for `Pair<T, U>`
+  --> app/main.prvb:47:64
+   |
+47 | fn independent<T, U>(a: Pair<T, U>, b: Pair<T, U>) -> bool { a == b }
+   |                                                                ^^ `==` on `Pair<T, U>`
+   |
+   = equality is defined on primitive types, and on types that implement `PartialEq`
+help: implement `PartialEq` for `Pair`
+
+error[P0206]: `>=` is not defined for `Wrapper<bool>`
+  --> app/main.prvb:55:61
+   |
+55 | fn unranked(a: Wrapper<bool>, b: Wrapper<bool>) -> bool { a >= b }
+   |                                                             ^^ `>=` on `Wrapper<bool>`
+   |
+   = ordering is defined on numbers and characters, and on types that implement `PartialOrd`
+help: implement `PartialOrd` for `Wrapper`
+

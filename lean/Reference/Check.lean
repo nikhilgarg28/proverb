@@ -814,9 +814,11 @@ partial def numeric (t : Ty) (bool : Bool) (float : Bool) : B Bool := do
   | _ => return false
 
 /-- Whether a type implements a canonical standard comparison trait. -/
-partial def implements (key : String) (names : List String) : B Bool := do
+partial def implements (key : String) (actual : Ty) (names : List String) : B Bool := do
   let w := (← read).w
-  return ((w.comparisonIfaces[key]?).getD #[]).any (names.contains ·)
+  let receiver ← zonk actual
+  return ((w.comparisonIfaces[key]?).getD #[]).any fun (name, head) =>
+    names.contains name && receiverMayMatch w head receiver
 
 private partial def availableMethodBounds (actual : Ty) : B (Array TraitApplication) := do
   let w := (← read).w
@@ -846,7 +848,7 @@ partial def hasEq (t : Ty) : B Bool := do
   | .array t _ | .slice t => hasEq t
   | .adt k as =>
     let w := (← read).w
-    if standardComparisonAggregate w k then as.allM hasEq else implements k ["PartialEq", "Eq"]
+    if standardComparisonAggregate w k then as.allM hasEq else implements k (.adt k as) ["PartialEq", "Eq"]
 
 /-- Ordering availability (T2/T3/T5), not the runtime comparison result. -/
 partial def hasOrd (t : Ty) : B Bool := do
@@ -858,7 +860,7 @@ partial def hasOrd (t : Ty) : B Bool := do
   | .array t _ | .slice t => hasOrd t
   | .adt k args =>
     if standardComparisonAggregate (← read).w k then args.allM hasOrd
-    else implements k ["PartialOrd", "Ord"]
+    else implements k (.adt k args) ["PartialOrd", "Ord"]
   | _ => return false
 
 partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do

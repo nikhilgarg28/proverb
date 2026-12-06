@@ -272,7 +272,7 @@ structure World where
   ifaces : Std.HashMap String (Array String)
   /-- Resolved standard comparison traits, separately from the general
   trait names retained for existing method-lookup coverage. -/
-  comparisonIfaces : Std.HashMap String (Array String) := {}
+  comparisonIfaces : Std.HashMap String (Array (String × Ty)) := {}
   intMethods : Std.HashMap String (Array Nat) := {}
   intIfaceMethods : Std.HashMap String (Array Nat) := {}
   /-- constants and statics -/
@@ -952,7 +952,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
               w := { w with ifaces := w.ifaces.insert k ((w.ifaces[k]?.getD #[]).push (f.text last)) }
               if let some d := tf.names[last]? then
                 if let some name := comparisonTraitName w d then
-                  w := { w with comparisonIfaces := w.comparisonIfaces.insert k ((w.comparisonIfaces[k]?.getD #[]).push name) }
+                  w := { w with comparisonIfaces := w.comparisonIfaces.insert k ((w.comparisonIfaces[k]?.getD #[]).push (name,selfTy)) }
         let some l := f.child n "ItemList" | continue
         for m in f.nodes l do
           if f.kind m != "FnItem" then continue

@@ -3969,15 +3969,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// Whether the program declares an implementation of the standard
-    /// trait `iface` for this ADT.
-    fn implements(&self, adt: ItemId, iface: &str) -> bool {
+    /// Filter comparison candidates by their resolved trait and applied receiver.
+    fn comparison_impl(&mut self, adt: ItemId, actual: Ty, interfaces: &[&str]) -> bool {
+        let actual = self.zonk(actual);
         let sigs = self.cx.sigs;
-        sigs.impls_of
-            .get(&adt)
-            .into_iter()
-            .flatten()
-            .any(|i| matches!(&sigs.impls[i.0 as usize].interface, Some((Def::Item(id), _)) if self.cx.reader.resolved.world.is_std_item(*id, "cmp", iface)))
+        let world = &self.cx.reader.resolved.world;
+        sigs.impls_of.get(&adt).into_iter().flatten().any(|id| {
+            let implementation = &sigs.impls[id.0 as usize];
+            matches!(&implementation.interface, Some((Def::Item(tr), _))
+                if interfaces.iter().any(|name| world.is_std_item(*tr, "cmp", name)))
+                && crate::coherence::receiver_may_match(
+                    sigs,
+                    &self.tys,
+                    implementation.self_ty,
+                    actual,
+                )
+        })
     }
 
     fn comparable(&mut self, t: Ty, ordered: bool) -> bool {
@@ -4016,9 +4023,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     return false;
                 }
                 if ordered {
-                    self.implements(id, "PartialOrd") || self.implements(id, "Ord")
+                    self.comparison_impl(id, t, &["PartialOrd", "Ord"])
                 } else {
-                    self.implements(id, "PartialEq") || self.implements(id, "Eq")
+                    self.comparison_impl(id, t, &["PartialEq", "Eq"])
                 }
             }
             Kind::Array(t, _) | Kind::Slice(t) => self.comparable(t, ordered),
