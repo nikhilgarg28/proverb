@@ -2329,6 +2329,11 @@ fn conditional_mutable_payload_overwrites_execute_in_each_profile() {
 }
 
 #[test]
+fn mutable_payload_guards_execute_in_each_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/mutable-payload-guard.prvb"));
+}
+
+#[test]
 fn abstract_mutable_final_snapshots_erase_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/abstract-mutable-final-snapshot.prvb"

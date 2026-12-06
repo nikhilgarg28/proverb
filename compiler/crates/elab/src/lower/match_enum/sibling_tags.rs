@@ -140,7 +140,7 @@ impl<'a> Lw<'a> {
                 [guard, body] => (Some(*guard), *body),
                 _ => return Ok(None),
             };
-            patterns.push((outer, (tests, Candidate { guard, body })));
+            patterns.push((outer, (tests, Candidate::new(guard, body))));
         }
         if !several {
             return Ok(None);

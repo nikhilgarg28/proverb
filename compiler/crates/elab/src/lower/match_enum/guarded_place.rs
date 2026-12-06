@@ -214,10 +214,7 @@ impl<'a> Lw<'a> {
                 binds: slots,
                 candidates: guards
                     .into_iter()
-                    .map(|candidate| Candidate {
-                        guard: None,
-                        body: candidate.body,
-                    })
+                    .map(|candidate| Candidate::new(None, candidate.body))
                     .collect(),
                 ..Default::default()
             };
@@ -242,12 +239,7 @@ impl<'a> Lw<'a> {
             && arm_pattern(last).is_some_and(|p| p.kind() == K::WildPat)
         {
             let body = first_expr(last).ok_or_else(unsupported)?;
-            self.guarded_candidates(
-                &[Candidate { guard: None, body }],
-                dst,
-                returning,
-                expr.span(),
-            )?
+            self.guarded_candidates(&[Candidate::new(None, body)], dst, returning, expr.span())?
         } else {
             self.open();
             let ended = !self.emit_dispatch(expr, fallthrough, dst, returning)?;

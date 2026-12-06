@@ -2,6 +2,38 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn a_failed_mutable_payload_guard_preserves_the_edit_for_the_next_arm() {
+    let source = include_str!("mutable-payload-guard.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let early_return = source.replace(
+        "value = 42u32; passes",
+        "value = 42u32; if passes { return value; } false",
+    );
+    let (_, diagnostics) = elaborate(&early_return);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+
+    let stale = source.replace("prove(later === 42)", "prove(later === 7)");
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(
+        diagnostics.contains("P0312") && diagnostics.contains("later === 7"),
+        "{diagnostics}"
+    );
+
+    let overlap = source.replace(
+        "value = 42u32; passes",
+        "slot = Slot::Empty; value = 42u32; passes",
+    );
+    let (_, diagnostics) = elaborate(&overlap);
+    assert!(
+        diagnostics.contains("P0307") && diagnostics.contains("while `value`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn captures_select_the_declared_model_and_keep_the_raw_snapshot() {
     let source = include_str!("custom-model-capture.prvb");
     let (checked, diagnostics) = elaborate(source);

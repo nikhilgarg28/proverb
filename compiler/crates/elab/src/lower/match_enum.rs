@@ -411,10 +411,7 @@ impl<'a> Lw<'a> {
         arms: impl Iterator<Item = Node<'a>>,
     ) -> R<EnumDispatch<'a>> {
         let adt = &self.checked.sigs.adts[&id];
-        let shared = matches!(
-            subject,
-            Subject::Borrow(Mode::Shr, _) | Subject::InspectTags { .. }
-        );
+        let borrowed = matches!(subject, Subject::Borrow(..) | Subject::InspectTags { .. });
         let mut paths = vec![VariantPath::default(); adt.variants.len()];
         let mut names_by_variant = Vec::new();
         for arm in arms {
@@ -459,10 +456,7 @@ impl<'a> Lw<'a> {
                 let variant = &adt.variants[idx];
                 let extract = match subject {
                     Subject::Value(_) => true,
-                    Subject::Borrow(..) | Subject::InspectTags { .. } => {
-                        (shared || matches!(subject, Subject::Borrow(Mode::Mut, _)))
-                            && !tag_pattern(pattern)
-                    }
+                    Subject::Borrow(..) | Subject::InspectTags { .. } => !tag_pattern(pattern),
                     Subject::MoveBound(..) => !tag_pattern(pattern),
                 };
                 if extract && path.binds.is_empty() {
@@ -480,7 +474,6 @@ impl<'a> Lw<'a> {
                         && fields.iter().any(|p| {
                             !matches!(p.kind(), K::WildPat | K::IdentPat)
                                 || self.payload_tag(*p).is_some()
-                                || (guard.is_some() && p.kind() != K::WildPat)
                         })
                     {
                         return Err(ny(
@@ -505,7 +498,7 @@ impl<'a> Lw<'a> {
                                 inner,
                                 index,
                                 pat,
-                                if shared { None } else { guard },
+                                if borrowed { None } else { guard },
                                 variant.payload[field],
                                 arguments,
                             )?;
@@ -518,7 +511,7 @@ impl<'a> Lw<'a> {
                             K::IdentPat => self.name_match_binding(
                                 pat,
                                 &path.binds[field],
-                                if shared { None } else { guard },
+                                if borrowed { None } else { guard },
                             )?,
                             _ => {
                                 return Err(ny(
@@ -530,7 +523,11 @@ impl<'a> Lw<'a> {
                         }
                     }
                 }
-                if !path.push(inner_tag, Candidate { guard, body }) {
+                let mut candidate = Candidate::new(guard, body);
+                if matches!(subject, Subject::Borrow(Mode::Mut, _)) && selected.is_some() {
+                    candidate.payload_pattern = Some(pattern);
+                }
+                if !path.push(inner_tag, candidate) {
                     continue;
                 }
                 path.retains_subject |= retains_subject;
@@ -600,6 +597,12 @@ impl<'a> Lw<'a> {
         ) && paths.iter().any(|path| !path.binds.is_empty());
         for (index, path) in paths.into_iter().enumerate() {
             self.open();
+            let scoped_payload = matches!(subject, Subject::Borrow(Mode::Mut, _))
+                && !path.binds.is_empty()
+                && path.candidates.len() > 1
+                && path.sibling.is_none()
+                && path.inner.is_none()
+                && path.selected_arm.is_none();
             if let Subject::MoveBound(place, Some((ty, at))) = &subject
                 && !path.binds.is_empty()
             {
@@ -714,12 +717,24 @@ impl<'a> Lw<'a> {
                         self.emit(Stmt::Release(name.clone()));
                     }
                 }
-                let (body, ended) =
-                    self.guarded_candidates(&path.candidates, dst.clone(), returning, expr.span())?;
+                let (body, ended) = if scoped_payload {
+                    self.mutable_payload_candidates(
+                        &path.candidates,
+                        dst.clone(),
+                        returning,
+                        expr.span(),
+                    )?
+                } else {
+                    self.guarded_candidates(&path.candidates, dst.clone(), returning, expr.span())?
+                };
                 self.emit(body);
                 ended
             };
-            if !path.binds.is_empty() && !ended && matches!(subject, Subject::Borrow(..)) {
+            if !scoped_payload
+                && !path.binds.is_empty()
+                && !ended
+                && matches!(subject, Subject::Borrow(..))
+            {
                 self.release(self.scopes.len(), expr.span(), true)?;
             }
             let body = self.end_branch(ended);

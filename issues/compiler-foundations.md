@@ -1609,3 +1609,14 @@ cannot reuse a different value's capture. Lean checks the emitted Core with
 ordinary logical application and no new trust rule. Structural composition
 with custom-modeled fields and abstract runtime Model captures still need
 implementation.
+
+A flat match on a mutable enum place can now use its payload alias in a
+guard. The guard and later arms for that tag read the held place. A failed
+guard leaves its writes in the place, and a replacement of the overlapping
+parent still rejects. The source fixture checks both outcomes, a generic
+move-only payload, early return, and rejection of a stale proof in the
+fallback. In a final fallback with no payload binding, the hold ends
+before the body can replace the parent. Rust and Lean check both continuing
+paths and reject a parent write with a live hold. Nested mutable aliases
+and paths needing to resume payload binding after a tag-only guard remain
+open.
