@@ -149,7 +149,8 @@ private def comparisonFacts (op : String) (ty : Ty) (a b result : LTerm) : Excep
     modes and indices. Borrowing them introduces no formula in the typed VC. -/
 def representedSignature (f : FnDecl) : Bool :=
   f.lresults.isEmpty && f.needs.all (·.mode == .shr) &&
-  f.needsP.isEmpty && f.gives.isEmpty && f.givesP.isEmpty && f.retMode == .val
+  f.needsP.isEmpty && f.gives.isEmpty && f.givesP.isEmpty && (f.retMode == .val ||
+    (f.retMode == .shr && (f.typedPostcondition.bind (·.requirement)).isNone))
 
 private def borrowedArguments (args : List LArg) : Bool :=
   args.all fun arg => match arg with | .shr _ => true | _ => false
@@ -352,6 +353,7 @@ private partial def body (holds : HoldModels) (finalNames : List String) (p : Pr
       body holds finalNames p context models evidence types locals inputs post (.end_ x :: rest)
   | .end_ x :: rest => body {holds with shared := holds.shared.erase x} finalNames p context models evidence (types.filter (fun p => p.1 != x)) (locals.filter (fun p => p.1 != x)) inputs post rest
   | .eliminateFalse :: _ => pure (.constant "False" [])
+  | .returnPlace place [] :: _ => returnGoal p models types locals finalNames inputs post (.copy place)
   | .ret o [] :: _ => returnGoal p models types locals finalNames inputs post o
   | subject@(.caseE ..) :: rest | subject@(.casePlace ..) :: rest => do
     let some (o,arms,access) := EnumBranch.observation subject | throw "typed match: missing case"
@@ -710,6 +712,8 @@ private partial def planBody (finalNames : List String) (control : Bool) (p : Pr
           after {s with sharedHolds := s.sharedHolds.erase x, locals := s.locals.filter (·.name != x), readable := s.readable.erase x} post
       | .end_ x => after {s with sharedHolds := s.sharedHolds.erase x, locals := s.locals.filter (·.name != x),readable := s.readable.filter (· != x)} post
       | .eliminateFalse => pure (.goal (.constant "False" []))
+      | .returnPlace place [] =>
+        pure (.goal (← returnGoal p s.models s.types s.symbols finalNames (s.entryInputs.map Prod.snd) post (.copy place)))
       | .ret o [] => do
         discard <| consumeOperand p s o
         pure (.goal (← returnGoal p s.models s.types s.symbols finalNames (s.entryInputs.map Prod.snd) post o))

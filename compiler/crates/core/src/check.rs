@@ -3518,11 +3518,23 @@ impl<'p> Worker<'p> {
         }
         let Some(body) = &f.body else { return Ok(()) };
         if sig.ret_mode != Mode::Val {
+            fn payload_return(body: &Stmt, bindings: &[String]) -> bool {
+                match body {
+                    Stmt::ReturnPlace(crate::Place::Loc(name), _) => bindings.contains(name),
+                    Stmt::Block(stmts) => {
+                        let mut code = stmts.iter().filter(|s| !matches!(s, Stmt::Skip));
+                        code.next().is_some_and(|s| payload_return(s, bindings))
+                            && code.next().is_none()
+                    }
+                    _ => false,
+                }
+            }
             fn direct_projection(body: &Stmt) -> bool {
                 match body {
                     Stmt::ReturnPlace(..) => true,
-                    Stmt::CasePlace(CaseAccess::ShareBound, crate::Place::Loc(_), arms) =>
-                        arms.iter().all(|arm| matches!(&arm.body, Stmt::ReturnPlace(crate::Place::Loc(name), _) if arm.binds.contains(name))),
+                    Stmt::CasePlace(CaseAccess::ShareBound, crate::Place::Loc(_), arms) => {
+                        arms.iter().all(|arm| payload_return(&arm.body, &arm.binds))
+                    }
                     Stmt::Ite(_, yes, no) => direct_projection(yes) && direct_projection(no),
                     Stmt::CaseE(_, arms) => matches!(arms.as_slice(), [yes, no] if
                         yes.variant == "true" && no.variant == "false" &&
@@ -3538,7 +3550,9 @@ impl<'p> Worker<'p> {
             if sig.ret_mode != Mode::Shr
                 || !direct_projection(body)
                 || d.store.is_unsized(sig.ret.0)
-                || sig.typed_postcondition
+                || f.typed_postcondition
+                    .as_ref()
+                    .is_some_and(|post| post.requirement.is_some())
                 || !sig.lresults.is_empty()
                 || sig.params.iter().any(|p| p.mode == Mode::Mut)
                 || sig

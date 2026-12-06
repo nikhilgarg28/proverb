@@ -23,6 +23,17 @@ private def program (f : FnDecl) : Program := {fns := [f,{
   name := "main",ret := u32
   body := some (blk [letv "result" u32 (.call f.name [.val (.nat 42)] [] []),.ret (mv "result") []])}]}
 
+private def borrowedIdentity (correct : Bool) : Program :=
+  let condition := if correct then identity.typedPostcondition.get!.condition
+    else .lam (c "Nat") (.lam (c "Nat") (eq (.bound 0) (nat 0)))
+  let select := {identity with
+    name := "select", params := [⟨"n",.shr,u32⟩], retMode := .shr,
+    typedPostcondition := identity.typedPostcondition.map (fun post => {post with condition}),
+    body := some (.returnPlace (.loc "n") [])}
+  {fns := [select,mainFn u32 [
+    letv "n" u32 (.use (.nat 42)), .holdCall "held" "select" [.shr (.loc "n")] [] [],
+    letv "result" u32 (.use (cp "held")), .release "held", .ret (mv "result") [] ]]}
+
 private def branchIdentity : FnDecl :=
   let n := c "Nat"
   let b := c "Bool"
@@ -196,6 +207,10 @@ private def representationTests : List Test :=
     condition := .lam (c "Nat") (.lam (c "Nat") (c "True"))
     proof := .lam (c "Nat") (.lam (c "Nat") (c "True.intro"))}}
   [
+    {name := "a shared place return proves the model of the selected value",rule := "core.check.accessor-def",
+      accept := true,prog := borrowedIdentity true,run := some (.returned "42")},
+    {name := "a shared place return cannot promise a different model",rule := "core.check.accessor-def",
+      accept := false,prog := borrowedIdentity false},
     {name := "unit runtime results have a genuine logical singleton model",rule := "logic.capture",accept := true,
       prog := {fns := [unitIdentity,{name := "main",ret := .unit,body := some (blk [
         letv "answer" .unit (.call "unitIdentity" [.val .unit] [] []),.ret (mv "answer") []])}]},

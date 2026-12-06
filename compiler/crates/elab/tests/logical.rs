@@ -6124,3 +6124,19 @@ fn shared_element_accessors_require_a_bound_in_the_body_and_at_the_call() {
         assert!(error.to_string().contains(expected), "{error}");
     }
 }
+
+#[test]
+fn shared_payload_guarantee_identifies_the_returned_field() {
+    let source = include_str!("generic-shared-accessor-payload.prvb");
+    let wrong = source.replace(
+        "Packet::Pair(_, second) => second",
+        "Packet::Pair(first, _) => first",
+    );
+    let (elab, diagnostics) = elaborate(&wrong);
+    assert!(
+        elab.diags
+            .iter()
+            .any(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+        "{diagnostics}"
+    );
+}

@@ -835,8 +835,8 @@ pub(crate) fn function(
                 )
             };
             if !Lw::shared_projection_signature(f)
-                || typed_contract
-                || decl.child(K::Gives).is_some()
+                || (typed_contract && decl.child(K::Needs).is_some())
+                || (!typed_contract && decl.child(K::Gives).is_some())
                 || matches!(ret, CTy::Slice(_) | CTy::Str)
             {
                 return Err(unsupported());

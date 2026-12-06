@@ -1429,10 +1429,14 @@ end
 
 /-- Direct shared projections have no open edits, transferred holds or
 release-time obligations. More general bodies need restoration certificates. -/
+private def payloadReturn (names : List String) : Stmt → Bool
+  | .returnPlace (.loc alias) _ => names.contains alias
+  | .seq s .skip | .seq .skip s => payloadReturn names s
+  | _ => false
+
 private def payloadReturns : Arms → Bool
   | .nil => true
-  | .cons _ names (.returnPlace (.loc alias) _) rest => names.contains alias && payloadReturns rest
-  | _ => false
+  | .cons _ names body rest => payloadReturn names body && payloadReturns rest
 
 private def directProjection : Stmt → Bool
   | .returnPlace .. => true
@@ -1453,7 +1457,7 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) 
   | none => pure ()
   | some body => do
       if f.retMode != .val && !(f.retMode == .shr && directProjection body && !f.ret.isUnsized &&
-          f.typedPostcondition.isNone && f.lresults.isEmpty &&
+          (f.typedPostcondition.bind (·.requirement)).isNone && f.lresults.isEmpty &&
           f.params.all (·.mode != .mut) && (f.params.map (·.name)).Nodup &&
           f.needs.all (·.mode != .mut) && !f.givesP.any Term.hasFinal) then
         err "this accessor body requires a restoration certificate" else

@@ -204,10 +204,14 @@ impl<'a> Lw<'a> {
                 body: Stmt::ReturnPlace(Place::Loc(returned.ok_or_else(unsupported)?), vec![]),
             });
         }
-        Ok(Stmt::CasePlace(
-            proverb_core::CaseAccess::ShareBound,
-            parent,
-            arms,
+        let case = |arms| Stmt::CasePlace(proverb_core::CaseAccess::ShareBound, parent, arms);
+        if !self.typed_proofs {
+            return Ok(case(arms));
+        }
+        self.blocks.push(Vec::new());
+        self.emit_enum_match(expr, case, arms, None, false)?;
+        Ok(Stmt::Block(
+            self.blocks.pop().expect("accessor match block"),
         ))
     }
 

@@ -2,7 +2,8 @@ enum Packet<T> { Pair(T, T), Single(T) }
 
 struct Ticket { code: u32, valid: bool }
 
-fn select<T>(input: &Packet<T>) -> &T {
+fn select<T>(input: &Packet<T>) -> (r: &T)
+    gives(@(match input { Packet::Pair(_, b) => r === b, Packet::Single(a) => r === a })) {
     match &input {
         Packet::Single(only) => only,
         Packet::Pair(_, second) => second

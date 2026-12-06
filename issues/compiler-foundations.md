@@ -940,3 +940,11 @@ the caller's payload and reject an otherwise identical accessor taking
 its parent by value. Typed contracts on place returns, impossible arms
 and development calls to this accessor from another generic body remain
 open.
+
+A generic shared accessor can declare a typed guarantee about the value
+at the place it returns. The checked two-layout selector now promises the
+second field in a Pair and the sole field in a Single. Changing its body
+to return the first field of the same type fails the source proof. Core
+checks the model of the actual returned place. A shared accessor with a
+typed requirement still needs proof support at hold-call sites before it
+can be admitted. In particular the empty arm of get remains open.

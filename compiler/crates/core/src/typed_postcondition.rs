@@ -756,6 +756,13 @@ impl Derivation<'_> {
                 }
                 return Ok(goal);
             }
+            Stmt::ReturnPlace(place, permissions) if permissions.is_empty() => {
+                let goal = self.return_goal(locals, inputs, &Operand::Copy(place.clone()))?;
+                if TRACE {
+                    trace.as_mut().expect("trace enabled").goal(goal.clone());
+                }
+                return Ok(goal);
+            }
             Stmt::Ret(operand, permissions) if permissions.is_empty() => {
                 let goal = self.return_goal(locals, inputs, operand)?;
                 if TRACE {
@@ -1202,7 +1209,12 @@ fn contract_shape(function: &FnDecl) -> Result<()> {
         || !function.needs_p.is_empty()
         || !function.gives.is_empty()
         || !function.gives_p.is_empty()
-        || function.ret_mode != Mode::Val
+        || !(function.ret_mode == Mode::Val
+            || (function.ret_mode == Mode::Shr
+                && function
+                    .typed_postcondition
+                    .as_ref()
+                    .is_some_and(|post| post.requirement.is_none())))
     {
         return Err("typed postcondition: resources or mixed contracts are not represented".into());
     }
