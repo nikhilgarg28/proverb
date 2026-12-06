@@ -47,9 +47,26 @@ pub struct Checked {
     /// were kept and it has a body that was checked
     pub bodies: Vec<Option<Body>>,
     /// Present for bodies checked with source artifact reuse.
-    pub revisions: Vec<Option<replay::BodyRevisions>>,
+    revisions: Vec<Option<replay::BodyRevisions>>,
+    revision_inputs: Option<replay::Revisions>,
     /// Per-module archive buckets for typed and lowered bodies.
     pub replay_slots: Vec<usize>,
+}
+
+impl Checked {
+    pub fn scalar_revision(&self, id: FnId) -> Option<replay::Revision> {
+        self.revisions.get(id.0 as usize).copied().flatten()?.scalar
+    }
+
+    /// Scalar hits do not need the graph-specific revision. Build it on
+    /// demand if a downstream stage needs the full checking context.
+    pub fn exact_revision(&self, resolved: &Resolved, id: FnId) -> Option<replay::Revision> {
+        let keys = self.revisions.get(id.0 as usize).copied().flatten()?;
+        keys.exact.or_else(|| {
+            let inputs = self.revision_inputs.as_ref()?;
+            Some(inputs.body(resolved, &self.sigs.fns[id.0 as usize], id))
+        })
+    }
 }
 
 /// Check the bodies of every function of the packages on `threads` threads
@@ -112,8 +129,8 @@ fn run(
     target: proverb_target::Target,
     cache: Option<&dyn replay::SourceCache>,
 ) -> (Checked, SourceReuse) {
-    let revisions = cache.map(|_| replay::Revisions::new(resolved, target));
-    let incremental = cache.zip(revisions.as_ref());
+    let revision_inputs = cache.map(|_| replay::Revisions::new(resolved, target));
+    let incremental = cache.zip(revision_inputs.as_ref());
     let (mut sigs, signatures) = if incremental.is_some() {
         items::collect_with_cache(resolved, threads, incremental)
     } else {
@@ -161,34 +178,30 @@ fn run(
             return (check::check_fn(&cx, id), None);
         }
         let started = std::time::Instant::now();
-        let key = revisions.body(resolved, signature, id);
+        let portable = replay::ScalarReplay::new(resolved, &sigs, signature);
+        let read = |key, portable| {
+            let wire = cache.read("typed-body", signature.file.0 as usize, slots[i], key)?;
+            replay::decode_body(&sigs, decl, &wire, portable)
+        };
+        if let Some(portable) = &portable
+            && let Some(body) = read(SourceKey::Scalar(portable.revision), Some(portable))
+        {
+            let keys = replay::BodyRevisions {
+                exact: None,
+                scalar: Some(portable.revision),
+            };
+            return (body, Some((keys, Some(Some(started.elapsed())))));
+        }
+        let exact = revisions.body(resolved, signature, id);
         let mut keys = replay::BodyRevisions {
-            exact: key,
+            exact: Some(exact),
             scalar: None,
         };
         if signature.logic {
             return (check::check_fn(&cx, id), Some((keys, None)));
         }
-        if let Some(wire) = cache.read(
-            "typed-body",
-            signature.file.0 as usize,
-            slots[i],
-            SourceKey::Graph(key),
-        ) && let Some(body) = replay::decode_body(&sigs, decl, &wire, None)
-        {
-            return (body, Some((keys, Some(Some(started.elapsed())))));
-        }
-        let portable = replay::ScalarReplay::new(resolved, &sigs, signature);
-        if let Some(portable) = &portable
-            && let Some(wire) = cache.read(
-                "typed-body",
-                signature.file.0 as usize,
-                slots[i],
-                SourceKey::Scalar(portable.revision),
-            )
-            && let Some(body) = replay::decode_body(&sigs, decl, &wire, Some(portable))
-        {
-            keys.scalar = Some(portable.revision);
+        let key = SourceKey::Graph(exact);
+        if let Some(body) = read(key, None) {
             return (body, Some((keys, Some(Some(started.elapsed())))));
         }
         let body = check::check_fn(&cx, id);
@@ -205,13 +218,7 @@ fn run(
                 wire,
             );
         } else if let Some(wire) = replay::encode_body(&sigs, decl, &body, None) {
-            cache.write(
-                "typed-body",
-                signature.file.0 as usize,
-                slots[i],
-                SourceKey::Graph(key),
-                wire,
-            );
+            cache.write("typed-body", signature.file.0 as usize, slots[i], key, wire);
         }
         (body, counted.then_some((keys, Some(None))))
     });
@@ -264,6 +271,7 @@ fn run(
             sigs,
             bodies,
             revisions,
+            revision_inputs,
             replay_slots: slots,
         },
         SourceReuse {

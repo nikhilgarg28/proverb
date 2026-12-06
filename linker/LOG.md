@@ -482,3 +482,9 @@ Windows also ran the cross-linked PE executable and unwound both frames successf
 The compact-unwind fixture on Apple Silicon exposed a second debugger input. LLDB's Mach-O reader needs a symbol table before it reads function starts and establishes frame ranges. The writer now records selected text, constant and data symbols at their final virtual addresses. It emits sorted function starts from the selected text definitions and compact-unwind rows after veneer placement. The tables live in the signed `__LINKEDIT` region and participate in the image UUID.
 
 The Linux linker tests read the emitted symbols and function-start bytes back independently. They also change a signed function-start delta and check that verification rejects it. The prior Apple Silicon run tested the image before these debugger records were added. The same native LLDB fixture still needs a successful run with the new records.
+
+## Avoid repeat source analysis on scalar replay hits
+
+The type checker now looks for the scalar receipt before constructing the graph-specific body key. It keeps the resolved revision inputs so a downstream stage can still construct the exact key when needed. Elaborating a classified scalar body skips the full typed-proof syntax scan. The classifier excludes proof syntax, logical calls and contracts. A debug assertion compares the classification with the full scanner, and the ordinary proof propagation and Core admission still run.
+
+In thirteen paired Linux runs of the 32-module workload, median time after a one-body edit went from 55.28 to 52.53 ms. Type checking went from 5.72 to 5.24 ms and elaboration from 8.27 to 7.87 ms. Unchanged builds measured 16.20 and 16.42 ms. Cold builds measured 112.52 and 122.19 ms in the same run. The build still does whole-program erasure and preparation on changed source, and the single-body edit target remains open. All 80 driver tests and the 52-case clean-build comparison passed.

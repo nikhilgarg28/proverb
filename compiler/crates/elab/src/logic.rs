@@ -1604,6 +1604,16 @@ pub(super) fn consumes_guarantee(decl: Node<'_>) -> bool {
 /// Logical calls, explicit proof code and model-typed capture equalities select
 /// the typed path for the complete guarantee. Failure never falls back to search.
 pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: FnId) -> bool {
+    // The scalar replay classifier excludes proof syntax, logical calls and
+    // contracts. Keep propagation and the admission check on their usual paths.
+    if checked.scalar_revision(id).is_some() {
+        debug_assert!(!inspect_typed_postcondition(resolved, checked, id));
+        return false;
+    }
+    inspect_typed_postcondition(resolved, checked, id)
+}
+
+fn inspect_typed_postcondition(resolved: &Resolved, checked: &Checked, id: FnId) -> bool {
     use proverb_types::ty::Store;
     let f = &checked.sigs.fns[id.0 as usize];
     if f.logic {
@@ -2093,12 +2103,7 @@ pub(crate) fn elaborate(
         }
         let cached = task.function.and_then(|function| {
             let cache = cache.as_deref()?;
-            let revision = checked
-                .revisions
-                .get(function.0 as usize)
-                .copied()
-                .flatten()?
-                .exact;
+            let revision = checked.exact_revision(resolved, function)?;
             let stage = match part {
                 Body(_) => "logical-body",
                 Predicate(_) => "logical-predicate",

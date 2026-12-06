@@ -907,9 +907,8 @@ fn run(
         let started = cache.map(|_| std::time::Instant::now());
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         let cached = cache.and_then(|cache| {
-            let revisions = checked.revisions.get(i).copied().flatten()?;
-            let scalar = revisions
-                .scalar
+            let scalar = checked
+                .scalar_revision(id)
                 .filter(|_| !typed)
                 .and_then(|revision| replay::scalar_lowered_key(revision, id, body, &names));
             Some((
@@ -918,7 +917,7 @@ fn run(
                 match scalar {
                     Some(key) => SourceKey::Scalar(key),
                     None => SourceKey::Graph(replay::lowered_key(
-                        revisions.exact,
+                        checked.exact_revision(resolved, id)?,
                         id,
                         body,
                         &names,

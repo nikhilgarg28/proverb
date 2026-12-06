@@ -21,8 +21,8 @@ pub enum SourceKey {
 }
 
 #[derive(Clone, Copy)]
-pub struct BodyRevisions {
-    pub exact: Revision,
+pub(crate) struct BodyRevisions {
+    pub exact: Option<Revision>,
     /// Present when the checked result contains only scalar types and direct
     /// calls that were validated against the current resolved declarations.
     pub scalar: Option<Revision>,
