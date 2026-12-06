@@ -328,7 +328,7 @@ const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS
 \
   --backend c|cranelift         select code generation for the test runner
 \
-  --dev-linker system|auto      hosted test runners require the platform linker
+  --dev-linker system|auto      use the development linker when supported
 \
   --release                     use the release profile
 \
@@ -883,6 +883,28 @@ fn build(
     {
         return Ok(cached);
     }
+    // The test list is part of the link root set. An edited runner can
+    // consult the last audited generation for the same selection. The
+    // linker's digest and recipe checks still decide whether reuse is sound.
+    const TEST_LINK_BASE: &str = "apple-test-link-base-v1";
+    let apple_cache = loaded.cache.as_ref().filter(|_| apple_native);
+    let link_base = apple_cache.map(|cache| {
+        let mut hash = blake3::Hasher::new_derive_key("Proverb Apple test link root set");
+        for &id in tests {
+            crate::cache::encode(&mut hash, &loaded.tests[id].name);
+        }
+        (cache, *hash.finalize().as_bytes())
+    });
+    let previous = link_base.and_then(|(cache, key)| {
+        let digest: [u8; 32] = cache.read_keyed(TEST_LINK_BASE, key)?;
+        let image = cache.linked_generation(&digest.into());
+        image.is_file().then_some(image)
+    });
+    let link_input = |name, bytes: &[u8]| match apple_cache.and_then(|c| c.store_link_object(bytes))
+    {
+        Some((path, _)) => Ok(path),
+        None => scratch.write(name, bytes),
+    };
     let ir = timings
         .measure("test-erase", || {
             proverb_erase::erase(checked, options.threads)
@@ -920,26 +942,26 @@ fn build(
         .map_err(backend_error)?;
     let mut objects = vec![if let Some(bytes) = native_launcher {
         timings.reuse("test-launcher", 1, 0);
-        scratch.write("test-launcher.o", bytes)?
+        link_input("test-launcher.o", bytes)?
     } else {
         artifacts.compile("test-launcher", LAUNCHER, scratch, timings)?
     }];
+    let mut emitted = None;
     if options.backend == Backend::Cranelift {
-        objects.extend(
-            cranelift_objects(
-                &prepared,
-                &native,
-                None,
-                loaded,
-                scratch,
-                crate::build::NativeReplay {
-                    verify: options.verify_incremental,
-                    keep_emitted: false,
-                },
-                timings,
-            )?
-            .paths,
-        );
+        let native_objects = cranelift_objects(
+            &prepared,
+            &native,
+            None,
+            loaded,
+            scratch,
+            crate::build::NativeReplay {
+                verify: options.verify_incremental,
+                keep_emitted: previous.is_some(),
+            },
+            timings,
+        )?;
+        objects.extend(native_objects.paths);
+        emitted = Some(native_objects.emitted);
         let entries: Vec<_> = tests
             .iter()
             .map(|&id| loaded.tests[id].bridge.as_str())
@@ -954,7 +976,7 @@ fn build(
                 )
             })
             .map_err(backend_error)?;
-        objects.push(scratch.write("test-table.o", table)?);
+        objects.push(link_input("test-table.o", &table)?);
     } else {
         let mut source = timings
             .measure("test-codegen-c", || {
@@ -995,10 +1017,10 @@ fn build(
             }),
             crate::build::LinkInputs {
                 paths: &objects,
-                emitted: None,
+                emitted: emitted.as_ref(),
             },
             &executable,
-            &executable,
+            previous.as_deref().unwrap_or(&executable),
             loaded.cache.as_ref(),
             options.verify_incremental,
             timings,
@@ -1010,7 +1032,12 @@ fn build(
                         .as_ref()
                         == Some(revision)
                 });
-                artifacts.remember_native_runner(stable, &executable, tests);
+                if let (Some((cache, key)), Some(generation)) = (
+                    link_base,
+                    artifacts.remember_native_runner(stable, &executable, tests),
+                ) {
+                    cache.write_keyed(TEST_LINK_BASE, key, generation.as_bytes());
+                }
             });
             return Ok((executable, tests.to_vec()));
         }

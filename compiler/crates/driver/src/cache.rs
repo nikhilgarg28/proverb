@@ -347,8 +347,8 @@ impl TargetCache {
             .join(format!("{}.o", digest.to_hex()))
     }
 
-    /// Only this store's verified or freshly emitted module paths carry an
-    /// object-content identity. Scratch outputs and hosted launchers do not.
+    /// Only this store's verified or freshly emitted objects carry an
+    /// object-content identity. Scratch outputs do not.
     pub fn is_module_blob(&self, path: &Path) -> bool {
         self.module_digest(path).is_some()
     }
@@ -428,11 +428,7 @@ impl TargetCache {
     }
 
     pub fn store_module(&self, key: blake3::Hash, bytes: &[u8]) -> Option<PathBuf> {
-        let digest = blake3::hash(bytes);
-        let path = self.raw_module(&digest);
-        if !publish_blob(&path, bytes) {
-            return None;
-        }
+        let (path, digest) = self.store_link_object(bytes)?;
         write_mapping(
             &self
                 .native_directory
@@ -442,6 +438,13 @@ impl TargetCache {
             &digest,
         );
         Some(path)
+    }
+
+    /// Directly constructed link inputs have no separate compiler receipt.
+    pub fn store_link_object(&self, bytes: &[u8]) -> Option<(PathBuf, blake3::Hash)> {
+        let digest = blake3::hash(bytes);
+        let path = self.raw_module(&digest);
+        publish_blob(&path, bytes).then_some((path, digest))
     }
 
     pub fn test_artifact(&self, key: blake3::Hash) -> PathBuf {

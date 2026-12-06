@@ -1,5 +1,8 @@
-use object::write::{Object, StandardSection, Symbol, SymbolSection};
-use object::{Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolKind, SymbolScope};
+use object::write::{Object, Relocation, StandardSection, Symbol, SymbolSection};
+use object::{
+    Architecture, BinaryFormat, Endianness, RelocationFlags, SymbolFlags, SymbolKind, SymbolScope,
+    macho,
+};
 use std::{
     fs,
     io::Write,
@@ -8,27 +11,47 @@ use std::{
 };
 
 fn named_object(name: &str, result: u32) -> Vec<u8> {
+    function(name, &[0x52800000 | (result << 5), 0xd65f03c0], false)
+}
+
+fn function(name: &str, words: &[u32], branch: bool) -> Vec<u8> {
     let mut object = Object::new(
         BinaryFormat::MachO,
         Architecture::Aarch64,
         Endianness::Little,
     );
     let text = object.section_id(StandardSection::Text);
-    let body: Vec<_> = [0x52800000 | (result << 5), 0xd65f03c0u32]
-        .into_iter()
-        .flat_map(u32::to_le_bytes)
-        .collect();
+    let body: Vec<_> = words.iter().copied().flat_map(u32::to_le_bytes).collect();
     object.append_section_data(text, &body, 4);
-    object.add_symbol(Symbol {
+    let symbol = |name: &str, section| Symbol {
         name: name.as_bytes().to_vec(),
         value: 0,
         size: 0,
         kind: SymbolKind::Text,
         scope: SymbolScope::Linkage,
         weak: false,
-        section: SymbolSection::Section(text),
+        section,
         flags: SymbolFlags::None,
-    });
+    };
+    object.add_symbol(symbol(name, SymbolSection::Section(text)));
+    if branch {
+        let target = object.add_symbol(symbol("retained", SymbolSection::Undefined));
+        object
+            .add_relocation(
+                text,
+                Relocation {
+                    offset: 4,
+                    symbol: target,
+                    addend: 0,
+                    flags: RelocationFlags::MachO {
+                        r_type: macho::ARM64_RELOC_BRANCH26,
+                        r_pcrel: true,
+                        r_length: 2,
+                    },
+                },
+            )
+            .unwrap();
+    }
     object.write().unwrap()
 }
 
@@ -130,7 +153,7 @@ fn mach_o_uses_authenticated_predecessor_bytes_and_recovers_from_a_stale_delta()
 }
 
 #[test]
-fn mach_o_replays_same_size_text_with_an_unchanged_object_offline() {
+fn mach_o_replays_same_size_text_and_keeps_the_audited_branch_instruction() {
     let work = tempfile::tempdir().unwrap();
     let write = |bytes: &[u8]| {
         let path = work.path().join(format!("{}.o", blake3::hash(bytes)));
@@ -141,14 +164,27 @@ fn mach_o_replays_same_size_text_with_an_unchanged_object_offline() {
     let warm = work.path().join("warm");
     let cold = work.path().join("cold");
     let cache = work.path().join("cache");
+    let caller = |result: u32, branch| {
+        function(
+            "main",
+            &[
+                0xa9bf_7bfd,
+                branch,
+                0x5280_0000 | (result << 5),
+                0xa8c1_7bfd,
+                0xd65f_03c0,
+            ],
+            true,
+        )
+    };
     let retained = named_object("retained", 0);
     let untouched = write(&retained);
-    let edited = write(&object(43));
+    let edited = write(&caller(43, 0x9400_0000));
     assert!(
         command(&base)
             .arg("--cache-dir")
             .arg(&cache)
-            .arg(write(&object(42)))
+            .arg(write(&caller(42, 0x9400_0000)))
             .arg(&untouched)
             .status()
             .unwrap()
@@ -184,6 +220,10 @@ fn mach_o_replays_same_size_text_with_an_unchanged_object_offline() {
     assert_eq!(fs::read(&warm).unwrap(), expected);
 
     fs::write(&untouched, &retained).unwrap();
+    let bad_branch = relink(&write(&caller(44, 0x9400_0001)));
+    assert_eq!(bad_branch.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&bad_branch.stderr).contains("unsupported ARM64 relocation"));
+    assert_eq!(fs::read(&warm).unwrap(), expected);
     let bad = relink(&write(&named_object("fail", 43)));
     assert_eq!(bad.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&bad.stderr).contains("missing Mach-O entry"));
@@ -194,7 +234,7 @@ fn mach_o_replays_same_size_text_with_an_unchanged_object_offline() {
         blake3::hash(&fs::read(&base).unwrap())
     ));
     fs::write(state, b"damaged state").unwrap();
-    let refreshed = write(&object(44));
+    let refreshed = write(&caller(44, 0x9400_0000));
     let run = relink(&refreshed);
     let stderr = String::from_utf8_lossy(&run.stderr);
     assert!(run.status.success(), "{stderr}");

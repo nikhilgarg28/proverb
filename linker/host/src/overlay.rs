@@ -1,5 +1,5 @@
-//! A replay recipe from an independently audited ELF image. Bytes outside the
-//! recipe's source spans include all ELF metadata and every relocation field.
+//! A replay recipe from an independently audited image. Bytes outside the
+//! recipe's source spans include all object metadata and every relocation field.
 use super::{Placements, cache::Cache, growth};
 use object::{Object, ObjectSection};
 use std::{fs, io::Write, ops::Range, path::Path};
@@ -71,11 +71,11 @@ fn disjoint_file_ranges(bytes: &[u8], file: &object::File<'_>) -> Option<()> {
 }
 
 impl Recipe {
-    pub fn text_spans(
+    pub fn payload_spans(
         inputs: &[Vec<u8>],
-        spans: Vec<Option<(Range<usize>, usize)>>,
+        spans: Vec<Vec<(Range<usize>, usize)>>,
     ) -> Option<Self> {
-        if spans.len() != inputs.len() || spans.iter().all(Option::is_none) {
+        if spans.len() != inputs.len() || spans.iter().all(Vec::is_empty) {
             return None;
         }
         let modules = inputs

@@ -253,13 +253,16 @@ def check_driver(proverb, linker, root):
 
 def check_test_runner(proverb, linker, root):
     manifest = root / "Proverb.toml"
-    (root / "src" / "lib.prvb").write_text("#[test] fn example() { assert(42u32 == 42u32); }\n")
+    lib = root / "src" / "lib.prvb"
+    timings = root / "test-timings.json"
+    lib.write_text("#[test] fn example() { assert(42u32 == 42u32); }\n")
     env = dict(os.environ, PROVERB_LINK=str(linker))
     env.pop("MACOSX_DEPLOYMENT_TARGET", None)
 
-    def run_tests(mode):
+    def run_tests(mode, *extra):
         run = subprocess.run([proverb, "test", "--lib", "--backend", "cranelift",
-                              "--manifest-path", manifest, "--dev-linker", mode, "--timings"],
+                              "--manifest-path", manifest, "--dev-linker", mode, "--timings",
+                              "--timings-json", timings, *extra],
                              env=env, capture_output=True, text=True)
         assert run.returncode == 0, run.stdout + run.stderr
         passed = [line.removeprefix("test ").removesuffix(" ... ok").rsplit("::", 1)[-1]
@@ -273,6 +276,13 @@ def check_test_runner(proverb, linker, root):
     assert "dev linker fallback:" not in native, native
     warm = run_tests("auto")
     assert re.search(r"^\s*test-executable\s+1 reused", warm, re.M), warm
+    lib.write_text("#[test] fn example() { assert(43u32 == 43u32); }\n")
+    run_tests("auto")
+    stages = json.loads(timings.read_text())["stages"]
+    link, = (stage for stage in stages if stage["stage"] == "test-native-link")
+    assert link["linker"] == "proverb" and link["delta_objects_sent"] > 0, link
+    audit = run_tests("auto", "--verify-incremental")
+    assert "dev linker fallback:" not in audit, audit
 
 
 if __name__ == "__main__":

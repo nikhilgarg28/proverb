@@ -52,17 +52,20 @@ pub fn link_image(
         for (_, offset) in text.replay_spans.iter_mut().flatten() {
             *offset += TEXT_OFFSET + prefix;
         }
-        overlay::Recipe::text_spans(inputs, text.replay_spans)
+        overlay::Recipe::payload_spans(inputs, text.replay_spans)
     } else {
         None
     };
     Ok((image, recipe))
 }
 
-// Admit relocation-free text only when no object metadata or other payload
-// shares its file range. Everything outside this range is included in the
-// recipe fingerprint, including the section's own symbol and relocation data.
-fn replay_span(file: &MachOFile64<'_, LittleEndian>) -> Option<Range<usize>> {
+// No object metadata or other payload may share the text's file range.
+// Fingerprint everything except the copied slices, including each original
+// relocation instruction. The certified layout preserves its linked value.
+fn replay_spans(
+    file: &MachOFile64<'_, LittleEndian>,
+    base: usize,
+) -> Option<Vec<(Range<usize>, usize)>> {
     let text = file.section_by_name("__text")?;
     let (start, size) = text.file_range()?;
     let end = start.checked_add(size)?;
@@ -70,7 +73,6 @@ fn replay_span(file: &MachOFile64<'_, LittleEndian>) -> Option<Range<usize>> {
         size != 0 && offset < end && offset.checked_add(size).is_none_or(|end| end > start)
     };
     if size == 0
-        || !text.macho_relocations().ok()?.is_empty()
         || overlaps(
             0,
             32 + u64::from(file.macho_header().sizeofcmds.get(LittleEndian)),
@@ -124,7 +126,30 @@ fn replay_span(file: &MachOFile64<'_, LittleEndian>) -> Option<Range<usize>> {
             }
         }
     }
-    Some(usize::try_from(start).ok()?..usize::try_from(end).ok()?)
+    let start = usize::try_from(start).ok()?;
+    let size = usize::try_from(size).ok()?;
+    let mut sites: Vec<_> = text
+        .macho_relocations()
+        .ok()?
+        .iter()
+        .map(|row| row.info(LittleEndian).r_address as usize)
+        .collect();
+    sites.sort_unstable();
+    let mut tail = 0;
+    let mut spans = Vec::new();
+    for site in sites {
+        if site < tail || site.checked_add(4)? > size {
+            return None;
+        }
+        if tail < site {
+            spans.push((start + tail..start + site, base + tail));
+        }
+        tail = site + 4;
+    }
+    if tail < size {
+        spans.push((start + tail..start + size, base + tail));
+    }
+    Some(spans)
 }
 
 fn branch_field(site: usize, target: usize) -> Option<u32> {
@@ -169,7 +194,7 @@ struct Text {
     imports: BTreeMap<usize, String>,
     branches: BTreeMap<usize, AddressTarget>,
     page_refs: BTreeMap<usize, (AddressTarget, PageRef)>,
-    replay_spans: Vec<Option<(Range<usize>, usize)>>,
+    replay_spans: Vec<Vec<(Range<usize>, usize)>>,
 }
 
 // A Mach-O symbol-index relocation can name a local nlist entry even
@@ -839,7 +864,7 @@ impl Text {
         }
         if record {
             self.replay_spans
-                .push(replay_span(&file).map(|span| (span, base)));
+                .push(replay_spans(&file, base).unwrap_or_default());
         }
         self.code.resize(base, 0);
         self.code.extend_from_slice(text.data()?);

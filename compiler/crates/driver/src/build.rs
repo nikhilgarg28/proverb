@@ -819,7 +819,7 @@ pub(crate) struct NativeReplay {
 pub(crate) struct NativeObjects {
     pub paths: Vec<PathBuf>,
     inputs: Vec<blake3::Hash>,
-    emitted: BTreeMap<PathBuf, Vec<u8>>,
+    pub emitted: BTreeMap<PathBuf, Vec<u8>>,
 }
 
 pub(crate) fn cranelift_objects(

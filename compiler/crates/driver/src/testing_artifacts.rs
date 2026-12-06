@@ -188,16 +188,16 @@ impl TestArtifacts<'_> {
         revision: Option<[u8; 32]>,
         executable: &Path,
         tests: &[usize],
-    ) {
-        let (Some(cache), Some(revision)) = (self.cache, revision) else {
-            return;
-        };
-        if let Ok(bytes) = fs::read(executable) {
-            let key = blake3::hash(&bytes);
-            if cache.linked_generation(&key).is_file() {
-                remember_runner(cache, revision, key, tests);
-            }
-        }
+    ) -> Option<blake3::Hash> {
+        let (cache, revision) = self.cache.zip(revision)?;
+        let key = blake3::Hasher::new()
+            .update_reader(fs::File::open(executable).ok()?)
+            .ok()?
+            .finalize();
+        cache.linked_generation(&key).is_file().then(|| {
+            remember_runner(cache, revision, key, tests);
+            key
+        })
     }
 
     pub fn reuse_runner(
