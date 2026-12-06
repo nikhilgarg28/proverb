@@ -65,6 +65,10 @@ pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
 }
 
 impl TargetCache {
+    pub fn linked_modules(&self) -> PathBuf {
+        self.directory.join("linked-modules")
+    }
+
     pub fn source_memo(&self) -> CheckMemo {
         CheckMemo::new(
             self.context,

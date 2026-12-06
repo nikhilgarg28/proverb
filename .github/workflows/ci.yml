@@ -55,6 +55,14 @@ jobs:
       - name: Build Proverb
         working-directory: compiler
         run: cargo build --locked --package proverb-driver
+      - name: Bootstrap and exercise the native development linker
+        env:
+          PROVERB: ${{ github.workspace }}/compiler/target/debug/proverb
+        run: |
+          "$PROVERB" test --manifest-path linker/Proverb.toml --lib
+          cargo fmt --manifest-path linker/host/Cargo.toml --check
+          cargo build --locked --release --manifest-path linker/host/Cargo.toml
+          python3 linker/tests/native.py "$PROVERB" linker/host/target/release/proverb-link
       - name: Compare cold Linux C executables
         run: python3 .github/scripts/reproduce_linux_c.py compiler/target/debug/proverb
 

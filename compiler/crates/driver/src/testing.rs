@@ -326,6 +326,8 @@ const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS
 \
   --manifest-path PATH          select a manifest
 \
+  --dev-linker system|auto      hosted test runners require the platform linker
+\
   --release                     use the release profile
 \
   --no-run | --no-fail-fast
@@ -373,8 +375,8 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
                 build.push("--threads".into());
                 build.push(args.next().ok_or("--jobs needs a count")?.clone());
             }
-            "--bin" | "--manifest-path" | "--cfg" | "--profile" | "--features" | "-p"
-            | "--package" => {
+            "--bin" | "--manifest-path" | "--cfg" | "--profile" | "--features" | "--dev-linker"
+            | "-p" | "--package" => {
                 build.push(arg.clone());
                 build.push(
                     args.next()
@@ -901,6 +903,10 @@ fn build(
         }
         source.push_str("};\n");
         objects.push(artifacts.compile("test-table", &source, scratch, timings)?);
+    }
+    if options.auto_dev_linker && !options.release {
+        // This runner calls the host process API; a static bootstrap image cannot run it.
+        timings.add("dev-linker-hosted-runner", 0.0);
     }
     let executable = artifacts.link(&objects, source_key, tests, scratch, timings)?;
     Ok((executable, tests.to_vec()))

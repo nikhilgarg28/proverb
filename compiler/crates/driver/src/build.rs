@@ -30,6 +30,49 @@ pub(crate) fn backend_error(message: String) -> Failure {
         )
     }
 }
+// The optional standalone linker reports unsupported inputs with status 2.
+// Keep the normal host command and original objects for the fallback path.
+fn try_dev_link(
+    objects: impl Iterator<Item = PathBuf>,
+    output: &Path,
+    previous: &Path,
+    cache: Option<&crate::cache::TargetCache>,
+) -> Result<bool> {
+    let program = std::env::var_os("PROVERB_LINK").unwrap_or_else(|| "proverb-link".into());
+    let mut command = Command::new(&program);
+    if let Some(cache) = cache {
+        command.arg("--cache-dir").arg(cache.linked_modules());
+    }
+    let result = command
+        .arg("--proverb-main")
+        .arg("--previous")
+        .arg(previous)
+        .arg("-o")
+        .arg(output)
+        .args(objects)
+        .output();
+    match result {
+        Ok(run) if run.status.success() => Ok(true),
+        Ok(run) if run.status.code() == Some(2) => {
+            eprintln!(
+                "dev linker fallback: {}",
+                String::from_utf8_lossy(&run.stderr).trim()
+            );
+            Ok(false)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("dev linker fallback: proverb-link is unavailable");
+            Ok(false)
+        }
+        Err(e) => Err(Failure::io(Path::new(&program), e)),
+        Ok(run) => Err(backend_error(format!(
+            "development linker failed ({}): {}",
+            run.status,
+            String::from_utf8_lossy(&run.stderr)
+        ))),
+    }
+}
+
 fn normalized(path: &Path) -> PathBuf {
     if let Ok(path) = path.canonicalize() {
         return path;
@@ -390,6 +433,19 @@ fn build(
             if options.emit == Emit::Exe && !pinned_exe {
                 let exe = scratch.path.join("program");
                 timings.measure("link", || {
+                    if cfg!(all(target_os = "linux", target_arch = "x86_64"))
+                        && options.auto_dev_linker
+                        && options.backend == Backend::Cranelift
+                        && !options.release
+                        && try_dev_link(
+                            std::iter::once(object.clone()).chain(extra_objects.iter().cloned()),
+                            &exe,
+                            &output,
+                            loaded.cache.as_ref(),
+                        )?
+                    {
+                        return Ok(());
+                    }
                     if extra_objects.is_empty() {
                         gcc(&[], &object, &exe, "linking")
                     } else {

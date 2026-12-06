@@ -99,6 +99,7 @@ struct Shared<'a> {
     type_ids: HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     functions: &'a [Option<Decl>],
+    addresses: &'a [Option<Decl>],
     imports: &'a Imports,
     messages: &'a [(DataId, usize)],
     stderr: DataId,
@@ -279,10 +280,13 @@ fn emit_impl(
     let layouts = layout::layouts(p)?;
     let isa = native_isa(native)?;
     let target = isa.triple().to_string();
-    let mut module = ObjectModule::new(
-        ObjectBuilder::new(isa, "proverb", cranelift_module::default_libcall_names())
-            .map_err(|e| e.to_string())?,
-    );
+    let stable_symbols = cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        && part.is_some()
+        && !native.optimize;
+    let mut builder = ObjectBuilder::new(isa, "proverb", cranelift_module::default_libcall_names())
+        .map_err(|e| e.to_string())?;
+    builder.per_function_section(stable_symbols);
+    let mut module = ObjectModule::new(builder);
     let declare =
         |m: &mut ObjectModule, name: &str, abi: Abi, linkage: NativeLinkage| -> Result<Decl> {
             let id = m
@@ -295,6 +299,8 @@ fn emit_impl(
             })
         };
     let mut functions = Vec::new();
+    let mut addresses = Vec::new();
+    let mut aliases = Vec::new();
     let mut jobs = Vec::new();
     let defines =
         |id| prepared.emits(id) && part.as_ref().is_none_or(|p| p.functions.contains(&id));
@@ -311,6 +317,7 @@ fn emit_impl(
     for (id, f) in p.functions.iter().enumerate() {
         let defined = defines(id);
         if !defined && !referenced.contains(&id) {
+            addresses.push(None);
             functions.push(None);
             continue;
         }
@@ -319,12 +326,41 @@ fn emit_impl(
             (true, true) => NativeLinkage::Hidden,
             (true, false) => NativeLinkage::Local,
         };
-        let decl = declare(
-            &mut module,
-            &format!("pv_f{id}"),
-            Abi::internal(p, f),
-            linkage,
-        )?;
+        // The resolved core name includes the declaring item's namespace. Hex
+        // escapes arbitrary spelling losslessly, inside the reserved C prefix.
+        let name = if stable_symbols {
+            use std::fmt::Write;
+            let mut name = String::from("pv_dev_");
+            for byte in f.name.bytes() {
+                write!(name, "{byte:02x}").unwrap();
+            }
+            name
+        } else {
+            format!("pv_f{id}")
+        };
+        let abi = Abi::internal(p, f);
+        let decl = if stable_symbols {
+            // Both sides of these private references link into the same image.
+            let mut canonical = declare(&mut module, &name, abi.clone(), NativeLinkage::Import)?;
+            canonical.local = true;
+            addresses.push(Some(canonical.clone()));
+            if defined {
+                let body = declare(
+                    &mut module,
+                    &format!("{name}.body"),
+                    abi,
+                    NativeLinkage::Local,
+                )?;
+                aliases.push((canonical.id, body.id));
+                body
+            } else {
+                canonical
+            }
+        } else {
+            let decl = declare(&mut module, &name, abi, linkage)?;
+            addresses.push(Some(decl.clone()));
+            decl
+        };
         if defined {
             jobs.push(Job {
                 decl: decl.clone(),
@@ -491,6 +527,7 @@ fn emit_impl(
             .collect(),
         layouts: &layouts,
         functions: &functions,
+        addresses: &addresses,
         imports: &imports,
         messages: &messages,
         stderr,
@@ -564,7 +601,18 @@ fn emit_impl(
             texts.push('\n');
         }
     }
-    let object = module.finish().emit().map_err(|e| e.to_string())?;
+    let mut product = module.finish();
+    for (canonical, body) in aliases {
+        let body = product.object.symbol(product.function_symbol(body));
+        let (section, value, size) = (body.section, body.value, body.size);
+        let id = product.function_symbol(canonical);
+        let canonical = product.object.symbol_mut(id);
+        canonical.section = section;
+        canonical.value = value;
+        canonical.size = size;
+        canonical.scope = cranelift_object::object::SymbolScope::Linkage;
+    }
+    let object = product.emit().map_err(|e| e.to_string())?;
     Ok(Output {
         object,
         ir: native.retain_ir.then_some(texts),

@@ -333,7 +333,7 @@ impl Lower<'_, '_> {
                         .collect(),
                     f.result,
                 ));
-                let r = self.reference(self.shared.functions[id].as_ref().unwrap());
+                let r = self.reference(self.shared.addresses[id].as_ref().unwrap());
                 Value {
                     ty,
                     value: self.b.ins().func_addr(types::I64, r),

@@ -30,6 +30,16 @@ signature. `--types` prints local types. `typecheck` retains the earlier
 name/type-only command. The developer commands `parse`, `resolve`, `elab`,
 `erase`, `emit-c`, `emit-header` and `explain` remain available.
 
+## Experimental development linker
+
+On Linux x86-64, `build --dev-linker auto` and `run --dev-linker auto` try
+the independently built `proverb-link` for eligible Cranelift executables.
+Set `PROVERB_LINK` to its executable or install it on PATH. Unsupported
+objects and absent tools use the normal host link command. A failing
+relocation audit stops publication. Hosted test runners still require the
+system linker. The default is `--dev-linker system`. See [the linker
+crate](../../../linker/README.md) for the supported input subset and tests.
+
 ## Artifacts and profiles
 
 `build` defaults to `--emit exe`. Other artifacts (`obj`, `c`, `header`,
