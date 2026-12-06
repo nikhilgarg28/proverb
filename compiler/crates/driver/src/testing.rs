@@ -816,6 +816,11 @@ fn build(
     timings: &mut Timings,
 ) -> Result<(PathBuf, Vec<usize>)> {
     let artifacts = artifacts::TestArtifacts::new(loaded.cache.as_ref(), options.release);
+    let apple_native = cfg!(all(target_os = "macos", target_arch = "aarch64"))
+        && options.backend == Backend::Cranelift
+        && options.auto_dev_linker
+        && !options.release
+        && std::env::var_os("MACOSX_DEPLOYMENT_TARGET").is_none();
     let native = proverb_backend_cranelift::NativeOptions {
         skip_verifier: !options.verify_codegen
             && !options.release
@@ -845,8 +850,9 @@ fn build(
         }
         Some(*hash.finalize().as_bytes())
     });
-    let native_revision = if native.runtime == proverb_backend_cranelift::Runtime::LinuxTest
-        && options.backend == Backend::Cranelift
+    let native_revision = if apple_native
+        || (native.runtime == proverb_backend_cranelift::Runtime::LinuxTest
+            && options.backend == Backend::Cranelift)
     {
         artifacts.native_runner_revision(source_key)
     } else {
@@ -903,7 +909,12 @@ fn build(
         timings.reuse("test-launcher", 1, 0);
         scratch.write("test-launcher.o", bytes)?
     } else {
-        artifacts.compile("test-launcher", &launcher, scratch, timings)?
+        let flags = if apple_native {
+            APPLE_LAUNCHER_FLAGS
+        } else {
+            &[]
+        };
+        artifacts.compile("test-launcher", &launcher, flags, scratch, timings)?
     }];
     if options.backend == Backend::Cranelift {
         objects.extend(
@@ -964,12 +975,16 @@ fn build(
             writeln!(source, "  {},", loaded.tests[id].bridge).unwrap();
         }
         source.push_str("};\n");
-        objects.push(artifacts.compile("test-table", &source, scratch, timings)?);
+        objects.push(artifacts.compile("test-table", &source, &[], scratch, timings)?);
     }
-    if options.auto_dev_linker && !options.release && native_launcher.is_some() {
+    if apple_native || (options.auto_dev_linker && !options.release && native_launcher.is_some()) {
         let executable = scratch.path.join("test-native");
         if crate::build::try_dev_link(
-            Some("pv_test_start"),
+            Some(if apple_native {
+                "_main"
+            } else {
+                "pv_test_start"
+            }),
             crate::build::LinkInputs {
                 paths: &objects,
                 emitted: None,
@@ -992,6 +1007,12 @@ fn build(
     let executable = artifacts.link(&objects, source_key, tests, scratch, timings)?;
     Ok((executable, tests.to_vec()))
 }
+
+const APPLE_LAUNCHER_FLAGS: &[&str] = &[
+    "-mmacosx-version-min=11.0",
+    "-fno-stack-protector",
+    "-DPROVERB_APPLE_TEST_LAUNCHER",
+];
 
 const REPORT_ABI: &str = r#"#include <stdint.h>
 typedef struct NumericReport {
@@ -1030,7 +1051,15 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < 4; ++i) bytes[i + 1] = (unsigned char)(code >> (8 * i));
     len = 5;
   } else return 2;
+#ifdef PROVERB_APPLE_TEST_LAUNCHER
+  char mode[3];
+  mode[0] = 'w';
+  mode[1] = 'b';
+  mode[2] = 0;
+  FILE *out = fopen(argv[2], mode);
+#else
   FILE *out = fopen(argv[2], "wb");
+#endif
   if (!out) return 2;
   size_t prefix = fwrite(argv[3], 1, 32, out);
   size_t written = fwrite(bytes, 1, len, out);

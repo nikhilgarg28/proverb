@@ -13,13 +13,15 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def sample(proverb, manifest, policy, selection=()):
+def sample(proverb, manifest, policy, selection=(), backend=None):
     start = time.perf_counter_ns()
+    options = ["--backend", backend] if backend else []
     run = subprocess.run([proverb, "test", "--lib", "--dev-linker", policy, "--timings",
-                          "--manifest-path", manifest, *selection], check=True, text=True, capture_output=True)
+                          "--manifest-path", manifest, *options, *selection], text=True, capture_output=True)
+    assert run.returncode == 0, run.stdout + run.stderr
     elapsed_ms = (time.perf_counter_ns() - start) / 1e6
     if selection:
-        succeeded = [line.removesuffix(" ... ok").rsplit("::", 1)[-1]
+        succeeded = [line.removeprefix("test ").removesuffix(" ... ok").rsplit("::", 1)[-1]
                      for line in run.stdout.splitlines() if line.endswith(" ... ok")]
         assert succeeded == list(selection), run.stdout
     stages = {"wall_ms": elapsed_ms}
@@ -61,14 +63,14 @@ def run(args):
                     shutil.copytree(package / "src", dest / "src")
                     manifest = dest / "Proverb.toml"
                     shutil.copy(package / "Proverb.toml", manifest)
-                    measurements["cold"].append(sample(args.proverb, manifest, policy))
-                    measurements["no_edit"].append(sample(args.proverb, manifest, policy))
+                    measurements["cold"].append(sample(args.proverb, manifest, policy, backend=args.backend))
+                    measurements["no_edit"].append(sample(args.proverb, manifest, policy, backend=args.backend))
                     lib = dest / "src/lib.prvb"
                     source = lib.read_text()
                     assert source.count(marker) == 1
                     lib.write_text(source.replace(marker, marker + f"\n        assert({i}u32 == {i}u32);"))
-                    measurements["test_edit"].append(sample(args.proverb, manifest, policy))
-                    measurements["focused"].append(sample(args.proverb, manifest, policy, [test_name]))
+                    measurements["test_edit"].append(sample(args.proverb, manifest, policy, backend=args.backend))
+                    measurements["focused"].append(sample(args.proverb, manifest, policy, [test_name], args.backend))
         for policy, measurements in results.items():
             report(package, policy, measurements, args.samples)
 
@@ -95,6 +97,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("proverb")
     parser.add_argument("--samples", type=int, default=9)
+    parser.add_argument("--backend", choices=["c", "cranelift"])
     parser.add_argument("--compare-system", action="store_true",
                         help="interleave the same package and edits with the default system linker")
     run(parser.parse_args())

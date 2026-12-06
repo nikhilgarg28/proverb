@@ -385,7 +385,12 @@ pub fn emit_address_table(
         data.write_function_addr((index * width) as u32, entry);
     }
     let table = module
-        .declare_data(table, NativeLinkage::Hidden, false, false)
+        .declare_data(
+            table,
+            NativeLinkage::Hidden,
+            cfg!(target_os = "macos"),
+            false,
+        )
         .map_err(|e| e.to_string())?;
     module
         .define_data(table, &data)
@@ -403,7 +408,12 @@ pub fn emit_address_table(
     module
         .define_data(count, &data)
         .map_err(|e| e.to_string())?;
-    module.finish().emit().map_err(|e| e.to_string())
+    let mut product = module.finish();
+    if cfg!(target_os = "macos") {
+        use cranelift_object::object::write::StandardSection;
+        product.object.section_id(StandardSection::Text);
+    }
+    product.emit().map_err(|e| e.to_string())
 }
 
 fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::TargetIsa>> {

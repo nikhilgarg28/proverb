@@ -225,7 +225,8 @@ os.execv({linker!r}, [{linker!r}, *sys.argv[1:]])
 def profile(args, work):
     make_workload = apple_workload if args.apple else proverb_workload if args.proverb else blake3_workload
     baseline, edited, validate, workload = make_workload(args, work)
-    cache_flags = ["--content-addressed"] if args.apple else []
+    native_flags = ["--entry", "_main"] if args.apple else []
+    cache_flags = [*native_flags, "--content-addressed"] if args.apple else []
     cached_baseline, cached_edited = baseline, edited
     if args.b3sum:
         blobs = work / "object-blobs"
@@ -296,8 +297,8 @@ def profile(args, work):
             executable = args.linker if mode == "proverb-seed" else args.reference_linker
             return [executable, *cache_flags, "--cache-dir", directory / "state"], cached_edited
         if mode == "reference-clean":
-            return [args.reference_linker], edited
-        return [args.linker, *(["--audit"] if mode == "proverb-audit" else [])], edited
+            return [args.reference_linker, *native_flags], edited
+        return [args.linker, *native_flags, *(["--audit"] if mode == "proverb-audit" else [])], edited
 
     samples = {name: [] for name in modes}
     launch = {name: [] for name in modes}

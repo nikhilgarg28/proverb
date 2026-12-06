@@ -164,6 +164,7 @@ struct Text {
     data_symbols: BTreeMap<String, usize>,
     pointers: BTreeMap<usize, String>,
     got: BTreeMap<String, usize>,
+    import_stubs: BTreeMap<String, usize>,
     imports: BTreeMap<usize, String>,
     branches: BTreeMap<usize, String>,
     page_refs: BTreeMap<usize, (String, PageRef)>,
@@ -177,8 +178,53 @@ enum PageRef {
     GotLoad,
 }
 
+fn runtime_function(name: &str) -> bool {
+    matches!(
+        name,
+        "_abort"
+            | "_fputs"
+            | "_malloc"
+            | "_free"
+            | "_memcpy"
+            | "_memmove"
+            | "_memset"
+            | "_strlen"
+            | "_fopen"
+            | "_fwrite"
+            | "_fclose"
+    )
+}
+
 impl Text {
     fn reserve_got(&mut self) -> Result<()> {
+        let calls: BTreeSet<_> = self
+            .branches
+            .values()
+            .filter(|name| !self.definitions.contains_key(*name))
+            .cloned()
+            .collect();
+        for name in calls {
+            if !runtime_function(&name)
+                || self.constant_symbols.contains_key(&name)
+                || self.data_symbols.contains_key(&name)
+            {
+                return Err(format!("unresolved ARM64 branch to {name}").into());
+            }
+            let site = self.code.len();
+            if site + 12 > 256 << 20 {
+                return Err("combined ARM64 text exceeds supported extent".into());
+            }
+            // x16 is the ABI scratch register for linker stubs. A B or BL
+            // at the caller sets the return address, so the stub tail-branches.
+            for word in [0x9000_0010u32, 0xf940_0210, 0xd61f_0200] {
+                self.code.extend_from_slice(&word.to_le_bytes());
+            }
+            self.page_refs
+                .insert(site, (name.clone(), PageRef::GotAdrp));
+            self.page_refs
+                .insert(site + 4, (name.clone(), PageRef::GotLoad));
+            self.import_stubs.insert(name, site);
+        }
         let names: BTreeSet<_> = self
             .page_refs
             .values()
@@ -196,18 +242,7 @@ impl Text {
                 || self.data_symbols.contains_key(&name)
             {
                 self.pointers.insert(site, name.clone());
-            } else if matches!(
-                name.as_str(),
-                "_abort"
-                    | "_fputs"
-                    | "___stderrp"
-                    | "_malloc"
-                    | "_free"
-                    | "_memcpy"
-                    | "_memmove"
-                    | "_memset"
-                    | "_strlen"
-            ) {
+            } else if runtime_function(&name) || name == "___stderrp" {
                 // All these non-weak runtime symbols come from the one
                 // LC_LOAD_DYLIB entry for libSystem, at ordinal 1.
                 self.imports.insert(site, name.clone());
@@ -245,11 +280,15 @@ impl Text {
         let length = self.code.len();
         let mut head = BTreeMap::new();
         let mut tail = BTreeMap::new();
-        for (&site, name) in &self.branches {
-            let target = *self
-                .definitions
+        let target_for = |name: &str| {
+            self.definitions
                 .get(name)
-                .ok_or("unresolved ARM64 branch")?;
+                .or_else(|| self.import_stubs.get(name))
+                .copied()
+                .ok_or("unresolved ARM64 branch")
+        };
+        for (&site, name) in &self.branches {
+            let target = target_for(name)?;
             if branch_field(site, target).is_none() {
                 let slots = if site < length / 2 {
                     &mut head
@@ -276,7 +315,7 @@ impl Text {
             }
         }
         for (&site, name) in &self.branches {
-            let target = self.definitions[name];
+            let target = target_for(name)?;
             let destination = if branch_field(site, target).is_some() {
                 prefix + target
             } else if site < length / 2 {
@@ -367,6 +406,11 @@ impl Text {
                 if found_info {
                     return Err("duplicate Mach-O dyld info".into());
                 }
+                if info.weak_bind_size.get(LittleEndian) != 0
+                    || info.lazy_bind_size.get(LittleEndian) != 0
+                {
+                    return Err("unexpected weak or lazy Mach-O binding".into());
+                }
                 found_info = true;
                 let mut rows = info.rebases(LittleEndian, image, 8)?;
                 while let Some(row) = rows.next()? {
@@ -445,6 +489,12 @@ impl Text {
                     }
                 }
                 _ => (),
+            }
+        }
+        for &offset in self.import_stubs.values() {
+            let start = TEXT_OFFSET + prefix + offset + 8;
+            if image.get(start..start + 4) != Some(&0xd61f_0200u32.to_le_bytes()[..]) {
+                return Err("wrong Mach-O import stub branch".into());
             }
         }
         Ok(())
@@ -1211,6 +1261,23 @@ mod tests {
                 .to_string()
                 .contains("unsupported Mach-O runtime import _missing")
         );
+    }
+
+    #[test]
+    fn direct_runtime_branch_reaches_the_bound_slot_via_a_stub() {
+        let input = module("main", &[0x94000000, 0xd65f03c0], Some("strlen"));
+        let mut image = link(std::slice::from_ref(&input), "_main").unwrap();
+        let displacement =
+            u32::from_le_bytes(image[TEXT_OFFSET..TEXT_OFFSET + 4].try_into().unwrap());
+        assert_eq!(displacement, 0x94000002);
+        let mut expected = Text::default();
+        expected.append(&input, false).unwrap();
+        expected.reserve_got().unwrap();
+        expected.audit_fixups(&image, 0).unwrap();
+        image[TEXT_OFFSET + 16] ^= 1;
+        assert!(expected.audit_fixups(&image, 0).is_err());
+        let data_call = module("main", &[0x94000000, 0xd65f03c0], Some("__stderrp"));
+        assert!(link(&[data_call], "_main").is_err());
     }
 
     #[test]

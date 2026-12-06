@@ -60,6 +60,7 @@ impl TestArtifacts<'_> {
         &self,
         name: &str,
         source: &str,
+        flags: &[&str],
         scratch: &Scratch,
         timings: &mut Timings,
     ) -> Result<PathBuf> {
@@ -68,6 +69,9 @@ impl TestArtifacts<'_> {
         let optimize = if self.optimize { "-O2" } else { "-O0" };
         let key = self.key(name, |hash| {
             hash.update(source.as_bytes());
+            if !flags.is_empty() {
+                encode(hash, &flags);
+            }
             Some(())
         });
         self.build(
@@ -78,6 +82,7 @@ impl TestArtifacts<'_> {
             timings,
             |command, path, deps| {
                 command.args(["-std=c11", optimize, "-c"]);
+                command.args(flags);
                 if let Some(deps) = deps {
                     command.arg("-MD").arg("-MF").arg(deps);
                 }
@@ -159,6 +164,17 @@ impl TestArtifacts<'_> {
         self.cache?;
         let mut hash = blake3::Hasher::new_derive_key("Proverb standalone test executable v2");
         hash.update(&source?);
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            hash.update(self.context?.as_bytes());
+            encode(
+                &mut hash,
+                &(
+                    super::REPORT_ABI,
+                    super::LAUNCHER,
+                    super::APPLE_LAUNCHER_FLAGS,
+                ),
+            );
+        }
         let linker = crate::build::dev_linker();
         let paths = std::env::var_os("PATH")?;
         let path = find_tool(&linker, &paths)?;

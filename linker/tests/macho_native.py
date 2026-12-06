@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import select
 import signal
 import subprocess
@@ -141,6 +142,12 @@ _main:
     adrp x16, _strlen@GOTPAGE
     ldr x16, [x16, _strlen@GOTPAGEOFF]
     blr x16
+    cmp w0, #42
+    b.ne Ldone
+    adrp x0, _argument@PAGE
+    add x0, x0, _argument@PAGEOFF
+    bl _strlen
+Ldone:
     ldp x29, x30, [sp], #16
     ret
 .section __TEXT,__const
@@ -237,15 +244,28 @@ def check_driver(proverb, linker, root):
     assert aborted.stderr == "proverb: assertion failed\n", aborted.stderr
 
 
-def check_hosted_tests(proverb, root):
+def check_test_runner(proverb, linker, root):
     manifest = root / "Proverb.toml"
     (root / "src" / "lib.prvb").write_text("#[test] fn example() { assert(42u32 == 42u32); }\n")
-    run = subprocess.run([proverb, "test", "--lib", "--backend", "cranelift",
-                          "--manifest-path", manifest], capture_output=True, text=True)
-    assert run.returncode == 0, run.stdout + run.stderr
-    passed = [line.removesuffix(" ... ok").rsplit("::", 1)[-1]
-              for line in run.stdout.splitlines() if line.endswith(" ... ok")]
-    assert passed == ["example"], run.stdout
+    env = dict(os.environ, PROVERB_LINK=str(linker))
+    env.pop("MACOSX_DEPLOYMENT_TARGET", None)
+
+    def run_tests(mode):
+        run = subprocess.run([proverb, "test", "--lib", "--backend", "cranelift",
+                              "--manifest-path", manifest, "--dev-linker", mode, "--timings"],
+                             env=env, capture_output=True, text=True)
+        assert run.returncode == 0, run.stdout + run.stderr
+        passed = [line.removeprefix("test ").removesuffix(" ... ok").rsplit("::", 1)[-1]
+                  for line in run.stdout.splitlines() if line.endswith(" ... ok")]
+        assert passed == ["example"], run.stdout
+        return run.stderr
+
+    run_tests("system")
+    native = run_tests("auto")
+    assert re.search(r"^\s*test-native-link\s+[\d.]+ ms$", native, re.M), native
+    assert "dev linker fallback:" not in native, native
+    warm = run_tests("auto")
+    assert re.search(r"^\s*test-executable\s+1 reused", warm, re.M), warm
 
 
 if __name__ == "__main__":
@@ -266,4 +286,4 @@ if __name__ == "__main__":
             proverb = args.proverb.resolve()
             check_cranelift(proverb, root)
             check_driver(proverb, linker, root)
-            check_hosted_tests(proverb, root)
+            check_test_runner(proverb, linker, root)
