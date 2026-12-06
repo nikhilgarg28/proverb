@@ -2103,3 +2103,8 @@ fn named_guard_checks_the_linear_parent_before_transfer() {
 fn successful_arm_can_mutate_a_payload_inspected_by_its_guard() {
     assert_source_returns_42(include_str!("../../elab/tests/mutable-after-guard.prvb"));
 }
+
+#[test]
+fn a_failed_mutating_guard_leaves_the_next_arm_its_own_copy() {
+    assert_source_returns_42(include_str!("../../elab/tests/private-guard-copy.prvb"));
+}

@@ -1173,3 +1173,13 @@ change the field after transfer. A Copy binding with no uses in its guard
 also needs no provisional local. The false path sees both original fields.
 Core rejects an attempt to mutate the non-Copy payload inside the guard.
 A mutable Copy binding used by the guard still needs isolated storage.
+
+Mutable integer, Boolean, character and unit bindings can have a separate
+local during guard evaluation even when the enum place is non-Copy. Each
+guard starts from its own original payload. Only the selected body reads
+that guard's updated binding. A failed guard's writes to outer places
+still take effect. The standalone client tests two mutable guards on a
+linear enum, including mutation through a borrowed call. A stale
+assumption about the mutated copy rejects in a separate proof case. Float
+initializers and mutable guard storage for Copy aggregates and abstract
+Copy parameters remain open.

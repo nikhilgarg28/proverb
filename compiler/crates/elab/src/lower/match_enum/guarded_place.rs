@@ -4,6 +4,7 @@ use super::*;
 #[derive(Clone)]
 struct GuardedVariant<'a> {
     fields: Vec<Node<'a>>,
+    copies: Vec<(usize, String)>,
     guard: Node<'a>,
     body: Node<'a>,
 }
@@ -59,7 +60,8 @@ impl<'a> Lw<'a> {
             if fields.len() != variants[tag].payload.len() {
                 return Err(unsupported());
             }
-            for &field in &fields {
+            let mut copies = Vec::new();
+            for (index, &field) in fields.iter().enumerate() {
                 if field.kind() == K::WildPat {
                     continue;
                 }
@@ -76,7 +78,16 @@ impl<'a> Lw<'a> {
                     // A non-Copy binding is inspected by shared hold regardless
                     // of whether the selected arm will have a mutable local.
                     if self.tys.copy(ty) {
-                        return Err(unsupported());
+                        let core = self.core_ty(ty, field.span())?;
+                        let init = self.initial_guard_scalar(ty).ok_or_else(unsupported)?;
+                        let local = self.declare(binding.index(), binding.text(self.text));
+                        self.emit(Stmt::Var(local.clone(), core));
+                        self.scopes
+                            .last_mut()
+                            .expect("match scope")
+                            .push(local.clone());
+                        self.emit(Stmt::Assign(Place::Loc(local.clone()), init));
+                        copies.push((index, local));
                     }
                 }
             }
@@ -88,6 +99,7 @@ impl<'a> Lw<'a> {
             }
             guarded[tag].push(GuardedVariant {
                 fields,
+                copies,
                 guard,
                 body,
             });
@@ -200,13 +212,28 @@ impl<'a> Lw<'a> {
         self.emit_conditional(matched, yes, no, continues || !ended, expr.span())
     }
 
-    fn name_guard_fields(&mut self, fields: &[Node<'a>], slots: &[String]) -> R<()> {
-        for (field, slot) in fields.iter().zip(slots) {
-            if field.kind() != K::WildPat {
-                self.name_match_binding(*field, slot, None)?;
-            }
+    // Every path through the inspection case must leave the same live
+    // locals. Only a matching guard overwrites its copy and only the
+    // corresponding successful body can read it.
+    fn initial_guard_scalar(&self, ty: Ty) -> Option<RVal> {
+        Some(RVal::Use(match self.tys.kind(ty) {
+            Kind::Int(ty) => self.integer_operand(ty, "0".into()),
+            Kind::Bool => Operand::Bool(false),
+            Kind::Char => Operand::Char(0),
+            Kind::Tuple(types) if self.tys.list_empty(types) => Operand::Unit,
+            _ => return None,
+        }))
+    }
+
+    fn start_guard_copies(&mut self, case: &GuardedVariant<'a>, views: &[String]) {
+        for (index, name) in &case.copies {
+            let local = Place::Loc(name.clone());
+            self.emit(Stmt::Drop(local.clone()));
+            self.emit(Stmt::Assign(
+                local,
+                RVal::Use(Operand::Copy(Place::Loc(views[*index].clone()))),
+            ));
         }
-        Ok(())
     }
 
     fn test_payload_guards(
@@ -220,7 +247,13 @@ impl<'a> Lw<'a> {
         let first = &cases[0];
         let views = self.payload_slots(first.fields.len());
         for case in cases {
-            self.name_guard_fields(&case.fields, &views)?;
+            for (index, (&field, slot)) in case.fields.iter().zip(&views).enumerate() {
+                if field.kind() != K::WildPat
+                    && !case.copies.iter().any(|(copied, _)| *copied == index)
+                {
+                    self.name_match_binding(field, slot, None)?;
+                }
+            }
         }
         for (field, name) in first.fields.iter().zip(&views) {
             self.aliases.push(Alias {
@@ -237,19 +270,26 @@ impl<'a> Lw<'a> {
             });
         }
         if numbered {
-            self.guard_choice(cases, selected)?;
+            self.guard_choice(cases, &views, selected)?;
         } else {
+            self.start_guard_copies(first, &views);
             self.compute_into(first.guard, selected.clone())?;
         }
         self.release(self.scopes.len(), first.guard.span(), true)?;
         Ok((views, self.end_branch(false)))
     }
 
-    fn guard_choice(&mut self, cases: &[GuardedVariant<'a>], selected: &Place) -> R<()> {
+    fn guard_choice(
+        &mut self,
+        cases: &[GuardedVariant<'a>],
+        views: &[String],
+        selected: &Place,
+    ) -> R<()> {
         let Some((first, rest)) = cases.split_first() else {
             self.emit(Stmt::Assign(selected.clone(), RVal::Use(Operand::Nat(0))));
             return Ok(());
         };
+        self.start_guard_copies(first, views);
         let test = self.operand(first.guard)?;
         self.settle();
         let yes = Stmt::Assign(
@@ -259,7 +299,7 @@ impl<'a> Lw<'a> {
         let before = self.deferred.clone();
         let opened = self.opened.clone();
         self.open();
-        self.guard_choice(rest, selected)?;
+        self.guard_choice(rest, views, selected)?;
         let no = self.end_branch(false);
         self.join_match_paths(before, opened, false, false, first.guard.span())?;
         self.emit_conditional(test, yes, no, true, first.guard.span())

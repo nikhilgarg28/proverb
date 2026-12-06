@@ -6456,3 +6456,26 @@ fn a_mutable_arm_binding_still_borrows_its_noncopy_payload_in_the_guard() {
     let error = proverb_core::check_program(&core.program).unwrap_err();
     assert!(error.to_string().contains("it is held by &"), "{error}");
 }
+
+#[test]
+fn a_proof_in_a_mutating_guard_reads_its_private_copy() {
+    let source = r#"
+        #[derive(!Discard)]
+        enum Ticket { Seat(u32), Row(u32) }
+        fn read(t: Ticket) -> u32 {
+            match t { Ticket::Seat(n) => n, Ticket::Row(n) => n }
+        }
+        fn choose(t: Ticket, take: bool) -> u32 {
+            match t {
+                Ticket::Seat(mut n) if { n = 42; prove(n === 42); take } => n,
+                _ => read(t)
+            }
+        }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let (_, diagnostics) = elaborate(&source.replace("prove(n === 42)", "prove(n === 7)"));
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
