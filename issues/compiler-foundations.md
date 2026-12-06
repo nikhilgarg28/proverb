@@ -1584,3 +1584,18 @@ relation as an identity proof. Equality on bounded integer snapshots uses
 identity at the declared width. Rust and Lean accept a checked coarse
 relation and reject using it to prove that false and true are identical.
 Generic model-equivalence bounds and ordering still need implementation.
+
+A logical implementation can now use a declared bound that itself takes
+a receiver snapshot type. Each bound gets the snapshot of its selected
+receiver. The witness uses separate model and snapshot inputs in
+implementation parameter order. The standard `Model` declaration now
+states that `M` is logical. A conditional `Model` implementation on a
+generic record uses the second field's model witness at two concrete
+instantiations. Another trait uses that bound for a logical associated
+type even though its own receiver does not need a snapshot. The source
+checker rejects substituting the first field's snapshot. Applying
+custom models automatically at capture sites remains open.
+
+The frontend coverage index now records one fewer unsupported declaration
+for each of the existing optional-equality and variant-order cases. Their
+library comparison implementations remain open.

@@ -6,7 +6,7 @@
 // `final` are declared by `mod.std.builtin` and have no source.
 
 pub trait Model {
-    type M;
+    type M: Logical;
     logic fn model(s: Snap<Self>) -> M;
 }
 

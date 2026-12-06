@@ -47,10 +47,14 @@ private partial def needsSnapshotParameter (name : String) : Ty → Bool
 
 /-- A generic implementation quantifies the snapshot types appearing in its
 receiver, including type arguments kept by a phantom declaration. -/
-private def implementationSnapshotParameters (trait : TraitDecl) (impl : ImplDecl) : List TypeParameter :=
-  if trait.logicalSelfSnapshot then
-    impl.parameters.filter fun parameter => needsSnapshotParameter parameter.name impl.application.receiver
-  else []
+private def implementationSnapshotParameters (p : Program) (trait : TraitDecl)
+    (impl : ImplDecl) : List TypeParameter :=
+  let receivers := (if trait.logicalSelfSnapshot then [impl.application.receiver] else []) ++
+    impl.bounds.filterMap fun bound =>
+      if p.traits.any (fun tr => tr.name == bound.name && tr.logicalSelfSnapshot) then
+        some bound.receiver
+      else none
+  impl.parameters.filter fun parameter => receivers.any (needsSnapshotParameter parameter.name)
 
 structure Scope where
   models : Models
@@ -74,7 +78,8 @@ def scope (p : Program) (parameters : List TypeParameter) (bounds : List TraitAp
     if evidence.any (·.1 == a) then continue
     let some tr := p.traits.find? (·.name == a.name) | continue
     let some interface := tr.logicalInterface | continue
-    let domain ← instantiatedUsing p (fun ty => modelUsing models ty p) tr a interface
+    let domain ← instantiatedWith (fun ty => modelUsing models ty p)
+      (RuntimeModel.snapshotTypeIn p snapshots) tr a interface
     domains := domains ++ [domain]
     models := models.map fun (n,t) => (n,shift t)
     snapshots := snapshots.map fun (n,t) => (n,shift t)
@@ -136,7 +141,7 @@ private partial def selectWitness (p : Program) (context : Generics.Scope)
   for parameter in d.parameters do
     let some ty := m.types.lookup parameter.name | throw "undetermined logical witness model parameter"
     term := .app term (shifted state.nodes.length (← modelUsing models ty p))
-  for parameter in implementationSnapshotParameters tr d do
+  for parameter in implementationSnapshotParameters p tr d do
     let some ty := m.types.lookup parameter.name | throw "undetermined logical witness snapshot parameter"
     term := .app term (shifted state.nodes.length (← RuntimeModel.snapshotType p ty))
   term := (arguments.map (useWitness state.nodes.length)).foldl ProofKernel.Term.app term
@@ -180,7 +185,7 @@ def check (env : Lean.Environment) (p : Program) : Except String Unit := do
     | some interface,some witness =>
       unless d.indices.isEmpty && d.equalities.isEmpty do
         throw "logical implementation witnesses with indices or associated equalities are not represented yet"
-      let binders ← scope p d.parameters d.bounds (implementationSnapshotParameters t d)
+      let binders ← scope p d.parameters d.bounds (implementationSnapshotParameters p t d)
       let result ← instantiatedWith (fun ty => modelUsing binders.models ty p)
         (RuntimeModel.snapshotTypeIn p binders.snapshots) t d.application interface
       let type := binders.domains.foldr ProofKernel.Term.pi result

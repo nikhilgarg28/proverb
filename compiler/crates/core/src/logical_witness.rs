@@ -120,14 +120,33 @@ fn mentions_snapshot_parameter(ty: &Ty, name: &str) -> bool {
 }
 
 fn implementation_snapshot_parameters<'a>(
+    program: &Program,
     declaration: &TraitDecl,
     implementation: &'a crate::ImplDecl,
-) -> impl Iterator<Item = &'a TypeParameter> {
-    let uses_snapshot = declaration.logical_self_snapshot;
-    implementation.parameters.iter().filter(move |parameter| {
-        uses_snapshot
-            && mentions_snapshot_parameter(&implementation.application.receiver, &parameter.name)
-    })
+) -> Vec<&'a TypeParameter> {
+    let mut receivers = Vec::new();
+    if declaration.logical_self_snapshot {
+        receivers.push(&implementation.application.receiver);
+    }
+    for bound in &implementation.bounds {
+        if program
+            .generics
+            .traits
+            .iter()
+            .any(|trait_| trait_.name == bound.name && trait_.logical_self_snapshot)
+        {
+            receivers.push(&bound.receiver);
+        }
+    }
+    implementation
+        .parameters
+        .iter()
+        .filter(|parameter| {
+            receivers
+                .iter()
+                .any(|ty| mentions_snapshot_parameter(ty, &parameter.name))
+        })
+        .collect()
 }
 
 /// Shared ABI for witness validation, source construction and runtime contracts.
@@ -199,9 +218,13 @@ impl Scope {
             let Some(interface) = &declaration.logical_interface else {
                 continue;
             };
-            let domain = instantiated_with(program, declaration, bound, interface, |ty| {
-                crate::runtime_model::model_type(program, &scope.models, ty)
-            })?;
+            let domain = instantiated_with_snapshot(
+                declaration,
+                bound,
+                interface,
+                |ty| crate::runtime_model::model_type(program, &scope.models, ty),
+                |ty| crate::runtime_model::snapshot_type_in(program, &scope.snapshots, ty),
+            )?;
             scope.domains.push(domain);
             for term in scope.models.values_mut() {
                 *term = shift(term, 0)?;
@@ -356,7 +379,7 @@ pub(crate) fn selected(
                 .iter()
                 .find(|t| t.name == application.name)
                 .ok_or("unknown logical witness trait")?;
-            for parameter in implementation_snapshot_parameters(tr, d) {
+            for parameter in implementation_snapshot_parameters(self.environment.program, tr, d) {
                 let ty = m
                     .substitution
                     .types
@@ -435,8 +458,7 @@ pub fn implementation_type(p: &Program, d: &crate::ImplDecl) -> Result<Term> {
         .logical_interface
         .as_ref()
         .ok_or("no logical implementation interface")?;
-    let snapshot_parameters =
-        implementation_snapshot_parameters(declaration, d).collect::<Vec<_>>();
+    let snapshot_parameters = implementation_snapshot_parameters(p, declaration, d);
     let scope = Scope::with_snapshot_parameters(
         &p.generics.traits,
         &d.parameters,

@@ -334,7 +334,7 @@ private def genericReceiverSnapshot (fault : Nat) (reverse : Bool) : Except Stri
   let supplied := if fault == 1 then [("A",.bound 3),("B",.bound 2)]
     else if fault == 2 then carriers.reverse.map Prod.fst |>.zip [.bound 1,.bound 0] else carriers
   let implemented ← RuntimeModel.snapshotTypeIn base supplied receiver
-  let witness := (List.replicate 4 (.sort 1)).foldr ProofKernel.Term.lam (.lam implemented (.bound 0))
+  let witness := (List.replicate 4 (ProofKernel.Term.sort 1)).foldr ProofKernel.Term.lam (.lam implemented (.bound 0))
   let prog := {base with impls := [{name := "generic-image",application := implementation,parameters,logicalWitness := some witness}]}
   if fault != 0 then return prog
   let mut definitions := []
@@ -368,7 +368,62 @@ def generatedReceiverSnapshot (seed : Nat) : Program × Bool :=
   | .ok program => (program, fault == 0)
   | .error error => (panic! error, true)
 
-def tests : List Test := genericWitnessTests ++ genericReceiverSnapshotTests ++ [
+private def conditionalReceiverSnapshot (wrongBound reverse : Bool) : Except String Program := do
+  let a := Ty.param "A"
+  let b := Ty.param "B"
+  let parameters : List TypeParameter := [{name := "A"},{name := "B"}]
+  let pair (left right : Ty) := Ty.apply "Pair" [left,right] []
+  let receiver := if reverse then pair b a else pair a b
+  let family : LTerm := .lam (.sort 1) (.pi (.bound 0) (.bound 1))
+  let trait : TraitDecl := {name := "Image",logicalSelfSnapshot := true,logicalInterface := some family}
+  let base : Program := {
+    traits := [trait],
+    genericStructs := [{parameters,definition := {name := "Pair",fields := [("left",a),("right",b)]}}],
+    fns := [main]}
+  let pairSnapshot ← RuntimeModel.snapshotTypeIn base [("A",.bound 2),("B",.bound 1)] receiver
+  let fields : List LTerm := if reverse then [.bound 2,.bound 3] else [.bound 3,.bound 2]
+  let tail := (RuntimeModel.marker {name := "Pair",arguments := fields}).1
+  let field ← RuntimeModel.project fields tail (.bound 0) (if reverse then 0 else 1)
+  let body : LTerm := .letE (.bound 2) (.app (.bound 1) field) (.bound 1)
+  let bound : LTerm := if wrongBound then .pi (.bound 1) (.bound 2) else .pi (.bound 0) (.bound 1)
+  let witness := (List.replicate 4 (ProofKernel.Term.sort 1) ++ [bound,pairSnapshot]).foldr ProofKernel.Term.lam body
+  let mut impls : List ImplDecl := [{
+    name := "pair-image",application := {name := "Image",receiver},parameters,
+    bounds := [{name := "Image",receiver := b}],logicalWitness := some witness}]
+  for (name,ty) in [("bool-image",Ty.bool),("byte-image",.int 8)] do
+    let snapshot ← RuntimeModel.snapshotType base ty
+    impls := impls ++ [{
+      name
+      application := {name := "Image",receiver := ty}
+      logicalWitness := some (.lam snapshot (.bound 0))}]
+  let prog := {base with impls}
+  if wrongBound then return prog
+  let mut definitions := []
+  for (index,other,image) in [(0,.sint 16,.int 8),(1,.int 16,.bool)] do
+    let receiver := if reverse then pair image other else pair other image
+    let domain ← RuntimeModel.snapshotType prog receiver
+    let selected ← LogicalWitness.selected prog {} [] [] {name := "Image",receiver}
+    let equality := [domain,.app (RuntimeModel.shift 1 selected) (.bound 0),.bound 0].foldl app (.constant "Eq" [1])
+    let proof := [domain,.bound 0].foldl app (.constant "Eq.refl" [1])
+    definitions := definitions ++ [{
+      name := s!"conditional_image_{index}"
+      type := .pi domain equality
+      value := .lam domain proof}]
+  return {prog with logicalDefinitions := definitions}
+
+def generatedConditionalReceiverSnapshot (seed : Nat) : Program × Bool :=
+  let wrongBound := seed % 2 == 1
+  match conditionalReceiverSnapshot wrongBound (seed / 2 % 2 == 1) with
+  | .ok program => (program,!wrongBound)
+  | .error error => (panic! error,true)
+
+private def conditionalReceiverSnapshotTests : List Test :=
+  [("a snapshot-bearing bound uses the selected parameter",0),
+   ("a snapshot-bearing bound cannot use another parameter",1)].map fun (name,seed) =>
+    let (prog,accept) := generatedConditionalReceiverSnapshot seed
+    {name,rule := "types.logical.snapshot",accept,prog,run := if accept then some (.returned "42") else none}
+
+def tests : List Test := genericWitnessTests ++ genericReceiverSnapshotTests ++ conditionalReceiverSnapshotTests ++ [
   {name := "logical equivalence may relate distinct values",rule := "logic.eq.equiv",
     accept := true,prog := coarseRelation false,run := some (.returned "42")},
   {name := "logical equivalence cannot substitute for identity",rule := "logic.eq.equiv",

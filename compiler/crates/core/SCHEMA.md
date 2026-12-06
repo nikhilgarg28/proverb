@@ -175,8 +175,9 @@ An old reader that ignores this field has not validated the program's laws.
 When `logical_self_snapshot` is set on a trait, its logical interface takes
 the structural snapshot type of `Self` after the inputs listed in
 `logical_models`. An implementation's `logical_witness` first takes the
-model types of its ordinary parameters, then the snapshot types of
-parameters appearing in its receiver, then its declared logical evidence.
+model types of its ordinary parameters, then the snapshot types needed
+by its receiver and bounds, then its declared logical evidence. A
+snapshot-bearing bound uses the snapshot type of its own receiver.
 Both type groups follow implementation parameter order. Witness selection
 instantiates models and snapshots independently from the actual types.
 This also preserves parameters used only as phantom arguments.

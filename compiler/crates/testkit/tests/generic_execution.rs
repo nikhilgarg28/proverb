@@ -2303,6 +2303,13 @@ fn logical_equivalence_witnesses_erase_in_each_profile() {
 }
 
 #[test]
+fn conditional_logical_snapshot_witnesses_erase_in_each_profile() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/snapshot-bearing-trait-bound.prvb"
+    ));
+}
+
+#[test]
 fn generic_logical_receiver_snapshot_witnesses_erase_in_each_profile() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/generic-receiver-snapshot-witness.prvb"

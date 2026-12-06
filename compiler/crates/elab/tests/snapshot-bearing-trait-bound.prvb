@@ -1,0 +1,52 @@
+use std::logical::Model;
+
+struct Byte { value: u8 }
+struct Flag { value: bool }
+
+impl Model for Byte {
+    type M = Snap<u8>;
+    logic fn model(s: Snap<Self>) -> M { s.value }
+}
+
+impl Model for Flag {
+    type M = bool;
+    logic fn model(s: Snap<Self>) -> M { s.value }
+}
+
+struct Pair<A, B> { first: A, second: B }
+
+impl<B: Model, A> Model for Pair<A, B> {
+    type M = <B as Model>::M;
+    logic fn model(s: Snap<Self>) -> M { <B as Model>::model(s.second) }
+}
+
+trait Output {
+    type Value: Logical;
+    logic fn keep(value: Value) -> Value;
+}
+
+impl<B: Model, A> Output for Pair<A, B> {
+    type Value = <B as Model>::M;
+    logic fn keep(value: Value) -> Value { value }
+}
+
+logic fn keep_byte(s: Snap<u8>) -> Snap<u8> {
+    <Pair<i16, Byte> as Output>::keep(s)
+}
+
+logic fn byte_model(s: Snap<Pair<i16, Byte>>) -> Snap<u8> {
+    <Pair<i16, Byte> as Model>::model(s)
+}
+
+logic fn flag_model(s: Snap<Pair<u16, Flag>>) -> bool {
+    <Pair<u16, Flag> as Model>::model(s)
+}
+
+fn main() -> u32 {
+    let byte = Pair { first: -32768i16, second: Byte { value: 255u8 } };
+    let flag = Pair { first: 65535u16, second: Flag { value: true } };
+    prove(byte_model(snap!(byte)) === byte_model(snap!(byte)));
+    prove(flag_model(snap!(flag)) === flag_model(snap!(flag)));
+    prove(keep_byte(byte_model(snap!(byte))) === keep_byte(byte_model(snap!(byte))));
+    42
+}

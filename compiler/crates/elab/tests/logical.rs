@@ -21,6 +21,21 @@ fn logical_equivalence_selects_the_standard_relation_without_using_identity() {
 }
 
 #[test]
+fn conditional_logical_witnesses_receive_the_bound_snapshot_type() {
+    let source = include_str!("snapshot-bearing-trait-bound.prvb");
+    let (checked, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&checked.program).unwrap();
+
+    let wrong = source.replace("as Model>::model(s.second)", "as Model>::model(s.first)");
+    let (_, diagnostics) = elaborate(&wrong);
+    assert!(
+        diagnostics.contains("P0200") && diagnostics.contains("s.first"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn generic_logical_witnesses_use_the_receiver_snapshot_parameters() {
     let source = include_str!("generic-receiver-snapshot-witness.prvb");
     let (checked, diagnostics) = elaborate(source);

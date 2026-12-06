@@ -1000,34 +1000,6 @@ impl Traits {
                 ));
                 continue;
             }
-            let snapshot_parameters = imp
-                .generics
-                .iter()
-                .filter(|parameter| {
-                    interface.self_snapshot && receiver.mentions_parameter(parameter.decl)
-                })
-                .map(|parameter| parameter.decl)
-                .collect::<Vec<_>>();
-            if result
-                .scoped_inputs(
-                    interface,
-                    &receiver,
-                    &imp.generics,
-                    &snapshot_parameters,
-                    imp.generics.len() + snapshot_parameters.len(),
-                )
-                .is_none()
-            {
-                let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
-                diags.push((
-                    imp.file,
-                    *unsupported(
-                        decl,
-                        "this implementation's receiver snapshot or logical model",
-                    ),
-                ));
-                continue;
-            }
             if imp
                 .generics
                 .iter()
@@ -1069,28 +1041,56 @@ impl Traits {
                     ));
                     continue 'implementations;
                 }
-                if result
-                    .scoped_inputs(
-                        &result.interfaces[&bound.interface],
-                        &receiver,
-                        &imp.generics,
-                        &[],
-                        imp.generics.len(),
-                    )
-                    .is_none()
-                {
-                    diags.push((
-                        imp.file,
-                        *unsupported(
-                            resolved.world.file(imp.file).parsed.tree.node(imp.node),
-                            "this logical implementation bound's snapshot or model",
-                        ),
-                    ));
-                    continue 'implementations;
-                }
                 if !bounds.contains(&(receiver.clone(), bound.interface)) {
                     bounds.push((receiver, bound.interface));
                 }
+            }
+            let snapshot_parameters = imp
+                .generics
+                .iter()
+                .filter(|parameter| {
+                    (interface.self_snapshot && receiver.mentions_parameter(parameter.decl))
+                        || bounds.iter().any(|(receiver, trait_)| {
+                            result.interfaces[trait_].self_snapshot
+                                && receiver.mentions_parameter(parameter.decl)
+                        })
+                })
+                .map(|parameter| parameter.decl)
+                .collect::<Vec<_>>();
+            let depth = imp.generics.len() + snapshot_parameters.len();
+            let inputs = |interface, receiver| {
+                result.scoped_inputs(
+                    interface,
+                    receiver,
+                    &imp.generics,
+                    &snapshot_parameters,
+                    depth,
+                )
+            };
+            if inputs(interface, &receiver).is_none() {
+                let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
+                diags.push((
+                    imp.file,
+                    *unsupported(
+                        decl,
+                        "this implementation's receiver snapshot or logical model",
+                    ),
+                ));
+                continue;
+            }
+            if bounds
+                .iter()
+                .any(|(receiver, trait_)| inputs(&result.interfaces[trait_], receiver).is_none())
+            {
+                let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
+                diags.push((
+                    imp.file,
+                    *unsupported(
+                        decl,
+                        "this logical implementation bound's snapshot or model",
+                    ),
+                ));
+                continue;
             }
             if let Some(member) = interface.members.iter().find(|m| {
                 m.function.is_some_and(|function| {
